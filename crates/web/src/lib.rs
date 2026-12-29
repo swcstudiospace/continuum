@@ -34,7 +34,7 @@ pub(crate) fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usi
 	};
 	let (lower, upper) = (first.to_ascii_lowercase(), first.to_ascii_uppercase());
 	let mut from = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match memchr::memchr2(lower, upper, &haystack[from..]) {
 				Some(found) => {

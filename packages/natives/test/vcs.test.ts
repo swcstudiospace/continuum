@@ -20,7 +20,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
  * CRLF), hooks under `.git/hooks` (a global `core.hooksPath` would hide fixture hooks) and no signing.
  */
 async function repository(files: Record<string, string> = { "tracked.txt": "one\ntwo\n" }): Promise<string> {
-	const root = tempDir("pi-natives-vcs-");
+	const root = tempDir("continuum-natives-vcs-");
 	await git(root, "init", "-q", "-b", "main");
 	for (const [key, value] of [
 		["user.name", "Native Test"],
@@ -110,7 +110,7 @@ describe("in-process VCS bindings", () => {
 		const controller = new AbortController();
 		controller.abort();
 		const started = performance.now();
-		const target = path.join(tempDir("pi-natives-vcs-clone-"), "clone");
+		const target = path.join(tempDir("continuum-natives-vcs-clone-"), "clone");
 		const error = await failureOf(
 			vcsGitClone("https://10.255.255.1/never.git", target, { timeoutMs: 60_000 }, controller.signal),
 		);
@@ -164,7 +164,7 @@ describe("VcsRepo", () => {
 	});
 
 	test("discovers Jujutsu and rejects unsupported features", async () => {
-		const root = tempDir("pi-natives-vcs-jj-");
+		const root = tempDir("continuum-natives-vcs-jj-");
 		await fs.mkdir(path.join(root, ".jj", "repo"), { recursive: true });
 
 		const repo = vcsDiscover(root)!;

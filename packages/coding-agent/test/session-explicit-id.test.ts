@@ -5,18 +5,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Args } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSessionManager, SessionResolutionError } from "@oh-my-pi/pi-coding-agent/main";
-import { handleRpcSessionChange } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionIdError } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { sessionDirForCwd } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Args } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSessionManager, SessionResolutionError } from "@swcstudio/continuum-coding-agent/main";
+import { handleRpcSessionChange } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionIdError } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { sessionDirForCwd } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 import { SYMLINKS_USABLE } from "./helpers/symlink-support";
 
@@ -39,7 +39,7 @@ let sessionDir: string;
 const opened: SessionManager[] = [];
 
 beforeEach(() => {
-	temp = TempDir.createSync("omp-session-explicit-id-");
+	temp = TempDir.createSync("continuum-session-explicit-id-");
 	cwd = temp.path();
 	sessionDir = path.join(cwd, "sessions");
 });
@@ -158,7 +158,7 @@ describe("--session-id", () => {
 });
 
 describe("--session-id project lookup", () => {
-	useTempAgentDir("omp-explicit-id-project-");
+	useTempAgentDir("continuum-explicit-id-project-");
 
 	it.skipIf(!SYMLINKS_USABLE)("reopens a session in the launch project's symlinked bucket", async () => {
 		const file = await persistAndClose(SessionManager.create(cwd, sessionDir, undefined, { sessionId: ID }));
@@ -191,7 +191,7 @@ describe("RPC new_session sessionId", () => {
 	const sessions: AgentSession[] = [];
 
 	beforeAll(async () => {
-		shared = TempDir.createSync("omp-session-explicit-id-shared-");
+		shared = TempDir.createSync("continuum-session-explicit-id-shared-");
 		authStorage = await AuthStorage.create(path.join(shared.path(), "auth.db"));
 		modelRegistry = new ModelRegistry(authStorage, path.join(shared.path(), "models.yml"));
 	});

@@ -64,7 +64,7 @@ codegen-units = 1
 strip = true
 # Unwind (not abort) so panics inside vendored code and native tasks stay
 # recoverable at the appropriate boundary: the uutils boundary
-# (omp-shell coreutils) turns a panic into a failed command, and the
+# (continuum-shell coreutils) turns a panic into a failed command, and the
 # `task::blocking` wrapper in `crates/natives/src/task.rs` catches unwinds
 # inside `Blocking::compute` before they cross napi-rs's async-work
 # `extern "C"` callback (napi `src/async_work.rs:109`) so they surface as
@@ -140,10 +140,10 @@ opt-level = 2
 codegen-units = 256
 debug = false
 
-# omp's shell engine recurses per nesting level (arithmetic, parser);
+# continuum's shell engine recurses per nesting level (arithmetic, parser);
 # unoptimized frames overflow the 2 MiB test-thread stack before its recursion
 # limits hit.
-[profile.dev.package.omp-shell]
+[profile.dev.package.continuum-shell]
 opt-level = 1
 
 [workspace.lints.rust]
@@ -266,18 +266,18 @@ too_many_lines = "allow"     # Arbitrary limits don't account for necessary comp
 # ──────────────────────────────────────────────────────────────────────────────
 # Internal Libraries
 # ──────────────────────────────────────────────────────────────────────────────
-omp-ast = { path = "crates/ast", default-features = false }
-omp-continuum = { path = "crates/continuum" }
-omp-edit = { path = "crates/edit" }
-omp-iso = { path = "crates/iso" }
-omp-shell = { path = "crates/shell" }
-omp-predict = { path = "crates/predict" }
-omp-voice = { path = "crates/voice" }
-omp-xfs = { path = "crates/xfs" }
-omp-vcs = { path = "crates/vcs" }
-omp-vfs = { path = "crates/vfs" }
-omp-builtins = { path = "crates/builtins" }
-omp-web = { path = "crates/web" }
+continuum-ast = { path = "crates/ast", default-features = false }
+continuum-kernel = { path = "crates/continuum" }
+continuum-edit = { path = "crates/edit" }
+continuum-iso = { path = "crates/iso" }
+continuum-shell = { path = "crates/shell" }
+continuum-predict = { path = "crates/predict" }
+continuum-voice = { path = "crates/voice" }
+continuum-xfs = { path = "crates/xfs" }
+continuum-vcs = { path = "crates/vcs" }
+continuum-vfs = { path = "crates/vfs" }
+continuum-builtins = { path = "crates/builtins" }
+continuum-web = { path = "crates/web" }
 
 # Tern's headless libraries. Keep their source identical so Cargo shares one
 # checkout and one set of types across the document and terminal adapters.
@@ -294,7 +294,7 @@ stencil-sixel = { git = "https://github.com/stencil-hq/tern", rev = "d9a2b3fab36
 stencil-svg = { git = "https://github.com/stencil-hq/tern", rev = "d9a2b3fab3667e2d4f622729142d8508d510423a" }
 stencil-syntax = { git = "https://github.com/stencil-hq/tern", rev = "d9a2b3fab3667e2d4f622729142d8508d510423a" }
 
-# Third-party crates of omp's shell engine (`crates/shell/src/bash`),
+# Third-party crates of continuum's shell engine (`crates/shell/src/bash`),
 # at the versions of the workspace it came from.
 # =1.8.7: 1.8.8 moves to constant_time_eq 0.6, while uucore's blake2b_simd
 # stays on 0.4.
@@ -481,7 +481,7 @@ tree-sitter-cpp = "0.23"
 tree-sitter-css = "0.25"
 tree-sitter-diff = "0.1"
 # elisp, fortran, lua, ruby, swift: test-only stand-ins for wasm grammars (see
-# the omp-ast and omp-edit dev-dependencies); every other grammar here is linked in.
+# the continuum-ast and continuum-edit dev-dependencies); every other grammar here is linked in.
 tree-sitter-elisp = "1.7.2"
 tree-sitter-fortran = "0.6.0"
 tree-sitter-go = "0.25"
@@ -501,14 +501,14 @@ tree-sitter-typescript = "0.23"
 tree-sitter-yaml = "0.7"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Machine Learning (omp-predict SmolLM2 engine)
+# Machine Learning (continuum-predict SmolLM2 engine)
 # ──────────────────────────────────────────────────────────────────────────────
-# macOS-only (Metal decoder; other targets use omp-predict's own CPU decoder).
+# macOS-only (Metal decoder; other targets use continuum-predict's own CPU decoder).
 # 0.9.x, not 0.10+: 0.10.x and 0.11.0 pull tokenizers 0.22 beside ptts' 0.23,
 # and 0.11.1 pulls safetensors 0.8 beside ptts' (xn) 0.7.
 candle-core = "0.9.2"
 candle-nn = "0.9.2"
-# Phonon on-device TTS (omp-natives `tts`). `hf` reads the checkpoint's
+# Phonon on-device TTS (continuum-natives `tts`). `hf` reads the checkpoint's
 # tokenizer.json through `tokenizers` without its `onig` C library; downloads
 # stay in TypeScript, so no `hub`.
 ptts = { version = "0.7.1", default-features = false, features = ["hf"] }

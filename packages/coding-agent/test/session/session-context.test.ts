@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import {
 	type CompactionSummaryMessage,
 	INTERRUPTED_THINKING_MESSAGE_TYPE,

@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { execSync, spawn } from "node:child_process";
-import { isContextOverflow } from "@oh-my-pi/pi-ai/error";
-import { complete } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { $which } from "@oh-my-pi/pi-utils";
+import { isContextOverflow } from "@swcstudio/continuum-ai/error";
+import { complete } from "@swcstudio/continuum-ai/stream";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { $which } from "@swcstudio/continuum-utils";
 
 import { e2eApiKey, resolveApiKey } from "./oauth";
 
@@ -103,7 +103,7 @@ function toPositiveInteger(value: unknown): number | undefined {
 }
 
 async function discoverLmStudioModel(): Promise<LmStudioDiscoveredModel | undefined> {
-	if (!Bun.env.PI_LOCAL_LLM || Bun.env.PI_NO_LOCAL_LLM) return undefined;
+	if (!Bun.env.CONTINUUM_LOCAL_LLM || Bun.env.CONTINUUM_NO_LOCAL_LLM) return undefined;
 
 	const baseUrl = normalizeLmStudioBaseUrl(Bun.env.LM_STUDIO_BASE_URL);
 	const openAIModels = getModelRecords(await fetchLmStudioJson(`${baseUrl}/models`))
@@ -147,7 +147,7 @@ const lmStudioModel = await discoverLmStudioModel();
  * :8081 (e.g. a Jupyter server's 404) must not opt the suite into a live run.
  */
 async function isLlamaCppHealthy(): Promise<boolean> {
-	if (!Bun.env.PI_LOCAL_LLM || Bun.env.PI_NO_LOCAL_LLM) return false;
+	if (!Bun.env.CONTINUUM_LOCAL_LLM || Bun.env.CONTINUUM_NO_LOCAL_LLM) return false;
 	try {
 		const response = await fetch("http://localhost:8081/health", { signal: AbortSignal.timeout(1000) });
 		return response.ok;
@@ -209,8 +209,8 @@ describe("Context overflow error handling", () => {
 		120_000,
 	);
 
-	// Ollama tests require PI_LOCAL_LLM=1 and ollama installed
-	const ollamaInstalled = !!Bun.env.PI_LOCAL_LLM && !!$which("ollama");
+	// Ollama tests require CONTINUUM_LOCAL_LLM=1 and ollama installed
+	const ollamaInstalled = !!Bun.env.CONTINUUM_LOCAL_LLM && !!$which("ollama");
 
 	describe.skipIf(!ollamaInstalled)("Ollama (local)", () => {
 		let ollamaProcess: ChildProcess | null = null;

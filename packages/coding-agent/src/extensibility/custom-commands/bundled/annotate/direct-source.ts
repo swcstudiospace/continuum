@@ -3,7 +3,7 @@ import { assistantText } from "../../../../modes/view-model/overlays/copy-target
 import type { SessionEntry } from "../../../../session/session-entries";
 import { resolveReadPath } from "../../../../tools/path-utils";
 import type { TextReviewSource } from "./annotation-types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Read one regular text file without trimming or otherwise rewriting its bytes.

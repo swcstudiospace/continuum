@@ -1,4 +1,4 @@
-import type { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import type { ZipPackage } from "@swcstudio/continuum-utils/ar";
 import {
 	type Break,
 	type Returned,
@@ -8,8 +8,8 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 /**
  * Namespace URI → the prefix a converter uses for it in lookups (`""` for unprefixed names).

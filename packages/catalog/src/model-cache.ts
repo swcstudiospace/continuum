@@ -4,7 +4,7 @@
  */
 import type { Database } from "bun:sqlite";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	cloneJsonTree,
 	getDbBusyTimeoutMs,
@@ -14,8 +14,8 @@ import {
 	logger,
 	openSqliteDatabaseSync,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import rules from "./compat/rules.json" with { type: "json" };
 import type { Api, Model } from "./types";
 import {
@@ -29,7 +29,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // Rows persist fully materialized Models so compatible warm-cache reads do not
 // rerun the compat cascade. Request headers are intentionally omitted:

@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	buildExaRequestBody,
 	ExaProvider,
 	resetExaSearchThrottleForTest,
 	searchExa,
 	synthesizeAnswer,
-} from "@oh-my-pi/pi-coding-agent/web/search/providers/exa";
+} from "@swcstudio/continuum-coding-agent/web/search/providers/exa";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 async function withAuth<T>(run: (auth: AuthStorage) => Promise<T>): Promise<T> {
@@ -266,7 +266,7 @@ describe("Exa without an environment key", () => {
 			fetch: f.fetch,
 		});
 		const request = f.request();
-		expect(request.headers.get("x-exa-source")).toBe("oh-my-pi");
+		expect(request.headers.get("x-exa-source")).toBe("continuum");
 		expect(request.body.params).toEqual({
 			name: "web_search_exa",
 			arguments: {

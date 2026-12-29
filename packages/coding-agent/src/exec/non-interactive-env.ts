@@ -1,5 +1,5 @@
-import { $which } from "@oh-my-pi/pi-utils";
-import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { $which } from "@swcstudio/continuum-utils";
+import { type Returned, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Portable command that rejects credential prompts without assuming an FHS layout. */
 export const REJECT_PROMPT_COMMAND = $which("false") ?? "false";
@@ -139,7 +139,7 @@ function hasLocaleEnvValue(env: Record<string, string | undefined> | undefined, 
 	return false;
 }
 
-/** Copy of the base env with `CI` removed, for the `PI_BASH_NO_CI` opt-out. */
+/** Copy of the base env with `CI` removed, for the `CONTINUUM_BASH_NO_CI` opt-out. */
 function withoutCI(env: Readonly<Record<string, string>>): Record<string, string> {
 	const { CI: _ci, ...rest } = env;
 	return rest;
@@ -159,11 +159,13 @@ export function buildNonInteractiveEnv(
 	overrides?: Record<string, string>,
 	{ baseEnv = Bun.env, platform = process.platform, inheritLocale = false }: NonInteractiveEnvOptions = {},
 ): Record<string, string> {
-	// `PI_BASH_NO_CI` (and its legacy alias) opts out of the automatic `CI=true`
+	// `CONTINUUM_BASH_NO_CI` (and its legacy alias) opts out of the automatic `CI=true`
 	// injection. Mirrors the session-env gate in `procmgr.ts` so the opt-out
 	// reaches the per-command env, which otherwise overrides the session value.
 	const env: Record<string, string> =
-		baseEnv.PI_BASH_NO_CI || baseEnv.CLAUDE_BASH_NO_CI ? withoutCI(NON_INTERACTIVE_ENV) : { ...NON_INTERACTIVE_ENV };
+		baseEnv.CONTINUUM_BASH_NO_CI || baseEnv.CLAUDE_BASH_NO_CI
+			? withoutCI(NON_INTERACTIVE_ENV)
+			: { ...NON_INTERACTIVE_ENV };
 
 	// Agent commands pin the locale whatever the launcher inherited, so sort
 	// order, number formats, and messages do not vary by machine; a locale in

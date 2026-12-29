@@ -1,7 +1,7 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 // A leaf import, not the pi-utils root: RPC hosts bundle this module for Node, and the
 // root pulls in `bun:sqlite` and `bun:ffi`.
-import { flattenLine } from "@oh-my-pi/pi-utils/format";
+import { flattenLine } from "@swcstudio/continuum-utils/format";
 import {
 	type ChoiceField,
 	type FormBlock,
@@ -11,7 +11,7 @@ import {
 	spansText,
 	type TextField,
 } from "./parse";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Submitted value of one control: text, a number for `number`/`range` inputs, a group's checked values, or a

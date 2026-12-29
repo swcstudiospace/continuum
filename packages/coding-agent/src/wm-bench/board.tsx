@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * Live board and scoreboard for `omp wm-bench`.
+ * Live board and scoreboard for `continuum wm-bench`.
  *
  * Interactive TTY runs show one spinning logarithmic ladder bar per in-flight
  * model (doubling rungs plus live bisection narrowing) while completed model
  * verdicts scroll above it; non-TTY runs emit a plain per-probe trace plus the
  * ranked scoreboard table.
  */
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import {
 	BENCH_DETAIL_WIDTH as DETAIL_WIDTH,
 	BENCH_LABEL_WIDTH as LABEL_WIDTH,
@@ -29,11 +29,11 @@ import {
 	type WmBenchPhase,
 	type WmBenchSummary,
 } from "./runner";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const BAR_WIDTH = 16;
 
-/** Rendering surface for one `omp wm-bench` run. */
+/** Rendering surface for one `continuum wm-bench` run. */
 export interface WmBenchBoard extends WmBenchObserver {
 	readonly interactive: boolean;
 	log(text: string): void;

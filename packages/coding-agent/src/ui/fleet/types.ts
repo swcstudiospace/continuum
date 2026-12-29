@@ -4,7 +4,7 @@
  * mention opens, and a job's run for a wait card's console. `modes/fleet-threads.ts` implements
  * it; reads are reactive.
  */
-import type { TspSpan, TspTrayStatus } from "@oh-my-pi/pi-wire";
+import type { TspSpan, TspTrayStatus } from "@swcstudio/continuum-wire";
 import type { JobSnapshot } from "../../tools/details/wait";
 import type { TrayEvent } from "../dock/tray";
 
@@ -65,7 +65,7 @@ export const FLEET_RECEIPT_MESSAGE_TYPE = "fleet-receipt";
 export const FLEET_SENT_MESSAGE_TYPE = "fleet-sent";
 
 /**
- * What a receipt shows (`omp.fleet.receipt`, `ui/fleet/thread.tsx`): a finished background
+ * What a receipt shows (`continuum.fleet.receipt`, `ui/fleet/thread.tsx`): a finished background
  * agent's, recorded as a `fleet-receipt` message, or a background job's in its `async-result`
  * delivery. A recorded one's `kind` is always `agent` now: `job` receipts are in sessions recorded
  * before, and are not drawn (the job's `async-result` draws its receipt).
@@ -88,7 +88,7 @@ export interface Receipt {
 	readonly summary: string;
 }
 
-/** What a sent row shows (`omp.fleet.sent`). */
+/** What a sent row shows (`continuum.fleet.sent`). */
 export interface FleetSentDetails {
 	/** The addressed agent's id. */
 	readonly ref: string;

@@ -1,14 +1,14 @@
 /**
- * Worker-owned `omp --mode rpc` sessions: one native messaging port to the omp native host ({@link NATIVE_HOST}) per
+ * Worker-owned `continuum --mode rpc` sessions: one native messaging port to the continuum native host ({@link NATIVE_HOST}) per
  * session. They outlive any panel (scheduled runs start them with no panel open); a panel drives them by key.
  */
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { type FromNativeHost, NATIVE_HOST, type RpcSessionInfo, type ToNativeHost } from "../messages";
 import { connectChatRelay } from "./relay";
 import { SessionValue } from "./session-store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-/** How long the native host may take to start omp before the open fails. */
+/** How long the native host may take to start continuum before the open fails. */
 const READY_TIMEOUT_MS = 30_000;
 
 /** The rpc command line that stops a session's running turn (`modes/rpc/rpc-mode.ts`). */
@@ -18,7 +18,7 @@ export const RPC_ABORT_LINE = JSON.stringify({ type: "abort" });
 const HEARTBEAT_INTERVAL_MS = 60_000;
 
 /** Request id of the worker's own `get_state`, which learns {@link RpcSessionInfo.sessionId}; no panel sees it. */
-const IDENTIFY_ID = "omp-worker:identify";
+const IDENTIFY_ID = "continuum-worker:identify";
 
 interface Live {
 	port: chrome.runtime.Port;
@@ -82,7 +82,7 @@ export class RpcSessions {
 	}
 
 	/**
-	 * Start `omp --mode rpc` in `cwd`, continuing the session file `resume` when given; resolves once the host reports
+	 * Start `continuum --mode rpc` in `cwd`, continuing the session file `resume` when given; resolves once the host reports
 	 * it running. The new session takes `tabIds` from every other running session.
 	 */
 	async open(options: { cwd: string; title: string; tabIds: number[]; resume?: string }): Promise<RpcSessionInfo> {

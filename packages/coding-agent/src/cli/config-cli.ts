@@ -1,13 +1,13 @@
 /** `continuum config <command>` handlers; the settings registry (`config/registry.ts`) is the source of truth. */
-import { CLI_NAME, getAgentDir, isRecord } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { CLI_NAME, getAgentDir, isRecord } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { orderedSettings } from "../config/all-settings";
 import { acknowledgeDefaultIfTracked } from "../modes/default-changes";
 import { type AnySetting, lookup } from "../config/registry";
 import { Settings, settings } from "../config/settings";
 import { initXdg } from "./commands/init-xdg";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type ConfigAction = "list" | "get" | "set" | "reset" | "path" | "init-xdg";
 
@@ -35,7 +35,7 @@ const LIST_HINT = `\nRun '${CLI_NAME} config list' to see available keys`;
 /** Messages for layers that shadow the global config; `env` is handled separately. */
 const LAYER_OVERRIDES: Partial<Record<string, string>> = {
 	project: "Project settings override this value here; edit or remove it there for the saved value to apply.",
-	overlay: "A --config / PI_CONFIG_FILES overlay overrides this value for this process.",
+	overlay: "A --config / CONTINUUM_CONFIG_FILES overlay overrides this value for this process.",
 	runtime: "A runtime override supplies the effective value for this process.",
 };
 

@@ -63,8 +63,8 @@ import {
 	SQUOTE,
 } from "./json-lexer";
 import { parseJsonWithRepair } from "./json-parse";
-import { type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { type Returned, BREAK, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 /** Maximum container nesting before a scan reports the value as pending forever. */
 const MAX_DEPTH = 128;

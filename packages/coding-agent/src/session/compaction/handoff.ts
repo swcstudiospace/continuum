@@ -14,17 +14,17 @@ import {
 	resolveTelemetry,
 	type StreamFn,
 	type ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	CompactionCancelledError,
 	generateHandoffFromContext,
 	renderHandoffPrompt,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Context, Message, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { markSideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { assignedHandoffSession } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { modelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { logger, ptree, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Context, Message, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { markSideRequestStart } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { assignedHandoffSession } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { modelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { logger, ptree, Snowflake } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
 import { obfuscateProviderContext } from "../../secrets/message-transform";

@@ -1,4 +1,4 @@
-# Bazel build configuration for the omp-natives NAPI addon pipeline.
+# Bazel build configuration for the continuum-natives NAPI addon pipeline.
 # Cross targets, the x64 ISA floor, and release codegen are encoded in the
 # //:natives-* addon targets (bazel/defs.bzl transition), so a bare
 # `bazel build //:natives-<target>` is always release-grade.
@@ -56,7 +56,7 @@ build:macos --@rules_rust//rust/settings:extra_exec_rustc_flag=-Clink-arg=-Wl,-S
 # The clippy aspect applies that policy before command-line flags, so
 # `--config=clippy` (`-Dwarnings`) still enforces workspace lints when the CI
 # strict query omits an opted-in crate. `--config=clippy-strict` repeats the
-# same policy from bazel/clippy.bazelrc. omp-builtins allows every clippy group
+# same policy from bazel/clippy.bazelrc. continuum-builtins allows every clippy group
 # in its manifest (ported uutils/jaq code) while keeping rustc warnings at
 # zero; the aspect ignores Cargo `[lints]`, so clippy-ported re-states those
 # allows on top of -Dwarnings.
@@ -93,7 +93,7 @@ build:ci --keep_going=false
 build:ci --reuse_sandbox_directories
 
 # --- Remote cache ------------------------------------------------------------
-# .github/actions/bazel-cache points vmon `omp-ci` runners at their node's
+# .github/actions/bazel-cache points vmon `continuum-ci` runners at their node's
 # Bazel HTTP cache ($VMON_CACHE_URL/bazel) and picks one of these policies.
 # GitHub-hosted runners never use a remote cache and run no Bazel builds.
 # These configs carry only the policy bits; the endpoint comes from the

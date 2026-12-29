@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { getSearchProvider } from "@oh-my-pi/pi-coding-agent/web/search/provider";
-import { searchKeenable } from "@oh-my-pi/pi-coding-agent/web/search/providers/keenable";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import { getSearchProvider } from "@swcstudio/continuum-coding-agent/web/search/provider";
+import { searchKeenable } from "@swcstudio/continuum-coding-agent/web/search/providers/keenable";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { captureJson, searchFixture, type SearchRequest } from "../helpers/ucodingagen7";
 
@@ -74,7 +74,7 @@ describe("Keenable web search provider", () => {
 		});
 
 		expect(captured[0].url).toBe("https://api.keenable.ai/v1/search/public");
-		expect(captured[0].headers.get("X-Keenable-Title")).toBe("oh-my-pi");
+		expect(captured[0].headers.get("X-Keenable-Title")).toBe("continuum");
 		expect(captured[0].headers.has("X-API-Key")).toBe(false);
 		expect(response.authMode).toBe("anonymous");
 	});

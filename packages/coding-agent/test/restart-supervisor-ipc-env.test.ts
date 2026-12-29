@@ -10,8 +10,8 @@ test("bash tool children of a supervised CLI do not inherit the IPC channel", as
 		cmd: [
 			process.execPath,
 			path.join(import.meta.dir, "fixtures/supervised-child-env.ts"),
-			"__omp_supervised",
-			"omp",
+			"__continuum_supervised",
+			"continuum",
 		],
 		cwd: path.join(import.meta.dir, ".."),
 		stdout: "pipe",

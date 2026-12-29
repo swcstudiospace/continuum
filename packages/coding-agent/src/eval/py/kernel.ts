@@ -19,7 +19,7 @@ import {
 	logger,
 	raiseOomScore,
 	Snowflake,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { Settings } from "../../config/settings";
 import { registerOnBoard } from "../../daemon/client";
 import {
@@ -47,7 +47,7 @@ import {
 import { hostHasInheritableConsole, shouldDetachKernel, shouldHideKernelWindow } from "./spawn-options";
 import type { PythonToolRequest } from "./executor";
 import { PYTHON_INTERRUPT_EVENT_ENV, WindowsInterruptEvent } from "./windows-interrupt";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type {
 	KernelExecuteOptions,
@@ -57,7 +57,7 @@ export type {
 	KernelShutdownResult,
 } from "../kernel-base";
 
-const TRACE_IPC = $flag("PI_PYTHON_IPC_TRACE");
+const TRACE_IPC = $flag("CONTINUUM_PYTHON_IPC_TRACE");
 
 const SHUTDOWN_GRACE_MS = 1_000;
 const STARTUP_TIMEOUT_MS = 10_000;
@@ -75,8 +75,8 @@ const WINDOWS_BUSY_KERNEL_TOOL_ERROR =
 	"Python kernel-defined tools cannot be served while a Python cell is running on Windows: the kernel reads requests only between cells. Pass `tools` from the model-facing `task` tool instead of from a cell, and do not `wait()` in a cell on subagents that call Python kernel tools.";
 
 const PYTHON_RESERVED_PRELUDE_EXPORTS: Record<string, true> = {
-	__omp_tools__: true,
-	_omp_prelude: true,
+	__continuum_tools__: true,
+	_continuum_prelude: true,
 	AgentHandle: true,
 	CompletionHandle: true,
 	JudgmentBatch: true,
@@ -155,7 +155,7 @@ export async function checkPythonKernelAvailability(
 	interpreter?: string,
 	options?: PythonKernelAvailabilityOptions,
 ): Promise<PythonKernelAvailability> {
-	if (!options?.forceProbe && (isBunTestRuntime() || $flag("PI_PYTHON_SKIP_CHECK"))) {
+	if (!options?.forceProbe && (isBunTestRuntime() || $flag("CONTINUUM_PYTHON_SKIP_CHECK"))) {
 		return { ok: true };
 	}
 	const settings = options?.settings ?? (await Settings.init());
@@ -433,7 +433,7 @@ export class PythonKernel extends BaseKernel {
 			if (typeof value === "string") spawnEnv[key] = value;
 		});
 		// Logs what each cell, and the Python, Node and Bun it starts, change once the cell names a touch channel
-		// (`PI_TOUCH_SOCK` / `PI_TOUCH_ID`; see ../touch-hook/env.ts).
+		// (`CONTINUUM_TOUCH_SOCK` / `CONTINUUM_TOUCH_ID`; see ../touch-hook/env.ts).
 		Object.assign(spawnEnv, touchHookEnv(await touchHookDir(), spawnEnv));
 		spawnEnv.PYTHONUNBUFFERED = "1";
 		spawnEnv.PYTHONIOENCODING = "utf-8";
@@ -444,11 +444,11 @@ export class PythonKernel extends BaseKernel {
 		// memory release would shrink the footprint; an explicit setting in the environment wins.
 		if (process.platform === "darwin") spawnEnv.MallocLargeCache ??= "0";
 
-		const scriptPath = await stageRunnerScript("omp-python-runner", "py", RUNNER_SCRIPT);
+		const scriptPath = await stageRunnerScript("continuum-python-runner", "py", RUNNER_SCRIPT);
 		const kernel = new PythonKernel(Snowflake.next(), runtime.pythonPath);
 		const interruptEvent =
 			process.platform === "win32"
-				? WindowsInterruptEvent.create(`Local\\omp-python-interrupt-${process.pid}-${kernel.id}`)
+				? WindowsInterruptEvent.create(`Local\\continuum-python-interrupt-${process.pid}-${kernel.id}`)
 				: null;
 		if (interruptEvent) spawnEnv[PYTHON_INTERRUPT_EVENT_ENV] = interruptEvent.name;
 		kernel.#interruptEvent = interruptEvent;
@@ -508,9 +508,9 @@ function buildInitScript(cwd: string, env?: Record<string, string | undefined>):
 	const envPayload = Object.fromEntries(envEntries);
 	return [
 		"import os, sys",
-		`__omp_cwd = ${JSON.stringify(cwd)}`,
-		`__omp_env = ${JSON.stringify(envPayload)}`,
-		"os.environ.update(__omp_env)",
-		"if __omp_cwd not in sys.path:\n    sys.path.insert(0, __omp_cwd)",
+		`__continuum_cwd = ${JSON.stringify(cwd)}`,
+		`__continuum_env = ${JSON.stringify(envPayload)}`,
+		"os.environ.update(__continuum_env)",
+		"if __continuum_cwd not in sys.path:\n    sys.path.insert(0, __continuum_cwd)",
 	].join("\n");
 }

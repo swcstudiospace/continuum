@@ -10,9 +10,12 @@ use serde::{Deserialize, Serialize};
 use super::context::{Context, atomic_write};
 
 const SNAPSHOT_VERSION: u32 = 1;
-const BUNDLE_PREFIX: &str = "dev.omp.oauth-callback.";
-const APP_PREFIX: &str = "omp OAuth Callback ";
-const STAGING_APP_NAME: &str = "OMP OAuth Callback.app";
+const BUNDLE_PREFIX: &str = "dev.continuum.oauth-callback.";
+const APP_PREFIX: &str = "continuum OAuth Callback ";
+/// Identity of the callback applications that pre-rename builds registered.
+const LEGACY_BUNDLE_PREFIX: &str = "dev.omp.oauth-callback."; // rename:keep
+const LEGACY_APP_PREFIX: &str = "omp OAuth Callback "; // rename:keep
+const STAGING_APP_NAME: &str = "CONTINUUM OAuth Callback.app";
 const EXECUTABLE_NAME: &str = "darwin-helper";
 const LEGACY_RECOVERY_FILE: &str = "darwin-url-callback.json";
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/\
@@ -45,7 +48,7 @@ impl ApplicationState {
 			Self::Found { app_path, bundle_id } => {
 				is_safe_absolute_path(app_path)
 					&& valid_bundle_id(bundle_id)
-					&& !bundle_id.starts_with(BUNDLE_PREFIX)
+					&& !is_callback_bundle(bundle_id)
 			},
 			Self::Unknown => false,
 		}
@@ -104,6 +107,25 @@ fn expected_bundle_id(context: &Context) -> String {
 	format!("{BUNDLE_PREFIX}{}", context.id)
 }
 
+/// Whether `bundle_id` names a callback application of this or a pre-rename
+/// build.
+fn is_callback_bundle(bundle_id: &str) -> bool {
+	bundle_id.starts_with(BUNDLE_PREFIX) || bundle_id.starts_with(LEGACY_BUNDLE_PREFIX)
+}
+
+/// Whether `snapshot` carries the application identity this or a pre-rename
+/// build gives the transaction.
+fn owns_identity(context: &Context, snapshot: &Snapshot) -> bool {
+	(snapshot.app_path == expected_app_path(context)
+		&& snapshot.bundle_id == expected_bundle_id(context))
+		|| (snapshot.bundle_id == format!("{LEGACY_BUNDLE_PREFIX}{}", context.id)
+			&& snapshot.app_path
+				== context
+					.home
+					.join("Applications")
+					.join(format!("{LEGACY_APP_PREFIX}{}.app", context.id)))
+}
+
 const fn found_application(app_path: PathBuf, bundle_id: String) -> ApplicationState {
 	ApplicationState::Found { app_path, bundle_id }
 }
@@ -138,8 +160,7 @@ fn validate_snapshot(context: &Context, snapshot: &Snapshot) -> Result<()> {
 	if snapshot.version != SNAPSHOT_VERSION
 		|| snapshot.id != context.id
 		|| snapshot.scheme != context.scheme
-		|| snapshot.app_path != expected_app_path(context)
-		|| snapshot.bundle_id != expected_bundle_id(context)
+		|| !owns_identity(context, snapshot)
 		|| snapshot.callback_path != context.callback_path
 		|| !snapshot.previous.is_valid_snapshot_value()
 	{
@@ -181,7 +202,7 @@ fn info_plist(context: &Context) -> String {
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>omp OAuth Callback</string>
+	<string>continuum OAuth Callback</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -194,14 +215,14 @@ fn info_plist(context: &Context) -> String {
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>omp OAuth Callback</string>
+			<string>continuum OAuth Callback</string>
 			<key>CFBundleURLSchemes</key>
 			<array><string>{}</string></array>
 		</dict>
 	</array>
 	<key>LSUIElement</key>
 	<true/>
-	<key>OMPCallbackPath</key>
+	<key>CONTINUUMCallbackPath</key>
 	<string>{}</string>
 </dict>
 </plist>
@@ -403,11 +424,11 @@ fn remove_own_registration(
 		 &after,
 		 ApplicationState::Found { bundle_id, .. } if bundle_id == &snapshot.bundle_id
 	) {
-		bail!("macOS still resolves {} URLs to the temporary omp application", context.scheme);
+		bail!("macOS still resolves {} URLs to the temporary continuum application", context.scheme);
 	}
 	if !same_application(&after, expected_handler) {
 		bail!(
-			"the external {} URL handler changed while removing the omp application",
+			"the external {} URL handler changed while removing the continuum application",
 			context.scheme
 		);
 	}
@@ -417,10 +438,10 @@ fn remove_own_registration(
 fn legacy_recovery_path(context: &Context) -> PathBuf {
 	let config_directory = context
 		.env
-		.get("PI_CONFIG_DIR")
+		.get("CONTINUUM_CONFIG_DIR")
 		.map(|value| value.trim())
 		.filter(|value| !value.is_empty())
-		.unwrap_or(".omp");
+		.unwrap_or_else(|| crate::crash_handler::default_config_dir_name(&context.home));
 	context
 		.home
 		.join(config_directory)
@@ -441,17 +462,24 @@ fn valid_legacy_record(context: &Context, record: &LegacyRecoveryRecord) -> bool
 		&& relative
 			.components()
 			.all(|component| matches!(component, Component::Normal(_)))
-		&& file_name.starts_with(APP_PREFIX)
-		&& file_name.len() > APP_PREFIX.len() + ".app".len()
+		&& [APP_PREFIX, LEGACY_APP_PREFIX].iter().any(|prefix| {
+			file_name
+				.strip_prefix(prefix)
+				.is_some_and(|rest| rest.len() > ".app".len())
+		})
 		&& record.app_path.extension().and_then(|value| value.to_str()) == Some("app")
-		&& record.bundle_id.starts_with(BUNDLE_PREFIX)
-		&& record.bundle_id.len() > BUNDLE_PREFIX.len()
+		&& [BUNDLE_PREFIX, LEGACY_BUNDLE_PREFIX].iter().any(|prefix| {
+			record
+				.bundle_id
+				.strip_prefix(prefix)
+				.is_some_and(|rest| !rest.is_empty())
+		})
 		&& valid_bundle_id(&record.bundle_id)
 		&& record.pid > 0
 		&& super::validate_scheme(&record.scheme).is_ok()
 		&& (record.previous_handler.is_empty()
 			|| (valid_bundle_id(&record.previous_handler)
-				&& !record.previous_handler.starts_with(BUNDLE_PREFIX)))
+				&& !is_callback_bundle(&record.previous_handler)))
 }
 
 fn read_legacy_recovery(context: &Context) -> Result<Option<LegacyRecoveryRecord>> {
@@ -517,7 +545,7 @@ fn recover_legacy_registration(context: &Context) -> Result<()> {
 	let expected_after = match &before {
 		ApplicationState::Found { app_path, bundle_id } if bundle_id == &record.bundle_id => {
 			if app_path != &record.app_path {
-				bail!("legacy omp callback bundle resolves to an unexpected application path");
+				bail!("legacy continuum callback bundle resolves to an unexpected application path");
 			}
 			if record.previous_handler.is_empty() {
 				unregister_application(context, &record.app_path)?;
@@ -526,7 +554,7 @@ fn recover_legacy_registration(context: &Context) -> Result<()> {
 					 &after,
 					 ApplicationState::Found { bundle_id, .. } if bundle_id == &record.bundle_id
 				) {
-					bail!("macOS still uses the legacy omp callback application");
+					bail!("macOS still uses the legacy continuum callback application");
 				}
 				after
 			} else {
@@ -548,13 +576,13 @@ fn recover_legacy_registration(context: &Context) -> Result<()> {
 				unregister_application(context, &record.app_path)?;
 				let after = query_scheme(context, &record.scheme)?;
 				if !same_application(&after, &restored) {
-					bail!("legacy URL handler changed while unregistering the omp application");
+					bail!("legacy URL handler changed while unregistering the continuum application");
 				}
 				after
 			}
 		},
-		ApplicationState::Found { bundle_id, .. } if bundle_id.starts_with(BUNDLE_PREFIX) => {
-			bail!("an unrelated omp callback application owns the legacy URL scheme")
+		ApplicationState::Found { bundle_id, .. } if is_callback_bundle(bundle_id) => {
+			bail!("an unrelated continuum callback application owns the legacy URL scheme")
 		},
 		ApplicationState::Absent | ApplicationState::Found { .. } => {
 			unregister_application(context, &record.app_path)?;
@@ -571,7 +599,7 @@ fn recover_legacy_registration(context: &Context) -> Result<()> {
 		 &expected_after,
 		 ApplicationState::Found { bundle_id, .. } if bundle_id == &record.bundle_id
 	) {
-		bail!("macOS still resolves the legacy omp callback application");
+		bail!("macOS still resolves the legacy continuum callback application");
 	}
 	match fs::remove_dir_all(&record.app_path) {
 		Ok(()) => {},
@@ -602,10 +630,11 @@ pub(super) fn prepare(context: &Context) -> Result<Snapshot> {
 		recover_legacy_registration(context)?;
 		let previous = query_scheme(context, &context.scheme)?;
 		if let ApplicationState::Found { bundle_id, .. } = &previous
-			&& bundle_id.starts_with(BUNDLE_PREFIX)
+			&& is_callback_bundle(bundle_id)
 		{
 			bail!(
-				"stale omp callback handler {bundle_id} has no recovery journal; remove it and retry"
+				"stale continuum callback handler {bundle_id} has no recovery journal; remove it and \
+				 retry"
 			);
 		}
 		Ok(Snapshot {
@@ -657,7 +686,7 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 	let own_active = match &active {
 		ApplicationState::Found { app_path, bundle_id } if bundle_id == &snapshot.bundle_id => {
 			if app_path != &snapshot.app_path {
-				bail!("active omp callback bundle has an unexpected application path");
+				bail!("active continuum callback bundle has an unexpected application path");
 			}
 			true
 		},
@@ -707,7 +736,7 @@ pub(super) fn restore(context: &Context, snapshot: &Snapshot) -> Result<()> {
 					 &after,
 					 ApplicationState::Found { bundle_id, .. } if bundle_id == &snapshot.bundle_id
 				) {
-					bail!("macOS still resolves URLs to the temporary omp application");
+					bail!("macOS still resolves URLs to the temporary continuum application");
 				}
 				remove_transaction_applications(context, snapshot)
 			},
@@ -781,7 +810,7 @@ mod tests {
 		let mut context = Context::new(
 			home,
 			directory,
-			"omp-auth".to_owned(),
+			"continuum-auth".to_owned(),
 			"0123456789abcdef0123456789abcdef".to_owned(),
 			BTreeMap::new(),
 			CancelToken::default(),
@@ -855,7 +884,7 @@ mod tests {
 		assert_eq!(fs::read(&staging_executable).unwrap(), b"precompiled helper");
 		let plist = fs::read_to_string(staging_path.join("Contents/Info.plist")).unwrap();
 		assert!(plist.contains(&snapshot.bundle_id));
-		assert!(plist.contains("<string>omp-auth</string>"));
+		assert!(plist.contains("<string>continuum-auth</string>"));
 		assert!(plist.contains(&context.callback_path.to_string_lossy().into_owned()));
 		assert!(!snapshot.app_path.exists());
 		#[cfg(unix)]
@@ -996,9 +1025,9 @@ mod tests {
 		let root = TempDir::new();
 		let legacy_app = root
 			.0
-			.join("home/Applications/omp OAuth Callback abandoned.app");
+			.join("home/Applications/omp OAuth Callback abandoned.app"); // rename:keep
 		fs::create_dir_all(&legacy_app).unwrap();
-		let legacy_bundle = "dev.omp.oauth-callback.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+		let legacy_bundle = "dev.omp.oauth-callback.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; // rename:keep
 		let (context, state) = context(&root, found(&legacy_app, legacy_bundle));
 		let previous = found(root.0.join("Browser.app"), "com.example.browser");
 		let mut state_guard = state.lock();
@@ -1018,7 +1047,7 @@ mod tests {
 				 "bundleId": legacy_bundle,
 				 "pid": i32::MAX,
 				 "previousHandler": "com.example.browser",
-				 "scheme": "omp-auth"
+				 "scheme": "continuum-auth"
 			}))
 			.unwrap(),
 		)
@@ -1039,7 +1068,7 @@ mod tests {
 		fs::create_dir_all(recovery_path.parent().unwrap()).unwrap();
 		fs::write(
             &recovery_path,
-            br#"{"appPath":"/tmp/unowned.app","bundleId":"dev.omp.oauth-callback.bad","pid":999999,"previousHandler":"","scheme":"omp-auth"}"#,
+            br#"{"appPath":"/tmp/unowned.app","bundleId":"dev.continuum.oauth-callback.bad","pid":999999,"previousHandler":"","scheme":"continuum-auth"}"#,
         )
         .unwrap();
 
@@ -1052,7 +1081,9 @@ mod tests {
 	#[test]
 	fn live_legacy_owner_is_not_recovered() {
 		let root = TempDir::new();
-		let legacy_app = root.0.join("home/Applications/omp OAuth Callback live.app");
+		let legacy_app = root
+			.0
+			.join("home/Applications/continuum OAuth Callback live.app");
 		fs::create_dir_all(&legacy_app).unwrap();
 		let (context, _) = context(&root, ApplicationState::Absent);
 		let recovery_path = legacy_recovery_path(&context);
@@ -1061,10 +1092,10 @@ mod tests {
 			&recovery_path,
 			serde_json::to_vec(&json!({
 				 "appPath": legacy_app,
-				 "bundleId": "dev.omp.oauth-callback.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				 "bundleId": "dev.continuum.oauth-callback.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				 "pid": std::process::id(),
 				 "previousHandler": "",
-				 "scheme": "omp-auth"
+				 "scheme": "continuum-auth"
 			}))
 			.unwrap(),
 		)

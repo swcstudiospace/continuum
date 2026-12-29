@@ -1,6 +1,6 @@
 /**
  * The agent arrow with its press ring, drag trail and input symbols. It draws only acknowledged input,
- * so a ring always means “omp pressed here”, and it never waits on or delays that input. Each input carries the
+ * so a ring always means “continuum pressed here”, and it never waits on or delays that input. Each input carries the
  * appearance of the agent that sent it; an older relay's input, without one, draws Main's light arrow.
  */
 import { MAIN_OVERLAY_APPEARANCE, type OverlayAppearance, type OverlayInput } from "../messages";

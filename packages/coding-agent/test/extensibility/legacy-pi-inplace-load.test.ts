@@ -6,12 +6,12 @@ import {
 	__collectLegacyPiExtensionSourcesForTests,
 	__rewriteLegacyExtensionSourceForTests,
 	ensureGraphCommonJsRequireRegistered,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
 import { dep, extEntry, loadLegacy, mainDep, pkgJson, rewrite, src, useFixtureDirs } from "../helpers/tcodingagen27";
 
 // Issue #1674: legacy extensions read assets at module init via `__dirname`, so the compat
 // layer runs each extension from its real on-disk location (no temp mirror, no asset copies).
-const writePackage = useFixtureDirs("omp-legacy-inplace-");
+const writePackage = useFixtureDirs("continuum-legacy-inplace-");
 const ESM_ROOT = pkgJson("fixture-ext", { type: "module" });
 const realUrl = async (file: string) => url.pathToFileURL(await fs.realpath(file)).href;
 const realSlashed = async (file: string) => (await fs.realpath(file)).replaceAll("\\", "/");
@@ -121,7 +121,7 @@ describe("legacy-pi in-place module loading (issue #1674)", () => {
 				'export const helperOk = typeof isCompiledBinary === "function";',
 			),
 			"dist/extension.ts": extEntry(
-				'import { Type } from "@oh-my-pi/pi-ai";',
+				'import { Type } from "@swcstudio/continuum-ai";',
 				'import { Effort } from "@earendil-works/pi-ai";',
 				'import { registerOAuthProvider } from "@mariozechner/pi-ai/utils/oauth";',
 				'import { fetchAnthropicBootstrapIdentity } from "@mariozechner/pi-ai/utils/oauth/anthropic";',
@@ -709,7 +709,7 @@ describe("legacy-pi in-place module loading (issue #1674)", () => {
 				{
 					"esm.js": 'import "./shared.js"; export const mode = "esm";',
 					"cjs.js": 'if (false) require("./shared.js"); module.exports = { mode: "cjs" };',
-					"shared.js": "globalThis.__ompDualGraphLoaded = true;",
+					"shared.js": "globalThis.__continuumDualGraphLoaded = true;",
 				},
 			),
 			...mainDep("dual-consumer", 'module.exports = require("dual");'),
@@ -883,7 +883,7 @@ describe("legacy-pi in-place module loading (issue #1674)", () => {
 });
 
 // Shared key through which every shim instance hands graph-owned CommonJS modules to the populated graph.
-const COMMONJS_REQUIRE_GLOBAL = "__ompLegacyPiRequireGraphModule";
+const COMMONJS_REQUIRE_GLOBAL = "__continuumLegacyPiRequireGraphModule";
 
 describe("legacy-pi CommonJS graph bridge registration is first-wins", () => {
 	let original: unknown;

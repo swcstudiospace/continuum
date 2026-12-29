@@ -1,5 +1,5 @@
 /**
- * The Agent Hub in the terminal (`term.look = "omp.hub"`): a rounded box
+ * The Agent Hub in the terminal (`term.look = "continuum.hub"`): a rounded box
  * filling the terminal's rows.
  *
  * - Agents, wide (≥ 96 columns): the roster beside the selected agent's
@@ -14,15 +14,15 @@
  * The key hints sit under a rule. Row hits name the agent or event under the
  * pointer; the hovered entry is highlighted.
  */
-import { CLI_NAME, formatNumber } from "@oh-my-pi/pi-utils";
-import type { Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, PICKER_HOVER, sheetHit } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { pickerStep } from "@oh-my-pi/pi-tui/term/widgets/picker";
-import { defineRoleWidget, nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { padTo, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { CLI_NAME, formatNumber } from "@swcstudio/continuum-utils";
+import type { Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, PICKER_HOVER, sheetHit } from "@swcstudio/continuum-tui/term/painters/picker";
+import { pickerStep } from "@swcstudio/continuum-tui/term/widgets/picker";
+import { defineRoleWidget, nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { PickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { padTo, spaces, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import type { AggregateMetrics, AgentMetrics } from "../../../modes/view-model/overlays/agent-hub-projection";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
@@ -37,7 +37,7 @@ import {
 import { keyLabel } from "../../keys/hints";
 import { agentColored } from "../../tools/agent-identity";
 import { bindingGlyph } from "../panels/common";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A row's role badge. */
 export interface HubBadge {
@@ -153,9 +153,9 @@ export interface HubActivityView {
 
 /** The look's term facts. */
 export type HubLookTerm = PickerTerm & {
-	readonly look: "omp.hub";
+	readonly look: "continuum.hub";
 	/** Routes the terminal's pointer through the hub's widget (hover, wheel, click-to-open). */
-	readonly role: "omp.hub";
+	readonly role: "continuum.hub";
 	readonly hub:
 		| { readonly section: "agents"; readonly height: number; readonly agents: HubAgentsView }
 		| { readonly section: "activity"; readonly height: number; readonly activity: HubActivityView };
@@ -860,7 +860,7 @@ function paintActivity(pen: Pen, view: HubActivityView, width: number, height: n
 	return { lines, hits };
 }
 
-definePickerLook("omp.hub", (node, cx: PaintContext) => {
+definePickerLook("continuum.hub", (node, cx: PaintContext) => {
 	const term = (node.props() as { term?: HubLookTerm }).term;
 	const width = cx.width;
 	if (!term?.hub || width < 1) return { rows: [] };
@@ -915,7 +915,7 @@ export function clearHubHover(node: UiNode): void {
  * (and drops the hover), a click on an agent selects and opens it (an
  * activity row: the first click selects, a second opens).
  */
-defineRoleWidget("picker", "omp.hub", {
+defineRoleWidget("picker", "continuum.hub", {
 	/** PgUp/PgDn scroll the inspector by five rows (the screen leaves them to the terminal). */
 	key(node, key) {
 		if (key.kind === "release" || (key.id !== "pageUp" && key.id !== "pageDown")) return false;

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The settings window: every setting the host declares, as a `prefs` page
  * set (one page per settings tab plus the installed plugins).
@@ -10,7 +10,7 @@
  * same events. Keys only the program can interpret — typing into a search,
  * a draft or an open menu's filter, Tab between section headings, the provider-limits editor — are
  * handled here first (`onKey`). The search query is also an `input` child
- * (`omp.prefs.search`): Tern draws it as the search field and edits it
+ * (`continuum.prefs.search`): Tern draws it as the search field and edits it
  * natively (a click places the caret; ⇧-arrows, ⌘A and drags select), its
  * edits arriving as `edit` events (`onSearchEdit`).
  */
@@ -26,12 +26,12 @@ import {
 	nativeRendering,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { PREFS_MENU_FOOTER_ROLE, PREFS_SEARCH_ROLE } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import type { PrefsTerm } from "@oh-my-pi/pi-tui/term/painters/prefs-model";
-import { slugify } from "@oh-my-pi/pi-utils";
-import type { TspPrefsControl, TspPrefsProps, TspPrefsRow, TspPrefsSection, TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { PREFS_MENU_FOOTER_ROLE, PREFS_SEARCH_ROLE } from "@swcstudio/continuum-tui/term/painters/prefs";
+import type { PrefsTerm } from "@swcstudio/continuum-tui/term/painters/prefs-model";
+import { slugify } from "@swcstudio/continuum-utils";
+import type { TspPrefsControl, TspPrefsProps, TspPrefsRow, TspPrefsSection, TspSpan } from "@swcstudio/continuum-wire";
 import {
 	editedValues,
 	getSettingDef,
@@ -53,7 +53,7 @@ import "../../styles/settings/settings";
 import { composerShape, composerShapeIds } from "../../styles/composer/shapes";
 import { listKeyId } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
-import type { ShapeTarget } from "@oh-my-pi/snapcompact";
+import type { ShapeTarget } from "@swcstudio/continuum-snapcompact";
 import { ComposerShapePreview, type PreviewStatusSource, previewStatusChrome } from "../composer-shape-preview";
 import { SnapcompactSamples, SnapcompactShapePreview } from "../panels/snapcompact-shape-preview";
 import {
@@ -64,14 +64,14 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** The plugins page id. */
 const PLUGINS_PAGE = "plugins";
 /** Role of the status-line preview child. */
-const PREVIEW_ROLE = "omp.prefs.preview.status";
+const PREVIEW_ROLE = "continuum.prefs.preview.status";
 /** Role of an editor drawn in place of the rows. */
-const EDITOR_ROLE = "omp.prefs.editor";
+const EDITOR_ROLE = "continuum.prefs.editor";
 /** Text settings whose values are paths, ids or commands (drawn in mono). */
 const MONO_TEXT_SETTING = /(path|dir|url|endpoint|host|command|model|id)$/i;
 /** Settings whose menus preview the highlighted choice live. */

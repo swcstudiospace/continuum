@@ -4,7 +4,9 @@
  *
  *   bun scripts/continuum/upstream-merge.ts <old-upstream-rev> <new-upstream-rev> [--dry-run]
  *
- * Each file upstream changed is merged three ways with `git merge-file`:
+ * Both upstream revisions are first rewritten with the Continuum rename
+ * (`scripts/rename`), and files this fork removed are ignored. Each file
+ * upstream changed is then merged three ways with `git merge-file`:
  * base = codemod(old), theirs = codemod(new), ours = the working-tree file, so
  * upstream code is never rewritten by hand twice. Only the working tree is
  * written; history, the index and branches are left alone. Run it from the
@@ -15,7 +17,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
+import { deletePaths } from "../rename/compat/distribution";
+import { renameTree } from "../rename/rename";
 import {
 	isSource,
 	isTestOnlyModule,
@@ -32,6 +36,8 @@ const OXFMT = path.resolve(import.meta.dir, "../../node_modules/oxfmt/bin/oxfmt"
 const OXFMT_CONFIG = ".oxfmtrc.json";
 /** Exit status of a process killed by SIGILL: oxfmt's native binding needs AVX2. */
 const SIGILL_EXIT = 132;
+/** Upstream files this fork no longer ships; upstream's changes to them are dropped. */
+const REMOVED: ReadonlySet<string> = new Set(deletePaths);
 /** Files whose facts (exiting macros, aliases, test-only modules) the Rust codemod reads tree-wide. */
 const RUST_FACTS = "macro_rules!|type +[A-Za-z0-9_]+.*=.*(Result|Option)|cfg\\(test\\)";
 
@@ -376,7 +382,11 @@ async function apply(root: string, outcome: Outcome): Promise<void> {
 
 async function merge(oldRev: string, newRev: string, dryRun: boolean, tmp: string): Promise<number> {
 	const root = (await output(["git", "rev-parse", "--show-toplevel"], process.cwd())).toString("utf8").trimEnd();
-	const changes = await changedFiles(root, oldRev, newRev);
+	// Upstream's trees under this fork's names; git takes a tree wherever the revisions are used below.
+	const [oldTree, newTree] = await Promise.all(
+		[oldRev, newRev].map(async rev => (await renameTree(rev, { compat: false, repo: root })).tree),
+	);
+	const changes = (await changedFiles(root, oldTree!, newTree!)).filter(change => !REMOVED.has(change.from));
 	const convert = async (side: Side, rev: string): Promise<Map<string, Version>> => {
 		const absent = side === "old" ? "A" : "D";
 		const files = changes
@@ -401,7 +411,7 @@ async function merge(oldRev: string, newRev: string, dryRun: boolean, tmp: strin
 		]);
 		return new Map([...rust, ...script]);
 	};
-	const [before, after] = await Promise.all([convert("old", oldRev), convert("new", newRev)]);
+	const [before, after] = await Promise.all([convert("old", oldTree!), convert("new", newTree!)]);
 	const context: Context = { root, tmp, converted: { old: before, new: after } };
 	const outcomes: Outcome[] = [];
 	const manual: string[] = [];

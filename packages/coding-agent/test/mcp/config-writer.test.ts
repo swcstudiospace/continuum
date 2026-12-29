@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { validateJsonSchemaValue } from "@oh-my-pi/pi-ai/utils/schema/json-schema-validator";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { validateJsonSchemaValue } from "@swcstudio/continuum-ai/utils/schema/json-schema-validator";
+import { TempDir } from "@swcstudio/continuum-utils";
 import mcpSchema from "../../src/config/mcp-schema.json" with { type: "json" };
 import {
 	addMCPServer,
@@ -37,7 +37,7 @@ describe("config-writer mutations", () => {
 	let dir: TempDir;
 	let filePath: string;
 	beforeEach(() => {
-		dir = TempDir.createSync("omp-mcp-config-");
+		dir = TempDir.createSync("continuum-mcp-config-");
 		filePath = path.join(dir.path(), "mcp.json");
 	});
 	afterEach(() => dir.remove());

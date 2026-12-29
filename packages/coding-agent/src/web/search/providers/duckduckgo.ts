@@ -1,4 +1,4 @@
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import type { QuerySyntax } from "../query";
@@ -8,7 +8,7 @@ import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { browserFetch } from "./browser-page";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
-import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * DuckDuckGo's no-JS HTML search frontend. POST `q=…` to receive a static

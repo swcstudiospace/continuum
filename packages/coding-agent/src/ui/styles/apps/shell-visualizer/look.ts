@@ -1,5 +1,5 @@
 /**
- * `omp.app.shell` (`term.role` of the inspector's `shell` or notice `canvas`
+ * `continuum.app.shell` (`term.role` of the inspector's `shell` or notice `canvas`
  * node): the bash visualizer inspector in the terminal (`term.inspector`).
  * Five header rows (title, view, layer states, key help, playback with the
  * replay clock), the presentation rows scrolled into the space left, then —
@@ -7,17 +7,17 @@
  * scrolling pane at most a third of the screen tall. Every row is cut at the
  * width. Without a presentation: the notice.
  */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import type { ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import type { ShellVizPresentation } from "@swcstudio/continuum-wire";
 import { SHELL_VIZ_LAYERS, type ShellVisualizerModel } from "../../../apps/shell-visualizer/model";
 import { shellVizRows, shellVizText } from "../../tools/shell-viz";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal role of the inspector node. */
-export const INSPECTOR_ROLE = "omp.app.shell";
+export const INSPECTOR_ROLE = "continuum.app.shell";
 
 /** What the inspector shows without a presentation. */
 export const NO_PRESENTATION: readonly string[] = ["No complete bash command available", "Escape closes"];

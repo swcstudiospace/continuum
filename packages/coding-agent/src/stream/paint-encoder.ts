@@ -1,7 +1,7 @@
 /**
  * Presented terminal frames → stream screen frames.
  *
- * Both consumers of a session's screen — the live `omp stream` publisher and
+ * Both consumers of a session's screen — the live `continuum stream` publisher and
  * the `/record` recorder — observe the frames the terminal renderer presents
  * ({@link StreamFrameSource}) and need the same thing out of
  * them: rows reduced to the stream-safe ANSI subset, secrets redacted, and the
@@ -9,11 +9,11 @@
  * consumer last emitted. {@link StreamPaintEncoder} owns that pipeline;
  * callers only decide when to drain it and where the frames go.
  */
-import { STREAM_HISTORY_LIMIT, type StreamRow } from "@oh-my-pi/pi-wire";
-import type { PresentedFrame } from "@oh-my-pi/pi-tui";
+import { STREAM_HISTORY_LIMIT, type StreamRow } from "@swcstudio/continuum-wire";
+import type { PresentedFrame } from "@swcstudio/continuum-tui";
 import type { StreamScreenFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const IMAGE_PLACEHOLDER = "\u{10eeee}";
 

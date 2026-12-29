@@ -1,8 +1,8 @@
 import * as path from "node:path";
 import * as vm from "node:vm";
-import { $which } from "@oh-my-pi/pi-utils";
-import { type Document, parseHTML } from "@oh-my-pi/pi-utils/dom";
-import { Marked } from "@oh-my-pi/pi-utils/marked";
+import { $which } from "@swcstudio/continuum-utils";
+import { type Document, parseHTML } from "@swcstudio/continuum-utils/dom";
+import { Marked } from "@swcstudio/continuum-utils/marked";
 import { PYTHON_INTERRUPT_EVENT_ENV, WindowsInterruptEvent } from "../../src/eval/py/windows-interrupt";
 import { compactionEntryLabel } from "../../src/session/compaction/transcript-label";
 import { portableCompactionSymbols } from "../../src/session/compaction/portable-symbols";
@@ -44,7 +44,7 @@ export function spawnRunner(): PyRunner {
 	const env: Record<string, string | undefined> = { ...process.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" };
 	const interruptEvent =
 		process.platform === "win32"
-			? WindowsInterruptEvent.create(`Local\\omp-test-python-interrupt-${process.pid}-${++runnerCount}`)
+			? WindowsInterruptEvent.create(`Local\\continuum-test-python-interrupt-${process.pid}-${++runnerCount}`)
 			: null;
 	if (interruptEvent) env[PYTHON_INTERRUPT_EVENT_ENV] = interruptEvent.name;
 	const proc = Bun.spawn([pythonPath, "-u", runnerPath], {
@@ -183,8 +183,8 @@ export function renderExportViewer(
 	const context = vm.createContext({
 		window,
 		document,
-		ompMarkdown: { Marked },
-		ompCompactionEntryLabel: (entry: Parameters<typeof compactionEntryLabel>[0]) =>
+		continuumMarkdown: { Marked },
+		continuumCompactionEntryLabel: (entry: Parameters<typeof compactionEntryLabel>[0]) =>
 			compactionEntryLabel(entry, portableCompactionSymbols),
 		hljs: { getLanguage: () => false, highlight: () => ({ value: "" }), highlightAuto: () => ({ value: "" }) },
 		URL,

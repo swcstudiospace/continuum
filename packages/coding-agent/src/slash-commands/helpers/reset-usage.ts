@@ -1,16 +1,16 @@
 /**
- * Shared helpers for `/usage reset` (TUI selector + ACP) and `omp usage reset`:
+ * Shared helpers for `/usage reset` (TUI selector + ACP) and `continuum usage reset`:
  * turn the live per-account reset-credit status into rows, resolve a typed
  * `<provider>/<credential id>` target, and map a redeem outcome code to a
  * human message.
  */
-import { groupResetCreditsByClears, type UsageResetCredit } from "@oh-my-pi/pi-ai";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { CLI_NAME, sanitizeText } from "@oh-my-pi/pi-utils";
+import { groupResetCreditsByClears, type UsageResetCredit } from "@swcstudio/continuum-ai";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { CLI_NAME, sanitizeText } from "@swcstudio/continuum-utils";
 import type { ResetCreditAccountStatus, ResetCreditRedeemOutcome, ResetCreditTarget } from "../../session/auth-storage";
 import type { ResetUsageAccount } from "../../modes/view-model/overlays/reset-usage-selector";
 import { formatUsageResetWindow, summarizeUsageResetCredits } from "../../session/usage-display";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CODEX_PROVIDER_ID = "openai-codex";
 const CLAUDE_PROVIDER_ID = "anthropic";

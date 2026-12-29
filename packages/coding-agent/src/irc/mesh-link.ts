@@ -1,14 +1,14 @@
 /**
  * Instance side of the agent mesh (see `mesh-protocol.ts`): joins the
  * daemon's global room, mirrors its roster, sends messages to agents of other
- * omp instances (any project) and hands theirs to the local {@link IrcBus}.
+ * continuum instances (any project) and hands theirs to the local {@link IrcBus}.
  *
  * Bound to the interactive or RPC main session's settings by {@link bindAgentMesh};
  * without a daemon (or one lacking the `agents` module) the mesh stays empty
  * and every remote send fails with a clear receipt.
  */
 import type { IrcDeliveryReceipt } from "./irc-types";
-import { isRecord, logger, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, toError } from "@swcstudio/continuum-utils";
 import type { AgentSession } from "../session/agent-session";
 import { canonicalProjectDir, daemonClient } from "../daemon/client";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE } from "../daemon/protocol";
@@ -27,7 +27,7 @@ import {
 	type MeshUp,
 	type PeerAddress,
 } from "./mesh-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Wakes one remote instance may cause here per {@link WAKE_WINDOW_MS}; beyond it, sends are refused. */
 const WAKE_BUDGET = 20;

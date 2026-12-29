@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test, vi } from "bun:test";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { fullscreenMenuView } from "../../../../src/modes/controllers/selector-views";
 import { nativeShell } from "../../../helpers/native-shell";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { SessionSelectorEntry } from "../../../../src/modes/view-model/overlays/session-selector";
 import { SessionSelector, sessionSelectorFocus } from "../../../../src/ui/overlays/pickers/session-selector";
 import { Shell } from "../../../../src/ui/shell/shell";
@@ -47,7 +47,7 @@ test("terminal rename preserves the query on cancel and updates search matches o
 	const selected = mk(1, "Quartz", "first message");
 	const picked = vi.fn();
 	const renamed = vi.fn(async (_session: SessionSelectorEntry, title: string) => title);
-	await shell.start({ theme: currentTheme, driver: term.options, role: "omp.session" });
+	await shell.start({ theme: currentTheme, driver: term.options, role: "continuum.session" });
 	try {
 		shell.overlays.show(
 			() =>
@@ -179,7 +179,7 @@ test("in a Tern with program stylesheets, the list stays folded and Show graph p
 		{ focus: sessionSelectorFocus },
 	);
 	const shown = (): TspPickerProps => ui.node("picker").p;
-	const popover = () => ui.surface().layer.find(node => node.p.role === "omp.overlay.sessions.graph");
+	const popover = () => ui.surface().layer.find(node => node.p.role === "continuum.overlay.sessions.graph");
 	const action = (label: string): void => {
 		const button = shown().actions!.find(candidate => candidate.label === label)!;
 		ui.send({ ev: "action", sf: ui.sf, id: ui.node("picker").id, act: button.id });
@@ -192,7 +192,7 @@ test("in a Tern with program stylesheets, the list stays folded and Show graph p
 	// The graph opens over the still-folded list, holding every session of the family.
 	expect(popover()).toBeDefined();
 	expect(shown().items!.map(item => item.label)).toEqual(["Rewound"]);
-	expect(ui.stylesheets().get("omp-session-graph")).toContain(".sg-fork");
+	expect(ui.stylesheets().get("continuum-session-graph")).toContain(".sg-fork");
 	// One row per session, root first; the root's older fork opens the next lane and closes it on the next row,
 	// then the newer one (the line went on along it) goes on down the root's lane.
 	const rows = ui

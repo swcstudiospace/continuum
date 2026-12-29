@@ -2,10 +2,10 @@
  * The programs a shell run started, read from its trace: the Tape's breakdown of a `bash` call into the
  * binaries and utilities it ran, when each began and ended, and how each went.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { ShellTrace, ShellTraceNode, ShellTraceResolved, TspTapeCommand } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { ShellTrace, ShellTraceNode, ShellTraceResolved, TspTapeCommand } from "@swcstudio/continuum-wire";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Which resolutions the Tape lists: programs and utilities, not the shell's builtins, functions or bare assignments. */
 const PROGRAMS: Record<ShellTraceResolved, boolean> = {

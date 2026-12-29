@@ -11,14 +11,14 @@
  * - exchangeToken(): Exchange authorization code for tokens
  */
 import * as os from "node:os";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { timingSafeEqual } from "../../auth-gateway/http";
 import * as AIError from "../../error";
 import * as nativeSchemeCallback from "./native-scheme-callback";
 import type { NativeSchemeCallbackReceiver } from "./native-scheme-callback";
 import templateHtml from "./oauth.html" with { type: "text" };
 import type { OAuthController, OAuthCredentials } from "./types";
-import { type Returned, first, forInKeys, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, forInKeys, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_TIMEOUT = 300_000;
 const DEFAULT_HOSTNAME = "localhost";
@@ -627,7 +627,7 @@ export abstract class OAuthCallbackFlow {
 	 * - {@link LAUNCH_PATH} (`/launch`) — 302 to the pending authorization URL so
 	 *   viewport-safe copy targets can survive TUI truncation.
 	 *
-	 * `callbackPath` wins any collision: an OMP config that pins the provider
+	 * `callbackPath` wins any collision: an CONTINUUM config that pins the provider
 	 * redirect at `/launch` (via `oauth.callbackPath` or a loopback
 	 * `oauth.redirectUri`) must resolve the callback normally rather than
 	 * self-redirect. `#startCallbackServer` also suppresses `launchUrl` in that

@@ -6,14 +6,14 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { type AgentRef, AgentRegistry, agentTranscriptStorage } from "../registry/agent-registry";
 import { ensurePersistedRoster, isSessionTreeRef } from "../registry/persisted-agents";
 import { CHANGE_JOURNAL_FILE } from "../session/artifacts-dir-entries";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { listSubSessionFiles } from "../session/sub-sessions";
 import type { ResolveContext } from "./types";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const extraArtifactsDirs = new Set<string>();
 /** Deepest nesting `sessionFilesFromDisk` descends below an artifacts dir. */

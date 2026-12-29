@@ -9,8 +9,8 @@
  * `skill://` and `attachment://`. Every other scheme is missing there.
  */
 import * as fs from "node:fs/promises";
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
-import { SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils";
+import type { ToolTier } from "@swcstudio/continuum-agent-core";
+import { SHELL_PROCESS_SELECTOR } from "@swcstudio/continuum-utils";
 import { getActiveSkills } from "../extensibility/skills";
 import { LocalProtocolHandler, resolveLocalRoot } from "../internal-urls/local-protocol";
 import { InternalUrlRouter } from "../internal-urls/router";
@@ -19,7 +19,7 @@ import { resolveCliEntryCmd } from "../subprocess/worker-client";
 import { TIER_RANK } from "../tools/approval";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { type ShellProcessSpec, shellProcessArgs } from "./shell-process-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The program and arguments that run `spec` as a shell process of this build. */
 export function shellProcessCommand(spec: ShellProcessSpec): { application: string; args: string[] } {

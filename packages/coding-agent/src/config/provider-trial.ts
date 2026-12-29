@@ -3,17 +3,17 @@
  * a provider that breaks the model catalog must not stop them: each is first registered in a throwaway registry, which
  * then builds the whole catalog as the gateway does. Sessions do not run this.
  */
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { unregisterOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import { setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { logger } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { unregisterOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import { setProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { logger } from "@swcstudio/continuum-utils";
 import { ModelRegistry, type ProviderConfigInput } from "./model-registry";
 import { isCommandConfigValue, resolveConfigValue } from "./resolve-config-value";
 import type { Settings } from "./settings";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface ProviderRegistration {
 	name: string;

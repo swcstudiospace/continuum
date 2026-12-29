@@ -17,7 +17,7 @@ import type { ImageRequest, ImageRows, ImageSource } from "../driver/images/stor
 import type { UiKind, UiNode } from "../node";
 import { type Accessor, computed, createRoot, signal } from "../reactive";
 import type { Theme } from "../theme/contract";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A cell position inside a block. */
 export interface Cell {

@@ -17,9 +17,9 @@
  * practice (`:event-type`, `:message-type`, `:content-type`, `:exception-type`).
  */
 
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import * as AIError from "../error";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PRELUDE_LEN = 8;
 const PRELUDE_CRC_LEN = 4;

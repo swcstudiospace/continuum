@@ -49,7 +49,7 @@ import * as spotlightSettings from "../spotlight/settings";
 import * as perfSettings from "../perf/settings";
 import * as auxiliaryModelPolicy from "./auxiliary-model-policy";
 import * as continuumSettings from "../continuum/settings";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const DOMAINS: readonly Readonly<Record<string, unknown>>[] = [
 	configModelSettings,

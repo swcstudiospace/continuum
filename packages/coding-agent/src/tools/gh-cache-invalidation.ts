@@ -5,14 +5,22 @@
  * are handled after a 0 exit, once their destination is resolvable (`invalidateGithubCacheForBashResult`).
  */
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { logger } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { logger } from "@swcstudio/continuum-utils";
 import { parseGitUrl } from "../extensibility/plugins/git-url";
 import { formatRepoRef, parsePositiveDecimalInt } from "./gh-common";
 import { invalidateAllForNumber, invalidateAllForRepo, invalidatePullRequestsForRepo } from "./github-cache";
 import { isGitlabHostSegment } from "../utils/gitlab";
 import { tokenizeShellSegments } from "./shell-tokenize";
-import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 function words(list: string): string[] {
 	return list.trim().split(/\s+/);

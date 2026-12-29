@@ -1,6 +1,6 @@
 /** Where a session keeps its Cosmo graph: `custom` entries of the session file. */
-import { Cosmo } from "@oh-my-pi/pi-continuum/cosmo/index";
-import { isTransitionRecord, type TransitionRecord } from "@oh-my-pi/pi-continuum/cosmo/records";
+import { Cosmo } from "@swcstudio/continuum-kernel/cosmo/index";
+import { isTransitionRecord, type TransitionRecord } from "@swcstudio/continuum-kernel/cosmo/records";
 import type { SessionEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
 

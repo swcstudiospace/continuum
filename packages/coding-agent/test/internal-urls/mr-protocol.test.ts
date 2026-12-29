@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { resetDefaultGitlabProjectMemoForTests } from "@oh-my-pi/pi-coding-agent/tools/glab-mr";
-import { resetForTests as resetCacheForTests } from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { formatGlabFailure, gitlab } from "@oh-my-pi/pi-coding-agent/utils/gitlab";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { resetDefaultGitlabProjectMemoForTests } from "@swcstudio/continuum-coding-agent/tools/glab-mr";
+import { resetForTests as resetCacheForTests } from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { formatGlabFailure, gitlab } from "@swcstudio/continuum-coding-agent/utils/gitlab";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const diffText = `diff --git a/src/one.ts b/src/one.ts
 --- a/src/one.ts
@@ -25,7 +25,7 @@ const secondSection = diffText.slice(diffText.indexOf("diff --git a/src/two.ts")
 const updatedDiffText = diffText.replaceAll("src/one.ts", "src/current.ts").replace("-one\n+uno", "-old\n+new");
 
 const ENV_KEYS = [
-	"OMP_GITHUB_CACHE_DB",
+	"CONTINUUM_GITHUB_CACHE_DB",
 	"GITLAB_TOKEN",
 	"GITLAB_ACCESS_TOKEN",
 	"OAUTH_TOKEN",
@@ -44,7 +44,7 @@ beforeEach(async () => {
 		savedEnv[key] = process.env[key];
 		delete process.env[key];
 	}
-	process.env.OMP_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
 	process.env.GITLAB_TOKEN = "test-token";
 	process.env.GITLAB_HOST = "gitlab.example.com";
 	// Empty dir: no glab config.yml hosts unless a test writes one.

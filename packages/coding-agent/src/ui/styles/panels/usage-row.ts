@@ -4,9 +4,9 @@
  * A step caption (`› Ran the tests`, accent marker and muted italics) takes its
  * own line between the blank row and the metrics.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, wrap } from "@swcstudio/continuum-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import type { UsageMetric } from "../../overlays/panels/usage-row";
@@ -27,9 +27,9 @@ function metricLines(node: UiNode, cx: PaintContext): string[] {
 	return wrap(theme.fg("dim", strip), Math.max(1, cx.width - 2 * paddingX)).map(line => pad + line);
 }
 
-defineRolePainter("row", "omp.usage.turn", (node, cx): Block => ({ rows: ["", ...metricLines(node, cx)] }));
+defineRolePainter("row", "continuum.usage.turn", (node, cx): Block => ({ rows: ["", ...metricLines(node, cx)] }));
 
-defineRolePainter("col", "omp.usage.step", (node, cx): Block => {
+defineRolePainter("col", "continuum.usage.step", (node, cx): Block => {
 	const [caption, metrics] = node.children();
 	if (!caption || !metrics) return { rows: [] };
 	const paddingX = terminalPaddingX();

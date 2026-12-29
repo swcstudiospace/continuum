@@ -3,15 +3,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 let tempDir = "";
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const HISTORY_STORAGE_MODULE = path.resolve(import.meta.dir, "../src/session/history-storage.ts");
 const AGENT_STORAGE_MODULE = path.resolve(import.meta.dir, "../src/session/agent-storage.ts");
 
-async function freshStorage(prefix = "omp-history-write-through-"): Promise<HistoryStorage> {
+async function freshStorage(prefix = "continuum-history-write-through-"): Promise<HistoryStorage> {
 	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
 	const dbPath = path.join(tempDir, "history.db");
 	HistoryStorage.close();
@@ -105,7 +105,7 @@ describe("HistoryStorage deferred writes", () => {
 
 describe("storage process-exit cleanup", () => {
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-storage-exit-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-storage-exit-"));
 	});
 
 	const historyPath = () => path.join(tempDir, "history.db");
@@ -115,7 +115,7 @@ describe("storage process-exit cleanup", () => {
 
 	async function childScript(...commands: string[]): Promise<string> {
 		const script = [
-			'import { postmortem } from "@oh-my-pi/pi-utils";',
+			'import { postmortem } from "@swcstudio/continuum-utils";',
 			`import { HistoryStorage } from ${JSON.stringify(HISTORY_STORAGE_MODULE)};`,
 			`import { AgentStorage } from ${JSON.stringify(AGENT_STORAGE_MODULE)};`,
 			"postmortem.installProcessHandlers();",

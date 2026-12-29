@@ -1,16 +1,16 @@
 /**
  * Browser WebSocket wrapper for collab live-session sharing (vendored mirror
- * of `@oh-my-pi/pi-coding-agent/src/collab/relay-client.ts` semantics).
+ * of `@swcstudio/continuum-coding-agent/src/collab/relay-client.ts` semantics).
  *
  * Connects to a relay room, seals/opens AES-GCM frames, and reconnects with
  * exponential backoff. Guests survive host-drop teardown while the host recreates the room.
  */
 
-import type { GuestFrame, HostFrame, RelayControlMessage } from "@oh-my-pi/pi-wire";
-import { RelayRetry } from "@oh-my-pi/pi-wire/relay-retry";
+import type { GuestFrame, HostFrame, RelayControlMessage } from "@swcstudio/continuum-wire";
+import { RelayRetry } from "@swcstudio/continuum-wire/relay-retry";
 import { open, seal } from "./codec";
 import { packEnvelope, unpackEnvelope } from "./link";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const RELAY_CLOSE_REASONS: Record<number, string> = {
 	4001: "room closed",

@@ -606,7 +606,7 @@ impl X11Input {
 		let start = Instant::now();
 		let retry_at = start + budget.mul_f32(0.4);
 		let mut retried = false;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			// The request is out: a cancel or press still lets the WM finish
 			// it, so the hand-back sees the move and undoes it.
 			if let Err(error) = control::check().and_then(|()| self.check_user()) {
@@ -659,7 +659,7 @@ impl X11Input {
 		if ewmh && let Some(previous) = previous_active.filter(|&previous| previous != window) {
 			let _ = wm.restore_activation(previous, window);
 			let deadline = Instant::now() + FOREGROUND_RESTORE_BUDGET;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(Instant::now() < deadline
 					&& (wm.active_window() == Some(window) || wm.is_focused(window, false)))
 				{
@@ -1012,7 +1012,7 @@ impl X11Input {
 	/// ([`Wm::keyboard_grab_is_owned_by`]).
 	fn check_keyboard_grab(&self, target: Window) -> CoreResult<()> {
 		let deadline = Instant::now() + KEYBOARD_GRAB_WAIT;
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;
 			let wm = self.wm();
 			let window = wm
@@ -1022,7 +1022,7 @@ impl X11Input {
 				.conn
 				.grab_keyboard(false, window, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)
 				.map_err(input_failed)?;
-			// Sent with the grab, so the user's own keys go to omp for one
+			// Sent with the grab, so the user's own keys go to continuum for one
 			// round trip at most; it does nothing when the grab failed.
 			let ungrab = self
 				.conn
@@ -1770,7 +1770,7 @@ mod tests {
 		assert_eq!(isolated(Ok(()), disturbed()).unwrap_err().message, "focus moved");
 	}
 
-	/// Starts its own `Xvfb`: `cargo test -p omp-natives -- --ignored
+	/// Starts its own `Xvfb`: `cargo test -p continuum-natives -- --ignored
 	/// typing_user`.
 	#[test]
 	#[ignore = "starts Xvfb"]
@@ -2010,7 +2010,7 @@ mod tests {
 	/// A press outside the open popups of the window's process is refused,
 	/// in the background and in takeover; inside one of them, with no popup,
 	/// or a plain move, it goes on. Starts its own `Xvfb`: `cargo test -p
-	/// omp-natives -- --ignored open_popup`.
+	/// continuum-natives -- --ignored open_popup`.
 	#[test]
 	#[ignore = "starts Xvfb"]
 	fn a_press_outside_an_open_popup_is_refused() {
@@ -2150,7 +2150,7 @@ mod tests {
 	/// `XTest` text reaches the focused window with Caps Lock, a locked
 	/// Control and the second layout group cleared, and the user's locks and
 	/// group are back afterwards. Starts its own `Xvfb` and runs `setxkbmap`:
-	/// `cargo test -p omp-natives -- --ignored neutral_keyboard`.
+	/// `cargo test -p continuum-natives -- --ignored neutral_keyboard`.
 	#[test]
 	#[ignore = "starts Xvfb"]
 	fn xtest_text_types_through_a_neutral_keyboard_state() {
@@ -2375,7 +2375,7 @@ mod tests {
 	/// keyboard, which then gets none of them; they go to a grabbing popup of
 	/// the target's own process, as desktop keys go to any grab, and to the
 	/// focused window once the grab ends. Starts its own `Xvfb`: `cargo test
-	/// -p omp-natives -- --ignored keyboard_grab`.
+	/// -p continuum-natives -- --ignored keyboard_grab`.
 	#[test]
 	#[ignore = "starts Xvfb"]
 	fn xtest_keys_refuse_another_clients_keyboard_grab() {

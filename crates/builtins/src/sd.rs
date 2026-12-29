@@ -238,7 +238,7 @@ fn build_regex(pattern: &str, flags: &str) -> Result<Regex, regex::Error> {
 fn check_captures(replacement: &str) -> Result<(), String> {
 	let bytes = replacement.as_bytes();
 	let mut at = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'$', &bytes[at..]) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memchr(b'$', &bytes[at..]) {
 		Some(offset) => {
 		let start = at + offset + 1;
 		at = start;
@@ -302,7 +302,7 @@ fn ambiguous_capture(replacement: &str, start: usize, len: usize, digits: usize)
 fn unescape(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut rest = input;
-	omp_continuum::unfold(|| match rest.find('\\') {
+	continuum_kernel::unfold(|| match rest.find('\\') {
 		Some(at) => {
 		out.push_str(&rest[..at]);
 		let escape = &rest[at + 1..];

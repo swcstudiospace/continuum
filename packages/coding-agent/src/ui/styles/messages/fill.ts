@@ -2,9 +2,9 @@
  * Shared row helpers of the transcript message looks: backgrounds that
  * survive nested resets, padded text blocks and hex foregrounds.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { padTo, replaceTabs, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { padTo, replaceTabs, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { terminalPaddingX } from "../terminal-padding";
 
 const BG_RESET = /\x1b\[(?:0|49)m/g;
@@ -37,7 +37,7 @@ export function fillRow(theme: Theme, key: string, row: string, width: number): 
 	return `${open}${padded.replace(BG_RESET, `$&${open}`)}\x1b[49m`;
 }
 
-const kResolved = Symbol("omp.messages.resolved-themes");
+const kResolved = Symbol("continuum.messages.resolved-themes");
 
 interface ResolvedHolder {
 	[kResolved]?: Map<string, Theme>;

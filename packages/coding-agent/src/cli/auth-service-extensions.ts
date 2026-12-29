@@ -1,6 +1,6 @@
 import type { ExtensionDiscoveryOptions } from "../extensibility/extensions/session-discovery";
 
-/** Extension flags of `omp auth-broker` and `omp auth-gateway`, as `omp usage` takes them. */
+/** Extension flags of `continuum auth-broker` and `continuum auth-gateway`, as `continuum usage` takes them. */
 export interface AuthServiceExtensionFlags {
 	/** CLI `-e <path>` extension paths to load. */
 	extensions?: string[];
@@ -10,7 +10,7 @@ export interface AuthServiceExtensionFlags {
 
 /**
  * The extensions the broker and the gateway load: installed and project ones as a session discovers them, plus
- * `--extension` files. Ambient hooks stay out, as in `omp usage`: they wrap tool calls, and neither service runs any.
+ * `--extension` files. Ambient hooks stay out, as in `continuum usage`: they wrap tool calls, and neither service runs any.
  * An unreadable extension path, a plugin with a malformed manifest or an invalid provider is skipped with a warning,
  * and an extension that fails to load is logged, so one broken extension cannot stop either service.
  */

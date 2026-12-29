@@ -1,8 +1,8 @@
-import type { KeyEvent, Signal, UiEvent, UiNode } from "@oh-my-pi/pi-tui";
-import { signal } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
-import { widgetFor, widgetState } from "@oh-my-pi/pi-tui/term/widgets";
+import type { KeyEvent, Signal, UiEvent, UiNode } from "@swcstudio/continuum-tui";
+import { signal } from "@swcstudio/continuum-tui";
+import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { decodeKey } from "@swcstudio/continuum-tui/driver/input/keys";
+import { widgetFor, widgetState } from "@swcstudio/continuum-tui/term/widgets";
 import type { AutocompleteItem, AutocompleteProvider } from "../../../src/ui/composer";
 
 /** Raw sequences of named keys (kitty keyboard protocol active). */

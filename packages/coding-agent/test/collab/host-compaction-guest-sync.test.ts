@@ -7,22 +7,22 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, type Mock, spyOn } from "bun:test";
 import * as os from "node:os";
-import { Agent, type AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TOOL_EXECUTION_START_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { tryAcquireSessionLease } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { refreshDirsFromEnv, TempDir } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TOOL_EXECUTION_START_CUSTOM_TYPE } from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { tryAcquireSessionLease } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { refreshDirsFromEnv, TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { defer, guestContext, hostContext, runDeferred, startHost, until } from "../helpers/tcodingagen21";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./helpers/in-memory-relay";
 
-// The guest writes its replica under getConfigRootDir(): keep it out of the real ~/.omp.
+// The guest writes its replica under getConfigRootDir(): keep it out of the real ~/.continuum.
 const homeDir = TempDir.createSync("pi-collab-guest-home-");
 const authStorage = createInMemoryAuthStorage();
 let modelRegistry: ModelRegistry;
@@ -135,7 +135,7 @@ describe("collab host compaction → guest sync (#9781)", () => {
 		const replicaId = session.sessionManager.getSessionId();
 		expect(replicaId).not.toBe(hostManager.getSessionId());
 		expect(session.sessionManager.getHeader()?.parentSession).toBe(hostManager.getSessionId());
-		// `omp gc` probes this lease: an idle joined guest's replica is live.
+		// `continuum gc` probes this lease: an idle joined guest's replica is live.
 		const leaseFree = () => {
 			const probe = tryAcquireSessionLease(replicaId);
 			probe?.release();

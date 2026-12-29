@@ -1,13 +1,13 @@
 import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import * as loopCondition from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
-import type { LoopConditionVerdict } from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
-import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import * as loopCondition from "@swcstudio/continuum-coding-agent/modes/loop-condition";
+import type { LoopConditionVerdict } from "@swcstudio/continuum-coding-agent/modes/loop-condition";
+import { cfgLoopMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("InteractiveMode loop auto-submit", () => {

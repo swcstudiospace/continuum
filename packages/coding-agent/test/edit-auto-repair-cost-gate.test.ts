@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { Api, AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { attemptEditAutoRepair } from "@oh-my-pi/pi-coding-agent/edit/auto-repair";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CostCapError, CostGate } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
-import type { ModelUsageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Api, AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { attemptEditAutoRepair } from "@swcstudio/continuum-coding-agent/edit/auto-repair";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CostCapError, CostGate } from "@swcstudio/continuum-coding-agent/session/cost-gate";
+import type { ModelUsageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const PREV = ["export function beta(b: number): number {", "\tconst doubled = b * 2;", "\treturn doubled;", "}"].join(
@@ -66,7 +66,7 @@ afterEach(() => {
 
 /** Run one auto-repair of a broken file; `respond` answers each provider call (1-based). */
 async function repairWith(session: ToolSession, respond: (call: number) => AssistantMessage) {
-	using tempDir = TempDir.createSync("omp-edit-repair-");
+	using tempDir = TempDir.createSync("continuum-edit-repair-");
 	const filePath = path.join(tempDir.path(), "sample.ts");
 	await Bun.write(filePath, BROKEN);
 	let providerCalls = 0;
@@ -126,7 +126,7 @@ describe("edit auto-repair", () => {
 	}, 20_000);
 
 	it("repairs a parse regression on disk when the file is untouched during repair", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, BROKEN);
 		let writethroughCalls = 0;
@@ -155,7 +155,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("skips writing the repair when the file changes concurrently on disk", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, BROKEN);
 		const concurrentSave = "export function beta(b: number): number {\n\treturn b * 3;\n}\n";
@@ -180,7 +180,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("skips writing the repair when the file is atomically replaced via rename during repair", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		const siblingPath = path.join(tempDir.path(), "sample.ts.tmp");
 		await Bun.write(filePath, BROKEN);
@@ -206,7 +206,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("skips writing the repair when a UTF-8 BOM is added on disk during repair", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, BROKEN);
 		const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(BROKEN)]);
@@ -230,7 +230,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("skips writing the repair when the file is deleted from disk during repair", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, BROKEN);
 		let writethroughCalls = 0;
@@ -253,7 +253,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("tells the caller to re-read instead of emitting a stale parse warning when EditTool skips repair", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, PREV);
 		const concurrentSave = "export function beta(b: number): number {\n\treturn b * 5;\n}\n";
@@ -284,7 +284,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("decodes BOM-marked UTF-16LE bytes before checking whether the file still has a parse regression", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		const utf16Bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(PREV, "utf16le")]);
 		await Bun.write(filePath, utf16Bytes);
@@ -308,7 +308,7 @@ describe("edit auto-repair", () => {
 	});
 
 	it("returns skipped when the file changes on disk during repair even if the repair model returns a rejected candidate", async () => {
-		using tempDir = TempDir.createSync("omp-edit-repair-");
+		using tempDir = TempDir.createSync("continuum-edit-repair-");
 		const filePath = path.join(tempDir.path(), "sample.ts");
 		await Bun.write(filePath, BROKEN);
 		const concurrentSave = "export function beta(b: number): number {\n\treturn b * 5;\n}\n";

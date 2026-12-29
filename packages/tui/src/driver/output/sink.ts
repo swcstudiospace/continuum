@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { STREAM_RESET } from "./ansi";
 import type { OutputSink } from "./writer";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The stream surface a sink writes to (process.stdout satisfies it). */
 export interface TtyStream {
@@ -22,7 +22,7 @@ export interface StreamSinkOptions {
 	 * write makes conhost misplace its viewport).
 	 */
 	readonly conpty?: () => boolean;
-	/** Append every write to this file (debugging; `PI_TUI_WRITE_LOG`). OSC 52 clipboard payloads are logged by length only. */
+	/** Append every write to this file (debugging; `CONTINUUM_TUI_WRITE_LOG`). OSC 52 clipboard payloads are logged by length only. */
 	readonly logPath?: string;
 	/** Called when an asynchronous fd write fails fatally (e.g. `EPIPE`/`EIO`/`EBADF`). */
 	readonly onError?: (error: unknown) => void;

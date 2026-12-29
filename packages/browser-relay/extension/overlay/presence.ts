@@ -1,11 +1,11 @@
 /**
- * What tells you omp is in this tab: the gradient edge, the working tag with its Stop and Open controls, the
+ * What tells you continuum is in this tab: the gradient edge, the working tag with its Stop and Open controls, the
  * needs-input tag, the group pill for a conversation's other tabs, and the toast for a Stop that went nowhere.
  */
 import type { OverlayEvent, TabActivity } from "../messages";
 import { continuumMark, el, icon, skipMotion, svg } from "./dom";
 import type { Point } from "./motion";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The viewport edge a tag hangs from. */
 type Edge = "top" | "bottom";

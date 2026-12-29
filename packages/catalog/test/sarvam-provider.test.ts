@@ -8,15 +8,15 @@ import {
 	type OpenAICompletionsParams,
 	resolveOpenAICompatPolicy,
 	resolveOpenAIRequestSetup,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { sarvamModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { sarvamModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 const BASE_URL = "https://api.sarvam.ai/v2";
 
@@ -36,7 +36,7 @@ function spec(id: string, overrides: Partial<ModelSpec<"openai-completions">> = 
 	};
 }
 
-/** The Chat Completions reasoning fields omp sends for `model`, with thinking at `effort`, off, or unset. */
+/** The Chat Completions reasoning fields continuum sends for `model`, with thinking at `effort`, off, or unset. */
 function reasoningFields(model: Model<"openai-completions">, effort?: Effort | "off"): Record<string, unknown> {
 	const params: OpenAICompletionsParams = { model: model.id, messages: [], stream: true };
 	const policy = resolveOpenAICompatPolicy(
@@ -86,7 +86,7 @@ afterEach(async () => {
 });
 
 async function discover(rows: object[], calls?: string[]) {
-	tempDir ??= await fs.mkdtemp(path.join(os.tmpdir(), "omp-sarvam-"));
+	tempDir ??= await fs.mkdtemp(path.join(os.tmpdir(), "continuum-sarvam-"));
 	return resolveProviderModels(
 		{
 			...sarvamModelManagerOptions({ apiKey: "sk_test", fetch: rosterFetch(rows, calls) }),

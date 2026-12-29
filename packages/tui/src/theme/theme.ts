@@ -2,7 +2,7 @@
  * A theme file resolved at a color depth: SGR per color key, span-token
  * styling, symbols.
  */
-import { adjustHsv, mixHex } from "@oh-my-pi/pi-utils/color";
+import { adjustHsv, mixHex } from "@swcstudio/continuum-utils/color";
 import {
 	BG_DEFAULT,
 	type ColorDepth,
@@ -25,7 +25,7 @@ import {
 	type ThemeJson,
 } from "./schema";
 import { LANGUAGE_BRAND_COLORS, languageKey, ThemeSymbols } from "./symbols";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** How to resolve a theme file. */
 export interface ThemeOptions {

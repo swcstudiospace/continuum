@@ -113,7 +113,7 @@ fn random_name(len: usize) -> String {
 	let state = RandomState::new();
 	let mut out = String::with_capacity(len);
 	let (mut word, mut left) = (0u64, 0u32);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if out.len() >= len {
 			return Some(());
 		}
@@ -472,7 +472,7 @@ impl FifoOpening {
 	fn wait(mut self, token: &CancellationToken) -> io::Result<File> {
 		use std::sync::mpsc::RecvTimeoutError;
 		// `None` once the token cancels the wait.
-		let opened = omp_continuum::unfold(|| {
+		let opened = continuum_kernel::unfold(|| {
 			match self.opened.recv_timeout(POLL_SLICE) {
 				Ok(result) => {
 					self.settled = true;
@@ -1090,7 +1090,7 @@ impl Fs {
 			TEMP_ATTEMPTS
 		};
 		let open = &open;
-		omp_continuum::drive(0..attempts, |mut tries| async move {
+		continuum_kernel::drive(0..attempts, |mut tries| async move {
 			if tries.next().is_none() {
 				return std::ops::ControlFlow::Break(Err(too_many_temps()));
 			}
@@ -1121,7 +1121,7 @@ impl Fs {
 			TEMP_ATTEMPTS
 		};
 		let create = &create;
-		omp_continuum::drive(0..attempts, |mut tries| async move {
+		continuum_kernel::drive(0..attempts, |mut tries| async move {
 			if tries.next().is_none() {
 				return std::ops::ControlFlow::Break(Err(too_many_temps()));
 			}
@@ -1363,7 +1363,7 @@ impl Fs {
 				let target = self.create(to).await?;
 				let (reader, writer) = (&source, &target);
 				let state = (vec![0; COPY_CHUNK], 0u64);
-				let copied = omp_continuum::drive(state, |(mut chunk, copied)| async move {
+				let copied = continuum_kernel::drive(state, |(mut chunk, copied)| async move {
 					let n = match reader.read_async(&mut chunk).await {
 						Ok(n) => n,
 						Err(err) => return std::ops::ControlFlow::Break(Err(err)),

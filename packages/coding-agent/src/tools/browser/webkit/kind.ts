@@ -1,5 +1,5 @@
 /**
- * WebKit mode: omp's own browser engine, ABKit (a patched WPE WebKit), whose
+ * WebKit mode: continuum's own browser engine, ABKit (a patched WPE WebKit), whose
  * host executable runs headless web views and answers Tern's browser protocol
  * over its standard streams (`host.ts`). The engine directory is installed as
  * `~/.o2/lib/abkit`, where Tern looks for it too, and holds the host as
@@ -12,7 +12,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { expandTilde, getWebKitHostPath, parseFlag } from "@oh-my-pi/pi-utils";
+import { expandTilde, getWebKitHostPath, parseFlag } from "@swcstudio/continuum-utils";
 
 /** The host executable's file name inside an engine directory: `ABHost`, on Windows `ABHost.exe`. */
 export function hostExecutableName(platform: NodeJS.Platform): string {
@@ -25,7 +25,7 @@ const VIEWER_NAME = "ABView";
 /** Platforms whose released engines ship {@link VIEWER_NAME} (ABKit's `docs/installing.md`): only there can a downloaded engine show a window. */
 export const VIEWER_PLATFORMS: readonly NodeJS.Platform[] = ["darwin"];
 
-/** Browser kind selecting omp's own WebKit host process. */
+/** Browser kind selecting continuum's own WebKit host process. */
 export interface WebKitKind {
 	kind: "webkit";
 	/** Absolute path of the host executable. */
@@ -36,7 +36,7 @@ export interface WebKitKind {
 
 /** Inputs of {@link resolveWebKitKind}. */
 export interface ResolveWebKitKindOptions {
-	/** `browser.webkit` setting (default true); `PI_BROWSER_WEBKIT=0|1` overrides it. */
+	/** `browser.webkit` setting (default true); `CONTINUUM_BROWSER_WEBKIT=0|1` overrides it. */
 	settingEnabled?: boolean;
 	/** `browser.webkitPath` setting: the engine directory or its host executable. */
 	settingPath?: string;
@@ -74,9 +74,9 @@ function viewerOf(executable: string): string | undefined {
 }
 
 /**
- * Resolve omp's WebKit browser kind, or null when the backend is off or its
+ * Resolve continuum's WebKit browser kind, or null when the backend is off or its
  * host executable is not installed. The executable comes from the first of
- * `PI_BROWSER_WEBKIT_PATH` and the `browser.webkitPath` setting that is set,
+ * `CONTINUUM_BROWSER_WEBKIT_PATH` and the `browser.webkitPath` setting that is set,
  * else from where the engine is installed ({@link getWebKitHostPath}): a
  * location that is set but holds no executable does not fall through to the
  * next. Like `resolveTernKind`, the
@@ -93,8 +93,9 @@ export function resolveWebKitKind(
 	env: Record<string, string | undefined> = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): WebKitKind | null {
-	if (!parseFlag(env.PI_BROWSER_WEBKIT, options?.settingEnabled ?? true)) return null;
-	const location = env.PI_BROWSER_WEBKIT_PATH?.trim() || options?.settingPath?.trim() || getWebKitHostPath(platform);
+	if (!parseFlag(env.CONTINUUM_BROWSER_WEBKIT, options?.settingEnabled ?? true)) return null;
+	const location =
+		env.CONTINUUM_BROWSER_WEBKIT_PATH?.trim() || options?.settingPath?.trim() || getWebKitHostPath(platform);
 	const found = hostExecutableAt(location, platform);
 	if (found === null) return null;
 	const executable = fs.realpathSync.native(found);

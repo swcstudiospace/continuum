@@ -1,9 +1,9 @@
 {
   "type": "module",
-  "name": "@oh-my-pi/collab-web",
+  "name": "@swcstudio/continuum-collab-web",
   "version": "16.3.6",
   "private": true,
-  "description": "Browser guest client and local relay tools for omp collab live sessions",
+  "description": "Browser guest client and local relay tools for continuum collab live sessions",
   "homepage": "https://github.com/swcstudiospace/continuum",
   "author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
   "license": "AGPL-3.0-only",
@@ -38,10 +38,10 @@
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
   },
   "dependencies": {
-    "@oh-my-pi/omp-stats": "catalog:",
-    "@oh-my-pi/pi-continuum": "catalog:",
-    "@oh-my-pi/pi-utils": "catalog:",
-    "@oh-my-pi/pi-wire": "catalog:",
+    "@swcstudio/continuum-stats": "catalog:",
+    "@swcstudio/continuum-kernel": "catalog:",
+    "@swcstudio/continuum-utils": "catalog:",
+    "@swcstudio/continuum-wire": "catalog:",
     "lucide-react": "catalog:",
     "katex": "catalog:",
     "react": "catalog:",

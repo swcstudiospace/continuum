@@ -9,10 +9,10 @@ import {
 	type EndpointObservations,
 	type EndpointTypeDetection,
 	endpointProbePlan,
-} from "@oh-my-pi/pi-catalog/compat/endpoint-detection";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/compat/endpoint-detection";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 import { withModelDiscoveryTimeout } from "./model-provider-discovery";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Per-GET budget: a reachable engine answers its listing in milliseconds; a slow host stays untyped. */
 const ENDPOINT_PROBE_TIMEOUT_MS = 3_000;

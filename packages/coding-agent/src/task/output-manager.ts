@@ -13,14 +13,14 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isWindowsReservedBasename } from "@oh-my-pi/pi-utils";
+import { isWindowsReservedBasename } from "@swcstudio/continuum-utils";
 import { ADVISOR_TRANSCRIPT_STEM, JSONL_SUFFIX } from "../advisor/transcript-names";
 import type { Settings } from "../config/settings";
 import { RESERVED_AGENT_IDS } from "../session/artifacts-dir-entries";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { generateTaskName, sanitizeAgentId } from "./name-generator";
 import { cfgTaskCrossInstance } from "./settings";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Manages agent output ID allocation to ensure uniqueness.

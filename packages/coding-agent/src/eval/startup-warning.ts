@@ -9,7 +9,7 @@ const PYTHON_FIX_HINT =
 
 /**
  * Warning for an enabled Python eval backend with no working interpreter.
- * Disabled backends (`eval.py` / `eval.js`, `PI_PY` / `PI_JS`) are intentional and never reported,
+ * Disabled backends (`eval.py` / `eval.js`, `CONTINUUM_PY` / `CONTINUUM_JS`) are intentional and never reported,
  * and neither is a probe cancelled through `signal`.
  */
 export async function resolvePythonEvalWarning({

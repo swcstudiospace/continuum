@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import type {
 	AgentEndEvent,
 	AgentStartEvent,
@@ -105,7 +105,14 @@ function bridge(cwd = process.cwd()) {
 }
 
 function envelope(cwd = process.cwd()) {
-	return { v: 1, agent: "omp", session_id: sessionId, cwd, project: path.basename(cwd), plugin_version: VERSION };
+	return {
+		v: 1,
+		agent: "omp" /* Warp's name; rename:keep */,
+		session_id: sessionId,
+		cwd,
+		project: path.basename(cwd),
+		plugin_version: VERSION,
+	};
 }
 
 beforeEach(() => {

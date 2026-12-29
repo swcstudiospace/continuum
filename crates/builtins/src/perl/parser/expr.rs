@@ -44,7 +44,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		if min <= P_ARROW { term = self.postfix(term).await?; }
 		// The term so far; each operator consumes it and hands the next round its result.
 		let mut pending = Some(term);
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
 			let mut term = pending.take().expect("every round hands its term on");
 			let token = self.peek();
 			let spelling = self.lex.text(&token);
@@ -73,7 +73,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 				let location = term.location.clone();
 				let mut list = match term.kind { ExprKind::List(list) => list, _ => vec![term] };
 				let mut trailing = false;
-				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 					if !matches!(self.spelling(), b"," | b"=>") { return Ok(std::ops::ControlFlow::Break(())); }
 					self.bump();
 					trailing = !self.can_term();
@@ -104,7 +104,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			if assoc == Assoc::Chain {
 				let mut chain = Vec::new();
 				let mut op = op;
-				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 					let next = self.spelling();
 					let Some((next_op, next_prec, next_assoc)) = infix(next) else { return Ok(std::ops::ControlFlow::Break(())); };
 					if next_prec != prec { return Ok(std::ops::ControlFlow::Break(())); }
@@ -452,7 +452,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		} else {
 			// `my \$x`, `my \\$x`: each backslash takes a reference to the declared variable.
 			let mut references = Vec::new();
-			omp_continuum::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> { match self.eat(b"\\") {
+			continuum_kernel::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> { match self.eat(b"\\") {
 				Some(reference) => {
 				if references.is_empty() { self.declared_reference(reference.location.clone())?; }
 				references.push(reference.location);
@@ -748,7 +748,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let items: Vec<&Expr> = match &args.kind { ExprKind::List(items) => items.iter().collect(), _ => vec![args] };
 			let operation = items.iter().find_map(|item| {
 				let mut item = *item;
-				omp_continuum::unfold(|| match &item.kind {
+				continuum_kernel::unfold(|| match &item.kind {
 					ExprKind::Group(inner) => { item = inner;
 					None
 				}
@@ -841,7 +841,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			at += 1;
 			at = sigil_name_start(src, at);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(src.get(at) == Some(&b'$') && is_deref(src, at + 1, self.lex.utf8)) {
 				return Some(());
 			}
@@ -1104,7 +1104,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 	/// Parse arrows, element selectors and slices immediately following a term.
 	pub(super) async fn postfix(&mut self, base: Expr) -> ResultOf<Expr> {
 		let mut pending = Some(base);
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
 			let mut base = pending.take().expect("every round hands its term on");
 			let token = self.peek();
 			let text = self.lex.text(&token);
@@ -1175,7 +1175,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 	/// cannot take an aggregate.
 	fn bind_diagnostics(&mut self, left: &Expr, right: &Expr, location: &Location) -> ResultOf<()> {
 		let mut target = left;
-		omp_continuum::unfold(|| match &target.kind {
+		continuum_kernel::unfold(|| match &target.kind {
 			ExprKind::Group(inner) => { target = inner;
 			None
 		}
@@ -1384,7 +1384,7 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 		&& !modifiers.contains(&b'r')
 	{
 		let mut target = left;
-		omp_continuum::unfold(|| match &target.kind {
+		continuum_kernel::unfold(|| match &target.kind {
 			ExprKind::Group(inner) => { target = inner;
 			None
 		}
@@ -1407,7 +1407,7 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 		};
 		if state_in_list { return Some("Initialization of state variables in list currently forbidden".into()); }
 		let mut target = left;
-		omp_continuum::unfold(|| match &target.kind {
+		continuum_kernel::unfold(|| match &target.kind {
 			ExprKind::Group(inner) => { target = inner;
 			None
 		}
@@ -1420,7 +1420,7 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 	}
 	if let Binary::AssignOp(compound) = op {
 		let mut target = left;
-		omp_continuum::unfold(|| match &target.kind {
+		continuum_kernel::unfold(|| match &target.kind {
 			ExprKind::Group(inner) => { target = inner;
 			None
 		}
@@ -1512,7 +1512,7 @@ impl PrototypeShape {
 		if atoms.next_if_eq(&b';').is_some() { optional = true; }
 		let mut unary = false;
 		// Breaks with a list prototype's arity, or with `None` once the atoms run out.
-		let list = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Option<Self>>> {
+		let list = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Option<Self>>> {
 			let Some(atom) = atoms.next() else { return Some(std::ops::ControlFlow::Break(None)) };
 			match atom {
 				b';' => { optional = true; unary = false; return Some(std::ops::ControlFlow::Continue(())); }
@@ -1545,7 +1545,7 @@ impl PrototypeShape {
 fn star_barewords(proto: &[u8], args: &mut Expr, block_slot: bool) {
 	let mut stars = Vec::new();
 	let mut atoms = proto.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';');
-	omp_continuum::unfold(|| match atoms.next() {
+	continuum_kernel::unfold(|| match atoms.next() {
 		Some(atom) => {
 		if atom == b'\\' && atoms.next() == Some(b'[') { atoms.find(|&atom| atom == b']'); }
 		stars.push(atom == b'*');
@@ -1583,7 +1583,7 @@ fn check_reference_arguments(proto: &[u8], args: Option<&mut Expr>, block_slot: 
 	let mut problems = Vec::new();
 	let mut atoms = proto.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';');
 	let mut index = 0;
-	omp_continuum::unfold(|| match atoms.next() {
+	continuum_kernel::unfold(|| match atoms.next() {
 		Some(atom) => {
 		index += 1;
 		if matches!(atom, b'@' | b'%') { return Some(()); }

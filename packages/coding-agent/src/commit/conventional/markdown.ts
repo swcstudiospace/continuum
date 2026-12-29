@@ -1,4 +1,4 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { CommitType, ConventionalAnalysis, ConventionalCommit, ConventionalDetail } from "../types";
 import { canonicalCommitType, coerceCommitType, conventionalAnalysis, conventionalCommit } from "./commit-types";
 import { codePointLength, sliceCodePoints } from "./text";
@@ -10,7 +10,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const PREFIX_RE = /^\s*(?:#+\s*)?(?<type>[a-z][a-z0-9-]*)(?:\((?<scope>[^)]+)\))?!?\s*:\s*(?<summary>.+?)\s*$/i;
 const ISSUE_RE = /#\d+(?:\s*-\s*#?\d+)?/g;

@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { buildSessionOptions } from "@oh-my-pi/pi-coding-agent/main";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { buildSessionOptions } from "@swcstudio/continuum-coding-agent/main";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockSessionStream } from "./helpers/Ucodingagen10";
 import { codexResponseEvents, createCodexTestModel, createCodexTestToken } from "../../ai/test/helpers/tai5";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
@@ -87,7 +87,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("creates an agent whose prompt-cache key can differ from provider request lineage", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-sdk-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-sdk-");
 		const options = {
 			providerSessionId: "provider-lineage",
 			providerPromptCacheKey: "cache-affinity",
@@ -221,7 +221,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("initializes a full fork with child request lineage and parent prompt-cache affinity", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-fork-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-fork-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		await withSession(tempDir, { cwd, sessionManager: manager }, session => {
 			expect(manager.getSessionId()).not.toBe(PARENT_ID);
@@ -237,7 +237,7 @@ describe("provider prompt-cache key session affinity", () => {
 		["tools", { toolNames: ["read"] }],
 		["yield", { requireYieldTool: true }],
 	])("does not auto-inherit parent prompt-cache affinity when fork startup changes %s", async (_name, extra) => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-fork-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-fork-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		await withSession(tempDir, { ...extra, cwd, sessionManager: manager }, session => {
 			expect(session.agent.promptCacheKey).toBeUndefined();
@@ -245,7 +245,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("does not pre-pin parent prompt-cache affinity when a scoped model selects the startup route", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-scoped-model-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-scoped-model-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		const authStorage = await AuthStorage.create(tempDir.join("scoped-auth.db"));
 		authStorage.keys.setRuntime(OPENAI_TEST_MODEL.provider, "test-key");
@@ -265,7 +265,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("does not pre-pin parent prompt-cache affinity when --output-schema adds the yield tool", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-output-schema-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-output-schema-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		const authStorage = await AuthStorage.create(tempDir.join("schema-auth.db"));
 		try {
@@ -286,7 +286,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("keeps the parent prompt-cache key across a forced rebuild that reproduces the wire bytes", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-fork-rebuild-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-fork-rebuild-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		await withSession(tempDir, { cwd, sessionManager: manager }, async session => {
 			expect(session.agent.promptCacheKey).toBe(PARENT_ID);
@@ -300,7 +300,7 @@ describe("provider prompt-cache key session affinity", () => {
 	});
 
 	it("drops the parent prompt-cache key from the header once a request after a model switch diverges the prefix", async () => {
-		using tempDir = TempDir.createSync("omp-prompt-cache-fork-diverge-");
+		using tempDir = TempDir.createSync("continuum-prompt-cache-fork-diverge-");
 		const { cwd, manager } = await forkFixture(tempDir);
 		mockSessionStream("ok");
 		await withSession(tempDir, { cwd, sessionManager: manager }, async session => {

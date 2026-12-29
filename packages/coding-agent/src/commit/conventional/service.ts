@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { VcsNumstatEntry } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getCommitCacheDbPath } from "@oh-my-pi/pi-utils";
+import type { VcsNumstatEntry } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getCommitCacheDbPath } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../config/model-registry";
 import { Settings } from "../../config/settings";
 import { cfgCommit } from "../settings";
@@ -19,10 +19,10 @@ import {
 	type CommitInferenceRequest,
 	type CommitInferenceResponse,
 	type CommitProgress,
-	OmpCommitInference,
+	ContinuumCommitInference,
 } from "./inference";
 import { detectRepositoryContext, formatRepositoryContext } from "./repo-context";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options for generating a conventional message from the staged tree. */
 export interface GenerateGitCommitOptions {
@@ -77,7 +77,7 @@ export async function generateGitCommit(options: GenerateGitCommitOptions): Prom
 	const numstat = renderNumstat(numstatEntries);
 	const context = await collectGenerationContext(options.cwd, options.signal);
 
-	const inference = new LazyCommitInference(() => createOmpInference(options, settings, config));
+	const inference = new LazyCommitInference(() => createContinuumInference(options, settings, config));
 	try {
 		const result = await generateConventionalCommit({ diff, stat, numstat, config, inference, context });
 		return { ...result, stagedAll };
@@ -86,11 +86,11 @@ export async function generateGitCommit(options: GenerateGitCommitOptions): Prom
 	}
 }
 
-async function createOmpInference(
+async function createContinuumInference(
 	options: GenerateGitCommitOptions,
 	settings: Settings,
 	config: ConventionalGenerationConfig,
-): Promise<OmpCommitInference> {
+): Promise<ContinuumCommitInference> {
 	options.signal?.throwIfAborted();
 	const authStorage = await discoverAuthStorage(undefined, { settings });
 	try {
@@ -104,7 +104,7 @@ async function createOmpInference(
 		const cache = config.cacheEnabled
 			? await CommitInferenceCache.open(getCommitCacheDbPath(), config.cacheTtlDays)
 			: null;
-		return new OmpCommitInference({
+		return new ContinuumCommitInference({
 			primary,
 			smol,
 			forcePrimaryForEveryRole: options.modelOverride !== undefined,
@@ -168,10 +168,10 @@ async function projectNames(cwd: string): Promise<string[]> {
 }
 
 class LazyCommitInference implements CommitInference {
-	readonly #create: () => Promise<OmpCommitInference>;
-	#instance: Promise<OmpCommitInference> | undefined;
+	readonly #create: () => Promise<ContinuumCommitInference>;
+	#instance: Promise<ContinuumCommitInference> | undefined;
 
-	constructor(create: () => Promise<OmpCommitInference>) {
+	constructor(create: () => Promise<ContinuumCommitInference>) {
 		this.#create = create;
 	}
 

@@ -1,7 +1,7 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { getSecurityContractSchemas } from "./schemas";
 import type { SecurityFinding, SecurityScan, SecurityScanBundle, SecurityScanPlan } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function schemaError(label: string, errors: type.errors): Error {
 	return new Error(`${label} failed schema validation: ${errors.summary}`);

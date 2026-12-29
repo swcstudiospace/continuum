@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createSessionDefaults } from "../helpers/session-defaults";
 
 afterEach(() => {

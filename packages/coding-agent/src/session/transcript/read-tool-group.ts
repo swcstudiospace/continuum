@@ -1,8 +1,8 @@
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { splitUrlScheme } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { splitUrlScheme } from "@swcstudio/continuum-utils";
 import { InternalUrlRouter } from "../../internal-urls/router";
 import { canonicalizeMessage } from "./thinking-display";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Extract the read call's target path. `path` is the canonical arg; `file_path`

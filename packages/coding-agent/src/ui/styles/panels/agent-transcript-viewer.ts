@@ -1,18 +1,18 @@
 /**
- * The transcript viewer in the terminal (`card` role `omp.hub.transcript`),
+ * The transcript viewer in the terminal (`card` role `continuum.hub.transcript`),
  * filling the screen: a rule, the `Agent Hub · <id>` title and the agent's
  * meta, a rule, the transcript scrolled to the rows left (a scrollbar in the
  * last column when it overflows; it follows the end until scrolled up), then
  * the send failure, the draft in a rounded field, the stats, the key hints
  * and a closing rule. The wheel scrolls three rows a notch.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import type {
 	AgentTranscriptViewerModel,
@@ -25,7 +25,7 @@ import "../tools";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, roleOf, termOf } from "./common";
 import { findNode } from "../../node-tree";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const STATUS_COLOR: Readonly<Record<ViewerAgentStatus, string>> = {
 	running: "success",
@@ -213,7 +213,7 @@ function bodyWindow(
 	return out;
 }
 
-defineRolePainter("card", "omp.hub.transcript", (node, cx): Block => {
+defineRolePainter("card", "continuum.hub.transcript", (node, cx): Block => {
 	const model = termOf<{ model: AgentTranscriptViewerModel }>(node).model;
 	if (!model || cx.width <= 0) return EMPTY_BLOCK;
 	const theme = cx.theme;
@@ -232,7 +232,7 @@ defineRolePainter("card", "omp.hub.transcript", (node, cx): Block => {
 	if (stats) footer.push(stats);
 	footer.push(hintLine(theme, model));
 
-	const transcript = findNode(node, child => roleOf(child) === "omp.transcript");
+	const transcript = findNode(node, child => roleOf(child) === "continuum.transcript");
 	let lines = [` ${theme.fg("dim", sanitizeErrorLine(model.placeholder(), Math.max(10, content - 1)))}`];
 	if (transcript) {
 		const painted = transcriptRows(cx, transcript, content);
@@ -260,7 +260,7 @@ defineRolePainter("card", "omp.hub.transcript", (node, cx): Block => {
 	return { rows, hits: [{ row: 0, col: 0, width, height: rows.length, node }] };
 });
 
-defineRoleWidget("card", "omp.hub.transcript", {
+defineRoleWidget("card", "continuum.hub.transcript", {
 	mouse(node, mouse) {
 		const model = termOf<{ model: AgentTranscriptViewerModel }>(node).model;
 		if (!model || mouse.action !== "press") return false;

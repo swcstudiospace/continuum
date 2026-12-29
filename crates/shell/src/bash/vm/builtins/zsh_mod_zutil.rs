@@ -245,7 +245,7 @@ fn mb_width(s: &[u8], utf8: bool) -> usize {
 	}
 	let mut w = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -549,15 +549,16 @@ fn parse_error(
 		Some(a) => Parser::new(code, feat, a),
 		None => Parser::new(code, feat, NO_ALIASES),
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match p.next_command() {
-		Some(r) => {
-			if let Err(e) = r {
-				return Some(std::ops::ControlFlow::Break(Ok(Some(e))));
-			}
-			None
-		},
-		_ => Some(std::ops::ControlFlow::Continue(())),
-	}) {
+	if let std::ops::ControlFlow::Break(value) =
+		continuum_kernel::unfold(|| match p.next_command() {
+			Some(r) => {
+				if let Err(e) = r {
+					return Some(std::ops::ControlFlow::Break(Ok(Some(e))));
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
 		return value;
 	}
 	Ok(None)
@@ -680,7 +681,7 @@ pub fn zstyle(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 				},
 				Some(pat) => {
 					let mut si = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if si >= tab.styles.len() {
 							return Some(());
 						}
@@ -970,7 +971,7 @@ impl<'s> Fmt<'s> {
 		skip: bool,
 	) -> Result<Option<usize>, Need> {
 		let at = |i: usize| s.get(i).copied().unwrap_or(0);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Need> {
 				if !(at(i) != 0 && at(i) != endchar) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -991,7 +992,7 @@ impl<'s> Fmt<'s> {
 				let (mut min, mut max) = (-1i32, -1i32);
 				if at(i).is_ascii_digit() {
 					min = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(i).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1008,7 +1009,7 @@ impl<'s> Fmt<'s> {
 				if (at(i) == b'.' || testit) && at(i + 1).is_ascii_digit() {
 					max = 0;
 					i += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(i).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1165,7 +1166,7 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let mut prechars: isize = 0;
 			IntoIterator::into_iter(rest).for_each(|ap| {
 				let (mut cp, mut nbc) = (0usize, 0usize);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(cp < ap.len() && ap[cp] != b':') {
 						return Some(());
 					}
@@ -1186,7 +1187,7 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			IntoIterator::into_iter(rest).for_each(|ap| {
 				let mut cp = 0;
 				let mut item = Vec::with_capacity(ap.len());
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(cp < ap.len() && ap[cp] != b':') {
 						return Some(());
 					}
@@ -1365,7 +1366,7 @@ impl<'a> RParser<'a> {
 			return Ok(true);
 		}
 		if self.cur().is_some_and(|t| t.as_slice() == b"#") {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.cur().is_none_or(|t| t.as_slice() != b"#") {
 					return Some(());
 				}
@@ -1384,7 +1385,7 @@ impl<'a> RParser<'a> {
 		res.nullacts = Some(Vec::new());
 		res.inl = Vec::new();
 		res.out = Vec::new();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
 			if let Some(s) = self.cur()
 				&& s.first() == Some(&b'{')
 				&& s.last() == Some(&b'}')
@@ -1438,7 +1439,7 @@ impl<'a> RParser<'a> {
 	/// zsh `rparsealt`.
 	fn alt(&mut self, res: &mut RResult) -> Result<(), Jump> {
 		self.seq(res)?;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
 			if self.cur().is_none_or(|t| t.as_slice() != b"|") {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1557,7 +1558,7 @@ impl Rmatch<'_, '_> {
 	/// Run `rmatch` from `m.phase` until code must run or it is done.
 	#[allow(clippy::too_many_lines, reason = "one state machine")]
 	fn step(&self, ctx: &mut Ctx<'_, '_>, m: &mut Machine) -> Result<Step, Need> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 			match m.phase {
 				Phase::Null(i) => {
 					let acts = self.top.nullacts.as_deref().unwrap_or_default();
@@ -1954,7 +1955,7 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	let mut assoc: Option<BString> = None;
 	let mut i = 0;
 	let mut described = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(o) => {
 			i += 1;
 			if o.first() != Some(&b'-') {
@@ -2047,7 +2048,7 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let mut f = 0u8;
 			let mut p = 0;
 			let mut end = None;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= o.len() {
 					return Some(());
 				}
@@ -2106,7 +2107,7 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let raw = &o[..end.unwrap_or(o.len())];
 			let mut name = Vec::with_capacity(raw.len());
 			let mut q = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if q >= raw.len() {
 					return Some(());
 				}
@@ -2139,7 +2140,7 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	let pp = ctx.positional()?;
 	let mut cp: Vec<BString> = Vec::new();
 	let mut k = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pp.get(k) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pp.get(k) {
 		Some(o) => {
 			if o.first() != Some(&b'-') {
 				if extract {
@@ -2186,7 +2187,7 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			}
 			let mut unknown = false;
 			let mut j = 1;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if j >= o.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

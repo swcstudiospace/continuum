@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { buildParams, convertTools } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, Tool, ToolChoice } from "@oh-my-pi/pi-ai/types";
-import { findStrictToolSchemaViolation } from "@oh-my-pi/pi-ai/utils/schema";
+import { type } from "@swcstudio/continuum-schema";
+import { buildParams, convertTools } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, Tool, ToolChoice } from "@swcstudio/continuum-ai/types";
+import { findStrictToolSchemaViolation } from "@swcstudio/continuum-ai/utils/schema";
 import { responsesModel } from "./helpers/tai4";
 
 const openai = responsesModel();

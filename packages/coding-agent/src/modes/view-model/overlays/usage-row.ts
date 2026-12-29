@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Usage } from "@swcstudio/continuum-ai";
 import { isUserTurnInitiator } from "../../../session/transcript/messages";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Usage facts a reply can show: `turn.*` on the footer under a turn's last answer, `request.*` on each request's row. */
 export const USAGE_ITEMS = [
@@ -100,7 +100,7 @@ export function requestUsage(
 	};
 }
 
-/** A finished turn's totals, the native `omp.turn.usage` line under its last answer. */
+/** A finished turn's totals, the native `continuum.turn.usage` line under its last answer. */
 export interface TurnUsageSummary {
 	/** Prompt→yield wall time; undefined when either end is unknown. */
 	readonly elapsedMs: number | undefined;

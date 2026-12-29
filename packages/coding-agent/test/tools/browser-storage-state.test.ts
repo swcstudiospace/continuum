@@ -2,12 +2,15 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BrowserCookie, normalizeCookieArguments } from "@oh-my-pi/pi-coding-agent/tools/browser/storage-state";
+import {
+	type BrowserCookie,
+	normalizeCookieArguments,
+} from "@swcstudio/continuum-coding-agent/tools/browser/storage-state";
 import { browserHost, disposeBrowsers, serveHtml } from "../helpers/Ucodingagen6";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-storage-state-"));
+const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-browser-storage-state-"));
 const { invoke, call } = browserHost(root);
 const { server, url: pageUrl } = serveHtml(
 	{ "*": "<!doctype html><title>storage fixture</title>" },

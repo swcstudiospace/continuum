@@ -40,7 +40,7 @@ fn dump_cursor(cursor: &mut TreeCursor<'_>, named_only: bool, depth: usize, out:
 	let (start, end) = (node.start_position(), node.end_position());
 	let _ = writeln!(out, " ({},{})-({},{})", start.row, start.column, end.row, end.column);
 	if cursor.goto_first_child() {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			dump_cursor(cursor, named_only, depth + 1, out);
 			if !cursor.goto_next_sibling() {
 				return Some(());
@@ -61,7 +61,7 @@ pub fn dump_pattern(pattern: &str, lang: SupportLang) -> String {
 	let processed = lang.pre_process_pattern(pattern);
 	let root = lang.ast_grep(&*processed);
 	let mut node = root.root().get_inner_node();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if node.child_count() == 1
 			&& let Some(child) = node.child(0)
 		{

@@ -1,12 +1,12 @@
 /**
- * omp auth-gateway router and HTTP server.
+ * continuum auth-gateway router and HTTP server.
  *
  * Accepts any provider-format request (OpenAI chat-completions, Anthropic
  * messages, OpenAI Responses) and dispatches through pi-ai's `streamSimple()`
  * — which handles credential injection, anthropic-beta headers, codex
  * websocket transport, and all the per-provider intricacies. The gateway is
- * pure protocol translation: foreign wire → omp Context → pi-ai stream() →
- * omp events → foreign wire.
+ * pure protocol translation: foreign wire → continuum Context → pi-ai stream() →
+ * continuum events → foreign wire.
  *
  * Endpoints:
  *   GET  /healthz                          → unauth; ok + version
@@ -29,12 +29,12 @@
  * serves them over HTTP behind bearer auth, `stdio.ts` over JSON lines.
  */
 
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { type PiNativeModelsResponse, toPiNativeModelSpec } from "@oh-my-pi/pi-catalog/discovery/pi-native";
-import { type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { logger } from "@oh-my-pi/pi-utils";
-import { STENCIL_SPEED_HEADER } from "@oh-my-pi/pi-wire";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { clampThinkingLevelForModel, getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { type PiNativeModelsResponse, toPiNativeModelSpec } from "@swcstudio/continuum-catalog/discovery/pi-native";
+import { type ModelKind, modelKind } from "@swcstudio/continuum-catalog/types";
+import { logger } from "@swcstudio/continuum-utils";
+import { STENCIL_SPEED_HEADER } from "@swcstudio/continuum-wire";
 import * as AIError from "../error";
 import { classifyGatewayError } from "../error/gateway";
 import * as anthropicMessages from "../providers/anthropic-messages-server";
@@ -92,7 +92,7 @@ import type {
 	AuthGatewayStreamControl,
 } from "./types";
 import { DEFAULT_AUTH_GATEWAY_BIND } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 // `parseBind` lives in ../utils/parse-bind so the gateway and broker can't
 // drift on accepted inputs (e.g. empty hostname, IPv6 brackets).
@@ -155,7 +155,7 @@ function deriveSessionId(modelId: string, context: Context, toolsJson = serializ
 	const first = context.messages?.[0];
 	if (first) {
 		// Strip timestamp / provider metadata so the hash is stable across turns
-		// of the same conversation (omp re-stamps every parsed Message). role +
+		// of the same conversation (continuum re-stamps every parsed Message). role +
 		// content is what's actually on the wire.
 		parts.push(JSON.stringify({ role: first.role, content: first.content }));
 	}
@@ -172,7 +172,7 @@ function serializeTools(context: Context): string | undefined {
 
 /**
  * Fit a client-requested effort to the resolved model. Clients speak their own
- * effort vocabulary: omp's `lowest-effort` reasoning-off sends `minimal` to a
+ * effort vocabulary: continuum's `lowest-effort` reasoning-off sends `minimal` to a
  * generic OpenAI-compatible endpoint, and Claude ladders have no `minimal`.
  * `streamSimple` throws on an effort the model cannot serve, so clamp it to the
  * nearest supported tier as in-process callers do. Efforts the model maps onto
@@ -836,7 +836,7 @@ async function handleCredentialsCheck(opts: AuthGatewayRouteOptions, signal: Abo
 /**
  * Row shape for `GET /v1/models`. Beyond the OpenAI-standard `id`/`object`/
  * `owned_by`, rows advertise the catalog metadata OpenAI-compatible clients
- * (omp's own proxy discovery, Zed's openai_compatible provider, ...) read to
+ * (continuum's own proxy discovery, Zed's openai_compatible provider, ...) read to
  * size and capability-gate discovered models: `context_length`,
  * `max_output_tokens`, `input_modalities`, and `supports_tools` (only emitted
  * when the catalog explicitly reports `false`; absent means usable). `kind` is
@@ -1016,7 +1016,7 @@ export function createAuthGatewayRouter(hostOpts: AuthGatewayRouteOptions): Auth
 				return await handlePiNative(opts, req, peer, sessionStates);
 			}
 
-			// TypeSafe System One judgments (jev). TypeSafe SDKs and omp's own
+			// TypeSafe System One judgments (jev). TypeSafe SDKs and continuum's own
 			// judge point `TYPESAFE_BASE_URL` at the gateway; OpenRouter SDKs
 			// reach the same handler through their Decisions path.
 			if (req.method === "POST" && (pathname === "/v1/systemone" || pathname === "/alpha/decisions")) {

@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import type { LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import type { LiveRoute } from "@oh-my-pi/pi-coding-agent/live/routes";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
-import { VoiceTransport } from "@oh-my-pi/pi-coding-agent/live/voice-transport";
-import * as natives from "@oh-my-pi/pi-natives";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
+import type { LiveServerEvent } from "@swcstudio/continuum-coding-agent/live/protocol";
+import type { LiveRoute } from "@swcstudio/continuum-coding-agent/live/routes";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
+import { VoiceTransport } from "@swcstudio/continuum-coding-agent/live/voice-transport";
+import * as natives from "@swcstudio/continuum-natives";
 
 const ISOLATED_ENV = ["STENCIL_API_KEY", "STENCIL_CLOUD_URL", "TERN_PANE", "TERN_PANE_SOCKET"];
 let savedEnv: Record<string, string | undefined> = {};

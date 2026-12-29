@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fuzzyFind } from "@oh-my-pi/pi-natives";
-import { getProjectDir } from "@oh-my-pi/pi-utils";
-import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import { fuzzyFind } from "@swcstudio/continuum-natives";
+import { getProjectDir } from "@swcstudio/continuum-utils";
+import { slashCommandName } from "@swcstudio/continuum-utils/slash-command";
+import type { TspText } from "@swcstudio/continuum-wire";
 import { isOsJunkName } from "./os-junk";
 
 import {
@@ -26,7 +26,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export {
 	extractAtFilePrefix,
@@ -577,7 +577,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	#basePath: string;
 	#commandUsage?: (name: string) => number;
 	#previousSlash?: { prefix: string; candidates: CommandEntry[] };
-	// Intentionally separate from omp-natives cache: this cache is a local,
+	// Intentionally separate from continuum-natives cache: this cache is a local,
 	// per-directory readdir fast-path for prefix completions. Global fuzzy
 	// discovery continues to use native fuzzyFind + shared scan cache.
 	#dirCache: Map<string, { entries: fs.Dirent[]; timestamp: number }> = new Map();

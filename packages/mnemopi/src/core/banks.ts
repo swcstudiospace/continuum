@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dataDir as configuredDataDir } from "../config";
 import { closeQuietly, openDatabase } from "../db";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const DEFAULT_DATA_DIR = join(homedir(), ".hermes", "mnemopi", "data");
 export const BANKS_DIR = join(DEFAULT_DATA_DIR, "banks");

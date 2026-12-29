@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import type { HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
 import { LocalHtmlCharset } from "./local-html-charset";
@@ -15,7 +15,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum number of request records retained per tab; the oldest are evicted first. */
 export const REQUEST_LOG_LIMIT = 200;
@@ -23,7 +23,7 @@ export const REQUEST_LOG_LIMIT = 200;
 export const RESPONSE_BODY_LIMIT_BYTES = 1024 * 1024;
 const ROUTE_INTERCEPT_PRIORITY = 10;
 const PASS_THROUGH_INTERCEPT_PRIORITY = 0;
-const REQUEST_RECORD = Symbol("omp.browser.requestRecord");
+const REQUEST_RECORD = Symbol("continuum.browser.requestRecord");
 /** Request types a look waits for after an action; long-lived streams and subresources are excluded. */
 const SETTLE_RESOURCE_TYPES: Record<string, true> = { document: true, fetch: true, xhr: true };
 
@@ -58,7 +58,7 @@ export interface NetworkRouteDescription {
 
 /** Byte counts associated with one browser request. */
 export interface NetworkRequestSizes {
-	/** Request body bytes (0 for none); left out where the backend cannot see request bodies (omp's WebKit host). */
+	/** Request body bytes (0 for none); left out where the backend cannot see request bodies (continuum's WebKit host). */
 	requestBody?: number;
 	/**
 	 * The response body's declared `Content-Length` (its size on the wire); without one, the size of the body once
@@ -80,7 +80,7 @@ export interface NetworkRequestRecord {
 	/** Requested URL. */
 	url: string;
 	/**
-	 * Puppeteer resource type. omp's WebKit host names none and omp derives it from the request: there `fetch` stands
+	 * Puppeteer resource type. continuum's WebKit host names none and continuum derives it from the request: there `fetch` stands
 	 * for `xhr` too, and `document`/`subdocument` only for a frame's navigation.
 	 */
 	resourceType: string;
@@ -573,7 +573,7 @@ export function buildHarLog(entries: Record<string, unknown>[]): object {
 	return {
 		log: {
 			version: "1.2",
-			creator: { name: "omp-browser", version: "1" },
+			creator: { name: "continuum-browser", version: "1" },
 			pages: [],
 			entries,
 		},

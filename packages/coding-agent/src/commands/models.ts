@@ -2,9 +2,9 @@
  * List, search, and refresh available models.
  */
 
-import { MODEL_KINDS, type ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { MODEL_KINDS, type ModelKind } from "@swcstudio/continuum-catalog/types";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { modelsHelp as commandHelp } from "../cli/command-help";
 import { resolveModelsArgs, runModelsCommand } from "../cli/models-cli";
 
@@ -49,7 +49,7 @@ export default class Models extends Command {
 		`# List models of every catalog kind\n  ${CLI_NAME} models --kind all`,
 		`# List one provider's models (any provider name works)\n  ${CLI_NAME} models openai-codex`,
 		`# Find models by substring\n  ${CLI_NAME} models find minimax`,
-		`# Force a fresh catalog fetch (replaces rm -rf ~/.omp/models.db)\n  ${CLI_NAME} models refresh`,
+		`# Force a fresh catalog fetch (replaces rm -rf ~/.continuum/models.db)\n  ${CLI_NAME} models refresh`,
 		`# Machine-readable output\n  ${CLI_NAME} models --json`,
 	];
 

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Memory tools: `retain` (the memories being stored, as a list), `recall`
  * (the query and what was found) and `reflect` (the query and the answer as
@@ -6,12 +6,12 @@
  *
  * Terminal look: `memory` (`src/ui/styles/tools/memory.ts`).
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import type { ToolPresenter, ToolResult, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the `memory` look. */
 export type MemoryTerm = {
@@ -68,7 +68,7 @@ function errorView(title: string, result: ToolResult, query: string | undefined)
 	return {
 		label: label(title, query),
 		tone: "error",
-		body: <text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
+		body: <text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
 		term: {
 			look: "memory",
 			result: true,
@@ -228,7 +228,7 @@ export const reflectPresenter: ToolPresenter<QueryArgs> = {
 		return {
 			label: label("Reflect", query),
 			preview: { lines: REFLECT_PREVIEW },
-			body: text ? <md role="omp.memory.reflect" text={firstLines(text, REFLECT_NATIVE_LINES)} /> : undefined,
+			body: text ? <md role="continuum.memory.reflect" text={firstLines(text, REFLECT_NATIVE_LINES)} /> : undefined,
 			term: {
 				look: "memory",
 				result: true,
@@ -262,7 +262,7 @@ function learnView(args: LearnArgs | undefined, outcome: string | undefined, res
 		body:
 			memory || context ? (
 				<col>
-					{memory ? <md role="omp.memory.learn" text={memory} stream={!result} /> : undefined}
+					{memory ? <md role="continuum.memory.learn" text={memory} stream={!result} /> : undefined}
 					{context ? <text spans={[{ s: "muted", t: replaceTabs(context) }]} wrap="word" /> : undefined}
 				</col>
 			) : undefined,

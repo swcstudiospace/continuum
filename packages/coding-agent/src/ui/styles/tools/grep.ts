@@ -5,17 +5,17 @@
  * rows and fits the tree to a few rows, ending in `… N more matches`;
  * missing/binary notes follow in the warning color.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode, supportsLanguage } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode, supportsLanguage } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
 import { type GrepGroup, type GrepTerm, parseGrepOutput } from "../../tools/grep";
 import { hangingWrap } from "./frame";
 import { groupedLink } from "./grouped-output";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, type SearchHead, searchHeadRows, type TreeItem, treeRows } from "./search";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Rows of output (tree rows, notes, the summary) shown collapsed / expanded. */
 const COLLAPSED_ROWS = 6;

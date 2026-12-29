@@ -62,7 +62,7 @@ rm -f "$(bun pm -g bin)/continuum"
 
 On Windows, delete any `continuum` file left in the directory `bun pm -g bin` prints.
 
-State lives in `~/.omp` (`$HOME/$PI_CONFIG_DIR` when that is set, plus `$XDG_*_HOME/omp` if you ran `continuum config init-xdg`): sessions, settings, credentials, caches, and the git worktrees Continuum created. Removing the command keeps it; delete those directories only if you no longer want that data. Shell completion files and `PATH` lines you added yourself also stay in place.
+State lives in `~/.continuum` (`$HOME/$CONTINUUM_CONFIG_DIR` when that is set, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`): sessions, settings, credentials, caches, and the git worktrees Continuum created. Removing the command keeps it; delete those directories only if you no longer want that data. Shell completion files and `PATH` lines you added yourself also stay in place.
 
 ### Shell completions
 
@@ -193,7 +193,7 @@ Run Continuum inside Zed and you get the same agent you drive from the terminal 
 
 ### 15 · Works with what your repo already has
 
-Continuum reads the project files your team already committed in their native shape — `AGENTS.md`, `CLAUDE.md`, `.claude/` skills, commands and MCP servers, Codex `.codex/config.toml` and skills, OpenCode `opencode.json`, and `.agents/`. Your home directory stays yours: Continuum never reads another tool's `~/` config, and if you used to opt into it, a one-time prompt offers to copy or symlink it into `~/.omp/agent`.
+Continuum reads the project files your team already committed in their native shape — `AGENTS.md`, `CLAUDE.md`, `.claude/` skills, commands and MCP servers, Codex `.codex/config.toml` and skills, OpenCode `opencode.json`, and `.agents/`. Your home directory stays yours: Continuum never reads another tool's `~/` config, and if you used to opt into it, a one-time prompt offers to copy or symlink it into `~/.continuum/agent`.
 
 ### 16 · continuum commit: atomic splits, validated messages
 
@@ -327,7 +327,7 @@ Ollama `local` · Ollama Cloud · LM Studio `local` · llama.cpp `local` · vLLM
 
 ### Custom OpenAI-compatible providers
 
-Define custom providers in `~/.omp/agent/models.yml`:
+Define custom providers in `~/.continuum/agent/models.yml`:
 
 ```yaml
 providers:
@@ -344,7 +344,7 @@ providers:
 
 Run `continuum models spark` to verify discovery. Then run `continuum setup` and choose the model in the default-model step, or open `/model` in a session and assign it to the `default` role.
 
-To preconfigure the default without the picker, add the selector to `~/.omp/agent/config.yml`:
+To preconfigure the default without the picker, add the selector to `~/.continuum/agent/config.yml`:
 
 ```yaml
 modelRoles:
@@ -353,7 +353,7 @@ modelRoles:
 
 ### Four knobs that make routing useful
 
-- **Custom providers** — Declare anything that speaks `openai-completions`, `openai-responses`, `openai-codex-responses`, `azure-openai-responses`, `anthropic-messages`, `bedrock-converse-stream`, `google-generative-ai`, `google-vertex`, `typesafe`, `openrouter-decisions`, `openai-decisions`, or `workers-ai-systemone` (the judge APIs) in `~/.omp/agent/models.yml`.
+- **Custom providers** — Declare anything that speaks `openai-completions`, `openai-responses`, `openai-codex-responses`, `azure-openai-responses`, `anthropic-messages`, `bedrock-converse-stream`, `google-generative-ai`, `google-vertex`, `typesafe`, `openrouter-decisions`, `openai-decisions`, or `workers-ai-systemone` (the judge APIs) in `~/.continuum/agent/models.yml`.
 - **Fallback chains** — Per-role or per-model chains under `retry.fallbackChains`. When the primary throws 429s or hits a quota wall, the next entry takes the rest of the turn — restored on cooldown.
 - **Path-scoped models** — Scope `enabledModels` and `disabledProviders` entries to a `path:` prefix to pin a different model set on one repo without touching the global config. Scoped entries cover the path and everything under it.
 - **Round-robin credentials** — Stack API keys per provider and the runtime rotates with session affinity and per-credential backoff. Useful when one key would burn its quota by lunch.
@@ -425,21 +425,21 @@ Vuln lookups answer with vendor data, not blog summaries.
 
 Six crates, one platform-tagged N-API addon. Search, shell, AST, highlight, PTY, desktop control, image decode, BPE counting — all in-process on the libuv pool. No fork/exec on the hot path. The shell is our own bash 5.3 engine, and 58 command-line utilities — coreutils, findutils, sed, jq, ripgrep-backed grep, fd, diff, moreutils — are ported into the builtins crate and compiled straight into the shell.
 
-- Crates: `omp-natives`, `omp-shell`, `omp-ast`, `omp-iso`, `omp-voice`, `omp-xfs`
+- Crates: `continuum-natives`, `continuum-shell`, `continuum-ast`, `continuum-iso`, `continuum-voice`, `continuum-xfs`
 - Platforms: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`, `win32-arm64` — x64 ships one x86-64-v2 binary with runtime CPU-feature dispatch
 
 Per crate, code lines only:
 
 | Crate      | What it does                                                                           |   ~LoC |
 | ---------- | -------------------------------------------------------------------------------------- | -----: |
-| omp-shell   | Embedded bash engine · persistent sessions · in-process coreutils dispatch · minimizer | 38,000 |
-| omp-natives | The N-API surface — every module in the table below                                    | 25,000 |
-| omp-xfs  | Parallel walker · listing cache · glob · regex search for natives and shell rg/grep/fd | 11,400 |
-| omp-iso     | Workspace isolation · apfs · btrfs · zfs · reflink · overlayfs · projfs · rcopy        |  3,300 |
-| omp-ast     | tree-sitter + ast-grep matching, block resolution, structural summaries                |  2,900 |
-| omp-voice   | Audio capture/playback · Opus · live WebRTC                                            |  1,000 |
+| continuum-shell   | Embedded bash engine · persistent sessions · in-process coreutils dispatch · minimizer | 38,000 |
+| continuum-natives | The N-API surface — every module in the table below                                    | 25,000 |
+| continuum-xfs  | Parallel walker · listing cache · glob · regex search for natives and shell rg/grep/fd | 11,400 |
+| continuum-iso     | Workspace isolation · apfs · btrfs · zfs · reflink · overlayfs · projfs · rcopy        |  3,300 |
+| continuum-ast     | tree-sitter + ast-grep matching, block resolution, structural summaries                |  2,900 |
+| continuum-voice   | Audio capture/playback · Opus · live WebRTC                                            |  1,000 |
 
-Inside `omp-natives`, the per-module breakdown (glue and tests omitted):
+Inside `continuum-natives`, the per-module breakdown (glue and tests omitted):
 
 | Module        | What it does                                                                      | Powered by                                |   ~LoC |
 | ------------- | --------------------------------------------------------------------------------- | ----------------------------------------- | -----: |
@@ -481,12 +481,12 @@ The same forms surface over ACP as elicitations, so editors get them without wri
 
 ### SDK — embed in Node
 
-`@oh-my-pi/pi-coding-agent`
+`@swcstudio/continuum-coding-agent`
 
 Node and TypeScript hosts pull the engine in directly. The package exposes `ModelRegistry`, `SessionManager`, `createAgentSession`, and `discoverAuthStorage`; the session emits typed events you subscribe to.
 
 ```ts
-import { ModelRegistry, SessionManager, createAgentSession, discoverAuthStorage } from "@oh-my-pi/pi-coding-agent";
+import { ModelRegistry, SessionManager, createAgentSession, discoverAuthStorage } from "@swcstudio/continuum-coding-agent";
 
 const auth = await discoverAuthStorage();
 const models = new ModelRegistry(auth);
@@ -569,7 +569,7 @@ mcp:
 
 Use `--no-extensions` to skip ambient extension discovery; or use `--trusted-extension /absolute/path/to/file.ts` for an exact extension allowlist. `--no-tools` disables built-in tools, but project tool modules remain a separate discovery surface. These flags narrow inputs without changing the repository-trust model.
 
-To work on code you do not trust, such as a stranger's pull request, start Continuum from a directory you control and point it at the checkout: `continuum --cwd /path/to/checkout --untrusted-project`. Continuum then ignores every project input listed above, including context files and `SYSTEM.md`, and turns LSP off; your user-level configuration still applies. Start it elsewhere because Bun and Continuum read `.env` and `bunfig.toml` from the launch directory before any flag is parsed. Relative paths in `--config`, `--extension` and your user-level configuration resolve against the agent directory (`~/.omp/agent`) instead of the project, so pass absolute ones. The flag does not sandbox the agent: commands it runs, such as the project's tests, still execute the project's code.
+To work on code you do not trust, such as a stranger's pull request, start Continuum from a directory you control and point it at the checkout: `continuum --cwd /path/to/checkout --untrusted-project`. Continuum then ignores every project input listed above, including context files and `SYSTEM.md`, and turns LSP off; your user-level configuration still applies. Start it elsewhere because Bun and Continuum read `.env` and `bunfig.toml` from the launch directory before any flag is parsed. Relative paths in `--config`, `--extension` and your user-level configuration resolve against the agent directory (`~/.continuum/agent`) instead of the project, so pass absolute ones. The flag does not sandbox the agent: commands it runs, such as the project's tests, still execute the project's code.
 
 ---
 
@@ -584,7 +584,7 @@ bun setup
 bun dev
 ```
 
-`bun setup` installs Bun workspaces and builds `@oh-my-pi/pi-natives`. Re-run `bun run build:native` after changing Rust crates or `packages/natives`.
+`bun setup` installs Bun workspaces and builds `@swcstudio/continuum-natives`. Re-run `bun run build:native` after changing Rust crates or `packages/natives`.
 
 Nix users get the pinned Bun and Rust toolchains plus all native build dependencies:
 
@@ -594,7 +594,7 @@ bun setup
 bun dev
 ```
 
-Build and smoke-test the distributable Nix package with `nix build .#omp`. Wayland screencast support is off by default (putting libpipewire on the addon's library path adds ~750 MB of runtime closure); enable it with `omp.override { withWaylandScreencast = true; }`. Release builds link `omp-natives` with fat LTO; `omp.override { withFatLto = false; }` uses thin LTO for much faster local rebuilds. Rust dependencies and the native addon build in separate derivations, so Rust edits reuse compiled dependencies and TypeScript edits reuse the addon. `nix/bun.nix` is generated only when `bun.lock` changes. For dependency changes, run:
+Build and smoke-test the distributable Nix package with `nix build .#continuum`. Wayland screencast support is off by default (putting libpipewire on the addon's library path adds ~750 MB of runtime closure); enable it with `continuum.override { withWaylandScreencast = true; }`. Release builds link `continuum-natives` with fat LTO; `continuum.override { withFatLto = false; }` uses thin LTO for much faster local rebuilds. Rust dependencies and the native addon build in separate derivations, so Rust edits reuse compiled dependencies and TypeScript edits reuse the addon. `nix/bun.nix` is generated only when `bun.lock` changes. For dependency changes, run:
 
 ```sh
 bun run gen:nix
@@ -610,12 +610,12 @@ bun dev -- --version
 
 #### Apple Silicon Nix builds
 
-On Apple Silicon, `nix build .#omp` compiles the Apple Foundation Models bridge
+On Apple Silicon, `nix build .#continuum` compiles the Apple Foundation Models bridge
 with nixpkgs' Swift compiler and `apple-sdk_27`; host Xcode or Command Line Tools
 are never used, and the build fails rather than shipping without the bridge.
 Both are build-only dependencies. Using the models still requires macOS 27+, an
 eligible device, and Apple Intelligence enabled. To build without the bridge, use
-`omp.override { withAppleFm = false; }`.
+`continuum.override { withAppleFm = false; }`.
 
 ### Debug Command
 
@@ -629,37 +629,37 @@ For architecture and contribution guidelines, see [packages/coding-agent/DEVELOP
 
 | Package                                                                       | Description                                                                 |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| **[@oh-my-pi/collab-web](packages/collab-web)**                               | Browser guest client, mock host, and local relay for collab live sessions   |
-| **[@oh-my-pi/pi-ai](packages/ai)**                                            | Multi-provider LLM client with streaming and model/provider integration     |
-| **[@oh-my-pi/pi-catalog](packages/catalog)**                                  | Model catalog: bundled model database, provider descriptors, and identity   |
-| **[@oh-my-pi/pi-agent-core](packages/agent)**                                 | Agent runtime with tool calling and state management                        |
-| **[@oh-my-pi/pi-continuum](packages/continuum)**                              | Loop-free control flow, the Wanda tool gate and the Cosmo graph             |
-| **[@oh-my-pi/pi-coding-agent](packages/coding-agent)**                        | Interactive coding agent CLI and SDK                                        |
-| **[@oh-my-pi/pi-tui](packages/tui)**                                            | Terminal UI library: one component tree, rendered as rows or natively (TSP) |
-| **[@oh-my-pi/pi-natives](packages/natives)**                                  | N-API bindings for grep, shell, image, text, syntax highlighting, and more  |
-| **[@oh-my-pi/omp-stats](packages/stats)**                                     | Local observability dashboard for AI usage statistics                       |
-| **[@oh-my-pi/omptype](packages/omptype)**                                     | ArkType-compatible schema validation with lazy JIT compilation              |
-| **[@oh-my-pi/pi-utils](packages/utils)**                                      | Shared utilities (logging, streams, dirs/env/process helpers)               |
-| **[@oh-my-pi/pi-wire](packages/wire)**                                        | Shared collab live-session protocol types and relay constants               |
-| **[@oh-my-pi/pi-mnemopi](packages/mnemopi)**                                  | Local SQLite memory engine for Continuum agents                                 |
-| **[@oh-my-pi/snapcompact](packages/snapcompact)**                             | Bitmap-frame context compression package and SQuAD eval suite               |
-| **[@oh-my-pi/browser-relay](packages/browser-relay)**                         | Chrome extension that lets the Eval browser API drive your existing tabs    |
-| **[@oh-my-pi/pi-metaharness](packages/metaharness)**                          | Unified benchmark runners, Harbor run storage, REST/SSE API, live dashboard |
-| **[@oh-my-pi/typescript-edit-benchmark](packages/typescript-edit-benchmark)** | Edit benchmark suite built on TypeScript source mutations                   |
+| **[@swcstudio/continuum-collab-web](packages/collab-web)**                               | Browser guest client, mock host, and local relay for collab live sessions   |
+| **[@swcstudio/continuum-ai](packages/ai)**                                            | Multi-provider LLM client with streaming and model/provider integration     |
+| **[@swcstudio/continuum-catalog](packages/catalog)**                                  | Model catalog: bundled model database, provider descriptors, and identity   |
+| **[@swcstudio/continuum-agent-core](packages/agent)**                                 | Agent runtime with tool calling and state management                        |
+| **[@swcstudio/continuum-kernel](packages/continuum)**                              | Loop-free control flow, the Wanda tool gate and the Cosmo graph             |
+| **[@swcstudio/continuum-coding-agent](packages/coding-agent)**                        | Interactive coding agent CLI and SDK                                        |
+| **[@swcstudio/continuum-tui](packages/tui)**                                            | Terminal UI library: one component tree, rendered as rows or natively (TSP) |
+| **[@swcstudio/continuum-natives](packages/natives)**                                  | N-API bindings for grep, shell, image, text, syntax highlighting, and more  |
+| **[@swcstudio/continuum-stats](packages/stats)**                                     | Local observability dashboard for AI usage statistics                       |
+| **[@swcstudio/continuum-schema](packages/schema)**                                     | ArkType-compatible schema validation with lazy JIT compilation              |
+| **[@swcstudio/continuum-utils](packages/utils)**                                      | Shared utilities (logging, streams, dirs/env/process helpers)               |
+| **[@swcstudio/continuum-wire](packages/wire)**                                        | Shared collab live-session protocol types and relay constants               |
+| **[@swcstudio/continuum-mnemopi](packages/mnemopi)**                                  | Local SQLite memory engine for Continuum agents                                 |
+| **[@swcstudio/continuum-snapcompact](packages/snapcompact)**                             | Bitmap-frame context compression package and SQuAD eval suite               |
+| **[@swcstudio/continuum-browser-relay](packages/browser-relay)**                         | Chrome extension that lets the Eval browser API drive your existing tabs    |
+| **[@swcstudio/continuum-metaharness](packages/metaharness)**                          | Unified benchmark runners, Harbor run storage, REST/SSE API, live dashboard |
+| **[@swcstudio/continuum-typescript-edit-benchmark](packages/typescript-edit-benchmark)** | Edit benchmark suite built on TypeScript source mutations                   |
 
 ### Rust Crates
 
 | Crate                                      | Description                                                                                              |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| **[omp-natives](crates/natives)**        | Core Rust native addon (N-API `cdylib`) used by `@oh-my-pi/pi-natives`; aggregates the crates below      |
-| **[omp-shell](crates/shell)**            | Embedded bash 5.3 engine (parser, VM, process spawning, sessions), PTY, and process management           |
-| **[omp-ast](crates/ast)**                | tree-sitter-based code summarizer and AST utilities (50+ language grammars)                              |
-| **[omp-iso](crates/iso)**                | Task isolation backend resolver: APFS clones, btrfs/zfs reflinks, overlayfs, projfs, rcopy               |
-| **[omp-voice](crates/voice)**            | Audio capture/playback, Opus codecs, and live WebRTC streaming primitives                                |
-| **[omp-xfs](crates/xfs)**          | Parallel ignore-aware walker, directory-listing cache, glob, and content search for natives + shell      |
-| **[omp-edit](crates/edit)**              | Edit engine behind the `edit` tool: line-anchored patch/hashline modes, streaming previews, atomic apply |
-| **[omp-builtins](crates/builtins)**      | 67 in-process command-line utilities plus process builtins (ps, top, pgrep, pkill, …)                    |
-| **[omp-continuum](crates/continuum)**    | Loop-free control flow kernel for the Rust crates                                                        |
+| **[continuum-natives](crates/natives)**        | Core Rust native addon (N-API `cdylib`) used by `@swcstudio/continuum-natives`; aggregates the crates below      |
+| **[continuum-shell](crates/shell)**            | Embedded bash 5.3 engine (parser, VM, process spawning, sessions), PTY, and process management           |
+| **[continuum-ast](crates/ast)**                | tree-sitter-based code summarizer and AST utilities (50+ language grammars)                              |
+| **[continuum-iso](crates/iso)**                | Task isolation backend resolver: APFS clones, btrfs/zfs reflinks, overlayfs, projfs, rcopy               |
+| **[continuum-voice](crates/voice)**            | Audio capture/playback, Opus codecs, and live WebRTC streaming primitives                                |
+| **[continuum-xfs](crates/xfs)**          | Parallel ignore-aware walker, directory-listing cache, glob, and content search for natives + shell      |
+| **[continuum-edit](crates/edit)**              | Edit engine behind the `edit` tool: line-anchored patch/hashline modes, streaming previews, atomic apply |
+| **[continuum-builtins](crates/builtins)**      | 67 in-process command-line utilities plus process builtins (ps, top, pgrep, pkill, …)                    |
+| **[continuum-kernel](crates/continuum)**    | Loop-free control flow kernel for the Rust crates                                                        |
 
 ## Contributing
 

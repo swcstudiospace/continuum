@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The `status` slot: the activity line.
  *
@@ -8,7 +8,7 @@
  * else the idle trailer (the last tok/s reading) docks right in a text
  * terminal.
  *
- * - Natively (role `omp.hud.activity`): the status row in an `omp.hud.status`
+ * - Natively (role `continuum.hud.activity`): the status row in an `continuum.hud.status`
  *   column (or, idle on a tray host, the tray's caption), then the todo HUD,
  *   so the todo keeps its place as turns start and end. Nothing to show is the
  *   same row emptied, without its role unless the tray has cards (the host's
@@ -17,7 +17,7 @@
  * - In a text terminal (`src/ui/styles/dock/status.ts`): the status row's
  *   rows; on a short terminal the todo HUD folds into it, docked right.
  */
-import { type Accessor, computed, type JSXNode, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, computed, type JSXNode, signal } from "@swcstudio/continuum-tui";
 import "../styles/dock";
 import { TodoChecklist, type TodoHudModel } from "./todo";
 import { RetryHint, WorkingRow, type WorkingSpec } from "./working";
@@ -92,7 +92,7 @@ export class StatusHudModel {
 export function StatusHud(props: { readonly model: StatusHudModel; readonly now?: () => number }): JSXNode {
 	const model = props.model;
 	const status = (
-		<col key="status" role="omp.hud.status">
+		<col key="status" role="continuum.hud.status">
 			{() => {
 				const row = model.current();
 				if (!row) return undefined;
@@ -107,7 +107,9 @@ export function StatusHud(props: { readonly model: StatusHudModel; readonly now?
 	const caption = (): JSXNode => {
 		const text = model.current() ? undefined : model.trayCaption();
 		return (
-			text !== undefined && <text key="caption" role="omp.tray.caption" text={text} wrap="none" truncate="end" />
+			text !== undefined && (
+				<text key="caption" role="continuum.tray.caption" text={text} wrap="none" truncate="end" />
+			)
 		);
 	};
 	const todo = model.todo ? <TodoChecklist model={model.todo} /> : undefined;
@@ -118,12 +120,12 @@ export function StatusHud(props: { readonly model: StatusHudModel; readonly now?
 				model.trayCaption() !== undefined ||
 				model.todo?.window() !== undefined ||
 				model.traySeat()
-					? "omp.hud.activity"
+					? "continuum.hud.activity"
 					: undefined
 			}
 			align="center"
 			gap="sm"
-			term={{ status: model, role: "omp.hud.activity" }}
+			term={{ status: model, role: "continuum.hud.activity" }}
 		>
 			{() => model.current() !== undefined && status}
 			{caption}

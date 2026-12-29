@@ -23,7 +23,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Matches relative module specifiers in generated declaration import/export forms:
 //   from "…", import "…", import("…"), and declare module "…".

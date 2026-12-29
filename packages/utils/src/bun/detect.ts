@@ -4,7 +4,7 @@
  */
 
 /** Minimal shape of the global Bun object used for feature detection. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type RawBun = Record<string, unknown>;
 
@@ -21,7 +21,7 @@ export class UnsupportedRuntimeError extends Error {
 }
 
 /** Symbol storing the native Bun object replaced by `installBunPolyfill` (or `undefined`). */
-export const BUN_POLYFILL_ORIGINAL = Symbol.for("@oh-my-pi/pi-utils/bun.polyfill.original");
+export const BUN_POLYFILL_ORIGINAL = Symbol.for("@swcstudio/continuum-utils/bun.polyfill.original");
 
 /** Return the global Bun runtime object when executing under Bun. */
 export function getRawBun(): RawBun | undefined {

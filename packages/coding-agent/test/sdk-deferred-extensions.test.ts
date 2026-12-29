@@ -5,14 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
 import {
 	partitionStartupExtensions,
 	recordStartupVerdicts,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/startup-deferral";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/startup-deferral";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const logSessionStart = (logPath: string, label: string) =>
@@ -37,7 +37,7 @@ describe("startup-deferred extensions", () => {
 	};
 
 	beforeEach(() => {
-		kit = new LeanSessionKit("omp-deferred-ext-");
+		kit = new LeanSessionKit("continuum-deferred-ext-");
 	});
 	afterEach(async () => {
 		AgentStorage.close();

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Shell calls (`bash`, and shell-like tools built with {@link shellPresenter}):
  * one run box with the command line (`cd <dir> && NAME="…" command`), the
@@ -8,11 +8,11 @@
  *
  * Terminal look: `bash` (`src/ui/styles/tools/bash.ts`), fed by {@link BashTerm}.
  */
-import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
-import { sanitizeText, spillUrl } from "@oh-my-pi/pi-utils";
-import type { JSXNode, UiEvent } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import { INTENT_FIELD, toolIntentLabel } from "@swcstudio/continuum-wire";
+import { sanitizeText, spillUrl } from "@swcstudio/continuum-utils";
+import type { JSXNode, UiEvent } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { ShellVizPresentation } from "@swcstudio/continuum-wire";
 import type { OutputMeta } from "../../tools/output-meta-format";
 import { stripOutputNotice, stripTrailingNotice } from "../../tools/output-meta-format";
 import {
@@ -43,7 +43,7 @@ import {
 	shellLineText,
 	stripRawOutputNotice,
 } from "./run";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shell result details the presenter reads. */
 export interface BashDetails {
@@ -489,7 +489,7 @@ function ShellInput(props: {
 	return (
 		<shell
 			key="input"
-			role="omp.tool.bash.command"
+			role="continuum.tool.bash.command"
 			presentation={props.presentation}
 			lang="bash"
 			replayEpoch={props.context.shellReplayEpoch}
@@ -543,7 +543,7 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 								stream={!state.argsComplete && state.cancelled !== true}
 							/>
 						) : (
-							<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
+							<RunInput source={cmd.text} role="continuum.tool.bash.command" lang="bash" wrap />
 						)}
 						{started && <RunFoot state={state.cancelled ? "cancelled" : "running"} elapsedMs={state.elapsedMs} />}
 					</RunBox>
@@ -623,12 +623,12 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 							cwd={displayWorkdir(scriptCwd)}
 						/>
 					) : (
-						<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
+						<RunInput source={cmd.text} role="continuum.tool.bash.command" lang="bash" wrap />
 					)}
 					{commandNodes}
-					{followed && <RunSource label={followed.label} role="omp.tool.bash.source" />}
+					{followed && <RunSource label={followed.label} role="continuum.tool.bash.source" />}
 					{!sole && output.trim().length > 0 && (
-						<RunOutput output={output} role="omp.tool.bash.output" previewLines={previewLines} />
+						<RunOutput output={output} role="continuum.tool.bash.output" previewLines={previewLines} />
 					)}
 					<RunFoot
 						state={runStateValue}

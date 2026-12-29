@@ -9,11 +9,11 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, usageStatus, WEEK_MS } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "commandcode";
 const DEFAULT_ORIGIN = "https://api.commandcode.ai";
-// The CLI also sends `?limits=1` for its org spend-limit panel; omp reads no
+// The CLI also sends `?limits=1` for its org spend-limit panel; continuum reads no
 // field from that, so the plain identity route is enough.
 const WHOAMI_PATH = "/alpha/whoami";
 const CREDITS_PATH = "/alpha/billing/credits";

@@ -1,10 +1,10 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { GITLAB_HOST_PATTERN, gitlab, gitlabHostFromEnv, isGitlabHostSegment } from "../utils/gitlab";
 import {
 	appendArtifactReference,
@@ -20,7 +20,15 @@ import {
 import type { GlMrApi, GlUserApi } from "./gl-types";
 import { ToolAbortError } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { type Break, type Returned, BREAK, each, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface GitlabProjectRef {
 	host: string;

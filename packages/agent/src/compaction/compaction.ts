@@ -5,7 +5,7 @@
  * and after compaction the session is reloaded.
  */
 
-import { eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
+import { eachAsync, unfold, unfoldAsync } from "@swcstudio/continuum-kernel";
 import {
 	type AnthropicCompactionFiles,
 	type Api,
@@ -26,25 +26,25 @@ import {
 	type Tool,
 	type Usage,
 	withAuth,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
-import { getOpenAIResponsesLivePrefix } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { OpenAICodexCompactionBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import type { InputItem as CodexInputItem } from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
-import type { OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { defuseToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { calculateOpenAIUsageAccounting } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { isSurvivingAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { normalizeSystemPrompts, stripOpenAIResponsesOutputOnlyStatusesForReplay } from "@oh-my-pi/pi-ai/utils";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { isRecord, logger, prompt, withLoopPhase } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { createOpenAICodexCompactionRequestContext } from "@swcstudio/continuum-ai/providers/openai-codex-compaction";
+import { getOpenAIResponsesLivePrefix } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { OpenAICodexCompactionBody } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import type { InputItem as CodexInputItem } from "@swcstudio/continuum-ai/providers/openai-codex/request-transformer";
+import type { OpenAIResponsesOptions } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import { defuseToolMarkup } from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { calculateOpenAIUsageAccounting } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { isSurvivingAssistant } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { normalizeSystemPrompts, stripOpenAIResponsesOutputOnlyStatusesForReplay } from "@swcstudio/continuum-ai/utils";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import type { StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { preferredDialect } from "@swcstudio/continuum-catalog/identity";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { isRecord, logger, prompt, withLoopPhase } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { countContextOverrun } from "../output-budget";
 import { isExcludedFromContext } from "../message-context";
 import { type AgentTelemetry, instrumentedCompleteSimple } from "../telemetry";
@@ -757,7 +757,7 @@ export interface SummaryOptions {
 	/**
 	 * Optional telemetry handle. When provided, every LLM call emitted during
 	 * compaction is wrapped in an OTEL chat span tagged with
-	 * `omp.gen_ai.oneshot.kind` (`compaction_summary`, `compaction_short_summary`,
+	 * `continuum.gen_ai.oneshot.kind` (`compaction_summary`, `compaction_short_summary`,
 	 * or `compaction_turn_prefix`). `undefined` keeps the call paths zero-cost.
 	 */
 	telemetry?: AgentTelemetry;
@@ -1211,7 +1211,7 @@ export interface HandoffOptions {
 	metadata?: Record<string, unknown>;
 	/**
 	 * Optional telemetry handle. When provided, the handoff LLM call is
-	 * wrapped in an OTEL chat span tagged with `omp.gen_ai.oneshot.kind = "handoff"`.
+	 * wrapped in an OTEL chat span tagged with `continuum.gen_ai.oneshot.kind = "handoff"`.
 	 */
 	telemetry?: AgentTelemetry;
 	/**
@@ -1809,7 +1809,7 @@ async function buildCompactionV2TurnBody(
 	// Serializers load only when building a native compaction request, not at session policy setup.
 	// The wire model id is resolved when the body is wrapped for transport.
 	if (api === "azure-openai-responses") {
-		const azure = await import("@oh-my-pi/pi-ai/providers/azure-openai-responses");
+		const azure = await import("@swcstudio/continuum-ai/providers/azure-openai-responses");
 		const params = azure.buildAzureResponsesParams(
 			model as Model<"azure-openai-responses">,
 			context,
@@ -1819,7 +1819,7 @@ async function buildCompactionV2TurnBody(
 		return { ...params, model: model.id };
 	}
 	const codexInstructions = api === "openai-codex-responses";
-	const responses = await import("@oh-my-pi/pi-ai/providers/openai-responses");
+	const responses = await import("@swcstudio/continuum-ai/providers/openai-responses");
 	const { params } = responses.buildParams(
 		model as Model<"openai-responses">,
 		codexInstructions ? { ...context, systemPrompt: undefined } : context,
@@ -2166,7 +2166,7 @@ export async function compact(
 			if (isCodex) {
 				// Load the serializer only when building a Codex compaction request, not session policy setup.
 				const { buildTransformedCodexRequestBody, getOpenAICodexLivePrefix } =
-					await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+					await import("@swcstudio/continuum-ai/providers/openai-codex-responses");
 				const previousCodexInput: CodexInputItem[] = [];
 				(historyBase ?? []).forEach(item => {
 					if (!isCodexInputItem(item)) {

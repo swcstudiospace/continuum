@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import type { OAuthCredential } from "@oh-my-pi/pi-ai/auth-storage";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { kiroModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models";
-import { encodeKiroCredential } from "@oh-my-pi/pi-catalog/wire/kiro";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import type { OAuthCredential } from "@swcstudio/continuum-ai/auth-storage";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { kiroModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models";
+import { encodeKiroCredential } from "@swcstudio/continuum-catalog/wire/kiro";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import { offlineFetch, providerIds, testModel, useRegistryFixture } from "./helpers/t-model-3";
 
 const LIMITS = { maxInputTokens: 1_000_000, maxOutputTokens: 64_000 };

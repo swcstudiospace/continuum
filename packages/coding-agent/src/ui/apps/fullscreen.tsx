@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * Fullscreen apps (`omp git`, `omp ps`, the debug viewers, the console
+ * Fullscreen apps (`continuum git`, `continuum ps`, the debug viewers, the console
  * monitor): one app view in a full-size overlay over a {@link Shell}, which
  * the terminal renderer draws on the alternate screen and Tern as a
  * fullscreen sheet.
@@ -9,9 +9,9 @@
  * mode's `/git`, `/debug`); {@link runStandalone} starts a shell of its own
  * for a CLI command and restores the terminal when the app finishes.
  */
-import { type Accessor, type JSXNode, type PageProps, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { type Accessor, type JSXNode, type PageProps, signal, type UiNode } from "@swcstudio/continuum-tui";
+import type { MouseTracking } from "@swcstudio/continuum-tui/driver/io";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { sheetView, type SheetAttributes } from "../overlays/sheet";
 import { Shell } from "../shell/shell";
 import "../styles/apps/screen/look";
@@ -73,7 +73,7 @@ export async function presentFullscreen<T>(
 			app.sheet && shell.native() ? (
 				sheetView(true, app.sheet, app.view())
 			) : (
-				<overlay key="fullscreen" size="full" role="omp.app.screen" page={app.page ?? {}}>
+				<overlay key="fullscreen" size="full" role="continuum.app.screen" page={app.page ?? {}}>
 					{app.view()}
 				</overlay>
 			),
@@ -105,7 +105,11 @@ export async function withStandaloneShell<T>(
 	ensureTheme();
 	const shell = new Shell();
 	// Every program's surface is a session surface to Tern, as its styles expect.
-	await shell.start({ theme: currentTheme, role: "omp.session", ...(options.title ? { title: options.title } : {}) });
+	await shell.start({
+		theme: currentTheme,
+		role: "continuum.session",
+		...(options.title ? { title: options.title } : {}),
+	});
 	try {
 		return await run(shell);
 	} finally {

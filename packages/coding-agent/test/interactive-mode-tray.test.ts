@@ -1,34 +1,34 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import { SessionFocusController } from "@oh-my-pi/pi-coding-agent/modes/controllers/session-focus-controller";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { cfgDisplayPinnedAgents } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { AgentRegistry, type RegisterInput } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { asyncJobSnapshot, asyncJobTree } from "@oh-my-pi/pi-coding-agent/session/async-job-views";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import { SessionFocusController } from "@swcstudio/continuum-coding-agent/modes/controllers/session-focus-controller";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { cfgDisplayPinnedAgents } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { AgentRegistry, type RegisterInput } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { asyncJobSnapshot, asyncJobTree } from "@swcstudio/continuum-coding-agent/session/async-job-views";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	type SubagentLifecyclePayload,
 	type SubagentProgressPayload,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { createRoot, isUiNode, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { createRoot, isUiNode, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { NATIVE_DOCK, NATIVE_TAIL } from "../src/ui/shell/dock";
 import { initTheme } from "../src/ui/theme/service";
 import { createModeTerminal, type ModeTerminal } from "./helpers/mode-terminal";
@@ -46,9 +46,9 @@ interface NativeNode {
 const nodes = (root: NativeNode): NativeNode[] => [root, ...(root.c ?? []).flatMap(nodes)];
 const role = (node: NativeNode | undefined): unknown => node?.p?.role;
 const children = (node: NativeNode | undefined): NativeNode[] => [...(node?.c ?? [])];
-/** `node`'s subtree as roles (`omp.tray.` dropped) or kinds, children in parentheses. */
+/** `node`'s subtree as roles (`continuum.tray.` dropped) or kinds, children in parentheses. */
 function outline(node: NativeNode): string {
-	const name = String(role(node) ?? node.k).replace("omp.tray.", "");
+	const name = String(role(node) ?? node.k).replace("continuum.tray.", "");
 	return node.c?.length ? `${name}(${node.c.map(outline).join(" ")})` : name;
 }
 /** `root` and every node under it. */
@@ -291,7 +291,7 @@ describe("InteractiveMode tray", () => {
 
 	/** The tray node the dock sends. */
 	function trayOf(): NativeNode {
-		const tray = dockNode("omp.tray");
+		const tray = dockNode("continuum.tray");
 		if (!tray) throw new Error("no tray in the dock");
 		return tray;
 	}
@@ -303,10 +303,10 @@ describe("InteractiveMode tray", () => {
 		// An aboveEditor hook widget stays off the status row the tray hangs from, with no spacer row.
 		const top = describeDock(mode);
 		const holding = (test: (node: NativeNode) => boolean) => top.findIndex(entry => nodes(entry).some(test));
-		const seat = holding(node => role(node) === "omp.hud.activity");
-		const trayTop = holding(node => role(node) === "omp.tray");
+		const seat = holding(node => role(node) === "continuum.hud.activity");
+		const trayTop = holding(node => role(node) === "continuum.tray");
 		const widget = holding(node => JSON.stringify(node.p ?? {}).includes("usage: 42%"));
-		const editor = holding(node => String(role(node)).startsWith("omp.editor"));
+		const editor = holding(node => String(role(node)).startsWith("continuum.editor"));
 		expect(trayTop).toBeGreaterThanOrEqual(seat);
 		expect(widget).toBeGreaterThanOrEqual(0);
 		expect(widget).toBeLessThanOrEqual(seat);
@@ -316,14 +316,14 @@ describe("InteractiveMode tray", () => {
 
 		const described = describeDock(mode).flatMap(nodes);
 		const roles = described.map(node => role(node));
-		const activity = roles.indexOf("omp.hud.activity");
-		const trayAt = roles.indexOf("omp.tray");
+		const activity = roles.indexOf("continuum.hud.activity");
+		const trayAt = roles.indexOf("continuum.tray");
 		expect(trayAt).toBeGreaterThan(activity);
 		// The pill gives way to the tray.
 		expect(mode.hud.pills.trayHost()).toBe(true);
 		// Idle main agent: the caption stands in for the status rows, with no counts.
 		expect(children(described[activity]).map(node => node.p)).toEqual([
-			expect.objectContaining({ role: "omp.tray.caption", text: "1 agent in the background" }),
+			expect.objectContaining({ role: "continuum.tray.caption", text: "1 agent in the background" }),
 		]);
 
 		const cards = children(described[trayAt]);
@@ -336,7 +336,7 @@ describe("InteractiveMode tray", () => {
 		const [scan, review, done] = cards;
 
 		expect(scan!.p).toMatchObject({
-			role: "omp.tray.card",
+			role: "continuum.tray.card",
 			status: "running",
 			tone: "accent",
 			acted: callStart,
@@ -348,7 +348,7 @@ describe("InteractiveMode tray", () => {
 		expect(children(head)[1]!.p).toMatchObject({ text: "TrayScan" });
 		expect(children(head)[3]).toEqual({
 			k: "row",
-			p: { role: "omp.tray.tools", align: "center" },
+			p: { role: "continuum.tray.tools", align: "center" },
 			c: [
 				{ k: "text", p: { spans: [{ t: "/", s: "dim" }, { t: "3" }], wrap: "none" }, key: "count" },
 				{ k: "icon", p: { name: "gear", tone: "muted" }, key: "icon" },
@@ -404,10 +404,10 @@ describe("InteractiveMode tray", () => {
 		const open_ = trayOf();
 		expect(open_.p).toMatchObject({ peek: "TrayScan" });
 		const look = children(open_).at(-1)!;
-		expect(look.p).toMatchObject({ role: "omp.tray.peek", ref: "TrayScan" });
+		expect(look.p).toMatchObject({ role: "continuum.tray.peek", ref: "TrayScan" });
 		const head = children(look)[0]!;
 		// Dot, name, meta, then the free space (the meta takes it), then the clock and the buttons.
-		expect(children(head).map(node => String(role(node) ?? node.k).replace("omp.tray.", ""))).toEqual([
+		expect(children(head).map(node => String(role(node) ?? node.k).replace("continuum.tray.", ""))).toEqual([
 			"dot",
 			"name",
 			"peek.meta",
@@ -417,9 +417,9 @@ describe("InteractiveMode tray", () => {
 			"button",
 		]);
 		const line = { wrap: "none", truncate: "end", shrink: 1 };
-		expect(children(head)[1]!.p).toEqual({ role: "omp.tray.name", text: "TrayScan", ...line });
+		expect(children(head)[1]!.p).toEqual({ role: "continuum.tray.name", text: "TrayScan", ...line });
 		expect(children(head)[2]!.p).toEqual({
-			role: "omp.tray.peek.meta",
+			role: "continuum.tray.peek.meta",
 			text: "m2 · claude-sonnet-4-5 · low · 3 tools · 22%",
 			grow: 1,
 			...line,
@@ -429,13 +429,13 @@ describe("InteractiveMode tray", () => {
 				.filter(node => node.k === "button")
 				.map(node => node.p?.actions),
 		).toEqual([{ click: "tray.open=TrayScan" }, { click: "tray.stop=TrayScan" }, { click: "tray.peek=" }]);
-		const tail = children(look).find(node => role(node) === "omp.tray.tail");
+		const tail = children(look).find(node => role(node) === "continuum.tray.tail");
 		expect(children(tail).map(node => node.p?.state)).toEqual(["run"]);
 
 		trayAction("tray.peek", "");
 		const closed = trayOf();
 		expect(closed.p?.peek).toBeUndefined();
-		expect(nodes(closed).some(node => role(node) === "omp.tray.peek")).toBe(false);
+		expect(nodes(closed).some(node => role(node) === "continuum.tray.peek")).toBe(false);
 
 		// Opening a job (it has no card: from its line or the Tape) shows the jobs sheet on it, taking the keyboard.
 		spyOn(session, "getAsyncJobTree").mockImplementation(options => asyncJobTree(manager, undefined, options));
@@ -487,7 +487,7 @@ describe("InteractiveMode tray", () => {
 		const label = async (): Promise<unknown> => {
 			await traySynced();
 			const card = children(trayOf()).find(node => node.p?.ref === "TrayNext");
-			return nodes(card!).find(node => role(node) === "omp.tray.model")?.p?.text;
+			return nodes(card!).find(node => role(node) === "continuum.tray.model")?.p?.text;
 		};
 		expect(await label()).toBe("claude-sonnet-4-5 · low");
 
@@ -509,7 +509,7 @@ describe("InteractiveMode tray", () => {
 		const mode = await open();
 		/** The header as the host receives it: Tern marks the card whose `ref` its agent names, and goes back by its exit. */
 		const part = (name: string): NativeNode | undefined => {
-			const shown = dockNode("omp.composer.focus");
+			const shown = dockNode("continuum.composer.focus");
 			return shown && nodes(shown).find(node => role(node) === name);
 		};
 		sub("TrayOld");
@@ -519,20 +519,23 @@ describe("InteractiveMode tray", () => {
 			status: "running",
 		});
 		// The main session shows no header: the tray's MAIN bar is where the user is.
-		expect(dockNode("omp.composer.focus")).toBeUndefined();
+		expect(dockNode("continuum.composer.focus")).toBeUndefined();
 
 		await mode.focusAgentSession("TrayNext");
-		expect(part("omp.composer.agent")?.p).toMatchObject({ text: "TrayNext" });
+		expect(part("continuum.composer.agent")?.p).toMatchObject({ text: "TrayNext" });
 		// The level between the agent and the main session is a link to it.
-		expect(part("omp.composer.crumb")?.p).toMatchObject({ text: "TrayOld", actions: { click: "focus:TrayOld" } });
-		expect(part("omp.composer.exit")?.p?.actions).toEqual({ click: "focus:Main" });
+		expect(part("continuum.composer.crumb")?.p).toMatchObject({
+			text: "TrayOld",
+			actions: { click: "focus:TrayOld" },
+		});
+		expect(part("continuum.composer.exit")?.p?.actions).toEqual({ click: "focus:Main" });
 
 		// The exit's click, as the tray's MAIN bar runs it: back on the main session, the header goes.
 		const unfocus = spyOn(SessionFocusController.prototype, "unfocus");
 		hostAction(mode.composer.node, "focus:Main");
 		await unfocus.mock.results[0]?.value;
 		expect(mode.focusedAgentId).toBeUndefined();
-		expect(dockNode("omp.composer.focus")).toBeUndefined();
+		expect(dockNode("continuum.composer.focus")).toBeUndefined();
 	});
 
 	/** A session on `mock`'s provider, without compaction or retries. */
@@ -589,10 +592,10 @@ describe("InteractiveMode tray", () => {
 		mode.composer.setText("half a thought");
 		const stop = ui.node("row", "stop");
 		const drawn = [...ui.tern.docs.values()].flatMap(doc => [...doc.nodes.values()].map(node => node.p.role));
-		expect(drawn).toContain("omp.composer.skip");
-		expect(drawn).not.toContain("omp.composer.stop");
+		expect(drawn).toContain("continuum.composer.skip");
+		expect(drawn).not.toContain("continuum.composer.stop");
 		// Esc leaves the view, so the control names no key.
-		expect(stop.p).toMatchObject({ role: "omp.working.stop", title: "Stop" });
+		expect(stop.p).toMatchObject({ role: "continuum.working.stop", title: "Stop" });
 		expect(ui.children(stop).map(child => child.k)).toEqual(["text"]);
 		expect([session.isStreaming, agent.isStreaming]).toEqual([true, true]);
 
@@ -631,8 +634,8 @@ describe("InteractiveMode tray", () => {
 		await mode.focusAgentSession("TrayNext");
 
 		fail(mode);
-		expect(dockNode("omp.working.stop")).toBeDefined();
-		expect(dockNode("omp.composer.stop")?.p).toMatchObject({ title: "Stop TrayNext" });
+		expect(dockNode("continuum.working.stop")).toBeDefined();
+		expect(dockNode("continuum.composer.stop")?.p).toMatchObject({ title: "Stop TrayNext" });
 	});
 
 	it("takes a viewed subagent's row and Stop down when its own turn fails", async () => {
@@ -654,7 +657,7 @@ describe("InteractiveMode tray", () => {
 		await requested.promise;
 		sub("TrayNext", { session: agent, status: "running" });
 		await mode.focusAgentSession("TrayNext");
-		expect(dockNode("omp.working.stop")).toBeDefined();
+		expect(dockNode("continuum.working.stop")).toBeDefined();
 
 		failing.resolve();
 		await turn;
@@ -662,8 +665,8 @@ describe("InteractiveMode tray", () => {
 		// The view handles the end behind the events before it.
 		await mode.eventController.runSerialized(async () => {});
 		expect(mode.focusedAgentId).toBe("TrayNext");
-		expect(dockNode("omp.working")).toBeUndefined();
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.working")).toBeUndefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
 	});
 
 	/**
@@ -691,8 +694,8 @@ describe("InteractiveMode tray", () => {
 		mode.composer.onSubmit?.("do the task", ["do the task"]);
 		await waiting.promise;
 		await mode.eventController.runSerialized(async () => {});
-		expect(dockNode("omp.working.stop")).toBeDefined();
-		expect(dockNode("omp.composer.stop")?.p).toMatchObject({ title: "Stop TrayNext" });
+		expect(dockNode("continuum.working.stop")).toBeDefined();
+		expect(dockNode("continuum.composer.stop")?.p).toMatchObject({ title: "Stop TrayNext" });
 		return { mode, agent, credential, mock };
 	}
 
@@ -702,8 +705,8 @@ describe("InteractiveMode tray", () => {
 		credential.resolve(undefined);
 		await mode.waitForSubmissionDispatches();
 		expect(mode.composer.text()).toBe("do the task");
-		expect(dockNode("omp.working")).toBeUndefined();
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.working")).toBeUndefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
 	});
 
 	it.each([
@@ -720,8 +723,8 @@ describe("InteractiveMode tray", () => {
 			await mode.eventController.runSerialized(async () => {});
 			// The prompt's setup still waits for the credential, but the agent is idle.
 			expect(agent.isStreaming).toBe(false);
-			expect(dockNode("omp.working")).toBeUndefined();
-			expect(dockNode("omp.composer.stop")).toBeUndefined();
+			expect(dockNode("continuum.working")).toBeUndefined();
+			expect(dockNode("continuum.composer.stop")).toBeUndefined();
 		},
 	);
 
@@ -777,8 +780,8 @@ describe("InteractiveMode tray", () => {
 	it("offers no Stop on a maintenance row that names no key: nothing would stop it", async () => {
 		const mode = await open();
 		mode.showWorking("maintenance", { label: "Creating worktree…", startedAt: Date.now() });
-		expect(dockNode("omp.working")).toBeDefined();
-		expect(dockNode("omp.working.stop")).toBeUndefined();
+		expect(dockNode("continuum.working")).toBeDefined();
+		expect(dockNode("continuum.working.stop")).toBeUndefined();
 	});
 
 	it("shows no Stop over an idle subagent while the main session works", async () => {
@@ -787,8 +790,8 @@ describe("InteractiveMode tray", () => {
 		Object.defineProperty(session, "isStreaming", { configurable: true, get: () => true });
 		await mode.focusAgentSession("TrayOld");
 		expect(mode.focusedAgentId).toBe("TrayOld");
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
-		expect(dockNode("omp.composer.send")).toBeDefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.composer.send")).toBeDefined();
 	});
 
 	it("shows no Stop over an idle subagent for the main session's submission, skill prompt or maintenance", async () => {
@@ -797,8 +800,8 @@ describe("InteractiveMode tray", () => {
 		await mode.focusAgentSession("TrayOld");
 
 		const submission = mode.startPendingSubmission({ text: "check progress" });
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
-		expect(dockNode("omp.working.stop")).toBeUndefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.working.stop")).toBeUndefined();
 		mode.finishPendingSubmission(submission);
 
 		mode.renderOptimisticSkillMessage({
@@ -810,14 +813,14 @@ describe("InteractiveMode tray", () => {
 			details: { name: "test-skill", path: "/skills/test-skill/SKILL.md", lineCount: 12 },
 			timestamp: 1,
 		});
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
-		expect(dockNode("omp.working.stop")).toBeUndefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.working.stop")).toBeUndefined();
 		mode.clearOptimisticSkillMessage();
 
 		mode.showWorking("maintenance", { label: "Running post-checkout hook…", startedAt: Date.now() });
-		expect(dockNode("omp.working")).toBeDefined();
-		expect(dockNode("omp.composer.stop")).toBeUndefined();
-		expect(dockNode("omp.working.stop")).toBeUndefined();
+		expect(dockNode("continuum.working")).toBeDefined();
+		expect(dockNode("continuum.composer.stop")).toBeUndefined();
+		expect(dockNode("continuum.working.stop")).toBeUndefined();
 	});
 
 	it("never kills an agent that runs elsewhere when a host asks to stop its turn, and says why", async () => {
@@ -842,14 +845,14 @@ describe("InteractiveMode tray", () => {
 		await traySynced();
 		expect(mode.hud.jobs.lines().map(line => [line.id, line.name])).toEqual([["bg_1", "loadtest"]]);
 		jobsFeature.set(true);
-		expect(dockNode("omp.tray.card")?.p?.ref).toBe("TrayReview");
-		expect(dockNode("omp.hud.job")?.p?.ref).toBe("bg_1");
+		expect(dockNode("continuum.tray.card")?.p?.ref).toBe("TrayReview");
+		expect(dockNode("continuum.hud.job")?.p?.ref).toBe("bg_1");
 		trayFeature.set(false);
 		expect(trayOf().p?.hidden).toBe(true);
-		expect(dockNode("omp.tray.card")).toBeUndefined();
-		expect(dockNode("omp.hud.job")?.p?.ref).toBe("bg_1");
+		expect(dockNode("continuum.tray.card")).toBeUndefined();
+		expect(dockNode("continuum.hud.job")?.p?.ref).toBe("bg_1");
 		jobsFeature.set(false);
-		expect(dockNode("omp.hud.jobs")).toBeUndefined();
+		expect(dockNode("continuum.hud.jobs")).toBeUndefined();
 
 		resolve("done");
 		await manager.getJob("bg_1")?.promise;
@@ -863,11 +866,13 @@ describe("InteractiveMode tray", () => {
 		expect(mode.openFleetTape()).toBe(true);
 		const sheet = mode.shell.overlays.top();
 		const tape = sheet && nodes(describeTree(sheet.node, staticEnvironment(currentTheme())) as NativeNode);
-		expect(tape?.[0]?.p).toMatchObject({ role: "omp.overlay.tape", size: "full" });
-		const lanes = tape?.filter(node => role(node) === "omp.tape.lane").map(node => node.p?.ref);
+		expect(tape?.[0]?.p).toMatchObject({ role: "continuum.overlay.tape", size: "full" });
+		const lanes = tape?.filter(node => role(node) === "continuum.tape.lane").map(node => node.p?.ref);
 		expect(lanes).toContain("TrayScan");
 		// Esc on the Tape (Tern sends `fleet.tape=off` on its node) takes the sheet down.
-		const tapeNode = nodesOf(sheet!.node).find(node => (node.props() as { role?: string }).role === "omp.tape")!;
+		const tapeNode = nodesOf(sheet!.node).find(
+			node => (node.props() as { role?: string }).role === "continuum.tape",
+		)!;
 		hostAction(tapeNode, "fleet.tape", "off");
 		expect(mode.shell.overlays.top()).toBeUndefined();
 
@@ -881,7 +886,7 @@ describe("InteractiveMode tray", () => {
 		native.set(false);
 		await seed();
 		const all = describeDock(mode).flatMap(nodes);
-		expect(all.some(node => String(role(node)).startsWith("omp.tray.") && node.p?.hidden !== true)).toBe(false);
+		expect(all.some(node => String(role(node)).startsWith("continuum.tray.") && node.p?.hidden !== true)).toBe(false);
 		expect(mode.hud.tray.items()).toEqual([]);
 		expect(mode.hud.pills.trayHost()).toBe(false);
 		const hub = spyOn(SelectorController.prototype, "showAgentHub").mockImplementation(() => {});
@@ -901,7 +906,7 @@ describe("InteractiveMode tray", () => {
 		const registry = AgentRegistry.global();
 		// No cards: the tray hidden, no status row, the hub key inert.
 		expect(trayOf().p).toMatchObject({ hidden: true });
-		expect(dockNode("omp.hud.activity")).toBeUndefined();
+		expect(dockNode("continuum.hud.activity")).toBeUndefined();
 		mode.showAgentHub({ trayFirst: true });
 		expect(hub).not.toHaveBeenCalled();
 		// Unless the tray's agents are turned off.
@@ -929,13 +934,13 @@ describe("InteractiveMode tray", () => {
 		// The same agent keeps its card's key across the regrouping.
 		expect(cards[0]!.key).toBe(live[0]!.key);
 		// The idle status row stays, empty (no caption over a quiet tray): the host's seat for the tray.
-		const idleRow = { k: "row", p: { role: "omp.hud.activity", align: "center", gap: "sm" } };
-		expect(dockNode("omp.hud.activity")).toEqual(idleRow);
+		const idleRow = { k: "row", p: { role: "continuum.hud.activity", align: "center", gap: "sm" } };
+		expect(dockNode("continuum.hud.activity")).toEqual(idleRow);
 		// One row from working to idle and back: same kind and role, so the host keeps it.
 		mode.ensureWorkingRow();
-		expect(dockNode("omp.hud.activity")).toMatchObject({ k: "row", p: { role: "omp.hud.activity" } });
+		expect(dockNode("continuum.hud.activity")).toMatchObject({ k: "row", p: { role: "continuum.hud.activity" } });
 		mode.clearWorking();
-		expect(dockNode("omp.hud.activity")).toEqual(idleRow);
+		expect(dockNode("continuum.hud.activity")).toEqual(idleRow);
 
 		// The hub key asks Tern to show it: a focus bump, not the hub.
 		mode.showAgentHub({ trayFirst: true });
@@ -958,17 +963,17 @@ describe("InteractiveMode tray", () => {
 		const mode = await open();
 		sub("TrayScan", { status: "running" });
 		await traySynced();
-		expect(dockNode("omp.tray.card")?.p?.ref).toBe("TrayScan");
+		expect(dockNode("continuum.tray.card")?.p?.ref).toBe("TrayScan");
 
 		cfgDisplayPinnedAgents.override(mode.settings, "off");
 		await Promise.resolve();
 		expect(trayOf().p?.hidden).toBe(true);
 		expect(children(trayOf())).toEqual([]);
-		expect(dockNode("omp.hud.activity")).toBeUndefined();
+		expect(dockNode("continuum.hud.activity")).toBeUndefined();
 
 		cfgDisplayPinnedAgents.clearOverride(mode.settings);
 		await Promise.resolve();
-		expect(dockNode("omp.tray.card")?.p?.ref).toBe("TrayScan");
+		expect(dockNode("continuum.tray.card")?.p?.ref).toBe("TrayScan");
 	});
 
 	it("retires a running tangent's note when it finishes with the tray turned off", async () => {
@@ -979,7 +984,7 @@ describe("InteractiveMode tray", () => {
 		const notes = () =>
 			describeDock(mode, NATIVE_TAIL)
 				.flatMap(nodes)
-				.find(node => role(node) === "omp.tan.notes");
+				.find(node => role(node) === "continuum.tan.notes");
 		trayFeature.set(false);
 		expect(notes()).toBeDefined();
 		resolve("done");
@@ -1000,11 +1005,11 @@ describe("InteractiveMode tray", () => {
 		trayFeature.set(false);
 		expect(trayOf().p?.hidden).toBe(true);
 		expect(children(trayOf())).toEqual([]);
-		expect(dockNode("omp.hud.activity")).toBeUndefined();
-		expect(dockNode("omp.hud")?.p?.hidden).toBeUndefined();
+		expect(dockNode("continuum.hud.activity")).toBeUndefined();
+		expect(dockNode("continuum.hud")?.p?.hidden).toBeUndefined();
 		// Closing the old view must not rebuild the withdrawn cards.
 		trayAction("tray.peek", "");
-		const agents = children(dockNode("omp.hud.pill")).find(seg => seg.key === "agents");
+		const agents = children(dockNode("continuum.hud.pill")).find(seg => seg.key === "agents");
 		expect(agents?.p?.aria).toMatch(/^1 agent/);
 		registry.setStatus("TrayScan", "idle");
 		await traySynced();
@@ -1012,8 +1017,8 @@ describe("InteractiveMode tray", () => {
 
 		// Back on a tray host, the card says how the agent ended without a Tape or a closer look asking.
 		trayFeature.set(true);
-		expect(dockNode("omp.hud")?.p?.hidden).toBe(true);
-		expect(dockNode("omp.hud.pill")).toBeUndefined();
+		expect(dockNode("continuum.hud")?.p?.hidden).toBe(true);
+		expect(dockNode("continuum.hud.pill")).toBeUndefined();
 		await traySynced();
 		expect(status()).toEqual(["TrayScan:done"]);
 		expect(trayOf().p?.quiet).toBe(true);

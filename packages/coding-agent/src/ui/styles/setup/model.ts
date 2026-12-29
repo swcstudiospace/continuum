@@ -1,13 +1,13 @@
-/** Setup model scene (`omp.setup.model`): the status line, then the model browser cut to the scene's rows. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, pickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { padTo, wrap } from "@oh-my-pi/pi-tui/text/width";
+/** Setup model scene (`continuum.setup.model`): the status line, then the model browser cut to the scene's rows. */
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, pickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import { padTo, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { ModelBrowserState, ModelBrowserView } from "../../overlays/pickers/model-browser-state";
 import { modelBrowserRows } from "../pickers/model-browser";
 
 /** Terminal facts of the scene body. */
 export type ModelSceneTerm = {
-	readonly role: "omp.setup.model";
+	readonly role: "continuum.setup.model";
 	/** The status line over the browser. */
 	readonly head: string;
 	/** The status line reports a failure. */
@@ -26,7 +26,7 @@ function fitWindow(view: ModelBrowserView, rows: number): ModelBrowserView {
 	return { ...view, rows: view.rows.slice(lead, lead + rows), start, maxVisible: rows };
 }
 
-defineRolePainter("col", "omp.setup.model", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.model", (node, cx): Block => {
 	const term = (node.props() as { term?: ModelSceneTerm }).term;
 	const picker = node.children()[0];
 	if (!term || !picker) return { rows: [] };
@@ -48,7 +48,7 @@ defineRolePainter("col", "omp.setup.model", (node, cx): Block => {
 });
 
 /** The picker is drawn by the scene body (above); on its own it draws the browser. */
-definePickerLook("omp.setup.model", (node, cx): Block => {
+definePickerLook("continuum.setup.model", (node, cx): Block => {
 	const browser = (pickerTerm(node) as { browser?: ModelBrowserState }).browser;
 	if (!browser) return { rows: [] };
 	return {

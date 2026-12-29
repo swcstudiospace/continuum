@@ -941,7 +941,7 @@ impl Text {
 
 /// The expression inside any `( … )` groups.
 fn ungroup(mut e: Cond<'_>) -> Cond<'_> {
-	omp_continuum::unfold(|| match e {
+	continuum_kernel::unfold(|| match e {
 		Cond::Group(x) => {
 			e = x.get();
 			None

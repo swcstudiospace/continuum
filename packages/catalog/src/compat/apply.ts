@@ -4,7 +4,7 @@
  * may carry junk). `buildModel` is the only intended caller — the record being
  * mutated is the single per-model allocation; nothing here runs per request.
  */
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export function applyCompatOverrides(compat: object, overrides: object | undefined): void {
 	if (!overrides) return;

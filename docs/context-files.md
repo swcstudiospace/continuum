@@ -12,77 +12,77 @@ Four similarly named things behave differently. Keep them straight:
 
 - **Context files** are read as plain Markdown and shown to the agent in generated project instructions (inside `<repo-rules>` with the default prompt template). They are session-opening instructions and background for repository work.
 - **Sticky rules** come from a top-level native `RULES.md`. They are converted into an always-apply rule whose full body is carried on every request, so it stays in context and keeps its hold even after the visible conversation grows. See "Sticky rules vs normal context" below.
-- **Discovery providers** are the config-source adapters that know where each tool keeps its files. The full registry is `native`, `omp-plugins`, `claude`, `agent-plugins`, `codex`, `agents`, `claude-plugins`, `opencode`, `agents-md`, `claude-md`, `custom-context`, `mcp-json`, `ssh-json`, `ssh-config`, `skillshare`, `omp-managed`, and `builtin-defaults`. Only some contribute context files (`native`, `claude`, `codex`, `opencode`, `agents`, `agents-md`, `claude-md`, `custom-context`); the rest contribute other capabilities such as rules, MCP servers, skills, commands, hooks, tools, or SSH hosts. The same provider that contributes context files may also contribute MCP servers, slash commands, skills, hooks, tools, prompts, and settings.
+- **Discovery providers** are the config-source adapters that know where each tool keeps its files. The full registry is `native`, `omp-plugins`, `claude`, `agent-plugins`, `codex`, `agents`, `claude-plugins`, `opencode`, `agents-md`, `claude-md`, `custom-context`, `mcp-json`, `ssh-json`, `ssh-config`, `skillshare`, `continuum-managed`, and `builtin-defaults`. Only some contribute context files (`native`, `claude`, `codex`, `opencode`, `agents`, `agents-md`, `claude-md`, `custom-context`); the rest contribute other capabilities such as rules, MCP servers, skills, commands, hooks, tools, or SSH hosts. The same provider that contributes context files may also contribute MCP servers, slash commands, skills, hooks, tools, prompts, and settings.
 - **Model providers** are inference backends such as `anthropic`, `openai`, `google`, `groq`, `ollama`, and `openrouter`. They have nothing to do with context files except that both kinds of id share the one `disabledProviders` list — see "Disabling discovery providers" below and [Providers](./providers.md).
 
 Authoring **skills** and **rule** files (as opposed to the sticky `RULES.md`) is covered in [Skills](./skills.md). Customizing the system prompt with `SYSTEM.md` is covered in [System prompt customization](./system-prompt-customization.md).
 
-## Native `.omp` files
+## Native `.continuum` files
 
-The native provider is the recommended format for new projects. It reads from your user agent directory and from `.omp/` directories inside a project, and it has the highest discovery priority, so its files win over every other convention at the same scope.
+The native provider is the recommended format for new projects. It reads from your user agent directory and from `.continuum/` directories inside a project, and it has the highest discovery priority, so its files win over every other convention at the same scope.
 
 | File                                          | Scope   | Behavior                                                                                                                                                                                                                                                                                                                      |
 | --------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.omp/agent/AGENTS.md`                      | User    | User-level context unless the `native` provider is disabled. Main sessions and advisors receive it; task subagents do not, including when they rediscover additional workspace roots. See [Inputs by session type](system-prompt-customization.md#inputs-by-session-type).                                                    |
-| `<nearest-non-empty-ancestor>/.omp/AGENTS.md` | Project | Project context, but only when `AGENTS.md` exists in the **nearest non-empty `.omp/` directory** found while walking from cwd toward the repository root. Continuum does not continue to a farther `.omp/` directory when the nearest one lacks this file. Main sessions and advisors receive it; task subagents do not inherit it. |
-| `~/.omp/agent/RULES.md`                       | User    | User-level sticky rule content. Loaded as an always-apply rule, not as a context file.                                                                                                                                                                                                                                        |
-| `<nearest-non-empty-ancestor>/.omp/RULES.md`  | Project | Project sticky content, but only when `RULES.md` exists in the same nearest non-empty `.omp/` directory selected by the walk.                                                                                                                                                                                                 |
+| `~/.continuum/agent/AGENTS.md`                      | User    | User-level context unless the `native` provider is disabled. Main sessions and advisors receive it; task subagents do not, including when they rediscover additional workspace roots. See [Inputs by session type](system-prompt-customization.md#inputs-by-session-type).                                                    |
+| `<nearest-non-empty-ancestor>/.continuum/AGENTS.md` | Project | Project context, but only when `AGENTS.md` exists in the **nearest non-empty `.continuum/` directory** found while walking from cwd toward the repository root. Continuum does not continue to a farther `.continuum/` directory when the nearest one lacks this file. Main sessions and advisors receive it; task subagents do not inherit it. |
+| `~/.continuum/agent/RULES.md`                       | User    | User-level sticky rule content. Loaded as an always-apply rule, not as a context file.                                                                                                                                                                                                                                        |
+| `<nearest-non-empty-ancestor>/.continuum/RULES.md`  | Project | Project sticky content, but only when `RULES.md` exists in the same nearest non-empty `.continuum/` directory selected by the walk.                                                                                                                                                                                                 |
 
 Two details matter:
 
-- **The nearest non-empty `.omp/` directory owns native project discovery.** Discovery starts in the current working directory and climbs toward the repository root. Once it finds a non-empty `.omp/`, it stops; native `AGENTS.md` and `RULES.md` are each read from that directory only. A missing file does not make discovery continue upward.
-- **Empty directories and files contribute nothing.** An empty `.omp/` directory is skipped during the walk. In the selected non-empty directory, an empty `AGENTS.md` or `RULES.md` contributes nothing.
+- **The nearest non-empty `.continuum/` directory owns native project discovery.** Discovery starts in the current working directory and climbs toward the repository root. Once it finds a non-empty `.continuum/`, it stops; native `AGENTS.md` and `RULES.md` are each read from that directory only. A missing file does not make discovery continue upward.
+- **Empty directories and files contribute nothing.** An empty `.continuum/` directory is skipped during the walk. In the selected non-empty directory, an empty `AGENTS.md` or `RULES.md` contributes nothing.
 
-`~/.omp/agent` is shorthand for the active native agent directory. `PI_CODING_AGENT_DIR` relocates it. A named profile (`continuum --profile <name>`, `OMP_PROFILE`, or `PI_PROFILE`) uses `~/.omp/profiles/<name>/agent` by default.
+`~/.continuum/agent` is shorthand for the active native agent directory. `CONTINUUM_CODING_AGENT_DIR` relocates it. A named profile (`continuum --profile <name>`, `CONTINUUM_PROFILE`, or `CONTINUUM_PROFILE`) uses `~/.continuum/profiles/<name>/agent` by default.
 
 ### Monorepo example
 
 ```text
 repo/
-  .omp/
+  .continuum/
     AGENTS.md
     RULES.md
   packages/api/
-    .omp/
+    .continuum/
       AGENTS.md
 ```
 
 Starting a session in `repo/packages/api`:
 
-- The native context file is `repo/packages/api/.omp/AGENTS.md` (the nearest one). `repo/.omp/AGENTS.md` is **not** also included.
-- Because `repo/packages/api/.omp/` is the nearest non-empty native directory, project sticky content can only come from `repo/packages/api/.omp/RULES.md`. If that file is absent, `repo/.omp/RULES.md` is **not** used.
+- The native context file is `repo/packages/api/.continuum/AGENTS.md` (the nearest one). `repo/.continuum/AGENTS.md` is **not** also included.
+- Because `repo/packages/api/.continuum/` is the nearest non-empty native directory, project sticky content can only come from `repo/packages/api/.continuum/RULES.md`. If that file is absent, `repo/.continuum/RULES.md` is **not** used.
 
 Put broad, durable project background in `AGENTS.md`. Reserve `RULES.md` for short, hard requirements that must stay visible across long conversations. Task subagents drop every context file named `AGENTS.md` — inherited from the parent or discovered for an additional workspace root — but still get `RULES.md`, so put anything helpers must follow in `RULES.md`. The filter is by file name only: `AGENTS.md` text pulled in through an `@` import from another file (such as `CLAUDE.md`) and `contextFiles.extra` files such as `AGENTS.local.md` still reach subagents.
 
 ## Other supported context conventions
 
-`continuum` also discovers the project-level context files of other agent tools so existing repositories keep working without migration. Other tools' home-directory config (`~/.claude`, `~/.codex`, `~/.config/opencode`, …) is never read; user-level context comes only from the native agent directory and `~/.agent` / `~/.agents`. If you previously opted into those sources with `enabledProviders`, Continuum offers a one-time migration on the first interactive launch that copies or symlinks what you were inheriting into `~/.omp/agent`.
+`continuum` also discovers the project-level context files of other agent tools so existing repositories keep working without migration. Other tools' home-directory config (`~/.claude`, `~/.codex`, `~/.config/opencode`, …) is never read; user-level context comes only from the native agent directory and `~/.agent` / `~/.agents`. If you previously opted into those sources with `enabledProviders`, Continuum offers a one-time migration on the first interactive launch that copies or symlinks what you were inheriting into `~/.continuum/agent`.
 
 | Provider id      | Convention path                             | Scope          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------- | ------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `native`         | `.omp/AGENTS.md`                            | User + project | Recommended Continuum format. User file in the active native agent directory; project file is read only from the nearest non-empty `.omp/` directory walking toward the repo root.                                                                                                                                                                                                                                                                                                                                                                      |
+| `native`         | `.continuum/AGENTS.md`                            | User + project | Recommended Continuum format. User file in the active native agent directory; project file is read only from the nearest non-empty `.continuum/` directory walking toward the repo root.                                                                                                                                                                                                                                                                                                                                                                      |
 | `claude`         | `.claude/CLAUDE.md`                         | Project        | `<cwd>/.claude/CLAUDE.md` only (no ancestor walk-up).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `agents`         | `.agent/AGENTS.md`, `.agents/AGENTS.md`     | User + project | User files from `~/.agent/` and `~/.agents/`; project files discovered while walking up from the current directory to the repository root.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `agents-md`      | `AGENTS.md`                                 | Project        | Standalone (non-config-directory) `AGENTS.md` files, discovered by walking up from the current directory to the repository root and, when that repository is nested under the user's home directory, through enclosing workspace directories up to but not including the home directory. With no repository root, discovery uses the home directory as the boundary for sessions under home and includes that boundary file. Files whose parent directory name starts with `.` are ignored — those belong to a config-directory provider instead — unless that directory is the repository root (or the current directory when there is no repository), so a repository cloned to `~/.dotfiles` loads its own file. |
 | `claude-md`      | `CLAUDE.md`                                 | Project        | Standalone (non-config-directory) `CLAUDE.md` files, discovered by walking up from the current directory to the repository root and, when that repository is nested under the user's home directory, through enclosing workspace directories up to but not including the home directory. With no repository root, discovery uses the home directory as the boundary for sessions under home and includes that boundary file. Files whose parent directory name starts with `.` are ignored, with the same repository-root exception as `agents-md`. |
 | `custom-context` | names in `contextFiles.extra`               | User + project | Opt-in basenames such as `AGENTS.local.md`. Project walk matches `agents-md`. Also the user agent directory, and the primary checkout root when the session is a linked worktree. Additive: does not take or shadow the one-per-depth slot. Empty until configured.                                                                                                                                                                                                                                                                               |
 
-Providers marked "(no ancestor walk-up)" only look in the current working directory's config directory. If you need ancestor walk-up behavior, prefer the native `.omp/AGENTS.md` format or a standalone `AGENTS.md` or `CLAUDE.md` (the `agents-md` / `claude-md` providers), or launch `continuum` from the directory that holds the config directory.
+Providers marked "(no ancestor walk-up)" only look in the current working directory's config directory. If you need ancestor walk-up behavior, prefer the native `.continuum/AGENTS.md` format or a standalone `AGENTS.md` or `CLAUDE.md` (the `agents-md` / `claude-md` providers), or launch `continuum` from the directory that holds the config directory.
 
-The discovery registry also holds providers that contribute no context files at all: `codex` (`<cwd>/.codex/config.toml` MCP servers and `.codex/skills`), `opencode` (`opencode.json[c]` MCP servers, `.opencode/skills`, `.opencode/commands`), `mcp-json` (MCP servers), `claude-plugins` (Continuum marketplace installs, project plugin registry, `--plugin-dir`: skills, commands, rules, hooks, tools, MCP servers), `omp-plugins` (Continuum plugins: skills, commands, rules, prompts, hooks, tools, MCP servers), `agent-plugins` (Agent Plugins standard packages: skills and MCP servers), `ssh-json` (SSH hosts), `ssh-config` (`Host` aliases from `~/.ssh/config` and `/etc/ssh/ssh_config`), `skillshare` (registry skills installed with `continuum skill install`), `omp-managed` (auto-learn skills under `~/.omp/agent/managed-skills`), and `builtin-defaults` (built-in default rules). These become relevant for rules and other capabilities, and for the shared `disabledProviders` switch below.
+The discovery registry also holds providers that contribute no context files at all: `codex` (`<cwd>/.codex/config.toml` MCP servers and `.codex/skills`), `opencode` (`opencode.json[c]` MCP servers, `.opencode/skills`, `.opencode/commands`), `mcp-json` (MCP servers), `claude-plugins` (Continuum marketplace installs, project plugin registry, `--plugin-dir`: skills, commands, rules, hooks, tools, MCP servers), `omp-plugins` (Continuum plugins: skills, commands, rules, prompts, hooks, tools, MCP servers), `agent-plugins` (Agent Plugins standard packages: skills and MCP servers), `ssh-json` (SSH hosts), `ssh-config` (`Host` aliases from `~/.ssh/config` and `/etc/ssh/ssh_config`), `skillshare` (registry skills installed with `continuum skill install`), `continuum-managed` (auto-learn skills under `~/.continuum/agent/managed-skills`), and `builtin-defaults` (built-in default rules). These become relevant for rules and other capabilities, and for the shared `disabledProviders` switch below.
 
 ## Extra filenames
 
 Built-in discovery only recognizes fixed names (`AGENTS.md`, `CLAUDE.md`). List any other basename in `contextFiles.extra` to load it as well:
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 contextFiles:
    extra:
       - AGENTS.local.md
 ```
 
-You can also edit the **global** list in `/settings` → **Context** → **Extra Context Files**. Enter a JSON array such as `["AGENTS.local.md", "TEAM.md"]`; `[]` disables global extra files, while clearing the field removes the global override. The row is hidden when the project configuration (`.omp/config.yml`) sets `contextFiles.extra`, so a repository's list is never copied into your global config; edit or remove the project setting to change it. Start a new session to load the updated files.
+You can also edit the **global** list in `/settings` → **Context** → **Extra Context Files**. Enter a JSON array such as `["AGENTS.local.md", "TEAM.md"]`; `[]` disables global extra files, while clearing the field removes the global override. The row is hidden when the project configuration (`.continuum/config.yml`) sets `contextFiles.extra`, so a repository's list is never copied into your global config; edit or remove the project setting to change it. Start a new session to load the updated files.
 
 The list is empty by default. Entries are file names, not paths — `../AGENTS.local.md` is rejected when settings load, as are the built-in names `AGENTS.md` and `CLAUDE.md` (those already have providers, and listing them would duplicate a file or bypass shadowing). This is the configurable alternative to hard-coded `.local.md` sibling discovery ([#12496](https://github.com/can1357/oh-my-pi/pull/12496)): you choose the names, and an unset list discovers nothing.
 
@@ -90,7 +90,7 @@ Each name is found the same way as a standalone `AGENTS.md` (the `agents-md` wal
 
 Two more locations are checked for each name:
 
-- The active user agent directory (`~/.omp/agent/<name>`, or the profile / `PI_CODING_AGENT_DIR` directory), as a user-level file. Skipped when the effective list comes from a project config (`.omp/config.yml`), so a repository cannot pull files such as `config.yml` from your agent directory into the prompt.
+- The active user agent directory (`~/.continuum/agent/<name>`, or the profile / `CONTINUUM_CODING_AGENT_DIR` directory), as a user-level file. Skipped when the effective list comes from a project config (`.continuum/config.yml`), so a repository cannot pull files such as `config.yml` from your agent directory into the prompt.
 - When the session is in a linked git worktree, `<primary-checkout>/<name>`. The normal walk stops at the worktree's `.git`, so this is what picks up a gitignored `AGENTS.local.md` that lives only in the main checkout. Only the primary checkout's root is checked, not the directory matching your cwd inside it.
 
 Extra files do not take the one-per-depth scope slot and are not shadowed by the file that does. `AGENTS.local.md` loads beside `AGENTS.md`. At the same depth the extra file is injected after the scope winner, so it is the more prominent of the two. `@` imports inside an extra file resolve from that file's own directory.
@@ -118,9 +118,9 @@ When two providers describe the _same_ scope, the higher-priority provider wins.
 
 Discovered files are then deduplicated by scope:
 
-- **One user context file** is kept across all providers. Because `native` has the highest priority, `~/.omp/agent/AGENTS.md` shadows every other user-level context file.
+- **One user context file** is kept across all providers. Because `native` has the highest priority, `~/.continuum/agent/AGENTS.md` shadows every other user-level context file.
 - **Extra filenames do not use that slot.** A file from `contextFiles.extra` loads beside the scope winner. See [Extra filenames](#extra-filenames).
-- **One project context file per directory depth.** Depth is measured from the current directory: the cwd is depth 0, its parent depth 1, and so on. Config subdirectories of an ancestor (`.claude/`, `.omp/`, …) count as the same depth as that ancestor.
+- **One project context file per directory depth.** Depth is measured from the current directory: the cwd is depth 0, its parent depth 1, and so on. Config subdirectories of an ancestor (`.claude/`, `.continuum/`, …) count as the same depth as that ancestor.
 - **At the same depth, the higher-priority provider shadows the rest.**
 - **Across depths, multiple files survive.** In a monorepo, an ancestor `AGENTS.md` and a package-level one are different depths and both load.
 - **Contained files are collapsed after import expansion.** A farther ancestor is omitted when a later, closer file contains its entire normalized paragraph sequence contiguously. This includes identical copies; paraphrased or interleaved paragraphs are not treated as duplicates. For this containment pass, user files with no depth sort before project files, so a matching project copy survives.
@@ -142,7 +142,7 @@ Starting in `repo/packages/api`:
 - `repo/AGENTS.md` is found by `agents-md` at depth 2 and kept.
 - `repo/packages/api/AGENTS.md` (`agents-md`, priority 10) and `repo/packages/api/.claude/CLAUDE.md` (`claude`, priority 80) both resolve to depth 0. Claude's higher priority shadows the package-level standalone `AGENTS.md`, so the Claude file wins at that depth.
 - The two kept files are ordered root-first, package-last, so `packages/api`'s file is the more prominent one.
-- If you add `repo/packages/api/.omp/AGENTS.md`, `native` (priority 100) wins depth 0 outright, shadowing both lower-priority files.
+- If you add `repo/packages/api/.continuum/AGENTS.md`, `native` (priority 100) wins depth 0 outright, shadowing both lower-priority files.
 
 ## Injection behavior
 
@@ -197,7 +197,7 @@ Use a normal context file (`AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, …) f
 Use a top-level **`RULES.md`** for the handful of hard requirements that must stay active even after a long conversation has pushed the opening context far up the transcript:
 
 ```markdown
-# ~/.omp/agent/RULES.md
+# ~/.continuum/agent/RULES.md
 
 Never commit or push unless the user explicitly asks.
 Do not edit generated files.
@@ -205,7 +205,7 @@ Do not edit generated files.
 
 `RULES.md` is special:
 
-- It is read **only** at native locations: the active user agent directory and the nearest non-empty project `.omp/` directory selected by the cwd-to-repository-root walk. If that project directory has no `RULES.md`, Continuum does not fall back to a farther `.omp/RULES.md`.
+- It is read **only** at native locations: the active user agent directory and the nearest non-empty project `.continuum/` directory selected by the cwd-to-repository-root walk. If that project directory has no `RULES.md`, Continuum does not fall back to a farther `.continuum/RULES.md`.
 - It is loaded as an **always-apply rule**, not as a context file, so its full body is carried on every request — never demoted to an on-demand rulebook entry — and keeps its hold across long sessions. By default it rides in the system prompt; on vision models with `snapcompact.systemPrompt` imaging enabled the system prompt (this rule included) may instead ship as attached image frames, but the body travels with the request either way.
 - It is re-discovered from disk when a session starts and on session-scoped rebuilds such as `/clear` and `/new`, so creating or editing it while Continuum is running takes effect at the next reset — no restart required.
 - It is **always sticky**: frontmatter cannot make it non-sticky. If you want conditional or opt-in behavior, write a normal rule file instead (see [Skills](./skills.md)).
@@ -216,10 +216,10 @@ Keep `RULES.md` short. Long background belongs in `AGENTS.md`; both generated co
 
 ## Disabling discovery providers
 
-Turn a provider off with the `disabledProviders` setting in `~/.omp/agent/config.yml`, a project's `.omp/config.yml`, or a `--config` overlay:
+Turn a provider off with the `disabledProviders` setting in `~/.continuum/agent/config.yml`, a project's `.continuum/config.yml`, or a `--config` overlay:
 
 ```yaml
-# .omp/config.yml
+# .continuum/config.yml
 disabledProviders:
    - claude
    - codex
@@ -253,7 +253,7 @@ Remember that higher-precedence settings layers **replace** array settings rathe
 `disabledProviders` removes a whole config source. To drop one context file and keep the rest of what its provider contributes, list its extension id in `disabledExtensions`:
 
 ```yaml
-# ~/.omp/agent/config.yml, .omp/config.yml, or a --config overlay
+# ~/.continuum/agent/config.yml, .continuum/config.yml, or a --config overlay
 disabledExtensions:
    - context-file:project:CLAUDE.md
 ```
@@ -266,7 +266,7 @@ Context-file ids have the form `context-file:<level>:<basename>`, where `<level>
 | `context-file:project:AGENTS.md` | **Every** project-level `AGENTS.md`, at each directory depth the walk reaches — the id carries no depth.           |
 | `context-file:user:AGENTS.md`    | Every user-level file named `AGENTS.md`, whichever provider supplied it.                                           |
 
-The match is on level and file name only, so one entry covers every provider that contributes a file of that name at that level, and a project entry cannot be narrowed to a single depth. When you need per-directory control, use a project `.omp/config.yml` in the subtree that should differ, or the path-scoped `disabledProviders` form above.
+The match is on level and file name only, so one entry covers every provider that contributes a file of that name at that level, and a project entry cannot be narrowed to a single depth. When you need per-directory control, use a project `.continuum/config.yml` in the subtree that should differ, or the path-scoped `disabledProviders` form above.
 
 Disabling is not the same as shadowing, and the difference is visible: a disabled file is dropped before deduplication, so it does not claim its scope. **The file it used to shadow is loaded in its place.** In a project holding both `.claude/CLAUDE.md` and `AGENTS.md`, `CLAUDE.md` normally wins the depth-0 scope; disable `context-file:project:CLAUDE.md` and `AGENTS.md` becomes the project context rather than the scope falling empty. To leave the scope with no file at all, disable each candidate name.
 
@@ -283,10 +283,10 @@ Browse the ids interactively with `/extensions`, which lists every discovered co
 
 ### A file is not loaded
 
-- Native project context is read only from the nearest non-empty `.omp/` directory. That directory must contain a non-empty `AGENTS.md`; if it does not, discovery does not continue to a farther native directory.
+- Native project context is read only from the nearest non-empty `.continuum/` directory. That directory must contain a non-empty `AGENTS.md`; if it does not, discovery does not continue to a farther native directory.
 - A standalone `CLAUDE.md` is handled by `claude-md`, not `native`.
 - `.claude/CLAUDE.md` is read only from the current working directory's config directory — not from every ancestor.
-- Other tools' home-directory files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, …) are never read. Move that guidance into `~/.omp/agent/AGENTS.md`.
+- Other tools' home-directory files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, …) are never read. Move that guidance into `~/.continuum/agent/AGENTS.md`.
 - Empty files contribute nothing for the native and standalone providers.
 - A disabled discovery provider contributes nothing — check `disabledProviders` across your global, project, and `--config` layers.
 - A single file can also be turned off on its own — check `disabledExtensions` for a matching `context-file:<level>:<basename>` entry, and remember that a project entry applies at every depth. `/extensions` shows the file as `disabled` when this is the cause.
@@ -294,15 +294,15 @@ Browse the ids interactively with `/extensions`, which lists every discovered co
 
 ### The wrong file wins
 
-At one user scope or project depth, the higher-priority provider shadows the others (native > claude > agents > agents-md > claude-md). To force deterministic behavior, move your guidance into `.omp/AGENTS.md` (native always wins) or disable the competing discovery provider.
+At one user scope or project depth, the higher-priority provider shadows the others (native > claude > agents > agents-md > claude-md). To force deterministic behavior, move your guidance into `.continuum/AGENTS.md` (native always wins) or disable the competing discovery provider.
 
 ### User context disappeared
 
-Only one user-level context file survives, and `~/.omp/agent/AGENTS.md` has the highest priority; it shadows `~/.agent`/`~/.agents` files. Other tools' user-level files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, …) are not read at all; consolidate that guidance into the native file.
+Only one user-level context file survives, and `~/.continuum/agent/AGENTS.md` has the highest priority; it shadows `~/.agent`/`~/.agents` files. Other tools' user-level files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, …) are not read at all; consolidate that guidance into the native file.
 
 ### A `RULES.md` file is ignored
 
-Only native `RULES.md` locations are sticky: the active user agent directory and the nearest non-empty project `.omp/` directory selected from cwd toward the repo root. If a nearer non-empty `.omp/` directory exists, it blocks farther native directories even when it has no `RULES.md`. A `RULES.md` anywhere else is not a recognized convention.
+Only native `RULES.md` locations are sticky: the active user agent directory and the nearest non-empty project `.continuum/` directory selected from cwd toward the repo root. If a nearer non-empty `.continuum/` directory exists, it blocks farther native directories even when it has no `RULES.md`. A `RULES.md` anywhere else is not a recognized convention.
 
 ### An `@` import did not expand
 

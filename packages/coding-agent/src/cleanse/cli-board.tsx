@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The stdout board of `omp cleanse`.
+ * The stdout board of `continuum cleanse`.
  *
  * Interactive terminals get a transient live area repainted in place (the
  * `/cleanse` sheet's live rows: phase and checker spinners, the repair head
@@ -10,14 +10,14 @@
  * Non-TTY output keeps the plain-line protocol (`[start]`/`[done]`/`[fail]`),
  * so scripted callers see unchanged output.
  */
-import { untrack } from "@oh-my-pi/pi-tui";
+import { untrack } from "@swcstudio/continuum-tui";
 import { sanitizeDisplaySingleLine } from "../extensibility/inventory/display-text";
 import type { CleanseStatusBoard } from "../modes/view-model/apps/cleanse-board";
 import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrome/live-board";
 import { CleanseLive, CleanseLogLine, CleanseRun } from "../ui/overlays/panels/cleanse-panel";
 import { printRows } from "../ui/print-rows";
 import { truncateToWidth } from "../utils/text-width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ERROR_WIDTH = 300;
 

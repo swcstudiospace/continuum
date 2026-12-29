@@ -2,8 +2,13 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IpcConnection } from "@oh-my-pi/pi-natives";
-import { STREAM_HISTORY_LIMIT, STREAM_PROTO, type StreamHostFrame, type StreamServerToHost } from "@oh-my-pi/pi-wire";
+import { IpcConnection } from "@swcstudio/continuum-natives";
+import {
+	STREAM_HISTORY_LIMIT,
+	STREAM_PROTO,
+	type StreamHostFrame,
+	type StreamServerToHost,
+} from "@swcstudio/continuum-wire";
 import { STREAM_LOCAL_PROTO, type StreamStreamerFrame } from "../../src/stream/protocol";
 import { resolveStreamUrls, StreamMuxHost, type StreamConsoleEvent } from "../../src/stream/streamer";
 
@@ -152,7 +157,7 @@ it("resolveStreamUrls uses the identity-derived host endpoint", () => {
 
 describe("StreamMuxHost", () => {
 	it("materializes patch, reset, and bounded history state across reconnect replays", async () => {
-		const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-stream-test-"));
+		const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-stream-test-"));
 		projectDirs.push(projectDir);
 		const firstServer = startFakeStreamServer();
 		const port = firstServer.port;

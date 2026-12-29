@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `ask`: an HTML form the model asks the user with. While the model writes it,
  * the call shows the form as it streams in, unanswerable; once it runs, the ask
@@ -8,9 +8,9 @@
  *
  * Terminal look: `ask` (`src/ui/styles/tools/ask.ts`), fed by {@link AskTerm}.
  */
-import { flattenLine, formatCount, isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { flattenLine, formatCount, isRecord, sanitizeText } from "@swcstudio/continuum-utils";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import {
 	cardQuestion,
 	type FormAnswer,
@@ -32,7 +32,7 @@ import type { ToolHead, ToolPresenter, ToolView, ToolViewState } from "./contrac
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { NoteText } from "./run";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Ask result details. */
 export interface AskDetails {
@@ -166,7 +166,7 @@ function DraftWell(props: { readonly field: TextField }): JSXNode {
 	const spans = field.value
 		? [{ s: "muted", t: field.type === "password" ? "•".repeat([...field.value].length) : flattenLine(field.value) }]
 		: [{ s: "dim", t: field.placeholder || "type your answer" }];
-	return <text key="well" role="omp.ask.fold.well" lines={1} truncate="end" spans={spans} />;
+	return <text key="well" role="continuum.ask.fold.well" lines={1} truncate="end" spans={spans} />;
 }
 
 /** A draft field: its label over its options (preselected ones marked) or its answer well. */
@@ -174,14 +174,14 @@ function DraftField(props: { readonly field: FormField; readonly nodeKey: string
 	const { field } = props;
 	const label = tspSpans(field.label);
 	if (label.length > 0 && field.required) label.push({ s: "error", t: " *" });
-	const role = field.kind === "choice" && field.multi ? "omp.ask.check" : "omp.ask.option";
+	const role = field.kind === "choice" && field.multi ? "continuum.ask.check" : "continuum.ask.option";
 	return (
-		<col key={props.nodeKey} role="omp.ask.field" gap="xs">
-			{label.length > 0 ? <text key="label" role="omp.ask.label" wrap="word" spans={label} /> : null}
+		<col key={props.nodeKey} role="continuum.ask.field" gap="xs">
+			{label.length > 0 ? <text key="label" role="continuum.ask.label" wrap="word" spans={label} /> : null}
 			{field.kind === "text" ? (
 				<DraftWell field={field} />
 			) : (
-				<list key="options" role="omp.ask.options">
+				<list key="options" role="continuum.ask.options">
 					{field.options.map((option, i) => (
 						<item
 							key={`o${i}`}
@@ -215,7 +215,7 @@ function DraftBlock(props: {
 		const text = open
 			? `\`\`\`svg\n${block.markup.replace(/(?:\s*<\/[^<>]+>)+\s*$/, "")}`
 			: fenced("svg", block.markup);
-		return <md key={nodeKey} role="omp.ask.figure" text={text} stream={open} />;
+		return <md key={nodeKey} role="continuum.ask.figure" text={text} stream={open} />;
 	}
 	return Block({ nodeKey, block, maxLines: 0 });
 }
@@ -228,11 +228,11 @@ function DraftCard(props: {
 }): JSXNode {
 	const { card, nodeKey, streaming } = props;
 	return (
-		<col key={nodeKey} role="omp.ask.field" gap="xs">
+		<col key={nodeKey} role="continuum.ask.field" gap="xs">
 			{card.blocks.map((block, at) => DraftBlock({ block, nodeKey: `${nodeKey}.${at}`, streaming }))}
 			<text
 				key="swipe"
-				role="omp.ask.text"
+				role="continuum.ask.text"
 				spans={[
 					{ s: "error", t: `← ${card.no}` },
 					{ s: "muted", t: "   " },
@@ -254,7 +254,7 @@ function DraftForm(props: { readonly form: HtmlForm; readonly streaming: boolean
 			{form.sections.map((section, s) => (
 				<col key={`s${s}`} gap="sm">
 					{section.title.length > 0 ? (
-						<text key="legend" role="omp.ask.legend" wrap="word" spans={tspSpans(section.title)} />
+						<text key="legend" role="continuum.ask.legend" wrap="word" spans={tspSpans(section.title)} />
 					) : null}
 					{section.blocks.map((block, at) =>
 						block.kind === "field"
@@ -278,12 +278,12 @@ function AnswerSection(props: {
 		<section key={props.nodeKey}>
 			<text spans={[{ t: oneLine(props.question) }]} wrap="word" />
 			{props.shown ? (
-				<row gap="sm" align="baseline" role="omp.tool.answer">
+				<row gap="sm" align="baseline" role="continuum.tool.answer">
 					<icon name="check" tone="success" />
 					<text spans={[{ t: props.shown, s: "toolOutput" }]} wrap="word" />
 				</row>
 			) : (
-				<text spans={[{ t: NO_ANSWER, s: "dim" }]} role="omp.tool.answer.off" />
+				<text spans={[{ t: NO_ANSWER, s: "dim" }]} role="continuum.tool.answer.off" />
 			)}
 			{props.notes.map(note => (
 				<text
@@ -292,7 +292,7 @@ function AnswerSection(props: {
 						{ t: `${oneLine(note.option)}: ${clean(note.text)}`, s: "em" },
 					]}
 					wrap="word"
-					role="omp.tool.answer.note"
+					role="continuum.tool.answer.note"
 				/>
 			))}
 		</section>
@@ -358,7 +358,7 @@ export const askPresenter: ToolPresenter<AskArgs, AskDetails> = {
 						notes={notesOf(answer)}
 					/>
 				)),
-				timedOut && <text spans={[{ t: TIMED_OUT_NOTE, s: "muted" }]} wrap="word" role="omp.tool.notice" />,
+				timedOut && <text spans={[{ t: TIMED_OUT_NOTE, s: "muted" }]} wrap="word" role="continuum.tool.notice" />,
 			],
 			term: {
 				look: "ask",

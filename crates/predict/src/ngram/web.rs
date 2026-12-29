@@ -62,7 +62,7 @@ impl SortedWords {
 		let lo = self.lower_bound(prefix);
 		// Words starting with `prefix` are contiguous from `lo`.
 		let (mut a, mut b) = (lo, self.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if a >= b {
 				return Some(());
 			}
@@ -81,7 +81,7 @@ impl SortedWords {
 	#[inline]
 	pub fn lower_bound(&self, key: &str) -> usize {
 		let (mut lo, mut hi) = (0, self.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if lo >= hi {
 				return Some(());
 			}

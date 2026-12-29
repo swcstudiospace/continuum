@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { createContext, runInContext } from "node:vm";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import type { ObservationEntry } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import type { EvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import type { ObservationEntry } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
 import { chromiumAvailable } from "../tools/chromium-probe";
 
 function field(value: unknown, name: string): unknown {
@@ -55,7 +55,7 @@ function makeSession(getPreludes?: () => readonly EvalPreludeDefinition[]): Tool
 		getSessionFile: () => null,
 		getSessionSpawns: () => null,
 		settings: Settings.isolated({
-			// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+			// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 			"browser.webkit": false,
 			"browser.enabled": true,
 			"browser.headless": true,
@@ -92,8 +92,8 @@ function recordingFacade() {
 	const calls: unknown[] = [];
 	const displays: unknown[] = [];
 	const context = createContext({
-		__omp_log__: (_level: string, value: unknown) => displays.push(value),
-		__omp_prelude__: async (name: string, parameters: unknown) => {
+		__continuum_log__: (_level: string, value: unknown) => displays.push(value),
+		__continuum_prelude__: async (name: string, parameters: unknown) => {
 			expect(name).toBe("browser");
 			calls.push(parameters);
 			return responseFor(parameters);
@@ -154,7 +154,11 @@ describe("browser JavaScript facade", () => {
 				chain: [
 					{
 						method: "evaluate",
-						args: [{ __omp_fn: "value => value.length" }, "save", { __omp_re: { source: "save", flags: "i" } }],
+						args: [
+							{ __continuum_fn: "value => value.length" },
+							"save",
+							{ __continuum_re: { source: "save", flags: "i" } },
+						],
 					},
 				],
 			},
@@ -169,7 +173,9 @@ describe("browser JavaScript facade", () => {
 		const { calls, context } = recordingFacade();
 		const run = (code: string) => runInContext(code, context);
 		await run('globalThis.tab = browser.tab("docs")');
-		await run('tab.evaluate(value => value, { __omp_fn: "() => 1" }, { nested: { __omp_re: { source: "x" } } })');
+		await run(
+			'tab.evaluate(value => value, { __continuum_fn: "() => 1" }, { nested: { __continuum_re: { source: "x" } } })',
+		);
 		expect(calls.at(-1)).toEqual({
 			action: "call",
 			name: "docs",
@@ -177,9 +183,9 @@ describe("browser JavaScript facade", () => {
 				{
 					method: "evaluate",
 					args: [
-						{ __omp_fn: "value => value" },
-						{ __omp_lit: { __omp_fn: "() => 1" } },
-						{ nested: { __omp_lit: { __omp_re: { source: "x" } } } },
+						{ __continuum_fn: "value => value" },
+						{ __continuum_lit: { __continuum_fn: "() => 1" } },
+						{ nested: { __continuum_lit: { __continuum_re: { source: "x" } } } },
 					],
 				},
 			],
@@ -311,7 +317,11 @@ describe("browser facade in real Eval runtimes", () => {
 			chain: [
 				{
 					method: "evaluate",
-					args: [{ __omp_fn: "value => value.length" }, "abc", { __omp_re: { source: "a", flags: "i" } }],
+					args: [
+						{ __continuum_fn: "value => value.length" },
+						"abc",
+						{ __continuum_re: { source: "a", flags: "i" } },
+					],
 				},
 			],
 		});
@@ -506,7 +516,7 @@ describe("browser facade in real Eval runtimes", () => {
 				{ method: "id", args: [5] },
 				{ method: "fill", args: ["Ada"] },
 			],
-			[{ method: "evaluate", args: ["abc", { matcher: { __omp_re: { source: "a", flags: "i" } } }] }],
+			[{ method: "evaluate", args: ["abc", { matcher: { __continuum_re: { source: "a", flags: "i" } } }] }],
 			[{ method: "ariaSnapshot", args: [null, { interactive: true }] }],
 			[{ method: "extract", args: [null, { selector: "main" }] }],
 			[{ method: "ariaSnapshot", args: [] }],
@@ -570,8 +580,8 @@ describe("browser facade Chromium helper E2E", () => {
 			const context = createContext({
 				__name__: name,
 				__url__: `data:text/html,${encodeURIComponent(html)}`,
-				__omp_log__: (_level: string, value: unknown) => displayed.push(value),
-				__omp_prelude__: async (_preludeName: string, parameters: unknown) => {
+				__continuum_log__: (_level: string, value: unknown) => displayed.push(value),
+				__continuum_prelude__: async (_preludeName: string, parameters: unknown) => {
 					const result = await prelude.invoke(parameters, {
 						session,
 						toolCallId: `browser-e2e-${crypto.randomUUID()}`,

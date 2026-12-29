@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { outputMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { formatOutputNotice, stripOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
+import { outputMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { formatOutputNotice, stripOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
 import {
 	enforceInlineByteCap,
 	formatHeadTruncationNotice,
@@ -19,15 +19,15 @@ import {
 	truncateMiddle,
 	truncateTail,
 	truncateTailBytes,
-} from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { flush } from "./helpers/fake-clock";
 import { spillTo } from "./helpers/spill";
 
 const createdTempDirs: string[] = [];
 const originalEnv = {
-	PI_FORCE_IMAGE_PROTOCOL: Bun.env.PI_FORCE_IMAGE_PROTOCOL,
-	PI_ALLOW_SIXEL_PASSTHROUGH: Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH,
+	CONTINUUM_FORCE_IMAGE_PROTOCOL: Bun.env.CONTINUUM_FORCE_IMAGE_PROTOCOL,
+	CONTINUUM_ALLOW_SIXEL_PASSTHROUGH: Bun.env.CONTINUUM_ALLOW_SIXEL_PASSTHROUGH,
 };
 
 afterEach(async () => {
@@ -234,11 +234,11 @@ describe("OutputSink", () => {
 	test.each([true, false])("keeps SIXEL output only with passthrough gates enabled (%p)", async enabled => {
 		const sixel = "\x1bPqabc\x1b\\";
 		if (enabled) {
-			Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-			Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+			Bun.env.CONTINUUM_FORCE_IMAGE_PROTOCOL = "sixel";
+			Bun.env.CONTINUUM_ALLOW_SIXEL_PASSTHROUGH = "1";
 		} else {
-			delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-			delete Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
+			delete Bun.env.CONTINUUM_FORCE_IMAGE_PROTOCOL;
+			delete Bun.env.CONTINUUM_ALLOW_SIXEL_PASSTHROUGH;
 		}
 		const chunks: string[] = [];
 		const sink = new OutputSink({ onChunk: chunk => chunks.push(chunk) });

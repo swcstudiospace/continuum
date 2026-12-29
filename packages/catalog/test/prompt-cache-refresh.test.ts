@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { promptCacheRefresh } from "@oh-my-pi/pi-catalog/compat/prompt-cache-refresh";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { promptCacheRefresh } from "@swcstudio/continuum-catalog/compat/prompt-cache-refresh";
 import { spec } from "./helpers/ucatalog2";
 
 test("prompt-cache refresh method per endpoint", () => {

@@ -7,18 +7,18 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const sessionStorageUrl = pathToFileURL(path.join(import.meta.dir, "../src/session/session-storage.ts")).href;
 
 test.skipIf(process.platform !== "linux")("bash tool children never inherit session or log descriptors", async () => {
-	await using root = TempDir.createSync("omp-session-fd-");
+	await using root = TempDir.createSync("continuum-session-fd-");
 	const transcript = root.join("session.jsonl");
 	const logsDir = root.join("logs");
 	const control = root.join("control.jsonl");
 
-	const script = `import { Shell } from "@oh-my-pi/pi-natives";
-import { RotatingFileSink } from "@oh-my-pi/pi-utils/logger/rotating-file";
+	const script = `import { Shell } from "@swcstudio/continuum-natives";
+import { RotatingFileSink } from "@swcstudio/continuum-utils/logger/rotating-file";
 import * as fsp from "node:fs/promises";
 import { FileSessionStorage } from ${JSON.stringify(sessionStorageUrl)};
 
@@ -27,7 +27,7 @@ await writer.append('{"type":"session_start"}\\n');
 await fsp.mkdir(${JSON.stringify(logsDir)}, { recursive: true });
 const logSink = new RotatingFileSink({
 	directory: ${JSON.stringify(logsDir)},
-	filenamePrefix: "omp",
+	filenamePrefix: "continuum",
 	filenameSuffix: String(process.pid),
 	maxBytes: 1 << 20,
 	maxFiles: 2,
@@ -73,5 +73,5 @@ process.stdout.write(output);
 		.join("\n");
 	expect(inherited, `control: an inheritable descriptor must reach the child\n${stdout}`).toContain(control);
 	expect(inherited).not.toContain(transcript);
-	expect(inherited).not.toMatch(/omp\.[\d-]+\.\d+\.log/);
+	expect(inherited).not.toMatch(/continuum\.[\d-]+\.\d+\.log/);
 });

@@ -1,7 +1,7 @@
-import { getAgentDir, getDotenvEnvValues, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getDotenvEnvValues, logger } from "@swcstudio/continuum-utils";
 import { builtinCredentialSecretEntries, collectEnvSecrets, loadSecrets } from "../secrets";
 import { CREDENTIAL_PREFIX_RULES } from "../secrets/patterns";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const REDACTION = "••••••";
 const MIN_PLAIN_SECRET_LENGTH = 8;

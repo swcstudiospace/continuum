@@ -3,9 +3,9 @@
  * every request returns the same interval), 5th and 95th percentiles, no interval under 3 sessions.
  */
 
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import { seededRandom } from "@swcstudio/continuum-utils/seeded-random";
 import type { SpotlightEstimate } from "./shared-types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const BOOTSTRAP_RESAMPLES = 1000;
 /** Fewest sessions an interval is drawn from. */

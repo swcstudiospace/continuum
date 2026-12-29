@@ -126,7 +126,7 @@ impl Pr {
 	/// zsh `zputs(s, shout)`: metafied `s`, tokens skipped.
 	fn zputs(&mut self, s: &[u8]) {
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(());
 			}
@@ -159,7 +159,7 @@ pub fn metastrwidth(s: &[u8], cs: Charset) -> i32 {
 	}
 	let mut w = 0i32;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= raw.len() {
 			return Some(());
 		}
@@ -229,7 +229,7 @@ pub fn printfmt_in(
 	let (mut l, mut cc) = (0i32, 0i32);
 	let (mut b, mut s, mut u) = (false, false, false);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= p.len() {
 			return Some(());
 		}
@@ -347,7 +347,7 @@ pub fn printfmt_in(
 						cc = cc.wrapping_add(i32::try_from(arg).unwrap_or(i32::MAX));
 					}
 					i += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(i < p.len() && !(p[i] == b'%' && p.get(i + 1) == Some(&b'}'))) {
 							return Some(());
 						}
@@ -450,7 +450,7 @@ pub fn skipnolist(c: &Comp, g: GId, i: usize, showall: bool) -> usize {
 	let mask = (if showall { 0 } else { cmf::NOLIST | cmf::MULT }) | cmf::HIDE;
 	let ms = &c.groups.get(g).matches;
 	let mut i = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(m) = ms.get(i)
 			&& (m.flags & mask != 0
 				|| (m.disp.is_some() && m.flags & (cmf::DISPLINE | cmf::HIDE) != 0))
@@ -516,7 +516,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			hidden = true;
 			let mut nl = false;
 			let mut k = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if nl || k >= pp.len() {
 					return Some(());
 				}
@@ -533,7 +533,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 				gr.flags |= cgf::LINES;
 				IntoIterator::into_iter(&pp).for_each(|s| {
 					let mut sp: &[u8] = s;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if sp.is_empty() {
 							return Some(());
 						}
@@ -698,7 +698,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			} else if gr.width != 0 {
 				let mut v = Vec::new();
 				let mut p = skipnolist(c, g, 0, showall);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if p >= gr.matches.len() {
 						return Some(());
 					}
@@ -713,7 +713,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 			let ylist = gr.ylist.is_some();
 			if let Some(lens) = lens {
 				tcols = zcols / (shortest + CM_SPACE);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if tcols <= gcols {
 						return Some(());
 					}
@@ -725,7 +725,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 					let fits;
 					if rows {
 						tlines = 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(width < zcols
 								&& nth < lens.len()
 								&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount)
@@ -754,7 +754,7 @@ pub fn calclist_env(c: &mut Comp, showall: bool, e: &ListEnv) -> bool {
 					} else {
 						tlines = ((dcount + tcols - 1) / tcols).max(1);
 						let mut tline = 0;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(width < zcols
 								&& nth < lens.len()
 								&& i32::try_from(nth).unwrap_or(i32::MAX) < dcount)
@@ -1034,7 +1034,7 @@ pub fn printlist(
 				let mut nl = glins;
 				let mut pp_i = 0usize;
 				let rows = gflags & cgf::ROWS != 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if n == 0 {
 						return Some(());
 					}
@@ -1045,7 +1045,7 @@ pub fn printlist(
 					let mut i = gcols;
 					let mut mc = 0;
 					let mut pq = pp_i;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if n == 0 {
 							return Some(());
 						}
@@ -1107,7 +1107,7 @@ pub fn printlist(
 				pnl = false;
 			}
 			let mut p = skipnolist(c, g, 0, showall);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if n == 0 {
 					return Some(());
 				}
@@ -1118,7 +1118,7 @@ pub fn printlist(
 				let mut i = gcols;
 				let mut mc = 0;
 				let mut q = p;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if n == 0 {
 						return Some(());
 					}
@@ -1137,7 +1137,7 @@ pub fn printlist(
 					n -= 1;
 					if n != 0 {
 						let mut j = if rows { 1 } else { nc };
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(j != 0 && q < len) {
 								return Some(());
 							}
@@ -1149,7 +1149,7 @@ pub fn printlist(
 					mc += 1;
 					None
 				});
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let t = i;
 					i -= 1;
 					if t <= 0 {
@@ -1163,7 +1163,7 @@ pub fn printlist(
 					list_nl(pr, &mut ml, &mut cl);
 					if nl != 0 {
 						let mut j = if rows { gcols } else { 1 };
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(j != 0 && p < len) {
 								return Some(());
 							}
@@ -1208,7 +1208,7 @@ pub fn bld_all_str(c: &mut Comp, all: MRef, columns: i32) {
 	let mut add = 0i32;
 	let mut buf: Vec<u8> = Vec::new();
 	let mut g = c.core.amatches;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(gi) = g
 			&& c.groups.get(gi).mcount == 0
 		{
@@ -1218,7 +1218,7 @@ pub fn bld_all_str(c: &mut Comp, all: MRef, columns: i32) {
 			Some(())
 		}
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(gi) = g else {
 			return Some(());
 		};
@@ -1250,7 +1250,7 @@ pub fn bld_all_str(c: &mut Comp, all: MRef, columns: i32) {
 			return Some(());
 		}
 		g = c.groups.get(gi).next;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(gi) = g
 				&& c.groups.get(gi).mcount == 0
 			{

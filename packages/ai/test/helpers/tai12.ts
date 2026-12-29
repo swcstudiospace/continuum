@@ -1,6 +1,6 @@
-import type { Context, FetchImpl } from "@oh-my-pi/pi-ai/types";
-import type { UsageFetchContext, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { claudeUsageProvider } from "@oh-my-pi/pi-ai/usage/claude";
+import type { Context, FetchImpl } from "@swcstudio/continuum-ai/types";
+import type { UsageFetchContext, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { claudeUsageProvider } from "@swcstudio/continuum-ai/usage/claude";
 import { jsonResponse, sseResponse as makeSseResponse } from "./uai5";
 
 export { jsonResponse };

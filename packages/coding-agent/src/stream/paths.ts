@@ -1,11 +1,11 @@
 import * as path from "node:path";
-import { ipcEndpoint } from "@oh-my-pi/pi-natives";
-import { getDaemonDir } from "@oh-my-pi/pi-utils";
+import { ipcEndpoint } from "@swcstudio/continuum-natives";
+import { getDaemonDir } from "@swcstudio/continuum-utils";
 import { canonicalProjectDir } from "../daemon/client";
 
 /**
- * Resolve the local IPC endpoint `omp stream` listens on for one project
- * directory. Keyed on the canonical project dir so every omp process in the
+ * Resolve the local IPC endpoint `continuum stream` listens on for one project
+ * directory. Keyed on the canonical project dir so every continuum process in the
  * same directory agrees on the endpoint.
  */
 export async function streamSocketEndpoint(projectDir: string): Promise<string> {

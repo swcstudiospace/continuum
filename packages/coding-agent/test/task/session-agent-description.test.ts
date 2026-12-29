@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type AgentDefinition, TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type AgentDefinition, TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
 const tagged = (name: string, selector: string): AgentDefinition => ({
 	name,
@@ -14,7 +14,7 @@ const tagged = (name: string, selector: string): AgentDefinition => ({
 
 function createTool(getSessionAgents: () => AgentDefinition[], advertisedSessionAgents?: () => AgentDefinition[]) {
 	const session = {
-		cwd: "/tmp/omp-session-agent-description",
+		cwd: "/tmp/continuum-session-agent-description",
 		hasUI: false,
 		settings: Settings.isolated(),
 		getSessionFile: () => null,

@@ -1,7 +1,7 @@
 /**
  * Write a shareable, anonymized copy of a session and its subagent transcripts.
  */
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { runAnonymizeCommand } from "../cli/anonymize-cli";
 import { reportCliUsageError } from "../cli/args";
 import { anonymizeHelp as commandHelp } from "../cli/command-help";
@@ -18,7 +18,7 @@ export default class Anonymize extends Command {
 	static examples = [
 		"continuum anonymize",
 		"continuum anonymize 01a0285c -o ./bug-report",
-		"continuum anonymize ~/.omp/agent/sessions/--work-pi--/session.jsonl",
+		"continuum anonymize ~/.continuum/agent/sessions/--work-pi--/session.jsonl",
 	];
 
 	async run(): Promise<void> {

@@ -12,10 +12,10 @@ rust_library(
     lint_config = "//bazel/lints:workspace_lints",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    # Cargo gates WebAssembly grammars behind the default `wasm` feature; omp's
+    # Cargo gates WebAssembly grammars behind the default `wasm` feature; continuum's
     # Bazel build always ships them.
     crate_features = ["wasm"],
-    crate_name = "omp_ast",
+    crate_name = "continuum_ast",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     version = "17.1.5",

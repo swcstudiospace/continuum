@@ -1,11 +1,11 @@
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { runCli } from "../src/cli";
 
 const repoRoot = path.resolve(__dirname, "../../..");
 const cli = "packages/coding-agent/src/cli.ts";
-const worker = "__omp_worker_js_eval_process";
+const worker = "__continuum_worker_js_eval_process";
 describe("worker selector dispatch", () => {
 	beforeEach(() => {
 		process.exitCode = 0;
@@ -19,10 +19,10 @@ describe("worker selector dispatch", () => {
 	it("fails with a nonzero exit and stderr error on an unknown selector", async () => {
 		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
-		await runCli(["__omp_worker_does_not_exist"]);
+		await runCli(["__continuum_worker_does_not_exist"]);
 
 		expect(process.exitCode).toBe(1);
-		expect(stderr).toHaveBeenCalledWith("Error: unknown worker selector: __omp_worker_does_not_exist\n");
+		expect(stderr).toHaveBeenCalledWith("Error: unknown worker selector: __continuum_worker_does_not_exist\n");
 	});
 	it("declares workerHostEntry in process entry before dispatching worker selector", async () => {
 		const proc = Bun.spawn({
@@ -35,16 +35,26 @@ describe("worker selector dispatch", () => {
 				process.stdout.write("ENTRY=" + (workerHostEntry() ?? "null"));
 				process.exit(0);
 				`,
-				"__omp_worker_does_not_exist",
+				"__continuum_worker_does_not_exist",
 			],
 			cwd: repoRoot,
-			env: { ...process.env, PI_COMPILED: "true" },
+			env: { ...process.env, CONTINUUM_COMPILED: "true" },
 			stdout: "pipe",
 			stderr: "ignore",
 		});
 		const stdout = await new Response(proc.stdout).text();
 		expect(stdout).toContain("ENTRY=");
 		expect(stdout).not.toBe("ENTRY=null");
+	});
+
+	// An older daemon re-execs into this build with the selector spelling it was built with.
+	it("dispatches a pre-rename selector as a worker, not as a prompt", async () => {
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+		await runCli(["__omp_worker_does_not_exist"]); // rename:keep
+
+		expect(process.exitCode).toBe(1);
+		expect(stderr).toHaveBeenCalledWith("Error: unknown worker selector: __continuum_worker_does_not_exist\n");
 	});
 
 	it("leaves normal root flags untouched", async () => {
@@ -81,7 +91,7 @@ describe("worker selector dispatch", () => {
 	it.skipIf(process.platform === "win32")(
 		"does not treat PID 1 as an immediate orphan at boot in container environments",
 		async () => {
-			using dir = TempDir.createSync("omp-watchdog-pid1-");
+			using dir = TempDir.createSync("continuum-watchdog-pid1-");
 			const reportProbes = path.join(dir.path(), "report-probes.ts");
 			await Bun.write(
 				reportProbes,
@@ -99,7 +109,7 @@ describe("worker selector dispatch", () => {
 			// The watchdog thread reports each liveness probe through the child's IPC channel.
 			const childScript = `
 			Object.defineProperty(process, "ppid", { value: 1, configurable: true });
-			process.env.PI_TEST_NO_NATIVES = "1";
+			process.env.CONTINUUM_TEST_NO_NATIVES = "1";
 			const RealWorker = globalThis.Worker;
 			globalThis.Worker = class extends RealWorker {
 				constructor(url, options) {
@@ -108,7 +118,7 @@ describe("worker selector dispatch", () => {
 				}
 			};
 			const { runCli } = await import("./packages/coding-agent/src/cli.ts");
-			await runCli(["__omp_worker_js_eval_process"]);
+			await runCli(["__continuum_worker_js_eval_process"]);
 		`;
 
 			// A watchdog that takes the parent for dead kills the process right after its probe, so only

@@ -4,7 +4,7 @@ import { benchSettingsYaml } from "../bench-settings";
 import { routingModelsYaml } from "./forwarder";
 import type { AgentBinaries, AgentConfig, GatewayConfig, GuestArch } from "./types";
 import type { TrialVm } from "./vmon";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const CODING_AGENT_DIR = path.join(REPO_ROOT, "packages", "coding-agent");
@@ -20,7 +20,7 @@ async function run(command: string[], cwd?: string): Promise<void> {
 	if (exitCode !== 0) throw new Error(`${command.join(" ")} exited with code ${exitCode}`);
 }
 /**
- * Refresh cross-target `pi_natives.linux-<arch>*.node` files in
+ * Refresh cross-target `continuum_natives.linux-<arch>*.node` files in
  * `packages/natives/native/` from the published npm leaf package.
  *
  * The binary build embeds whatever `.node` files sit in that directory; on a
@@ -33,22 +33,22 @@ async function run(command: string[], cwd?: string): Promise<void> {
 async function refreshCrossNatives(arches: GuestArch[], version: string): Promise<void> {
 	await eachAsync(arches, async arch => {
 		if (process.platform === "linux" && process.arch === arch) return;
-		const pkg = `pi-natives-linux-${arch}`;
-		const response = await fetch(`https://registry.npmjs.org/@oh-my-pi/${pkg}/-/${pkg}-${version}.tgz`);
-		if (!response.ok) throw new Error(`Fetching @oh-my-pi/${pkg}@${version} failed: HTTP ${response.status}`);
+		const pkg = `continuum-natives-linux-${arch}`;
+		const response = await fetch(`https://registry.npmjs.org/@swcstudio/${pkg}/-/${pkg}-${version}.tgz`);
+		if (!response.ok) throw new Error(`Fetching @swcstudio/${pkg}@${version} failed: HTTP ${response.status}`);
 		const archive = new Bun.Archive(await response.arrayBuffer());
 		let extracted = 0;
 		await eachAsync(await archive.files(), async ([entry, file]) => {
 			const name = path.posix.basename(entry);
-			if (!name.startsWith(`pi_natives.linux-${arch}`) || !name.endsWith(".node")) return;
+			if (!name.startsWith(`continuum_natives.linux-${arch}`) || !name.endsWith(".node")) return;
 			await Bun.write(path.join(NATIVES_DIR, name), file);
 			extracted++;
 		});
-		if (extracted === 0) throw new Error(`@oh-my-pi/${pkg}@${version} tarball contained no .node files`);
+		if (extracted === 0) throw new Error(`@swcstudio/${pkg}@${version} tarball contained no .node files`);
 	});
 }
 
-/** Build and cache self-contained omp binaries for the selected guest architectures. */
+/** Build and cache self-contained continuum binaries for the selected guest architectures. */
 export async function prepareAgentBinaries(opts: {
 	arches: GuestArch[];
 	cacheDir: string;
@@ -90,23 +90,23 @@ export async function prepareAgentBinaries(opts: {
 	return binaries;
 }
 
-/** Upload the omp binary into one running trial VM; returns its guest path. */
+/** Upload the continuum binary into one running trial VM; returns its guest path. */
 export async function installAgent(vm: TrialVm, binaries: AgentBinaries): Promise<string> {
 	const binary = binaries[vm.arch];
-	if (!binary) throw new Error(`No omp binary available for guest architecture ${vm.arch}`);
+	if (!binary) throw new Error(`No continuum binary available for guest architecture ${vm.arch}`);
 
-	const entrypoint = "/opt/omp/omp";
-	const mkdir = await vm.exec("mkdir -p /opt/omp");
-	if (mkdir.exitCode !== 0) throw new Error(`Could not create /opt/omp: ${mkdir.stderr.trim()}`);
+	const entrypoint = "/opt/continuum/continuum";
+	const mkdir = await vm.exec("mkdir -p /opt/continuum");
+	if (mkdir.exitCode !== 0) throw new Error(`Could not create /opt/continuum: ${mkdir.stderr.trim()}`);
 	await vm.copyTo(binary, entrypoint);
 	const chmod = await vm.exec(`chmod 755 ${shellQuote(entrypoint)}`);
-	if (chmod.exitCode !== 0) throw new Error(`Could not make omp executable: ${chmod.stderr.trim()}`);
+	if (chmod.exitCode !== 0) throw new Error(`Could not make continuum executable: ${chmod.stderr.trim()}`);
 	const warmup = await vm.exec(`${shellQuote(entrypoint)} --version`);
-	if (warmup.exitCode !== 0) throw new Error(`omp --version failed: ${warmup.stderr.trim()}`);
+	if (warmup.exitCode !== 0) throw new Error(`continuum --version failed: ${warmup.stderr.trim()}`);
 	return entrypoint;
 }
 
-/** Write credential-free omp configuration into the guest: gateway providers, then forwarded host providers. */
+/** Write credential-free continuum configuration into the guest: gateway providers, then forwarded host providers. */
 export async function configureAgent(vm: TrialVm, gateway: GatewayConfig, agent: AgentConfig): Promise<void> {
 	const modelsYaml = routingModelsYaml(gateway);
 	const configYaml = `providers:
@@ -121,7 +121,8 @@ find:
   enabled: ${agent.tools.includes("find")}
 ${benchSettingsYaml()}`;
 	const writeConfig = await vm.exec(
-		`mkdir -p "$HOME/.omp/agent"\ncat > "$HOME/.omp/agent/models.yml" <<'OMP_MODELS_EOF'\n${modelsYaml}OMP_MODELS_EOF\ncat > "$HOME/.omp/agent/config.yml" <<'OMP_CONFIG_EOF'\n${configYaml}OMP_CONFIG_EOF`,
+		`mkdir -p "$HOME/.continuum/agent"\ncat > "$HOME/.continuum/agent/models.yml" <<'CONTINUUM_MODELS_EOF'\n${modelsYaml}CONTINUUM_MODELS_EOF\ncat > "$HOME/.continuum/agent/config.yml" <<'CONTINUUM_CONFIG_EOF'\n${configYaml}CONTINUUM_CONFIG_EOF`,
 	);
-	if (writeConfig.exitCode !== 0) throw new Error(`Could not install omp configuration: ${writeConfig.stderr.trim()}`);
+	if (writeConfig.exitCode !== 0)
+		throw new Error(`Could not install continuum configuration: ${writeConfig.stderr.trim()}`);
 }

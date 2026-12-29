@@ -1,17 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ComposerPredictionController } from "@oh-my-pi/pi-coding-agent/modes/controllers/composer-prediction-controller";
-import type { AgentViewSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import type { EphemeralTurnOptions, EphemeralTurnResult } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { resolveIdleCompactionPlan, resolveSpeculationMethod } from "@oh-my-pi/pi-coding-agent/session/compaction";
-import { cfgCompaction } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { IdleMaintenance, type IdleMaintenanceSession } from "@oh-my-pi/pi-coding-agent/session/idle-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { startCompletionProbe } from "@oh-my-pi/pi-coding-agent/task/completion-probe";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { getBundledModel, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ComposerPredictionController } from "@swcstudio/continuum-coding-agent/modes/controllers/composer-prediction-controller";
+import type { AgentViewSession } from "@swcstudio/continuum-coding-agent/session/agent-session-handle";
+import type {
+	EphemeralTurnOptions,
+	EphemeralTurnResult,
+} from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import {
+	resolveIdleCompactionPlan,
+	resolveSpeculationMethod,
+} from "@swcstudio/continuum-coding-agent/session/compaction";
+import { cfgCompaction } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import {
+	IdleMaintenance,
+	type IdleMaintenanceSession,
+} from "@swcstudio/continuum-coding-agent/session/idle-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { startCompletionProbe } from "@swcstudio/continuum-coding-agent/task/completion-probe";
 import { Composer } from "../src/ui/composer/composer";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 

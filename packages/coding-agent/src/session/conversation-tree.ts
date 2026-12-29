@@ -1,6 +1,6 @@
-import { singleLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
+import { singleLine, stripControl } from "@swcstudio/continuum-tui/text/sanitize";
 import { isUserRequestEntry, textContent } from "./transcript/transcript-entry";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Characters of a prompt or reply the conversation tree keeps: enough to tell sibling branches apart. */
 export const CONVERSATION_EXCERPT_CHARS = 240;

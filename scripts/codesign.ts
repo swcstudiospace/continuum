@@ -31,7 +31,15 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { rootCertificates } from "node:tls";
 import { parseArgs } from "node:util";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** SSL.com's public RFC 3161 timestamp authority. */
 export const DEFAULT_TSA_URL = "http://ts.ssl.com";
@@ -869,7 +877,7 @@ class Asn1 {
 /**
  * Stencil Labs, Inc.'s code signing certificate chain and its key (Cloud KMS, HSM, RSA 3072), plus the `codesign`
  * service GitHub Actions signs through (stencil-hq/platform, `apps/codesign`), which pins the maintainers' GPG keys.
- * The provider's attribute condition admits can1357/oh-my-pi's `ci.yml` on main or `v*` tags run by can1357 or H4vC,
+ * The provider's attribute condition admits swcstudiospace/continuum's `ci.yml` on main or `v*` tags run by can1357 or H4vC,
  * and the release-tag workflows of stencil-hq/tern, abkit, and ovnfs run by can1357; any other run gets STS's
  * "rejected by the attribute condition", and a run at a commit no maintainer signed gets the service's HTTP 403.
  * Replace the chain at renewal; a new key also needs a new `keyVersion`, here and in the service.

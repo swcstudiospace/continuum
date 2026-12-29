@@ -2,7 +2,7 @@
  * @-import expansion for context files (AGENTS.md / CLAUDE.md / …).
  *
  * Other coding agents (Claude Code, Goose, Cline, …) treat `@path/to/file`
- * references inside their markdown memory files as inline includes. omp
+ * references inside their markdown memory files as inline includes. continuum
  * loads the same files in their native shape, so this module performs the
  * same expansion before content lands in the system prompt.
  *
@@ -31,9 +31,9 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { readFile } from "../capability/fs";
-import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum number of recursive `@`-import hops. Matches Claude Code's documented cap. */
 export const MAX_AT_IMPORT_DEPTH = 5;

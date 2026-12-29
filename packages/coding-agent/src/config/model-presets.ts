@@ -16,13 +16,13 @@
  * is on no preset. `modelPreset` in config names the preset new sessions start
  * on; only global and project storage update it on switch.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import type { Model } from "@swcstudio/continuum-ai";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
 import { AUTO_THINKING, automaticThinkingLevel, parseConfiguredThinkingLevel } from "../thinking/levels";
 import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
-import { errorMessage, isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord, sanitizeText } from "@swcstudio/continuum-utils";
 import type { AgentSession } from "../session/agent-session";
 import { cfgDefaultThinkingLevel } from "../session/settings";
 import { pickDefaultAvailableModel, resolveModelRoleValue, scopeAllowList } from "./model-resolver";
@@ -36,7 +36,7 @@ import {
 	type SessionModelPreset,
 } from "./model-settings";
 import type { Settings, SettingProvenance } from "./settings";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Preset names: a letter, then letters, digits, `-` or `_` (the model hub's role-name rule). */
 const PRESET_NAME_PATTERN = /^[a-zA-Z][\w-]*$/;

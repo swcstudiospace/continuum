@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { ConcatSink, tryParseJson } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { ConcatSink, tryParseJson } from "@swcstudio/continuum-utils";
 import { ADVISOR_TRANSCRIPT_FILENAME, isAdvisorTranscriptName } from "../advisor/transcript-names";
 import { resolveExplicitModelRole } from "../config/model-resolver";
 import { type AiuTotals, addCallAiu, callAiu } from "../session/aiu-billing";
@@ -39,7 +39,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum prefix entries inspected for task metadata. */
 const MAX_METADATA_LINES = 64;

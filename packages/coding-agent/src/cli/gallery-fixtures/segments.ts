@@ -1,5 +1,5 @@
 /**
- * `omp gallery --surface segment`: every status-line segment alone on a bar,
+ * `continuum gallery --surface segment`: every status-line segment alone on a bar,
  * in the variants that change how it reads, over the gallery session's
  * status facts.
  */
@@ -20,8 +20,8 @@ import {
 	galleryStatusSettings,
 } from "./status-facts";
 import type { GalleryPreviewEntry } from "./types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 interface SegmentVariantSpec {
 	label: string;
@@ -122,12 +122,12 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
 		}
 		case "path":
 			return [
-				{ label: "workspace path", facts: { activeRepoRoot: "oh-my-pi" } },
+				{ label: "workspace path", facts: { activeRepoRoot: "continuum" } },
 				{
 					label: "linked worktree",
 					options: { path: { stripWorkPrefix: true } },
 					facts: {
-						worktree: { projectName: "oh-my-pi", worktreeName: "gallery-reference" },
+						worktree: { projectName: "continuum", worktreeName: "gallery-reference" },
 						git: { branch: "gallery-reference", status: null, pr: null },
 					},
 				},

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 import { captureFetchBodies, LeanSessionKit } from "./helpers/sdk-lean-session";
 import { testModel } from "./helpers/t-model-3";

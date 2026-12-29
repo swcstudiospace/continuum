@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The setup wizard: the splash, then each scene under the brand, step strip,
  * title and key hints, then a short outro before handing off to the app.
@@ -21,9 +21,9 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { bubbleKey, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { bubbleKey, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import "../styles/setup";
 import type { OutroTerm, SceneFrameTerm, WizardTerm } from "../styles/setup/wizard";
 import { keyLabel } from "./scenes/choice";
@@ -215,7 +215,7 @@ export function SetupWizard(props: SetupWizardProps & { readonly ref?: (model: S
 	const term = (): WizardTerm => ({ rows: props.rows() });
 	const root = (
 		<col
-			role="omp.setup"
+			role="continuum.setup"
 			grow={1}
 			term={term}
 			onKey={onKey}
@@ -288,14 +288,24 @@ function SceneFrame(props: {
 		};
 	};
 	return (
-		<col key="scene" role="omp.setup.scene" grow={1} term={term}>
-			<row key="head" role="omp.setup.head" align="center">
-				<row key="brand" role="omp.setup.brand" align="center">
-					<image key="logo" role="omp.setup.mark" blob={MARK_BLOB} alt="continuum" w={22} />
-					<text key="name" role="omp.setup.brand.name" wrap="none" spans={[{ s: "strong", t: "continuum" }]} />
-					<text key="label" role="omp.setup.brand.label" wrap="none" spans={[{ s: "muted", t: headerLabel }]} />
+		<col key="scene" role="continuum.setup.scene" grow={1} term={term}>
+			<row key="head" role="continuum.setup.head" align="center">
+				<row key="brand" role="continuum.setup.brand" align="center">
+					<image key="logo" role="continuum.setup.mark" blob={MARK_BLOB} alt="continuum" w={22} />
+					<text
+						key="name"
+						role="continuum.setup.brand.name"
+						wrap="none"
+						spans={[{ s: "strong", t: "continuum" }]}
+					/>
+					<text
+						key="label"
+						role="continuum.setup.brand.label"
+						wrap="none"
+						spans={[{ s: "muted", t: headerLabel }]}
+					/>
 				</row>
-				<row key="steps" role="omp.setup.steps" align="center">
+				<row key="steps" role="continuum.setup.steps" align="center">
 					<For each={() => (model.scenes.length > 1 ? model.scenes.map((_, index) => index) : [])}>
 						{index => <StepMark index={index} model={model} />}
 					</For>
@@ -321,19 +331,19 @@ function StepMark(props: { readonly index: number; readonly model: SetupWizardMo
 		index > 0 ? (
 			<rule
 				key={`line:${index}`}
-				role="omp.setup.step.line"
+				role="continuum.setup.step.line"
 				tone={() => (index <= model.index() ? "success" : "muted")}
 			/>
 		) : null,
-		<row key={`step:${index}`} role="omp.setup.step" align="center" gap="xs" tone={tone}>
+		<row key={`step:${index}`} role="continuum.setup.step" align="center" gap="xs" tone={tone}>
 			{() =>
 				index < model.index() ? (
-					<icon role="omp.setup.step.disc" name="check" />
+					<icon role="continuum.setup.step.disc" name="check" />
 				) : (
-					<text role="omp.setup.step.disc" wrap="none" text={String(index + 1)} />
+					<text role="continuum.setup.step.disc" wrap="none" text={String(index + 1)} />
 				)
 			}
-			<text role="omp.setup.step.label" wrap="none" text={label} />
+			<text role="continuum.setup.step.label" wrap="none" text={label} />
 		</row>,
 	] as unknown as JSXNode;
 }
@@ -362,7 +372,7 @@ function mountScene(
 	onCleanup(() => view.dispose?.());
 	queueMicrotask(() => view.onMount?.());
 	const node = (
-		<col key={`body:${scene.id}`} role="omp.setup.body" grow={1}>
+		<col key={`body:${scene.id}`} role="continuum.setup.body" grow={1}>
 			{view.body}
 		</col>
 	) as unknown as BodyNode;
@@ -372,7 +382,7 @@ function mountScene(
 }
 
 /** The mounted scene view a body node holds (where its keyboard focus goes). */
-const kSceneView = Symbol("omp.setup.scene-view");
+const kSceneView = Symbol("continuum.setup.scene-view");
 
 interface BodyNode extends UiNode {
 	[kSceneView]?: SceneView;
@@ -395,14 +405,19 @@ function Outro(props: { readonly model: SetupWizardModel; readonly host: SetupHo
 	const current = props.host.getModels().current;
 	const term = (): OutroTerm => ({ at: props.model.outroAt() ?? 0, ms: OUTRO_MS });
 	return (
-		<col key="outro" role="omp.setup.outro" grow={1} align="center" actions={{ click: "continue" }} term={term}>
+		<col key="outro" role="continuum.setup.outro" grow={1} align="center" actions={{ click: "continue" }} term={term}>
 			<spacer key="top" grow={1} />
-			<image key="logo" role="omp.setup.outro.mark" blob={MARK_BLOB} alt="continuum" w={72} />
-			<text key="title" role="omp.setup.outro.title" wrap="none" spans={[{ s: "strong", t: "You're all set" }]} />
+			<image key="logo" role="continuum.setup.outro.mark" blob={MARK_BLOB} alt="continuum" w={72} />
+			<text
+				key="title"
+				role="continuum.setup.outro.title"
+				wrap="none"
+				spans={[{ s: "strong", t: "You're all set" }]}
+			/>
 			{current ? (
 				<text
 					key="model"
-					role="omp.setup.outro.model"
+					role="continuum.setup.outro.model"
 					wrap="none"
 					truncate="end"
 					spans={[
@@ -414,11 +429,11 @@ function Outro(props: { readonly model: SetupWizardModel; readonly host: SetupHo
 			) : null}
 			<text
 				key="status"
-				role="omp.setup.outro.status"
+				role="continuum.setup.outro.status"
 				wrap="none"
 				spans={[{ s: "muted", t: "Starting Continuum…" }]}
 			/>
-			<progress key="progress" role="omp.setup.outro.progress" value={null} />
+			<progress key="progress" role="continuum.setup.outro.progress" value={null} />
 			<spacer key="bottom" grow={1} />
 		</col>
 	);

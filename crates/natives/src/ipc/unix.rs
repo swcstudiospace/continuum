@@ -102,7 +102,7 @@ impl Listener {
 	)]
 	pub async fn accept(&mut self) -> io::Result<Stream> {
 		let euid = euid();
-		omp_continuum::drive(&mut self.0, move |listener| async move {
+		continuum_kernel::drive(&mut self.0, move |listener| async move {
 			let accepted = listener.accept().await;
 			match accepted {
 				// Foreign peers are dropped silently; the 0600 socket already keeps
@@ -145,7 +145,7 @@ fn bind_locked(path: PathBuf) -> Result<(std::os::unix::net::UnixListener, Bound
 		.map_err(|error| {
 			IpcError::io(&error, &format!("open {}", Path::new(&lock_path).display()))
 		})?;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match lock.lock() {
 			Ok(()) => return Some(std::ops::ControlFlow::Continue(())),
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},

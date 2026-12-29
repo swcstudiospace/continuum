@@ -1,7 +1,7 @@
 /** Provider-facing message, image, secret, and stream normalization for a session. */
 
-import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { CompactionPreparation } from "@oh-my-pi/pi-agent-core/compaction";
+import type { Agent, AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { CompactionPreparation } from "@swcstudio/continuum-agent-core/compaction";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -9,9 +9,9 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import type { Settings } from "../config/settings";
 import { InternalUrlRouter, type LocalProtocolOptions } from "../internal-urls";
 import { obfuscateMessages } from "../secrets/message-transform";
@@ -37,7 +37,7 @@ import {
 	cfgProvidersOpenrouterVariant,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type NormalizableContentBlock = AssistantMessage["content"][number] | UserContentBlock;
 

@@ -86,7 +86,7 @@ pub fn boot(ctx: &mut Ctx<'_, '_>) -> Result<(), Need> {
 		return Ok(());
 	};
 	let mut candidates = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(DOTFILES),
 		|f| -> Result<std::ops::ControlFlow<_>, Need> {
 			if access(ctx, &join(&dotdir, f))? {
@@ -100,7 +100,7 @@ pub fn boot(ctx: &mut Ctx<'_, '_>) -> Result<(), Need> {
 	IntoIterator::into_iter(SCRIPT_DIRS).for_each(|d| {
 		candidates.push(join(d.as_bytes(), "newuser"));
 	});
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(candidates),
 		|script| -> Result<std::ops::ControlFlow<_>, Need> {
 			if access(ctx, &script)? {

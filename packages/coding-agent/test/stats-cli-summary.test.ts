@@ -1,8 +1,8 @@
 import { expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { closeDb } from "@oh-my-pi/omp-stats";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+import { closeDb } from "@swcstudio/continuum-stats";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { runStatsCommand } from "../src/cli/stats-cli";
 
 import { useStatsSandbox } from "./helpers/Ucodingagen29";

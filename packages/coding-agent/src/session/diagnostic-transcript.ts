@@ -1,14 +1,14 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { $env, getSessionsDir, pathIsWithin, workerHostEntry } from "@oh-my-pi/pi-utils";
-import { textWithoutThinking } from "@oh-my-pi/snapcompact";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { $env, getSessionsDir, pathIsWithin, workerHostEntry } from "@swcstudio/continuum-utils";
+import { textWithoutThinking } from "@swcstudio/continuum-snapcompact";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE } from "./messages";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** True for a recorded session inspected by an SDK script running as an agent tool, not the user's CLI. */
 export function isToolArchive(file: string | undefined): boolean {
-	const owner = $env.PI_SESSION_FILE;
-	if (!file || !$env.PI_TOOL_CALL_ID || !owner || workerHostEntry()) return false;
+	const owner = $env.CONTINUUM_SESSION_FILE;
+	if (!file || !$env.CONTINUUM_TOOL_CALL_ID || !owner || workerHostEntry()) return false;
 	const root = getSessionsDir();
 	return pathIsWithin(root, owner) && pathIsWithin(root, file);
 }

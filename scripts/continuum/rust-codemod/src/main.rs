@@ -59,10 +59,10 @@ fn module_path(file: &Path, module: &TestModule) -> PathBuf {
 
 fn add_dependency(manifest: &Path) -> io::Result<()> {
 	let text = fs::read_to_string(manifest)?;
-	if text.contains("name = \"omp-continuum\"") || text.lines().any(|line| line.starts_with("omp-continuum")) {
+	if text.contains("name = \"continuum-kernel\"") || text.lines().any(|line| line.starts_with("continuum-kernel")) {
 		return Ok(());
 	}
-	let line = "omp-continuum.workspace = true\n";
+	let line = "continuum-kernel.workspace = true\n";
 	let updated = match text.split_once("[dependencies]\n") {
 		Some((head, tail)) => format!("{head}[dependencies]\n{line}{tail}"),
 		None => format!("{}\n\n[dependencies]\n{line}", text.trim_end()),

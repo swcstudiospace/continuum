@@ -344,7 +344,7 @@ impl AgentCursor {
 			let open = Arc::clone(&self.open);
 			let shared = Arc::clone(&self.shared);
 			let thread = thread::Builder::new()
-				.name("omp-agent-cursor".into())
+				.name("continuum-agent-cursor".into())
 				.spawn(move || run(&*open, &rx, &shared))
 				.ok();
 			let Some(thread) = thread else {
@@ -494,7 +494,7 @@ fn run(
 	let mut next = Some(first);
 	let mut scope = Scope::Display;
 	let mut refresh = true;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let now = Instant::now();
 		if let Some(command) = next.take() {
 			// A click or release alone keeps the window-relative anchor. A point

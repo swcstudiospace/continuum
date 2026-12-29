@@ -98,7 +98,7 @@ struct Options {
 impl Options {
 	fn parse(&mut self, args: &[&[u8]], origin: Origin, stderr: &mut impl io::Write) -> Result<usize, String> {
 		let mut next = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match args.get(next) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match args.get(next) {
 			Some(&arg) => {
 			if origin != Origin::Environment && arg == b"--" {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(next + 1))));
@@ -125,7 +125,7 @@ impl Options {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("Illegal switch in PERL5OPT: -{}", char::from(flag))))));
 				}
 			}
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match flags.split_first() {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match flags.split_first() {
 				Some((&flag, rest)) => {
 				flags = rest;
 				if origin == Origin::Shebang {
@@ -176,7 +176,7 @@ impl Options {
 							self.module(b'M', &name)?;
 							flags = b"";
 						} else {
-							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("Perl debugger is not available in the omp builtin".into()))));
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("Perl debugger is not available in the continuum builtin".into()))));
 						}
 					},
 					b'D' => {
@@ -219,7 +219,7 @@ impl Options {
 						}
 						let mut dir = PStr::from_bytes(dir);
 						if origin == Origin::Shebang {
-							omp_continuum::unfold(|| match args.get(next).filter(|tail| !tail.starts_with(b"-")) {
+							continuum_kernel::unfold(|| match args.get(next).filter(|tail| !tail.starts_with(b"-")) {
 								Some(&tail) => {
 								dir.bytes.push(b' ');
 								dir.bytes.extend_from_slice(tail);
@@ -470,7 +470,7 @@ fn load(host: &mut Host, script: &[u8], search: bool) -> Result<(Vec<u8>, Option
 fn display_text(kind: Display) -> Cow<'static, str> {
 	match kind {
 		Display::Help => Cow::Borrowed(HELP),
-		Display::Version => Cow::Owned(format!("\nThis is perl 5, version 34, subversion 1 (v5.34.1) built for {} (omp in-process builtin)\nSee perldoc perl for documentation.\n", modules::archname())),
+		Display::Version => Cow::Owned(format!("\nThis is perl 5, version 34, subversion 1 (v5.34.1) built for {} (continuum in-process builtin)\nSee perldoc perl for documentation.\n", modules::archname())),
 	}
 }
 
@@ -497,7 +497,7 @@ fn arguments<'a, 'b>(args: &'a [&'b [u8]], enabled: bool) -> (Vec<(PStr, PStr)>,
 	let mut switches = Vec::new();
 	let mut rest = args;
 	if enabled {
-		omp_continuum::unfold(|| match rest.split_first() {
+		continuum_kernel::unfold(|| match rest.split_first() {
 			Some((&arg, tail)) => {
 			if arg == b"--" { rest = tail; return Some(()); }
 			let Some(flag) = arg.strip_prefix(b"-").filter(|flag| !flag.is_empty()) else { return Some(()); };
@@ -512,13 +512,20 @@ fn arguments<'a, 'b>(args: &'a [&'b [u8]], enabled: bool) -> (Vec<(PStr, PStr)>,
 	(switches, rest)
 }
 
+/// Whether the perl fallback switch, under either spelling, forbids [`defer`].
+fn fallback_disabled(host: &Host) -> bool {
+	host.var("CONTINUUM_PERL_FALLBACK")
+		.or_else(|| host.var("OMP_PERL_FALLBACK")) // rename:keep
+		== Some("0")
+}
+
 /// Run the program on the `perl` found on the shell's `PATH` instead of this
 /// builtin, which cannot run it. Callers ensure the program has had no effect
 /// yet: no input consumed, nothing written. Tried at most once; `None` when
-/// disabled (`OMP_PERL_FALLBACK=0`), when no `perl` is on `PATH`, or when it
+/// disabled (`CONTINUUM_PERL_FALLBACK=0`), when no `perl` is on `PATH`, or when it
 /// cannot be started, leaving this builtin to report its own diagnostics.
 fn defer(host: &mut Host, argv: &[OsString], deferrable: &mut bool) -> Option<i32> {
-	if !std::mem::take(deferrable) || host.var("OMP_PERL_FALLBACK") == Some("0") || host.is_cancelled() { return None; }
+	if !std::mem::take(deferrable) || fallback_disabled(host) || host.is_cancelled() { return None; }
 	let name = if cfg!(windows) { "perl.exe" } else { "perl" };
 	let program = std::env::split_paths(host.var("PATH")?)
 		.filter(|dir| !dir.as_os_str().is_empty())
@@ -553,7 +560,7 @@ fn startup(invocation: &[OsString], args: &[&[u8]], host: &mut Host) -> Result<i
 	let usage = |msg: String| (format!("{msg}."), i32::from(Perl::USAGE_ERROR));
 	let mut options = Options::default();
 	if let Some(value) = host.var("PERL_UNICODE") { options.unicode = unicode(value.as_bytes()).map_err(usage)?; }
-	let mut deferrable = host.var("OMP_PERL_FALLBACK") != Some("0");
+	let mut deferrable = !fallback_disabled(host);
 	let mut notes = Vec::new();
 	let parsed = options.parse(args, Origin::Argv, &mut notes);
 	if options.unsupported && let Some(status) = defer(host, invocation, &mut deferrable) { return Ok(status); }
@@ -675,7 +682,7 @@ fn startup(invocation: &[OsString], args: &[&[u8]], host: &mut Host) -> Result<i
 			return Ok(interp.compile_status());
 		},
 	};
-	if options.dump { return Err(("Core dumps are not available in the omp builtin.".into(), 134)); }
+	if options.dump { return Err(("Core dumps are not available in the continuum builtin.".into(), 134)); }
 	if options.check {
 		interp.flush_outputs();
 		let _ = writeln!(interp.host().stderr, "{file} syntax OK");

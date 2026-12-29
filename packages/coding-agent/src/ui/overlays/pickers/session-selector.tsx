@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Resume a session (`/resume`): compact results with a matching passage when one
  * exists. Tab widens the results to every project without changing the query;
@@ -24,11 +24,11 @@ import {
 	structural,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
+} from "@swcstudio/continuum-tui";
 import type { OverlayHandle, OverlayOptions } from "../../shell/overlays";
-import { flattenLine, formatBytes, logger, sanitizeText } from "@oh-my-pi/pi-utils";
+import { flattenLine, formatBytes, logger, sanitizeText } from "@swcstudio/continuum-utils";
 import * as path from "node:path";
-import type { TspPickerAction, TspPickerItem, TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspPickerAction, TspPickerItem, TspSpan } from "@swcstudio/continuum-wire";
 import { excerptAround, wordQuery } from "../../../session/search-query";
 import type { SessionForkTrigger } from "../../../session/session-entries";
 import { type FamilyTreeLeafRow, foldSessionFamilies } from "../../../modes/view-model/overlays/session-families";
@@ -60,7 +60,7 @@ import { shortenPath, TRUNCATE_LENGTHS } from "../../../utils/render-utils";
 import { replaceTabs, truncateToWidth } from "../../../utils/text-width";
 import { actionKbd, confirmKbd, formatKeyHint, formatKeyHints, interruptKbd, kbdOf } from "../../keys/hints";
 import { pickerAction } from "./select-sheet";
-import { type Break, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SessionSelectorProps {
 	readonly sessions: readonly SessionSelectorEntry[];
@@ -94,7 +94,7 @@ export interface SessionSelectorProps {
 	readonly terminalRows?: Reactive<number>;
 	/** Stretch the terminal frame to `terminalRows`, its key hints pinned at the bottom (the fullscreen picker). */
 	readonly fillHeight?: boolean;
-	/** The picker is the whole program (`omp --resume`): Tern draws it filling the screen, not as a sheet. */
+	/** The picker is the whole program (`continuum --resume`): Tern draws it filling the screen, not as a sheet. */
 	readonly standalone?: boolean;
 	/**
 	 * The terminal lays out a `window` of the list and asks for the rest (Tern's `window` feature): Tern gets a
@@ -1075,7 +1075,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 			anchor="center"
 			size="lg"
 			modal
-			role="omp.overlay.sessions.graph"
+			role="continuum.overlay.sessions.graph"
 			head={() => {
 				const focus = selected();
 				return focus ? `Forks of “${sessionLabel(focus)}”` : "Forks";
@@ -1214,7 +1214,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		const pinned = pins();
 		const view = families();
 		return {
-			look: "omp.sessions",
+			look: "continuum.sessions",
 			title: `${props.title ?? "Resume Session"} (${props.scopeLabel ?? (scope() === "all" ? "all projects" : "current folder")})`,
 			field: search(),
 			sessions: visible(),
@@ -1327,7 +1327,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 		return (
 			<card
 				head={props.title ?? (props.scopeLabel ? `Resume Session (${props.scopeLabel})` : "Resume Session")}
-				role="omp.overlay.sessions"
+				role="continuum.overlay.sessions"
 				term={term}
 				onKey={onKey}
 			>
@@ -1341,8 +1341,8 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 						active={scope}
 					/>
 				)}
-				<card head="Rename Session" role="omp.overlay">
-					<col gap="sm" role="omp.form.field">
+				<card head="Rename Session" role="continuum.overlay">
+					<col gap="sm" role="continuum.form.field">
 						<text spans={[{ t: "Rename session", s: "strong" }]} />
 						<input
 							text={() => rename()?.line.text ?? ""}
@@ -1359,7 +1359,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 						<text hidden={true} text="" />
 					</col>
 				</card>
-				<row key="hints" gap="md" role="omp.overlay.hints" wrap={true}>
+				<row key="hints" gap="md" role="continuum.overlay.hints" wrap={true}>
 					{hint(getKeybindings().keysFor("app.session.delete").map(kbdOf), "delete")}
 					{hint([["f2"]], "rename")}
 					{hint([actionKbd("app.session.pin", "alt+k")], "pin")}
@@ -1380,7 +1380,7 @@ export function SessionSelector(props: SessionSelectorProps): JSXNode {
 				icon="history"
 				noun="sessions"
 				size={props.standalone ? "screen" : "lg"}
-				role="omp.picker.sessions"
+				role="continuum.picker.sessions"
 				layout={() => (families()?.shapes.size ? "tree" : "cards")}
 				density="snug"
 				preview="none"

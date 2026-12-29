@@ -1,4 +1,4 @@
-import type { RedisSessionStorageClient } from "@oh-my-pi/pi-coding-agent/session/redis-session-storage";
+import type { RedisSessionStorageClient } from "@swcstudio/continuum-coding-agent/session/redis-session-storage";
 
 export interface FakeRedis extends RedisSessionStorageClient {
 	calls: { method: string; args: unknown[] }[];
@@ -43,7 +43,7 @@ export function createFakeRedis(): FakeRedis {
 			const [script, keyCount] = args;
 			const keys = args.slice(2, 2 + Number(keyCount));
 			const argv = args.slice(2 + Number(keyCount));
-			if (script.includes("OMP_WRITE_FULL")) {
+			if (script.includes("CONTINUUM_WRITE_FULL")) {
 				const [content, filePath, mtimeMs, hasTitle, title, expectedSize] = argv;
 				const current = strings.get(keys[0]);
 				const actualSize = current === undefined ? -1 : Buffer.byteLength(current, "utf-8");
@@ -54,11 +54,11 @@ export function createFakeRedis(): FakeRedis {
 				else getHash(keys[2]).delete(filePath);
 				return [1, Buffer.byteLength(content, "utf-8")];
 			}
-			if (script.includes("OMP_APPEND")) {
+			if (script.includes("CONTINUUM_APPEND")) {
 				getHash(keys[1]).set(argv[1], argv[2]);
 				return appendTo(keys[0], argv[0]);
 			}
-			if (script.includes("OMP_UPDATE_TITLE")) {
+			if (script.includes("CONTINUUM_UPDATE_TITLE")) {
 				getHash(keys[0]).set(argv[0], argv[1]);
 				getHash(keys[1]).set(argv[0], argv[2]);
 				return 1;

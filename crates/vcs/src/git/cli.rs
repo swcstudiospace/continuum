@@ -554,7 +554,7 @@ fn wait_sync(
 	timeout: Duration,
 ) -> Result<CliOutput> {
 	let deadline = std::time::Instant::now() + timeout;
-	let status = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+	let status = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 		match child.try_wait()? {
 			Some(status) => return Ok(std::ops::ControlFlow::Break(Some(status))),
 			None if std::time::Instant::now() >= deadline => {
@@ -572,7 +572,7 @@ fn wait_sync(
 	// EOF.
 	let readers = [stdout, stderr];
 	let drain_deadline = std::time::Instant::now() + DRAIN_GRACE;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(readers
 			.iter()
 			.flatten()
@@ -632,7 +632,7 @@ fn read_capped_sync(
 	output: &Mutex<OutputCapture>,
 ) {
 	let mut buf = [0u8; 8 * 1024];
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if output.lock().unwrap().closed {
 			return Some(());
 		}
@@ -716,7 +716,7 @@ async fn read_capped(
 ) -> Result<()> {
 	let mut buf = [0u8; 8 * 1024];
 	let output = &output;
-	omp_continuum::drive((&mut stream, &mut buf), |(stream, buf)| async move {
+	continuum_kernel::drive((&mut stream, &mut buf), |(stream, buf)| async move {
 		let n = match stream.read(buf).await {
 			Ok(n) => n,
 			Err(err) => return std::ops::ControlFlow::Break(Err(Error::Io(err))),
@@ -1123,7 +1123,7 @@ mod tests {
 
 	/// Set on the re-executed child; carries the fixture repository it should
 	/// probe. Its presence is what tells the test body which side it is on.
-	const ENV_PROBE_REPO: &str = "PI_VCS_TEST_ENV_PROBE_REPO";
+	const ENV_PROBE_REPO: &str = "CONTINUUM_VCS_TEST_ENV_PROBE_REPO";
 
 	/// Asks git to report the ambient variables it was started with. A `!`-alias
 	/// is the only way to make git print its own environment.

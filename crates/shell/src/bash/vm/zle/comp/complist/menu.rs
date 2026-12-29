@@ -420,7 +420,7 @@ fn cl_rest(zw: &mut Zw<'_, '_>, pe: Box<Penv>, oamatches: Option<GId>, k: K<i32>
 		let l = &mut c.list;
 		if l.mlbeg >= 0 {
 			l.mlend = l.mlbeg + lines - nlnct - l.mhasstat;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline < l.mlend {
 					return Some(());
 				}
@@ -493,7 +493,7 @@ fn adjust_mcol(l: &mut State, wish: i32, p: &mut isize, pg: Option<&mut isize>) 
 	let base = *p - l.mcol as isize;
 	let at = |i: i32| mt(l, base + i as isize);
 	let mut pp = wish;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pp >= 0 && (!at(pp).is_set() || at(pp).mark)) {
 			return Some(());
 		}
@@ -501,7 +501,7 @@ fn adjust_mcol(l: &mut State, wish: i32, p: &mut isize, pg: Option<&mut isize>) 
 		None
 	});
 	let mut n = wish;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n < l.mcols && (!at(n).is_set() || at(n).mark)) {
 			return Some(());
 		}
@@ -760,7 +760,7 @@ fn msearch(
 	let mut p = l.mline as isize * mcols + l.mcol as isize;
 	let mut last = if rep { mt(l, p) } else { Mt::default() };
 	let mut rep = rep;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let e = mt(l, p);
 		if !rep && e.m.is_some() && e != last {
 			last = e;
@@ -996,7 +996,7 @@ fn ms_top(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 			}
 		}
 		l.mtab_been_reallocated = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if l.mline >= l.mlbeg {
 				return Some(());
 			}
@@ -1012,7 +1012,7 @@ fn ms_top(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let cols = columns as isize;
 		if l.mlbeg != 0 && ms.lbeg != l.mlbeg {
 			let mut p = (l.mlbeg as isize - 1) * cols;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mlbeg == 0 {
 					return Some(());
 				}
@@ -1029,7 +1029,7 @@ fn ms_top(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		}
 		let space = lines - ms.pl - l.mhasstat;
 		if space > 0 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline < l.mlbeg + space {
 					return Some(());
 				}
@@ -1047,7 +1047,7 @@ fn ms_top(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		if ms.lbeg != l.mlbeg {
 			let mut p = l.mlbeg as isize * cols;
 			// Past the end of the table every slot is empty.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(l.mlbeg < l.mlines && p < l.mtab.len() as isize) {
 					return Some(());
 				}
@@ -1149,7 +1149,7 @@ fn ms_after(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 	if ms.setwish {
 		ms.wishcol = l.mcol;
 	} else if l.mcol > ms.wishcol {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(l.mcol > 0 && mt(l, p - 1) == cm) {
 				return Some(());
 			}
@@ -1159,7 +1159,7 @@ fn ms_after(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 			None
 		});
 	} else if l.mcol < ms.wishcol {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(l.mcol < l.mcols - 1 && mt(l, p + 1) == cm) {
 				return Some(());
 			}
@@ -1221,10 +1221,10 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		let e = mt(l, p);
 		e.is_set() && !e.mark
 	};
-	omp_continuum::unfold(|| match lab {
+	continuum_kernel::unfold(|| match lab {
 		Lab::Down => {
 			let (omline, op) = (l.mline, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline == l.mlines - 1 {
 					if *wrap & 2 != 0 {
 						l.mline = omline;
@@ -1252,7 +1252,7 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		},
 		Lab::Up => {
 			let (omline, op) = (l.mline, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline == 0 {
 					if *wrap & 2 != 0 {
 						l.mline = omline;
@@ -1283,7 +1283,7 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		},
 		Lab::Right => {
 			let (omcol, op) = (l.mcol, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mcol == l.mcols - 1 {
 					if *wrap & 1 != 0 {
 						*p = op;
@@ -1311,7 +1311,7 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		},
 		Lab::Left => {
 			let (omcol, op) = (l.mcol, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mcol == 0 {
 					if *wrap & 1 != 0 {
 						*p = op;
@@ -1343,7 +1343,7 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		},
 		Lab::Top => {
 			let (mut ll, mut lp) = (l.mline, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline == 0 {
 					return Some(());
 				}
@@ -1364,7 +1364,7 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		},
 		Lab::Bottom => {
 			let (mut ll, mut lp) = (l.mline, *p);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if l.mline >= l.mlines - 1 {
 					return Some(());
 				}
@@ -1505,7 +1505,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut ll = 0;
 		let mut lp = None;
 		let mut top = l.mline == l.mlines - 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if top || i <= 0 {
 				return Some(());
 			}
@@ -1548,7 +1548,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut ll = 0;
 		let mut lp = None;
 		let mut bottom = l.mline == 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if bottom || i <= 0 {
 				return Some(());
 			}
@@ -1591,7 +1591,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let l = &mut zw.zle.comp.list;
 		p -= l.mcol as isize;
 		l.mcol = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !((!mt(l, p).is_set() || mt(l, p).mark) && l.mcol < l.mcols) {
 				return Some(());
 			}
@@ -1608,7 +1608,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let l = &mut zw.zle.comp.list;
 		p += (l.mcols - l.mcol - 1) as isize;
 		l.mcol = l.mcols - 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !((!mt(l, p).is_set() || mt(l, p).mark) && l.mcol > 0) {
 				return Some(());
 			}
@@ -1627,7 +1627,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut pg = ms.pg.unwrap_or(p);
 		let g = mg(l, pg);
 		let ol = l.mline;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let span = (l.mline * l.mcols) as isize;
 			if fwd {
 				if l.mline == l.mlines - 1 {
@@ -1799,7 +1799,7 @@ fn ms_isearch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>, mut p: isize, ins: Option<Ve
 	let is_ins = ins.is_some();
 	let back = cmd.as_slice() == b"history-incremental-search-backward";
 	let fsearch = cmd.as_slice() == b"history-incremental-search-forward";
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let c = &mut *zw.zle.comp;
 		if was {
 			p += (ms.wishcol - c.list.mcol) as isize;
@@ -2001,9 +2001,9 @@ fn ms_hold2(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 					p -= l.mcol as isize;
 					l.mcol = 0;
 					let ol = l.mline;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						l.mcol = 0;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if l.mcol >= l.mcols {
 								return Some(());
 							}

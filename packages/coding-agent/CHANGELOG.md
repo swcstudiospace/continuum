@@ -4,7 +4,8 @@
 
 ### Breaking Changes
 
-- The command is now `continuum`; `bun setup` no longer installs `omp` and removes the `omp` link it made earlier. Update scripts and editor settings that run `omp`. Settings and sessions stay in `~/.omp`.
+- The command is now `continuum`; `bun setup` no longer installs `omp` and removes the `omp` link it made earlier. Update scripts and editor settings that run `omp`. Settings and sessions in an existing `~/.omp` keep being used.
+- Packages are now `@swcstudio/continuum-*`, Rust crates `continuum-*`, environment variables `CONTINUUM_*`, internal URLs `continuum://` and the config directory `~/.continuum`. An existing `~/.omp` directory, `OMP_*`/`PI_*` variables and extensions importing `@oh-my-pi/*` keep working.
 
 ### Added
 

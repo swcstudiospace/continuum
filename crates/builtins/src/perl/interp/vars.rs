@@ -83,7 +83,7 @@ impl Lexicals {
 
 	#[inline]
 	fn unwind(&mut self, mark: usize) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.undo.len() > mark) {
 				return Some(());
 			}
@@ -367,7 +367,7 @@ impl Interp<'_> {
 		// Register parents before linking the child stash into its parent glob.
 		let mut missing = vec![pkg];
 		let mut parent = pkg;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(parent != "main") {
 				return Some(());
 			}
@@ -699,7 +699,7 @@ impl Interp<'_> {
 	}
 
 	async fn restore_scope(&mut self, mut scope: Scope) {
-		omp_continuum::unfold_async(async || -> ControlFlow<()> {
+		continuum_kernel::unfold_async(async || -> ControlFlow<()> {
 			let Some(restore) = scope.undo.pop() else { return ControlFlow::Break(()) };
 			self.apply_restore(restore).await;
 			ControlFlow::Continue(())
@@ -716,7 +716,7 @@ impl Interp<'_> {
 		let Some(scope) = self.scopes.last_mut() else { return };
 		if scope.undo.len() <= mark { return; }
 		let restores = scope.undo.split_off(mark);
-		omp_continuum::for_each_async(restores.into_iter().rev(), async |restore| self.apply_restore(restore).await).await;
+		continuum_kernel::for_each_async(restores.into_iter().rev(), async |restore| self.apply_restore(restore).await).await;
 	}
 
 	async fn apply_restore(&mut self, restore: Restore) {
@@ -743,7 +743,7 @@ impl Interp<'_> {
 						elems[i] = old;
 					} else if i < elems.len() {
 						elems[i] = self.hole.clone();
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(elems.len() > old_len && elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole))) {
 								return Some(());
 							} elems.pop();
@@ -1688,7 +1688,7 @@ impl Interp<'_> {
 			ExprKind::Block(block, false) if matches!(block.stmts.last(), Some(Stmt { kind: StmtKind::Expr(_), .. })) => {
 				return self.scoped_async(async move |this| { 
 					let Some((last, before)) = block.stmts.split_last() else { return Err(this.die_msg("Can't modify do block")); };
-					let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
+					let _: ControlFlow<()> = continuum_kernel::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
 						this.run_statement(stmt, Cx::Void).await?;
 						Ok(ControlFlow::Continue(()))
 					})
@@ -1700,7 +1700,7 @@ impl Interp<'_> {
 			// The comma operator propagates lvalue context only to its last operand.
 			ExprKind::List(items) if !items.is_empty() => {
 				let (last, earlier) = items.split_last().ok_or_else(|| self.die_msg("Can't modify empty list"))?;
-				let _: ControlFlow<()> = omp_continuum::each_async(earlier, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(earlier, async |item| -> PResult<ControlFlow<()>> {
 					self.eval_async(item, Cx::Void).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -1969,7 +1969,7 @@ impl Interp<'_> {
 		// `\(LIST)` references each item; a `&name` item is that sub (`\(&a, &b)`), not a call.
 		let parts: Vec<&Expr> = match &base.kind { ExprKind::List(items) if grouped => items.iter().collect(), _ => vec![e] };
 		let mut references = Vec::new();
-		let _: ControlFlow<()> = omp_continuum::each_async(parts, async |part| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(parts, async |part| -> PResult<ControlFlow<()>> {
 			if let ExprKind::Variable(Sigil::Code, name) = &ungroup(part).kind {
 				if let Slot::Code(c) = self.variable_slot_at(ungroup(part), Sigil::Code, name)? { references.push(Value::Ref(Ref::Code(c))); }
 				return Ok(ControlFlow::Continue(()));
@@ -2009,7 +2009,7 @@ impl Interp<'_> {
 	async fn declare_targets_into(&mut self, kind: DeclKind, target: &Expr, targets: &mut Vec<Target<'static>>, pad: &mut Pad) -> PResult<()> {
 		match &ungroup(target).kind {
 			ExprKind::List(items) => {
-				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					Box::pin(self.declare_targets_into(kind, item, targets, pad)).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -2021,7 +2021,7 @@ impl Interp<'_> {
 			}
 			ExprKind::Select(base, sel @ (Select::ArraySlice(_) | Select::HashSlice(_) | Select::ArrayPairs(_) | Select::HashPairs(_)), key) if kind == DeclKind::Local => {
 				let selected = self.slice(base, *sel, key, true).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(_, el)| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(selected, async |(_, el)| -> PResult<ControlFlow<()>> {
 					if let Some(el) = el { targets.push(Target::Scalar(Box::pin(self.local_elem(el, false)).await?)); }
 					Ok(ControlFlow::Continue(()))
 				})
@@ -2232,7 +2232,7 @@ impl Interp<'_> {
 	async fn collect_ref_targets(&mut self, e: &Expr, targets: &mut Vec<Target<'_>>) -> PResult<()> {
 		match &ungroup(e).kind {
 			ExprKind::List(es) => {
-				let _: ControlFlow<()> = omp_continuum::each_async(es, async |e| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(es, async |e| -> PResult<ControlFlow<()>> {
 					Box::pin(self.collect_ref_targets(e, targets)).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -2248,7 +2248,7 @@ impl Interp<'_> {
 			ExprKind::Declare(DeclKind::Local, _, inner, _)
 				if let ExprKind::Select(base, select @ (Select::ArraySlice(_) | Select::HashSlice(_)), key) = &ungroup(inner).kind => {
 				let selected = self.slice(base, *select, key, true).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(_, element)| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(selected, async |(_, element)| -> PResult<ControlFlow<()>> {
 					if let Some(el) = element {
 						Box::pin(self.local_elem(el.clone(), false)).await?;
 						targets.push(Target::Alias(self.element_ref_place(el)?));
@@ -2266,7 +2266,7 @@ impl Interp<'_> {
 		let e = ungroup(e);
 		match &e.kind {
 			ExprKind::List(items) => {
-				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					Box::pin(self.collect_targets(item, targets)).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -2416,7 +2416,7 @@ impl Interp<'_> {
 		let mut values = values.into_iter();
 		if let Some(obj) = self.tied_hash(h) {
 			self.call_method(obj.clone(), "CLEAR", Vec::new(), Cx::Void)?;
-			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
+			continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
 				Some(key) => {
 				let key = self.stringify(&key)?;
 				let value = self.next_hash_value(&mut values, false, false);
@@ -2430,7 +2430,7 @@ impl Interp<'_> {
 		modules::check_hash_clear(self, h)?;
 		let mut map = std::mem::take(&mut *h.entries_mut());
 		map.clear();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
 			Some(k) => {
 			let aggregate_ref = matches!(k, Value::Ref(Ref::Array(_) | Ref::Hash(_)));
 			let key = HKey::from_pstr(self.stringify_owned(k)?);
@@ -2588,7 +2588,7 @@ impl Interp<'_> {
 		let mut targets = Vec::new();
 		self.collect_targets(lhs, &mut targets).await?;
 		let mut result = Vec::new();
-		let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 			match target {
 				Target::Array(a) => {
 					self.assign_array(&a, values.by_ref()).await?;
@@ -2699,7 +2699,7 @@ impl Interp<'_> {
 		let ts = self.declare_targets(kind, target, site).await?;
 		if kind != DeclKind::Local { self.apply_declared_attributes(class, attrs, &ts).await?; }
 		let mut values = Vec::new();
-		let _: ControlFlow<()> = omp_continuum::each_async(ts, async |t| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(ts, async |t| -> PResult<ControlFlow<()>> {
 			match t {
 				Target::Scalar(s) => values.push(self.read_sv(&s)?),
 				Target::Array(a) => values.extend(self.slot_value(Slot::Array(a), Sigil::Array, cx).await?.list()),
@@ -2724,7 +2724,7 @@ impl Interp<'_> {
 		}
 		let mut targets = Vec::new();
 		self.collect_targets(e, &mut targets).await?;
-		let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 			match target {
 				Target::Array(a) => self.assign_array(&a, std::iter::empty()).await?,
 				Target::Hash(h) => {
@@ -2732,7 +2732,7 @@ impl Interp<'_> {
 					let holds_objects = || h.entries().values().any(|sv| matches!(sv.get(), Value::Ref(r) if r.blessed().is_some()));
 					if self.tied_hash(&h).is_none() && holds_objects() {
 						modules::check_hash_clear(self, &h)?;
-						omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+						continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 							let popped = h.entries_mut().pop();
 							let Some((_, cell)) = popped else { return Ok(std::ops::ControlFlow::Break(())) };
 							h.iter.set(0);
@@ -2807,7 +2807,7 @@ impl Interp<'_> {
 				let pairs = matches!(select, Select::ArrayPairs(_) | Select::HashPairs(_));
 				let mut result = Vec::new();
 				let selected = self.slice(base, *select, key, true).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(value, el)| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(selected, async |(value, el)| -> PResult<ControlFlow<()>> {
 					if pairs { result.push(new_sv(value)); }
 					result.push(match el { Some(el) => self.delete_elem(el, local).await?, None => new_sv(Value::Undef) });
 					Ok(ControlFlow::Continue(()))
@@ -2856,7 +2856,7 @@ impl Interp<'_> {
 				let mut elems = a.elems_mut();
 				let old = elems.get_mut(i).map(|s| std::mem::replace(s, self.hole.clone()));
 				if i + 1 == elems.len() {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole))) {
 							return Some(());
 						} elems.pop();
@@ -2982,7 +2982,7 @@ impl Interp<'_> {
 	}
 
 	pub(super) async fn deferred_aliases(&mut self, mut remaining: &[Expr], list: &mut Vec<Sv>) -> PResult<()> {
-		omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> PResult<ControlFlow<()>> {
 			let Some((item, rest)) = remaining.split_first() else { return Ok(ControlFlow::Break(())) };
 			let e = ungroup(item);
 			let at = self.depth;
@@ -3006,7 +3006,7 @@ impl Interp<'_> {
 			ExprKind::Declare(kind, _, target, _) => {
 				let mut out = Vec::new();
 				let targets = self.declare_targets(*kind, target, e as *const Expr as usize).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 					match target {
 						Target::Scalar(s) => out.push(s),
 						Target::Array(a) => out.extend(self.eval_array_aliases(&a, true).await?),
@@ -3141,7 +3141,7 @@ impl Interp<'_> {
 			ExprKind::Call(call @ Call { target: CallTarget::Named(name, _), .. }) if self.named_lvalue(name) => {
 				let mut out = Vec::new();
 				let items = self.call_lvalue_list(call).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					match item {
 						Value::Ref(Ref::Scalar(sv)) => out.push(sv),
 						Value::Ref(Ref::Array(av)) => out.extend(self.eval_array_aliases(&av, true).await?),

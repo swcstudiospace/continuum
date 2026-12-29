@@ -5,10 +5,10 @@
  * homed on this worker.
  */
 import { MessagePort, parentPort } from "node:worker_threads";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Effort } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Effort } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import type { EffectiveExtensionRoots } from "../../src/capability/types";

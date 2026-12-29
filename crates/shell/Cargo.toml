@@ -1,6 +1,6 @@
 [package]
-name = "omp-shell"
-description = "pi's embedded bash: the bash 5.3 engine, its OS and omp-vfs hosts, persistent sessions, and the shell API omp-natives exports"
+name = "continuum-shell"
+description = "pi's embedded bash: the bash 5.3 engine, its OS and continuum-vfs hosts, persistent sessions, and the shell API continuum-natives exports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ repository.workspace = true
 
 [features]
 # Measurement only, never in a product build: obash counts every allocation
-# and, with `PI_SHELL_ALLOC_STATS=PATH`, appends the totals to PATH at exit
+# and, with `CONTINUUM_SHELL_ALLOC_STATS=PATH`, appends the totals to PATH at exit
 # (`src/bin/obash/alloc_stats.rs`). Build it into its own target dir so
 # timing benches keep the plain allocator.
 alloc-stats = []
@@ -25,7 +25,7 @@ no-safepoint-check = []
 workspace = true
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 stencil-encoding.workspace = true
@@ -41,9 +41,9 @@ libm.workspace = true
 parking_lot.workspace = true
 # zsh/pcre (`pcre_compile`, `pcre_match`, `-pcre-match`).
 pcre2-sys.workspace = true
-omp-builtins.workspace = true
-omp-vcs.workspace = true
-omp-vfs.workspace = true
+continuum-builtins.workspace = true
+continuum-vcs.workspace = true
+continuum-vfs.workspace = true
 postcard.workspace = true
 regex.workspace = true
 serde = { workspace = true, features = ["rc"] }

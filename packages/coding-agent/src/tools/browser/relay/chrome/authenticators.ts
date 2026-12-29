@@ -1,6 +1,6 @@
 /**
  * Chrome's preference authenticator plumbing: the shipped HMAC seed and OSCrypt's input; the per-machine device id
- * comes from `chromiumDeviceId` in `@oh-my-pi/pi-natives`.
+ * comes from `chromiumDeviceId` in `@swcstudio/continuum-natives`.
  *
  * A tracked preference's authenticator is `HMAC-SHA256(seed, deviceId + prefPath + chromiumJson(value))`
  * (`services/preferences/tracked/pref_hash_calculator.cc`). The seed is a 64-byte binary resource
@@ -12,9 +12,9 @@
  */
 import * as fs from "node:fs/promises";
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { chromiumJson, type JsonValue } from "./canonical-json";
-import { type Break, BREAK, each, first, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const GZIP_MAGIC = 0x1f8b;
 const BROTLI_MAGIC = 0x1e9b;

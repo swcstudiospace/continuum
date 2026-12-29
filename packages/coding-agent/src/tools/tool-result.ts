@@ -1,5 +1,5 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { UserContentBlock } from "@swcstudio/continuum-ai";
 import type { OutputSummary, TruncationResult } from "./streaming-output";
 import type { MinimizedMeta, OutputMeta } from "./output-meta-format";
 import type { LimitsInput, TruncationMetaInput, TruncationSummaryOptions } from "./output-meta";

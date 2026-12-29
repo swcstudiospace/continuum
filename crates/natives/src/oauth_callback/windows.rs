@@ -28,7 +28,7 @@ use winreg::{
 use super::context::Context;
 
 const SNAPSHOT_VERSION: u32 = 1;
-const MARKER_NAME: &str = "omp OAuth Callback Transaction";
+const MARKER_NAME: &str = "continuum OAuth Callback Transaction";
 const DEFAULT_VALUE: &str = "";
 
 /// Complete pre-registration state for the HKCU values touched by this backend.
@@ -610,7 +610,7 @@ fn decode_reg_sz(value: &RegValue<'_>) -> Option<OsString> {
 		.iter()
 		.map(|&[b0, b1]| u16::from_le_bytes([b0, b1]))
 		.collect::<Vec<_>>();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(units.last() == Some(&0)) {
 			return Some(());
 		}
@@ -718,8 +718,8 @@ mod tests {
 					.as_nanos(),
 				TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed)
 			);
-			let scheme = format!("omp-oauth-test-{unique}");
-			let directory = std::env::temp_dir().join(format!("omp oauth callback {unique}"));
+			let scheme = format!("continuum-oauth-test-{unique}");
+			let directory = std::env::temp_dir().join(format!("continuum oauth callback {unique}"));
 			fs::create_dir_all(&directory).unwrap();
 			let context = Context::new(
 				directory.clone(),
@@ -763,13 +763,13 @@ mod tests {
 
 	#[test]
 	fn command_quotes_native_paths_and_url_as_data() {
-		let helper = Path::new(r#"C:\Program Files\omp\callback "helper".exe"#);
+		let helper = Path::new(r#"C:\Program Files\continuum\callback "helper".exe"#);
 		let callback = Path::new(r"C:\OAuth callbacks\pending\");
 		let command = relay_command(helper, callback).unwrap();
 		assert_eq!(
 			command,
 			OsString::from(
-				r#""C:\Program Files\omp\callback \"helper\".exe" "C:\OAuth callbacks\pending\\" "%1""#
+				r#""C:\Program Files\continuum\callback \"helper\".exe" "C:\OAuth callbacks\pending\\" "%1""#
 			)
 		);
 	}
@@ -777,14 +777,14 @@ mod tests {
 	#[test]
 	fn command_rewrites_canonicalized_verbatim_paths_the_shell_cannot_launch() {
 		let command = relay_command(
-			Path::new(r"\\?\C:\Users\dev\.omp\oauth\callback-helper.exe"),
-			Path::new(r"\\?\C:\Users\dev\.omp\oauth\callback.url"),
+			Path::new(r"\\?\C:\Users\dev\.continuum\oauth\callback-helper.exe"),
+			Path::new(r"\\?\C:\Users\dev\.continuum\oauth\callback.url"),
 		)
 		.unwrap();
 		assert_eq!(
 			command,
 			OsString::from(
-				r#""C:\Users\dev\.omp\oauth\callback-helper.exe" "C:\Users\dev\.omp\oauth\callback.url" "%1""#
+				r#""C:\Users\dev\.continuum\oauth\callback-helper.exe" "C:\Users\dev\.continuum\oauth\callback.url" "%1""#
 			)
 		);
 	}
@@ -920,7 +920,7 @@ mod tests {
 		// fall back to the legacy command instead of retaining the journal.
 		let verbatim = Context::new(
 			context.home,
-			PathBuf::from(r"\\?\Volume{d0e5f6a7-0000-0000-0000-000000000000}\omp-oauth-test"),
+			PathBuf::from(r"\\?\Volume{d0e5f6a7-0000-0000-0000-000000000000}\continuum-oauth-test"),
 			context.scheme,
 			context.id,
 			BTreeMap::new(),

@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { signal } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { setLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
+import { signal } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { setLinkSchemes } from "@swcstudio/continuum-tui/term/painters/md";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
 import { plainRows } from "../../src/testing/cells";
 import { renderMarkdown } from "../../src/text/markdown";
 import { loadThemeSync } from "../../src/theme";

@@ -2,21 +2,24 @@ import { afterEach, beforeEach, describe, expect, mock, test, vi } from "bun:tes
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildSkillPromptMessage, renderSkillPromptMessage } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
+import {
+	buildSkillPromptMessage,
+	renderSkillPromptMessage,
+} from "@swcstudio/continuum-coding-agent/extensibility/skills";
 import {
 	dispatchRpcSkillPrompt,
 	type RpcSkillCommandSession,
 	tryRunRpcSkillCommand,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
 import {
 	RpcExtensionUserMessageTracker,
 	RpcPromptResults,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import type { RpcPromptResultFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SKILL_PROMPT_MESSAGE_TYPE, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { removeWithRetries, Snowflake, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-prompt-results";
+import type { RpcPromptResultFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SKILL_PROMPT_MESSAGE_TYPE, USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import * as imageLoading from "@swcstudio/continuum-coding-agent/utils/image-loading";
+import { removeWithRetries, Snowflake, withTimeout } from "@swcstudio/continuum-utils";
 import { createTestSession, disposeTestSessions, holdApiKey, onDispose } from "./helpers/t-agent-session-7";
 
 type PromptCustomMessage = RpcSkillCommandSession["promptCustomMessage"];
@@ -29,7 +32,7 @@ let dir: string;
 let skillPath: string;
 
 beforeEach(async () => {
-	dir = await fs.mkdtemp(path.join(os.tmpdir(), `omp-rpc-skill-${Snowflake.next()}-`));
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), `continuum-rpc-skill-${Snowflake.next()}-`));
 	skillPath = path.join(dir, "SKILL.md");
 	await Bun.write(skillPath, `---\nname: reviewer\ndescription: Review code\n---\n\n${BODY}\n`);
 });

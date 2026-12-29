@@ -1,7 +1,7 @@
-import type { DiffStreamResult } from "@oh-my-pi/pi-natives";
-import { structuredPatchHunks } from "@oh-my-pi/pi-natives";
+import type { DiffStreamResult } from "@swcstudio/continuum-natives";
+import { structuredPatchHunks } from "@swcstudio/continuum-natives";
 import { DIFF_CONTEXT_LINES } from "./state";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Column ranges (inclusive start, exclusive end) carrying intraline emphasis. */
 type MarkRanges = readonly (readonly [number, number])[];

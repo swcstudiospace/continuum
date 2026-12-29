@@ -20,7 +20,7 @@
  */
 
 /** Reads forward; stops before the code unit whose transition ends a match. */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const FIND = 0;
 /** Reads forward; a match ending at `i >= lo` sets `marks[i - lo]`. */

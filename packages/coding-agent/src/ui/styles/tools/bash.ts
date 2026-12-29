@@ -11,13 +11,13 @@
  *
  * Reads the run box (`code#input`, `ansi#output`) and {@link BashTerm}.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { ansiLines } from "@oh-my-pi/pi-tui/term/painters/ansi";
-import { offsetBlock, stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { ansiLines } from "@swcstudio/continuum-tui/term/painters/ansi";
+import { offsetBlock, stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { highlightCode } from "@swcstudio/continuum-tui/text/highlight";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { ShellVizPresentation } from "@swcstudio/continuum-wire";
 import type { BashStat, BashTerm } from "../../tools/bash";
 import { resultPictures, withoutDrawnPlaceholders } from "./file-common";
 import {
@@ -35,7 +35,7 @@ import {
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { shellVizRows } from "./shell-viz";
 import { toolCommandBlock } from "./tool-command";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A child of `node` by key, searched depth-first. */
 export function findChild(node: UiNode, key: string): UiNode | undefined {
@@ -143,7 +143,7 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 	// The output section: tool commands the run invoked lead what it printed.
 	const commands: Block[] = [];
 	each(run?.children() ?? [], child => {
-		if ((child.props() as { role?: string }).role !== "omp.tool.bash.command-tool") return;
+		if ((child.props() as { role?: string }).role !== "continuum.tool.bash.command-tool") return;
 		commands.push(toolCommandBlock(child, cx, frameInner(width), expanded));
 	});
 	const nested = stack(commands, 0);

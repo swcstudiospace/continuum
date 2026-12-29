@@ -1,7 +1,7 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** The live bar's voice model picker: GPT-Live or Grok Voice, by the account that runs it (`live/models.ts`). */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import { isLiveVoiceModel, type LiveVoiceModel } from "../../../live/models";
 import { SelectSheet } from "../../overlays/pickers/select-sheet";
 

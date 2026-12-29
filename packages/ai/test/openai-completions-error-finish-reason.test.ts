@@ -2,11 +2,14 @@
 // `finish_reason: "error"`. The mapped message must match the session retry gate's
 // transient-transport pattern so the turn is auto-retried instead of pinned.
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { getNativeFinishReasonError } from "@oh-my-pi/pi-ai/providers/native-finish-reason";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { AssistantMessage, Model, Tool } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { getNativeFinishReasonError } from "@swcstudio/continuum-ai/providers/native-finish-reason";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { AssistantMessage, Model, Tool } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 import {
 	chunk,
 	completionsModel,

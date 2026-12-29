@@ -13,7 +13,7 @@ import {
 	hashPath,
 	setAgentDir,
 	TempDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { readSessionHeaderPrefix } from "../src/session/session-header-id";
 import { sessionDirForCwd } from "../src/session/session-paths";
 import { RpcClient } from "../src/modes/rpc/rpc-client";
@@ -32,7 +32,7 @@ let destination: string;
 let daemonDir: string;
 
 beforeEach(async () => {
-	temp = TempDir.createSync("omp-project-move-");
+	temp = TempDir.createSync("continuum-project-move-");
 	root = await fs.realpath(temp.path());
 	agentDir = path.join(root, "agent");
 	daemonDir = path.join(root, "no-daemon");
@@ -61,9 +61,9 @@ async function cli(...args: string[]): Promise<{ code: number; stdout: string; s
 		env: {
 			...process.env,
 			NO_COLOR: "1",
-			PI_CODING_AGENT_DIR: agentDir,
-			OMP_DAEMON_DIR: daemonDir,
-			OMP_DAEMON_TCP: "",
+			CONTINUUM_CODING_AGENT_DIR: agentDir,
+			CONTINUUM_DAEMON_DIR: daemonDir,
+			CONTINUUM_DAEMON_TCP: "",
 		},
 		stdout: "pipe",
 		stderr: "pipe",
@@ -79,13 +79,13 @@ async function cli(...args: string[]): Promise<{ code: number; stdout: string; s
 
 /**
  * Two cold CLI starts can outlast a case's default 5 s bound on a loaded machine, so a case that moves twice calls
- * `moveProject` here, with the environment `cli()` gives its child; the other cases keep `omp mv` itself covered.
+ * `moveProject` here, with the environment `cli()` gives its child; the other cases keep `continuum mv` itself covered.
  */
 async function moveInProcess(from: string, to: string): Promise<string> {
 	const restoreDirs = __saveDirsForTests();
 	try {
 		setAgentDir(agentDir);
-		return await withEnv({ OMP_DAEMON_DIR: daemonDir, OMP_DAEMON_TCP: "" }, () => moveProject(from, to));
+		return await withEnv({ CONTINUUM_DAEMON_DIR: daemonDir, CONTINUUM_DAEMON_TCP: "" }, () => moveProject(from, to));
 	} finally {
 		restoreDirs();
 	}
@@ -255,7 +255,12 @@ test("a live RPC host keeps its session and writes the next turn only at the mov
 	const client = new RpcClient({
 		command: [process.execPath, path.join(import.meta.dir, "fixtures/fork-rpc-agent.ts"), source],
 		cwd: source,
-		env: { PI_CODING_AGENT_DIR: agentDir, OMP_DAEMON_DIR: daemonDir, OMP_DAEMON_TCP: "", PI_NO_TITLE: "1" },
+		env: {
+			CONTINUUM_CODING_AGENT_DIR: agentDir,
+			CONTINUUM_DAEMON_DIR: daemonDir,
+			CONTINUUM_DAEMON_TCP: "",
+			CONTINUUM_NO_TITLE: "1",
+		},
 	});
 	try {
 		await client.start();
@@ -324,7 +329,7 @@ test("does not replace an existing folder or its saved session bucket", async ()
 	expect(await Bun.file(path.join(source, "nested", "keep.txt")).text()).toBe("workspace data");
 });
 
-test("virtual move rebases OMP state for a directory the caller already moved", async () => {
+test("virtual move rebases CONTINUUM state for a directory the caller already moved", async () => {
 	const cwd = path.join(source, "nested");
 	const newCwd = path.join(destination, "nested");
 	const id = crypto.randomUUID();
@@ -355,7 +360,7 @@ test("virtual move rebases OMP state for a directory the caller already moved", 
 			destination,
 		]);
 	}
-	// The caller already relocated the directory and ran OMP there; OMP only sees the new path.
+	// The caller already relocated the directory and ran CONTINUUM there; CONTINUUM only sees the new path.
 	await fs.rename(source, destination);
 	const destinationSession = sessionFile(destination, crypto.randomUUID());
 	await Bun.write(destinationSession, newJournal(destination, crypto.randomUUID(), ""));

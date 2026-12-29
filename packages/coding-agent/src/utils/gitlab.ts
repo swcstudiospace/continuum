@@ -1,4 +1,4 @@
-import { $env, $which, logger, toError, untilAborted } from "@oh-my-pi/pi-utils";
+import { $env, $which, logger, toError, untilAborted } from "@swcstudio/continuum-utils";
 import { GITLAB_TOKEN_ENV_VARS } from "../tools/github-cache";
 import { ToolAbortError, ToolError, throwIfAborted } from "../tools/tool-errors";
 import { FORGE_NON_INTERACTIVE_ENV, type ForgeCliResult, type ForgeCliSpec, runForgeCli } from "./forge-cli";
@@ -9,7 +9,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Options shaping `glab` output handling. */
 export interface GlabCommandOptions {

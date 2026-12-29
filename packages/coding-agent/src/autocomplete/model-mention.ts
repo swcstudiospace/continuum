@@ -3,9 +3,9 @@
  * for the token after `^`, effort and speed rows (`^model:high`, `^model:high:fast`),
  * and applying the picked selector.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	buildSearchAffinity,
 	buildSessionModelScope,
@@ -25,7 +25,7 @@ import type { AutocompleteItem, ModelMentionCompletion } from "./autocomplete";
 import { splitModelSuffix } from "./mentions/parse";
 import type { MentionModelSuffix } from "./mentions/types";
 import { MODEL_MENTION_CONTEXT_RE } from "./tokens";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_MODEL_MENTION_SUGGESTIONS = 20;
 const MAX_EFFORT_CANDIDATE_MODELS = 3;

@@ -69,7 +69,7 @@ pub(super) fn ignored(
 	let opts = PatOpts::shell(extglob, false, utf8);
 	let mut pats: Vec<Vec<u8>> = vec![Vec::new()];
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= spec.len() {
 			return Some(());
 		}
@@ -471,7 +471,7 @@ pub(super) fn edit(
 		.filter(|t| !t.is_empty())
 		.unwrap_or_else(|| BString::from("/tmp"));
 	let made = in_builtin(ctx, |steps| {
-		let tried = omp_continuum::try_each(0..100u32, |n| -> Result<_, super::io::Pending> {
+		let tried = continuum_kernel::try_each(0..100u32, |n| -> Result<_, super::io::Pending> {
 			let mut path = tmpdir.clone();
 			if !path.ends_with(b"/") {
 				path.push(b'/');

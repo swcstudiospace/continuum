@@ -17,11 +17,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { countTokens, Encoding } from "@swcstudio/continuum-natives";
+import { prompt } from "@swcstudio/continuum-utils";
 import { loadBundledAgents } from "../packages/coding-agent/src/task/agents";
 import { isReadOnlyAgent } from "../packages/coding-agent/src/task/read-only-policy";
-import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const TOOL_PROMPT_DIR = path.join(REPO_ROOT, "packages/coding-agent/src/prompts/tools");

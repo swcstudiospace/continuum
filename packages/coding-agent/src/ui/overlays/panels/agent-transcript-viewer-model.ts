@@ -10,8 +10,8 @@
  * read-only.
  */
 import type * as fs from "node:fs";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { getPreservedArchive } from "@oh-my-pi/snapcompact";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { getPreservedArchive } from "@swcstudio/continuum-snapcompact";
 import type { CustomMessageContent } from "../../../session/messages";
 import {
 	IDLE_COMPACTION_MARKER_MESSAGE_TYPE,
@@ -20,9 +20,9 @@ import {
 } from "../../../session/compaction/labels";
 import { pairedIdleCompaction } from "../../../session/transcript/idle-compaction-marker";
 import type { CompactionSummary } from "../../transcript/messages/summaries";
-import { type Accessor, signal, untrack } from "@oh-my-pi/pi-tui";
-import { formatDuration, logger } from "@oh-my-pi/pi-utils";
-import type { TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
+import { type Accessor, signal, untrack } from "@swcstudio/continuum-tui";
+import { formatDuration, logger } from "@swcstudio/continuum-utils";
+import type { TranscriptFileIdentity } from "@swcstudio/continuum-wire";
 import { legacyTextToRichText, richTextToPlainCopy } from "../../../atoms";
 import type { Settings } from "../../../config/settings";
 import { formatModelString } from "../../../config/model-resolver";
@@ -42,7 +42,7 @@ import { fileChangeToolCall, ToolCall, type ToolCallOptions, type ToolCallResult
 import type { LineValue } from "./common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { sendOperatorMessage } from "../../../registry/agent-chat";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type ViewerAgentStatus = "running" | "idle" | "parked" | "aborted";
 

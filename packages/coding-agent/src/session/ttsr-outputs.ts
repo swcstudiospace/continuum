@@ -5,11 +5,19 @@
  * validates generated rules against conversation history the same way.
  */
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { TtsrMatchContext, TtsrOutput } from "../export/ttsr";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Tool surface TTSR reads: identity plus the optional matcher hooks. */
 export type TtsrTool = Pick<AgentTool, "name" | "customWireName" | "matcherPaths" | "matcherDigest" | "matcherEntries">;

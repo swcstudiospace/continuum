@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { Context } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { moonshotModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { Context } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { moonshotModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl, ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 import { fixtureModel } from "./helpers/ucatalog1";
 

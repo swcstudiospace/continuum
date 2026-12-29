@@ -14,11 +14,11 @@ import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger } from "@swcstudio/continuum-utils";
 import { runBunCli } from "../bun-cli";
 
 import { isValidNameSegment } from "./types";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Reject anything that could be used for path traversal or shell injection in
 // version strings. Only printable, unambiguous characters are allowed.

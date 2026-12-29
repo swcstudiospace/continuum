@@ -1,23 +1,23 @@
 import { afterEach, describe, expect, type Mock, test, vi } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { cfgCycleOrder, cfgModelPresets } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ModelHubCallbacks } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-hub";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelKind } from "@swcstudio/continuum-catalog/types";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { cfgCycleOrder, cfgModelPresets } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ModelHubCallbacks } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/model-hub";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { nativeShell } from "./helpers/native-shell";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { initTheme, setSymbolPreset } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { initTheme, setSymbolPreset } from "@swcstudio/continuum-coding-agent/ui/theme/service";
 import { createModelBrowserSource } from "../src/modes/model-browser-source";
 import {
 	buildBrowserItems,
@@ -833,10 +833,10 @@ describe("ModelHub", () => {
 		});
 
 		test("overlay tombstones do not hide stored scoped default assignments", async () => {
-			await using root = await TempDir.create("omp-model-hub-");
+			await using root = await TempDir.create("continuum-model-hub-");
 			const roles = "modelRoles:\n  default: test/claude-haiku-4.5\n  smol: test/claude-haiku-4.5\n";
 			await Bun.write(root.join("agent", "config.yml"), `modelRoleStorage: project\n${roles}`);
-			await Bun.write(root.join("project", ".omp", "config.yml"), roles);
+			await Bun.write(root.join("project", ".continuum", "config.yml"), roles);
 			await Bun.write(root.join("overlay.yml"), "modelRoles:\n  default: null\n  smol: null\n");
 			const [cwd, agentDir, overlay] = ["project", "agent", "overlay.yml"].map(name => root.join(name));
 			const settings = await Settings.loadReadOnly({ cwd, agentDir, configFiles: [overlay] });

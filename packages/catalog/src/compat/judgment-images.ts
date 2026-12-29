@@ -1,7 +1,7 @@
 import { isRecord } from "../utils";
 import type { Model } from "../types";
 import { resolveCatalogPolicy } from "./catalog-policy";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bounds a judgment model applies to image inputs. */
 export interface JudgmentImageInput {

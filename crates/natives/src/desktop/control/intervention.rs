@@ -191,7 +191,7 @@ impl UserInputs {
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<InputWatch> {
 		let limit = wait_limit(now(), deadline);
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<InputWatch>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<InputWatch>> {
 			let (baseline, unread) =
 				self.0.lock().apps.get(&pid).map_or((0, None), |app| {
 					(app.inputs, app.unread.map(|last| (last, app.name.clone())))
@@ -240,7 +240,7 @@ impl UserInputs {
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<u64> {
 		let mut held_at = None;
-		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let (presses, last) = {
 				let state = self.0.lock();
 				(state.presses, state.last_press)

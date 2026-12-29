@@ -2,7 +2,7 @@
  * The composer's text field: a plain-text contenteditable whose only rich nodes are shortcut chips. A chip shows
  * `/name` and stands for the shortcut's whole prompt, which is substituted when the message is sent.
  */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -90,7 +90,7 @@ export interface EditorProps {
 	onSlash(query: string | null): void;
 	/** First look at every key; true means consumed (the slash menu). */
 	onKey(event: KeyboardEvent<HTMLDivElement>): boolean;
-	/** Enter; `followUp` with Ctrl (omp's Ctrl+Enter: wait for the running turn instead of steering it). */
+	/** Enter; `followUp` with Ctrl (continuum's Ctrl+Enter: wait for the running turn instead of steering it). */
 	onSubmit(options: { followUp: boolean }): void;
 	/** ↑ pressed in an empty editor. */
 	onRecall(): void;

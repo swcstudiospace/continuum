@@ -284,7 +284,7 @@ impl Interp<'_> {
 		let Some(&op) = keys.first() else { return Ok(None); };
 		let mut converted: Option<Value> = None;
 		let mut seen = FxHashSet::default();
-		omp_continuum::try_unfold(|| -> PResult<ControlFlow<Option<Value>>> {
+		continuum_kernel::try_unfold(|| -> PResult<ControlFlow<Option<Value>>> {
 			let source = converted.as_ref().unwrap_or(v);
 			let Some(pkg) = class(source) else { return Ok(ControlFlow::Break(converted.take())); };
 			let Some(methods) = self.methods(&pkg) else { return Ok(ControlFlow::Break(converted.take())); };

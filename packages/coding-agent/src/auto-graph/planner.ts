@@ -24,7 +24,7 @@ import {
 	type Question,
 	type Questions,
 	renderQuestion,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	buildChart,
 	type ChartKind,
@@ -62,7 +62,7 @@ import {
 import judgeTask from "./judge-task.md" with { type: "text" };
 import { isMonotonic, isNumber, type TableAnalysis, type TableColumn, withMeasures } from "./table-data";
 import type { TableChartRequest } from "../session/transcript/table-chart";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import type { ChainJudge } from "../judgment";
 import questionFile from "../prompts/judge/auto-graph.json" with { type: "json" };
 import {
@@ -74,7 +74,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * The planner's judge questions; their templates are rendered per table. The

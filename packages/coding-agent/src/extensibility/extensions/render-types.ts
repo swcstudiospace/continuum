@@ -1,7 +1,7 @@
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspText } from "@swcstudio/continuum-wire";
 import type { TodoItem } from "../../tools/details/todo";
 import type {
 	BashExecutionMessage,
@@ -27,7 +27,7 @@ export interface ExtensionRows {
 }
 
 /**
- * What extension renderers and custom UI return: pi-tui nodes (JSX via `@oh-my-pi/pi-tui`, node
+ * What extension renderers and custom UI return: pi-tui nodes (JSX via `@swcstudio/continuum-tui`, node
  * objects, strings, arrays, accessors) or an {@link ExtensionRows} object.
  */
 export type ExtensionRender = JSXNode | ExtensionRows;
@@ -120,7 +120,7 @@ export interface AssistantTextRenderContext {
 export type AssistantTextRenderer = (context: AssistantTextRenderContext) => string | undefined;
 
 /**
- * One transcript block a {@link TranscriptPresenter} decides the display of. Later omp versions
+ * One transcript block a {@link TranscriptPresenter} decides the display of. Later continuum versions
  * add block types; answer `undefined` for a `type` you do not know.
  *
  * - `toolCall`: a model tool call, `id` its `toolCallId`. `result` arrives with the call's first
@@ -138,7 +138,7 @@ export type AssistantTextRenderer = (context: AssistantTextRenderContext) => str
  *   the same `type`. These exist only in the session that raised them; `id` is unique per process.
  *
  * Read-only, and not a copy: `args`, `result`'s `content` and `details`, `message` and `event`
- * are the live objects omp draws the block from, often the session's own message data. Never
+ * are the live objects continuum draws the block from, often the session's own message data. Never
  * mutate them: the change would reach the block and possibly the session.
  */
 export type TranscriptBlock =
@@ -174,8 +174,8 @@ export type TranscriptEvent =
 
 /**
  * How a transcript block is drawn: `undefined` defers to the next presenter (and, after the
- * last, to `"full"`); `"full"` is omp's own card; `"hidden"` draws nothing, as hidden tool
- * activity does; `"compact"` is one row from omp's own summary. `{ compact: { label, rows } }`
+ * last, to `"full"`); `"full"` is continuum's own card; `"hidden"` draws nothing, as hidden tool
+ * activity does; `"compact"` is one row from continuum's own summary. `{ compact: { label, rows } }`
  * replaces that row's text with `label` and adds one row per `rows` entry below it. Spans use the
  * semantic tokens and theme colour names of {@link TspText}.
  */

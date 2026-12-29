@@ -1,4 +1,4 @@
-"""Relay 127.0.0.1:PORT to a unix socket so an offline container reaches the omp auth gateway.
+"""Relay 127.0.0.1:PORT to a unix socket so an offline container reaches the continuum auth gateway.
 
 The container runs with `--network none`; the runner bind-mounts an SSH-forwarded
 socket that ends at the host's auth gateway, so provider credentials never enter

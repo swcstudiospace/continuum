@@ -1,5 +1,5 @@
-import { type Context, type ImageContent, type Model, messageImageBlocks } from "@oh-my-pi/pi-ai/types";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type Context, type ImageContent, type Model, messageImageBlocks } from "@swcstudio/continuum-ai/types";
+import { logger } from "@swcstudio/continuum-utils";
 import { contextHasImages, decorateContextProviderFiles } from "./context-images";
 import {
 	hashProviderFileContent,
@@ -15,7 +15,7 @@ import type { ProviderFileCredentialResolver } from "./provider-file-credential"
 import { createAnthropicFileClient } from "./provider-files-anthropic";
 import { createGeminiProviderFileClient } from "./provider-files-gemini";
 import { createOpenAIFileClient } from "./provider-files-openai";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Select a provider-native file client for a model and resolved credential. */
 export type ProviderFileClientFactory = (model: Model, credential: string) => ProviderFileClient | null;

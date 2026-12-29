@@ -1,4 +1,4 @@
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import type { Settings } from "../../config/settings";
 import { evalPreludeSummary, type HostEvalPreludeDefinition } from "../../eval/preludes";
 import relayGuidance from "../../prompts/system/browser-relay.md" with { type: "text" };
@@ -47,7 +47,7 @@ function browserX11Guidance(settings: Settings, platform: NodeJS.Platform = proc
 
 /**
  * What the relay guidance tells the model: `only` when the relay is the session's only browser
- * (`PI_BROWSER_RELAY=only`), `default` when an open without `app` goes to the relay and `app: "auto"` to `fallback`.
+ * (`CONTINUUM_BROWSER_RELAY=only`), `default` when an open without `app` goes to the relay and `app: "auto"` to `fallback`.
  */
 export type BrowserRelayGuidance = { mode: "only" } | { mode: "default"; fallback: BrowserKind };
 

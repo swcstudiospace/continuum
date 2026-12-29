@@ -3,10 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { computeMnemopiBankScope, extendRecallWithLegacyBanks } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { removeWithRetries, TempDir } from "@oh-my-pi/pi-utils";
+import { computeMnemopiBankScope, extendRecallWithLegacyBanks } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import { removeWithRetries, TempDir } from "@swcstudio/continuum-utils";
 
-// Same shape as `~/.omp/memories/mnemopi/` on a real install.
+// Same shape as `~/.continuum/memories/mnemopi/` on a real install.
 let rootDir: TempDir;
 let dbDir: string;
 let banksDir: string;
@@ -41,7 +41,7 @@ describe("computeMnemopiBankScope (#2412)", () => {
 	// An ancestor `.git` appearing or disappearing used to repoint the same cwd to another bank.
 	it("returns the same per-project bank for one cwd regardless of git state", async () => {
 		await using baseDir = await TempDir.create("mnemopi-stable-bank-");
-		const project = baseDir.join("projects", "omp-workstation");
+		const project = baseDir.join("projects", "continuum-workstation");
 		await fs.mkdir(project, { recursive: true });
 		const bank = () => computeMnemopiBankScope(undefined, project, "per-project").bank;
 		const banks = [bank()];

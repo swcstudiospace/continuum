@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { resolveModelCacheProviderId, subqModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { resolveModelCacheProviderId, subqModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { discoverById, jsonFetch, listFetch } from "./helpers/ucatalog2";
 
 const savant = (id: string): ModelSpec => ({

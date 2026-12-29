@@ -6,9 +6,9 @@ import {
 	classifySource,
 	fetchMarketplace,
 	parseMarketplaceCatalog,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 const FIXTURE_DIR = path.join(import.meta.dir, "fixtures", "valid-marketplace");
 
@@ -94,7 +94,7 @@ describe("fetchMarketplace", () => {
 	let tmpDir: string;
 
 	beforeEach(() => {
-		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-fetcher-test-"));
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-fetcher-test-"));
 	});
 
 	afterEach(() => {
@@ -102,7 +102,7 @@ describe("fetchMarketplace", () => {
 		removeSyncWithRetries(tmpDir);
 	});
 
-	function writeCatalog(root: string, dir: ".omp-plugin" | ".claude-plugin", catalog: object): void {
+	function writeCatalog(root: string, dir: ".continuum-plugin" | ".claude-plugin", catalog: object): void {
 		fs.mkdirSync(path.join(root, dir), { recursive: true });
 		fs.writeFileSync(path.join(root, dir, "marketplace.json"), JSON.stringify(catalog));
 	}
@@ -122,19 +122,19 @@ describe("fetchMarketplace", () => {
 
 	it("names both candidate catalog paths when neither exists", async () => {
 		await expect(fetchMarketplace(path.join(tmpDir, "nonexistent"), tmpDir)).rejects.toThrow(
-			/Marketplace catalog not found.*\.omp-plugin[\\/]marketplace\.json.*\.claude-plugin[\\/]marketplace\.json/,
+			/Marketplace catalog not found.*\.continuum-plugin[\\/]marketplace\.json.*\.claude-plugin[\\/]marketplace\.json/,
 		);
 	});
 
-	it("loads .omp-plugin/marketplace.json alone and prefers it over .claude-plugin", async () => {
-		const ompOnly = path.join(tmpDir, "omp-only");
-		writeCatalog(ompOnly, ".omp-plugin", catalogNamed("omp-only"));
-		expect((await fetchMarketplace(ompOnly, tmpDir)).catalog.name).toBe("omp-only");
+	it("loads .continuum-plugin/marketplace.json alone and prefers it over .claude-plugin", async () => {
+		const continuumOnly = path.join(tmpDir, "continuum-only");
+		writeCatalog(continuumOnly, ".continuum-plugin", catalogNamed("continuum-only"));
+		expect((await fetchMarketplace(continuumOnly, tmpDir)).catalog.name).toBe("continuum-only");
 
 		const both = path.join(tmpDir, "both");
-		writeCatalog(both, ".omp-plugin", catalogNamed("from-omp-plugin"));
+		writeCatalog(both, ".continuum-plugin", catalogNamed("from-continuum-plugin"));
 		writeCatalog(both, ".claude-plugin", catalogNamed("from-claude-plugin"));
-		expect((await fetchMarketplace(both, tmpDir)).catalog.name).toBe("from-omp-plugin");
+		expect((await fetchMarketplace(both, tmpDir)).catalog.name).toBe("from-continuum-plugin");
 	});
 
 	it("hides temp clone paths in cloned catalog validation errors", async () => {
@@ -154,14 +154,14 @@ describe("fetchMarketplace", () => {
 	});
 
 	it("keeps simultaneous clone checkouts isolated", async () => {
-		mockClone(dir => writeCatalog(dir, ".omp-plugin", catalogNamed("test-marketplace")));
+		mockClone(dir => writeCatalog(dir, ".continuum-plugin", catalogNamed("test-marketplace")));
 		const results = await Promise.all([
 			fetchMarketplace("owner/repo", tmpDir),
 			fetchMarketplace("owner/repo", tmpDir),
 		]);
 		expect(results[0].clonePath).not.toBe(results[1].clonePath);
 		for (const { clonePath } of results) {
-			expect(fs.existsSync(path.join(clonePath!, ".omp-plugin", "marketplace.json"))).toBe(true);
+			expect(fs.existsSync(path.join(clonePath!, ".continuum-plugin", "marketplace.json"))).toBe(true);
 		}
 	});
 });

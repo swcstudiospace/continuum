@@ -1,13 +1,13 @@
 /**
  * Claude-style step labels: turn a tool call's arguments into “Clicked “Merge pull request””, “Typed in Search”,
- * “Ran `bun test`”. Browser steps are read out of the eval/browser code the agent wrote, since omp drives tabs
+ * “Ran `bun test`”. Browser steps are read out of the eval/browser code the agent wrote, since continuum drives tabs
  * through `tab.click(…)`-style helpers rather than one tool per action.
  */
-import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
-import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { INTENT_FIELD, toolIntentLabel } from "@swcstudio/continuum-wire";
+import { patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { hostOf } from "./tab-context";
-import { type Break, type Returned, BREAK, each, first as firstKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first as firstKernel, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Which glyph a step row shows. */
 export type StepIcon =

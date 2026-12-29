@@ -1,6 +1,6 @@
-import { type } from "@oh-my-pi/omptype";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { logger } from "@swcstudio/continuum-utils";
 import { captureRequestHeaders, resolvePromptCacheKey } from "../auth-gateway/http";
 import * as AIError from "../error";
 import type {
@@ -34,12 +34,12 @@ import { isAnthropicServerToolHistoryBlock, THINKING_BINDING_CONTROLS_BETA } fro
 
 /**
  * Anthropic Messages API (https://docs.anthropic.com/en/api/messages) ↔ pi-ai
- * gateway translation. Inbound: foreign HTTP body → omp Context. Outbound:
- * omp AssistantMessage[Stream] → Anthropic-shaped JSON / SSE.
+ * gateway translation. Inbound: foreign HTTP body → continuum Context. Outbound:
+ * continuum AssistantMessage[Stream] → Anthropic-shaped JSON / SSE.
  */
 
 import type { AuthGatewayStreamControl, AuthGatewayParsedRequest as ParsedRequest } from "../auth-gateway/types";
-import { type Break, BREAK, each, first, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, forAwait, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type { ParsedRequest };
 
@@ -226,7 +226,7 @@ function walkAssistantContent(
 					// verbatim, so retain each opaque block instead of flattening it.
 					out.push({ type: "anthropicServerTool", block: { ...block } });
 				} else {
-					// Other server tools use distinct result block types that omp
+					// Other server tools use distinct result block types that continuum
 					// cannot yet replay atomically. Flatten both sides rather than
 					// persisting a lone server_tool_use without its matching result.
 					const unknown = block as { type: string };

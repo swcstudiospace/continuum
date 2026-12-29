@@ -9,8 +9,8 @@
  * the headings of the lines it shows (`grep`'s `# dir/` and `## file`). Their short results pass whole, but for runs
  * of lines already seen that pay for their marker.
  */
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { countNewlines, spillUrl, splitPathAndSel } from "@oh-my-pi/pi-utils";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
+import { countNewlines, spillUrl, splitPathAndSel } from "@swcstudio/continuum-utils";
 import { reasonShows, type SpotlightReason } from "../../tools/details/spotlight";
 import { isMarkdownPath } from "../../utils/lang-from-path";
 import shapeIntentProbe from "../../prompts/spotlight/shape-intent-probe.md" with { type: "text" };
@@ -74,7 +74,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * The probe Spotlight scores output lines under: each line's relevance to the agent's current call.
@@ -627,7 +627,7 @@ function viewOrigin(run: Run, view: View): Origin | undefined {
 /**
  * The base layers, then the valve: paying runs of already-seen lines collapse; lines over
  * 400 characters keep 280, and a result over 3.9k (the agent's own program output past 7.8k) is cut to ~3k, except
- * outlines, source reads, sub-agent reports (`task`, `wait`, `omp -p`), edit results and `pr://` / `issue://` threads
+ * outlines, source reads, sub-agent reports (`task`, `wait`, `continuum -p`), edit results and `pr://` / `issue://` threads
  * up to 12k, and pictures. Output repeating one line shape is cut to the lines that differ, its ends, and a line naming
  * the shape.
  * Re-asks (results up to 12k bringing back lines a cut hid) and reads of folded code come back whole.

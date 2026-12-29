@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { buildSessionTraceFromSnapshots } from "@oh-my-pi/omp-stats/trace";
-import type { SessionTrace } from "@oh-my-pi/omp-stats/types";
-import type { AgentState } from "@oh-my-pi/pi-agent-core";
-import { CLI_NAME, isCompiledBinary, isEnoent, VERSION } from "@oh-my-pi/pi-utils";
+import { buildSessionTraceFromSnapshots } from "@swcstudio/continuum-stats/trace";
+import type { SessionTrace } from "@swcstudio/continuum-stats/types";
+import type { AgentState } from "@swcstudio/continuum-agent-core";
+import { CLI_NAME, isCompiledBinary, isEnoent, VERSION } from "@swcstudio/continuum-utils";
 import { COMMITTED_HEAD_CUSTOM_TYPE, type SessionEntry, type SessionHeader } from "../../session/session-entries";
 import { SessionManager } from "../../session/session-manager";
 import type { SessionStorage } from "../../session/session-storage";
@@ -14,7 +14,7 @@ import templateHtml from "./template.html.txt" with { type: "text" };
 import viewerAsset from "./viewer.generated.json" with { type: "json" };
 import { exportThemeStyles, webExportThemeVars } from "./web-palette";
 import { getResolvedThemeColors, getThemeExportColors } from "../../ui/theme/service";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { type ExportThemeNames, parseExportArgs } from "./args";
 
@@ -26,7 +26,7 @@ export function getTemplate(): string {
 	if (cachedTemplate) return cachedTemplate;
 	const sourceCheckout =
 		!isCompiledBinary() &&
-		!process.env.PI_BUNDLED &&
+		!process.env.CONTINUUM_BUNDLED &&
 		!import.meta.dir.split(/[\\/]/).includes("node_modules") &&
 		fs.existsSync(path.join(import.meta.dir, "shell.html"));
 	let viewerScript: string;

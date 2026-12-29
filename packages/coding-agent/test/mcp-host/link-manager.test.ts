@@ -8,19 +8,23 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Database } from "bun:sqlite";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { encodeHostError, MCP_RESTART_METHOD, MCP_STATUS_METHOD } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { HostLink } from "@oh-my-pi/pi-coding-agent/mcp/link";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import { reconnectMcpManagerServer } from "@oh-my-pi/pi-coding-agent/mcp/oauth-reauth";
-import type { McpConnectionStatusEvent } from "@oh-my-pi/pi-coding-agent/mcp/startup-events";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPHttpServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import {
+	encodeHostError,
+	MCP_RESTART_METHOD,
+	MCP_STATUS_METHOD,
+} from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { HostLink } from "@swcstudio/continuum-coding-agent/mcp/link";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import * as oauthFlow from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import { reconnectMcpManagerServer } from "@swcstudio/continuum-coding-agent/mcp/oauth-reauth";
+import type { McpConnectionStatusEvent } from "@swcstudio/continuum-coding-agent/mcp/startup-events";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPHttpServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { FakeHost, type FakeTunnel, type Message, paramsOf, settled, unauthorized } from "./link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 const SERVER = "srv";
 const URL = "https://mcp.example.test/mcp";
 const PONG = { content: [{ type: "text", text: "pong" }] };
@@ -45,7 +49,7 @@ describe("MCPManager on a scripted host", () => {
 	beforeEach(() => {
 		savedTimeout = Bun.env[TIMEOUT_ENV];
 		delete Bun.env[TIMEOUT_ENV];
-		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mcp-link-manager-"));
+		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mcp-link-manager-"));
 		tokenFile = path.join(workDir, "token");
 		fs.writeFileSync(tokenFile, "Bearer token-1");
 		answers = {
@@ -319,7 +323,7 @@ describe("MCPManager on a scripted host", () => {
 	});
 
 	it("refreshes a token the era probe refuses on the first connect", async () => {
-		// The server rotated its token after omp read the old one.
+		// The server rotated its token after continuum read the old one.
 		host.onResolve = () => fs.writeFileSync(tokenFile, "Bearer token-2");
 		host.resolveFailures.push(unauthorized());
 

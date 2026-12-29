@@ -1,7 +1,7 @@
-import { crc32 } from "@oh-my-pi/pi-ai/providers/aws-eventstream";
-import type { Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { crc32 } from "@swcstudio/continuum-ai/providers/aws-eventstream";
+import type { Context, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { withEnv } from "./index";
 
 // Shared harness for the Bedrock Converse-Stream provider tests: encodes the

@@ -1,35 +1,35 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as fsp from "node:fs/promises";
-import type { Api } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { closeModelCache, writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { COPILOT_API_HEADERS } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { __resetDirsFromEnvForTests, getModelDbPath, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import type { Api } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { closeModelCache, writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { COPILOT_API_HEADERS } from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { __resetDirsFromEnvForTests, getModelDbPath, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 import { headlessArgs } from "./helpers/Ucodingagen29";
 
 let root: TempDir;
 let savedAgentDir: string | undefined;
 beforeEach(async () => {
-	savedAgentDir = process.env.PI_CODING_AGENT_DIR;
-	root = await TempDir.create("omp-14075-agent-dir-");
+	savedAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
+	root = await TempDir.create("continuum-14075-agent-dir-");
 	const agentDir = root.join("agent");
 	await fsp.mkdir(agentDir);
 	setAgentDir(agentDir);
 });
 
 afterEach(async () => {
-	clearOmpExtensionCliRoots();
-	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+	clearContinuumExtensionCliRoots();
+	if (savedAgentDir === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
+	else process.env.CONTINUUM_CODING_AGENT_DIR = savedAgentDir;
 	__resetDirsFromEnvForTests();
 	closeModelCache();
 	await root.remove();

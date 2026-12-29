@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The text prompts extensions and tools open: {@link HookInput} (one line,
  * optionally secret and timed) and {@link HookEditor} (multi-line, prompt
@@ -9,7 +9,7 @@
  * sends the same). With `tui.vimMode` the hook editor's box is a Vim box:
  * Escape first leaves Insert mode, and only a quiet Normal mode cancels.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	type Accessor,
 	type JSXNode,
@@ -19,10 +19,10 @@ import {
 	signal,
 	type TextEdit,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { EditorTerm } from "@oh-my-pi/pi-tui/term/painters/editor";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { isSingleGrapheme } from "@oh-my-pi/pi-utils/graphemes";
+} from "@swcstudio/continuum-tui";
+import type { EditorTerm } from "@swcstudio/continuum-tui/term/painters/editor";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { isSingleGrapheme } from "@swcstudio/continuum-utils/graphemes";
 import type { HookEditorOptions } from "../../../modes/view-model/overlays/hook-editor";
 import {
 	compactImageMarkers,
@@ -47,7 +47,7 @@ import {
 import { kbdOf } from "../../keys/hints";
 import { type DialogVim, UndoHistory, VimEditor } from "../../composer/vim-editor";
 import { keyTitle } from "../../styles/panels/common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A title split into its heading line and the detail under it. */
 function splitTitle(title: string): { head: string; detail?: string } {
@@ -127,7 +127,7 @@ export function HookInput(props: HookInputProps): JSXNode {
 	const placeholder = props.placeholder?.trim() ? props.placeholder : undefined;
 	return (
 		<col
-			role="omp.overlay.hook-input"
+			role="continuum.overlay.hook-input"
 			term={() => ({
 				title: frameTitle(`${props.title}${timeout !== undefined ? ` (${remaining()}s)` : ""}`),
 			})}
@@ -142,24 +142,24 @@ export function HookInput(props: HookInputProps): JSXNode {
 				else if (act === "cancel") props.onCancel();
 			}}
 		>
-			<col key="head" role="omp.hook-input.head" gap="xs">
+			<col key="head" role="continuum.hook-input.head" gap="xs">
 				<row key="line" align="baseline" gap="md">
-					<text key="title" role="omp.hook-input.title" grow={1} wrap="word" spans={[{ t: head }]} />
+					<text key="title" role="continuum.hook-input.title" grow={1} wrap="word" spans={[{ t: head }]} />
 					{timeout !== undefined && (
 						<row
 							key="timer"
-							role="omp.hook-input.timer"
+							role="continuum.hook-input.timer"
 							title="Cancels when the time runs out; typing restarts it"
 						>
 							<elapsed format="short" age={-timeout} />
 						</row>
 					)}
 				</row>
-				{detail && <text key="detail" role="omp.hook-input.detail" wrap="word" spans={[{ t: detail }]} />}
+				{detail && <text key="detail" role="continuum.hook-input.detail" wrap="word" spans={[{ t: detail }]} />}
 			</col>
-			<col key="field" role="omp.hook-input.field">
-				<col role="omp.form" gap="md">
-					<col role="omp.form.field" gap="sm">
+			<col key="field" role="continuum.hook-input.field">
+				<col role="continuum.form" gap="md">
+					<col role="continuum.form.field" gap="sm">
 						<input
 							prompt="> "
 							placeholder={placeholder}
@@ -178,7 +178,7 @@ export function HookInput(props: HookInputProps): JSXNode {
 					</col>
 				</col>
 			</col>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<CancelButton />
 				<ActionButton
@@ -454,7 +454,7 @@ export function HookEditor(props: HookEditorProps & { readonly ref?: (handle: Ho
 	const flatQuestion = question === undefined ? undefined : replaceTabs(question.replace(/\r\n?/g, "\n"));
 	return (
 		<col
-			role="omp.overlay.hook-editor"
+			role="continuum.overlay.hook-editor"
 			term={() => ({
 				title: frameTitle(flatQuestion !== undefined ? `${props.title}: ${flatQuestion}` : head),
 				detail: flatQuestion === undefined ? detail : undefined,
@@ -477,24 +477,26 @@ export function HookEditor(props: HookEditorProps & { readonly ref?: (handle: Ho
 				else if (act === "external") void external();
 			}}
 		>
-			<col key="head" role="omp.hook-editor.head" gap="xs">
+			<col key="head" role="continuum.hook-editor.head" gap="xs">
 				{flatQuestion !== undefined
 					? [
 							<text
 								key="eyebrow"
-								role="omp.hook-editor.eyebrow"
+								role="continuum.hook-editor.eyebrow"
 								wrap="none"
 								truncate="end"
 								spans={[{ t: head }]}
 							/>,
-							<md key="question" role="omp.ask.question" text={flatQuestion} />,
+							<md key="question" role="continuum.ask.question" text={flatQuestion} />,
 						]
 					: [
-							<text key="title" role="omp.hook-editor.title" wrap="word" spans={[{ t: head }]} />,
-							detail && <text key="detail" role="omp.hook-editor.detail" wrap="word" spans={[{ t: detail }]} />,
+							<text key="title" role="continuum.hook-editor.title" wrap="word" spans={[{ t: head }]} />,
+							detail && (
+								<text key="detail" role="continuum.hook-editor.detail" wrap="word" spans={[{ t: detail }]} />
+							),
 						]}
 			</col>
-			<col role={prompt ? "omp.hook-editor.line" : "omp.hook-editor.field"}>
+			<col role={prompt ? "continuum.hook-editor.line" : "continuum.hook-editor.field"}>
 				<editor
 					key="input"
 					text={() => line().text}
@@ -549,7 +551,7 @@ export function HookEditor(props: HookEditorProps & { readonly ref?: (handle: Ho
 					);
 				}}
 			</col>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				{options.externalEditor && (
 					<ActionButton
 						id="external"

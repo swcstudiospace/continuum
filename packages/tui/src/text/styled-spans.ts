@@ -9,15 +9,15 @@
  * `mark`. Every other escape is dropped; control characters and lone
  * surrogates are removed and tabs expanded.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import DARK from "../theme/data/dark.json" with { type: "json" };
 import { currentTheme } from "../theme/runtime";
 import { type BackgroundKey, type ForegroundKey, isForegroundKey } from "../theme/schema";
 import type { ResolvedTheme } from "../theme/theme";
 import { sgrParams, stripEscapes, tokens } from "./ansi";
 import { replaceTabs } from "./width";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Foreground keys in theme-file order: basic keys (`accent`, `success`, …) precede derived ones, so they win ties. */
 const FOREGROUND_NAMES: readonly ForegroundKey[] = Object.keys(DARK.colors).filter(isForegroundKey);

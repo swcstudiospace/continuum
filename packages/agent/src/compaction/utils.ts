@@ -2,26 +2,26 @@
  * Shared utilities for compaction and branch summarization.
  */
 
-import { each } from "@oh-my-pi/pi-continuum";
-import type { Message, TextContent, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { type Dialect, getDialectDefinition } from "@oh-my-pi/pi-ai/dialect";
-import { escapeHarmonyControlTokens } from "@oh-my-pi/pi-ai/utils/harmony-leak";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { prompt, splitPathAndSel, stringifyJson } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { each } from "@swcstudio/continuum-kernel";
+import type { Message, TextContent, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { type Dialect, getDialectDefinition } from "@swcstudio/continuum-ai/dialect";
+import { escapeHarmonyControlTokens } from "@swcstudio/continuum-ai/utils/harmony-leak";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import { prompt, splitPathAndSel, stringifyJson } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import type { AgentMessage, ReadTarget, ToolFileTargets } from "../types";
 import summarizationSystemPrompt from "./prompts/summarization-system.md" with { type: "text" };
 
-/** @deprecated Import these from `@oh-my-pi/snapcompact`. */
+/** @deprecated Import these from `@swcstudio/continuum-snapcompact`. */
 export {
 	computeFileLists,
 	createFileOps,
 	type FileOperations,
 	isUrlSchemePath,
 	upsertFileOperations,
-} from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-snapcompact";
 
-/** @deprecated Use `upsertFileOperations("", readFiles, modifiedFiles, readSet)` from `@oh-my-pi/snapcompact`. */
+/** @deprecated Use `upsertFileOperations("", readFiles, modifiedFiles, readSet)` from `@swcstudio/continuum-snapcompact`. */
 export function formatFileOperations(
 	readFiles: string[],
 	modifiedFiles: string[],

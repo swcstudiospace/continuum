@@ -2,47 +2,50 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { VcsRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import type { ExtensionRender, ExtensionUiHost } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/render-types";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { VcsRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { createTestTerminal, type TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import type {
+	ExtensionRender,
+	ExtensionUiHost,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/render-types";
 import type {
 	ExtensionCustomFactory,
 	ExtensionUIContext,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
 import { extensionOutput, extensionTheme, singleNode } from "../../../src/ui/extensions/render-output";
-import type { SessionPick } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/text-source";
-import { runAnnotateCommand } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate";
-import { AnnotateCommand } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/command";
+import type { SessionPick } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/text-source";
+import { runAnnotateCommand } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate";
+import { AnnotateCommand } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/command";
 import {
 	type AnnotationOverlayContext,
 	showCodeReviewOverlay,
 	showTextReviewOverlay,
-} from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/fullscreen";
-import { loadAnnotationDrafts } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/draft-store";
-import * as externalEditor from "@oh-my-pi/pi-coding-agent/utils/external-editor";
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/fullscreen";
+import { loadAnnotationDrafts } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/draft-store";
+import * as externalEditor from "@swcstudio/continuum-coding-agent/utils/external-editor";
 import type {
 	CustomCommandAPI,
 	CustomCommandContext,
-} from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/types";
-import type { ReviewPrRef } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/review";
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/types";
+import type { ReviewPrRef } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/review";
 import {
 	createResolvedReviewTarget,
 	type ResolvedReviewTarget,
 	type ReviewTargetUI,
-} from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/review/target";
-import { buildTextReviewPrompt } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/text-review";
-import type { SessionMessageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/review/target";
+import { buildTextReviewPrompt } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/text-review";
+import type { SessionMessageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
 import type {
 	CodeReviewAnnotation,
 	TextReviewAnnotation,
 	TextReviewSource,
-} from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/annotation-types";
-import * as gh from "@oh-my-pi/pi-coding-agent/tools/gh";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/annotation-types";
+import * as gh from "@swcstudio/continuum-coding-agent/tools/gh";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
 
 const ENTER = "\r";
 const UP = "\x1b[A";

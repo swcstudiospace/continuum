@@ -1,5 +1,5 @@
-import { LinearRegExp } from "@oh-my-pi/pi-utils/regex";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { LinearRegExp } from "@swcstudio/continuum-utils/regex";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Add global flag while preserving user-provided flags. */
 function enforceGlobalFlag(flags: string): string {

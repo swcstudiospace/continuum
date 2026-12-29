@@ -1,7 +1,7 @@
 //! `ast-grep` / `sg` builtin: ast-grep 0.50's `run` (structural search and
 //! rewrite), `scan` (YAML rules, `sgconfig.yml` projects), `test` (rule test
 //! cases and snapshots), `new` (project scaffolding) and `outline` (symbol
-//! outlines) commands as an in-process shell utility on top of the `omp_ast`
+//! outlines) commands as an in-process shell utility on top of the `continuum_ast`
 //! search engine, with ast-grep's piped (non-terminal) output: no colors and
 //! no file headings unless `--heading always`.
 
@@ -20,7 +20,7 @@ use ast_grep_config::{
 use ast_grep_core::tree_sitter::LanguageExt;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use futures::StreamExt;
-use omp_ast::{
+use continuum_ast::{
 	SupportLang, debug, ops,
 	outline::{self, SymbolType},
 	search::{
@@ -28,7 +28,7 @@ use omp_ast::{
 		Page, Query, Rewrite, Span,
 	},
 };
-use omp_xfs::glob::Selector;
+use continuum_xfs::glob::Selector;
 use stencil_diff::{HunkLine, diff_line_tokens, line_tokens, structured_patch_hunk_rows};
 use tokio_util::sync::CancellationToken;
 
@@ -117,7 +117,7 @@ fn unsupported_feature<'a>(args: impl IntoIterator<Item = Option<&'a str>>) -> O
 /// `None` when the first other argument is not a subcommand.
 fn command_index(argv: &[OsString]) -> Option<usize> {
 	let mut index = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(index).and_then(|arg| arg.to_str()) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match argv.get(index).and_then(|arg| arg.to_str()) {
 		Some(arg) => {
 		if arg == "-c" || arg == "--config" || arg == "--custom-languages" {
 			index += 2;
@@ -442,7 +442,7 @@ fn display_context<'s>(source: &'s str, span: &Span, (before, after): Context) -
 	let bytes = source.as_bytes();
 	let (mut leading, mut trailing) = (span.start, span.end.min(bytes.len()));
 	let mut lines_before = before + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(leading > 0) {
 			return Some(());
 		}
@@ -456,7 +456,7 @@ fn display_context<'s>(source: &'s str, span: &Span, (before, after): Context) -
 		None
 	});
 	let mut lines_after = after + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(trailing < bytes.len()) {
 			return Some(());
 		}
@@ -932,7 +932,7 @@ impl Input {
 		let vfs = host.vfs();
 		let candidates = Vec::new();
 		let scanning = (self.paths.iter(), candidates, &mut *host);
-		omp_continuum::drive(scanning, |(mut operands, mut candidates, host)| {
+		continuum_kernel::drive(scanning, |(mut operands, mut candidates, host)| {
 			let (vfs, options) = (&vfs, &options);
 			async move {
 				let Some(operand) = operands.next() else {
@@ -1070,7 +1070,7 @@ impl Run {
 		let any = false;
 		let mut finder = search::find(&vfs, candidates, &query);
 		let finding = (&mut finder, &mut *host, &mut *out, &mut *printer, any);
-		omp_continuum::drive(finding, |(finder, host, out, printer, mut any)| {
+		continuum_kernel::drive(finding, |(finder, host, out, printer, mut any)| {
 			let (rewrite, stop) = (&rewrite, &stop);
 			async move {
 				let Some(file) = finder.next().await else {
@@ -1225,7 +1225,7 @@ impl Run {
 		let vfs = host.vfs();
 		let (any, applied) = (false, 0);
 		let searching = (candidates.into_iter(), &mut *host, &mut matchers, &mut *out, &mut *printer, any, applied);
-		let (any, applied) = omp_continuum::drive(searching, |(mut pending, host, matchers, out, printer, mut any, mut applied)| {
+		let (any, applied) = continuum_kernel::drive(searching, |(mut pending, host, matchers, out, printer, mut any, mut applied)| {
 			let vfs = &vfs;
 			async move {
 				let Some(candidate) = pending.next() else {
@@ -1617,7 +1617,7 @@ async fn load_project_setup(host: &mut Host, config: Option<&str>) -> Result<Opt
 	let config_path = match config {
 		Some(config) => host.resolve(config),
 		None => {
-			let found = omp_continuum::drive(cwd.ancestors(), |mut dirs| {
+			let found = continuum_kernel::drive(cwd.ancestors(), |mut dirs| {
 				let vfs = &vfs;
 				async move {
 					let Some(dir) = dirs.next() else {
@@ -1677,7 +1677,7 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 	let ProjectSetup { root, config: project } = setup;
 	let utils = Vec::new();
 	let loading = (project.util_dirs.iter().flatten(), utils, &mut *host);
-	let utils = omp_continuum::drive(loading, |(mut dirs, mut utils, host)| {
+	let utils = continuum_kernel::drive(loading, |(mut dirs, mut utils, host)| {
 		let root = &root;
 		async move {
 			let Some(dir) = dirs.next() else {
@@ -1688,7 +1688,7 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 				Err(code) => return std::ops::ControlFlow::Break(Err(code)),
 			};
 			let reading = (files.into_iter(), &mut utils, &mut *host);
-			let read = omp_continuum::drive(reading, |(mut files, utils, host)| async move {
+			let read = continuum_kernel::drive(reading, |(mut files, utils, host)| async move {
 				let Some(file) = files.next() else {
 					return std::ops::ControlFlow::Break(Ok(()));
 				};
@@ -1726,7 +1726,7 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 	})?;
 	let rules: Vec<RuleConfig<SupportLang>> = Vec::new();
 	let loading = (project.rule_dirs.iter(), rules, &mut *host);
-	let rules = omp_continuum::drive(loading, |(mut dirs, mut rules, host)| {
+	let rules = continuum_kernel::drive(loading, |(mut dirs, mut rules, host)| {
 		let (root, globals) = (&root, &globals);
 		async move {
 			let Some(dir) = dirs.next() else {
@@ -1737,7 +1737,7 @@ async fn load_project(host: &mut Host, config: Option<&str>) -> Result<Project, 
 				Err(code) => return std::ops::ControlFlow::Break(Err(code)),
 			};
 			let reading = (files.into_iter(), &mut rules, &mut *host);
-			let read = omp_continuum::drive(reading, |(mut files, rules, host)| async move {
+			let read = continuum_kernel::drive(reading, |(mut files, rules, host)| async move {
 				let Some(file) = files.next() else {
 					return std::ops::ControlFlow::Break(Ok(()));
 				};
@@ -2141,7 +2141,7 @@ impl Scan {
 		let files = Vec::new();
 		let budget = self.max_results.map_or(usize::MAX, usize::from);
 		let scanning = (candidates.into_iter(), files, budget);
-		let files = omp_continuum::drive(scanning, |(mut pending, mut files, mut budget)| {
+		let files = continuum_kernel::drive(scanning, |(mut pending, mut files, mut budget)| {
 			let (vfs, root, collection) = (&vfs, &root, &collection);
 			async move {
 				let Some(candidate) = pending.next() else {
@@ -2203,7 +2203,7 @@ impl Scan {
 			let vfs = host.vfs();
 			let applied = 0;
 			let writing = (files.iter(), &mut *host, applied);
-			let applied = omp_continuum::drive(writing, |(mut pending, host, mut applied)| {
+			let applied = continuum_kernel::drive(writing, |(mut pending, host, mut applied)| {
 				let vfs = &vfs;
 				async move {
 					let Some((display, path, source, _, findings)) = pending.next() else {
@@ -2274,7 +2274,7 @@ fn span_of_range(source: &str, range: std::ops::Range<usize>) -> Span {
 	let position = |offset: usize| {
 		let before = &source[..offset];
 		let line_start = before.rfind('\n').map_or(0, |index| index + 1);
-		omp_ast::search::Pos { line: before.matches('\n').count(), column: source[line_start..offset].chars().count() }
+		continuum_ast::search::Pos { line: before.matches('\n').count(), column: source[line_start..offset].chars().count() }
 	};
 	Span { start: range.start, end: range.end, start_pos: position(range.start), end_pos: position(range.end) }
 }
@@ -2493,7 +2493,7 @@ impl Outline {
 		let mut has_directory = false;
 		if !self.input.stdin {
 			let paths = (self.input.paths.iter(), &mut *host, false);
-			has_directory = omp_continuum::drive(paths, |(mut operands, host, mut found)| {
+			has_directory = continuum_kernel::drive(paths, |(mut operands, host, mut found)| {
 				let vfs = &vfs;
 				async move {
 					let Some(operand) = operands.next() else {
@@ -2524,7 +2524,7 @@ impl Outline {
 		} else {
 			let candidates = self.input.candidates(host, self.lang).await?;
 			let (vfs, types, matcher) = (&vfs, types.as_deref(), matcher.as_ref());
-			files = omp_continuum::drive((candidates.into_iter(), files), |(mut pending, mut files)| async move {
+			files = continuum_kernel::drive((candidates.into_iter(), files), |(mut pending, mut files)| async move {
 				let Some(candidate) = pending.next() else {
 					return std::ops::ControlFlow::Break(files);
 				};

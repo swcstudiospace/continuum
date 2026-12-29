@@ -298,7 +298,7 @@ fn files_below(dir: &Path, sink: &dyn ChangeSink, mut visit: impl FnMut(PathBuf)
 		}
 	};
 	open(dir, &mut pending);
-	let _ = omp_continuum::unfold(|| match pending.last_mut() {
+	let _ = continuum_kernel::unfold(|| match pending.last_mut() {
 		Some(entries) => {
 			let Some(entry) = entries.next() else {
 				pending.pop();
@@ -710,7 +710,7 @@ impl TouchSplice<'_> {
 					// the already validated postimage.
 					let continuation = |pos: usize| after.get(pos).is_some_and(|b| b & 0xc0 == 0x80);
 					let mut start = self.prefix;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(continuation(start)) {
 							return Some(());
 						}
@@ -718,7 +718,7 @@ impl TouchSplice<'_> {
 						None
 					});
 					let mut stop = end;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(continuation(stop)) {
 							return Some(());
 						}
@@ -747,7 +747,7 @@ fn valid_utf8_join(left: &[u8], mid: &[u8], right: &[u8]) -> bool {
 	partial[..n].copy_from_slice(left);
 	if let std::ops::ControlFlow::Break(value) =
 		IntoIterator::into_iter([mid, right]).try_for_each(|mut chunk| {
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if n != 0
 					&& let Some((&byte, rest)) = chunk.split_first()
 				{
@@ -910,7 +910,7 @@ pub fn report_touch_changes(id: &str, records: &[u8]) -> bool {
 		return false;
 	}
 	let mut rest = records;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if rest.is_empty() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -924,7 +924,7 @@ pub fn report_touch_changes(id: &str, records: &[u8]) -> bool {
 	with_route(id, |collector| {
 		let mut touched = collector.scope.touched.lock();
 		let mut rest = records;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if rest.is_empty() {
 				return Some(());
 			}

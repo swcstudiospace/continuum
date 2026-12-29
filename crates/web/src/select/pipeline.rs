@@ -71,7 +71,7 @@ fn mark_hidden(
 	let mut index = range.start;
 	let mut pre_end = 0;
 	let mut source_targets = HashSet::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}
@@ -215,7 +215,7 @@ fn expand_collapsed(tree: &Tree, dropped: &mut [bool]) {
 	// The toggle is the element just before in the markup, shown or not.
 	let markup = vec![false; nodes.len()];
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= nodes.len() {
 			return Some(());
 		}
@@ -503,7 +503,7 @@ fn restore_bylines(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) {
 		tree.restore(&mut trial, controlled, line);
 		let range = tree.range(line);
 		let mut inner = range.start + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if inner >= range.end {
 				return Some(());
 			}
@@ -829,7 +829,7 @@ fn teaser_block(tree: &Tree, controlled: &[bool], heading: usize) -> Option<usiz
 	let heading_len = LinkCount::of(nodes, controlled, tree.range(heading)).text;
 	let mut block = None;
 	let mut current = tree.parent(heading);
-	omp_continuum::unfold(|| match current {
+	continuum_kernel::unfold(|| match current {
 		Some(parent) => {
 			let Some(tag) = tree.tag(parent) else {
 				return Some(());
@@ -882,7 +882,7 @@ fn section_block(tree: &Tree, dropped: &[bool], heading: &Element) -> Option<usi
 	let nodes = tree.nodes;
 	let mut block = None;
 	let mut current = tree.parent(heading.index());
-	omp_continuum::unfold(|| match current {
+	continuum_kernel::unfold(|| match current {
 		Some(parent) => {
 			let Some(tag) = tree.tag(parent) else {
 				return Some(());
@@ -966,7 +966,7 @@ fn drop_contents_lists(tree: &Tree, dropped: &mut [bool]) {
 	});
 	let mut blocks = Vec::new();
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= nodes.len() {
 			return Some(());
 		}
@@ -1054,7 +1054,7 @@ fn is_contents_list(
 fn contents_block(tree: &Tree, dropped: &[bool], list: usize) -> usize {
 	let nodes = tree.nodes;
 	let mut block = list;
-	omp_continuum::unfold(|| match tree.parent(block) {
+	continuum_kernel::unfold(|| match tree.parent(block) {
 		Some(parent) => {
 			let Some(tag) = tree.tag(parent) else {
 				return Some(());
@@ -1347,7 +1347,7 @@ fn drop_field_labels(tree: &Tree, dropped: &mut [bool]) {
 		.collect();
 	IntoIterator::into_iter(fields).for_each(|field| {
 		let mut holder = field;
-		omp_continuum::unfold(|| match tree.parent(holder) {
+		continuum_kernel::unfold(|| match tree.parent(holder) {
 			Some(parent) => {
 				let Some(tag) = tree.tag(parent) else {
 					return Some(());
@@ -1895,7 +1895,7 @@ fn is_sign_in(nodes: &[Node], tag: &Element) -> bool {
 fn prompt_block(tree: &Tree, dropped: &[bool], control: usize) -> usize {
 	let nodes = tree.nodes;
 	let mut block = control;
-	omp_continuum::unfold(|| match tree.parent(block) {
+	continuum_kernel::unfold(|| match tree.parent(block) {
 		Some(parent) => {
 			let Some(tag) = tree.tag(parent) else {
 				return Some(());
@@ -1958,7 +1958,7 @@ fn drop_link_runs(nodes: &[Node], dropped: &mut [bool], range: Range<usize>) {
 	let mut run: Option<Run> = None;
 	let mut lead = None;
 	let mut index = range.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}
@@ -2037,7 +2037,7 @@ fn token_words(token: &str) -> impl Iterator<Item = &str> {
 	let word = |byte: u8| byte.is_ascii_alphanumeric() || byte >= 0x80;
 	let mut at = 0;
 	std::iter::from_fn(move || {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at >= bytes.len() || word(bytes[at]) {
 				return Some(());
 			}
@@ -2049,7 +2049,7 @@ fn token_words(token: &str) -> impl Iterator<Item = &str> {
 		}
 		let start = at;
 		at += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < bytes.len() && word(bytes[at])) {
 				return Some(());
 			}
@@ -2123,7 +2123,7 @@ fn narrow_to_region(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) -> O
 	let holds = |region: usize| heading.is_some_and(|heading| tree.range(region).contains(&heading));
 	let mut region: Option<usize> = None;
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= nodes.len() {
 			return Some(());
 		}
@@ -2151,7 +2151,7 @@ fn narrow_to_region(tree: &Tree, dropped: &mut [bool], controlled: &[bool]) -> O
 	});
 	let found = region?;
 	let mut child = found;
-	omp_continuum::unfold(|| match tree.parent(child) {
+	continuum_kernel::unfold(|| match tree.parent(child) {
 		Some(parent) => {
 			let Some(tag) = tree.tag(parent) else {
 				return Some(());
@@ -2220,7 +2220,7 @@ fn drop_trailing_links(tree: &Tree, dropped: &mut [bool], region: Option<usize>)
 	// ancestor inside the range, in document order.
 	let mut trailing = Vec::new();
 	let mut child = last;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if child == range.start {
 			return Some(());
 		}
@@ -2284,7 +2284,7 @@ fn is_link_menu(tree: &Tree, dropped: &[bool], list: &Element) -> bool {
 	}
 	let mut items = 0;
 	let mut index = list.children.start;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= list.children.end {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -2680,7 +2680,7 @@ fn restore_hero(tree: &Tree, dropped: &mut [bool], source: &[bool], heading: usi
 	};
 	let mut restored = 0;
 	let mut sibling = end(nodes, heading);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(sibling < parent.children.end && restored < HERO_MAX_BLOCKS) {
 			return Some(());
 		}
@@ -2785,7 +2785,7 @@ fn element_with_text(nodes: &[Node], source: &[bool], text: &str) -> Option<usiz
 	let limit = text.chars().count();
 	let mut found: Option<(usize, usize)> = None;
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= nodes.len() {
 			return Some(());
 		}

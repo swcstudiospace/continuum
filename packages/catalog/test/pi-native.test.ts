@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
+import type { FetchImpl } from "@swcstudio/continuum-utils";
 import { buildModel } from "../src/build";
 import { fetchPiNativeModels, toPiNativeModelSpec } from "../src/discovery/pi-native";
 import { card, modelSpec } from "./helpers/tcatalog2";

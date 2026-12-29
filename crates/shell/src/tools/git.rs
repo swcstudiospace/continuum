@@ -63,7 +63,7 @@ impl Git {
 		api: &mut ShellApi<'_, '_>,
 		turn: &mut Turn<'_>,
 	) -> Option<CallOutcome> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			match self.stage.take() {
 				None => {
 					let rx = prepare(&self.call, turn.config, turn.waker.clone());
@@ -181,7 +181,7 @@ fn run_layers(
 	let mut out = Vec::new();
 	if layers.guard {
 		let ovnfs = env
-			.get(b"PI_GIT_GUARD_OVNFS".as_slice())
+			.get(b"CONTINUUM_GIT_GUARD_OVNFS".as_slice())
 			.and_then(|value| value.to_str().ok());
 		match Review::of(cwd, exported.clone(), args).decide(ovnfs) {
 			Decision::Run => {},

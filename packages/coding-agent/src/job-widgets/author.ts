@@ -3,7 +3,7 @@
  * role (aliasing `smol`) with a forced `respond` call carrying the spec
  * schema, fed the job's brief and redacted output samples.
  */
-import { formatBytes, prompt, truncate } from "@oh-my-pi/pi-utils";
+import { formatBytes, prompt, truncate } from "@swcstudio/continuum-utils";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../commit/utils";
 import systemPrompt from "../prompts/system/job-widget-system.md" with { type: "text" };
 import userPrompt from "../prompts/system/job-widget-user.md" with { type: "text" };
@@ -12,7 +12,7 @@ import { completeSideRequest, type SideRequestOptions } from "../session/side-re
 import type { JobWidgetSourceSample } from "./runtime";
 import { JOB_WIDGET_SPEC_SCHEMA, type JobWidgetSpec } from "./spec";
 import type { JobWidgetBrief } from "./types";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the author is asked to write a spec for. */
 export interface JobWidgetAuthorRequest {

@@ -1,24 +1,24 @@
 /**
- * Terminal look of the changed-default question (`omp.setup.changed-default`): why to try it, then
+ * Terminal look of the changed-default question (`continuum.setup.changed-default`): why to try it, then
  * one bordered card per value, the picked one in the accent color. The cards stand side by side and
  * stack when the screen is narrow. Short of rows, the note goes first, then the reason, then the
  * cards shrink to a line each. The wizard frame shows the title and keys.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { boxRows } from "@oh-my-pi/pi-tui/term/painters/card";
-import { padTo, spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { boxRows } from "@swcstudio/continuum-tui/term/painters/card";
+import { padTo, spaces, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import { clip, sceneChildRows, type SceneTerm } from "./scenes";
 import { termOf } from "./wizard";
-import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { each as eachKernel } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of one card. */
 export interface ChoiceCardTerm {
 	/** Which value it is: the new default, or the old one. */
 	readonly tag: string;
 	readonly value: string;
-	/** What omp does under it. */
+	/** What continuum does under it. */
 	readonly detail: string;
 }
 
@@ -107,7 +107,7 @@ function lineBlock(cards: readonly Card[], width: number, cx: PaintContext): Blo
 	};
 }
 
-defineRolePainter("col", "omp.setup.changed-default", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.changed-default", (node, cx): Block => {
 	const max = termOf<SceneTerm>(node)?.maxLines ?? Number.POSITIVE_INFINITY;
 	const width = Math.min(cx.width, MAX_WIDTH);
 	const cards = cardsOf(node, cx);

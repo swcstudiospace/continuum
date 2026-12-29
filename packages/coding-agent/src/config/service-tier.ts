@@ -1,4 +1,4 @@
-import type { Model, ServiceTier, ServiceTierByFamily, ServiceTierFamily } from "@oh-my-pi/pi-ai";
+import type { Model, ServiceTier, ServiceTierByFamily, ServiceTierFamily } from "@swcstudio/continuum-ai";
 // Setting declarations (`session/settings.ts`) pull this module into CLI startup; import the classifier
 // from the dependency-free types module so the `pi-ai` index (and the native
 // addon behind it) stays lazy.
@@ -7,9 +7,9 @@ import {
 	SERVICE_TIER_FAMILIES,
 	serviceTierFamily,
 	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import type { SubmenuOption } from "./settings-defs";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Service tiers that the session displays as Fast or Ultrafast. */
 export type FastServiceTier = "priority" | "ultrafast";
@@ -189,7 +189,7 @@ export function buildServiceTierByFamily(values: Readonly<Record<ServiceTierFami
  * Broadcast a single chosen tier across families, clamped to what each family
  * realizes: OpenAI takes any tier, Anthropic and Devin only `priority`, Google only
  * `flex`/`priority`. Used by the subagent/advisor single-value settings and the
- * `omp bench --service-tier` flag, which apply one tier to whatever family the
+ * `continuum bench --service-tier` flag, which apply one tier to whatever family the
  * target model belongs to.
  */
 export function serviceTierForAllFamilies(tier: ServiceTier | undefined): ServiceTierByFamily {

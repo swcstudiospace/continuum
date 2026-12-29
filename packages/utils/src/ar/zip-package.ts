@@ -2,7 +2,7 @@ import { UTF8_DECODER } from "./bytes";
 import { type ArchiveLimits, assertInMemorySize, DEFAULT_ARCHIVE_LIMITS } from "./limits";
 import { openArchive } from "./open";
 import type { ArchiveReader } from "./reader";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * A ZIP-based document package (OOXML, EPUB) whose members are inflated only

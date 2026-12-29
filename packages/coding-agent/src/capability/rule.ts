@@ -1,14 +1,14 @@
 /**
  * Rules Capability
  *
- * Rules from `.omp/rules`, `.agent(s)/rules`, and plugin rule directories
+ * Rules from `.continuum/rules`, `.agent(s)/rules`, and plugin rule directories
  * (Markdown with optional frontmatter), translated to a canonical shape.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import { LinearRegExp } from "@oh-my-pi/pi-utils/regex";
+import { logger } from "@swcstudio/continuum-utils";
+import { LinearRegExp } from "@swcstudio/continuum-utils/regex";
 import { defineCapability } from ".";
 import type { SourceMeta } from "./types";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CONDITION_GLOB_SCOPE_TOOLS = ["edit", "write"] as const;
 

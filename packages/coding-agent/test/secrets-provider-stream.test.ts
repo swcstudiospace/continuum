@@ -6,27 +6,27 @@ import {
 	type TextContent,
 	type ThinkingContent,
 	type ToolCall,
-} from "@oh-my-pi/pi-ai";
-import { parseStreamingJson } from "@oh-my-pi/pi-utils";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { wrapLeakedThinkingStream } from "@oh-my-pi/pi-ai/utils/leaked-thinking-stream";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
+} from "@swcstudio/continuum-ai";
+import { parseStreamingJson } from "@swcstudio/continuum-utils";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { wrapLeakedThinkingStream } from "@swcstudio/continuum-ai/utils/leaked-thinking-stream";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
 import {
 	getStreamingPartialJson,
 	isCursorExecResolved,
 	kCursorExecResolved,
 	setStreamingPartialJson,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import * as reasoningSource from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { builtinCredentialSecretEntries } from "@oh-my-pi/pi-coding-agent/secrets";
-import { deobfuscateToolArguments } from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import * as reasoningSource from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { builtinCredentialSecretEntries } from "@swcstudio/continuum-coding-agent/secrets";
+import { deobfuscateToolArguments } from "@swcstudio/continuum-coding-agent/secrets/message-transform";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
 import {
 	maskAssistantMessage,
 	obfuscateProviderError,
 	obfuscateProviderStream,
-} from "@oh-my-pi/pi-coding-agent/secrets/provider-stream";
-import { CostCapError } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
+} from "@swcstudio/continuum-coding-agent/secrets/provider-stream";
+import { CostCapError } from "@swcstudio/continuum-coding-agent/session/cost-gate";
 
 const LITERAL = 'synthetic-stream-"credential"';
 const REGEX_VALUE = "FGHJKLMN";

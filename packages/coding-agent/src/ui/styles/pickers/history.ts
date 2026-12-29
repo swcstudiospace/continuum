@@ -1,13 +1,13 @@
 /**
- * The history search's terminal look (`term.look = "omp.history"`): a framed
+ * The history search's terminal look (`term.look = "continuum.history"`): a framed
  * sheet with the query field, the prompts (whole prompt on one row, query
  * words marked, age flush right; the selected row bold on the selection
  * band) and the key hints, set apart by blank rows. The list keeps the
  * tallest height it has had since the sheet opened, so a query that narrows
  * the results never moves the screen around the sheet.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import {
 	boxedSheet,
 	definePickerLook,
@@ -17,19 +17,19 @@ import {
 	pointer,
 	scrollbar,
 	scrollWindow,
-} from "@oh-my-pi/pi-tui/term/painters/picker";
-import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@swcstudio/continuum-tui/term/painters/picker";
+import { nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, selectNavGlyphs } from "../panels/common";
 import { caretField, highlightRanges, keyHintRows, tokenHits } from "./common";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The look's term facts. */
 export type HistoryLookTerm = PickerTerm & {
-	readonly look: "omp.history";
+	readonly look: "continuum.history";
 	readonly title: string;
 	readonly field: { readonly text: string; readonly cursor: number };
 	/** Each result's whole prompt on one line, by item id. */
@@ -132,4 +132,4 @@ function paintHistory(node: UiNode, cx: PaintContext): Block {
 	return boxedSheet(node, theme, width, term.title, body, hits);
 }
 
-definePickerLook("omp.history", paintHistory);
+definePickerLook("continuum.history", paintHistory);

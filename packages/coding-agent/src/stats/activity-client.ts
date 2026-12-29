@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { DailyActivityPoint } from "@oh-my-pi/omp-stats/shared-types";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import type { DailyActivityPoint } from "@swcstudio/continuum-stats/shared-types";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { CURRENT_SESSION_VERSION, type ModelUsageEntry, type SessionHeader } from "../session/session-entries";
 import { logWorkerMessage } from "../subprocess/worker-client";
 import {
@@ -101,7 +101,7 @@ async function loadActivity(
 	}
 }
 
-/** `omp --smoke-test` probe: sync a fresh transcript and check the resulting heatmap. */
+/** `continuum --smoke-test` probe: sync a fresh transcript and check the resulting heatmap. */
 export async function smokeTestStatsActivityWorker({
 	timeoutMs = SMOKE_TEST_TIMEOUT_MS,
 }: {
@@ -111,7 +111,7 @@ export async function smokeTestStatsActivityWorker({
 	// config root relative to the real home, not the user's profile or stats DB.
 	const home = os.homedir();
 	await fs.mkdir(home, { recursive: true });
-	await using temp = await TempDir.create(path.join(home, ".omp-activity-smoke-"));
+	await using temp = await TempDir.create(path.join(home, ".continuum-activity-smoke-"));
 	const timestamp = new Date().toISOString();
 	const header: SessionHeader = {
 		type: "session",
@@ -153,7 +153,7 @@ export async function smokeTestStatsActivityWorker({
 			requests = points.reduce((sum, point) => sum + point.requests, 0);
 		},
 		signal,
-		{ HOME: home, USERPROFILE: home, PI_CONFIG_DIR: path.basename(temp.path()) },
+		{ HOME: home, USERPROFILE: home, CONTINUUM_CONFIG_DIR: path.basename(temp.path()) },
 	);
 	if (signal.aborted) throw new Error(`stats activity worker did not finish within ${timeoutMs}ms`);
 	if (requests !== 1) throw new Error(`stats activity worker reported ${requests} requests for one fixture request`);

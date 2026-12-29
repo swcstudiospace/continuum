@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { cfgHideThinkingBlock } from "@oh-my-pi/pi-coding-agent/session/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { cfgHideThinkingBlock } from "@swcstudio/continuum-coding-agent/session/settings";
 
 const OFF_STATUS = "Thinking is off — enable thinking to show blocks";
 

@@ -1,7 +1,7 @@
-import type { StatsJudgeProvider } from "@oh-my-pi/omp-stats";
+import type { StatsJudgeProvider } from "@swcstudio/continuum-stats";
 import { openTernPage } from "../../tools/browser/tern/user-page";
 import * as openUtils from "../../utils/open";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const DEFAULT_STATS_DASHBOARD_PORT = 3847;
 
@@ -92,7 +92,7 @@ export function parseStatsDashboardArgs(args: string): StatsDashboardArgs | { er
 
 /**
  * Start (or reuse) the dashboard and open it (in a Tern pane, in a browser
- * block beside omp's; elsewhere in the system browser), without waiting for
+ * block beside continuum's; elsewhere in the system browser), without waiting for
  * ingest: the server syncs sessions in the background and streams progress to the page.
  * `judge` powers the Frustration page's judge runs; a later launch replaces
  * the registered one, so the dashboard always judges through the most recent
@@ -103,7 +103,7 @@ export async function launchStatsDashboard(
 	judge?: StatsJudgeProvider,
 ): Promise<StatsDashboardLaunchResult> {
 	// Intentional latency boundary: keeps the stats server, aggregator, and DB out of CLI/TUI startup.
-	const stats = await import("@oh-my-pi/omp-stats");
+	const stats = await import("@swcstudio/continuum-stats");
 	let requestedAddressIgnored = false;
 
 	if (!activeStatsServer) {

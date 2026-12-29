@@ -384,7 +384,7 @@ fn recover_header(line: &str, cwd: Option<&Path>) -> Option<RawSection> {
 /// the tokenizer to classify.
 fn unbracket_envelope_markers(line: &str) -> &str {
 	let mut rest = line;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(inner) = rest.strip_prefix('[').map(str::trim_start) else {
 			return Some(rest);
 		};
@@ -408,7 +408,7 @@ fn strip_leading_blanks(input: &str) -> String {
 	let input = input.strip_prefix('\u{feff}').unwrap_or(input);
 	let tokenizer = Tokenizer::new();
 	let mut lines: Vec<&str> = input.split('\n').collect();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(lines.first().is_some_and(|line| {
 			let clean = unbracket_envelope_markers(line.trim_end_matches('\r'));
 			clean.trim().is_empty()
@@ -452,7 +452,7 @@ fn split_raw_sections(
 	let mut sections = Vec::new();
 	let mut current: Option<RawSection> = None;
 	let mut body = Vec::new();
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		IntoIterator::into_iter(lines),
 		|line| -> Result<std::ops::ControlFlow<_>, EditError> {
 			let clean = unbracket_envelope_markers(line.trim_end());
@@ -479,7 +479,7 @@ fn split_raw_sections(
 }
 fn normalize_fallback(input: &str, options: &SplitOptions<'_>) -> Result<String, EditError> {
 	let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		stripped.lines(),
 		|line| -> Result<std::ops::ControlFlow<_>, EditError> {
 			if parse_header_line(line, options.cwd)?.is_some() {

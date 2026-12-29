@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { type RawSettings, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgThemeDark } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgTaskDisabledAgents } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { acquireFileLock } from "@oh-my-pi/pi-utils";
+import { type RawSettings, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgThemeDark } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import { cfgTaskDisabledAgents } from "@swcstudio/continuum-coding-agent/task/settings";
+import { acquireFileLock } from "@swcstudio/continuum-utils";
 import { readYaml, useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const chains = (fallbackChains: Record<string, string[]>) => ({ retry: { fallbackChains } });

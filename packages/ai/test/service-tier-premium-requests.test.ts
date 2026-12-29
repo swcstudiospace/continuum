@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
 import {
 	coerceServiceTierByFamily,
 	getPremiumServiceTierRequests,
@@ -9,8 +9,8 @@ import {
 	serviceTierFamily,
 	serviceTierOffersByAccount,
 	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai/types";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+} from "@swcstudio/continuum-ai/types";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
 
 const m = (provider: string, api: Api, id: string) => ({
 	provider,

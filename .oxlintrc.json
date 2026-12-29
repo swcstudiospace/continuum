@@ -41,8 +41,8 @@
 					{
 						"paths": [
 							{
-								"name": "@oh-my-pi/pi-utils",
-								"message": "RPC hosts bundle this module for Node; import a pi-utils leaf such as @oh-my-pi/pi-utils/format, since the root pulls in bun:sqlite and bun:ffi."
+								"name": "@swcstudio/continuum-utils",
+								"message": "RPC hosts bundle this module for Node; import a pi-utils leaf such as @swcstudio/continuum-utils/format, since the root pulls in bun:sqlite and bun:ffi."
 							}
 						]
 					}
@@ -62,7 +62,7 @@
 		"packages/coding-agent/src/modes/rpc/wire/rpc-wire.generated.ts",
 		".worktrees/**",
 		".wt/**",
-		".omp/**",
+		".continuum/**",
 		"crates/**",
 		"docs/**",
 		"python/**",

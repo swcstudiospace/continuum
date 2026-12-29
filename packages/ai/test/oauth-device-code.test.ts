@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "bun:test";
-import { pollOAuthDeviceCodeFlow } from "@oh-my-pi/pi-ai/oauth";
+import { pollOAuthDeviceCodeFlow } from "@swcstudio/continuum-ai/oauth";
 
 describe("OAuth device-code polling", () => {
 	it("surfaces provider failure messages", async () => {

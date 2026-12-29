@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import { getRecentRequests } from "@oh-my-pi/omp-stats/db";
-import { StatsLive } from "@oh-my-pi/omp-stats/live";
-import type { LiveStatus } from "@oh-my-pi/omp-stats/shared-types";
-import { getSessionsDir, getStatsDbPath } from "@oh-my-pi/pi-utils";
+import { getRecentRequests } from "@swcstudio/continuum-stats/db";
+import { StatsLive } from "@swcstudio/continuum-stats/live";
+import type { LiveStatus } from "@swcstudio/continuum-stats/shared-types";
+import { getSessionsDir, getStatsDbPath } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-live-external-");

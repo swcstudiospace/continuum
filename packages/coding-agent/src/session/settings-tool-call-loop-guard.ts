@@ -1,5 +1,5 @@
-import type { AgentTurnEndContext } from "@oh-my-pi/pi-agent-core";
-import { type RepeatedToolCallDetection, ToolCallLoopGuard } from "@oh-my-pi/pi-ai/utils/tool-call-loop-guard";
+import type { AgentTurnEndContext } from "@swcstudio/continuum-agent-core";
+import { type RepeatedToolCallDetection, ToolCallLoopGuard } from "@swcstudio/continuum-ai/utils/tool-call-loop-guard";
 import type { Settings } from "../config/settings";
 import { toolCommandCallName } from "../tools/tool-commands";
 import {

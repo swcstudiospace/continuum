@@ -1,14 +1,14 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AudioContent, ImageContent, UserContentBlock } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@swcstudio/continuum-wire";
 import type { ModelMention } from "../session/model-mention-syntax";
 import type { SessionEntry } from "../session/session-entries";
 import { imageAttachmentSource } from "../utils/image-source";
 import type { ProviderWireResolver } from "./format";
 import { legacyTextToRichText } from "./legacy";
 import { modelAgentRefNumber, type WireReferenceKind } from "./wire-reference";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const IMAGE_ATTACHMENT_TYPE = "image-attachment";
 const VIDEO_ATTACHMENT_TYPE = "video-attachment";

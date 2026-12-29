@@ -1,20 +1,20 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Late LSP diagnostics (arrived after an edit or write returned): a
  * severity-toned card with one line per diagnostic, clamped while collapsed;
  * the terminal draws the same diagnostics tree the edit and write tools do.
  * Tool activity: hidden with it.
  *
- * Terminal look: `omp.diagnostics.late` (`src/ui/styles/messages/diagnostics.ts`).
+ * Terminal look: `continuum.diagnostics.late` (`src/ui/styles/messages/diagnostics.ts`).
  */
-import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { LateDiagnosticsFile } from "../../../session/transcript/late-diagnostics-message";
 import type { FileDiagnostics } from "../../tools/file-common";
 import { cardExpansion } from "../expansion";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Diagnostics the collapsed card shows. */
 const COLLAPSED_DIAGNOSTICS = 5;
@@ -50,7 +50,7 @@ export function LateDiagnostics(props: {
 	if (report?.summary) head.push({ t: ` (${stripEscapes(report.summary)})`, s: "dim" });
 	return (
 		<card
-			role="omp.diagnostics.late"
+			role="continuum.diagnostics.late"
 			tone={errored ? "error" : "warning"}
 			head={head}
 			collapsible

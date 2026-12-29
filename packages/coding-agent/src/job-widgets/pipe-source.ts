@@ -1,10 +1,10 @@
-import type { PipeStreamInfo, PipeStreams } from "@oh-my-pi/pi-natives";
+import type { PipeStreamInfo, PipeStreams } from "@swcstudio/continuum-natives";
 import { collapseCommand } from "../cli/ps-model";
 import { shortenPath } from "../utils/render-utils";
 import { shellStreamId } from "../tools/shell-steps";
-import { truncate } from "@oh-my-pi/pi-utils";
+import { truncate } from "@swcstudio/continuum-utils";
 import type { JobTextChunk, JobTextSource } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Longest stream label: `producer → consumer` on one line. */
 const MAX_LABEL_CHARS = 80;

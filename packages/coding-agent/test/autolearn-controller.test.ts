@@ -1,6 +1,12 @@
 import { describe, expect, it, mock as spyFunction } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentMessage, type AgentOptions, type AgentTool, type StreamFn } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import {
+	Agent,
+	type AgentMessage,
+	type AgentOptions,
+	type AgentTool,
+	type StreamFn,
+} from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	FetchImpl,
@@ -9,25 +15,28 @@ import type {
 	Tool,
 	ToolResultMessage,
 	Usage,
-} from "@oh-my-pi/pi-ai";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { ResponseInput, ResponseOutputItem } from "@oh-my-pi/pi-ai/providers/openai-responses-wire";
-import { createOpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai/utils";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { AutoLearnController, buildAutoLearnInstructions } from "@oh-my-pi/pi-coding-agent/autolearn/controller";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-ai";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { ResponseInput, ResponseOutputItem } from "@swcstudio/continuum-ai/providers/openai-responses-wire";
+import { createOpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai/utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import {
+	AutoLearnController,
+	buildAutoLearnInstructions,
+} from "@swcstudio/continuum-coding-agent/autolearn/controller";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	type AutoLearnCaptureRunnerOptions,
 	type AutoLearnCaptureStop,
 	createAutoLearnCaptureRunner,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
-import { cfgAutolearnEnabled } from "@oh-my-pi/pi-coding-agent/autolearn/settings";
+import { cfgAutolearnEnabled } from "@swcstudio/continuum-coding-agent/autolearn/settings";
 
 class FakeSession {
 	readonly listeners: Array<(event: AgentSessionEvent) => void> = [];
@@ -555,7 +564,7 @@ describe("isolated auto-learn capture", () => {
 				sourceAgent,
 				[learnTool, manageSkillTool],
 			);
-			const env = "PI_OPENROUTER_RESPONSES";
+			const env = "CONTINUUM_OPENROUTER_RESPONSES";
 			const previous = Bun.env[env];
 			if (api === "openrouter") Bun.env[env] = "1";
 			try {

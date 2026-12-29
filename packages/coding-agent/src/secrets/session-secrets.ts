@@ -1,5 +1,5 @@
-import type { RichTextAtom } from "@oh-my-pi/pi-wire";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { RichTextAtom } from "@swcstudio/continuum-wire";
+import { logger } from "@swcstudio/continuum-utils";
 import { collectSecretIdsFromRichText } from "../atoms/transform";
 import { readSkillPromptDetails, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
 import type { Settings } from "../config/settings";
@@ -9,7 +9,7 @@ import { SECRET_ID_RE } from "./id";
 import { type NamedSecretEntry, SecretObfuscator } from "./obfuscator";
 import { cfgSecretsEnabled, isSecretsPasteEnabled, isSecretsScannerEnabled } from "./settings";
 import { UserSecretStore } from "./store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A session's authorized values, independent of all other sessions using the same store. */
 export class SessionSecrets {

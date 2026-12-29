@@ -1,9 +1,9 @@
-import { formatBytes, formatDuration } from "@oh-my-pi/pi-utils";
+import { formatBytes, formatDuration } from "@swcstudio/continuum-utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { AbortError } from "./abort";
 import { isHtmlErrorBody, summarizeHtmlErrorBody } from "./html-body";
 import { networkFailureMessage } from "./network-cause";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Prefix on errors raised when an Anthropic SSE stream envelope is malformed. */
 export const STREAM_ENVELOPE_ERROR_PREFIX = "Anthropic stream envelope error:";

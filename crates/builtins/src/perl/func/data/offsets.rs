@@ -59,12 +59,12 @@ impl Utf8View<'_> {
 		let key = |byte: usize, chars: usize| if by_chars { chars } else { byte };
 		let known = [(0, 0), (self.mark.byte, self.mark.chars), (self.bytes.len(), self.mark.len)];
 		let (mut byte, mut chars) = known.into_iter().min_by_key(|&(b, c)| key(b, c).abs_diff(target)).unwrap_or((0, 0));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(key(byte, chars) < target) {
 				return Some(());
 			}
 			byte += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.bytes.get(byte).is_some_and(|&b| b & 0xC0 == 0x80)) {
 					return Some(());
 				} byte += 1;
@@ -73,12 +73,12 @@ impl Utf8View<'_> {
 			chars += 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(key(byte, chars) > target) {
 				return Some(());
 			}
 			byte -= 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(byte > 0 && self.bytes[byte] & 0xC0 == 0x80) {
 					return Some(());
 				} byte -= 1;

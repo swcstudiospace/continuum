@@ -11,11 +11,11 @@ const LIVENESS_MS = 2000;
 
 declare global {
 	/** The overlay running in this document's isolated world; `alive` turns false once its extension context dies. */
-	var ompOverlay: { alive(): boolean; dispose(): void } | undefined;
+	var continuumOverlay: { alive(): boolean; dispose(): void } | undefined;
 }
 
 function isOverlayCommand(message: unknown): message is OverlayCommand {
-	return typeof message === "object" && message !== null && "omp" in message && message.omp === "overlay";
+	return typeof message === "object" && message !== null && "continuum" in message && message.continuum === "overlay";
 }
 
 /** Whether this script's extension context still exists (it doesn't after the extension reloads or is removed). */
@@ -41,7 +41,7 @@ function install(): void {
 	};
 	const dispose = (): void => {
 		clearInterval(watch);
-		globalThis.ompOverlay = undefined;
+		globalThis.continuumOverlay = undefined;
 		overlay.dispose();
 		try {
 			chrome.runtime.onMessage.removeListener(onMessage);
@@ -54,11 +54,11 @@ function install(): void {
 		if (!alive()) dispose();
 	}, LIVENESS_MS);
 	chrome.runtime.onMessage.addListener(onMessage);
-	globalThis.ompOverlay = { alive, dispose };
+	globalThis.continuumOverlay = { alive, dispose };
 }
 
 // Only the top frame draws, and only one copy per document. A copy orphaned by an extension reload is replaced.
-if (window.top === window && !globalThis.ompOverlay?.alive()) {
-	globalThis.ompOverlay?.dispose();
+if (window.top === window && !globalThis.continuumOverlay?.alive()) {
+	globalThis.continuumOverlay?.dispose();
 	install();
 }

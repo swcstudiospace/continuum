@@ -102,7 +102,7 @@ pub fn ansi_decode(raw: &[u8]) -> Vec<u8> {
 pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(raw.len());
 	let mut pos = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if pos >= raw.len() {
 			return Some(());
 		}
@@ -126,7 +126,7 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 			b'0'..=b'7' => {
 				let mut val = u32::from(esc - b'0');
 				let mut count = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(count < 2 && pos < raw.len() && matches!(raw[pos], b'0'..=b'7')) {
 						return Some(());
 					}
@@ -140,7 +140,7 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 			b'x' => {
 				let mut val = 0u32;
 				let mut count = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(count < 2 && pos < raw.len()) {
 						return Some(());
 					}
@@ -162,7 +162,7 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 				let max = if esc == b'u' { 4 } else { 8 };
 				let mut val = 0u32;
 				let mut count = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(count < max && pos < raw.len()) {
 						return Some(());
 					}

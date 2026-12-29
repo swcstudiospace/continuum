@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, expect, test } from "bun:test";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../../src/config/keybindings/keybindings";
-import { setKeyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
+import { setKeyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
 import {
 	BranchSummaryBlock,
 	CompactionSummaryBlock,

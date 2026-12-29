@@ -10,7 +10,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRecord, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, Snowflake } from "@swcstudio/continuum-utils";
 import type { ChildExit, ChildSpawn, ManagedChild, ManagedChildState } from "../../daemon/module";
 import { createMCPJsonRpcError, type MCPTransportKind, MCPTransportError, normalizeMCPTransportError } from "../errors";
 import { routeProgressNotification, withProgressToken } from "../progress";
@@ -23,7 +23,7 @@ import {
 	type McpStdioSpec,
 	type McpUpstreamExit,
 } from "./contract";
-import { type Returned, each, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Inputs that decide how a stdio server's command is launched. */
 export interface ResolveStdioSpawnOptions {

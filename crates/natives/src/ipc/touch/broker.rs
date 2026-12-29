@@ -299,7 +299,7 @@ async fn serve(listener: platform::Listener, bound: platform::Bound, shared: Arc
 	let peers = JoinSet::new();
 	let (listener, mut peers) = {
 		let (shared, unidentified) = (&shared, &unidentified);
-		omp_continuum::drive((listener, peers), move |(mut listener, mut peers)| async move {
+		continuum_kernel::drive((listener, peers), move |(mut listener, mut peers)| async move {
 			tokio::select! {
 				biased;
 				() = shared.stop.cancelled() => return std::ops::ControlFlow::Break((listener, peers)),
@@ -383,7 +383,7 @@ async fn read_header(
 		}
 		Ok((n == header.len()).then_some(len))
 	};
-	let (len, header) = omp_continuum::drive((header, n), move |(mut header, n)| async move {
+	let (len, header) = continuum_kernel::drive((header, n), move |(mut header, n)| async move {
 		match declared(&header, n) {
 			Ok(Some(len)) => return std::ops::ControlFlow::Break(Ok((len, header))),
 			Ok(None) => {},
@@ -427,7 +427,7 @@ async fn read_frame(
 			// retaining its payload or losing framing for the next request.
 			timeout_at(deadline, async {
 				let mut scratch = [0; 1024];
-				omp_continuum::drive(
+				continuum_kernel::drive(
 					(len - prefix.len(), &mut scratch),
 					move |(remaining, scratch)| async move {
 						if remaining == 0 {
@@ -515,7 +515,7 @@ async fn owner_read(
 	// frames cannot starve this connection of credit for RECEIPT or CLOSE.
 	let _budget = shared.reserve(MAX_OWNER_FRAME)?;
 	let mut control = vec![0; MAX_OWNER_FRAME];
-	omp_continuum::drive((&mut control[..], tx), move |(control, tx)| async move {
+	continuum_kernel::drive((&mut control[..], tx), move |(control, tx)| async move {
 		match owner_request(stream, shared, number, &tx, &mut *control).await {
 			Ok(()) => std::ops::ControlFlow::Continue((control, tx)),
 			Err(err) => std::ops::ControlFlow::Break(Err(err)),
@@ -590,7 +590,7 @@ async fn owner_write(
 	number: u64,
 	rx: mpsc::Receiver<Outbound>,
 ) -> io::Result<()> {
-	omp_continuum::drive(rx, move |mut rx| async move {
+	continuum_kernel::drive(rx, move |mut rx| async move {
 		let Some(out) = rx.recv().await else {
 			return std::ops::ControlFlow::Break(Ok(()));
 		};
@@ -660,7 +660,7 @@ async fn writer(
 	shared: &Shared,
 	frame: Option<Frame>,
 ) -> io::Result<()> {
-	omp_continuum::drive(frame, move |frame| async move {
+	continuum_kernel::drive(frame, move |frame| async move {
 		match writer_turn(stream, shared, frame).await {
 			Ok(next) => std::ops::ControlFlow::Continue(next),
 			Err(err) => std::ops::ControlFlow::Break(Err(err)),

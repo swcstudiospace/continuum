@@ -1,9 +1,9 @@
 /**
  * Who may call Spotlight, in one place: the auxiliary-model policy gate, clients built on it, and what is known of a
- * session's access without the network. Shaping, `find`, compaction, and `omp spot` all go through these.
+ * session's access without the network. Shaping, `find`, compaction, and `continuum spot` all go through these.
  */
-import { stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { getAgentDbPath } from "@oh-my-pi/pi-utils";
+import { stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { getAgentDbPath } from "@swcstudio/continuum-utils";
 import { cfgNoSpotlight, cfgOffline } from "../config/auxiliary-model-policy";
 import type { Settings } from "../config/settings";
 import type { AuthStorage } from "../session/auth-storage";
@@ -42,7 +42,7 @@ export interface CreateSpotlightClientOptions {
 
 /**
  * A {@link SpotlightClient} on `settings`' endpoint and model, gated per request by {@link spotlightAllowed}, sharing
- * access verdicts with every omp process through agent.db.
+ * access verdicts with every continuum process through agent.db.
  */
 export function createSpotlightClient(settings: Settings, options: CreateSpotlightClientOptions = {}): SpotlightClient {
 	const url = cfgSpotlightUrl.get(settings);

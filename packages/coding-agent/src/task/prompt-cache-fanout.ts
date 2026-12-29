@@ -25,11 +25,11 @@
  * }
  * ```
  */
-import type { CacheRetention, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { sharesPromptCacheHead } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { systemPromptCacheAnchor } from "@oh-my-pi/pi-ai/utils";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { type Returned, each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import type { CacheRetention, Context, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { sharesPromptCacheHead } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { systemPromptCacheAnchor } from "@swcstudio/continuum-ai/utils";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { type Returned, each, forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long after its leader sent a head counts as cached: inside OpenAI's 30-minute minimum lifetime. */
 const HEAD_FRESH_MS = 25 * 60_000;

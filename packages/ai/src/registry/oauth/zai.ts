@@ -5,7 +5,7 @@
  * authorization-code flow (no PKCE) against chat.z.ai, a JSON token exchange
  * that yields a short-lived OAuth access token, and a business login that
  * trades it for the biz token ZCode keeps as its session. The biz token finds
- * or creates OMP's dedicated key and has Z.ai issue a short-lived Project
+ * or creates CONTINUUM's dedicated key and has Z.ai issue a short-lived Project
  * Access Token for it, because Z.ai retired the endpoint that revealed a key's
  * secret. The project token is placed in {@link OAuthCredentials.access}, where
  * `getOAuthApiKey` returns it verbatim as the request bearer for the `zai`
@@ -13,11 +13,11 @@
  * {@link OAuthCredentials.refresh} to issue the next one.
  */
 
-import { ptree } from "@oh-my-pi/pi-utils";
+import { ptree } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import type { AfterExchangeHook, RefreshHook } from "../hooks/types";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const env = (key: string): string | undefined => {
 	const value = process.env[key];
@@ -27,8 +27,10 @@ const env = (key: string): string | undefined => {
 const BIZ_BASE = env("ZAI_BIZ_BASE") ?? "https://api.z.ai";
 /** Business-login endpoint: exchanges the OAuth access token for a biz token. */
 const BUSINESS_LOGIN_URL = env("ZAI_BUSINESS_LOGIN_URL") ?? "https://api.z.ai/api/auth/z/login";
-/** OMP's own key name so sign-in never mutates ZCode's `zcode-api-key`. */
-const KEY_NAME = "oh-my-pi";
+/** CONTINUUM's own key name so sign-in never mutates ZCode's `zcode-api-key`. */
+const KEY_NAME = "continuum";
+/** Key name earlier releases created; reused so sign-in does not mint a second key. */
+const LEGACY_KEY_NAME = "oh-my-pi"; // rename:keep
 /** `usageScene` ZCode creates its keys with: `1` is the Coding Plan, `2` pay-as-you-go. */
 const CODING_PLAN_USAGE_SCENE = 1;
 const ZCODE_CLIENT_VERSION = "4.2.1";
@@ -150,7 +152,7 @@ interface ProjectToken {
 
 /**
  * Issue a Project Access Token from a biz token, mirroring ZCode 4.x: resolve
- * the default org/project from `getCustomerInfo` → find/create the OMP-named
+ * the default org/project from `getCustomerInfo` → find/create the CONTINUUM-named
  * Coding Plan key → POST its ID to `access_tokens`. The key is resolved on
  * every call, so a key deleted in the console is recreated on the next refresh.
  */
@@ -176,7 +178,9 @@ async function issueProjectToken(bizToken: string, ctx: BizContext): Promise<Pro
 
 	const keysUrl = `${BIZ_BASE}/api/biz/v1/organization/${encodeURIComponent(organizationId)}/projects/${encodeURIComponent(projectId)}/api_keys`;
 	// A same-name entry without an ID fails below rather than creating a duplicate key.
-	const existing = asKeyArray(await callBiz(ctx, "api key list", keysUrl, auth)).find(key => key?.name === KEY_NAME);
+	const existing = asKeyArray(await callBiz(ctx, "api key list", keysUrl, auth)).find(
+		key => key?.name === KEY_NAME || key?.name === LEGACY_KEY_NAME,
+	);
 	const keyRecord =
 		existing ??
 		((await callBiz(ctx, "api key create", keysUrl, auth, {

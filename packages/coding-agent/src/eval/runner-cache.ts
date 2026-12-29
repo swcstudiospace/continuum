@@ -9,9 +9,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { assertOwnerPrivateDir } from "../utils/owner-private-dir";
-import { type Returned, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, eachAsync, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // Memoized staged path per cache directory. The value is re-validated on every
 // call: a tmpdir sweep (e.g. macOS `periodic daily clean_tmps`) or any external

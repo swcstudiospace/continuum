@@ -24,7 +24,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export const FRAME_JSON = 0;
 export const FRAME_PCM = 1;
@@ -56,7 +56,7 @@ export type SpeechFlavor = "stt" | "tts";
 
 /** Unit key: the worker flavor plus the effective tiny-model device/dtype it was started under. */
 export function speechUnitKey(flavor: SpeechFlavor, env: Record<string, string>): string {
-	return `${flavor}:${env.PI_TINY_DEVICE || "auto"}:${env.PI_TINY_DTYPE || "auto"}`;
+	return `${flavor}:${env.CONTINUUM_TINY_DEVICE || "auto"}:${env.CONTINUUM_TINY_DTYPE || "auto"}`;
 }
 
 /** Build {@link SpeechUnitParams} from a worker spawn command and env; `fallbackCwd` when the command has none. */

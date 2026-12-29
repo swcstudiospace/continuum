@@ -1,14 +1,14 @@
 /** `yield`: a status box with the error, the data (JSON tree or Markdown source) and a note. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { jsonRows } from "@oh-my-pi/pi-tui/term/painters/json";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { displayLines } from "@oh-my-pi/pi-tui/text/sanitize";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { jsonRows } from "@swcstudio/continuum-tui/term/painters/json";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { displayLines } from "@swcstudio/continuum-tui/text/sanitize";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import { boxTint, liveMark, nodePlain, nodeStyle, styledLines, tintBox } from "./agent-common";
 import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, expandHint, moreLinesHint } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Markdown source lines a collapsed box shows. */
 const TEXT_ROWS_COLLAPSED = 4;

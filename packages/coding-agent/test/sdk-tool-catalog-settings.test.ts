@@ -1,13 +1,13 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgEvalJs } from "@oh-my-pi/pi-coding-agent/eval/settings";
-import { cfgStartupQuiet } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { cfgTaskSteps } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { cfgToolsMaxTimeout } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgEvalJs } from "@swcstudio/continuum-coding-agent/eval/settings";
+import { cfgStartupQuiet } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import { cfgTaskSteps } from "@swcstudio/continuum-coding-agent/task/settings";
+import { cfgToolsMaxTimeout } from "@swcstudio/continuum-coding-agent/tools/settings";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 // Gemini renders every tool's description and parameters into the system prompt, while the wire schema

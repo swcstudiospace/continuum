@@ -932,7 +932,7 @@ fn metacharlen(s: &[u8], i: usize, multibyte: bool) -> usize {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if p >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -963,7 +963,7 @@ fn metacharlen(s: &[u8], i: usize, multibyte: bool) -> usize {
 fn backwardmetafiedchar(s: &[u8], end: usize, multibyte: bool) -> usize {
 	let mut i = 0;
 	let mut last = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= end {
 			return Some(());
 		}
@@ -1025,7 +1025,7 @@ pub fn do_comp_vars(
 			let pp = zpattern::try_compile(ex, &sa, PatFlags::NONE)?;
 			let (mut t, mut b, mut e) = (false, 0i64, l - 1);
 			i -= 1;
-			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 				if i < 0 {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -1045,7 +1045,7 @@ pub fn do_comp_vars(
 				let sb = singsub(ex, sb.to_vec())?;
 				let pp = zpattern::try_compile(ex, &sb, PatFlags::NONE)?;
 				i += 1;
-				omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 					if i >= l {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1082,7 +1082,7 @@ pub fn do_comp_vars(
 					if test == Cvt::PreNum {
 						let pre = c.complete.compprefix.clone().unwrap_or_default();
 						let (mut p, mut sum) = (0usize, 0usize);
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(p < pre.len() && na > 0) {
 								return Some(());
 							}
@@ -1100,7 +1100,7 @@ pub fn do_comp_vars(
 						let suf = c.complete.compsuffix.clone().unwrap_or_default();
 						let end = suf.len();
 						let mut ptr = end;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							let more = na > 0;
 							na -= 1;
 							if !more || ptr == 0 {
@@ -1157,7 +1157,7 @@ pub fn do_comp_vars(
 					p = (1 + usize::from(pre[0] == META)).min(l);
 					add = 1;
 				}
-				if !omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
+				if !continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
 					if pattry(ex, &pp, &pre[..p])? {
 						na -= 1;
 						if na == 0 {
@@ -1204,7 +1204,7 @@ pub fn do_comp_vars(
 					}
 					add = -1;
 				}
-				if !omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
+				if !continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
 					if pattry(ex, &pp, &suf[p..])? {
 						na -= 1;
 						if na == 0 {
@@ -1242,7 +1242,7 @@ pub fn do_comp_vars(
 /// C `atoi`: leading blanks, a sign, digits; 0 when there are none.
 fn atoi(s: &[u8]) -> i64 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s
 			.get(i)
 			.is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)))
@@ -1264,7 +1264,7 @@ fn atoi(s: &[u8]) -> i64 {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|d| d.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|d| d.is_ascii_digit()) {
 		Some(&d) => {
 			n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
 			i += 1;
@@ -1469,7 +1469,7 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut mstr: Option<Vec<u8>> = None;
 	let mut oarg: Option<Vec<u8>> = None;
 	let mut i = 0;
-	if let Some(out) = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<R>> {
+	if let Some(out) = continuum_kernel::try_unfold(|| -> std::ops::ControlFlow<Option<R>> {
 		let Some(a) = argv.get(i).filter(|a| a.first() == Some(&b'-')) else {
 			return std::ops::ControlFlow::Break(None);
 		};
@@ -1478,8 +1478,8 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 			return std::ops::ControlFlow::Break(None);
 		}
 		let mut p = 1;
-		if let std::ops::ControlFlow::Break(out) =
-			omp_continuum::try_unfold(|| -> std::ops::ControlFlow<std::ops::ControlFlow<Option<R>>> {
+		if let std::ops::ControlFlow::Break(out) = continuum_kernel::try_unfold(
+			|| -> std::ops::ControlFlow<std::ops::ControlFlow<Option<R>>> {
 				if p >= a.len() {
 					return std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()));
 				}
@@ -1670,7 +1670,8 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 				}
 				p += 1;
 				std::ops::ControlFlow::Continue(())
-			}) {
+			},
+		) {
 			return std::ops::ControlFlow::Break(out);
 		}
 		i += 1;
@@ -1750,7 +1751,7 @@ fn ztat(ctx: &mut Ctx<'_, '_>, nam: &[u8], ls: bool) -> Result<Option<u32>, Need
 	}
 	let mut stripped = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if q >= raw.len() {
 			return Some(());
 		}

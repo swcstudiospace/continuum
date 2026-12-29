@@ -8,7 +8,7 @@
  */
 import type { FormBlock, FormField, HtmlForm } from "../../../tools/html-form/parse";
 import { spansText } from "../../../tools/html-form/parse";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Blocks `start` up to `end` (exclusive) of one form section. */
 export interface FormPart {

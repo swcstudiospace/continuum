@@ -25,7 +25,7 @@
  */
 
 /** Minimum length before the very first segment may cut at a sentence boundary. */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const FIRST_SEGMENT_MIN = 12;
 /** Buffer length past which the first segment may cut at a clause boundary instead. */

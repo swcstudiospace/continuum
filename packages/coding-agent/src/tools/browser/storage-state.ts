@@ -1,11 +1,11 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord, resolveConfigDirName, untilAborted } from "@swcstudio/continuum-utils";
 import type { Cookie, CookieParam, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
 import { ToolError, throwIfAborted } from "../tool-errors";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Web Storage area exposed by the browser helpers. */
 export type StorageKind = "local" | "session";
@@ -50,14 +50,14 @@ export interface ClearCookiesOptions {
 
 type StoragePair = { name: string; value: string };
 
-/** One origin's Web Storage entries in an omp storage state file. */
+/** One origin's Web Storage entries in an continuum storage state file. */
 export interface StorageStateOrigin {
 	origin: string;
 	localStorage: StoragePair[];
 	sessionStorage?: StoragePair[];
 }
 
-/** Playwright-compatible browser state with sessionStorage as an omp extension. */
+/** Playwright-compatible browser state with sessionStorage as an continuum extension. */
 export interface BrowserStorageState {
 	cookies: BrowserCookie[];
 	origins: StorageStateOrigin[];
@@ -432,13 +432,13 @@ export async function clearPageStorage(page: Page, kind: string, signal?: AbortS
 	await untilAborted(signal, () => page.evaluate(clearStorageInPage, kind));
 }
 
-/** Where `tab.saveState()` writes: the requested path, else `~/.omp/browser-state/<tab>.json`. */
+/** Where `tab.saveState()` writes: the requested path, else `~/.continuum/browser-state/<tab>.json`. */
 export function storageStatePath(tabName: string, requestedPath: string | undefined, cwd: string): string {
 	const safeName = tabName.replace(/[^A-Za-z0-9._-]/g, "_");
 	const fileName = safeName === "." || safeName === ".." ? "_" : safeName || "main";
 	return requestedPath
 		? resolveToCwd(requestedPath, cwd)
-		: path.join(os.homedir(), ".omp", "browser-state", `${fileName}.json`);
+		: path.join(os.homedir(), resolveConfigDirName(os.homedir()), "browser-state", `${fileName}.json`);
 }
 
 /** Save cookies and current-origin Web Storage to a Playwright-compatible state file. */

@@ -6,12 +6,12 @@ import { useTempDirs } from "./helpers/tnatives1";
 
 const VERSION = "19.0.1";
 const TAG = `${process.platform}-${process.arch}`;
-const LEAF_PACKAGE = `@oh-my-pi/pi-natives-${TAG}`;
-const ADDON = `pi_natives.${TAG}.node`;
+const LEAF_PACKAGE = `@swcstudio/continuum-natives-${TAG}`;
+const ADDON = `continuum_natives.${TAG}.node`;
 const tempDir = useTempDirs();
 
 describe("native loader candidate resolution", () => {
-	// A standalone binary sees no `PI_COMPILED` (`--define` skips property accesses) and keeps build-host
+	// A standalone binary sees no `CONTINUUM_COMPILED` (`--define` skips property accesses) and keeps build-host
 	// `__filename`s, so the embedded-addon module (a `null` stub outside `--compile`) is the authoritative signal.
 	it.each([
 		[
@@ -21,10 +21,10 @@ describe("native loader candidate resolution", () => {
 					platformTag: "linux-x64",
 					version: "14.5.2",
 					file: {
-						filename: "pi_natives.linux-x64.node",
+						filename: "continuum_natives.linux-x64.node",
 						size: 1,
 						hash: "0000000000000001",
-						zstdPath: "/$bunfs/root/pi_natives.linux-x64-a1b2c3d4.node.zst",
+						zstdPath: "/$bunfs/root/continuum_natives.linux-x64-a1b2c3d4.node.zst",
 					},
 				},
 				env: {},
@@ -38,8 +38,8 @@ describe("native loader candidate resolution", () => {
 			false,
 		],
 		[
-			"a PI_COMPILED=1 override",
-			{ embeddedAddon: null, env: { PI_COMPILED: "1" }, importMetaUrl: "/anywhere" },
+			"a CONTINUUM_COMPILED=1 override",
+			{ embeddedAddon: null, env: { CONTINUUM_COMPILED: "1" }, importMetaUrl: "/anywhere" },
 			true,
 		],
 		["a bunfs import.meta.url", { embeddedAddon: null, env: {}, importMetaUrl: "file:///$bunfs/root/cli" }, true],
@@ -48,28 +48,28 @@ describe("native loader candidate resolution", () => {
 	});
 
 	it("places embedded-extracted candidates ahead of build-host candidates for linux-x64 standalone", () => {
-		const versionedDir = "/home/u/.omp/natives/14.5.2";
+		const versionedDir = "/home/u/.continuum/natives/14.5.2";
 		const userDataDir = "/home/u/.local/bin";
 		const nativeDir = "/build-host/packages/natives/native";
 		const candidates = resolveLoaderCandidates({
-			addonFilename: "pi_natives.linux-x64.node",
+			addonFilename: "continuum_natives.linux-x64.node",
 			isCompiledBinary: true,
 			nativeDir,
 			execDir: userDataDir,
 			versionedDir,
 			userDataDir,
 		});
-		// Extraction lands in ~/.omp/natives/<v>; `omp update` writes the binary to ~/.local/bin on linux.
+		// Extraction lands in ~/.continuum/natives/<v>; `continuum update` writes the binary to ~/.local/bin on linux.
 		expect(candidates).toEqual(
-			[versionedDir, userDataDir, nativeDir].map(dir => path.join(dir, "pi_natives.linux-x64.node")),
+			[versionedDir, userDataDir, nativeDir].map(dir => path.join(dir, "continuum_natives.linux-x64.node")),
 		);
 	});
 
 	it("prefers the platform leaf package, if installed, ahead of core nativeDir candidates", () => {
-		const leafPackageDir = "/app/node_modules/@oh-my-pi/pi-natives-linux-x64";
-		const nativeDir = "/app/node_modules/@oh-my-pi/pi-natives/native";
+		const leafPackageDir = "/app/node_modules/@swcstudio/continuum-natives-linux-x64";
+		const nativeDir = "/app/node_modules/@swcstudio/continuum-natives/native";
 		const execDir = "/app/node_modules/.bin";
-		const addonFilename = "pi_natives.linux-x64.node";
+		const addonFilename = "continuum_natives.linux-x64.node";
 		const resolve = (leaf?: string) =>
 			resolveLoaderCandidates({
 				addonFilename,
@@ -77,7 +77,7 @@ describe("native loader candidate resolution", () => {
 				leafPackageDir: leaf,
 				nativeDir,
 				execDir,
-				versionedDir: "/home/u/.omp/natives/15.5.15",
+				versionedDir: "/home/u/.continuum/natives/15.5.15",
 				userDataDir: "/home/u/.local/bin",
 			});
 
@@ -89,10 +89,10 @@ describe("native loader candidate resolution", () => {
 
 	it("never probes the shared version-directory paths when the binary embeds its own addon", () => {
 		// A file there may come from any build of this version and passes the release-version check.
-		const versionedDir = "/home/u/.omp/natives/18.20.2";
-		const userData = "/home/u/.local/bin/pi_natives.linux-x64.node";
-		const candidates = [path.join(versionedDir, "pi_natives.linux-x64.node"), userData];
-		const own = path.join(versionedDir, "embedded-aaaa", "pi_natives.linux-x64.node");
+		const versionedDir = "/home/u/.continuum/natives/18.20.2";
+		const userData = "/home/u/.local/bin/continuum_natives.linux-x64.node";
+		const candidates = [path.join(versionedDir, "continuum_natives.linux-x64.node"), userData];
+		const own = path.join(versionedDir, "embedded-aaaa", "continuum_natives.linux-x64.node");
 		const resolve = (hasEmbedded: boolean, embedded: string | null) =>
 			resolveRuntimeCandidates({ candidates, versionedDir, hasEmbedded, embedded, staged: null });
 
@@ -106,8 +106,8 @@ describe("native loader candidate resolution", () => {
 
 /**
  * A release run from bun's install cache has no `node_modules` segment; its leaf is a version-pinned sibling:
- *   <cache>/@oh-my-pi/pi-natives@<ver>@@@1/        core, manifest declares the leaf
- *   <cache>/@oh-my-pi/pi-natives-<tag>@<ver>@@@1/  leaf, holds the addon
+ *   <cache>/@swcstudio/continuum-natives@<ver>@@@1/        core, manifest declares the leaf
+ *   <cache>/@swcstudio/continuum-natives-<tag>@<ver>@@@1/  leaf, holds the addon
  * Each layout imports its own loader copy, so `import.meta.url` is the layout's path.
  */
 describe("platform leaf beside a bun-cache copy of the core package", () => {
@@ -115,7 +115,7 @@ describe("platform leaf beside a bun-cache copy of the core package", () => {
 	async function candidatesFor(coreDir: string, leafDir: string, declaresLeaf: boolean): Promise<string[]> {
 		const native = path.join(coreDir, "native");
 		fs.mkdirSync(native, { recursive: true });
-		const manifest = { name: "@oh-my-pi/pi-natives", version: VERSION };
+		const manifest = { name: "@swcstudio/continuum-natives", version: VERSION };
 		const optional = declaresLeaf ? { optionalDependencies: { [LEAF_PACKAGE]: VERSION } } : {};
 		fs.writeFileSync(path.join(coreDir, "package.json"), JSON.stringify({ ...manifest, ...optional }));
 		for (const file of ["loader-state.js", "embedded-addon.js", "version-sentinel.js", "wasm.js"]) {
@@ -138,12 +138,12 @@ describe("platform leaf beside a bun-cache copy of the core package", () => {
 	}
 
 	it.each([
-		["lists the leaf's addon", `pi-natives-${TAG}@${VERSION}@@@1`, true],
-		["ignores a foreign-version sibling", `pi-natives-${TAG}@18.9.0@@@1`, false],
+		["lists the leaf's addon", `continuum-natives-${TAG}@${VERSION}@@@1`, true],
+		["ignores a foreign-version sibling", `continuum-natives-${TAG}@18.9.0@@@1`, false],
 	])("%s", async (_label, leafName, listed) => {
-		const scope = path.join(fs.realpathSync(tempDir("natives-leaf-layout-")), "@oh-my-pi");
+		const scope = path.join(fs.realpathSync(tempDir("natives-leaf-layout-")), "@swcstudio");
 		const leaf = path.join(scope, leafName);
-		const candidates = await candidatesFor(path.join(scope, `pi-natives@${VERSION}@@@1`), leaf, true);
+		const candidates = await candidatesFor(path.join(scope, `continuum-natives@${VERSION}@@@1`), leaf, true);
 		expect(candidates.includes(path.join(leaf, ADDON))).toBe(listed);
 	});
 

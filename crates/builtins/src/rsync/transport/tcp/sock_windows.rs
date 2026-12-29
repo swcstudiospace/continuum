@@ -114,7 +114,7 @@ pub(super) fn resolve(
 	}
 	let mut out = Vec::new();
 	let mut cur = list;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!cur.is_null()) {
 			return Some(());
 		}

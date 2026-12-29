@@ -6,7 +6,7 @@
  * guests are told nothing for it.
  */
 import { afterEach, expect, it } from "bun:test";
-import type { CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
+import type { CollabFrame } from "@swcstudio/continuum-coding-agent/collab/protocol";
 import { cleanupCollab, hostFixture, startHost } from "../helpers/ucodingagen12";
 import { installInMemoryRelay } from "./helpers/in-memory-relay";
 import { waitFor } from "./helpers/throttled-host";

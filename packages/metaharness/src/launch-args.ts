@@ -7,7 +7,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BenchmarkKind, RunRole } from "./store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 

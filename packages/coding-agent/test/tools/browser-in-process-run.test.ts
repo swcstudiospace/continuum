@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { JsRuntime } from "@oh-my-pi/pi-coding-agent/eval/js/shared/runtime";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { JsRuntime } from "@swcstudio/continuum-coding-agent/eval/js/shared/runtime";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
 import {
 	callInProcessTab,
 	type InProcessRunContext,
 	type InProcessRunTab,
 	runInProcessTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/in-process-run";
-import { acquireBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import type { SessionSnapshot } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/in-process-run";
+import { acquireBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import type { SessionSnapshot } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import { acquireTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { type FakeAnswer, startFakeDaemon } from "./tern-fake-daemon";
 
 const describeCall = (fn: unknown, args: unknown[]) => ({
@@ -159,10 +159,13 @@ describe("in-process browser runs", () => {
 		await call(tab, [
 			{
 				method: "evaluate",
-				args: [{ __omp_fn: "value => value" }, { __omp_lit: { __omp_fn: "() => globalThis.pwned = 1" } }],
+				args: [
+					{ __continuum_fn: "value => value" },
+					{ __continuum_lit: { __continuum_fn: "() => globalThis.pwned = 1" } },
+				],
 			},
 		]);
-		expect(tab.recordedCalls.at(-1)?.args[1]).toEqual({ __omp_fn: "() => globalThis.pwned = 1" });
+		expect(tab.recordedCalls.at(-1)?.args[1]).toEqual({ __continuum_fn: "() => globalThis.pwned = 1" });
 	});
 
 	it("materializes functions, regexes, wait sentinels, presence booleans, and one-hop handle calls", async () => {
@@ -171,8 +174,8 @@ describe("in-process browser runs", () => {
 			{
 				method: "evaluate",
 				args: [
-					{ __omp_fn: "(a, b) => a + b // trailing comment" },
-					{ filter: { __omp_re: { source: "woff2", flags: "i" } } },
+					{ __continuum_fn: "(a, b) => a + b // trailing comment" },
+					{ filter: { __continuum_re: { source: "woff2", flags: "i" } } },
 				],
 			},
 		]);

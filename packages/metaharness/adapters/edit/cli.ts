@@ -12,11 +12,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { type ResolvedThinkingLevel, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-ai";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { loadTasksFromDir, validateFixturesFromDir } from "@oh-my-pi/typescript-edit-benchmark/tasks";
+import { type ResolvedThinkingLevel, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { THINKING_EFFORTS } from "@swcstudio/continuum-ai";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { loadTasksFromDir, validateFixturesFromDir } from "@swcstudio/continuum-typescript-edit-benchmark/tasks";
 import { runInProcessCli } from "../../src/in-process-cli";
 import { LiveProgress } from "./live-progress";
 import { generateJsonReport, generateReport } from "./report";

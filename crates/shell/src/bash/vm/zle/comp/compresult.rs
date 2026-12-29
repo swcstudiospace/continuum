@@ -132,7 +132,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 	// kept.
 	let mut q = None;
 	let mut p = l;
-	omp_continuum::unfold(|| match p {
+	continuum_kernel::unfold(|| match p {
 		Some(pi) => {
 			let n = c.clines.get(pi);
 			if n.orig.is_some() || n.olen != 0 || n.flags & clf::NEW == 0 {
@@ -163,7 +163,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		}
 	}
 	// Then keep all structs without missing characters.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(ei) = e
 			&& c.clines.get(ei).flags & clf::MISS == 0
 		{
@@ -179,7 +179,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		};
 		// Another struct with missing characters? If not, keep the list.
 		let mut p = c.clines.get(ei).next;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(pi) = p
 				&& c.clines.get(pi).flags & clf::MISS == 0
 			{
@@ -194,7 +194,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		}
 		let (mut sum, mut max, mut maxp) = (0i32, 0i32, None);
 		let mut p = e;
-		omp_continuum::unfold(|| match p {
+		continuum_kernel::unfold(|| match p {
 			Some(pi) => {
 				let n = c.clines.get(pi);
 				if n.flags & clf::MISS == 0 {
@@ -223,7 +223,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 			ls = true;
 			let mut len = 0;
 			let mut p = e;
-			omp_continuum::unfold(|| match p {
+			continuum_kernel::unfold(|| match p {
 				Some(pi) => {
 					len += c.clines.get(pi).min;
 					p = c.clines.get(pi).next;
@@ -249,14 +249,14 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 	let mut e = None;
 	let mut tmp = false;
 	let mut p = l;
-	omp_continuum::unfold(|| match p {
+	continuum_kernel::unfold(|| match p {
 		Some(pi) => {
 			let n = c.clines.get(pi);
 			if n.flags & (clf::MISS | clf::DIFF) != 0 {
 				miss = true;
 			}
 			let mut q = n.prefix;
-			omp_continuum::unfold(|| match q {
+			continuum_kernel::unfold(|| match q {
 				Some(qi) => {
 					if c.clines.get(qi).flags & clf::JOIN != 0 {
 						e = Some(pi);
@@ -269,7 +269,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 				_ => Some(()),
 			});
 			let mut q = n.suffix;
-			omp_continuum::unfold(|| match q {
+			continuum_kernel::unfold(|| match q {
 				Some(qi) => {
 					if c.clines.get(qi).flags & clf::JOIN != 0 {
 						e = Some(pi);
@@ -294,7 +294,7 @@ fn cut_cline(c: &mut Comp, l: Option<Cl>) -> Option<Cl> {
 		} else {
 			c.clines.get(ei).prefix
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(pi) = p
 				&& let Some(nx) = c.clines.get(pi).next
 				&& c.clines.get(nx).flags & clf::JOIN == 0
@@ -411,7 +411,7 @@ pub fn cline_str(
 				bp.curpos = olen - if hasunqu { bp.pos } else { bp.qpos };
 			});
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(i) = br.brp
 				&& c.tricky.brbeg[i].curpos == 0
 			{
@@ -423,7 +423,7 @@ pub fn cline_str(
 				Some(())
 			}
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(i) = br.brs
 				&& c.tricky.brend[i].curpos == 0
 			{
@@ -440,7 +440,7 @@ pub fn cline_str(
 		});
 	}
 	// Walk the top-level cline list.
-	omp_continuum::unfold(|| match l {
+	continuum_kernel::unfold(|| match l {
 		Some(li_) => {
 			let n = c.clines.get(li_).clone();
 			// The original string if there is no prefix, else the prefix.
@@ -449,7 +449,7 @@ pub fn cline_str(
 				ins(c, &clstr(n.orig.as_ref(), n.olen), true);
 			} else {
 				let mut s = n.prefix;
-				omp_continuum::unfold(|| match s {
+				continuum_kernel::unfold(|| match s {
 					Some(si) => {
 						let sn = c.clines.get(si).clone();
 						pcs = cs(c) + sn.llen;
@@ -472,7 +472,7 @@ pub fn cline_str(
 				});
 			}
 			if insm != 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if let Some(cp) = br.brp_curpos(c)
 						&& li >= cp
 					{
@@ -502,7 +502,7 @@ pub fn cline_str(
 				}
 			}
 			if insm != 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if let Some(cp) = br.brs_curpos(c)
 						&& li >= cp
 					{
@@ -530,7 +530,7 @@ pub fn cline_str(
 			scs = cs(c);
 			if insm != 0 {
 				li += n.llen;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if let Some(cp) = br.brp_curpos(c)
 						&& li >= cp
 					{
@@ -564,7 +564,7 @@ pub fn cline_str(
 				}
 			}
 			if insm != 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if let Some(cp) = br.brs_curpos(c)
 						&& li >= cp
 					{
@@ -588,7 +588,7 @@ pub fn cline_str(
 				ins(c, &clstr(n.orig.as_ref(), n.olen), true);
 				if insm != 0 {
 					li += n.olen;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if let Some(cp) = br.brp_curpos(c)
 							&& li >= cp
 						{
@@ -601,7 +601,7 @@ pub fn cline_str(
 							Some(())
 						}
 					});
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if let Some(cp) = br.brs_curpos(c)
 							&& li >= cp
 						{
@@ -623,7 +623,7 @@ pub fn cline_str(
 				let (mut j, mut i) = (-1i32, 0i32);
 				let mut js_flags = 0u32;
 				let mut s = n.suffix;
-				omp_continuum::unfold(|| match s {
+				continuum_kernel::unfold(|| match s {
 					Some(si) => {
 						let sn = c.clines.get(si).clone();
 						if j < 0 && sn.flags & clf::DIFF != 0 {
@@ -642,7 +642,7 @@ pub fn cline_str(
 						}
 						if insm != 0 {
 							li += sn.llen;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if let Some(cp) = br.brp_curpos(c)
 									&& li >= cp
 								{
@@ -656,7 +656,7 @@ pub fn cline_str(
 									Some(())
 								}
 							});
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if let Some(cp) = br.brs_curpos(c)
 									&& li >= cp
 								{
@@ -695,7 +695,7 @@ pub fn cline_str(
 
 	if insm != 0 {
 		let ocs = cs(c);
-		omp_continuum::unfold(|| match br.brp {
+		continuum_kernel::unfold(|| match br.brp {
 			Some(i) => {
 				let s = c.tricky.brbeg[i].str.clone();
 				ins(c, &s, true);
@@ -704,7 +704,7 @@ pub fn cline_str(
 			},
 			_ => Some(()),
 		});
-		omp_continuum::unfold(|| match br.brs {
+		continuum_kernel::unfold(|| match br.brs {
 			Some(i) => {
 				if cbr < 0 {
 					cbr = cs(c);
@@ -1134,7 +1134,7 @@ where
 	let raw = tok::unmetafy(nam);
 	let mut p = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if q >= raw.len() {
 			return Some(());
 		}
@@ -1155,7 +1155,7 @@ where
 
 /// The first group with matches starting at `g` (following `next`).
 fn first_with_matches(c: &Comp, mut g: Option<GId>) -> Option<GId> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match g {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match g {
 		Some(gi) => {
 			if c.groups.get(gi).mcount != 0 {
 				return Some(std::ops::ControlFlow::Break(Some(gi)));
@@ -1573,16 +1573,16 @@ pub fn do_menucmp(zw: &mut Zw<'_, '_>, lst: i32, k: K<()>) -> WResult {
 		}
 		return k(zw, ());
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if zw.ed.zmod.mult == 0 {
 			return Some(());
 		}
 		let zmult = zw.ed.zmod.mult;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if zmult > 0 {
 				cur.i += 1;
 				if cur.i >= c.groups.get(g).matches.len() {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						g = match c.groups.get(g).next {
 							Some(n) => n,
 							None => match c.core.amatches {
@@ -1598,7 +1598,7 @@ pub fn do_menucmp(zw: &mut Zw<'_, '_>, lst: i32, k: K<()>) -> WResult {
 					cur = MRef { g, i: 0 };
 				}
 			} else if cur.i == 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					g = match c.groups.get(g).prev {
 						Some(p) => p,
 						None => match c.core.lmatches {
@@ -1803,7 +1803,7 @@ fn ambig_menu_pick(zw: &mut Zw<'_, '_>, k: K<()>) -> WResult {
 	let c = &mut zw.zle.comp;
 	c.core.insmnum = comp_mod(c.core.insmnum, c.core.lastpermmnum);
 	let mut g = c.core.amatches;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(gi) = g
 			&& c.groups.get(gi).mcount <= c.core.insmnum
 		{

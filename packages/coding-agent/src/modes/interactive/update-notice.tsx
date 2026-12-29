@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The "new version available" notice: natively a download notice row; a text
  * terminal draws it boxed by warning rules (`Update Available`, then the
  * command to run).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { bold } from "@oh-my-pi/pi-tui/theme/theme";
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { bold } from "@swcstudio/continuum-tui/theme/theme";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
 import { AnsiText } from "../../ui/transcript/ansi-text";
 import { Notice } from "../../ui/transcript/messages/notices";
 

@@ -1,4 +1,4 @@
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 
 export type FetchHandler = (input: string | URL | Request, init?: RequestInit) => Response | Promise<Response>;
 

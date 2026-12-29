@@ -1,5 +1,5 @@
-import { listAudioDevices } from "@oh-my-pi/pi-natives";
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { listAudioDevices } from "@swcstudio/continuum-natives";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import type { SubmenuOption } from "../config/settings-defs";
 import type { HostAudioDevices } from "./routes";
 import { cfgLiveInputDevice, cfgLiveOutputDevice } from "./settings";

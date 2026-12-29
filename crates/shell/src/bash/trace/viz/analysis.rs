@@ -88,7 +88,7 @@ pub fn literal(word: Word<'_>) -> Option<String> {
 }
 
 fn append_literal(parts: Seq<'_, WordPart<'_>>, quoted: bool, out: &mut Vec<u8>) -> Option<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(parts),
 		|part| -> Option<std::ops::ControlFlow<_>> {
 			match part.get() {
@@ -823,7 +823,7 @@ impl<'a> Walker<'a> {
 				.filter(|(_, definitions)| definitions.iter().any(|definition| definition.secret))
 				.map(|(name, _)| name.clone()),
 		);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let mut changed = false;
 			self.definitions.iter().for_each(|(name, definitions)| {
 				if !self.result.tainted.contains(name)
@@ -917,7 +917,7 @@ impl<'a> Walker<'a> {
 		quoted: bool,
 		out: &mut String,
 	) -> Option<()> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(parts),
 			|part| -> Option<std::ops::ControlFlow<_>> {
 				match part.get() {
@@ -1015,7 +1015,7 @@ fn sd_edits_files(words: impl IntoIterator<Item = Option<String>>) -> bool {
 	let mut words = words.into_iter();
 	let mut operands = 0;
 	let mut options = true;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match words.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match words.next() {
 		Some(word) => {
 			let Some(word) = word.filter(|word| options && word.len() > 1 && word.starts_with('-'))
 			else {

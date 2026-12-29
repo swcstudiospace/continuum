@@ -1,4 +1,4 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../tools";
 import { cfgTaskMaxRecursionDepth } from "./settings";
 import { canSpawnAtDepth } from "./types";
@@ -66,7 +66,7 @@ export function resolveSpawnPolicy(parentSpawns: string | boolean | null | undef
 export function spawnDenial(
 	session: Pick<ToolSession, "settings" | "taskDepth" | "getSessionSpawns">,
 	agent: string,
-	blockedAgent = $env.PI_BLOCKED_AGENT,
+	blockedAgent = $env.CONTINUUM_BLOCKED_AGENT,
 ): string | undefined {
 	const depth = session.taskDepth ?? 0;
 	const maxDepth = cfgTaskMaxRecursionDepth.get(session.settings);

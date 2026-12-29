@@ -7,7 +7,7 @@
  * blank-sensitive formats (markdown, yaml) keep exact formatted equality.
  */
 import * as path from "node:path";
-import { diffLines } from "@oh-my-pi/pi-natives";
+import { diffLines } from "@swcstudio/continuum-natives";
 import { formatContent } from "./formatter";
 import { listFiles } from "./shared";
 import {
@@ -19,7 +19,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface VerificationResult {
 	success: boolean;

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import type { Api, completeSimple, Model } from "@oh-my-pi/pi-ai";
-import type { ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { cfgOffline } from "@oh-my-pi/pi-coding-agent/config/auxiliary-model-policy";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { CostCapError, CostGate } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { Api, completeSimple, Model } from "@swcstudio/continuum-ai";
+import type { ModelSpec } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { cfgOffline } from "@swcstudio/continuum-coding-agent/config/auxiliary-model-policy";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { CostCapError, CostGate } from "@swcstudio/continuum-coding-agent/session/cost-gate";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	askImageQuestion,
 	type ResolvedMediaModel,
 	resolveImageQuestionModel,
-} from "@oh-my-pi/pi-coding-agent/utils/image-question";
+} from "@swcstudio/continuum-coding-agent/utils/image-question";
 import { rejectionOf } from "../helpers/rejection";
 import { assistantMessage } from "../helpers/ucodingagen14";
 

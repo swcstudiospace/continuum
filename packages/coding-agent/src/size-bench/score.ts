@@ -1,5 +1,5 @@
 import probesData from "./probes.json";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One Wikidata founding-year probe stratified by Wikipedia sitelink tier (1=head .. 6=frontier). */
 export interface FactProbe {

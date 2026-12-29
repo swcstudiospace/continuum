@@ -1,16 +1,16 @@
 /**
  * Client for the per-model tiny-model workers.
  *
- * Each (model, backend, device, dtype) is one `infer` unit in the omp daemon
+ * Each (model, backend, device, dtype) is one `infer` unit in the continuum daemon
  * (`daemon/modules/infer.ts`), backed by the ONNX worker (`worker.ts`) or,
- * with `PI_TINY_DEVICE=mlx`, the MLX worker (`mlx-server.py`). This client
+ * with `CONTINUUM_TINY_DEVICE=mlx`, the MLX worker (`mlx-server.py`). This client
  * opens the unit, attaches a tunnel, and speaks the worker protocol over it;
  * the daemon shares the worker machine-wide and stops it once idle. Prompt
  * construction and title extraction live here so both workers only ever see
  * message-level `chat` requests.
  */
 import * as os from "node:os";
-import { $env, logger, prompt } from "@oh-my-pi/pi-utils";
+import { $env, logger, prompt } from "@swcstudio/continuum-utils";
 import type { Setting } from "../config/registry";
 import { isSettingsInitialized, settings } from "../config/settings";
 
@@ -42,7 +42,7 @@ import {
 	type TinyWorkerResponse,
 } from "./title-protocol";
 import { cfgProvidersTinyModelDevice, cfgProvidersTinyModelDtype } from "../session/settings";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const TITLE_PREFILL = "<title>";
 const TITLE_CLOSE = "</title>";
@@ -98,14 +98,14 @@ function normalizeTinyTitleGenerateOptions(
 
 // ── Device / dtype resolution ────────────────────────────────────────
 
-/** Setting value (its env var included); only the env var when settings are uninitialized (e.g. `omp --smoke-test`). */
+/** Setting value (its env var included); only the env var when settings are uninitialized (e.g. `continuum --smoke-test`). */
 function readTinyModelSetting(setting: Setting<string>): string | undefined {
 	return isSettingsInitialized() ? setting.get(settings) : setting.envValue();
 }
 
 /**
  * Map the resolved `providers.tinyModelDevice` / `providers.tinyModelDtype`
- * values onto the `PI_TINY_DEVICE` / `PI_TINY_DTYPE` vars a worker should run
+ * values onto the `CONTINUUM_TINY_DEVICE` / `CONTINUUM_TINY_DTYPE` vars a worker should run
  * with. Only resolved keys are returned — never the default sentinel — so the
  * worker's built-in defaults apply for anything absent. Pure for testability;
  * see {@link tinyModelEnv} for the settings glue.
@@ -117,9 +117,9 @@ export function tinyWorkerEnvOverlay(
 ): Record<string, string> {
 	const overlay: Record<string, string> = {};
 	const device = tinyModelDeviceSettingToEnv(deviceSetting);
-	if (device) overlay.PI_TINY_DEVICE = device;
+	if (device) overlay.CONTINUUM_TINY_DEVICE = device;
 	const dtype = tinyModelDtypeSettingToEnv(dtypeSetting);
-	if (dtype) overlay.PI_TINY_DTYPE = dtype;
+	if (dtype) overlay.CONTINUUM_TINY_DTYPE = dtype;
 	return overlay;
 }
 
@@ -134,7 +134,7 @@ function tinyModelEnv(): Record<string, string> {
 /** Identity of the resolved device/dtype; a worker started under a different key is stale. */
 export function tinyModelEnvKey(): string {
 	const env = tinyModelEnv();
-	return `${env.PI_TINY_DEVICE ?? ""}|${env.PI_TINY_DTYPE ?? ""}`;
+	return `${env.CONTINUUM_TINY_DEVICE ?? ""}|${env.CONTINUUM_TINY_DTYPE ?? ""}`;
 }
 
 /**
@@ -154,7 +154,7 @@ export function tinyWorkerUsesMlx(): boolean {
 	return (
 		!mlxUnavailable &&
 		tinyMlxSupported() &&
-		resolveTinyModelDevicePreference(tinyModelEnv().PI_TINY_DEVICE).device === MLX_DEVICE
+		resolveTinyModelDevicePreference(tinyModelEnv().CONTINUUM_TINY_DEVICE).device === MLX_DEVICE
 	);
 }
 
@@ -172,7 +172,7 @@ function tinyUnitKey(
 	backend: TinyWorkerBackend,
 	modelEnv: Record<string, string>,
 ): string {
-	return `tiny:${modelKey}:${backend}:${modelEnv.PI_TINY_DEVICE ?? "auto"}:${modelEnv.PI_TINY_DTYPE ?? "auto"}`;
+	return `tiny:${modelKey}:${backend}:${modelEnv.CONTINUUM_TINY_DEVICE ?? "auto"}:${modelEnv.CONTINUUM_TINY_DTYPE ?? "auto"}`;
 }
 
 /** Daemon open spec for the ONNX worker serving `modelKey` with the resolved device/dtype env. */
@@ -204,7 +204,7 @@ async function mlxOpenSpec(
 	const python = await ensureTinyMlxRuntime(phase =>
 		emitProgress({ modelKey, status: phase, name: `mlx-lm@${MLX_LM_VERSION}` }),
 	);
-	const script = await stageRunnerScript("omp-tiny-mlx", "py", MLX_SERVER_SCRIPT);
+	const script = await stageRunnerScript("continuum-tiny-mlx", "py", MLX_SERVER_SCRIPT);
 	return {
 		key: tinyUnitKey(modelKey, "mlx", modelEnv),
 		params: {
@@ -572,7 +572,7 @@ export const tinyTitleClient = new TinyTitleClient();
 /** Alias for the shared tiny-model worker client (titles + generic chat completions). */
 export const tinyModelClient = tinyTitleClient;
 
-/** Drop this process's tunnels; the daemon keeps the workers for other omp processes until idle. */
+/** Drop this process's tunnels; the daemon keeps the workers for other continuum processes until idle. */
 export async function shutdownTinyTitleClient(): Promise<void> {
 	await tinyTitleClient.terminate();
 }

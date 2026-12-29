@@ -1,26 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentTool, AgentToolContext, ToolTier } from "@oh-my-pi/pi-agent-core";
-import { digest } from "@oh-my-pi/pi-continuum/wanda/index";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BUILTIN_CONTINUUM_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/continuum/command";
-import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
-import { CONTINUUM_TRANSITION_CUSTOM_TYPE, transitionRecords } from "@oh-my-pi/pi-coding-agent/continuum/journal";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolContext, ToolTier } from "@swcstudio/continuum-agent-core";
+import { digest } from "@swcstudio/continuum-kernel/wanda/index";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BUILTIN_CONTINUUM_SLASH_COMMANDS } from "@swcstudio/continuum-coding-agent/continuum/command";
+import { CursorExecHandlers } from "@swcstudio/continuum-coding-agent/cursor";
+import {
+	CONTINUUM_TRANSITION_CUSTOM_TYPE,
+	transitionRecords,
+} from "@swcstudio/continuum-coding-agent/continuum/journal";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionUIContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 let temp: TempDir;
 let authStorage: AuthStorage;
 let modelRegistry: ModelRegistry;
 
 beforeAll(async () => {
-	temp = TempDir.createSync("omp-continuum-");
+	temp = TempDir.createSync("continuum-kernel-");
 	authStorage = await AuthStorage.create(path.join(temp.path(), "auth.db"));
 	modelRegistry = new ModelRegistry(authStorage);
 });
@@ -159,7 +162,7 @@ describe("Wanda and Cosmo at the tool gate", () => {
 		});
 	});
 
-	it("asks through omp's approval prompt, even in yolo, on every call", async () => {
+	it("asks through continuum's approval prompt, even in yolo, on every call", async () => {
 		const { run, records, select } = harness({
 			"continuum.rules": { "*": "ask" },
 			"continuum.record": true,

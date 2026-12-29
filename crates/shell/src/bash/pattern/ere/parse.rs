@@ -251,7 +251,7 @@ impl Parser<'_> {
 	fn reg_exp(&mut self, nest: usize) -> Result<Option<Id>> {
 		let initial = self.completed;
 		let mut tree = self.branch(nest)?;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
 			if self.tok != Tok::Alt {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -277,7 +277,7 @@ impl Parser<'_> {
 	/// A concatenation of expressions.
 	fn branch(&mut self, nest: usize) -> Result<Option<Id>> {
 		let mut tree = self.expression(nest)?;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			if !(self.tok != Tok::Alt && self.tok != Tok::End && (nest == 0 || self.tok != Tok::Close))
 			{
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -339,7 +339,7 @@ impl Parser<'_> {
 		};
 		self.advance();
 		let mut tree = Some(atom);
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
 			if !matches!(self.tok, Tok::Star | Tok::Plus | Tok::Question | Tok::OpenDup) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -380,7 +380,7 @@ impl Parser<'_> {
 	/// glibc's `fetch_number`: digits up to `,` or `}`.
 	fn number(&mut self) -> Num {
 		let mut num = Num::Missing;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.advance();
 			match self.tok {
 				Tok::End => return Some(Num::Bad),
@@ -496,7 +496,7 @@ impl Parser<'_> {
 	fn dup(&mut self, root: Id) -> Result<Id> {
 		let mut stack = vec![(root, false)];
 		let mut done: Vec<Id> = Vec::new();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			match stack.pop() {
 				Some((id, visited)) => {
 					let node = self.tree.nodes[id];
@@ -600,7 +600,7 @@ impl Bracket<'_> {
 		}
 		let mut items = Vec::new();
 		let mut first = true;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			let start = self.element(tok, len, first)?;
 			first = false;
 			(tok, len) = self.peek(self.i);
@@ -662,7 +662,7 @@ impl Bracket<'_> {
 	/// glibc's `parse_bracket_symbol`: the name up to `delim]`.
 	fn symbol(&mut self, delim: u8) -> Result<Elem> {
 		let mut name = Vec::new();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			if name.len() >= 32 {
 				return Err(Error::Bracket);
 			}

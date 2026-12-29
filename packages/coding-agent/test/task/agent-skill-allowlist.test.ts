@@ -4,22 +4,22 @@
  */
 import { expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { createMockModel, type MockHandler } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { runEvalAgent } from "@oh-my-pi/pi-coding-agent/eval/agent-bridge";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { extractSessionInit } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runStructuredSubagent } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { createMockModel, type MockHandler } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { runEvalAgent } from "@swcstudio/continuum-coding-agent/eval/agent-bridge";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { type AgentRef, AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { extractSessionInit } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runStructuredSubagent } from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { mockDiscovery, quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
 
-const workspace = useMockWorkspace("omp-agent-skill-allowlist-", "test/agent-skill-allowlist");
+const workspace = useMockWorkspace("continuum-agent-skill-allowlist-", "test/agent-skill-allowlist");
 
 /** The parent session's skills, in its listing order. */
 const SKILL_NAMES = ["alpha", "beta", "review-code", "review-docs"];

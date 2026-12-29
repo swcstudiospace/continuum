@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { buildTransformedCodexRequestBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+import { buildTransformedCodexRequestBody } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import {
 	createOpenAIEffortControlState,
 	planStableOpenAIEffort,
-} from "@oh-my-pi/pi-ai/providers/openai-configuration-update";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, FetchImpl, Model, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/openai-configuration-update";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, FetchImpl, Model, ProviderSessionState } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import * as piUtils from "@swcstudio/continuum-utils";
 import { createCodexModel } from "./helpers";
 import { assistant as testAssistant, sseResponse } from "./helpers/uai5";
 

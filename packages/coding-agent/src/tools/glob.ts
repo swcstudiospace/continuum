@@ -1,10 +1,15 @@
 import { type GlobToolDetails, globSearchPath } from "./details/glob";
 import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
 import * as fs from "node:fs";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import * as natives from "@oh-my-pi/pi-natives";
-import { formatGroupedPaths, hasFsCode, isEnoent, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+} from "@swcstudio/continuum-agent-core";
+import * as natives from "@swcstudio/continuum-natives";
+import { formatGroupedPaths, hasFsCode, isEnoent, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import { InternalUrlRouter, sessionResolveContext } from "../internal-urls";
 import { InternalUrlFilesystem, type UrlFileStat } from "../internal-urls/url-filesystem";
 import globDescription from "../prompts/tools/glob.md" with { type: "text" };
@@ -35,7 +40,7 @@ import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
 
 import { cfgTaskDisabledAgents } from "../task/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const findSchema = type({
 	"path?": "string",

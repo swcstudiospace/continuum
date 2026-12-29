@@ -1,9 +1,9 @@
 import { beforeAll, expect, it } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import { formatUsageBreakdown } from "@oh-my-pi/pi-coding-agent/cli/usage-cli";
-import { renderUsageReports } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { UsageLimit, UsageReport } from "@swcstudio/continuum-ai";
+import { formatUsageBreakdown } from "@swcstudio/continuum-coding-agent/cli/usage-cli";
+import { renderUsageReports } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { initTheme } from "../src/ui/theme/service";
 
 beforeAll(() => initTheme());
@@ -17,7 +17,7 @@ function render(provider: string, label: string, amount: UsageLimit["amount"]) {
 	};
 }
 
-it("shows what is left of Neuralwatt energy and credits in omp usage and /usage", () => {
+it("shows what is left of Neuralwatt energy and credits in continuum usage and /usage", () => {
 	const energy = render("neuralwatt", "Daily free", {
 		used: 0.0421,
 		limit: 0.15,

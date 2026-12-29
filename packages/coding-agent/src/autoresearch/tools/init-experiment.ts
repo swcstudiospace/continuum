@@ -1,7 +1,7 @@
 import { HARNESS_FILENAME, DEFAULT_HARNESS_COMMAND, type InitExperimentDetails } from "../tool-details";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type } from "@swcstudio/continuum-schema";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
 import type { ToolDefinition } from "../../extensibility/extensions";
 

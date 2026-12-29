@@ -1,9 +1,9 @@
-import type { AuthApiKeyOptions, AuthStorage, SessionRestrictionLease } from "@oh-my-pi/pi-ai/auth-storage";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AuthApiKeyOptions, AuthStorage, SessionRestrictionLease } from "@swcstudio/continuum-ai/auth-storage";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { type ApiKeyResolverModel, type ApiKeyResolverOptions, createApiKeyResolver } from "./api-key-resolver";
 import type { ModelRegistry } from "./model-registry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Provider id → OAuth identity keys one session may authenticate with; see

@@ -6,15 +6,15 @@
  * through main's mirror of it.
  *
  * `/debug request` follows {@link liveAgents}; report bundles (`/debug dump`,
- * `omp debug report`) write `agents.md` and `raw-sse/<id>.txt` from
+ * `continuum debug report`) write `agents.md` and `raw-sse/<id>.txt` from
  * {@link snapshotAgents}.
  */
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import type { AgentStatus } from "../registry/agent-hub-types";
 import { type AgentKind, type AgentRef, AgentRegistry, type AgentRegistryApi } from "../registry/agent-registry";
 import { type AgentViewSession, isAgentViewSession } from "../session/agent-session-handle";
 import { requestDiagnostics } from "../ui/transcript/messages/request-line";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long one session's transcript flush or raw SSE read may take before the snapshot reports it as unreadable. */
 export const AGENT_READ_TIMEOUT_MS = 5_000;

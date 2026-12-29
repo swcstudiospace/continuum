@@ -1,4 +1,4 @@
-import { getAgentDbPath, logger, sanitizeText } from "@oh-my-pi/pi-utils";
+import { getAgentDbPath, logger, sanitizeText } from "@swcstudio/continuum-utils";
 import type { Provider, ServiceTier } from "../types";
 import type { CredentialRankingContext, CredentialRankingStrategy, UsageReport } from "../usage";
 import type { RankingStrategyResolver } from "../usage/registry";
@@ -9,7 +9,7 @@ import type { AuthCredentialStore } from "./store";
 import { isUsageLimitReached, matchesUsageAccount } from "./usage-report";
 import type { UsageCache, UsageRequestDescriptor } from "./usage-cache";
 import type { AuthCredential, BlocksApi, StoredCredentialBlock } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default block when no provider reset time is known; used by selectors and rate limits. */
 export const DEFAULT_BLOCK_MS = 60_000;

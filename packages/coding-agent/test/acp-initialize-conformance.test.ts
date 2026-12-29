@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { AcpAgent } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-agent";
-import { ACP_TERMINAL_AUTH_FLAG, prepareAcpTerminalAuthArgs } from "@oh-my-pi/pi-coding-agent/modes/acp/terminal-auth";
-import type { AgentSideConnection } from "@oh-my-pi/pi-utils/acp";
+import { type } from "@swcstudio/continuum-schema";
+import { AcpAgent } from "@swcstudio/continuum-coding-agent/modes/acp/acp-agent";
+import {
+	ACP_TERMINAL_AUTH_FLAG,
+	prepareAcpTerminalAuthArgs,
+} from "@swcstudio/continuum-coding-agent/modes/acp/terminal-auth";
+import type { AgentSideConnection } from "@swcstudio/continuum-utils/acp";
 import pkg from "../package.json";
 import { expectAcpStructure } from "./helpers/acp-schema";
 

@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { McpConnectionStatusEvent } from "@oh-my-pi/pi-coding-agent/mcp/startup-events";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { McpConnectionStatusEvent } from "@swcstudio/continuum-coding-agent/mcp/startup-events";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("reports connecting, success, and failure from discovered servers, with the failure's source path", async () => {
-	using dir = TempDir.createSync("omp-mcp-status-");
+	using dir = TempDir.createSync("continuum-mcp-status-");
 	const manager = new MCPManager(dir.path());
 	const events: McpConnectionStatusEvent[] = [];
 	const sourcePath = dir.join(".codex", "config.toml");

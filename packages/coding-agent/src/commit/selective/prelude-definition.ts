@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
-import { type } from "@oh-my-pi/omptype";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type } from "@swcstudio/continuum-schema";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { sessionShellEnv } from "../../exec/bash-executor";
 import { ToolError } from "../../tools/tool-errors";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../../eval/preludes";
@@ -18,7 +18,7 @@ import { ChangeJournal } from "./journal";
 import commitJavascript from "./prelude.js" with { type: "text" };
 import commitPython from "./prelude.py" with { type: "text" };
 import { formatPatchPreview } from "./preview";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Drafts kept per session; older ones expire. */
 const MAX_DRAFTS = 8;
@@ -207,7 +207,7 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
 					{
 						hookSession: {
 							...sessionShellEnv({ id: owningSessionId(session), file: session.getSessionFile() }),
-							PI_TOOL_CALL_ID: toolCallId,
+							CONTINUUM_TOOL_CALL_ID: toolCallId,
 						},
 						signal,
 					},

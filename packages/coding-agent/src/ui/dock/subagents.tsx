@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The pinned subagents HUD (`subagents` slot, text terminals only; a Tern
  * host shows running agents in the HUD pills or the tray).
@@ -17,15 +17,15 @@
  * expander toggles the list (`onToggle`). Terminal look:
  * `src/ui/styles/dock/subagents.ts`.
  */
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { toolIntentLabel } from "@oh-my-pi/pi-wire";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { toolIntentLabel } from "@swcstudio/continuum-wire";
 import type { ObservableSession } from "../../task/session-observer-registry";
 import { isWaitingOnOwnWork, labelEchoesHandle } from "../../task/task-details";
 import { HomeTextMemo, shortenEmbeddedPaths, shortenToolArgumentPaths } from "../../utils/render-utils";
 import "../styles/dock";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The tool call a live-preview row shows. */
 export interface SubagentCall {
@@ -187,7 +187,7 @@ export function SubagentHud(props: { readonly model: SubagentHudModel }): JSXNod
 		if (model.entries().length === 0) return undefined;
 		return (
 			<col
-				role="omp.hud.subagents"
+				role="continuum.hud.subagents"
 				term={{ subagents: model }}
 				onAction={act => {
 					if (act === "subagents.toggle") model.onToggle?.();

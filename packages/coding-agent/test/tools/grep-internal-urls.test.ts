@@ -2,28 +2,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as capability from "@oh-my-pi/pi-coding-agent/capability";
-import type { CapabilityResult } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resetActiveSkillsForTests, setActiveSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
+import * as capability from "@swcstudio/continuum-coding-agent/capability";
+import type { CapabilityResult } from "@swcstudio/continuum-coding-agent/capability/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resetActiveSkillsForTests, setActiveSkills } from "@swcstudio/continuum-coding-agent/extensibility/skills";
 import {
 	type InternalResource,
 	type InternalUrl,
 	InternalUrlRouter,
 	LocalProtocolHandler,
 	sessionResolveContext,
-} from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { cfgCompactionExperimentalContextManagement } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import * as sshFileTransfer from "@oh-my-pi/pi-coding-agent/ssh/file-transfer";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { formatOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { cfgReadSummarizeEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { ShellFsOp } from "@oh-my-pi/pi-natives";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { cfgCompactionExperimentalContextManagement } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import * as sshFileTransfer from "@swcstudio/continuum-coding-agent/ssh/file-transfer";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { formatOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { cfgReadSummarizeEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { ShellFsOp } from "@swcstudio/continuum-natives";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { AstGrepTool } from "../../src/tools/ast-grep";
 import { GlobTool } from "../../src/tools/glob";
 import { GrepTool } from "../../src/tools/grep";
@@ -452,23 +452,23 @@ describe("GrepTool internal URL resolution", () => {
 		await expect(read.execute("read", { path: "local://5.log:-10-3" })).rejects.toThrow(/invalid selector/i);
 	});
 
-	it("greps and globs omp:// documentation by URL without edit anchors", async () => {
-		const root = (await grep("Grep file contents with a regex across files", "omp://")).text;
-		expect(root).toContain("# omp://tools/grep.md");
+	it("greps and globs continuum:// documentation by URL without edit anchors", async () => {
+		const root = (await grep("Grep file contents with a regex across files", "continuum://")).text;
+		expect(root).toContain("# continuum://tools/grep.md");
 		expect(root).toContain("Grep file contents with a regex across files");
 
 		const { text, details } = await grep(
 			"Read files, directories, archives",
-			"omp://tools",
+			"continuum://tools",
 			createSession({ hasEditTool: true }),
 		);
-		expect(details?.files).toContain("omp://tools/read.md");
+		expect(details?.files).toContain("continuum://tools/read.md");
 		expect(text).toContain("Read files, directories, archives");
-		expect(text).not.toMatch(/omp:\/\/tools\/read\.md#[0-9A-F]{4}/);
+		expect(text).not.toMatch(/continuum:\/\/tools\/read\.md#[0-9A-F]{4}/);
 
-		const globbed = (await glob("omp://tools/*.md")).text;
-		expect(globbed).toContain("omp://tools/read.md");
-		expect(globbed).toContain("omp://tools/grep.md");
+		const globbed = (await glob("continuum://tools/*.md")).text;
+		expect(globbed).toContain("continuum://tools/read.md");
+		expect(globbed).toContain("continuum://tools/grep.md");
 	});
 
 	it("resolves local:// URLs before file-name lookup", async () => {

@@ -18,7 +18,7 @@ import { isOllamaCloudOutputCapped, OLLAMA_CLOUD_MAX_OUTPUT_TOKENS } from "../sr
 import { providerEntry } from "../src/compat/providers";
 import type { Api, Model, ModelSpec } from "../src/types";
 import { buildCanonicalModelIndex, buildCanonicalReferenceData } from "./equivalence";
-import { BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function revisionsEqual(left: string | undefined, right: string): boolean {
 	if (left === undefined) return false;

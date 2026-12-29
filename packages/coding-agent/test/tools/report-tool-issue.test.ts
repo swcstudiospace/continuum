@@ -1,22 +1,22 @@
 import { Database } from "bun:sqlite";
 import * as os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { cfgDevAutoqa } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import * as reportIssue from "@oh-my-pi/pi-coding-agent/tools/report-tool-issue";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { cfgDevAutoqa } from "@swcstudio/continuum-coding-agent/tools/settings";
+import * as reportIssue from "@swcstudio/continuum-coding-agent/tools/report-tool-issue";
 import {
 	__awaitAutoQaRecordPipelineForTests,
 	__resetAutoQaFlushStateForTests,
 	isReportIssueToolCall,
 	flushGrievances,
 	isAutoQaEnabled,
-} from "@oh-my-pi/pi-coding-agent/tools/report-tool-issue";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { specialToolCommands } from "@oh-my-pi/pi-coding-agent/tools/resolve";
-import { REPORT_ISSUE_COMMAND_NAME } from "@oh-my-pi/pi-coding-agent/tools/report-issue-command";
+} from "@swcstudio/continuum-coding-agent/tools/report-tool-issue";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { specialToolCommands } from "@swcstudio/continuum-coding-agent/tools/resolve";
+import { REPORT_ISSUE_COMMAND_NAME } from "@swcstudio/continuum-coding-agent/tools/report-issue-command";
 import { type FetchHandler, mockFetch } from "../helpers/fetch-mock";
 
 function openTempDb(): Database {
@@ -65,7 +65,7 @@ function pushSettings(overrides: Record<string, unknown> = {}): Settings {
 	return Settings.isolated({
 		"dev.autoqa": true,
 		// Consent is the push opt-in; `granted` is what `resolvePushConfig`
-		// gates on (or `PI_AUTO_QA_PUSH=1` for headless overrides).
+		// gates on (or `CONTINUUM_AUTO_QA_PUSH=1` for headless overrides).
 		"dev.autoqaConsent": "granted",
 		"dev.autoqaPush.endpoint": "https://qa.example.com/grievances",
 		...overrides,
@@ -76,10 +76,10 @@ let originalPiAutoQa: string | undefined;
 
 function restoreAutoQaEnv(): void {
 	if (originalPiAutoQa === undefined) {
-		delete Bun.env.PI_AUTO_QA;
+		delete Bun.env.CONTINUUM_AUTO_QA;
 		return;
 	}
-	Bun.env.PI_AUTO_QA = originalPiAutoQa;
+	Bun.env.CONTINUUM_AUTO_QA = originalPiAutoQa;
 }
 
 /** Pin the home directory and login name the redaction reads. */
@@ -93,8 +93,8 @@ describe("flushGrievances", () => {
 
 	beforeEach(() => {
 		__resetAutoQaFlushStateForTests();
-		originalPiAutoQa = Bun.env.PI_AUTO_QA;
-		delete Bun.env.PI_AUTO_QA;
+		originalPiAutoQa = Bun.env.CONTINUUM_AUTO_QA;
+		delete Bun.env.CONTINUUM_AUTO_QA;
 		db = openTempDb();
 	});
 
@@ -114,7 +114,7 @@ describe("flushGrievances", () => {
 		[undefined, { "dev.autoqa": false }, false],
 	];
 	it.each(enablement)("enables auto QA according to env %s and settings %j", (env, settings, enabled) => {
-		if (env !== undefined) Bun.env.PI_AUTO_QA = env;
+		if (env !== undefined) Bun.env.CONTINUUM_AUTO_QA = env;
 		const configured = Settings.isolated(env === undefined ? settings : {});
 		if (env !== undefined) cfgDevAutoqa.set(configured, !enabled);
 		expect(isAutoQaEnabled(configured)).toBe(enabled);
@@ -386,11 +386,11 @@ describe("report_issue tool command", () => {
 	let pushEnv: string | undefined;
 
 	beforeEach(() => {
-		originalPiAutoQa = Bun.env.PI_AUTO_QA;
-		Bun.env.PI_AUTO_QA = "1";
-		pushEnv = Bun.env.PI_AUTO_QA_PUSH;
-		delete Bun.env.PI_AUTO_QA_PUSH;
-		stubIdentity("/home/omp-test-user", "omp-test-user");
+		originalPiAutoQa = Bun.env.CONTINUUM_AUTO_QA;
+		Bun.env.CONTINUUM_AUTO_QA = "1";
+		pushEnv = Bun.env.CONTINUUM_AUTO_QA_PUSH;
+		delete Bun.env.CONTINUUM_AUTO_QA_PUSH;
+		stubIdentity("/home/continuum-test-user", "continuum-test-user");
 		db = openTempDb();
 		vi.spyOn(reportIssue, "openAutoQaDb").mockReturnValue(db);
 	});
@@ -400,8 +400,8 @@ describe("report_issue tool command", () => {
 		vi.restoreAllMocks();
 		reportIssue.setAutoQaConsentHandler(null);
 		restoreAutoQaEnv();
-		if (pushEnv === undefined) delete Bun.env.PI_AUTO_QA_PUSH;
-		else Bun.env.PI_AUTO_QA_PUSH = pushEnv;
+		if (pushEnv === undefined) delete Bun.env.CONTINUUM_AUTO_QA_PUSH;
+		else Bun.env.CONTINUUM_AUTO_QA_PUSH = pushEnv;
 		db.close();
 	});
 

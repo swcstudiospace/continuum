@@ -1,13 +1,13 @@
-/** `omp.irc.*` cards: a head line, then the message lines behind a dim quote rail, capped while collapsed. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { elapsedAt } from "@oh-my-pi/pi-tui/term/painters/elapsed";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { formatAge } from "@oh-my-pi/pi-utils";
-import type { TspElapsedProps, TspSpan } from "@oh-my-pi/pi-wire";
+/** `continuum.irc.*` cards: a head line, then the message lines behind a dim quote rail, capped while collapsed. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { elapsedAt } from "@swcstudio/continuum-tui/term/painters/elapsed";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { formatAge } from "@swcstudio/continuum-utils";
+import type { TspElapsedProps, TspSpan } from "@swcstudio/continuum-wire";
 import { type IrcMessage, ircTitle } from "../../tools/irc";
 import { expandHint } from "./frame";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Body lines a collapsed card shows. */
 const COLLAPSED_LINES = 3;
@@ -69,4 +69,4 @@ function paintIrcCard(node: UiNode, cx: PaintContext): Block {
 	return { rows: rows.map(row => truncate(row, cx.width)) };
 }
 
-defineRolePainter("card", "omp.irc", paintIrcCard, { prefix: true });
+defineRolePainter("card", "continuum.irc", paintIrcCard, { prefix: true });

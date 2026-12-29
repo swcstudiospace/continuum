@@ -1,9 +1,9 @@
-import { $env, $flag } from "@oh-my-pi/pi-utils";
+import { $env, $flag } from "@swcstudio/continuum-utils";
 import type { Model } from "../types";
 
 /** Read the optional process-wide Codex WebSocket override. */
 export function getOpenAICodexWebSocketEnvValue(): boolean | undefined {
-	return $env.PI_CODEX_WEBSOCKET === undefined ? undefined : $flag("PI_CODEX_WEBSOCKET");
+	return $env.CONTINUUM_CODEX_WEBSOCKET === undefined ? undefined : $flag("CONTINUUM_CODEX_WEBSOCKET");
 }
 
 /** Resolve the public WebSocket preference using env, caller, then model precedence. */

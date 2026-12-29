@@ -2,7 +2,7 @@
 
 # Examples
 
-Example code for the coding agent (`@oh-my-pi/pi-coding-agent`) SDK, extensions, hooks, and custom tools.
+Example code for the coding agent (`@swcstudio/continuum-coding-agent`) SDK, extensions, hooks, and custom tools.
 
 ## Directories
 

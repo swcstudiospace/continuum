@@ -4,15 +4,19 @@
  * several thinking/effort variants, is one point), each with a nice name, its
  * family, blended list price, intelligence and speed, and the roles each model holds.
  */
-import { getEffectiveTokenCost } from "@oh-my-pi/pi-catalog/models";
-import { billingVariantPlain, frontierMarkerPlain, routingVariantPlain } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+import { getEffectiveTokenCost } from "@swcstudio/continuum-catalog/models";
+import {
+	billingVariantPlain,
+	frontierMarkerPlain,
+	routingVariantPlain,
+} from "@swcstudio/continuum-catalog/compat/taxonomy";
 import {
 	bareModelId,
 	buildModelProviderPriorityRank,
 	stripBracketedModelIdAffixes,
-} from "@oh-my-pi/pi-catalog/identity";
-import type { TspChartPoint } from "@oh-my-pi/pi-wire";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-catalog/identity";
+import type { TspChartPoint } from "@swcstudio/continuum-wire";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import {
 	formatCostLeg,
 	heldRolesByModel,
@@ -24,7 +28,7 @@ import {
 	roleChipLabel,
 	tieredPerf,
 } from "./model-browser";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One model as the frontier chart shows it. */
 export interface FrontierModel {

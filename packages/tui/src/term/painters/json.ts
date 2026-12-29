@@ -1,6 +1,6 @@
 /**
  * JSON values as terminal tree rows: the `json` painter, and the JSON bodies
- * omp's tool looks draw (a tool's args, a JSON result), laid out by the rules
+ * continuum's tool looks draw (a tool's args, a JSON result), laid out by the rules
  * of Tern's `json` element.
  *
  * The root's entries are bullets (`└ • key: value`, then `  • key: value`); a
@@ -22,7 +22,7 @@
  * power of ten instead, each with a preview (`100‥199  [{…}, {…}, …]`); with
  * no pointer to open them, ranges stay folded here.
  */
-import type { TspJsonProps } from "@oh-my-pi/pi-wire";
+import type { TspJsonProps } from "@swcstudio/continuum-wire";
 import type { Theme } from "../../theme/contract";
 import { replaceTabs, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter } from "../paint";
@@ -35,7 +35,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Characters a container's one-line form may take to stay on its entry's row. */
 const INLINE = 60;

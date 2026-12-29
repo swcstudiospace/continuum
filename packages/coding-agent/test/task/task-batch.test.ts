@@ -13,22 +13,26 @@
  *    runtime for internal callers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent, type AgentTool, validateAgentToolArguments } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { cfgTaskDisabledAgents, cfgTaskEnableEffort, cfgTaskStructured } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { SingleResult, TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentTool, validateAgentToolArguments } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import type { ExecutorOptions } from "@swcstudio/continuum-coding-agent/task/executor";
+import {
+	cfgTaskDisabledAgents,
+	cfgTaskEnableEffort,
+	cfgTaskStructured,
+} from "@swcstudio/continuum-coding-agent/task/settings";
+import type { SingleResult, TaskParams } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { isRecord } from "@swcstudio/continuum-utils";
 
 const taskAgent: AgentDefinition = {
 	name: "task",

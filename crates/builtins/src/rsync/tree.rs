@@ -56,7 +56,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{BlockingFs, DirOptions, FileTime, Metadata, NodeKind, OpenOptions, Permissions};
+use continuum_vfs::{BlockingFs, DirOptions, FileTime, Metadata, NodeKind, OpenOptions, Permissions};
 
 use crate::rsync::consts::MAXPATHLEN;
 use crate::rsync::paths::{self, is_absolute_bytes, is_separator};
@@ -447,13 +447,13 @@ impl Tree {
 	// ----- path-based resolution --------------------------------------------
 
 	fn join_raw(&self, rel: &Path) -> PathBuf {
-		omp_vfs::join_path(&self.inner.root, rel)
+		continuum_vfs::join_path(&self.inner.root, rel)
 	}
 
 	fn build_path<B: AsRef<[u8]>>(&self, resolved: &[B]) -> io::Result<PathBuf> {
 		let mut path = self.inner.root.clone();
 		IntoIterator::into_iter(resolved).try_for_each(|el| -> io::Result<()> {
-			path = omp_vfs::join_path(&path, Path::new(paths::bytes_os(el.as_ref())?));
+			path = continuum_vfs::join_path(&path, Path::new(paths::bytes_os(el.as_ref())?));
 			Ok(())
 		})?;
 		Ok(path)
@@ -594,7 +594,7 @@ impl Tree {
 	/// Opens `rel` for reading. Without `follow` a final symlink is refused
 	/// (`ELOOP`) and a directory is `EISDIR`; with it (`-L`, `-k`,
 	/// `--copy-unsafe-links`) the final symlink is followed wherever it leads.
-	pub(crate) fn open_read(&self, rel: &Path, follow: bool) -> io::Result<omp_vfs::File> {
+	pub(crate) fn open_read(&self, rel: &Path, follow: bool) -> io::Result<continuum_vfs::File> {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let at = self.locate(root, rel)?;
@@ -606,7 +606,7 @@ impl Tree {
 			if !follow && sys::is_dir(&sys::fstat(fd.as_fd())?) {
 				return Err(err::is_dir());
 			}
-			return Ok(omp_vfs::File::from(std::fs::File::from(fd)));
+			return Ok(continuum_vfs::File::from(std::fs::File::from(fd)));
 		}
 		let path = self.path_of(rel)?;
 		if !follow {
@@ -628,7 +628,7 @@ impl Tree {
 		rel: &Path,
 		create: bool,
 		truncate: bool,
-	) -> io::Result<omp_vfs::File> {
+	) -> io::Result<continuum_vfs::File> {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let at = self.locate(root, rel)?;
@@ -640,7 +640,7 @@ impl Tree {
 				flags |= libc::O_TRUNC;
 			}
 			let fd = sys::openat(at.dir.some(), &at.name, flags, 0o600)?;
-			return Ok(omp_vfs::File::from(std::fs::File::from(fd)));
+			return Ok(continuum_vfs::File::from(std::fs::File::from(fd)));
 		}
 		let path = self.path_of(rel)?;
 		if let Ok(meta) = self.inner.fs.symlink_metadata(&path)
@@ -665,7 +665,7 @@ impl Tree {
 		name: &OsStr,
 		mode: u32,
 		dotted: bool,
-	) -> io::Result<(PathBuf, omp_vfs::File)> {
+	) -> io::Result<(PathBuf, continuum_vfs::File)> {
 		let dir_bytes = paths::os_bytes(dir.as_os_str())?;
 		let dir_len = if dir_bytes.is_empty() { 0 } else { dir_bytes.len() + 1 };
 		let mut template = temp_template(paths::os_bytes(name)?, dir_len, dotted)?;
@@ -675,14 +675,14 @@ impl Tree {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let parent = self.native_dir(root, dir)?;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
 				random_suffix(&mut template[suffix_at..]);
 				let name = sys::cstr(&template)?;
 				let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
 				match sys::openat(parent.some(), &name, flags, perms) {
 					Ok(fd) => {
 						let _ = sys::fchmod(fd.as_fd(), perms);
-						let file = omp_vfs::File::from(std::fs::File::from(fd));
+						let file = continuum_vfs::File::from(std::fs::File::from(fd));
 						return Ok(std::ops::ControlFlow::Break(Ok((dir.join(paths::bytes_os(&template)?), file))));
 					},
 					Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {},
@@ -696,12 +696,12 @@ impl Tree {
 		}
 
 		let parent = self.dir_path_of(dir)?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
 			random_suffix(&mut template[suffix_at..]);
 			let leaf = paths::bytes_os(&template)?;
 			let mut options = OpenOptions::new();
 			options.read(true).write(true).create_new(true).mode(perms);
-			match self.inner.fs.open_with(omp_vfs::join_path(&parent, Path::new(leaf)), &options) {
+			match self.inner.fs.open_with(continuum_vfs::join_path(&parent, Path::new(leaf)), &options) {
 				Ok(file) => {
 					let _ = file.set_permissions(Permissions::from_mode(perms));
 					return Ok(std::ops::ControlFlow::Break(Ok((dir.join(leaf), file))));
@@ -738,7 +738,7 @@ impl Tree {
 		let dir_len = if dir_bytes.is_empty() { 0 } else { dir_bytes.len() + 1 };
 		let template = temp_template(paths::os_bytes(name)?, dir_len, dotted)?;
 		let base = &template[..template.len() - TMPNAME_SUFFIX.len()];
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(limit - MAX_UNIQUE_LOOP..limit, |counter| -> io::Result<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(limit - MAX_UNIQUE_LOOP..limit, |counter| -> io::Result<std::ops::ControlFlow<_>> {
 			let mut suffix = format!(".{counter}").into_bytes();
 			suffix.truncate(TMPNAME_SUFFIX.len());
 			let mut candidate = base.to_vec();
@@ -775,14 +775,14 @@ impl Tree {
 	/// non-directory at the deepest level fails with `EEXIST`, as upstream.
 	pub(crate) fn make_path_count(&self, rel: &Path, mode: u32, drop_name: bool) -> io::Result<usize> {
 		let mut bytes = paths::os_bytes(rel.as_os_str())?;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.first().is_some_and(|&b| is_separator(b))) {
 				return Some(());
 			}
 			bytes = &bytes[1..];
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1])) {
 				return Some(());
 			}
@@ -806,7 +806,7 @@ impl Tree {
 
 		let mut created = 0;
 		let mut existing = ends.len();
-		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let path = prefix(existing - 1)?;
 			match self.mkdir(&path, mode) {
 				Ok(()) => {
@@ -1350,7 +1350,7 @@ pub(crate) fn temp_template(name: &[u8], dir_len: usize, dotted: bool) -> io::Re
 		out.extend_from_slice(&f[..added]);
 		let mut end = out.len();
 		if f.get(added).is_some_and(|&b| b & 0x80 != 0) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(end > 0 && out[end - 1] & 0x80 != 0) {
 					return Some(());
 				}

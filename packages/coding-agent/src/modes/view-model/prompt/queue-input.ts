@@ -1,4 +1,4 @@
-import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextPart } from "@swcstudio/continuum-wire";
 import {
 	type Break,
 	type Returned,
@@ -6,7 +6,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const QUEUE_PREFIXES: readonly string[] = ["->", "=>"];
 

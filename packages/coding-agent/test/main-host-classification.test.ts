@@ -1,15 +1,15 @@
 import { afterEach, expect, it } from "bun:test";
-import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent/sdk";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { getDbBusyTimeoutMs, setInteractiveHost, TempDir } from "@oh-my-pi/pi-utils";
+import { discoverAuthStorage } from "@swcstudio/continuum-coding-agent/sdk";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { resetSettingsForTest } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { getDbBusyTimeoutMs, setInteractiveHost, TempDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
 afterEach(() => {
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 });
 
 it("classifies an interactive host before opening auth storage", async () => {
@@ -39,8 +39,8 @@ it("classifies an interactive host before opening auth storage", async () => {
 	expect(observedTimeout).toBe(5000);
 });
 
-it("standalone auth discovery routes by PI_CONFIG_FILES policy over main config", async () => {
-	using tempDir = TempDir.createSync("omp-standalone-policy-");
+it("standalone auth discovery routes by CONTINUUM_CONFIG_FILES policy over main config", async () => {
+	using tempDir = TempDir.createSync("continuum-standalone-policy-");
 	const overlayPath = tempDir.join("policy.yml");
 	await Bun.write(
 		tempDir.join("config.yml"),
@@ -56,8 +56,8 @@ it("standalone auth discovery routes by PI_CONFIG_FILES policy over main config"
       priority: 70
 `,
 	);
-	const previousOverlay = process.env.PI_CONFIG_FILES;
-	process.env.PI_CONFIG_FILES = overlayPath;
+	const previousOverlay = process.env.CONTINUUM_CONFIG_FILES;
+	process.env.CONTINUUM_CONFIG_FILES = overlayPath;
 	resetSettingsForTest();
 	try {
 		const storage = await discoverAuthStorage(tempDir.path(), { cwd: tempDir.path() });
@@ -77,7 +77,7 @@ it("standalone auth discovery routes by PI_CONFIG_FILES policy over main config"
 			storage.close();
 		}
 	} finally {
-		restoreEnvValue("PI_CONFIG_FILES", previousOverlay);
+		restoreEnvValue("CONTINUUM_CONFIG_FILES", previousOverlay);
 		resetSettingsForTest();
 	}
 });

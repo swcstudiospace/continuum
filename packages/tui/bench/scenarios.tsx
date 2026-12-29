@@ -1,27 +1,31 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Scenario benchmark covering all 6 terminal rendering performance bottlenecks.
  *
  * Usage: `bun run --cwd packages/tui bench:scenarios`
  */
 import * as path from "node:path";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { signal, type UiNode } from "@swcstudio/continuum-tui";
 import type {
 	FramePlan,
 	InputEvent,
 	ReplayListener,
 	TerminalCapabilities,
 	TerminalDriver,
-} from "@oh-my-pi/pi-tui/driver/contract";
-import { FrameWriter } from "@oh-my-pi/pi-tui/driver/output/writer";
-import { createSurface, settle } from "@oh-my-pi/pi-tui/surface";
-import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
-import { transcriptIndex } from "@oh-my-pi/pi-tui/term/transcript-document";
-import { renderDiffHunks } from "@oh-my-pi/pi-tui/text/diff";
-import { renderMarkdown, renderMarkdownFrame, speculativeStreamingSource } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { $which } from "@oh-my-pi/pi-utils";
-import type { TspDiffHunk } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui/driver/contract";
+import { FrameWriter } from "@swcstudio/continuum-tui/driver/output/writer";
+import { createSurface, settle } from "@swcstudio/continuum-tui/surface";
+import { TermBackend } from "@swcstudio/continuum-tui/term/backend";
+import { transcriptIndex } from "@swcstudio/continuum-tui/term/transcript-document";
+import { renderDiffHunks } from "@swcstudio/continuum-tui/text/diff";
+import {
+	renderMarkdown,
+	renderMarkdownFrame,
+	speculativeStreamingSource,
+} from "@swcstudio/continuum-tui/text/markdown/index";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { $which } from "@swcstudio/continuum-utils";
+import type { TspDiffHunk } from "@swcstudio/continuum-wire";
 import { terminalCapabilities } from "../test/helpers/Utui1";
 
 const theme = loadThemeSync("dark");

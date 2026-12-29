@@ -5,7 +5,7 @@
  * a summary of the branch being left so context isn't lost.
  */
 
-import { unfold } from "@oh-my-pi/pi-continuum";
+import { unfold } from "@swcstudio/continuum-kernel";
 import type {
 	Api,
 	ApiKey,
@@ -14,12 +14,12 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { prompt } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { preferredDialect } from "@swcstudio/continuum-catalog/identity";
+import { prompt } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { type AgentTelemetry, instrumentedCompleteSimple } from "../telemetry";
 import { Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
@@ -92,7 +92,7 @@ export interface GenerateBranchSummaryOptions {
 	convertToLlm?: ConvertToLlm;
 	/**
 	 * Optional telemetry handle. When provided, the branch summary LLM call is
-	 * wrapped in an OTEL chat span tagged with `omp.gen_ai.oneshot.kind = "branch_summary"`.
+	 * wrapped in an OTEL chat span tagged with `continuum.gen_ai.oneshot.kind = "branch_summary"`.
 	 */
 	telemetry?: AgentTelemetry;
 	/**

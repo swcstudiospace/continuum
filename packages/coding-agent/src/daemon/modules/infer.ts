@@ -17,12 +17,12 @@
  * The client half ({@link InferConnection}) lives here too so both ends of the
  * contract stay in one file.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { daemonClient } from "../client";
 import type { DaemonModule, ManagedChild, ModuleContext, ModuleOpen, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
 import { lineReader } from "../../utils/line-reader";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Unit kind and `call` module name. */
 export const INFER_KIND = "infer";
@@ -67,7 +67,7 @@ export interface InferParams {
 	cwd: string;
 	/** Complete child environment (from `inferenceWorkerEnv`). */
 	env: Record<string, string>;
-	/** Idle grace override (`OMP_TINY_WORKER_IDLE_MS` / `OMP_MNEMOPI_EMBED_IDLE_MS`). */
+	/** Idle grace override (`CONTINUUM_TINY_WORKER_IDLE_MS` / `CONTINUUM_MNEMOPI_EMBED_IDLE_MS`). */
 	idleMs?: number;
 }
 

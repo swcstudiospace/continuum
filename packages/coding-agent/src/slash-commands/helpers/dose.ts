@@ -1,5 +1,5 @@
-import type { Model, NeuronDose } from "@oh-my-pi/pi-ai";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { Model, NeuronDose } from "@swcstudio/continuum-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const NUMBER = String.raw`(?:\d+(?:\.\d*)?|\.\d+)`;
 /** `L43N1087+0.2`: layer 43's neuron 1087, dose +0.2. Recipes are often posted with spaces between the parts. */

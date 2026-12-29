@@ -1,30 +1,30 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { Api, Context, Model, ModelSpec, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgToolsFormat } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+import type { Api, Context, Model, ModelSpec, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgToolsFormat } from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	cfgProvidersKimiApiFormat,
 	cfgProvidersOpenaiWebsockets,
 	cfgThinkingBudgetsLow,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
+} from "@swcstudio/continuum-coding-agent/session/settings";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 describe("primary-agent provider settings changed mid-session", () => {
-	const previousDialectEnv = Bun.env.PI_DIALECT;
+	const previousDialectEnv = Bun.env.CONTINUUM_DIALECT;
 	let kit: LeanSessionKit | undefined;
 	afterEach(async () => {
 		clearCustomApis();
 		await kit?.[Symbol.asyncDispose]();
-		if (previousDialectEnv === undefined) delete Bun.env.PI_DIALECT;
-		else Bun.env.PI_DIALECT = previousDialectEnv;
+		if (previousDialectEnv === undefined) delete Bun.env.CONTINUUM_DIALECT;
+		else Bun.env.CONTINUUM_DIALECT = previousDialectEnv;
 	});
 
 	it("applies thinking budgets, Kimi format, and tool format on the next request without leaking Codex websocket policy", async () => {
-		delete Bun.env.PI_DIALECT;
+		delete Bun.env.CONTINUUM_DIALECT;
 		const api = "test-live-provider-settings";
 		const requests: Array<{ context: Context; options: SimpleStreamOptions | undefined }> = [];
 		registerCustomApi(api, (_model, context, options) => {

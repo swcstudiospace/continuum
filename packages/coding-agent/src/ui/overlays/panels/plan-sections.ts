@@ -1,6 +1,6 @@
 /** A plan's Markdown as sections: the preamble (level 0) and one per ATX heading outside code fences. */
 import { stripInlineMarkdown } from "../../../plan-mode/plan-toc";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One section of a plan; joining every section's `raw` gives the plan back. */
 export interface PlanSection {

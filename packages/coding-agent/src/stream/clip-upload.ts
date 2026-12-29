@@ -1,4 +1,4 @@
-import { type ClipUploadResponse, STREAM_ROUTES } from "@oh-my-pi/pi-wire";
+import { type ClipUploadResponse, STREAM_ROUTES } from "@swcstudio/continuum-wire";
 import { parseRecording, type RecordingHeader } from "./recording";
 
 export interface ClipUploadOptions {
@@ -6,7 +6,7 @@ export interface ClipUploadOptions {
 	serverUrl: string;
 	/** Stencil bearer (see `StencilCredential`); the clip belongs to its account. */
 	token: string;
-	/** `.ompcast` file contents. */
+	/** `.ompcast` file contents. */ // rename:keep
 	recording: string;
 	/** Replaces the recording's title. */
 	title?: string;

@@ -3,13 +3,13 @@
  * submit transform), extension hooks, the shape registry, undo and Vim.
  */
 import { describe, expect, test, vi } from "bun:test";
-import { createRoot, setNativeRenderingForTest, signal } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { plainRows } from "@oh-my-pi/pi-tui/testing/cells";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, setNativeRenderingForTest, signal } from "@swcstudio/continuum-tui";
+import { bubbleEvent, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { plainRows } from "@swcstudio/continuum-tui/testing/cells";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import {
 	type AutocompleteItem,
 	type AutocompleteProvider,
@@ -592,10 +592,10 @@ describe("btw mode chip", () => {
 	test("a composer talking to a /btw note says so in its role and leads with a chip that goes back to the chat", () => {
 		const { composer } = make();
 		composer.setState({ btw: true });
-		expect(composer.node.props()).toMatchObject({ role: "omp.editor.btw" });
+		expect(composer.node.props()).toMatchObject({ role: "continuum.editor.btw" });
 		const { line, chip, field } = modeLine(composer);
 		expect(chip?.props()).toMatchObject({
-			role: "omp.composer.mode",
+			role: "continuum.composer.mode",
 			tone: "accent",
 			title: "Asking the side question · back to the chat  esc",
 			actions: { click: "composer.back" },
@@ -605,16 +605,16 @@ describe("btw mode chip", () => {
 		expect(chip?.children()[0]?.props()).toMatchObject({ name: "question" });
 		expect(field?.kind).toBe("editor");
 		composer.setState({});
-		expect(composer.node.props()).toMatchObject({ role: "omp.editor" });
+		expect(composer.node.props()).toMatchObject({ role: "continuum.editor" });
 		expect(line?.children()).toHaveLength(1);
 	});
 
 	test("a `?` draft is a btw question: the chip stands in for the sigil, the text stays prose", () => {
 		const { composer } = make({ text: "? what is this" });
 		composer.setState({ shell: { kind: "btw", excluded: false } });
-		expect(composer.node.props()).toMatchObject({ role: "omp.editor.btw-ask" });
+		expect(composer.node.props()).toMatchObject({ role: "continuum.editor.btw-ask" });
 		const { chip, field } = modeLine(composer);
-		expect(chip?.props()).toMatchObject({ role: "omp.composer.mode", title: "Asks a /btw side question" });
+		expect(chip?.props()).toMatchObject({ role: "continuum.composer.mode", title: "Asks a /btw side question" });
 		expect(chip?.children()).toHaveLength(1);
 		expect(chip?.children()[0]?.kind).toBe("icon");
 		expect(chip?.children()[0]?.props()).toMatchObject({ name: "question" });

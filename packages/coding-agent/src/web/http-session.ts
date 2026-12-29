@@ -1,10 +1,10 @@
 import * as net from "node:net";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import type { ReaderHeader, ReaderResponse } from "@oh-my-pi/pi-natives";
-import { errorMessage, sleepLong, untilAborted } from "@oh-my-pi/pi-utils";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
-import { BROWSER_ACCEPT_ENCODING } from "@oh-my-pi/pi-utils/headers";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import type { ReaderHeader, ReaderResponse } from "@swcstudio/continuum-natives";
+import { errorMessage, sleepLong, untilAborted } from "@swcstudio/continuum-utils";
+import { readBoundedBody } from "@swcstudio/continuum-utils/bounded-json";
+import { BROWSER_ACCEPT_ENCODING } from "@swcstudio/continuum-utils/headers";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;

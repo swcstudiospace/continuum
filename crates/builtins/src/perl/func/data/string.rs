@@ -208,7 +208,7 @@ pub(super) fn concat(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 		if result.utf8 && !bytes {
 			// Reverse each code point's bytes, then reverse the whole buffer.
 			let mut start = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(start < result.bytes.len()) {
 					return Some(());
 				}
@@ -229,7 +229,7 @@ fn trim_slots<'a>(interp: &mut Interp<'_>, exprs: &'a [Expr]) -> PResult<Vec<(Sv
 	if exprs.is_empty() { return Ok(vec![(interp.topic(), None)]); }
 	let mut stack: Vec<_> = exprs.iter().rev().collect();
 	let mut slots = Vec::new();
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match stack.pop() {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match stack.pop() {
 		Some(e) => {
 		let e = group_inner(e);
 		match &e.kind {
@@ -266,7 +266,7 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 	}
 	let name = if chomp { "chomp" } else { "chop" };
 	let mut pending: Vec<&Expr> = exprs.iter().collect();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pending.pop() {
 		Some(e) => {
 		let what = match &group_inner(e).kind {
 			ExprKind::List(list) => { pending.extend(list); return None; }
@@ -329,7 +329,7 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 		} else {
 			if bytes { s.utf8 = false; }
 			let mut at = s.bytes.len() - 1;
-			if s.utf8 { omp_continuum::unfold(|| {
+			if s.utf8 { continuum_kernel::unfold(|| {
 				if !(at > 0 && s.bytes[at] & 0xc0 == 0x80) {
 					return Some(());
 				} at -= 1;

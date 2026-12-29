@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
 	"image/png": "png",
@@ -15,7 +15,7 @@ export async function saveImagesToTemp(images: readonly { data: string; mimeType
 	await eachAsync(images, async image => {
 		const bytes = Buffer.from(image.data, "base64");
 		const extension = IMAGE_EXTENSIONS[image.mimeType] ?? "png";
-		const filepath = path.join(os.tmpdir(), `omp-image-${Bun.hash(bytes).toString(16)}.${extension}`);
+		const filepath = path.join(os.tmpdir(), `continuum-image-${Bun.hash(bytes).toString(16)}.${extension}`);
 		await Bun.write(filepath, bytes);
 		paths.push(filepath);
 	});

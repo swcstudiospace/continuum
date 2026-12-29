@@ -94,7 +94,7 @@ plan:
   enabled: true
   defaultOnStartup: false
   autosave: true
-  autosaveDir: .omp/plans
+  autosaveDir: .continuum/plans
 
 modelRoles:
   plan: anthropic/claude-opus-4-5:high
@@ -105,11 +105,11 @@ modelRoles:
 | `plan.enabled` | `true` | Enables `/plan` and plan mode. |
 | `plan.defaultOnStartup` | `false` | Starts every new interactive session in plan mode (resumed sessions are untouched). |
 | `plan.autosave` | `false` | Automatically writes approved plans to disk when plan mode completes. |
-| `plan.autosaveDir` | unset (`<project>/.omp/plans/`) | Directory for autosaved plans. Supports `~`, absolute, and project-relative paths. |
+| `plan.autosaveDir` | unset (`<project>/.continuum/plans/`) | Directory for autosaved plans. Supports `~`, absolute, and project-relative paths. |
 | `modelRoles.plan` | unset | Model and optional thinking level used while planning. Unset keeps the current model. |
 | `completion.notify` | `on` | Sends a notification when a turn finishes or a plan is ready for approval. |
 
-From the shell, `continuum --plan <model-id>` or `PI_PLAN_MODEL=<model-id>` selects the `plan` role model for that launch without entering plan mode. For headless automation that plans and executes without a review screen, use `continuum --plan-yolo` (see [Headless & CI](/docs/headless)).
+From the shell, `continuum --plan <model-id>` or `CONTINUUM_PLAN_MODEL=<model-id>` selects the `plan` role model for that launch without entering plan mode. For headless automation that plans and executes without a review screen, use `continuum --plan-yolo` (see [Headless & CI](/docs/headless)).
 
 ## Limits and troubleshooting
 

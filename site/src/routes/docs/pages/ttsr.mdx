@@ -13,7 +13,7 @@ Settings and the command line call this feature TTSR, short for time-traveling s
 
 ## Write your first rule
 
-Create `.omp/rules/no-force-push.md` in your project:
+Create `.continuum/rules/no-force-push.md` in your project:
 
 ```md
 ---
@@ -38,14 +38,14 @@ When the model has just done something you want to stop for good, describe it:
 /omfg stop adding "as any" casts to make type errors go away
 ```
 
-Continuum drafts a rule from your complaint, checks it against the recent conversation, and asks where to save it: **This project (.omp/rules)** or **Global — all projects (~/.omp/agent/rules)**. The rule is active as soon as you see **Saved TTSR rule to** and the path.
+Continuum drafts a rule from your complaint, checks it against the recent conversation, and asks where to save it: **This project (.continuum/rules)** or **Global — all projects (~/.continuum/agent/rules)**. The rule is active as soon as you see **Saved TTSR rule to** and the path.
 
 ## Where rules go
 
 | Scope | Location |
 |---|---|
-| Project | `.omp/rules/<name>.md` in the directory you start Continuum from |
-| User | `~/.omp/agent/rules/<name>.md` |
+| Project | `.continuum/rules/<name>.md` in the directory you start Continuum from |
+| User | `~/.continuum/agent/rules/<name>.md` |
 
 Files may end in `.md` or `.mdc`. Continuum also reads `.agents/rules/` and `.agent/rules/` in your project and home directory, and plugins can bundle rules.
 
@@ -56,7 +56,7 @@ If two rules have the same name, the project rule wins over the user rule. Rules
 Check a rule from the shell before you rely on it:
 
 ```sh
-continuum ttsr test --rule .omp/rules/no-force-push.md \
+continuum ttsr test --rule .continuum/rules/no-force-push.md \
   --source tool --tool bash 'git push origin main --force'
 ```
 
@@ -263,7 +263,7 @@ For a check that must run code, or must hold no matter what the model writes, us
 
 | Symptom | Fix |
 |---|---|
-| `continuum ttsr list` does not show the rule. | Check that the file is in `.omp/rules/` of the directory you run from, starts with `---` on the first line, and has a `condition`, `astCondition`, or `question`. Check that the name is not in `ttsr.disabledRules`. |
+| `continuum ttsr list` does not show the rule. | Check that the file is in `.continuum/rules/` of the directory you run from, starts with `---` on the first line, and has a `condition`, `astCondition`, or `question`. Check that the name is not in `ttsr.disabledRules`. |
 | `continuum ttsr test` does not trigger. | Add `--verbose`. Pass the same `--source`, `--tool`, and `--path` the live call would have. An `astCondition` needs `--source tool` and a `--path` with a file extension. |
 | The test triggers but a live session does not. | The rule already fired once in this session, or the session started before you saved the file. Run `/new`. |
 | A `question` rule never fires. | `ttsr.judge` is `auto` and no judge model is set. Set `ttsr.judge` to `on`. `continuum ttsr test` never calls the judge, so it reports these rules as not triggered. |

@@ -11,7 +11,7 @@
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 import * as api from "../api";
 import type { LiveStatus, LiveSyncStatus } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Ingest status shown by the chrome. */
 export interface LiveStatusView {

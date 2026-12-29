@@ -440,7 +440,7 @@ impl<L: StreamListener> Connection<L> {
 		// The stream takes ownership of the properties.
 		connection.stream = unsafe {
 			let properties = (pw.pw_properties_new_dict)(&raw const dict);
-			(pw.pw_stream_new)(connection.core, c"omp-computer-capture".as_ptr(), properties)
+			(pw.pw_stream_new)(connection.core, c"continuum-computer-capture".as_ptr(), properties)
 		};
 		if connection.stream.is_null() {
 			return Err(failed("stream"));
@@ -495,7 +495,7 @@ fn grab_pipewire_frame(
 		|stream| Listener { pw, stream, pixels, format: None, frame: None, deadline },
 	)?;
 	let pw_loop = connection.pw_loop;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		// SAFETY: the callbacks run only inside `pipewire::iterate`, so nothing
 		// else borrows the listener here.

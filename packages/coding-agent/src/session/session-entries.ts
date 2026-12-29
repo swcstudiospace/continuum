@@ -1,10 +1,10 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import type {
 	BranchSummaryEntry as CoreBranchSummaryEntry,
 	CompactionEntry as CoreCompactionEntry,
-} from "@oh-my-pi/pi-agent-core/compaction/entries";
-import type { IdleCompactionInfo } from "@oh-my-pi/pi-agent-core/compaction/idle";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+} from "@swcstudio/continuum-agent-core/compaction/entries";
+import type { IdleCompactionInfo } from "@swcstudio/continuum-agent-core/compaction/idle";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
 import type {
 	ImageContent,
 	Message,
@@ -14,7 +14,7 @@ import type {
 	StopReason,
 	TextContent,
 	Usage,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import type { CacheRetentionSettingValue } from "../config/cache-retention";
 import type { SessionModelPreset } from "../config/model-settings";
 import type { AiuTotals } from "./aiu-billing";
@@ -24,7 +24,7 @@ import type { CompactionMethod } from "./compaction";
 import type { WorkPoolYieldItem } from "../task/workpool-yield";
 import type { RetryFallbackRole } from "./retry-fallback-chains";
 import type { RuntimeIdentity } from "./runtime-identity";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const CURRENT_SESSION_VERSION = 3;
 
@@ -76,7 +76,7 @@ export function modelRoleOf(role: string | undefined): string | undefined {
 		: role;
 }
 
-/** Client other than the terminal that started a session: `chrome` is the omp extension's side panel. */
+/** Client other than the terminal that started a session: `chrome` is the continuum extension's side panel. */
 export type SessionOrigin = "chrome";
 
 /** `value` as a {@link SessionOrigin}; anything else (absent, unknown client) is the terminal's. */
@@ -214,7 +214,7 @@ export interface SessionEntryBase {
 	parentId: string | null;
 	timestamp: string;
 	/**
-	 * omp build that wrote this entry, set on every entry this session's process authors. Copies
+	 * continuum build that wrote this entry, set on every entry this session's process authors. Copies
 	 * (forks, branches, collab replicas) keep the original writer. Absent on older entries.
 	 */
 	runtime?: RuntimeIdentity;
@@ -433,7 +433,7 @@ export interface TitleChangeEntry extends SessionEntryBase {
 	trigger?: string;
 }
 
-declare module "@oh-my-pi/pi-agent-core/compaction/entries" {
+declare module "@swcstudio/continuum-agent-core/compaction/entries" {
 	interface CustomCompactionSessionEntries {
 		titleChange: TitleChangeEntry;
 		credentialPin: CredentialPinEntry;
@@ -544,7 +544,7 @@ export interface PersistedSessionInit {
 	/** Work-pool yield items of the last model call; revival restores them so the yield tool matches. Absent when none. */
 	workPoolYieldItems?: WorkPoolYieldItem[];
 	/**
-	 * Id of the parent's `task` call that spawned this subagent. `omp --restore` reads it to tell
+	 * Id of the parent's `task` call that spawned this subagent. `continuum --restore` reads it to tell
 	 * which of the parent's cut-off calls continue as restored background jobs. Absent on older files.
 	 */
 	parentToolCallId?: string;

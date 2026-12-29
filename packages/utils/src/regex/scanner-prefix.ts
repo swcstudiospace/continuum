@@ -1,6 +1,6 @@
 import type { CharClasses } from "./nfa";
 import type { RegexNode } from "./parse";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A mandatory fragment at a fixed distance, or within a bounded range of distances, from a candidate start. */
 export type ScanPrefix =

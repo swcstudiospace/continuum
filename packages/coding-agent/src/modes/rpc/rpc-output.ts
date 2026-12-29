@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import type { Writable } from "node:stream";
-import { isRecord, logger, TempDir, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, TempDir, toError } from "@swcstudio/continuum-utils";
 import type { BunFile } from "bun";
-import { type Break, BREAK, drain, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, drain, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const READ_BYTES = 64 * 1024;
 // Undelivered bytes on disk; fits a maximum (64 MiB) v2 logical frame, about 87 MiB of chunk lines.
@@ -241,7 +241,7 @@ export class RpcOutputWriter {
 			throw new Error(`RPC output spool limit of ${this.#maxSpoolBytes} undelivered bytes exceeded`);
 		let spool = this.#spools.at(-1);
 		if (!spool || spool.written >= this.#segmentBytes) {
-			const dir = TempDir.createSync("omp-rpc-output-");
+			const dir = TempDir.createSync("continuum-rpc-output-");
 			try {
 				const file = dir.join("output");
 				const handle = Bun.file(file);

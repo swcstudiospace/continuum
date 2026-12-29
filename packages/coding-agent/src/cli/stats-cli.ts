@@ -1,13 +1,13 @@
 /**
  * Stats CLI command handlers.
  *
- * Handles `omp stats` subcommand for viewing AI usage statistics.
+ * Handles `continuum stats` subcommand for viewing AI usage statistics.
  */
 
 import { formatKeyHint } from "../ui/keys/hints";
 import { truncateToWidth } from "../utils/text-width";
-import { postmortem } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { postmortem } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { openStandaloneJudge } from "../judgment/standalone";
 import { openTernPage } from "../tools/browser/tern/user-page";
 import { openPath } from "../utils/open";
@@ -81,7 +81,7 @@ export async function runStatsCommand(cmd: StatsCommandArgs): Promise<void> {
 		setStatsCloseHandler,
 		startServer,
 		syncAllSessions,
-	} = await import("@oh-my-pi/omp-stats");
+	} = await import("@swcstudio/continuum-stats");
 
 	// One-shot reports need fully ingested, fully rolled-up data before printing.
 	if (cmd.json || cmd.summary) {
@@ -137,7 +137,7 @@ export async function runStatsCommand(cmd: StatsCommandArgs): Promise<void> {
 		console.log(`Press ${formatKeyHint("ctrl+c")} to stop\n`);
 	}
 
-	// Ctrl+C and the other signals exit through omp's cleanup, which takes the
+	// Ctrl+C and the other signals exit through continuum's cleanup, which takes the
 	// page away with the dashboard.
 	postmortem.register("stats-dashboard", async () => {
 		await page?.close();

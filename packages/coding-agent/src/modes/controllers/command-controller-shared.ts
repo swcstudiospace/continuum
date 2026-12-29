@@ -11,7 +11,7 @@ import type { SourceMeta } from "../../capability/types";
 import { shortenPath } from "../../utils/render-utils";
 import type { InteractiveModeContext } from "../types";
 import { ruledTextView } from "./command-views";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type ScopeValue = "project" | "user";
 

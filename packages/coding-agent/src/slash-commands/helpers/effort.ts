@@ -1,5 +1,5 @@
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { resolveServedEffortForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { resolveServedEffortForModel } from "@swcstudio/continuum-catalog/model-thinking";
 import type { AgentViewSession } from "../../session/agent-session-handle";
 import { type ConfiguredThinkingLevel } from "../../utils/render-utils";
 import { AUTO_THINKING, parseCliThinkingLevel } from "../../thinking/levels";

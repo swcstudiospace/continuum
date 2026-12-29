@@ -17,7 +17,7 @@
  */
 
 import type { SearchSource } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One free-text token of the query (everything that is not a recognized directive). */
 export interface QueryTerm {

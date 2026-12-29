@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import { shortenEmbeddedPaths } from "../utils/render-utils";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How many trailing messages {@link resolveToolCallIntent} looks through. */
 const INTENT_LOOKBACK = 16;

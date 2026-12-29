@@ -1,6 +1,6 @@
-import { asRecord } from "@oh-my-pi/pi-utils";
-import { extractRetryHint } from "@oh-my-pi/pi-utils/fetch-retry";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { asRecord } from "@swcstudio/continuum-utils";
+import { extractRetryHint } from "@swcstudio/continuum-utils/fetch-retry";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Rate limit reason classification and backoff calculation utilities.

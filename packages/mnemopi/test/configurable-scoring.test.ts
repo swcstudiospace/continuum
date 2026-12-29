@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { normalizedRecallWeights } from "@oh-my-pi/pi-mnemopi/config";
-import { BeamMemory, type BeamMemoryOptions } from "@oh-my-pi/pi-mnemopi/core/beam";
+import { normalizedRecallWeights } from "@swcstudio/continuum-mnemopi/config";
+import { BeamMemory, type BeamMemoryOptions } from "@swcstudio/continuum-mnemopi/core/beam";
 
 import { owned as closing, environment as env } from "./helpers/Umnemopi1";
 

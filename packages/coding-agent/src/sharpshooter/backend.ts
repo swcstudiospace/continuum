@@ -1,5 +1,5 @@
 import { rm } from "node:fs/promises";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { MemoryBackend, MemoryBackendSearchItem, MemoryBackendStatus } from "../memory-backend/types";
 import { truncateApproxTokens } from "../mnemopi/config";
 import type { AgentSession } from "../session/agent-session";
@@ -17,7 +17,7 @@ import { startSharpshooterScheduler } from "./scheduler";
 import { SHARPSHOOTER_MEMORY_FILES } from "./types";
 
 import { cfgSharpshooterInjectionTokenLimit, cfgSharpshooterIntervalMinutes } from "./settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface SharpshooterSessionResources {
 	unsubscribe: () => void;

@@ -161,7 +161,7 @@ impl Utility for Strings {
 				let display = name.to_string_lossy();
 				let path = host.resolve(name);
 				match host.fs().metadata(&path) {
-					Err(err) if omp_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
+					Err(err) if continuum_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
 					Err(err) if err.kind() == io::ErrorKind::NotFound => {
 						host.error(format!("'{display}': No such file"), 1);
 						return std::ops::ControlFlow::Continue(());
@@ -187,7 +187,7 @@ impl Utility for Strings {
 			match result {
 				Ok(()) => {},
 				Err(ScanError::Cancelled) => return std::ops::ControlFlow::Break(130),
-				Err(ScanError::Read(err)) if omp_vfs::is_cancelled(&err) => {
+				Err(ScanError::Read(err)) if continuum_vfs::is_cancelled(&err) => {
 					return std::ops::ControlFlow::Break(130);
 				},
 				Err(ScanError::Read(err)) => {
@@ -235,7 +235,7 @@ fn normalize_argv(argv: Vec<OsString>) -> Vec<OsString> {
 	if let Some(program) = argv.first() {
 		out.push(program.clone());
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(index < argv.len()) {
 			return Some(());
 		}
@@ -463,7 +463,7 @@ impl Config {
 		let mut radix = None;
 		let mut encoding = b's';
 		let mut unicode = Unicode::Default;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(events), |(_, event)| -> Result<std::ops::ControlFlow<_>, Exit> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(events), |(_, event)| -> Result<std::ops::ControlFlow<_>, Exit> {
 			match event {
 				Event::Help => return Ok(std::ops::ControlFlow::Break(Err(Exit::Help))),
 				Event::Bytes(value) => min = parse_min(value).map_err(Exit::Fatal)?,
@@ -572,7 +572,7 @@ fn parse_min(arg: &OsStr) -> Result<usize, String> {
 	let mut end = digits;
 	let mut value: u64 = 0;
 	let mut overflow = false;
-	omp_continuum::unfold(|| match bytes.get(end).and_then(|&byte| char::from(byte).to_digit(radix)) {
+	continuum_kernel::unfold(|| match bytes.get(end).and_then(|&byte| char::from(byte).to_digit(radix)) {
 		Some(digit) => {
 		match value.checked_mul(u64::from(radix)).and_then(|value| value.checked_add(u64::from(digit))) {
 			Some(next) => value = next,
@@ -636,7 +636,7 @@ impl<R: Read> Source<'_, R> {
 		self.buf.copy_within(self.pos..self.len, 0);
 		self.len -= self.pos;
 		self.pos = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.len < want && !self.eof) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -753,11 +753,11 @@ fn scan_plain<R: Read, W: Write>(
 	run: &mut Vec<u8>,
 ) -> Scan {
 	let encoding = config.encoding;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 		let start = source.address;
 		run.clear();
 		// `Some` answers for the whole pass before a full run was collected.
-		let short = omp_continuum::try_unfold(
+		let short = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<Option<std::ops::ControlFlow<()>>>, ScanError> {
 				if run.len() >= config.min {
 					return Ok(std::ops::ControlFlow::Break(None));
@@ -779,7 +779,7 @@ fn scan_plain<R: Read, W: Write>(
 		write_prefix(out, config, name, start).map_err(ScanError::Write)?;
 		out.write_all(run).map_err(ScanError::Write)?;
 		if encoding == Encoding::Byte {
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				source.fill(1)?;
 				let pending = &source.buf[source.pos..source.len];
 				if pending.is_empty() {
@@ -798,7 +798,7 @@ fn scan_plain<R: Read, W: Write>(
 				Ok(std::ops::ControlFlow::Continue(()))
 			})?;
 		} else {
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				let Some(value) = source.next_char(encoding)? else {
 					return Ok(std::ops::ControlFlow::Break(()));
 				};
@@ -830,13 +830,13 @@ fn scan_unicode<R: Read, W: Write>(
 ) -> Scan {
 	let invalid = config.unicode == Unicode::Invalid;
 	let mut address: u64 = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 		let mut read: u64 = 0;
 		let mut start: i64 = 0;
 		let mut chars = 0usize;
 		let mut at_eof = false;
 		run.clear();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 			if chars >= config.min {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -916,7 +916,7 @@ fn scan_unicode<R: Read, W: Write>(
 			write_prefix(out, config, name, address.wrapping_add_signed(start))
 				.map_err(ScanError::Write)?;
 			let mut at = 0;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				if at >= run.len() {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -929,7 +929,7 @@ fn scan_unicode<R: Read, W: Write>(
 				}
 				Ok(std::ops::ControlFlow::Continue(()))
 			})?;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ScanError> {
 				let Some(lead) = source.unicode_byte(putback, &mut read)? else {
 					at_eof = true;
 					return Ok(std::ops::ControlFlow::Break(()));

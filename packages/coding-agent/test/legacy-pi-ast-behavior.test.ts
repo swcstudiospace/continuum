@@ -3,8 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as url from "node:url";
-import { __rewriteLegacyExtensionSourceForTests } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { __rewriteLegacyExtensionSourceForTests } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 let rewriteRoot: string;
 let rewriteImporter: string;
@@ -13,7 +13,7 @@ let requireTarget: string;
 
 beforeAll(async () => {
 	// realpath: rewritten specifiers are canonical (macOS /var ↔ /private/var).
-	rewriteRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-legacy-ast-rewrite-")));
+	rewriteRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-legacy-ast-rewrite-")));
 	const dependencyDir = path.join(rewriteRoot, "node_modules", "tracked-dep");
 	await fs.mkdir(dependencyDir, { recursive: true });
 	await Bun.write(

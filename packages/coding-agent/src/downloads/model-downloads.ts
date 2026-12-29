@@ -5,7 +5,7 @@
  * side-runtime installs (`pkg@version`) shown as the current step.
  */
 import { type DownloadProgressUpdate, type DownloadTracker, trackDownload } from "./activity";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Structural subset of the tiny/STT/TTS worker progress events. */
 export interface ModelLoadProgressEvent {

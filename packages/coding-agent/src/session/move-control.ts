@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { relativePathWithinNormalizedRoot } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { relativePathWithinNormalizedRoot } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const SESSION_LEASES_KIND = "session-leases";
 

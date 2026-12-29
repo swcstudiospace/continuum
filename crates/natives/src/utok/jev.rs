@@ -267,7 +267,7 @@ fn refine_newline_run(
 			.map_or(end, |i| limit + i)
 	};
 	let mut buf = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if k <= start {
 			return Some(start);
 		}
@@ -336,7 +336,7 @@ fn truncate_nfc(units: &[u16], max_tokens: u32) -> usize {
 	// A prefix that normalizes past `bound` shares the normalized text's
 	// pieces up to `bound`, which already exceed the budget.
 	let mut bound = c.end;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bound < norm.len() && is_ws(norm[bound - 1])) {
 			return Some(());
 		}
@@ -451,7 +451,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 	PieceMemo::with(|memo| {
 		let mut tokens = 0u32;
 		let mut pos = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if pos >= norm.len() {
 				return Some(());
 			}
@@ -496,7 +496,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 			if splits_pair(units, from + k) {
 				return std::ops::ControlFlow::Continue(());
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if segments[seg - 1].0 < k {
 					return Some(());
 				}
@@ -538,7 +538,7 @@ fn nfc_window_cut(units: &[u16], from: usize, last: usize, budget: u32) -> usize
 			);
 			let mut count = before;
 			let mut pos = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pos < tail.len() && count <= budget) {
 					return Some(());
 				}
@@ -596,13 +596,13 @@ fn for_each_nfc_segment(units: &[u16], mut f: impl FnMut(Range<usize>, &[u16]) -
 	};
 	let mut buf = Vec::new();
 	let mut pos = 0;
-	let _ = omp_continuum::unfold(|| {
+	let _ = continuum_kernel::unfold(|| {
 		if pos >= units.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let (first, step) = decode(units, pos);
 		let mut end = pos + step;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if end >= units.len() {
 				return Some(());
 			}
@@ -687,7 +687,7 @@ fn refine_short_piece(
 	memo: &mut PieceMemo,
 ) -> usize {
 	let mut pos = bpe::prev_u16_boundary(units, end);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if pos <= start {
 			return Some(start);
 		}
@@ -753,14 +753,14 @@ fn stream_long_piece(
 	let mut carry_len = 0usize;
 	let mut utf8_tmp = [0u8; char::MAX_LEN_UTF8];
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		chunk_bounds.clear();
 		if carry_len > 0 {
 			// Trailing bytes of a multi-byte scalar that straddled the prior
 			// 512-byte boundary complete that scalar at `u16_pos`.
 			chunk_bounds.push((u16_pos, carry_len));
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(chunk_buf.len() < WINDOW && u16_pos < end) {
 				return Some(());
 			}

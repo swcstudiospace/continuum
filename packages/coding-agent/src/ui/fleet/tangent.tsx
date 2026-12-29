@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * A tangent's card (`omp.tan.note`, Tern only): a `/tan` agent in Main's transcript, built after
+ * A tangent's card (`continuum.tan.note`, Tern only): a `/tan` agent in Main's transcript, built after
  * the `/btw` note. Its head is `tan`, the tangent's name, then what it was asked and its clock
  * while it runs, the receipt's facts once it settled (`✓ finished · 3m · 32K tok · $0.83`). Under
  * it, while it runs, one live line (the call in flight) or the last lines it thinks or writes; once
@@ -10,8 +10,8 @@
  * A click on the head points the composer at the tangent (`tan.focus=<id>`), and the card the
  * composer talks to rings; every control sends `tan.<verb>=<id>` (`modes/tangents` runs them).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { reportLine } from "../../utils/render-utils";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { TRAY_GLYPHS } from "../dock/tray";
@@ -107,7 +107,7 @@ function foldedSpans(card: TanCard, obfuscator: SecretObfuscator | undefined): T
 
 /** The live line's pulse. */
 function Pulse(): JSXNode {
-	return <text key="pulse" role="omp.tan.note.pulse" spans={PULSE} wrap="none" />;
+	return <text key="pulse" role="continuum.tan.note.pulse" spans={PULSE} wrap="none" />;
 }
 
 /** Under the head: the live line while it runs, the report and its buttons once it settled. */
@@ -119,12 +119,12 @@ function TanNoteBody(props: {
 	switch (body.kind) {
 		case "call":
 			return (
-				<row key="live" role="omp.tan.note.call" align="center" gap="sm">
+				<row key="live" role="continuum.tan.note.call" align="center" gap="sm">
 					<Pulse />
-					<text key="tool" role="omp.tan.note.call.tool" text={body.tool} wrap="none" />
+					<text key="tool" role="continuum.tan.note.call.tool" text={body.tool} wrap="none" />
 					<text
 						key="detail"
-						role="omp.tan.note.call.detail"
+						role="continuum.tan.note.call.detail"
 						spans={[{ s: "dim", t: body.text }]}
 						wrap="none"
 						truncate="end"
@@ -136,22 +136,27 @@ function TanNoteBody(props: {
 			);
 		case "stream":
 			return (
-				<col key="live" role="omp.tan.note.stream" gap="xs">
-					<row key="phase" role="omp.tan.note.phase" align="center" gap="sm">
+				<col key="live" role="continuum.tan.note.stream" gap="xs">
+					<row key="phase" role="continuum.tan.note.phase" align="center" gap="sm">
 						<Pulse />
 						<text key="label" text={PHASES[body.phase]} wrap="none" />
 					</row>
 					{/* The window shows the tail's last lines: it anchors the text at its bottom and clips the rest. */}
-					<col key="window" role="omp.tan.note.window">
-						<text key="tail" role="omp.tan.note.tail" text={body.text} wrap="word" />
+					<col key="window" role="continuum.tan.note.window">
+						<text key="tail" role="continuum.tan.note.tail" text={body.text} wrap="word" />
 					</col>
 				</col>
 			);
 		case "idle":
 			return (
-				<row key="live" role="omp.tan.note.call" align="center" gap="sm">
+				<row key="live" role="continuum.tan.note.call" align="center" gap="sm">
 					<Pulse />
-					<text key="detail" role="omp.tan.note.call.detail" spans={[{ s: "dim", t: body.text }]} wrap="none" />
+					<text
+						key="detail"
+						role="continuum.tan.note.call.detail"
+						spans={[{ s: "dim", t: body.text }]}
+						wrap="none"
+					/>
 				</row>
 			);
 		case "report": {
@@ -161,14 +166,18 @@ function TanNoteBody(props: {
 					(failed ? (
 						<text
 							key="report"
-							role="omp.tan.note.error"
+							role="continuum.tan.note.error"
 							wrap="word"
 							spans={[{ s: "error", t: providerDisplayText(body.text, props.obfuscator?.()) }]}
 						/>
 					) : (
-						<md key="report" role="omp.tan.note.report" {...providerMarkdown(body.text, props.obfuscator?.())} />
+						<md
+							key="report"
+							role="continuum.tan.note.report"
+							{...providerMarkdown(body.text, props.obfuscator?.())}
+						/>
 					)),
-				<row key="acts" role="omp.tan.note.acts" align="center" gap="xs">
+				<row key="acts" role="continuum.tan.note.acts" align="center" gap="xs">
 					<button key="open" text="Open chat" size="sm" actions={{ click: `tan.open=${id}` }} />
 					{body.text !== "" && !failed && (
 						<button key="copy" text="Copy" size="sm" actions={{ click: `tan.copy=${id}` }} />
@@ -194,7 +203,7 @@ export function TanNote(props: {
 		return (
 			<row
 				key={card.key}
-				role="omp.tan.note.folded"
+				role="continuum.tan.note.folded"
 				status={card.status}
 				align="center"
 				gap="sm"
@@ -204,7 +213,7 @@ export function TanNote(props: {
 				<icon key="chev" name="chev-r" />
 				<text
 					key="line"
-					role="omp.tan.note.line"
+					role="continuum.tan.note.line"
 					lines={1}
 					truncate="end"
 					spans={[...tagSpans(id), { t: "  " }, ...foldedSpans(card, props.obfuscator?.())]}
@@ -214,31 +223,37 @@ export function TanNote(props: {
 		);
 	}
 	const tool = (key: string, name: string, title: string) => (
-		<icon key={key} role="omp.tan.note.tool" name={name} title={title} actions={{ click: `tan.${key}=${id}` }} />
+		<icon
+			key={key}
+			role="continuum.tan.note.tool"
+			name={name}
+			title={title}
+			actions={{ click: `tan.${key}=${id}` }}
+		/>
 	);
 	const status = card.status;
 	return (
 		<col
 			key={card.key}
-			role={card.focused ? "omp.tan.note.active" : "omp.tan.note"}
+			role={card.focused ? "continuum.tan.note.active" : "continuum.tan.note"}
 			status={status}
 			gap="sm"
 			actions={card.focused ? { outside: `tan.blur=${id}` } : {}}
 		>
 			<row
 				key="head"
-				role="omp.tan.note.head"
+				role="continuum.tan.note.head"
 				align="center"
 				gap="sm"
 				title={id === undefined ? undefined : card.focused ? "Back to Main" : `Message ${id}`}
 				actions={id === undefined ? {} : { click: `tan.focus=${id}` }}
 			>
-				<text key="name" role="omp.tan.note.name" spans={tagSpans(id)} wrap="none" />
-				{id === undefined && <spinner key="naming" role="omp.tan.note.naming" style="dots" />}
+				<text key="name" role="continuum.tan.note.name" spans={tagSpans(id)} wrap="none" />
+				{id === undefined && <spinner key="naming" role="continuum.tan.note.naming" style="dots" />}
 				{status === "running" ? (
 					<text
 						key="work"
-						role="omp.tan.note.work"
+						role="continuum.tan.note.work"
 						spans={[{ s: "dim", t: card.work }]}
 						wrap="none"
 						truncate="end"
@@ -248,7 +263,7 @@ export function TanNote(props: {
 				) : (
 					<text
 						key="facts"
-						role="omp.tan.note.facts"
+						role="continuum.tan.note.facts"
 						spans={[verbSpan(status), ...(card.meta ? [{ s: "dim", t: ` · ${card.meta}` }] : [])]}
 						wrap="none"
 						truncate="end"
@@ -258,7 +273,7 @@ export function TanNote(props: {
 				)}
 				{running && card.age !== undefined && <elapsed key="clock" age={card.age} format="short" />}
 				{id !== undefined && (
-					<row key="tools" role="omp.tan.note.tools" align="center" gap="xs">
+					<row key="tools" role="continuum.tan.note.tools" align="center" gap="xs">
 						{running && tool("open", "open", "Open its chat")}
 						{running && tool("stop", "stop", "Stop it")}
 						{tool("fold", "x", "Fold to one line")}

@@ -3,7 +3,7 @@ use std::{
 	sync::atomic::{self, AtomicUsize},
 };
 
-use omp_vfs::testing::MemFs;
+use continuum_vfs::testing::MemFs;
 
 use super::*;
 

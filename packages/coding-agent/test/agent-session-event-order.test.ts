@@ -6,11 +6,11 @@
  * error. Subscribers must see events in emission order.
  */
 import { afterEach, expect, it, vi } from "bun:test";
-import type { ToolCall } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import type { ToolCall } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 import { useSessionHarness } from "./helpers/agent-session-9";
 
 const h = useSessionHarness();

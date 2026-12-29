@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	isOpenAIReasoningEffort,
 	isOpenAIServiceTier,
@@ -44,7 +44,7 @@ import {
 	storeGeminiToolCallSignature,
 } from "./openai-completions";
 import { coerceNullMessageContentInPlace } from "./openai-shared";
-import { type Returned, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forAwait, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type { ParsedRequest };
 

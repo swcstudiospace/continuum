@@ -1,26 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { convertMessageToLlm } from "@oh-my-pi/pi-agent-core/compaction";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { convertMessageToLlm } from "@swcstudio/continuum-agent-core/compaction";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	DEFAULT_IDLE_COMPACTION_METHOD_ORDER,
 	resolveIdleCompactionPlan,
-} from "@oh-my-pi/pi-coding-agent/session/compaction";
-import { cfgCompaction } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { IdleMaintenance } from "@oh-my-pi/pi-coding-agent/session/idle-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SHAKE_DELTA_TYPE } from "@oh-my-pi/pi-coding-agent/session/shake-delta";
+} from "@swcstudio/continuum-coding-agent/session/compaction";
+import { cfgCompaction } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { IdleMaintenance } from "@swcstudio/continuum-coding-agent/session/idle-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SHAKE_DELTA_TYPE } from "@swcstudio/continuum-coding-agent/session/shake-delta";
 import {
 	IDLE_COMPACTION_MARKER_MESSAGE_TYPE,
 	isIdleCompactionMarkerInfo,
-} from "@oh-my-pi/pi-coding-agent/session/compaction/labels";
-import * as spotlightAccess from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import { type SpotlightSessionAccess, spotlightSessionAccess } from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import { SpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/client";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/compaction/labels";
+import * as spotlightAccess from "@swcstudio/continuum-coding-agent/spotlight/access";
+import {
+	type SpotlightSessionAccess,
+	spotlightSessionAccess,
+} from "@swcstudio/continuum-coding-agent/spotlight/access";
+import { SpotlightClient } from "@swcstudio/continuum-coding-agent/spotlight/client";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import { assistantMessage, useSessionHarness, userMessage } from "./helpers/agent-session-8";
 
 const IDLE_TIMEOUT_MS = 60_000;

@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type MCPServer, mcpCapability } from "@oh-my-pi/pi-coding-agent/capability/mcp";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type MCPServer, mcpCapability } from "@swcstudio/continuum-coding-agent/capability/mcp";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 const ENV: Record<string, string> = {
-	PI_MCP_URL: "https://mcp.example.com",
-	PI_MCP_HEADER: "Bearer test-token",
-	PI_MCP_ENV: "env-value",
-	PI_OAUTH_TOKEN_URL: "https://provider.example/token",
-	PI_OAUTH_CLIENT_ID: "oauth-client-id",
-	PI_OAUTH_REDIRECT_URI: "https://public.example/oauth/callback",
+	CONTINUUM_MCP_URL: "https://mcp.example.com",
+	CONTINUUM_MCP_HEADER: "Bearer test-token",
+	CONTINUUM_MCP_ENV: "env-value",
+	CONTINUUM_OAUTH_TOKEN_URL: "https://provider.example/token",
+	CONTINUUM_OAUTH_CLIENT_ID: "oauth-client-id",
+	CONTINUUM_OAUTH_REDIRECT_URI: "https://public.example/oauth/callback",
 };
 
 /** `${NAME}` placeholder the loader expands from the environment. */
@@ -22,7 +22,7 @@ describe("MCP config discovery", () => {
 	let tmp: TempDir;
 
 	beforeEach(() => {
-		tmp = TempDir.createSync("omp-mcp-json-");
+		tmp = TempDir.createSync("continuum-mcp-json-");
 		for (const key in ENV) {
 			original[key] = process.env[key];
 			process.env[key] = ENV[key];
@@ -46,27 +46,30 @@ describe("MCP config discovery", () => {
 		const servers = await load("mcp-json", {
 			"mcp.json": {
 				figma: {
-					url: `${envRef("PI_MCP_URL")}/mcp`,
-					headers: { Authorization: envRef("PI_MCP_HEADER") },
-					env: { MCP_VALUE: envRef("PI_MCP_ENV") },
-					auth: { type: "oauth", tokenUrl: envRef("PI_OAUTH_TOKEN_URL") },
-					oauth: { clientId: envRef("PI_OAUTH_CLIENT_ID"), callbackPort: 4317 },
+					url: `${envRef("CONTINUUM_MCP_URL")}/mcp`,
+					headers: { Authorization: envRef("CONTINUUM_MCP_HEADER") },
+					env: { MCP_VALUE: envRef("CONTINUUM_MCP_ENV") },
+					auth: { type: "oauth", tokenUrl: envRef("CONTINUUM_OAUTH_TOKEN_URL") },
+					oauth: { clientId: envRef("CONTINUUM_OAUTH_CLIENT_ID"), callbackPort: 4317 },
 				},
 			},
 			".mcp.json": {
-				slack: { url: "https://slack.example.com/mcp", oauth: { redirectUri: envRef("PI_OAUTH_REDIRECT_URI") } },
+				slack: {
+					url: "https://slack.example.com/mcp",
+					oauth: { redirectUri: envRef("CONTINUUM_OAUTH_REDIRECT_URI") },
+				},
 			},
 		});
 
 		const { url, headers, env, auth, oauth } = servers.get("figma")!;
 		expect({ url, headers, env, auth, oauth }).toEqual({
 			url: "https://mcp.example.com/mcp",
-			headers: { Authorization: ENV.PI_MCP_HEADER },
-			env: { MCP_VALUE: ENV.PI_MCP_ENV },
-			auth: { type: "oauth", tokenUrl: ENV.PI_OAUTH_TOKEN_URL },
-			oauth: { clientId: ENV.PI_OAUTH_CLIENT_ID, callbackPort: 4317 },
+			headers: { Authorization: ENV.CONTINUUM_MCP_HEADER },
+			env: { MCP_VALUE: ENV.CONTINUUM_MCP_ENV },
+			auth: { type: "oauth", tokenUrl: ENV.CONTINUUM_OAUTH_TOKEN_URL },
+			oauth: { clientId: ENV.CONTINUUM_OAUTH_CLIENT_ID, callbackPort: 4317 },
 		});
-		expect(servers.get("slack")?.oauth).toEqual({ redirectUri: ENV.PI_OAUTH_REDIRECT_URI });
+		expect(servers.get("slack")?.oauth).toEqual({ redirectUri: ENV.CONTINUUM_OAUTH_REDIRECT_URI });
 		expect(servers.get("slack")?.auth).toBeUndefined();
 	});
 

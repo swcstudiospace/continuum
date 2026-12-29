@@ -17,13 +17,13 @@ def _make_browser():
                 flags += "m"
             if value.flags & re.DOTALL:
                 flags += "s"
-            return {"__omp_re": {"source": value.pattern, "flags": flags}}
+            return {"__continuum_re": {"source": value.pattern, "flags": flags}}
         # Patterns nested in dicts and lists (`requests(filter=re.compile(...))` inside options) are encoded too.
         if isinstance(value, dict):
             encoded = {key: _encode_arg(item) for key, item in value.items()}
             # A dict already shaped like a marker (page data can be) is sent as a literal, never run.
-            if len(encoded) == 1 and next(iter(encoded)) in ("__omp_fn", "__omp_re", "__omp_lit"):
-                return {"__omp_lit": encoded}
+            if len(encoded) == 1 and next(iter(encoded)) in ("__continuum_fn", "__continuum_re", "__continuum_lit"):
+                return {"__continuum_lit": encoded}
             return encoded
         if isinstance(value, (list, tuple)):
             return [_encode_arg(item) for item in value]
@@ -47,7 +47,7 @@ def _make_browser():
 
     # `quiet`: the caller returns the structured value, so its listing (page URLs with tokens) is not printed.
     async def _invoke(action, options, quiet=False):
-        response = await _omp_prelude(
+        response = await _continuum_prelude(
             "browser",
             {
                 **{

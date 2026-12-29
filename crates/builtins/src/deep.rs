@@ -28,7 +28,7 @@ impl Drop for Restore {
 struct Stack(Vec<Frame<'static>>);
 
 impl Drop for Stack {
-	fn drop(&mut self) { omp_continuum::unfold(|| {
+	fn drop(&mut self) { continuum_kernel::unfold(|| {
 		if !(self.0.pop().is_some()) {
 			return Some(());
 		}
@@ -55,7 +55,7 @@ pub(crate) unsafe fn run<F: Future>(f: F) -> F::Output {
 	let mut root = pin!(f);
 	let mut stack = Stack::default();
 	let mut cx = Context::from_waker(Waker::noop());
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let child = if let Some(frame) = stack.0.last_mut() {
 			let (status, child) = poll_chunk(frame.as_mut(), &mut cx);
 			if status.is_ready() {

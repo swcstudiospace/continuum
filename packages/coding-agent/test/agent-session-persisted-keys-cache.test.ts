@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { UserMessage } from "@oh-my-pi/pi-ai";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { UserMessage } from "@swcstudio/continuum-ai";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { useSessionHarness } from "./helpers/agent-session-9";
 

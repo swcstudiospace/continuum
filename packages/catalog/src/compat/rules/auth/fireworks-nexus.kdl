@@ -10,13 +10,13 @@ auth "fireworks-nexus" {
 		pkce #true
 		authorize-params {
 			client "nexus-cli"
-			host "omp"
+			host "continuum"
 		}
 		// The registered redirect is http://localhost:18000/callback; any loopback port is accepted.
 		callback port=18000 path="/callback"
 		token url="https://app.fireworks.ai/api/v2/nexus/cli/token" body="json" {
 			params {
-				display_name "omp"
+				display_name "continuum"
 			}
 		}
 		credential {

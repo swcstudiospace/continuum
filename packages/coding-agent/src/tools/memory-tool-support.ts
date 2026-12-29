@@ -1,5 +1,5 @@
 /** Backend plumbing shared by the long-term memory tools (retain, recall, reflect, memory_edit). */
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import { isHindsightConfigured, loadHindsightConfig } from "../hindsight/config";
 import type { HindsightSessionState } from "../hindsight/state";
 import { cfgMemoryBackend } from "../memory-backend/settings";

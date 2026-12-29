@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { adaptSchemaForStrict, toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { ToolChoiceQueue } from "@oh-my-pi/pi-coding-agent/session/tool-choice-queue";
-import { createTools, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { adaptSchemaForStrict, toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { ToolChoiceQueue } from "@swcstudio/continuum-coding-agent/session/tool-choice-queue";
+import { createTools, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 type InvokedToolResult = { content: Array<{ type: string; text?: string }>; details?: unknown; isError?: boolean };
 type PreviewDetails = {

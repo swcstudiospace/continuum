@@ -1,5 +1,5 @@
-import { escapeJsonLineBreakers, stringifyJsonLine } from "@oh-my-pi/pi-utils/json";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { escapeJsonLineBreakers, stringifyJsonLine } from "@swcstudio/continuum-utils/json";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import type { RpcChunkFrame } from "./rpc-types";
 import {
 	type Break,
@@ -10,8 +10,8 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 /** Maximum UTF-8 size of one newline-delimited RPC frame, including the newline. */
 export const MAX_RPC_FRAME_BYTES = 1024 * 1024;
@@ -23,7 +23,7 @@ const RPC_CHUNK_PAYLOAD_BYTES = 256 * 1024;
 export type RpcProtocolVersion = 1 | 2;
 
 /** Stands in for a `message_update`'s shared snapshot while its frame skeleton serializes. */
-const SHARED_MESSAGE_PLACEHOLDER = `\u0000omp-rpc-shared-message-${crypto.randomUUID()}\u0000`;
+const SHARED_MESSAGE_PLACEHOLDER = `\u0000continuum-rpc-shared-message-${crypto.randomUUID()}\u0000`;
 const SHARED_MESSAGE_PLACEHOLDER_JSON = JSON.stringify(SHARED_MESSAGE_PLACEHOLDER);
 
 /**

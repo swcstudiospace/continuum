@@ -12,18 +12,18 @@
  * via one `git apply --cached`.
  */
 import * as path from "node:path";
-import { judgeQuestions } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import type { VcsHunkSelection } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { isEnoent, logger, toError } from "@oh-my-pi/pi-utils";
+import { judgeQuestions } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import type { VcsHunkSelection } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { isEnoent, logger, toError } from "@swcstudio/continuum-utils";
 import { parseFileDiffs, parseFileHunks } from "../../commit/git/diff";
 import { openStandaloneJudge } from "../../judgment/standalone";
 import questionFile from "../../prompts/judge/git-stage.json" with { type: "json" };
 import { mapWithConcurrencyLimitAllSettled } from "../../task/parallel";
 import type { ChangedFile } from "./model/state";
 import type { AiStageOutcome } from "./model/git-tui";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Judgments in flight at once; System One requests are stateless, so the tree is classified as one wave. */
 const CONCURRENCY = 64;

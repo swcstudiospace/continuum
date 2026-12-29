@@ -1,5 +1,5 @@
 import { ArchiveError } from "../error";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const FRAME_SIZE = 32 * 1024;
 const MIN_MATCH = 2;

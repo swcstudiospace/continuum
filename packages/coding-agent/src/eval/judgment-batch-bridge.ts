@@ -16,8 +16,8 @@
  * batch survives kernel resets (`attach(id)`) until `close()` or its owner
  * session releases it.
  */
-import type { ImageContent, JudgmentState, Question } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import type { ImageContent, JudgmentState, Question } from "@swcstudio/continuum-ai";
+import { isRecord, logger, Snowflake } from "@swcstudio/continuum-utils";
 import { formatCost } from "../modes/view-model/overlays/agent-hub-renderer";
 import type { ChainJudge } from "../judgment";
 import { MAIN_AGENT_ID } from "../registry/agent-registry";
@@ -44,7 +44,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Synthetic bridge name reserved for the `judge_batch()` helper across both runtimes. */
 export const EVAL_JUDGMENT_BATCH_BRIDGE_NAME = "__judge_batch__";

@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
-import { Process, RunTrace, Shell, type ShellJobEvent, type ShellJobInfo } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { isShellTrace } from "@oh-my-pi/pi-wire";
+import { Process, RunTrace, Shell, type ShellJobEvent, type ShellJobInfo } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { isShellTrace } from "@swcstudio/continuum-wire";
 
 it("cancels a disowned nohup unit during another native run without disturbing its sibling or root", async () => {
-	const dir = TempDir.createSync("omp-unit-transport-");
+	const dir = TempDir.createSync("continuum-unit-transport-");
 	const shell = new Shell();
 	const exits = new Map<number, ShellJobEvent>();
 	const waiters = new Map<number, (event: ShellJobEvent) => void>();
@@ -126,7 +126,7 @@ function nextSettlement(shell: Shell): Promise<ShellJobEvent> {
 }
 
 it("keeps waited children's output in the settled background group's stream", async () => {
-	using dir = TempDir.createSync("omp-nested-job-");
+	using dir = TempDir.createSync("continuum-nested-job-");
 	const shell = new Shell();
 	const settled = nextSettlement(shell);
 	try {
@@ -154,7 +154,7 @@ it("keeps waited children's output in the settled background group's stream", as
 });
 
 it("keeps a surviving child's later output out of its settled parent's stream", async () => {
-	using dir = TempDir.createSync("omp-surviving-job-");
+	using dir = TempDir.createSync("continuum-surviving-job-");
 	const shell = new Shell();
 	const parentDone = nextSettlement(shell);
 	try {

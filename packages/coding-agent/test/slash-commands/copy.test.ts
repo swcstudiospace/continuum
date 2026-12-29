@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import * as opener from "@oh-my-pi/pi-coding-agent/utils/open";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import * as opener from "@swcstudio/continuum-coding-agent/utils/open";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { tuiSlash } from "../helpers/codingagen-29";
 
 const text = (body: string) =>

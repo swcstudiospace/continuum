@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { readModelCache, writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { Model, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { readModelCache, writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { testModel } from "./helpers/uai7";
 
 const TTL_MS = 24 * 60 * 60 * 1000;

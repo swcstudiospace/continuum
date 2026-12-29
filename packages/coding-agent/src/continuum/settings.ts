@@ -1,4 +1,4 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { register } from "../config/registry";
 
 const DECISIONS: ReadonlySet<unknown> = new Set(["allow", "ask", "deny"]);

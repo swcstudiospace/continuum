@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { CLI_NAME, normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
+import { CLI_NAME, normalizeProfileName } from "@swcstudio/continuum-utils/dirs";
 import { quotePosixArgument } from "../utils/shell-quote";
 
 export type ProfileAliasShell = "bash" | "zsh" | "fish" | "powershell" | "pwsh";
@@ -123,7 +123,7 @@ const SHELLS: Record<ProfileAliasShell, ShellSpec> = {
 				env.XDG_CONFIG_HOME ? toPosix(env.XDG_CONFIG_HOME) : posixJoinUnc(toPosix(homeDir), ".config"),
 				"fish",
 				"conf.d",
-				"omp-profiles.fish",
+				"continuum-profiles.fish",
 			),
 		body: (aliasName, profile, command) => [
 			`function ${aliasName} --wraps ${CLI_NAME} --description 'Continuum profile ${profile}'`,
@@ -189,7 +189,7 @@ function normalizeShellName(
 export function resolveProfileAliasCommandFromProcess({
 	argv = process.argv,
 	cwd = process.cwd(),
-	compiled = process.env.PI_COMPILED === "true",
+	compiled = process.env.CONTINUUM_COMPILED === "true",
 }: ProfileAliasProcessOptions = {}): ProfileAliasCommand {
 	const [runtime, script] = argv;
 	if (compiled || !runtime || !script || !/\.[cm]?[jt]s$/.test(script)) return DEFAULT_ALIAS_COMMAND;
@@ -208,23 +208,33 @@ export function resolveProfileAliasCommandFromProcess({
 }
 
 function upsertBlock(content: string, aliasName: string, body: string[]): string {
-	const start = `# >>> omp profile alias: ${aliasName} >>>`;
-	const end = `# <<< omp profile alias: ${aliasName} <<<`;
+	const start = `# >>> continuum profile alias: ${aliasName} >>>`;
+	const end = `# <<< continuum profile alias: ${aliasName} <<<`;
 	const block = [start, ...body, end].join("\n");
-	const startIndex = content.indexOf(start);
+	// A block written under the earlier name is replaced in place, never duplicated.
+	let found = start;
+	let foundEnd = end;
+	if (!content.includes(start)) {
+		const legacy = `# >>> omp profile alias: ${aliasName} >>>`; // rename:keep
+		if (content.includes(legacy)) {
+			found = legacy;
+			foundEnd = `# <<< omp profile alias: ${aliasName} <<<`; // rename:keep
+		}
+	}
+	const startIndex = content.indexOf(found);
 	if (startIndex === -1) {
 		const trimmed = content.replace(/\s*$/, "");
 		return `${trimmed}${trimmed ? "\n\n" : ""}${block}\n`;
 	}
-	const endIndex = content.indexOf(end, startIndex + start.length);
+	const endIndex = content.indexOf(foundEnd, startIndex + found.length);
 	if (endIndex === -1) {
 		throw new Error(
-			`Found "${start}" without a matching "${end}" in the shell config. ` +
+			`Found "${found}" without a matching "${foundEnd}" in the shell config. ` +
 				`The managed alias block is malformed; remove the stale marker line and rerun --alias.`,
 		);
 	}
 	const prefix = content.slice(0, startIndex).replace(/[\t ]*\n?$/, "");
-	const suffix = content.slice(endIndex + end.length).replace(/^\n?/, "");
+	const suffix = content.slice(endIndex + foundEnd.length).replace(/^\n?/, "");
 	return [prefix, block, suffix].filter(Boolean).join("\n\n").replace(/\n*$/, "\n");
 }
 
@@ -249,9 +259,19 @@ export async function installProfileAlias(options: ProfileAliasInstallOptions): 
 	const shell = normalizeShellName(options.shellPath ?? env.SHELL, platform, env);
 	const spec = SHELLS[shell];
 	const aliasName = validateAliasName(options.aliasName, shell);
-	const configPath = spec.configPath({ homeDir, platform, env });
+	let configPath = spec.configPath({ homeDir, platform, env });
 	const command = options.command ?? DEFAULT_ALIAS_COMMAND;
-	const current = await (options.readFile ?? readProfileAliasConfigFile)(configPath);
+	const read = options.readFile ?? readProfileAliasConfigFile;
+	let current = await read(configPath);
+	if (shell === "fish") {
+		// conf.d is sourced in name order, so a block left in the earlier file would override this one: rewrite it there.
+		const legacyPath = `${path.posix.dirname(configPath)}/omp-profiles.fish`; // rename:keep
+		const legacy = await read(legacyPath);
+		if (legacy.includes(` profile alias: ${aliasName} >>>`)) {
+			configPath = legacyPath;
+			current = legacy;
+		}
+	}
 	const updated = upsertBlock(current, aliasName, spec.body(aliasName, profile, command));
 	if (options.writeFile) await options.writeFile(configPath, updated);
 	else await Bun.write(configPath, updated);

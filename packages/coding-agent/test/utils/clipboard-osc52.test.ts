@@ -4,8 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { Buffer } from "node:buffer";
-import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import * as natives from "@oh-my-pi/pi-natives/clipboard";
+import { copyToClipboard } from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import * as natives from "@swcstudio/continuum-natives/clipboard";
 import { type ActiveTerminalHarness, startActiveTerminal } from "../helpers/active-terminal";
 
 const osc52 = (text: string) => `\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`;

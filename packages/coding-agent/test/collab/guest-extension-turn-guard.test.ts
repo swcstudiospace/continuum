@@ -10,23 +10,26 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import type { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { GuestLifecycleEmitter } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/lifecycle-mirror";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import type { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { GuestLifecycleEmitter } from "@swcstudio/continuum-coding-agent/extensibility/extensions/lifecycle-mirror";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { ExtensionUiController } from "@swcstudio/continuum-coding-agent/modes/controllers/extension-ui-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 describe("collab guest extension turn guard", () => {
 	let tempDir: TempDir;

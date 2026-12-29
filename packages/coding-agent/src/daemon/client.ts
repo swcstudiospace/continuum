@@ -1,5 +1,5 @@
 /**
- * Client side of the single per-user omp daemon: one process-shared control
+ * Client side of the single per-user continuum daemon: one process-shared control
  * connection ({@link daemonClient}) plus per-unit tunnels from `attach`.
  *
  * The client spawns the daemon when nothing answers, asks an older daemon to
@@ -10,7 +10,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IpcConnection, spawnBreakaway } from "@oh-my-pi/pi-natives";
+import { IpcConnection, spawnBreakaway } from "@swcstudio/continuum-natives";
 import {
 	filterChildShellEnv,
 	hasFsCode,
@@ -22,8 +22,8 @@ import {
 	postmortem,
 	toError,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
-import { getDotenvProjectDir } from "@oh-my-pi/pi-utils/dotenv-pin";
+} from "@swcstudio/continuum-utils";
+import { getDotenvProjectDir } from "@swcstudio/continuum-utils/dotenv-pin";
 import { resolveCliEntryCmd, resolveWorkerSpawnCmd } from "../subprocess/worker-client";
 import { daemonBuildId } from "./build";
 import { claimDaemonLaunch, liveHandover, noteLaunchedDaemon, startingDaemon } from "./launch";
@@ -54,7 +54,7 @@ import {
 	type UnitSnapshot,
 } from "./protocol";
 import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from "./start-failure";
-import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export { canonicalProjectDir };
 
@@ -791,7 +791,7 @@ class DaemonConnection implements DaemonClient {
 						) {
 							// A recent failed start (ours or any other caller's) holds back the next one.
 							const failure = await readStartFailure();
-							// A record for another endpoint (e.g. a since-fixed OMP_DAEMON_TCP) does not hold this one back.
+							// A record for another endpoint (e.g. a since-fixed CONTINUUM_DAEMON_TCP) does not hold this one back.
 							if (failure && failure.address === daemonAddress() && Date.now() < startRetryAt(failure)) {
 								throw startBackoffError(failure);
 							}
@@ -836,7 +836,7 @@ class DaemonConnection implements DaemonClient {
 
 	/** Ask an older daemon to re-exec into this build, then dial its successor. */
 	async #upgrade(link: Link, token: string): Promise<Link> {
-		logger.debug("Upgrading the omp daemon", { from: link.welcome.daemon.build, to: daemonBuildId() });
+		logger.debug("Upgrading the continuum daemon", { from: link.welcome.daemon.build, to: daemonBuildId() });
 		let accepted = false;
 		try {
 			// This upgrade is part of connecting; waiting for a connection here would await itself.
@@ -877,7 +877,7 @@ class DaemonConnection implements DaemonClient {
 			}
 		}
 		if (isOlderBuild(next.welcome.daemon.build)) {
-			logger.warn("The omp daemon is still an older build after an upgrade", {
+			logger.warn("The continuum daemon is still an older build after an upgrade", {
 				build: next.welcome.daemon.build,
 				client: daemonBuildId(),
 			});
@@ -898,7 +898,7 @@ class DaemonConnection implements DaemonClient {
 		if (this.#upgradeRetryLink !== link) {
 			this.#upgradeRetryLink = link;
 			this.#upgradeRetryDelayMs = UPGRADE_RETRY_MIN_MS;
-			logger.warn("The omp daemon deferred its upgrade while busy; retrying", {
+			logger.warn("The continuum daemon deferred its upgrade while busy; retrying", {
 				build: link.welcome.daemon.build,
 				client: daemonBuildId(),
 			});
@@ -912,7 +912,7 @@ class DaemonConnection implements DaemonClient {
 				result => {
 					if (result.reexec) {
 						// The daemon closes this link; the next connection meets the successor.
-						logger.debug("The omp daemon accepted a deferred upgrade", { from: link.welcome.daemon.build });
+						logger.debug("The continuum daemon accepted a deferred upgrade", { from: link.welcome.daemon.build });
 					} else if (upgradeIsDeferred(result.reason)) {
 						this.#deferUpgrade(link);
 					}
@@ -1209,7 +1209,7 @@ export async function openTunnel(
 	}
 }
 
-/** What {@link registerOnBoard} lists: a process this omp process owns and the daemon only displays. */
+/** What {@link registerOnBoard} lists: a process this continuum process owns and the daemon only displays. */
 export interface BoardEntryInit {
 	kind: string;
 	scope: UnitScope;
@@ -1300,7 +1300,7 @@ function unregisterBoardUnit(client: DaemonConnection, unitId: string): void {
 }
 
 /**
- * List a process this omp process owns on the daemon board (an `external`
+ * List a process this continuum process owns on the daemon board (an `external`
  * unit) until {@link BoardEntry.dispose}. Fire-and-forget: it never spawns
  * the daemon or waits for it. It uses the shared {@link daemonClient} only
  * once that is connected, now or later in this process, and re-registers
@@ -1379,12 +1379,12 @@ const SMOKE_DAEMON_EXIT_MS = 10_000;
 
 /**
  * Point every daemon use of this process at a fresh private runtime dir (and
- * off any `OMP_DAEMON_TCP`), for the distribution smoke test. The returned
+ * off any `CONTINUUM_DAEMON_TCP`), for the distribution smoke test. The returned
  * cleanup closes the shared client, shuts that daemon down, restores the
  * environment, and removes the dir.
  */
 export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-daemon-smoke-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-daemon-smoke-"));
 	const previousDir = process.env[DAEMON_DIR_ENV];
 	const previousTcp = process.env[DAEMON_TCP_ENV];
 	await closeDaemonClient();

@@ -10,8 +10,8 @@
  */
 // A leaf import, not the pi-utils root: RPC hosts bundle this module (via
 // `tiny/text`) for Node, and the root pulls in `bun:sqlite` and `bun:ffi`.
-import { countNewlines, formatCount } from "@oh-my-pi/pi-utils/format";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { countNewlines, formatCount } from "@swcstudio/continuum-utils/format";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum characters emitted by {@link preprocessTinyMessage}. */
 export const MAX_TINY_MESSAGE_CHARS = 2000;

@@ -21,7 +21,7 @@ The advisor is off by default.
 Advisor is enabled (anthropic/claude-sonnet-4-5). Context: 12,400 / 200,000 tokens (6%). Spend: 11,900 input, 480 output, $0.0412.
 ```
 
-`/advisor on` lasts for the current session. To enable the advisor in every session, turn on **Enable Advisor** in `/settings` (**Model** tab), or add this to `~/.omp/agent/config.yml`:
+`/advisor on` lasts for the current session. To enable the advisor in every session, turn on **Enable Advisor** in `/settings` (**Model** tab), or add this to `~/.continuum/agent/config.yml`:
 
 ```yaml
 modelRoles:
@@ -111,8 +111,8 @@ Continuum loads every `WATCHDOG.md` it finds in these places:
 
 | Location | Scope |
 |---|---|
-| `~/.omp/agent/WATCHDOG.md` | All your projects. |
-| `WATCHDOG.md` or `.omp/WATCHDOG.md` in the current directory and each parent up to the repository root | This project. |
+| `~/.continuum/agent/WATCHDOG.md` | All your projects. |
+| `WATCHDOG.md` or `.continuum/WATCHDOG.md` in the current directory and each parent up to the repository root | This project. |
 
 Files add up; the nearest one does not replace the others. A line such as `@docs/security-review.md` imports another file.
 
@@ -120,7 +120,7 @@ Keep the list specific. "Write good code" costs tokens and changes nothing.
 
 ## Run several advisors
 
-One advisor is enough for most work. When you want specialists, for example one for architecture and one for security, run `/advisor configure`. The editor saves a roster to `WATCHDOG.yml`, either at the repository root for this project or in `~/.omp/agent/` for all your projects.
+One advisor is enough for most work. When you want specialists, for example one for architecture and one for security, run `/advisor configure`. The editor saves a roster to `WATCHDOG.yml`, either at the repository root for this project or in `~/.continuum/agent/` for all your projects.
 
 Each advisor in the roster has a name, its own instructions, and optionally its own model, tools, and review cadence:
 

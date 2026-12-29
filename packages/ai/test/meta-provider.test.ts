@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
 import { expectBearerProbe, inspectPayload, loginAttempt, userContext } from "./helpers/uai9";
 
 const model = buildModel(seedModels<"openai-responses">("meta")[0]!);

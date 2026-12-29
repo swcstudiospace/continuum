@@ -1,7 +1,7 @@
-import { LoginCancelledError } from "@oh-my-pi/pi-ai/error";
-import type { OAuthBrowserSessionRequest } from "@oh-my-pi/pi-ai/oauth/types";
-import { logger, withTimeout } from "@oh-my-pi/pi-utils";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
+import { LoginCancelledError } from "@swcstudio/continuum-ai/error";
+import type { OAuthBrowserSessionRequest } from "@swcstudio/continuum-ai/oauth/types";
+import { logger, withTimeout } from "@swcstudio/continuum-utils";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
 import type { Browser } from "puppeteer-core";
 import { gracefulKillTreeOnce } from "../tools/browser/attach";
 import {
@@ -12,7 +12,7 @@ import {
 	removeUserDataDir,
 	stealthIgnoreDefaultArgs,
 } from "../tools/browser/launch";
-import { type Returned, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -34,7 +34,7 @@ export async function captureBrowserSession(
 		const [puppeteer, executablePath] = await untilAborted(lifetime, () =>
 			Promise.all([loadPuppeteer(), ensureSignInChromiumExecutable()]),
 		);
-		userDataDir = await createOwnedProfile("omp-sso-profile-", () => browser);
+		userDataDir = await createOwnedProfile("continuum-sso-profile-", () => browser);
 		lifetime.throwIfAborted();
 		// Do not race launch: retain ownership even if cancellation happens before it resolves.
 		// Unlike general browser tooling, authentication keeps sandbox and TLS checks enabled.

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as crypto from "node:crypto";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
-import { __saveDirsForTests, setProfile } from "@oh-my-pi/pi-utils/dirs";
+import { logger } from "@swcstudio/continuum-utils";
+import { __saveDirsForTests, setProfile } from "@swcstudio/continuum-utils/dirs";
 import {
 	buildResumeArgv,
 	clearProgramResume,
@@ -14,8 +14,11 @@ import {
 	reportProgramResume,
 	resendProgramResume,
 	resetProgramResumeForTests,
-} from "@oh-my-pi/pi-coding-agent/utils/program-resume";
-import { getProgramResumeToken, OSC_7577_TOKEN_ENV } from "@oh-my-pi/pi-coding-agent/utils/program-resume-token";
+} from "@swcstudio/continuum-coding-agent/utils/program-resume";
+import {
+	getProgramResumeToken,
+	OSC_7577_TOKEN_ENV,
+} from "@swcstudio/continuum-coding-agent/utils/program-resume-token";
 import { captureTerminalWrites } from "./helpers/Ucodingagen27";
 
 const SPEC_TOKEN = "dummy-token-replace-me";
@@ -88,7 +91,7 @@ describe("OSC 7577 program resume reporting", () => {
 		initProgramResume({
 			sessionFile: () => state.sessionFile,
 			cwd: () => state.cwd,
-			baseCmd: () => ["/usr/local/bin/omp"],
+			baseCmd: () => ["/usr/local/bin/continuum"],
 			launchArgs: () => launchArgs,
 			nowSeconds: () => state.now,
 		});
@@ -108,7 +111,7 @@ describe("OSC 7577 program resume reporting", () => {
 		expect(process.env[OSC_7577_TOKEN_ENV]).toBeUndefined();
 		expect(getProgramResumeToken()).toBe(SPEC_TOKEN);
 		const first = latest(1);
-		expect(decodeArgv(first.argv)).toEqual(["/usr/local/bin/omp", "--model", "opus"]);
+		expect(decodeArgv(first.argv)).toEqual(["/usr/local/bin/continuum", "--model", "opus"]);
 		expect(Buffer.from(first.cwd, "base64").toString("utf8")).toBe("/tmp/work-a");
 
 		// Calling again with unchanged state emits nothing.
@@ -121,7 +124,7 @@ describe("OSC 7577 program resume reporting", () => {
 		reportProgramResume();
 		const second = latest(2);
 		expect(decodeArgv(second.argv)).toEqual([
-			"/usr/local/bin/omp",
+			"/usr/local/bin/continuum",
 			"--restore",
 			"/tmp/sessions/abc.jsonl",
 			"--model",
@@ -192,13 +195,13 @@ describe("OSC 7577 program resume reporting", () => {
 		initProgramResume({
 			sessionFile: () => state.sessionFile,
 			cwd: () => state.cwd,
-			baseCmd: () => ["/usr/local/bin/omp"],
+			baseCmd: () => ["/usr/local/bin/continuum"],
 			launchArgs: () => state.launchArgs,
 			nowSeconds: () => SPEC_TIME,
 		});
 		expect(writes).toHaveLength(1);
 		expect(decodeArgv(parseOsc7577(writes[0], SPEC_TOKEN).argv)).toEqual([
-			"/usr/local/bin/omp",
+			"/usr/local/bin/continuum",
 			"--restore",
 			path.resolve("/tmp/sessions/moved.jsonl"),
 			"--model",
@@ -211,7 +214,7 @@ describe("OSC 7577 program resume reporting", () => {
 		reportProgramResume();
 		expect(writes).toHaveLength(2);
 		expect(decodeArgv(parseOsc7577(writes[1], SPEC_TOKEN).argv)).toEqual([
-			"/usr/local/bin/omp",
+			"/usr/local/bin/continuum",
 			"--restore",
 			path.resolve("/tmp/sessions/moved.jsonl"),
 			"--model",
@@ -226,10 +229,13 @@ describe("OSC 7577 program resume reporting", () => {
 	it.skipIf(process.platform === "win32")(
 		"keeps the captured token out of native shell commands",
 		async () => {
-			const tokenModule = Bun.resolveSync("@oh-my-pi/pi-coding-agent/utils/program-resume-token", import.meta.dir);
+			const tokenModule = Bun.resolveSync(
+				"@swcstudio/continuum-coding-agent/utils/program-resume-token",
+				import.meta.dir,
+			);
 			const script = `
 				import { captureProgramResumeToken } from ${JSON.stringify(tokenModule)};
-				import { executeShell } from "@oh-my-pi/pi-natives";
+				import { executeShell } from "@swcstudio/continuum-natives";
 				const captured = captureProgramResumeToken();
 				let shellOut = "";
 				const shell = await executeShell({ command: "printenv OSC7577_TOKEN" }, (err, chunk) => {
@@ -255,7 +261,7 @@ describe("OSC 7577 program resume reporting", () => {
 describe("--resume-prefix", () => {
 	const prefix = ["tern-kata", "agent", "--"];
 	const json = JSON.stringify(prefix);
-	const base = ["/usr/local/bin/omp"];
+	const base = ["/usr/local/bin/continuum"];
 	const report = (launchArgs: string[]) =>
 		buildResumeArgv("/tmp/s.jsonl", "/tmp", { launchArgs, baseCmd: base, report: true });
 
@@ -355,14 +361,14 @@ describe("--resume-prefix report limits", () => {
 		restoreTerminal();
 	});
 
-	// The prefix alone fits the 64-entry limit; only prefix + omp + `--restore <file>` + flags is over it.
+	// The prefix alone fits the 64-entry limit; only prefix + continuum + `--restore <file>` + flags is over it.
 	it("clears the record when the prefixed command is over the entry-count limit", () => {
 		const prefixWords = ["wrapper", ...Array.from({ length: 61 }, () => "x")];
 		const state: { sessionFile: string | undefined } = { sessionFile: undefined };
 		initProgramResume({
 			sessionFile: () => state.sessionFile,
 			cwd: () => "/tmp/work-a",
-			baseCmd: () => ["/usr/local/bin/omp"],
+			baseCmd: () => ["/usr/local/bin/continuum"],
 			launchArgs: () => ["--resume-prefix", JSON.stringify(prefixWords)],
 			nowSeconds: () => SPEC_TIME,
 		});

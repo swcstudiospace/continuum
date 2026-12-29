@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The background jobs sheet: one tab per job, with facts, command and
  * output, and a live widget for the selected job. A tab can cancel its
@@ -13,11 +13,11 @@
  * job the session evicts stays listed until the selection moves.
  *
  * The terminal draws the list and the selected job's facts as plain rows
- * (look `omp.jobs.sheet`, `src/ui/styles/pickers/jobs.ts`).
+ * (look `continuum.jobs.sheet`, `src/ui/styles/pickers/jobs.ts`).
  */
-import { type Accessor, computed, type JSXNode, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { ShellVisualization } from "@oh-my-pi/pi-natives";
+import { type Accessor, computed, type JSXNode, type KeyEvent, signal, untrack } from "@swcstudio/continuum-tui";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import { ShellVisualization } from "@swcstudio/continuum-natives";
 import type {
 	ShellTrace,
 	ShellVizLayer,
@@ -27,7 +27,7 @@ import type {
 	TspMenuProps,
 	TspTabsProps,
 	TspTone,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import type { JobWidgetView } from "../../../tools/details/job-widget";
 import {
 	FLOW_WINDOW_MS,
@@ -46,7 +46,7 @@ import { stableKey } from "./format";
 import type { SheetAttributes } from "../sheet";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { QuietButton } from "../panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One async job as the session snapshots it. */
 export interface JobsPanelJob {
@@ -186,7 +186,7 @@ interface JobsView {
 
 /** Background jobs opens in a large centered sheet, named for assistive technology. */
 export const JOBS_SHEET: SheetAttributes = {
-	role: "omp.overlay.jobs",
+	role: "continuum.overlay.jobs",
 	size: "lg",
 	anchor: "center",
 	aria: "Background jobs",
@@ -312,7 +312,7 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 			};
 		});
 		return {
-			role: "omp.jobs.sheet",
+			role: "continuum.jobs.sheet",
 			running,
 			rows: termRows,
 			selected: selected ? jobs.indexOf(selected) : -1,
@@ -346,19 +346,25 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 		>
 			{() =>
 				view().jobs.length === 0 ? (
-					<col key="empty" role="omp.jobs.empty" align="center">
+					<col key="empty" role="continuum.jobs.empty" align="center">
 						<icon name="jobs" />
-						<text role="omp.jobs.empty.title" text="No background jobs" />
+						<text role="continuum.jobs.empty.title" text="No background jobs" />
 						<text
-							role="omp.jobs.empty.note"
+							role="continuum.jobs.empty.note"
 							text="Commands and subagent tasks started in the background show up here while they run."
 							wrap="word"
 						/>
 					</col>
 				) : (
-					<row key="bar" role="omp.jobs.bar" align="center">
-						<icon role="omp.jobs.prefix" name="jobs" title="Background jobs" />
-						<tabs key={TABS_KEY} role="omp.jobs.tabs" aria="Jobs" active={() => selectedId()} items={items} />
+					<row key="bar" role="continuum.jobs.bar" align="center">
+						<icon role="continuum.jobs.prefix" name="jobs" title="Background jobs" />
+						<tabs
+							key={TABS_KEY}
+							role="continuum.jobs.tabs"
+							aria="Jobs"
+							active={() => selectedId()}
+							items={items}
+						/>
 					</row>
 				)
 			}
@@ -461,14 +467,14 @@ function JobDetail(props: {
 	const facts = jobFacts(job, detail);
 	const presentation = stepPresentation(detail?.trace, props.preferences);
 	return (
-		<col key={stableKey(job.id)} role="omp.jobs.detail">
-			{facts.length > 0 && <kv role="omp.jobs.facts" layout="inline" items={facts} />}
+		<col key={stableKey(job.id)} role="continuum.jobs.detail">
+			{facts.length > 0 && <kv role="continuum.jobs.facts" layout="inline" items={facts} />}
 			{job.type === "task" && (
-				<col key="about" role="omp.jobs.about" gap="xs">
-					<text role="omp.jobs.title" text={jobTitle(job)} title={jobTitle(job)} wrap="word" />
+				<col key="about" role="continuum.jobs.about" gap="xs">
+					<text role="continuum.jobs.title" text={jobTitle(job)} title={jobTitle(job)} wrap="word" />
 					{job.caption && (
 						<text
-							role="omp.jobs.caption"
+							role="continuum.jobs.caption"
 							spans={[{ t: job.caption, s: "muted" }]}
 							title={job.caption}
 							wrap="word"
@@ -476,23 +482,25 @@ function JobDetail(props: {
 					)}
 				</col>
 			)}
-			<col key="run" role="omp.jobs.run">
+			<col key="run" role="continuum.jobs.run">
 				{presentation ? (
 					<shell
 						key="command"
-						role="omp.jobs.command"
+						role="continuum.jobs.command"
 						presentation={presentation}
 						lang="bash"
 						steps
 						focus={shown.focus}
 					/>
 				) : (
-					command !== undefined && <code key="command" role="omp.jobs.command" text={command} lang="bash" wrap />
+					command !== undefined && (
+						<code key="command" role="continuum.jobs.command" text={command} lang="bash" wrap />
+					)
 				)}
 				<JobOutput shown={shown} running={running} now={props.now} />
 			</col>
 			{detail?.widget && (
-				<col key="widget" role="omp.jobs.widget">
+				<col key="widget" role="continuum.jobs.widget">
 					<JobWidget view={detail.widget} />
 				</col>
 			)}
@@ -528,17 +536,17 @@ function JobOutput(props: { shown: ShownOutput; running: boolean; now: number })
 					: "No output"
 				: undefined;
 	return (
-		<col key="out" role="omp.jobs.out" gap="sm">
-			<row key="source" role="omp.jobs.source" gap="sm" align="center">
+		<col key="out" role="continuum.jobs.out" gap="sm">
+			<row key="source" role="continuum.jobs.source" gap="sm" align="center">
 				{menu ? (
 					<menu key="sources" title="Output source" {...menu} />
 				) : (
-					<text role="omp.jobs.label" text={source.label} />
+					<text role="continuum.jobs.label" text={source.label} />
 				)}
 				{source.detail && (
 					<text
 						key="stream"
-						role="omp.jobs.stream"
+						role="continuum.jobs.stream"
 						spans={[{ t: source.detail, s: "mono" }]}
 						wrap="none"
 						truncate="end"
@@ -549,7 +557,7 @@ function JobOutput(props: { shown: ShownOutput; running: boolean; now: number })
 					<QuietButton label="Follow live" act="follow" title="Show what the command writes now">
 						<row
 							key="follow"
-							role="omp.btn"
+							role="continuum.btn"
 							gap="xs"
 							align="center"
 							title="Show what the command writes now"
@@ -562,7 +570,7 @@ function JobOutput(props: { shown: ShownOutput; running: boolean; now: number })
 					running && (
 						<text
 							key="follow"
-							role="omp.jobs.follow"
+							role="continuum.jobs.follow"
 							text="Following"
 							title="Shows what the command writes now; click a step of the command to show its output"
 							wrap="none"
@@ -572,11 +580,11 @@ function JobOutput(props: { shown: ShownOutput; running: boolean; now: number })
 				)}
 			</row>
 			{note !== undefined ? (
-				<text key="empty" role="omp.jobs.nooutput" text={note} />
+				<text key="empty" role="continuum.jobs.nooutput" text={note} />
 			) : (
 				<ansi
 					key={`text-${stableKey(source.id)}`}
-					role="omp.jobs.output"
+					role="continuum.jobs.output"
 					text={shown.text ?? ""}
 					follow={source.open}
 					max={{ h: "16lines" }}

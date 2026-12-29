@@ -407,7 +407,7 @@ fn sort_indices(n: usize, mut precedes: impl FnMut(usize, usize) -> PResult<bool
 	if n < 2 { return Ok(input); }
 	let mut out = vec![0; n];
 	let mut span = 1usize;
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		if !(span < n) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -496,15 +496,15 @@ impl Parser<'_> {
 		i.die_msg(format!("{text}, at character offset {} (before \"{excerpt}\")", self.offset()))
 	}
 	fn ws(&mut self) {
-		omp_continuum::unfold(|| {
-			omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(matches!(self.peek(), Some(b' ' | b'\r' | b'\n' | b'\t'))) {
 					return Some(());
 				} self.at += 1;
 				None
 			});
 			if !(self.opts.has(Flag::Relaxed) && self.eat(b'#')) { return Some(()); }
-			omp_continuum::unfold(|| match self.bump() {
+			continuum_kernel::unfold(|| match self.bump() {
 				Some(b) => { if b == b'\n' { return Some(()); }
 				None
 			}
@@ -558,7 +558,7 @@ impl Parser<'_> {
 	}
 	fn digits(&mut self) -> bool {
 		let start = self.at;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.peek().is_some_and(|b| b.is_ascii_digit())) {
 				return Some(());
 			} self.at += 1;
@@ -572,7 +572,7 @@ impl Parser<'_> {
 		let mut values = Vec::new();
 		self.ws();
 		if self.eat(b']') { return Ok(values); }
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			values.push(self.value(i, depth + 1)?);
 			self.ws();
 			if self.eat(b']') { return Ok(std::ops::ControlFlow::Break(())); }
@@ -588,13 +588,13 @@ impl Parser<'_> {
 		let hash = new_hv();
 		self.ws();
 		if !self.eat(b'}') {
-			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+			continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 				let key = match self.peek() {
 					Some(b'"') => self.string(i, b'"')?,
 					Some(b'\'') if self.opts.has(Flag::Single) => self.string(i, b'\'')?,
 					_ if self.opts.has(Flag::Bare) => {
 						let start = self.at;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')) {
 								return Some(());
 							} self.at += 1;
@@ -651,7 +651,7 @@ impl Parser<'_> {
 	fn string(&mut self, i: &mut Interp<'_>, delim: u8) -> PResult<PStr> {
 		self.at += 1;
 		let mut text = PStr::default();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			let Some(b) = self.peek() else { return Err(self.err(i, STRING_END)); };
 			if b == delim { self.at += 1; return Ok(std::ops::ControlFlow::Break(())); }
 			match b {
@@ -736,7 +736,7 @@ fn incr_parse(i: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	if cx == Cx::Void { put(&h, "incr", Value::Str(data)); return Ok(Ret::empty()); }
 	let mut p = Parser { data: &data, opts: &opts, at: 0 };
 	let mut values = Vec::new();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		p.ws();
 		let start = p.at;
 		if p.tail().is_empty() || !complete_prefix(p.tail(), &opts) { return Some(std::ops::ControlFlow::Continue(())); }

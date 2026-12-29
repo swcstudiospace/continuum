@@ -1,21 +1,21 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from "bun:test";
-import type { AgentMessage, SyntheticToolResultDetails } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { Model, Usage } from "@oh-my-pi/pi-catalog/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import type { AgentMessage, SyntheticToolResultDetails } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { Model, Usage } from "@swcstudio/continuum-catalog/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	type RecoveryCompactionResult,
 	kUsageLimitRequestProvider,
 	type TextOutputSink,
 	TurnRecovery,
 	type TurnRecoveryHost,
-} from "@oh-my-pi/pi-coding-agent/session/turn-recovery";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/turn-recovery";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createProviderErrorMessage } from "../../ai/src/providers/error-message";
 
 type Block = AssistantMessage["content"][number];
@@ -818,7 +818,7 @@ describe("TurnRecovery replay-unsafe output classification", () => {
 		expect(continues).toEqual(["stream-stall-continue"]);
 	});
 
-	it("continues a Codex turn the native lane dropped over omp's steer after committed text", () => {
+	it("continues a Codex turn the native lane dropped over continuum's steer after committed text", () => {
 		const astra = bundled("openai-codex", "gpt-6-astra");
 		const message = msg(
 			[{ type: "text", text: "RoboOMP's attribution is already in. I'll squash" }],

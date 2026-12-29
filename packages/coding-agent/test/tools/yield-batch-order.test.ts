@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { ToolCall } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { YieldTool } from "@oh-my-pi/pi-coding-agent/tools/yield";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { ToolCall } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { YieldTool } from "@swcstudio/continuum-coding-agent/tools/yield";
 import { useSessionHarness } from "../helpers/agent-session-8";
 
 function call(id: string, name: string, args: ToolCall["arguments"]): ToolCall {

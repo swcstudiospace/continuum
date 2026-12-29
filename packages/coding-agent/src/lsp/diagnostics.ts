@@ -1,7 +1,7 @@
 import { type FileDiagnosticsResult } from "../tools/details/lsp";
 import * as fs from "node:fs";
 import path from "node:path";
-import { isRecord, logger, untilAborted, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, untilAborted, toError } from "@swcstudio/continuum-utils";
 import { formatPathRelativeToCwd } from "../tools/path-utils";
 import { throwIfAborted } from "../tools/tool-errors";
 import {
@@ -47,7 +47,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DIAGNOSTIC_MESSAGE_LIMIT = 50;
 export const SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS = 3000;
@@ -324,7 +324,7 @@ function isProvisionalColdPublish(
 ): boolean {
 	if (expectedDocumentVersion === undefined) return false;
 	if (published.version !== null && published.version < expectedDocumentVersion) return true;
-	// A document OMP closed and reopened can still receive publishes from before the
+	// A document CONTINUUM closed and reopened can still receive publishes from before the
 	// close (such as the empty one that cleared it).
 	const reopenedAt = client.openFiles.get(uri)?.reopenedAt;
 	if (reopenedAt !== undefined && now - reopenedAt < DEFERRED_DIAGNOSTICS_WAIT_TIMEOUT_MS) {

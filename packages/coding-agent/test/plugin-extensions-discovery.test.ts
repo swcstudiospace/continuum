@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { discoverAndLoadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { __closeExtensionParseCacheForTests } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { getAgentDir, getPluginsDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { discoverAndLoadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { __closeExtensionParseCacheForTests } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { getAgentDir, getPluginsDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
-const currentPiCodingAgentPath = Bun.resolveSync("@oh-my-pi/pi-coding-agent", import.meta.dir);
-const currentPiExtensionsPath = Bun.resolveSync("@oh-my-pi/pi-coding-agent/extensibility/extensions", import.meta.dir);
+const currentPiCodingAgentPath = Bun.resolveSync("@swcstudio/continuum-coding-agent", import.meta.dir);
+const currentPiExtensionsPath = Bun.resolveSync(
+	"@swcstudio/continuum-coding-agent/extensibility/extensions",
+	import.meta.dir,
+);
 
 const command = (name: string) => `export default pi => pi.registerCommand(${name}, { handler: async () => {} });`;
 const commandFrom = (specifier: string) =>
@@ -33,7 +36,7 @@ describe("plugin extension discovery", () => {
 			delete process.env[key];
 		}
 		homedir = spyOn(os, "homedir").mockReturnValue(home.path());
-		setAgentDir(path.join(home.path(), ".omp", "agent"));
+		setAgentDir(path.join(home.path(), ".continuum", "agent"));
 	});
 
 	afterEach(() => {
@@ -50,7 +53,7 @@ describe("plugin extension discovery", () => {
 
 	async function install(
 		name: string,
-		key: "pi" | "omp",
+		key: "pi" | "continuum",
 		entry: string,
 		files: Record<string, string>,
 		imports?: Record<string, unknown>,
@@ -80,9 +83,9 @@ describe("plugin extension discovery", () => {
 		return extensions;
 	}
 
-	it("loads an installed omp extension whose detached API methods retain their receiver", async () => {
+	it("loads an installed continuum extension whose detached API methods retain their receiver", async () => {
 		const entry = "dist/extension.ts";
-		const dir = await install("@demo/plugin", "omp", `./${entry}`, {
+		const dir = await install("@demo/plugin", "continuum", `./${entry}`, {
 			[entry]: `export default function(pi) {
 				const { on, events: { on: listen, emit, clear } } = pi;
 				on("auto_compaction_start", () => {});
@@ -231,7 +234,7 @@ describe("plugin extension discovery", () => {
 				[`${feature}/package.json`]: JSON.stringify({
 					name: "feature-ext",
 					version: "1.0.0",
-					omp: { extensions: ["./dist/real-ext.ts"] },
+					continuum: { extensions: ["./dist/real-ext.ts"] },
 				}),
 				[`${feature}/index.ts`]: named("decoy"),
 				...(exists ? { [real]: named("manifest") } : {}),
@@ -245,7 +248,7 @@ describe("plugin extension discovery", () => {
 
 	it("skips .d.ts files while scanning a flat extensions directory", async () => {
 		const file = "extensions/ext.js";
-		const dir = await install("dts-plugin", "omp", "./extensions", {
+		const dir = await install("dts-plugin", "continuum", "./extensions", {
 			[file]: named("javascript"),
 			"extensions/ext.d.ts": "export default function (pi: unknown): void;",
 		});

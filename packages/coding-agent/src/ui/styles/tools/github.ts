@@ -8,14 +8,14 @@
  * follow in a `failed logs` section (the last ten lines collapsed, or why
  * the tail is missing on one row).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { GithubState, GithubTerm, GithubTermFailedLog, GithubTermJob } from "../../tools/github";
 import { expandHint, type FrameSection, frameInner, frameRows, isActive, moreLinesHint, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Subject characters a call shows. */
 const SUBJECT_CHARS = 80;

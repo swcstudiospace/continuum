@@ -8,7 +8,7 @@
 //! `POSIX_SPAWN_CLOEXEC_DEFAULT` so no stray host fd leaks into the child.
 //! It cannot set a umask, *ignore* a signal or raise the out-of-memory score,
 //! so a spec whose umask differs from the process's, or that ignores a signal
-//! the host does not ignore, and every spawn while [`omp_builtins::oom`]
+//! the host does not ignore, and every spawn while [`continuum_builtins::oom`]
 //! raising is on, finishes its setup in the child before the exec (umask,
 //! extra fds, dispositions, `setsid`, out-of-memory score). On Linux that
 //! child is a `CLONE_VM | CLONE_VFORK` one, which copies no page tables
@@ -64,7 +64,7 @@ use std::{
 };
 
 use bstr::BString;
-use omp_builtins::read_process_umask as process_umask;
+use continuum_builtins::read_process_umask as process_umask;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::{Dir, Leftover, Sessions, Shared, SpawnChanges, child_end};
@@ -136,7 +136,7 @@ fn watch(pid: i32, tracker: Arc<Tracker>, shared: Arc<Shared>) -> io::Result<()>
 /// [`IDLE`] in between; exit when the pool is full or after [`IDLE_FOR`]
 /// without work.
 fn waiter(mb: &Arc<Mailbox>) {
-	let _ = omp_continuum::unfold(|| match next_wait(mb) {
+	let _ = continuum_kernel::unfold(|| match next_wait(mb) {
 		Some((pid, tracker, shared)) => {
 			let status = wait_exit(pid, &tracker);
 			if tracker.exited(status) {
@@ -158,7 +158,7 @@ fn waiter(mb: &Arc<Mailbox>) {
 /// after [`IDLE_FOR`] without one.
 fn next_wait(mb: &Arc<Mailbox>) -> Option<Wait> {
 	let mut job = mb.job.lock();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(next) = job.take() {
 			return Some(Some(next));
 		}
@@ -677,7 +677,7 @@ pub(super) fn spawn(
 			fds.push((target, child_fd(shared, spec, dir, &mut pumps, &mut feeds)?));
 			Ok(())
 		})?;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(extra_fds),
 		|(fd, s)| -> io::Result<std::ops::ControlFlow<_>> {
 			if fd < 3 {
@@ -854,7 +854,7 @@ fn launch(
 	// the race to the program's first children).
 	#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 	if seccomp.is_none()
-		&& !omp_builtins::oom::enabled()
+		&& !continuum_builtins::oom::enabled()
 		&& prog.rlimits.is_empty()
 		&& prog.tty.is_none()
 		&& state.posix_eligible(prog.umask, prog.ign)
@@ -936,7 +936,7 @@ impl CloneChild<'_> {
 				attach_tty(tty, libc::getpgrp());
 			}
 			libc::umask(self.mask);
-			omp_builtins::oom::raise_self();
+			continuum_builtins::oom::raise_self();
 			if self
 				.fds
 				.iter()
@@ -1054,7 +1054,7 @@ fn clone_exec(
 			}
 			let errno = std::ptr::read_volatile(&raw const child.errno);
 			if errno != 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(libc::waitpid(pid, std::ptr::null_mut(), 0) < 0
 						&& io::Error::last_os_error().raw_os_error() == Some(libc::EINTR))
 					{
@@ -1242,7 +1242,7 @@ fn fork_exec(
 				attach_tty(tty, libc::getpgrp());
 			}
 			libc::umask(mask);
-			omp_builtins::oom::raise_self();
+			continuum_builtins::oom::raise_self();
 			if let std::ops::ControlFlow::Break(value) =
 				IntoIterator::into_iter(&extra).try_for_each(|&(target, src)| {
 					if libc::dup2(src, target) < 0 {
@@ -1461,7 +1461,7 @@ fn fork_redirs(
 				libc::close(target);
 			});
 			libc::umask(mask);
-			omp_builtins::oom::raise_self();
+			continuum_builtins::oom::raise_self();
 			ignore.iter().enumerate().skip(1).for_each(|(n, &ign)| {
 				let n = n as i32;
 				if n == libc::SIGKILL || n == libc::SIGSTOP {
@@ -1801,7 +1801,7 @@ mod posix {
 /// consumed with a non-reaping `waitid(WSTOPPED | WCONTINUED | WNOHANG)`
 /// (the event reported is the one consumed) and the wait goes on.
 fn wait_exit(pid: i32, tracker: &Tracker) -> ExitStatus {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: siginfo_t is plain data, valid zeroed.
 		let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
 		// SAFETY: `info` is writable; WNOWAIT leaves the child waitable.
@@ -1922,7 +1922,7 @@ fn reap(pid: i32) -> libc::rusage {
 	let mut st = 0;
 	// SAFETY: rusage is plain data, valid zeroed.
 	let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `st` and `ru` are writable; `pid` is our unreaped child.
 		if !(unsafe { libc::wait4(pid, &raw mut st, 0, &raw mut ru) } < 0
 			&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted)
@@ -2012,7 +2012,7 @@ struct UnixProc {
 	/// Collects the files the process tree changed (seccomp supervisor);
 	/// flushed at the exit, before the next command runs.
 	#[cfg(target_os = "linux")]
-	collector: Option<omp_vfs::ChangeCollector>,
+	collector: Option<continuum_vfs::ChangeCollector>,
 }
 
 impl UnixProc {

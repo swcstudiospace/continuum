@@ -7,36 +7,36 @@
 /// <reference types="./bun-imports.d.ts" />
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { eachAsync, first, iterate, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { diffLines, EditStore, hashlineCountOps, hashlineFormatHeader } from "@oh-my-pi/pi-natives";
-import type { AgentMessage, ResolvedThinkingLevel, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model, ToolExample } from "@oh-my-pi/pi-ai";
-import { formatSessionDumpText, RpcClient } from "@oh-my-pi/pi-coding-agent";
-import { prompt, TempDir } from "@oh-my-pi/pi-utils";
-import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
-import { formatDirectory } from "@oh-my-pi/typescript-edit-benchmark/formatter";
+import { eachAsync, first, iterate, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import { diffLines, EditStore, hashlineCountOps, hashlineFormatHeader } from "@swcstudio/continuum-natives";
+import type { AgentMessage, ResolvedThinkingLevel, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model, ToolExample } from "@swcstudio/continuum-ai";
+import { formatSessionDumpText, RpcClient } from "@swcstudio/continuum-coding-agent";
+import { prompt, TempDir } from "@swcstudio/continuum-utils";
+import { patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
+import { formatDirectory } from "@swcstudio/continuum-typescript-edit-benchmark/formatter";
 import {
 	discoverSharedInfra,
 	InProcessClient,
 	type SharedInfra,
-} from "@oh-my-pi/typescript-edit-benchmark/in-process-client";
+} from "@swcstudio/continuum-typescript-edit-benchmark/in-process-client";
 import { BENCH_SETTINGS, benchSettingsYaml } from "../../src/bench-settings";
 import { conversationDumpRelativePath } from "./dump-path";
 import benchmarkRetryPrompt from "./prompts/benchmark-retry.md" with { type: "text" };
 import benchmarkSystemPrompt from "./prompts/benchmark-system.md" with { type: "text" };
 import benchmarkTaskPrompt from "./prompts/benchmark-task.md" with { type: "text" };
 import { createScratch } from "./scratch";
-import type { EditTask } from "@oh-my-pi/typescript-edit-benchmark/tasks";
+import type { EditTask } from "@swcstudio/continuum-typescript-edit-benchmark/tasks";
 import {
 	verifyExpectedFileSubset,
 	verifyExpectedFiles,
-} from "@oh-my-pi/typescript-edit-benchmark/verify";
+} from "@swcstudio/continuum-typescript-edit-benchmark/verify";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..", "..");
 const RUNS_DIR = path.join(REPO_ROOT, "runs");
 /** This process's run logs. They record every run's edit payloads, so no task works under it. */
 const LOG_DIR = path.join(RUNS_DIR, `rb-${Math.random().toString(36).slice(2, 10)}`);
-const CLI_PATH = Bun.fileURLToPath(import.meta.resolve("@oh-my-pi/pi-coding-agent/cli"));
+const CLI_PATH = Bun.fileURLToPath(import.meta.resolve("@swcstudio/continuum-coding-agent/cli"));
 
 function formatLogPath(logFile: string): string {
 	const relativePath = path.relative(REPO_ROOT, logFile);
@@ -2105,7 +2105,7 @@ export function buildBenchmarkResult(params: {
  * they are applied once around all runs. Setting and restoring them per run lets one
  * run's teardown unpin the mode under its concurrent siblings, whose edit tool then
  * follows the per-model fallback (`resolveEditMode`) in the middle of a conversation.
- * `configFile` is appended to `PI_CONFIG_FILES` so RPC subprocesses load it as a
+ * `configFile` is appended to `CONTINUUM_CONFIG_FILES` so RPC subprocesses load it as a
  * `config.yml` overlay.
  */
 function pinBenchmarkEnv(config: BenchmarkConfig, configFile?: string): () => void {
@@ -2119,13 +2119,13 @@ function pinBenchmarkEnv(config: BenchmarkConfig, configFile?: string): () => vo
 			else process.env[key] = previous;
 		});
 	};
-	pin("PI_EDIT_VARIANT", config.editVariant);
-	pin("PI_EDIT_FUZZY", typeof config.editFuzzy === "boolean" ? (config.editFuzzy ? "1" : "0") : config.editFuzzy);
-	pin("PI_EDIT_FUZZY_THRESHOLD", config.editFuzzyThreshold?.toString());
-	pin("PI_STRICT_EDIT_MODE", "1");
-	pin("PI_NO_TITLE", "1");
+	pin("CONTINUUM_EDIT_VARIANT", config.editVariant);
+	pin("CONTINUUM_EDIT_FUZZY", typeof config.editFuzzy === "boolean" ? (config.editFuzzy ? "1" : "0") : config.editFuzzy);
+	pin("CONTINUUM_EDIT_FUZZY_THRESHOLD", config.editFuzzyThreshold?.toString());
+	pin("CONTINUUM_STRICT_EDIT_MODE", "1");
+	pin("CONTINUUM_NO_TITLE", "1");
 	if (configFile) {
-		pin("PI_CONFIG_FILES", [process.env.PI_CONFIG_FILES, configFile].filter(Boolean).join(path.delimiter));
+		pin("CONTINUUM_CONFIG_FILES", [process.env.CONTINUUM_CONFIG_FILES, configFile].filter(Boolean).join(path.delimiter));
 	}
 	return () => {
 		undo.forEach(restore => restore());
@@ -2141,7 +2141,7 @@ export async function runBenchmark(
 	const startTime = new Date().toISOString();
 	const inProcess = config.inProcess !== false;
 	// In-process sessions take the bench settings as Settings overrides; RPC subprocesses as an overlay file.
-	await using overlay = inProcess ? undefined : await TempDir.create("omp-edit-bench-");
+	await using overlay = inProcess ? undefined : await TempDir.create("continuum-edit-bench-");
 	const configFile = overlay?.join("config.yml");
 	if (configFile) await Bun.write(configFile, benchSettingsYaml());
 	const unpinEnv = pinBenchmarkEnv(config, configFile);

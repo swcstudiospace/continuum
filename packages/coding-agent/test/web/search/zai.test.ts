@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { searchZai, ZaiProvider } from "@oh-my-pi/pi-coding-agent/web/search/providers/zai";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { searchZai, ZaiProvider } from "@swcstudio/continuum-coding-agent/web/search/providers/zai";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const authStorage = createInMemoryAuthStorage();
@@ -53,7 +53,12 @@ describe("Z.AI web search provider", () => {
 			{ type: "text", text: JSON.stringify(JSON.stringify(results)) },
 			{ type: "text", text: "Plain prose answer." },
 		]);
-		const response = await searchZai({ query: "omp z.ai search", authStorage, fetch, sessionId: "session-zai-test" });
+		const response = await searchZai({
+			query: "continuum z.ai search",
+			authStorage,
+			fetch,
+			sessionId: "session-zai-test",
+		});
 
 		expect(requests.map(request => request.body.method)).toEqual([
 			"initialize",

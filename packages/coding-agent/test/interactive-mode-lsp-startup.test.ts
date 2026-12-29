@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import { LSP_STARTUP_EVENT_CHANNEL, type LspStartupEvent } from "@oh-my-pi/pi-coding-agent/lsp/startup-events";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { cfgStartupQuiet } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { LspStartupServerInfo } from "@oh-my-pi/pi-coding-agent/tools";
+import { LSP_STARTUP_EVENT_CHANNEL, type LspStartupEvent } from "@swcstudio/continuum-coding-agent/lsp/startup-events";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { cfgStartupQuiet } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { LspStartupServerInfo } from "@swcstudio/continuum-coding-agent/tools";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("InteractiveMode LSP startup events", () => {

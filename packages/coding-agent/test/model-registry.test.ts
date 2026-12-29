@@ -3,30 +3,33 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Effort, type FetchImpl, type Model, type OpenAICompat, type ThinkingConfig } from "@oh-my-pi/pi-ai";
-import { resolveOpenAIRequestSetup } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { __resetProxyCache } from "@oh-my-pi/pi-ai/utils/proxy";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveMaxContextWindow } from "@oh-my-pi/pi-catalog/compat/context-window";
-import { toPiNativeModelSpec } from "@oh-my-pi/pi-catalog/discovery/pi-native";
-import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { fingerprintStaticModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { resolveWireModelId } from "@oh-my-pi/pi-catalog/model-thinking";
-import * as catalogModels from "@oh-my-pi/pi-catalog/models";
-import { calculateUsageCost, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { writeThinkingCapability } from "@oh-my-pi/pi-catalog/thinking-capability";
-import { type Api, type ModelSpec, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { finalizeCustomModel } from "@oh-my-pi/pi-coding-agent/config/custom-models";
-import { applyModelPatch, mergeDiscoveredModel } from "@oh-my-pi/pi-coding-agent/config/model-patch";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resolveRoleChain, resolveSessionModelSelector } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { roleCandidatePool } from "@oh-my-pi/pi-coding-agent/config/model-roles";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { cfgCompactionModelThresholds, cfgExtendedContext } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { Effort, type FetchImpl, type Model, type OpenAICompat, type ThinkingConfig } from "@swcstudio/continuum-ai";
+import { resolveOpenAIRequestSetup } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { __resetProxyCache } from "@swcstudio/continuum-ai/utils/proxy";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveMaxContextWindow } from "@swcstudio/continuum-catalog/compat/context-window";
+import { toPiNativeModelSpec } from "@swcstudio/continuum-catalog/discovery/pi-native";
+import { getBundledModelReferenceIndex, resolveModelReference } from "@swcstudio/continuum-catalog/identity";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { fingerprintStaticModels } from "@swcstudio/continuum-catalog/model-manager";
+import { resolveWireModelId } from "@swcstudio/continuum-catalog/model-thinking";
+import * as catalogModels from "@swcstudio/continuum-catalog/models";
+import { calculateUsageCost, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { writeThinkingCapability } from "@swcstudio/continuum-catalog/thinking-capability";
+import { type Api, type ModelSpec, modelKind } from "@swcstudio/continuum-catalog/types";
+import { finalizeCustomModel } from "@swcstudio/continuum-coding-agent/config/custom-models";
+import { applyModelPatch, mergeDiscoveredModel } from "@swcstudio/continuum-coding-agent/config/model-patch";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resolveRoleChain, resolveSessionModelSelector } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { roleCandidatePool } from "@swcstudio/continuum-coding-agent/config/model-roles";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import {
+	cfgCompactionModelThresholds,
+	cfgExtendedContext,
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 
 const PROXY = "https://my-proxy.example.com/v1";
 const GATEWAY = "http://localhost:4000";
@@ -1607,10 +1610,10 @@ describe("ModelRegistry", () => {
 
 		beforeEach(() => {
 			restoreProxyEnv = clearEnv([
-				"PI_PROXY",
-				"PI_PROXY_ANTHROPIC",
-				"PI_PROXY_DEEPINFRA",
-				"PI_PROXY_DISCOVERY_PROVIDER",
+				"CONTINUUM_PROXY",
+				"CONTINUUM_PROXY_ANTHROPIC",
+				"CONTINUUM_PROXY_DEEPINFRA",
+				"CONTINUUM_PROXY_DISCOVERY_PROVIDER",
 			]);
 			__resetProxyCache();
 		});
@@ -1635,8 +1638,8 @@ describe("ModelRegistry", () => {
 			return calls.filter(call => new URL(call.url).hostname === "api.deepinfra.com").map(call => call.proxy);
 		}
 
-		test("routes built-in provider discovery through PI_PROXY_<PROVIDER>", async () => {
-			Bun.env.PI_PROXY_DEEPINFRA = PROVIDER_PROXY;
+		test("routes built-in provider discovery through CONTINUUM_PROXY_<PROVIDER>", async () => {
+			Bun.env.CONTINUUM_PROXY_DEEPINFRA = PROVIDER_PROXY;
 			authStorage.keys.setRuntime("deepinfra", "deepinfra-test-key");
 			const { fetch, calls } = recordProxies();
 			await create(undefined, { fetch }).refreshProvider("deepinfra", "online");
@@ -1645,8 +1648,8 @@ describe("ModelRegistry", () => {
 			expect(proxies).toEqual(proxies.map(() => PROVIDER_PROXY));
 		});
 
-		test("routes configured provider discovery through PI_PROXY_<PROVIDER>", async () => {
-			Bun.env.PI_PROXY_DISCOVERY_PROVIDER = PROVIDER_PROXY;
+		test("routes configured provider discovery through CONTINUUM_PROXY_<PROVIDER>", async () => {
+			Bun.env.CONTINUUM_PROXY_DISCOVERY_PROVIDER = PROVIDER_PROXY;
 			const { fetch, calls } = recordProxies();
 			const registry = create(
 				{ "discovery-provider": discoveryProvider("openai-models-list", "https://discovery.example.com/v1") },
@@ -1656,8 +1659,8 @@ describe("ModelRegistry", () => {
 			expect(calls).toContainEqual({ url: "https://discovery.example.com/v1/models", proxy: PROVIDER_PROXY });
 		});
 
-		test("keeps shared catalog requests off PI_PROXY_<PROVIDER>", async () => {
-			Bun.env.PI_PROXY_ANTHROPIC = PROVIDER_PROXY;
+		test("keeps shared catalog requests off CONTINUUM_PROXY_<PROVIDER>", async () => {
+			Bun.env.CONTINUUM_PROXY_ANTHROPIC = PROVIDER_PROXY;
 			authStorage.keys.setRuntime("anthropic", "sk-ant-test-key");
 			const { fetch, calls } = recordProxies();
 			await create(undefined, { fetch }).refreshProvider("anthropic", "online");

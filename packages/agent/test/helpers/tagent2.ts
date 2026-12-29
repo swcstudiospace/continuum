@@ -1,13 +1,13 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionSettings,
 	DEFAULT_COMPACTION_SETTINGS,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { vi } from "bun:test";
 import { createAssistantMessage } from "../helpers";
 

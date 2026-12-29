@@ -6,19 +6,19 @@ import {
 	SqliteAuthCredentialStore,
 	withAuth,
 	withOAuthAccess,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	AuthBrokerClient,
 	AuthBrokerRefresher,
 	type AuthBrokerServerHandle,
 	RemoteAuthCredentialStore,
 	startAuthBroker,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { buildGatewayApiKeyResolver } from "@oh-my-pi/pi-ai/auth-gateway/dispatch";
-import { OAuthError } from "@oh-my-pi/pi-ai/error";
-import { registerOAuthProvider, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/registry/oauth";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { buildGatewayApiKeyResolver } from "@swcstudio/continuum-ai/auth-gateway/dispatch";
+import { OAuthError } from "@swcstudio/continuum-ai/error";
+import { registerOAuthProvider, unregisterOAuthProviders } from "@swcstudio/continuum-ai/registry/oauth";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const PROVIDER = "unit-broker-refresh-backoff";
 const SOURCE = "auth-broker-refresh-backoff-test";

@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import type { EffectiveExtensionRoots } from "../../capability/types";
 import type { Settings } from "../../config/settings";
 import { cfgTodoBackend } from "../../tools/settings";
@@ -8,7 +8,7 @@ import { cfgDisabledExtensions, cfgExtensions } from "../settings";
 import { discoverExtensionPaths, loadExtensions } from "./loader";
 import { partitionStartupExtensions, recordStartupVerdicts } from "./startup-deferral";
 import type { LoadExtensionsResult } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Session extension sources, independent of the session runtime. */
 export interface ExtensionDiscoveryOptions {

@@ -3,15 +3,15 @@
  * into the shared store, and maintain `skills.json` / `skills.lock.json`.
  *
  * The `*SkillPackages` / `format*` / `listInstalledSkills` functions return
- * data and report through {@link SkillInstallHooks}, so both the `omp skill`
+ * data and report through {@link SkillInstallHooks}, so both the `continuum skill`
  * CLI (the exit-code wrappers at the bottom) and the TUI `/skills` command
  * share one implementation.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as readline from "node:readline/promises";
-import { errorMessage, formatAge, formatNumber } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { errorMessage, formatAge, formatNumber } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import {
 	SKILLS_ROUTES,
 	type SkillFile,
@@ -20,7 +20,7 @@ import {
 	type SkillSearchSort,
 	type SkillVersionManifest,
 	type SkillVersionSummary,
-} from "@oh-my-pi/pi-wire/skillshare";
+} from "@swcstudio/continuum-wire/skillshare";
 import { parseSkillSpec, SkillshareClient, SkillshareError } from "./client";
 import {
 	formatSkillId,
@@ -39,7 +39,7 @@ import {
 	writeSkillsManifest,
 } from "./manifest";
 import { readTar } from "./tar";
-import { BREAK, each, eachAsync, firstAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, firstAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** `1.2.3`, `v1.2.3`, `1.2.3-beta.1+build` — an exact version rather than a range or tag. */
 const EXACT_VERSION_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
@@ -151,7 +151,7 @@ export async function storeSkillVersion(
 /**
  * Remove store dirs this operation stopped referencing, unless the global or
  * current project lock still uses them. Other projects' dirs are restored on
- * their next `omp skill update` / `omp skill install`.
+ * their next `continuum skill update` / `continuum skill install`.
  */
 async function pruneReleased(
 	released: ReadonlyArray<{ id: string; version: string }>,

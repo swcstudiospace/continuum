@@ -4,16 +4,16 @@
  * each with its `+a -r`, {@link FOLDED_ROWS} rows at most; unfolded, the head over each file's own
  * edit or write card.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { ChangedFile, ChangesTerm } from "../../tools/changes";
 import { fileLink } from "./file-common";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { pathText } from "./search";
 import { toolCommandBlock } from "./tool-command";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Rows of files a folded block lists before `… N more files`. */
 const FOLDED_ROWS = 8;

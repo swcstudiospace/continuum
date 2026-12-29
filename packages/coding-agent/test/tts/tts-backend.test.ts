@@ -2,14 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
-import type { FetchImpl, Model } from "@oh-my-pi/pi-ai";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { resolveSpeechCandidates, ttsTool } from "@oh-my-pi/pi-coding-agent/tools/tts";
-import { ttsClient } from "@oh-my-pi/pi-coding-agent/tts/tts-client";
+import type { FetchImpl, Model } from "@swcstudio/continuum-ai";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { resolveSpeechCandidates, ttsTool } from "@swcstudio/continuum-coding-agent/tools/tts";
+import { ttsClient } from "@swcstudio/continuum-coding-agent/tts/tts-client";
 
 function requireModel(provider: GeneratedProvider, id: string): Model {
 	const model = getBundledModel(provider, id);
@@ -27,7 +27,7 @@ let tempDir: string;
 
 beforeEach(async () => {
 	authStorage = await AuthStorage.create(":memory:");
-	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-tts-chain-"));
+	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-tts-chain-"));
 });
 
 afterEach(() => {

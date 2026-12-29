@@ -1,13 +1,13 @@
 import { describe, expect, it, jest, setSystemTime } from "bun:test";
 import { createHash } from "node:crypto";
-import { BROWSER_PAGE_PROTOCOL_TIMEOUT_MS } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { closeRelayTarget } from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import { RelayBridge, type RelaySocket } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
+import { BROWSER_PAGE_PROTOCOL_TIMEOUT_MS } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { closeRelayTarget } from "@swcstudio/continuum-coding-agent/tools/browser/orphan-registry";
+import { RelayBridge, type RelaySocket } from "@swcstudio/continuum-coding-agent/tools/browser/relay/bridge";
 import type {
 	RelayRpcRequest,
 	RelayToExtMessage,
 	TabSnapshot,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
 import type { CDPSession } from "puppeteer-core";
 
 /** Same derivation as the bridge: target ids embed this per-instance code. */
@@ -162,7 +162,7 @@ function fromExt(bridge: RelayBridge, socket: FakeExtSocket, message: object) {
 	return flush();
 }
 
-const GROUP = { group: { title: "omp", color: "cyan" } };
+const GROUP = { group: { title: "continuum", color: "cyan" } };
 
 /** A bridge with one extension connected that reports `tabs`. */
 function relay(tabs: TabSnapshot[], opts: { group?: { title: string; color: string } } = {}, hello: Hello = {}) {
@@ -200,7 +200,7 @@ function pageId(tabId: number, instanceId = "anon"): string {
 	return `PAGE${instanceCode(instanceId)}.${tabId}`;
 }
 
-/** Emulate the omp tab worker adopting a tab: connect claiming it (`/cdp?claim=`), then attach to its page. */
+/** Emulate the continuum tab worker adopting a tab: connect claiming it (`/cdp?claim=`), then attach to its page. */
 async function driveTab(bridge: RelayBridge, ext: FakeExtSocket, tabId: number): Promise<[FakeCdpSocket, number]> {
 	const [cdp, connId] = client(bridge, pageId(tabId));
 	await attachPage(bridge, ext, cdp, connId, tabId);
@@ -297,7 +297,7 @@ describe("RelayBridge tab grouping", () => {
 		expect(ext.rpcs("group")).toHaveLength(0);
 
 		await driveTab(bridge, ext, 1);
-		expect(ext.rpcs("group")).toEqual([expect.objectContaining({ tabIds: [1], title: "omp", color: "cyan" })]);
+		expect(ext.rpcs("group")).toEqual([expect.objectContaining({ tabIds: [1], title: "continuum", color: "cyan" })]);
 	});
 
 	it.each([
@@ -361,7 +361,7 @@ describe("RelayBridge tab grouping", () => {
 		if (!("active" in selection)) expect(create).not.toHaveProperty("active");
 	});
 
-	it("never re-groups a tab the user pulled out of the omp group", async () => {
+	it("never re-groups a tab the user pulled out of the continuum group", async () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
 		await driveTab(bridge, ext, 1);
 		await ack(bridge, ext, "group", { grouped: { "1": 42 } });
@@ -398,7 +398,7 @@ describe("RelayBridge tab grouping", () => {
 	it("never overlaps group RPCs: a tab claimed mid-flight waits for the pending group", async () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 }), tab({ tabId: 2 })], GROUP);
 		await driveTab(bridge, ext, 1);
-		// Concurrent group RPCs race Chrome's non-atomic query→create→set-title and mint duplicate "omp" groups; the
+		// Concurrent group RPCs race Chrome's non-atomic query→create→set-title and mint duplicate "continuum" groups; the
 		// second request must queue.
 		await driveTab(bridge, ext, 2);
 		expect(groupedTabs(ext)).toEqual([[1]]);
@@ -410,7 +410,7 @@ describe("RelayBridge tab grouping", () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
 		await driveTab(bridge, ext, 1);
 		await ack(bridge, ext, "group", { grouped: { "1": 42 } });
-		// The extension dissolves the omp group on disconnect, so the next hello reports groupId -1 for every tab.
+		// The extension dissolves the continuum group on disconnect, so the next hello reports groupId -1 for every tab.
 		bridge.extClosed(ext);
 		expect(groupedTabs(extension(bridge, [tab({ tabId: 1, groupId: -1 })]))).toEqual([[1]]);
 	});
@@ -872,12 +872,15 @@ describe("RelayBridge command deadlines", () => {
 		["Runtime.callFunctionOn", { functionDeclaration: "() => new Promise(() => {})", awaitPromise: true }],
 		["Runtime.awaitPromise", { promiseObjectId: "1" }],
 		["Page.navigate", { url: "https://example.com/slow" }],
-	])("keeps waiting on %s, whose answer waits on the page, until omp's own client gave up", async (method, params) => {
-		expect(await unansweredFor(method, params, clientGivesUpMs)).toBeUndefined();
-		expect(JSON.stringify(await unansweredFor(method, params, pageBoundMs))).toContain(
-			`${method} on tab 1: Chrome sent no answer within ${pageBoundMs}ms`,
-		);
-	});
+	])(
+		"keeps waiting on %s, whose answer waits on the page, until continuum's own client gave up",
+		async (method, params) => {
+			expect(await unansweredFor(method, params, clientGivesUpMs)).toBeUndefined();
+			expect(JSON.stringify(await unansweredFor(method, params, pageBoundMs))).toContain(
+				`${method} on tab 1: Chrome sent no answer within ${pageBoundMs}ms`,
+			);
+		},
+	);
 
 	it("fails a command Chrome answers at once after 20 s, naming the command and the tab", async () => {
 		expect(
@@ -1100,7 +1103,7 @@ describe("RelayBridge attachment release", () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })]);
 
 		const [cdp, connId] = client(bridge);
-		// omp's own patched-puppeteer client pull-acquires contexts and never
+		// continuum's own patched-puppeteer client pull-acquires contexts and never
 		// sends Runtime.enable, yet still waits on executionContextCreated.
 		const sessionId = await attachPage(bridge, ext, cdp, connId, 1);
 
@@ -1762,7 +1765,7 @@ describe("RelayBridge auto-attach gating", () => {
 	});
 });
 
-describe("RelayBridge front app on a window omp's input opens", () => {
+describe("RelayBridge front app on a window continuum's input opens", () => {
 	/**
 	 * A relay reading the front app as `n` (the read count) and recording each app it holds in front, and for how
 	 * long; `hold` stands in for the native hold.
@@ -1796,13 +1799,13 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		return fromExt(bridge, ext, { t: "cdpEvent", tabId, sessionId, method: "Page.windowOpen", params });
 	}
 
-	/** omp clicks tab 1's page, which opens a window. */
+	/** continuum clicks tab 1's page, which opens a window. */
 	async function clickOpensWindow(bridge: RelayBridge, ext: FakeExtSocket, connId: number, sessionId: string) {
 		await sendInput(bridge, ext, connId, sessionId);
 		await windowOpen(bridge, ext, 1);
 	}
 
-	it("holds the app that was in front at omp's input to a tab in front once that tab's page opens a window", async () => {
+	it("holds the app that was in front at continuum's input to a tab in front once that tab's page opens a window", async () => {
 		const { bridge, ext, holds } = frontAppRelay([
 			tab({ tabId: 1 }),
 			tab({ tabId: 2 }),
@@ -1813,7 +1816,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		// Reading the page reads no front app; only input can make Chrome open and show a window.
 		sendCdp(bridge, connId, { sessionId: first, method: "Runtime.evaluate", params: {} });
 		ack(bridge, ext, "send");
-		// Reads 1 and 2 for tab 1, then 3 and 4 for omp's other tab.
+		// Reads 1 and 2 for tab 1, then 3 and 4 for continuum's other tab.
 		await sendInput(bridge, ext, connId, first);
 		await sendInput(bridge, ext, connId, second);
 
@@ -1822,7 +1825,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		windowOpen(bridge, ext, 1);
 		await windowOpen(bridge, ext, 9);
 		expect(holds).toEqual([{ app: 2, ms: 500 }]);
-		// A frame of omp's other tab opens one, reported on the frame's own session.
+		// A frame of continuum's other tab opens one, reported on the frame's own session.
 		await windowOpen(bridge, ext, 2, "CHILD1");
 		expect(holds).toEqual([
 			{ app: 2, ms: 500 },
@@ -1834,9 +1837,9 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 	});
 
 	it.each([
-		{ case: "no input of omp's came before it", inputTab: null, after: 0 },
-		{ case: "omp's last input to its tab was over a second before it", inputTab: 1, after: 1_001 },
-		{ case: "omp's input went to another of its tabs", inputTab: 2, after: 0 },
+		{ case: "no input of continuum's came before it", inputTab: null, after: 0 },
+		{ case: "continuum's last input to its tab was over a second before it", inputTab: 1, after: 1_001 },
+		{ case: "continuum's input went to another of its tabs", inputTab: 2, after: 0 },
 	])("holds no app in front for a window when $case", async ({ inputTab, after }) => {
 		jest.useFakeTimers();
 		try {
@@ -1852,7 +1855,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		}
 	});
 
-	it("reads the front app only on omp's inputs that can open a window, not on moves, key-ups or inserted text", async () => {
+	it("reads the front app only on continuum's inputs that can open a window, not on moves, key-ups or inserted text", async () => {
 		const { bridge, ext, holds } = frontAppRelay([tab({ tabId: 1 })]);
 		const [, connId, sessionId] = await openPage(bridge, ext, 1);
 		const send = (method: string, params: Record<string, unknown>) => {
@@ -1871,7 +1874,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		expect(holds).toEqual([{ app: 1, ms: 500 }]);
 	});
 
-	it("still forwards omp's input when reading the front app throws, and stops reading it", async () => {
+	it("still forwards continuum's input when reading the front app throws, and stops reading it", async () => {
 		let reads = 0;
 		const bridge = new RelayBridge();
 		bridge.keepFrontAppWith(() => {
@@ -1903,7 +1906,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 		const [, connId, sessionId] = await openPage(bridge, ext, 1);
 		await clickOpensWindow(bridge, ext, connId, sessionId);
 		expect(holds.map(hold => hold.app)).toEqual([2]);
-		// The browser is in front while the hold runs; omp clicks again, and that click's window comes during the
+		// The browser is in front while the hold runs; continuum clicks again, and that click's window comes during the
 		// hold and once more after it.
 		await sendInput(bridge, ext, connId, sessionId);
 		windowOpen(bridge, ext, 1);
@@ -2195,7 +2198,7 @@ describe("RelayBridge foreign extension frames", () => {
 		expect(flags(2)).toEqual(new Set([false]));
 	});
 
-	it("takes the claim an older omp worker sends on its page session", async () => {
+	it("takes the claim an older continuum worker sends on its page session", async () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })]);
 		const cdp = new FakeCdpSocket();
 		// An older worker connects without `?claim=` and claims the page once it is attached.
@@ -2455,7 +2458,7 @@ describe("RelayBridge hidden frames", () => {
 		expect(told()).toEqual([{ sessionId: firstSession, method: "OMP.foreignFramesHidden", params: {} }]);
 		expect(await take(first, firstConn, firstSession)).toEqual({ frames: [menu] });
 		expect(await take(first, firstConn, firstSession)).toEqual({ frames: [] });
-		// Once Chrome has dropped omp from the tab, what the extension hides waits for the worker that re-adopts it.
+		// Once Chrome has dropped continuum from the tab, what the extension hides waits for the worker that re-adopts it.
 		fromExt(bridge, ext, { t: "detached", tabId: 1, reason: "target_closed" });
 		await fromExt(bridge, ext, { t: "framesHidden", tabId: 1, frames: [card] });
 		expect(told()).toHaveLength(1);
@@ -2610,7 +2613,7 @@ describe("RelayBridge page overlay", () => {
 		expect(await mouse({ type: "mouseReleased", x: 10, y: 20, button: "right" })).toEqual([
 			[1, { kind: "release", driver: driverId, appearance: main, x: 10, y: 20 }],
 		]);
-		// A cancelled press is moved off the page and released there: that is not where omp's pointer is.
+		// A cancelled press is moved off the page and released there: that is not where continuum's pointer is.
 		const off = { x: -7919, y: -7919 };
 		expect(await mouse({ type: "mouseMoved", ...off })).toEqual([]);
 		expect(await mouse({ type: "mouseReleased", ...off, button: "left" })).toEqual([]);
@@ -2673,7 +2676,7 @@ describe("RelayBridge page overlay", () => {
 		await move(firstId, firstSession, 2);
 		// The other client set none: its input draws Main's light arrow, whatever the first one set.
 		await move(secondId, secondSession, 3);
-		// A palette this omp has no art for resets the client to Main's arrow rather than keeping the last one.
+		// A palette this continuum has no art for resets the client to Main's arrow rather than keeping the last one.
 		await setAppearance(firstId, { dark: true, palette: 7 });
 		await move(firstId, firstSession, 4);
 		await answerAll();
@@ -2844,7 +2847,7 @@ describe("RelayBridge page overlay", () => {
 			busy: true,
 			access: "control" as const,
 		};
-		const installs = [{ dir: "/Users/me/omp-extension", version: "15.0.0", missing: false }];
+		const installs = [{ dir: "/Users/me/continuum-extension", version: "15.0.0", missing: false }];
 		const past = {
 			path: "/s/chat.jsonl",
 			id: "s-1",

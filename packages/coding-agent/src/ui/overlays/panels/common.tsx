@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * Building blocks the overlay panels share: buttons (`omp.btn`, `omp.app.ibtn`, `omp.app.qbtn`),
+ * Building blocks the overlay panels share: buttons (`continuum.btn`, `continuum.app.ibtn`, `continuum.app.qbtn`),
  * key hints (a `kbd` beside a muted label) and the hint strip
- * (`omp.overlay.hints`).
+ * (`continuum.overlay.hints`).
  */
 import {
 	type JSXNode,
@@ -14,9 +14,9 @@ import {
 	type TextEdit,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { nodeState, type WidgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
-import type { TspMark, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { nodeState, type WidgetContext, widgetFor } from "@swcstudio/continuum-tui/term/widgets";
+import type { TspMark, TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import { findNode } from "../../node-tree";
 
 /** What an {@link ActionButton} takes. */
@@ -44,7 +44,7 @@ export interface ActionButtonProps {
 }
 
 /**
- * A clickable action (role `omp.btn`): a `button` where the terminal draws
+ * A clickable action (role `continuum.btn`): a `button` where the terminal draws
  * that kind, else the `row` (label, icon, keycap) older terminals style by role.
  */
 export function ActionButton(props: ActionButtonProps): JSXNode {
@@ -58,7 +58,7 @@ export function ActionButton(props: ActionButtonProps): JSXNode {
 			return (
 				<button
 					key={key}
-					role="omp.btn"
+					role="continuum.btn"
 					text={props.label}
 					actions={{ click: props.id }}
 					title={title}
@@ -76,7 +76,7 @@ export function ActionButton(props: ActionButtonProps): JSXNode {
 		return (
 			<row
 				key={key}
-				role="omp.btn"
+				role="continuum.btn"
 				align="center"
 				gap="xs"
 				actions={disabled === undefined ? { click: props.id } : undefined}
@@ -100,16 +100,16 @@ export function EscCloseButton(props: { readonly act?: string; readonly nodeKey?
 	const actions = { click: props.act ?? "close" };
 	return () =>
 		nativeSupports("button") ? (
-			<button key={key} role="omp.btn" keys={["escape"]} actions={actions} title="Close  esc" aria="Close" />
+			<button key={key} role="continuum.btn" keys={["escape"]} actions={actions} title="Close  esc" aria="Close" />
 		) : (
-			<row key={key} role="omp.btn" align="center" actions={actions} title="Close  esc">
+			<row key={key} role="continuum.btn" align="center" actions={actions} title="Close  esc">
 				<kbd keys={["escape"]} />
 			</row>
 		);
 }
 
 /**
- * A quiet icon-only button (role `omp.app.ibtn`, `.set` while a toggle is on):
+ * A quiet icon-only button (role `continuum.app.ibtn`, `.set` while a toggle is on):
  * a `button` where the terminal draws that kind, else an `icon` with a click action.
  */
 export function IconButton(props: {
@@ -122,7 +122,7 @@ export function IconButton(props: {
 	readonly on?: boolean;
 	readonly nodeKey?: string;
 }): JSXNode {
-	const role = props.on ? "omp.app.ibtn.set" : "omp.app.ibtn";
+	const role = props.on ? "continuum.app.ibtn.set" : "continuum.app.ibtn";
 	const aria = props.aria ?? props.title;
 	const actions = { click: props.act };
 	return () =>
@@ -143,7 +143,7 @@ export function IconButton(props: {
 }
 
 /**
- * A quiet text button (role `omp.app.qbtn`) keyed by its action: a small quiet
+ * A quiet text button (role `continuum.app.qbtn`) keyed by its action: a small quiet
  * `button` where the terminal draws that kind, else `children` (default: a row of the label).
  */
 export function QuietButton(props: {
@@ -160,7 +160,7 @@ export function QuietButton(props: {
 		nativeSupports("button") ? (
 			<button
 				key={props.act}
-				role="omp.app.qbtn"
+				role="continuum.app.qbtn"
 				variant="quiet"
 				size="sm"
 				icon={props.icon}
@@ -170,7 +170,14 @@ export function QuietButton(props: {
 			/>
 		) : (
 			(props.children ?? (
-				<row key={props.act} role="omp.app.qbtn" align="center" gap="xs" actions={actions} title={props.title}>
+				<row
+					key={props.act}
+					role="continuum.app.qbtn"
+					align="center"
+					gap="xs"
+					actions={actions}
+					title={props.title}
+				>
 					{props.icon ? <icon key="icon" name={props.icon} /> : null}
 					<text text={props.label} />
 				</row>
@@ -203,7 +210,7 @@ export function Hint(props: { readonly keys: readonly string[]; readonly label: 
 export function Hints(props: { readonly hints: Reactive<readonly KeyHint[]>; readonly nodeKey?: string }): JSXNode {
 	const hints = () => (typeof props.hints === "function" ? props.hints() : props.hints);
 	return (
-		<row key={props.nodeKey ?? "hints"} role="omp.overlay.hints" gap="md" wrap>
+		<row key={props.nodeKey ?? "hints"} role="continuum.overlay.hints" gap="md" wrap>
 			{() => hints().map(hint => <Hint keys={hint.keys} label={hint.label} />)}
 		</row>
 	);
@@ -273,10 +280,10 @@ export interface KeycapHint {
 	readonly label: string;
 }
 
-/** A hint strip (`omp.overlay.hints`) of {@link KeycapHint}s. */
+/** A hint strip (`continuum.overlay.hints`) of {@link KeycapHint}s. */
 export function KeycapHints(props: { readonly nodeKey: string; readonly hints: () => readonly KeycapHint[] }): JSXNode {
 	return (
-		<row key={props.nodeKey} role="omp.overlay.hints" gap="md" wrap>
+		<row key={props.nodeKey} role="continuum.overlay.hints" gap="md" wrap>
 			{() =>
 				props.hints().map(hint => (
 					<row align="center" gap="xs">

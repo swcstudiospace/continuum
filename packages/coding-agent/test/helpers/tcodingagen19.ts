@@ -4,18 +4,18 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, type AgentOptions } from "@oh-my-pi/pi-agent-core";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentOptions } from "@swcstudio/continuum-agent-core";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { ExtensionUIContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../../src/ui/theme/service";
 import { createModeTerminal, type ModeTerminal, type ModeTerminalOptions } from "./mode-terminal";
 

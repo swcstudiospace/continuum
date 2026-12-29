@@ -1,10 +1,10 @@
 /**
- * ACP stdout-hygiene smoke: `omp acp` owns stdout for JSON-RPC, so the first stdout line after an
+ * ACP stdout-hygiene smoke: `continuum acp` owns stdout for JSON-RPC, so the first stdout line after an
  * `initialize` frame must parse as the JSON-RPC response, and no JSON-RPC frame may leak to stderr.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..");
 const cliEntry = path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts");
@@ -27,8 +27,8 @@ async function readFirstLine(stream: ReadableStream<Uint8Array>): Promise<string
 
 describe("ACP stdout hygiene", () => {
 	it("emits a JSON-RPC initialize response as the first bytes on stdout", async () => {
-		const root = TempDir.createSync("omp-acp-stdout-");
-		// HOME stays untouched so Bun's transpile cache stays warm; XDG_* and PI_CODING_AGENT_DIR isolate state.
+		const root = TempDir.createSync("continuum-acp-stdout-");
+		// HOME stays untouched so Bun's transpile cache stays warm; XDG_* and CONTINUUM_CODING_AGENT_DIR isolate state.
 		const proc = Bun.spawn([process.execPath, cliEntry, "acp"], {
 			cwd: repoRoot,
 			stdin: "pipe",
@@ -38,8 +38,8 @@ describe("ACP stdout hygiene", () => {
 				...process.env,
 				XDG_DATA_HOME: root.join("xdg"),
 				XDG_CONFIG_HOME: root.join("xdg"),
-				PI_CODING_AGENT_DIR: root.join("agent"),
-				PI_NO_TITLE: "1",
+				CONTINUUM_CODING_AGENT_DIR: root.join("agent"),
+				CONTINUUM_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});

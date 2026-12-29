@@ -1,4 +1,4 @@
-import type { RichText, TspMarkdownProps } from "@oh-my-pi/pi-wire";
+import type { RichText, TspMarkdownProps } from "@swcstudio/continuum-wire";
 import {
 	richTextFromProviderText,
 	richTextToMarkdownView,
@@ -8,7 +8,7 @@ import {
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { stripPendingSecretPlaceholderSuffix } from "../../secrets/placeholder";
 import { buildAtomHovercard } from "./atom-hovercard";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A complete `$$…$$` run at the end of streamed text: its closing `$$` is not a token's opening. */
 const CLOSED_RUN_RE = /\$\$(?:[A-Z0-9]+_)?[A-Z0-9]+(?::[ULCM])?\$\$$/;

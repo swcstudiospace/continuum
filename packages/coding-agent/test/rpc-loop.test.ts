@@ -2,17 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
 import {
 	RpcLoopController,
 	type RpcLoopSend,
 	type RpcLoopSession,
 	type RpcLoopState,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-loop";
-import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-loop";
+import { cfgLoopMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { removeWithRetries, withTimeout } from "@swcstudio/continuum-utils";
 import { untilSettled } from "./helpers/rpc-settled";
 import { waitFor } from "./helpers/t-coding-agen-34";
 
@@ -41,13 +41,13 @@ describe("RPC /loop", () => {
 
 	/** Starts the goal fixture as a real RPC child, recording its loop updates and notices. */
 	async function start(options: { script: "idle" | "slow-idle" }) {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-loop-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-loop-"));
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "goal-rpc-agent.ts")],
 			cwd: directory,
 			env: {
-				PI_CODING_AGENT_DIR: directory,
-				PI_NO_TITLE: "1",
+				CONTINUUM_CODING_AGENT_DIR: directory,
+				CONTINUUM_NO_TITLE: "1",
 				GOAL_RPC_CONTINUATION: "0",
 				GOAL_RPC_SCRIPT: options.script,
 			},
@@ -391,7 +391,7 @@ describe("RpcLoopController", () => {
 	});
 
 	test("a host turn during the --until gate makes the gate run again before the loop counts", async () => {
-		const flag = path.join(os.tmpdir(), `omp-loop-gate-${process.pid}-${Date.now()}`);
+		const flag = path.join(os.tmpdir(), `continuum-loop-gate-${process.pid}-${Date.now()}`);
 		const { controller, state, sent, begin } = await fakeLoop({ mode: "prompt" });
 		try {
 			// The condition runs in bash, where an unquoted Windows path would lose its backslashes.

@@ -26,12 +26,12 @@ import {
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
 	validateAgentToolArguments,
-} from "@oh-my-pi/pi-agent-core";
-import { toolWireSchema } from "@oh-my-pi/pi-ai";
-import { shellReservedCommandNames } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-agent-core";
+import { toolWireSchema } from "@swcstudio/continuum-ai";
+import { shellReservedCommandNames } from "@swcstudio/continuum-natives";
 import { truncateHeadBytes } from "./streaming-output";
 import { ToolError } from "./tool-errors";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import { isEvalBridgeToolCall, isEvalBridgeToolCallable } from "../eval/tool-bridge-policy";
 import { renderToolHelp } from "../exec/tool-cli";
 import toolCommandCatalogPrompt from "../prompts/system/tool-command-catalog.md" with { type: "text" };
@@ -41,7 +41,7 @@ import { resolveToolTier, type ToolTier } from "./approval";
 import type { Tool } from "./index";
 import { type MCPCommand, mcpCommands, mcpCommandTools, renderMCPCommandSummary } from "./mcp-commands";
 import { renderError, ToolAbortError } from "./tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Discoverable built-ins that stay top-level even when tool commands are
@@ -249,7 +249,7 @@ export function resolveMountedToolCommand(state: ToolCommandState, name: string)
  * Resolve a mounted tool with its execution-only permission decorator.
  *
  * Mounted-only, matching {@link resolveMountedToolCommand}, and a published export
- * under `@oh-my-pi/pi-coding-agent/tools/tool-commands`, so its semantics must not
+ * under `@swcstudio/continuum-coding-agent/tools/tool-commands`, so its semantics must not
  * drift. `sdk.ts` composes this with the calling agent's advertised tools to
  * recover a Claude Code-spelled MCP name: the union has to be resolved in one
  * pass for the ambiguity rule to hold, so that composition lives with the

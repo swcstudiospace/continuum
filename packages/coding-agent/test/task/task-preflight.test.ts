@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import type { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import type { TaskParams } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { mockDiscovery, taskResult, taskSession, taskText, testAgent, useJobManagers } from "../helpers/Ucodingagen10";
 
 const taskAgent = testAgent();
@@ -107,10 +107,10 @@ describe("task async preflight", () => {
 	});
 
 	it("names the searched agent directories, home-shortened, when the agent is unknown", async () => {
-		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-unknown-agent-"));
+		const home = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-unknown-agent-"));
 		try {
 			const projectDir = path.join(home, "project");
-			await fs.mkdir(path.join(projectDir, ".omp", "agents"), { recursive: true });
+			await fs.mkdir(path.join(projectDir, ".continuum", "agents"), { recursive: true });
 			vi.spyOn(os, "homedir").mockReturnValue(home);
 			const tool = await TaskTool.create(createSession({ manager: manager(), cwd: projectDir }));
 
@@ -122,7 +122,7 @@ describe("task async preflight", () => {
 
 			const text = taskText(result);
 			// shortenPath renders home paths as portable `~/…` on every platform.
-			expect(text).toContain("Searched: ~/project/.omp/agents");
+			expect(text).toContain("Searched: ~/project/.continuum/agents");
 			expect(text).not.toContain(home);
 		} finally {
 			await fs.rm(home, { recursive: true, force: true });

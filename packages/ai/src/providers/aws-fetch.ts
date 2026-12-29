@@ -8,7 +8,7 @@
 import type { FetchImpl } from "../types";
 import { invalidateAwsCredentialCache, resolveAwsCredentials } from "./aws-credentials";
 import { signRequest } from "./aws-sigv4";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Endpoint and credential scope for {@link createAwsAuthenticatedFetch}. */
 export interface AwsFetchOptions {

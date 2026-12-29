@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * What the inline selectors and hook dialogs send a Tern terminal: the composer stays in the dock
- * under each, which is a card over it (`omp.dock.dialog`, the composer folded while the card holds
+ * under each, which is a card over it (`continuum.dock.dialog`, the composer folded while the card holds
  * the keys) or a `picker` Tern hoists into `layer`, and the composer opens again when it closes.
  */
 import { describe, expect, it, vi } from "bun:test";
-import type { TspNode, TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspNode, TspPickerProps } from "@swcstudio/continuum-wire";
 import { DEBUG_TOOLS, type DebugTool } from "../src/debug/menu";
 import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 import { HistorySearch } from "../src/ui/overlays/pickers/history-search";
@@ -78,12 +78,12 @@ describe("inline selectors in a Tern terminal", () => {
 		return picker.p as TspPickerProps;
 	};
 	/**
-	 * The dialog Tern draws over the composer: wrapped in `omp.dock.dialog` in the composer's column, before
+	 * The dialog Tern draws over the composer: wrapped in `continuum.dock.dialog` in the composer's column, before
 	 * it, the composer folded under it.
 	 */
 	const overComposer = (ui: NativeDocument): TspNode => {
 		const wrapper = ui.node("col", "dialog");
-		expect(wrapper.p.role).toBe("omp.dock.dialog");
+		expect(wrapper.p.role).toBe("continuum.dock.dialog");
 		expect(wrapper.parent).toBe(composer(ui).parent);
 		expect(composer(ui).p.folded).toBe(true);
 		const [dialog] = ui.tree(wrapper.id).c ?? [];
@@ -98,8 +98,11 @@ describe("inline selectors in a Tern terminal", () => {
 		await h.mode.showDebugSelector();
 
 		const select = overComposer(ui);
-		expect(select.p).toMatchObject({ role: "omp.overlay.hook-select" });
-		expect(find(select, "text")!.p).toMatchObject({ role: "omp.hook-select.title", spans: [{ t: "Debug Tools" }] });
+		expect(select.p).toMatchObject({ role: "continuum.overlay.hook-select" });
+		expect(find(select, "text")!.p).toMatchObject({
+			role: "continuum.hook-select.title",
+			spans: [{ t: "Debug Tools" }],
+		});
 		expect(has(ui, "picker")).toBe(false);
 		const list = () => ui.node("list", "list");
 		expect(list().c).toHaveLength(DEBUG_TOOLS.length);
@@ -149,7 +152,7 @@ describe("inline selectors in a Tern terminal", () => {
 
 		ui.send({ ev: "focus", sf: ui.sf, id: ui.node("editor", "input").id });
 		expect(composer(ui).p.folded).toBeUndefined();
-		expect(ui.node("col", "dialog").p.role).toBe("omp.dock.dialog");
+		expect(ui.node("col", "dialog").p.role).toBe("continuum.dock.dialog");
 		ui.type("x");
 		expect(ui.node("editor", "input").p.text).toBe("x");
 
@@ -319,7 +322,7 @@ describe("inline selectors in a Tern terminal", () => {
 		// The selected tool result previews as what `/copy` would take: named by its tool, output as code.
 		expect(treeSheet.selected).toBe("result");
 		const preview = ui.tree(ui.node("picker").id);
-		expect(find(preview, "text")!.p).toMatchObject({ role: "omp.picker.title", text: "Bash result" });
+		expect(find(preview, "text")!.p).toMatchObject({ role: "continuum.picker.title", text: "Bash result" });
 		expect(find(preview, "code")!.p).toMatchObject({ text: "alpha\nbeta", wrap: true });
 		tree.close();
 
@@ -350,9 +353,12 @@ describe("inline selectors in a Tern terminal", () => {
 		await using ui = await nativeShell(h.mode.shell);
 		const keyed = h.mode.showHookSelector("Pick a fruit\nRipe ones only", ["Apple", "Banana"]);
 		const select = overComposer(ui);
-		expect(select.p).toMatchObject({ role: "omp.overlay.hook-select" });
-		expect(find(select, "text")!.p).toMatchObject({ role: "omp.hook-select.title", spans: [{ t: "Pick a fruit" }] });
-		expect(find(select, "list")!.p).toMatchObject({ role: "omp.hook-select.options" });
+		expect(select.p).toMatchObject({ role: "continuum.overlay.hook-select" });
+		expect(find(select, "text")!.p).toMatchObject({
+			role: "continuum.hook-select.title",
+			spans: [{ t: "Pick a fruit" }],
+		});
+		expect(find(select, "list")!.p).toMatchObject({ role: "continuum.hook-select.options" });
 		expect(find(select, "button")).toBeUndefined();
 		expect(has(ui, "picker")).toBe(false);
 		ui.type(DOWN);
@@ -403,7 +409,7 @@ describe("inline selectors in a Tern terminal", () => {
 		await using ui = await nativeShell(h.mode.shell);
 		const confirm = h.mode.showHookConfirm("Delete?", "This cannot be undone.");
 		const question = overComposer(ui);
-		expect(question.p).toMatchObject({ role: "omp.overlay.hook-confirm" });
+		expect(question.p).toMatchObject({ role: "continuum.overlay.hook-confirm" });
 		expect(find(question, "list")).toBeUndefined();
 		// Rightmost first: No, then the default Yes.
 		expect(ui.node("button", "pick:1").p).toMatchObject({ text: "No" });

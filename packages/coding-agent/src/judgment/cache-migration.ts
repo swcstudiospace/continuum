@@ -17,7 +17,7 @@ import {
 	workerBatch,
 } from "./cache-prune";
 import { hasLegacyJudgmentTables, initializeJudgmentCache, JUDGMENT_SAMPLE_INDEX_SQL } from "./cache-schema";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const ANSWER_JOINS = `FROM oracle o
  JOIN judgment_state s ON s.hash=unhex(o.state)

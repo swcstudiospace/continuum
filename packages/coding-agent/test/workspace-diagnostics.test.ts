@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	combineDiagnosticsOutputs,
 	combineProjectDescriptions,
@@ -32,7 +32,7 @@ test.each([
 	["overlapping Python markers", ["pyproject.toml", "pyrightconfig.json"], ["python"]],
 	["no markers", [], ["unknown"]],
 ] as const)("detects toolchains in %s", async (_name, markers, types) => {
-	await using root = await TempDir.create("omp-workspace-diagnostics-");
+	await using root = await TempDir.create("continuum-workspace-diagnostics-");
 	for (const marker of markers) await Bun.write(root.join(marker), "");
 	const detected = await detectProjectTypes(root.path());
 	expect(detected.map(entry => entry.type)).toEqual([...types]);
@@ -56,7 +56,7 @@ test.skipIf(process.platform === "win32").each([
 	["tsc on PATH without a local install", { local: false, global: true }, "global tsc ran"],
 	["no tsc anywhere", { local: false, global: false }, "TypeScript check skipped"],
 ] as const)("runs the TypeScript checker for %s", async (_name, setup, expected) => {
-	await using root = await TempDir.create("omp-workspace-diagnostics-tsc-");
+	await using root = await TempDir.create("continuum-workspace-diagnostics-tsc-");
 	await Bun.write(root.join("tsconfig.json"), "{}");
 	await Bun.write(root.join("package.json"), "{}");
 	const binDir = root.join("bin");

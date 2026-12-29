@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { flattenLine, formatAge, formatBytes, formatDuration, formatNumber, truncate } from "@oh-my-pi/pi-utils/format";
+import {
+	flattenLine,
+	formatAge,
+	formatBytes,
+	formatDuration,
+	formatNumber,
+	truncate,
+} from "@swcstudio/continuum-utils/format";
 
 describe("formatDuration", () => {
 	// Codex's wham/usage endpoint returns the prior window's reset_at until the

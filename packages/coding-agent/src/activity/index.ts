@@ -1,7 +1,7 @@
 import { activityOneLine, compareActivityRows, toolCallSummary } from "../modes/view-model/overlays/agent-activity";
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
-import type { TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
+import type { TranscriptFileIdentity } from "@swcstudio/continuum-wire";
 import type { AgentActivityRow, AgentActivityQuery } from "../modes/view-model/overlays/agent-activity";
 import {
 	type Break,
@@ -12,7 +12,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 export type {
 	AgentActivityRow,
 	AgentActivityQuery,

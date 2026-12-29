@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `HostOptions.clear`: a program started below another one's screen (a restart, a fresh
  * launch) erases the display in the same write as its first frame, never drawing it below.

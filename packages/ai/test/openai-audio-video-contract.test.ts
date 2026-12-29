@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	buildTransformedCodexRequestBody,
 	convertCodexResponsesMessages,
 	convertOpenAICodexResponsesTools,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { ResponseInput, ResponseStreamEvent } from "@oh-my-pi/pi-ai/providers/openai-responses-wire";
-import { buildResponsesInput, processResponsesStream } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { flattenFallbackMediaBlocks, NON_AUDIO_PLACEHOLDER } from "@oh-my-pi/pi-ai/providers/vision-guard";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { ResponseInput, ResponseStreamEvent } from "@swcstudio/continuum-ai/providers/openai-responses-wire";
+import { buildResponsesInput, processResponsesStream } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { flattenFallbackMediaBlocks, NON_AUDIO_PLACEHOLDER } from "@swcstudio/continuum-ai/providers/vision-guard";
 import type {
 	AssistantMessage,
 	AudioContent,
@@ -20,10 +20,10 @@ import type {
 	Tool,
 	ToolResultMessage,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai/types";
-import { sanitizeOpenAIResponsesHistoryItemsForReplay } from "@oh-my-pi/pi-ai/utils";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/types";
+import { sanitizeOpenAIResponsesHistoryItemsForReplay } from "@swcstudio/continuum-ai/utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 function buildTestModel<TApi extends "openai-responses" | "openai-codex-responses">(
 	api: TApi,

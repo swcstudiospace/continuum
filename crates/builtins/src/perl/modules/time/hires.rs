@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use omp_vfs::FileTime;
+use continuum_vfs::FileTime;
 
 use super::calendar;
 use crate::perl::{
@@ -87,7 +87,7 @@ fn gettimeofday(interp: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 fn tv_interval(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut secs = [0.0, calendar::epoch_f64()];
 	let mut micros = [0.0, 0.0];
-	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(0..a.len().min(2), |i| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(0..a.len().min(2), |i| -> PResult<std::ops::ControlFlow<_>> {
 		let v = arg(&a, i);
 		if i == 1 && !v.truthy() { return Ok(std::ops::ControlFlow::Break(None)); }
 		if let Value::Ref(Ref::Array(array)) = v {
@@ -133,7 +133,7 @@ fn nap(interp: &mut Interp<'_>, duration: Option<Duration>) -> PResult<f64> {
 		Some(d) => Some(start.checked_add(d).ok_or_else(|| interp.die_msg("Time::HiRes sleep duration out of range"))?),
 		None => None,
 	};
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let now = Instant::now();
 		let alarm = interp.alarm_deadline();
 		interp.poll()?;

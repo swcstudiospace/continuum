@@ -1,6 +1,6 @@
 import type { Api, Model } from "./types";
 import { isRecord } from "./utils";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // References are distinguished from JSON scalar values by their one-element array.
 // -1 represents an explicitly present undefined value.

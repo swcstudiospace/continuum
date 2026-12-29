@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { readJsonl, TempDir } from "@oh-my-pi/pi-utils";
+import { readJsonl, TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -24,7 +24,7 @@ async function setupModels(temp: TempDir, url: URL, includeLocal = false): Promi
 		auth: "none",
 		models: [loopbackModel(id)],
 	});
-	const agent = temp.join("home", ".omp", "agent");
+	const agent = temp.join("home", ".continuum", "agent");
 	const providers = {
 		other: provider("other", "default-model"),
 		...(includeLocal ? { local: provider("local", "renamed-model") } : {}),
@@ -50,7 +50,7 @@ function spawnCli(temp: TempDir, ...args: string[]) {
 			USERPROFILE: home,
 			TMPDIR: Bun.env.TMPDIR,
 			NO_COLOR: "1",
-			PI_TEST_RUNTIME: "1",
+			CONTINUUM_TEST_RUNTIME: "1",
 		},
 		stdin: "pipe",
 		stdout: "pipe",
@@ -94,7 +94,7 @@ describe("headless startup resume", () => {
 	test.each(["print", "json", "rpc", "rpc-ui"])(
 		"does not send a saved transcript to the settings default in %s mode",
 		async mode => {
-			using tempDir = TempDir.createSync("omp-resume-model-");
+			using tempDir = TempDir.createSync("continuum-resume-model-");
 			const requests: string[] = [];
 			const server = Bun.serve({
 				hostname: "127.0.0.1",
@@ -181,7 +181,7 @@ describe("headless runtime session switch", () => {
 			waitFor: (type: string) => Promise<RpcFrame>;
 		}) => Promise<void>,
 	): Promise<void> {
-		using tempDir = TempDir.createSync("omp-switch-model-");
+		using tempDir = TempDir.createSync("continuum-switch-model-");
 		const cwd = tempDir.path();
 		const requests: { provider: string; body: string }[] = [];
 		const server = Bun.serve({

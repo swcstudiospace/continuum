@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
 import type { ResolvedModelRoleValue } from "../../src/config/model-resolver";
 import { resolvePlanModelTransition } from "../../src/plan-mode/model-transition";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
 
 const model = (provider: string, id: string): Model => ({ provider, id }) as unknown as Model;
 

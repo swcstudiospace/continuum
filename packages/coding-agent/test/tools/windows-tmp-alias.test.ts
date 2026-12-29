@@ -22,7 +22,7 @@ process.exit(0);
 let root: string;
 
 beforeEach(async () => {
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-tmp-alias-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-tmp-alias-"));
 	await fs.mkdir(path.join(root, "tmp-var"));
 	await fs.mkdir(path.join(root, "temp-var"));
 });

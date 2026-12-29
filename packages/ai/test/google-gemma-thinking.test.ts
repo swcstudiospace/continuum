@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Context, FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Context, FetchImpl } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 const context: Context = userContext("hi", 1);

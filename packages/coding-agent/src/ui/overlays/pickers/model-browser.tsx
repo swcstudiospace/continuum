@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The standalone model browser: a search field, the model list (keyed
  * `list`, one `item` per model, a `rule` after the Recent block) and the
@@ -9,15 +9,15 @@
  * perf) and the callbacks; keys reach the state through the column's
  * `onKey`, native list picks through `select`/`activate` (both pick: a
  * native list highlights on the way), query edits through the field's
- * `edit` events. The terminal look is `omp.model-browser`
+ * `edit` events. The terminal look is `continuum.model-browser`
  * (`styles/pickers/model-browser`).
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { For, type JSXNode } from "@oh-my-pi/pi-tui";
-import { joinText } from "@oh-my-pi/pi-tui/text/spans";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { For, type JSXNode } from "@swcstudio/continuum-tui";
+import { joinText } from "@swcstudio/continuum-tui/text/spans";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
 import {
 	formatCostDetail,
 	heldRoles,
@@ -43,7 +43,7 @@ import {
 	thinkingGlyph,
 	tokenCount,
 } from "./model-browser-state";
-import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { each as eachKernel } from "@swcstudio/continuum-kernel/unfold";
 
 /** Detail chips as spans: the current mark, then each held role (auto-selected ones hollow and dim). */
 export function roleChipSpans(current: boolean, roles: readonly RoleChip[]): TspSpan[] {
@@ -131,10 +131,10 @@ function detailChildren(browser: ModelBrowserState): JSXNode[] {
 	return children;
 }
 
-/** The browser's native tree, drawn in the terminal by the `omp.model-browser` look. */
+/** The browser's native tree, drawn in the terminal by the `continuum.model-browser` look. */
 export function ModelBrowser(props: { browser: ModelBrowserState }): JSXNode {
 	const browser = props.browser;
-	const term: ModelBrowserTerm = { role: "omp.model-browser", browser };
+	const term: ModelBrowserTerm = { role: "continuum.model-browser", browser };
 	return (
 		<col gap="sm" term={term} onKey={key => browser.handleKey(key)}>
 			<row align="center" gap="sm">
@@ -152,7 +152,7 @@ export function ModelBrowser(props: { browser: ModelBrowserState }): JSXNode {
 			</row>
 			<list
 				key="list"
-				role="omp.model-browser.list"
+				role="continuum.model-browser.list"
 				selected={() => browser.pickerSelected}
 				filter={() => browser.query.trim() || undefined}
 				empty={() => {
@@ -171,7 +171,7 @@ export function ModelBrowser(props: { browser: ModelBrowserState }): JSXNode {
 					{row => (isSeparator(row) ? <rule key="separator" /> : <ModelItem browser={browser} item={row} />)}
 				</For>
 			</list>
-			<col key="detail" role="omp.model-browser.detail" gap="none">
+			<col key="detail" role="continuum.model-browser.detail" gap="none">
 				{() => detailChildren(browser)}
 			</col>
 		</col>
@@ -296,7 +296,7 @@ export function modelPreview(
 	});
 	const description = model.description ? sanitizeText(model.description).trim() : "";
 	const children: (JSXNode | null)[] = [
-		<text role="omp.picker.title" text={model.name} />,
+		<text role="continuum.picker.title" text={model.name} />,
 		<text
 			spans={[{ s: "mono", t: item.selector }]}
 			actions={{ click: "copy" }}

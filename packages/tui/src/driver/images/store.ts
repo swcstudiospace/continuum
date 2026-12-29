@@ -37,8 +37,8 @@
  * budgeted: they are text cells that stay drawn with the scrollback.
  */
 import * as fs from "node:fs";
-import { encodeSixelAsync } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+import { encodeSixelAsync } from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
 import type { TerminalCapabilities } from "../contract";
 import type { ImageSequences, Screen } from "../output/writer";
 import { type BlobFiles, blobFiles, blobId, getBlob } from "../../native/blobs";
@@ -69,7 +69,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Images drawn at once unless configured otherwise. */
 export const DEFAULT_IMAGE_BUDGET = 8;
@@ -120,7 +120,7 @@ export interface TerminalImagesOptions {
 	readonly placeholders?: Accessor<boolean>;
 	/** Images drawn at once; 0 or less: unlimited. Default {@link DEFAULT_IMAGE_BUDGET}. */
 	readonly budget?: number;
-	/** SIXEL encoder. Default: `@oh-my-pi/pi-natives` off-thread encoder. */
+	/** SIXEL encoder. Default: `@swcstudio/continuum-natives` off-thread encoder. */
 	readonly encodeSixel?: SixelEncoder;
 	/** Converts image bytes to PNG (base64) for kitty. Default: `Bun.Image`. */
 	readonly convertPng?: PngConverter;

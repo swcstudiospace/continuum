@@ -1,5 +1,5 @@
 /**
- * Real package-manager seam for `omp.rename` migrations: the empirical assumptions
+ * Real package-manager seam for `continuum.rename` migrations: the empirical assumptions
  * migrateRenamedInstall stands on, against actual package managers in temp prefixes.
  * - npm refuses to overwrite another package's bin (EEXIST) and `--force` takes it over; then
  *   `npm uninstall -g <old>` deletes the shared bin, so the repair reinstall is the NORMAL npm path.
@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $which, TempDir } from "@oh-my-pi/pi-utils";
+import { $which, TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import {
 	type InstalledVersionVerification,
@@ -19,8 +19,8 @@ import {
 } from "../../src/cli/update-cli";
 import { initTheme } from "../../src/ui/theme/service";
 
-const OLD_PKG = "omp-rename-fixture-old";
-const NEW_PKG = "omp-rename-fixture-new";
+const OLD_PKG = "continuum-rename-fixture-old";
+const NEW_PKG = "continuum-rename-fixture-new";
 const OLD_VERSION = "1.0.0";
 const NEW_VERSION = "2.0.0";
 let fixtureDir: TempDir;
@@ -32,7 +32,7 @@ let newDir: string;
 beforeAll(async () => {
 	vi.spyOn(console, "log").mockImplementation(() => {});
 	initTheme();
-	fixtureDir = await TempDir.create("omp-rename-itest-");
+	fixtureDir = await TempDir.create("continuum-rename-itest-");
 	({ oldDir, newDir } = await makeFixtures(fixtureDir.path()));
 });
 
@@ -41,13 +41,13 @@ afterAll(async () => {
 	await fixtureDir.remove();
 });
 
-/** Two shared, read-only packages that expose the same `omp` bin. */
+/** Two shared, read-only packages that expose the same `continuum` bin. */
 async function makeFixtures(root: string): Promise<{ oldDir: string; newDir: string }> {
 	const mkpkg = async (name: string, version: string): Promise<string> => {
 		const dir = path.join(root, name);
-		await Bun.write(path.join(dir, "package.json"), JSON.stringify({ name, version, bin: { omp: "cli.js" } }));
+		await Bun.write(path.join(dir, "package.json"), JSON.stringify({ name, version, bin: { continuum: "cli.js" } }));
 		const cli = path.join(dir, "cli.js");
-		await Bun.write(cli, `#!/usr/bin/env bun\nconsole.log("omp/${version}");\n`);
+		await Bun.write(cli, `#!/usr/bin/env bun\nconsole.log("continuum/${version}");\n`);
 		await fs.chmod(cli, 0o755);
 		return dir;
 	};
@@ -59,7 +59,7 @@ async function makeFixtures(root: string): Promise<{ oldDir: string; newDir: str
  * `#!/usr/bin/env bun` resolves to this test's bun, placed first on PATH.
  */
 async function verifyLauncher(binDir: string, expectedVersion: string): Promise<InstalledVersionVerification> {
-	const launcher = path.join(binDir, "omp");
+	const launcher = path.join(binDir, "continuum");
 	const env = { ...process.env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}` };
 	const result = await $`${launcher}`.env(env).quiet().nothrow();
 	if (result.exitCode !== 0) return { ok: false, path: launcher };
@@ -70,7 +70,7 @@ async function verifyLauncher(binDir: string, expectedVersion: string): Promise<
 const RELEASE: ReleaseInfo = {
 	tag: `v${NEW_VERSION}`,
 	version: NEW_VERSION,
-	packages: { pkg: NEW_PKG, natives: "@oh-my-pi/pi-natives" },
+	packages: { pkg: NEW_PKG, natives: "@swcstudio/continuum-natives" },
 	registry: "https://registry.npmjs.org/",
 };
 

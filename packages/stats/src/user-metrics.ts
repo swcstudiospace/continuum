@@ -5,7 +5,7 @@
  * and standalone testing.
  */
 
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface UserMessageMetrics {
 	/** Total characters of analyzed text. */

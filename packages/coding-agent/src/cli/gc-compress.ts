@@ -11,12 +11,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $ } from "bun";
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { COMPRESS_SCRATCH_PREFIX } from "@oh-my-pi/omp-stats/parser";
-import { errorMessage, isEnoent } from "@oh-my-pi/pi-utils";
+import { COMPRESS_SCRATCH_PREFIX } from "@swcstudio/continuum-stats/parser";
+import { errorMessage, isEnoent } from "@swcstudio/continuum-utils";
 import { FileSessionStorage } from "../session/session-storage";
 import { sha256File } from "../utils/file-hash";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { type Returned, each, eachAsync, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { type Returned, each, eachAsync, firstAsync, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const SCRATCH_GLOB = new Bun.Glob(`**/${COMPRESS_SCRATCH_PREFIX}*`);
 /** Written into each scratch dir first, so the sweep recursively removes only dirs gc created. */
@@ -235,7 +235,7 @@ export async function compressionWorks(dir: string, method: CompressMethod): Pro
 	try {
 		await Bun.write(path.join(scratch, SCRATCH_OWNER_MARKER), "");
 		const probe = path.join(scratch, "probe.txt");
-		await Bun.write(probe, "omp gc compression probe\n".repeat(10_000));
+		await Bun.write(probe, "continuum gc compression probe\n".repeat(10_000));
 		const candidate = await compressCandidate(probe);
 		if (!candidate) return false;
 		const batch = await compressFilesInPlace([candidate], method, new Set());
@@ -324,7 +324,7 @@ async function compressBatch(
 				// Incompressible: APFS stored the copy uncompressed, so the original stays.
 				if (copied.blocks * 512 >= candidate.allocated) return;
 				// ditto copied the nanosecond mtime; the rename keeps it. Transcripts swap under
-				// the session publish lock, serializing against appends from any omp binary.
+				// the session publish lock, serializing against appends from any continuum binary.
 				const unchanged = () => unchangedSinceSelection(candidate);
 				if (transcripts.has(candidate.path)) {
 					if (!storage.replaceSessionFileSync(candidate.path, copyPath, unchanged)) return;

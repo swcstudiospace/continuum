@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { chipColor } from "../../../src/atoms/format";
 import { parseHtmlForm } from "../../../src/tools/html-form/parse";
 import { HtmlFormDialog, HtmlFormModel } from "../../../src/ui/forms/html-form";

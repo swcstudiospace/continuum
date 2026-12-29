@@ -1,10 +1,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { MAIN_AGENT_RULE_NAME, SUB_AGENT_RULE_NAME } from "../capability/rule";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { validateAgentAccountPools } from "../config/account-pools";
-import type { Model } from "@oh-my-pi/pi-ai";
+import type { Model } from "@swcstudio/continuum-ai";
 import { assertModelFitsTaskEffortCeiling, capEffortCeilingAtParent } from "../thinking/levels";
 import type { ModelRegistry } from "../config/model-registry";
 import {
@@ -64,7 +64,7 @@ import {
 } from "./model-approval";
 import { cfgTaskAgentAccountPools, cfgTaskCapEffortAtParent, taskEffortCeiling } from "./settings";
 import type { AgentDefinition } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Ambient context the reviver needs at revive time. The top-level session is
@@ -154,7 +154,7 @@ export function persistedAgentName(displayName: string, init: PersistedSessionIn
 
 /**
  * The agent definition a cold-revived subagent's monitored turns report (IRC wakes,
- * `omp --restore`): persisted files predate an agent-source field, so frames carry
+ * `continuum --restore`): persisted files predate an agent-source field, so frames carry
  * the runtime-neutral `user` source; the name is the registry ref's.
  */
 export function persistedAgentDefinition(displayName: string, init: PersistedSessionInit): AgentDefinition {

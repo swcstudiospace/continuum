@@ -1,5 +1,5 @@
-import { type } from "@oh-my-pi/omptype";
-import { getProjectDir, isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { getProjectDir, isRecord, prompt } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../config/model-registry";
 import { formatModelString, formatModelStringWithRouting, resolveCliModel } from "../config/model-resolver";
 import { Settings } from "../config/settings";
@@ -19,7 +19,7 @@ import assignmentPrompt from "./prompts/assignment.md" with { type: "text" };
 import discoveryPrompt from "./prompts/discovery.md" with { type: "text" };
 import followUpPrompt from "./prompts/follow-up.md" with { type: "text" };
 import type { CleanseAgentOutcome, CleanseAssignment, CleanseDiagnostic, CleanseLoopResult } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_DIAGNOSTIC_MESSAGE = 4_000;
 

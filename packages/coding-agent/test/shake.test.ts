@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	AGGRESSIVE_SHAKE_CONFIG,
 	Agent,
 	type AgentMessage,
 	RESCUE_SHAKE_CONFIG,
 	Tokenizer,
-} from "@oh-my-pi/pi-agent-core";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -18,17 +18,17 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { type AgyConnection, AgyHost } from "@oh-my-pi/pi-ai/providers/antigravity-cli/host";
-import { StepWriter } from "@oh-my-pi/pi-ai/providers/antigravity-cli/step-writer";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildResponsesInput } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-ai";
+import { type AgyConnection, AgyHost } from "@swcstudio/continuum-ai/providers/antigravity-cli/host";
+import { StepWriter } from "@swcstudio/continuum-ai/providers/antigravity-cli/step-writer";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildResponsesInput } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	cfgCompactionDropUseless,
 	cfgCompactionKeepRecentTokens,
@@ -36,17 +36,17 @@ import {
 	cfgCompactionThresholdPercent,
 	cfgCompactionThresholdTokens,
 	cfgContextPromotionEnabled,
-} from "@oh-my-pi/pi-coding-agent/session/context-settings";
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	convertToLlm,
 	INTERRUPTED_THINKING_MESSAGE_TYPE,
 	USER_INTERRUPT_LABEL,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SHAKE_DELTA_TYPE } from "@oh-my-pi/pi-coding-agent/session/shake-delta";
-import { formatShakeSummary } from "@oh-my-pi/pi-coding-agent/session/compaction";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { ContentBlock } from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SHAKE_DELTA_TYPE } from "@swcstudio/continuum-coding-agent/session/shake-delta";
+import { formatShakeSummary } from "@swcstudio/continuum-coding-agent/session/compaction";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { ContentBlock } from "@swcstudio/continuum-utils/acp";
 
 const usage: Usage = {
 	input: 16,

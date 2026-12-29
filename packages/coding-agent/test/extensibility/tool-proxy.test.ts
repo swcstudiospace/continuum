@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { isArkSchema } from "@oh-my-pi/pi-ai/utils/schema";
+import { type } from "@swcstudio/continuum-schema";
+import { isArkSchema } from "@swcstudio/continuum-ai/utils/schema";
 import { applyToolProxy } from "../../src/extensibility/tool-proxy";
 
 class DemoTool {
@@ -20,7 +20,7 @@ function proxy(tool: object): Record<string, unknown> {
 
 describe("applyToolProxy", () => {
 	it("passes data properties and schema callables through unbound, and binds prototype methods", async () => {
-		// Regression: binding omptype schemas stripped their own toJsonSchema/assert properties,
+		// Regression: binding continuum-schema schemas stripped their own toJsonSchema/assert properties,
 		// so isArkSchema failed and JSON.stringify(schema) was undefined (status-line tokenizer crash).
 		const inner = new DemoTool();
 		const wrapper = proxy(inner);

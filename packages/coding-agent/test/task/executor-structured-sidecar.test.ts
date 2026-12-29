@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import {
 	childSessionDefaults,
 	executorOptions,
@@ -45,7 +45,7 @@ describe("structured output sidecar lifecycle", () => {
 	});
 
 	it("drops a stale sidecar instead of leaving it behind when the replacement write fails", async () => {
-		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-sidecar-test-"));
+		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-sidecar-test-"));
 		const id = "SidecarProbe";
 		const sidecarPath = path.join(artifactsDir, `${id}.json`);
 		await fs.writeFile(sidecarPath, JSON.stringify({ summary: "stale from an earlier turn" }));
@@ -77,7 +77,7 @@ describe("structured output sidecar lifecycle", () => {
 		// `undefined` (e.g. `structured.data === undefined`) — previously
 		// neither a write nor a removal happened, leaving a stale sidecar
 		// from an earlier turn behind (PR #10625 review).
-		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-sidecar-test-"));
+		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-sidecar-test-"));
 		const id = "UndefinedDataProbe";
 		const sidecarPath = path.join(artifactsDir, `${id}.json`);
 		await fs.writeFile(sidecarPath, JSON.stringify({ summary: "stale from an earlier turn" }));
@@ -111,7 +111,7 @@ describe("structured output sidecar lifecycle", () => {
 		// Regression: previously the sidecar was written only for
 		// `status === "valid"`, so an oversized invalid payload had no
 		// recovery path beyond the truncated inline preview.
-		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-sidecar-test-"));
+		artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-sidecar-test-"));
 		const id = "InvalidSidecarProbe";
 
 		// `ok` is a string, not a boolean — violates the schema below, but the

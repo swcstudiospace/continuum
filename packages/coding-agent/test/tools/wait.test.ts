@@ -5,28 +5,32 @@ import {
 	type AgentToolContext,
 	type AgentToolResult,
 	TOOL_INTERRUPT_ABORT_REASON,
-} from "@oh-my-pi/pi-agent-core";
-import { buildJobResult, leftWave } from "@oh-my-pi/pi-coding-agent/async/job-control";
-import { type AsyncJob, type AsyncJobFilter, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { LineJournal, runJobOutputs } from "@oh-my-pi/pi-coding-agent/async/job-output";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as daemonClient from "@oh-my-pi/pi-coding-agent/daemon/client";
-import type { DaemonClient } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { runEvalWait } from "@oh-my-pi/pi-coding-agent/eval/handle-bridge";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { USER_AWAIT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-awaits";
-import { AgentRegistry, type AgentRegistryApi } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { IrcBridge, type IrcBridgeHost } from "@oh-my-pi/pi-coding-agent/session/irc-bridge";
-import { computeOwnerWake } from "@oh-my-pi/pi-coding-agent/session/owner-wake";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { cfgWaitIdleTimeout } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import { type CoordinationDetails, isWaitingPollDetails } from "@oh-my-pi/pi-coding-agent/tools/details/wait";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { buildJobResult, leftWave } from "@swcstudio/continuum-coding-agent/async/job-control";
+import {
+	type AsyncJob,
+	type AsyncJobFilter,
+	AsyncJobManager,
+} from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { LineJournal, runJobOutputs } from "@swcstudio/continuum-coding-agent/async/job-output";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as daemonClient from "@swcstudio/continuum-coding-agent/daemon/client";
+import type { DaemonClient } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import { runEvalWait } from "@swcstudio/continuum-coding-agent/eval/handle-bridge";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { USER_AWAIT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-awaits";
+import { AgentRegistry, type AgentRegistryApi } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { IrcBridge, type IrcBridgeHost } from "@swcstudio/continuum-coding-agent/session/irc-bridge";
+import { computeOwnerWake } from "@swcstudio/continuum-coding-agent/session/owner-wake";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { cfgWaitIdleTimeout } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import type { IrcMessage } from "@swcstudio/continuum-coding-agent/irc/irc-types";
+import { type CoordinationDetails, isWaitingPollDetails } from "@swcstudio/continuum-coding-agent/tools/details/wait";
+import { withTimeout } from "@swcstudio/continuum-utils";
 
 type WaitResult = AgentToolResult<CoordinationDetails>;
 

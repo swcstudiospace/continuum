@@ -15,18 +15,18 @@
  * The detail rows: the selection's facts (muted, cut at the width), then the
  * over-context warning or the current mark and the roles it holds.
  *
- * The standalone browser is a `col` with `term.role = "omp.model-browser"`
+ * The standalone browser is a `col` with `term.role = "continuum.model-browser"`
  * whose `term.browser` is its {@link ModelBrowserState}; its widget routes
  * the pointer (wheel pans, motion hovers, a press selects then activates).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type Hit } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { scrollbar } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type Hit } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { scrollbar } from "@swcstudio/continuum-tui/term/painters/picker";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import {
 	type DetailView,
 	type ModelBrowserState,
@@ -38,7 +38,7 @@ import {
 import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { segmentPalette } from "../segment-palette";
 import { caretField } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export * from "../segment-palette";
 
@@ -294,7 +294,7 @@ export function modelBrowserRows(theme: Theme, view: ModelBrowserView, width: nu
 
 /** What a standalone browser `col` carries in `term`. */
 export type ModelBrowserTerm = {
-	readonly role: "omp.model-browser";
+	readonly role: "continuum.model-browser";
 	readonly browser: ModelBrowserState;
 };
 
@@ -304,7 +304,7 @@ function browserOf(node: UiNode): ModelBrowserState {
 	return props.term.browser;
 }
 
-defineRolePainter("col", "omp.model-browser", (node, cx) => {
+defineRolePainter("col", "continuum.model-browser", (node, cx) => {
 	const theme = cx.theme;
 	const rows = modelBrowserRows(
 		theme,
@@ -315,7 +315,7 @@ defineRolePainter("col", "omp.model-browser", (node, cx) => {
 	return { rows, hits };
 });
 
-defineRoleWidget("col", "omp.model-browser", {
+defineRoleWidget("col", "continuum.model-browser", {
 	mouse(node, mouse, at) {
 		const browser = browserOf(node);
 		const line = at.row - MODEL_LIST_TOP;

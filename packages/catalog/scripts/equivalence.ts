@@ -6,7 +6,7 @@ import {
 } from "../src/identity/id";
 import { shouldReplaceReference } from "../src/identity/reference";
 import type { Api, Model } from "../src/types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type CanonicalModelSource = "override" | "bundled" | "heuristic" | "fallback";
 

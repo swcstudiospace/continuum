@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { hashAuthGatewayToken } from "@oh-my-pi/pi-ai/auth-gateway";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { hashAuthGatewayToken } from "@swcstudio/continuum-ai/auth-gateway";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { startGateway, startMockGateway } from "./helpers/tai7";
 
 const chat = (extra: object = {}) => ({

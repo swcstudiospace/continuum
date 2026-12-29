@@ -1,10 +1,10 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { runBunCli } from "./bun-cli";
 import type { GitSource } from "./git-url";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface CommandResult {
 	readonly exitCode: number;

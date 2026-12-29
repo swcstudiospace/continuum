@@ -453,7 +453,7 @@ fn quote(text: &PStr, useqq: bool) -> PStr {
 	let mut out = PStr::new(Vec::with_capacity(text.bytes.len() + 2), false);
 	out.bytes.push(delim);
 	let mut cps = text.chars().peekable();
-	omp_continuum::unfold(|| match cps.next() {
+	continuum_kernel::unfold(|| match cps.next() {
 		Some(cp) => {
 		if cp == u32::from(delim) || cp == 92 || (double && matches!(cp, 36 | 64)) {
 			out.bytes.extend_from_slice(&[b'\\', cp as u8]);

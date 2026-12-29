@@ -62,7 +62,7 @@ pub fn chromium_device_id() -> String {
 mod imp {
 	use std::{collections::HashSet, ptr, ptr::with_exposed_provenance_mut};
 
-	use omp_builtins::proc_sys as sys;
+	use continuum_builtins::proc_sys as sys;
 	use windows_sys::{
 		Win32::{
 			Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, HWND, LPARAM, LocalFree},
@@ -202,7 +202,7 @@ mod imp {
 		}
 		let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
 		let mut domain = vec![0u16; 128];
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				let mut sid_len = SECURITY_MAX_SID_SIZE;
 				let mut domain_len = u32::try_from(domain.len()).ok()?;
@@ -245,7 +245,7 @@ mod imp {
 		}
 		let mut len = 0;
 		// SAFETY: ConvertSidToStringSidW returned a NUL-terminated string.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(unsafe { *text.add(len) } != 0) {
 				return Some(());
 			}
@@ -267,10 +267,10 @@ mod imp {
 		ptr::{self, NonNull},
 	};
 
+	use continuum_builtins::proc_sys::{self as sys, PATH_CAPACITY};
+	use continuum_shell::sys::proc::{self, ProcState};
 	use objc2_app_kit::NSRunningApplication;
 	use objc2_core_foundation::{CFRetained, CFString, CFType};
-	use omp_builtins::proc_sys::{self as sys, PATH_CAPACITY};
-	use omp_shell::sys::proc::{self, ProcState};
 
 	use super::ChromiumProcess;
 
@@ -360,8 +360,8 @@ mod imp {
 mod imp {
 	use std::{ffi::OsStr, fs, os::unix::fs::MetadataExt, path::PathBuf};
 
-	use omp_builtins::proc_sys as sys;
-	use omp_shell::sys::proc::{self, ProcState};
+	use continuum_builtins::proc_sys as sys;
+	use continuum_shell::sys::proc::{self, ProcState};
 
 	use super::ChromiumProcess;
 
@@ -391,10 +391,10 @@ mod imp {
 	///
 	/// A launcher is not the browser: `/usr/bin/google-chrome-stable` is a
 	/// symlink to a wrapper script beside `/opt/google/chrome/chrome`, and the
-	/// path `omp` resolved never appears in a running process's command line.
-	/// The image's file name identifies the browser instead. When the launcher
-	/// does sit inside the installation, that directory also tells the channels
-	/// apart (`/opt/google/chrome` from `/opt/google/chrome-beta`).
+	/// path `continuum` resolved never appears in a running process's command
+	/// line. The image's file name identifies the browser instead. When the
+	/// launcher does sit inside the installation, that directory also tells the
+	/// channels apart (`/opt/google/chrome` from `/opt/google/chrome-beta`).
 	fn is_browser(executable: &str, binary_name: &str, pid: i32, command: &[String]) -> bool {
 		if command.iter().any(|arg| arg.contains(executable)) {
 			return true;

@@ -259,7 +259,7 @@ fn build_dump(
 	let setup = parse_setup(ctx)?;
 	let mut progs: Vec<(Vec<u8>, Eprog, u32)> = Vec::new();
 	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(files, |file| -> Result<std::ops::ControlFlow<R>, Need> {
+		continuum_kernel::try_each(files, |file| -> Result<std::ops::ControlFlow<R>, Need> {
 			if check_cond(file, b"k") {
 				flags = FDHF_KSHLOAD;
 				return Ok(std::ops::ControlFlow::Continue(()));
@@ -307,7 +307,7 @@ fn build_cur_dump(
 	if names.is_empty() || matching {
 		let mut pats = Vec::new();
 		if let std::ops::ControlFlow::Break(out) =
-			omp_continuum::try_each(names, |n| -> Result<std::ops::ControlFlow<R>, Need> {
+			continuum_kernel::try_each(names, |n| -> Result<std::ops::ControlFlow<R>, Need> {
 				let Some(p) = super::zsh_args::pattern_arg(ctx, n)? else {
 					return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None)));
 				};
@@ -343,14 +343,16 @@ fn build_cur_dump(
 	}
 	let setup = parse_setup(ctx)?;
 	let mut progs: Vec<(Vec<u8>, Eprog)> = Vec::new();
-	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(&chosen, |(name, attrs)| -> Result<std::ops::ControlFlow<R>, Need> {
+	if let std::ops::ControlFlow::Break(out) = continuum_kernel::try_each(
+		&chosen,
+		|(name, attrs)| -> Result<std::ops::ControlFlow<R>, Need> {
 			match cur_add_func(ctx, &setup, name, *attrs, what)? {
 				Some(prog) => progs.push((metafy(name), prog)),
 				None => return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None))),
 			}
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return out;
 	}
 	if progs.is_empty() {
@@ -394,7 +396,7 @@ fn cur_add_func(
 	// zsh `getfpfunc`.
 	let fpath = ctx.scalar(b"FPATH")?.unwrap_or_default();
 	let sep = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		fpath.split(|&c| c == sep).filter(|d| !d.is_empty()),
 		|dir| -> Result<std::ops::ControlFlow<_>, Need> {
 			let mut file = BString::from(dir);

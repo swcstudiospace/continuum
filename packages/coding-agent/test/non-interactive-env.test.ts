@@ -2,7 +2,10 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildNonInteractiveEnv, NON_INTERACTIVE_ENV } from "@oh-my-pi/pi-coding-agent/exec/non-interactive-env";
+import {
+	buildNonInteractiveEnv,
+	NON_INTERACTIVE_ENV,
+} from "@swcstudio/continuum-coding-agent/exec/non-interactive-env";
 
 describe("buildNonInteractiveEnv", () => {
 	const utf8 = { LANG: "C.UTF-8", LC_ALL: "C.UTF-8" };
@@ -76,10 +79,10 @@ describe("buildNonInteractiveEnv", () => {
 	it.each([
 		["linux", {}, undefined, "true"],
 		["win32", {}, undefined, "true"],
-		["linux", { PI_BASH_NO_CI: "1" }, undefined, undefined],
+		["linux", { CONTINUUM_BASH_NO_CI: "1" }, undefined, undefined],
 		["linux", { CLAUDE_BASH_NO_CI: "1" }, undefined, undefined],
-		["win32", { PI_BASH_NO_CI: "1" }, undefined, undefined],
-		["linux", { PI_BASH_NO_CI: "1" }, { CI: "0" }, "0"],
+		["win32", { CONTINUUM_BASH_NO_CI: "1" }, undefined, undefined],
+		["linux", { CONTINUUM_BASH_NO_CI: "1" }, { CI: "0" }, "0"],
 	] as const)(
 		"sets CI on %s with inherited environment %j and override %j",
 		(platform, baseEnv, overrides, expected) => {
@@ -91,12 +94,12 @@ describe("buildNonInteractiveEnv", () => {
 });
 
 it("filters expanded dotenv values while preserving matching and empty launcher values", async () => {
-	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-env-"));
+	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-env-"));
 	try {
 		await Bun.write(
 			path.join(tmp, ".env"),
 			[
-				"BASE=loaded-by-omp",
+				"BASE=loaded-by-continuum",
 				"EMPTY_PARENT_VAR=project-secret",
 				"TEST_ENV_FROM_DOTENV=$BASE-suffix",
 				"NODE_ENV=development",
@@ -114,7 +117,7 @@ it("filters expanded dotenv values while preserving matching and empty launcher 
 			TEST_ENV_FROM_DOTENV: null,
 			CONVEX_DEPLOYMENT: null,
 			CONVEX_URL: null,
-			OMP_TEST_INHERITED_MARKER: "keep-me",
+			CONTINUUM_TEST_INHERITED_MARKER: "keep-me",
 			EMPTY_PARENT_VAR: "",
 			NODE_ENV: "development",
 			EXPORTED_SECRET: null,
@@ -133,7 +136,7 @@ it("filters expanded dotenv values while preserving matching and empty launcher 
 				env: {
 					HOME: process.env.HOME ?? "",
 					EMPTY_PARENT_VAR: "",
-					OMP_TEST_INHERITED_MARKER: "keep-me",
+					CONTINUUM_TEST_INHERITED_MARKER: "keep-me",
 					NODE_ENV: "development",
 					PATH: process.env.PATH ?? "",
 					SHELL: process.env.SHELL ?? "/bin/bash",

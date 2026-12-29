@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import type { SecretEntry } from "./obfuscator";
 import type { RegistryRevision } from "./registry-revision";
 import { ensureDistinctReplacement, generateDeterministicReplacement, REPLACEMENT_CHARS } from "./replacement";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Placeholder format

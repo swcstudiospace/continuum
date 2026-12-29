@@ -4,14 +4,14 @@
  */
 import { afterEach, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { createAgentHubRuntime } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import type { AgentHubRemote } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub";
-import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { copySessionArtifacts } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { createAgentHubRuntime } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import type { AgentHubRemote } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-hub";
+import { type AgentRef, AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { copySessionArtifacts } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { type MountedHub, mountAgentHub } from "./helpers/agent-hub";
 
 const hubs: MountedHub[] = [];
@@ -46,7 +46,7 @@ const BASE: [string, string | undefined, boolean, Status, string | undefined][] 
 async function renderHub(
 	options: { remote?: AgentHubRemote; old?: "copied" | "collision"; scans?: boolean } = {},
 ): Promise<string> {
-	dir = TempDir.createSync("omp-hub-scope-");
+	dir = TempDir.createSync("continuum-hub-scope-");
 	const at = (file: string) => dir!.join(file);
 	const newRoot = at("new.jsonl");
 	await Bun.write(at("old.jsonl"), "");

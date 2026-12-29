@@ -1,6 +1,6 @@
 import { type CharClasses, LINE_CLASS, WORD_CLASS } from "./nfa";
 import type { ParsedPattern, RegexNode } from "./parse";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_WIDTH = 128;
 const MAX_PATHS = 32;

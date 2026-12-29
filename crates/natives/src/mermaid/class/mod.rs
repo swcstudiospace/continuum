@@ -425,7 +425,7 @@ pub fn render(text: &str, config: &AsciiConfig, mode: ColorMode, theme: &Theme) 
 		});
 	let level_cap = diagram.classes.len() as i32 - 1;
 	let mut queue_index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if queue_index >= queue.len() {
 			return Some(());
 		}

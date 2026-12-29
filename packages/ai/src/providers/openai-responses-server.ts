@@ -1,16 +1,16 @@
 /**
- * OpenAI Responses HTTP wire-format ↔ omp Context bridge for the auth-gateway.
+ * OpenAI Responses HTTP wire-format ↔ continuum Context bridge for the auth-gateway.
  *
  * Inbound: parses `POST /v1/responses` request bodies into a {@link ParsedRequest}.
- * Outbound: encodes omp's {@link AssistantMessage} (and event stream) back into
+ * Outbound: encodes continuum's {@link AssistantMessage} (and event stream) back into
  * the documented `response.*` SSE taxonomy or the non-streaming JSON shape.
  *
  * Spec: https://platform.openai.com/docs/api-reference/responses
  * Inverse direction (source-of-truth for item shapes): ../../providers/openai-responses.ts
  */
 
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord, structuredCloneJSON } from "@swcstudio/continuum-utils";
 import {
 	isOpenAIReasoningEffort,
 	isOpenAIServiceTier,
@@ -66,7 +66,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type { ParsedRequest };
 
@@ -622,7 +622,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	if (typeof data.previous_response_id === "string") options.previousResponseId = data.previous_response_id;
 	if (data.user !== undefined) options.user = data.user;
 	if (isRecord(data.metadata)) options.metadata = data.metadata;
-	// `store` is a stateful-storage hint that omp's gateway doesn't honour;
+	// `store` is a stateful-storage hint that continuum's gateway doesn't honour;
 	// silently accepted by the schema. No typed slot — drop.
 
 	return {
@@ -1440,7 +1440,7 @@ export function encodeStream(
 									heldCustomCall = cur;
 									break;
 								}
-								// Standard JSON tool: arguments object on the omp side, the
+								// Standard JSON tool: arguments object on the continuum side, the
 								// wire wants the JSON string the model emitted (= streamed deltas).
 								cur.argsText ||= JSON.stringify(tc.arguments ?? {});
 								emit("response.function_call_arguments.done", {

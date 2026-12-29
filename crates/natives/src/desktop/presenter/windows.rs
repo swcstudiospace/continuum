@@ -418,7 +418,7 @@ impl Native {
 				// SAFETY: Drain only this thread's own annotation window messages.
 				unsafe {
 					let mut m = MSG::default();
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(PeekMessageW(&mut m, s.hwnd, 0, 0, PM_REMOVE) != 0) {
 							return Some(());
 						}

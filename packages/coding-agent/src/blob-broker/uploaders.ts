@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { directoryIsEnterableSync, getProjectDir, logger } from "@oh-my-pi/pi-utils";
+import { directoryIsEnterableSync, getProjectDir, logger } from "@swcstudio/continuum-utils";
 import { type BlobDestinationId, type BlobDestinationMetadata, BUILTIN_BLOB_DESTINATIONS } from "./destinations";
 import type { BlobPublication, BlobUploader, BlobUploadRequest } from "./publication";
 import {
@@ -20,7 +20,7 @@ import { createImageHostUploader } from "./uploaders-image-hosts";
 import { createLegacyUploader } from "./uploaders-legacy";
 import { createObjectStorageUploader } from "./uploaders-object-storage";
 import { createSelfHostedUploader } from "./uploaders-self-hosted";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const UPLOAD_TIMEOUT_MS = 60_000;
 const URL_PATTERN = /https?:\/\/\S+/g;
@@ -124,7 +124,7 @@ export function createCommandUploader(template: string, spawnContext?: Destinati
 		destination: "command",
 		async upload(request: BlobUploadRequest): Promise<BlobPublication> {
 			const { bytes, mimeType, extension } = request;
-			const file = path.join(os.tmpdir(), `omp-blob-upload-${crypto.randomUUID()}.${extension}`);
+			const file = path.join(os.tmpdir(), `continuum-blob-upload-${crypto.randomUUID()}.${extension}`);
 			await Bun.write(file, bytes);
 			try {
 				const argv = argvTemplate.map(arg =>

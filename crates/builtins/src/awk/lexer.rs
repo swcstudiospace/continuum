@@ -325,7 +325,7 @@ impl<'a> Lexer<'a> {
 
 	fn scan_inner(&mut self) -> Token {
 		self.had_space = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(matches!(self.ch, b' ' | b'\t' | b'\r' | b'\\')) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -346,7 +346,7 @@ impl<'a> Lexer<'a> {
 		}
 		if self.ch == b'#' {
 			self.next();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.ch != b'\n' && self.ch != 0) {
 					return Some(());
 				}
@@ -364,7 +364,7 @@ impl<'a> Lexer<'a> {
 
 		if is_name_start(ch) {
 			let start = self.offset - 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(is_name_start(self.ch) || self.ch.is_ascii_digit()) {
 					return Some(());
 				}
@@ -385,7 +385,7 @@ impl<'a> Lexer<'a> {
 				let mut got_digit = false;
 				if ch != b'.' {
 					got_digit = true;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(self.ch.is_ascii_digit()) {
 							return Some(());
 						}
@@ -396,7 +396,7 @@ impl<'a> Lexer<'a> {
 						self.next();
 					}
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.ch.is_ascii_digit()) {
 						return Some(());
 					}
@@ -415,7 +415,7 @@ impl<'a> Lexer<'a> {
 						self.next();
 					}
 					let mut got_exp = false;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(self.ch.is_ascii_digit()) {
 							return Some(());
 						}
@@ -454,7 +454,7 @@ impl<'a> Lexer<'a> {
 				let src = self.src;
 				let parsed = parse_string(ch, src, &mut index);
 				// Re-sync the lexer with the bytes the string consumed.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.offset - 1 < index && self.ch != 0) {
 						return Some(());
 					}
@@ -560,7 +560,7 @@ impl<'a> Lexer<'a> {
 			},
 		}
 		let mut unclosed = "didn't find end slash in regex";
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let mut c = self.ch;
 			if c == b'/' {
 				// As in gawk, a slash inside a bracket expression is one of its members.
@@ -663,7 +663,7 @@ pub(super) fn unescape(s: &[u8]) -> Vec<u8> {
 fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'static str> {
 	let ch = |i: usize| src.get(i).copied().unwrap_or(0);
 	let mut chars = Vec::with_capacity(32);
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let c = ch(*index);
 		if c == quote || (c == 0 && *index >= src.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));

@@ -18,7 +18,7 @@
  *   git mpr feature-branch
  */
 import { $ } from "bun";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface PrMeta {
 	number: number;

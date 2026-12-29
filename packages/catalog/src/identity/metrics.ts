@@ -38,7 +38,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Catalog-delivered intelligence score and output speed for one model. */
 export interface CatalogMetrics {

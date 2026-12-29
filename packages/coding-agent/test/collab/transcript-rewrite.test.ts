@@ -16,21 +16,21 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, type Mock, spyOn 
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { TRANSCRIPT_READ_CAP } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import type { AgentHubRemote } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SESSION_TITLE_SLOT_BYTES } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { refreshDirsFromEnv, TempDir } from "@oh-my-pi/pi-utils";
-import type { TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { TRANSCRIPT_READ_CAP } from "@swcstudio/continuum-coding-agent/collab/host";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { agentTranscriptSource } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import type { AgentHubRemote } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-hub";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SESSION_TITLE_SLOT_BYTES } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { refreshDirsFromEnv, TempDir } from "@swcstudio/continuum-utils";
+import type { TranscriptFileIdentity } from "@swcstudio/continuum-wire";
 import { AgentActivityIndex } from "../../src/activity";
 import { AgentTranscriptViewerModel } from "../../src/ui/overlays/panels/agent-transcript-viewer-model";
 import { createAssistantMessage, createInMemoryAuthStorage } from "../helpers/agent-session-setup";
@@ -46,7 +46,7 @@ import {
 } from "../helpers/tcodingagen21";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./helpers/in-memory-relay";
 
-// The guest writes its replica under getConfigRootDir(): keep it out of the real ~/.omp.
+// The guest writes its replica under getConfigRootDir(): keep it out of the real ~/.continuum.
 const homeDir = TempDir.createSync("pi-collab-transcript-rewrite-home-");
 const authStorage = createInMemoryAuthStorage();
 let modelRegistry: ModelRegistry;

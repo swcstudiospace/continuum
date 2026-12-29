@@ -1,12 +1,12 @@
 /**
  * Cross-process fence around spending one upstream account's saved reset.
- * A session's automatic executor and `omp usage reset` take the same lock file
+ * A session's automatic executor and `continuum usage reset` take the same lock file
  * beside the agent database and leave a marker in it, so another process on
  * that database neither spends while an attempt is in flight nor right after one.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDbPath, isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
+import { getAgentDbPath, isEnoent, logger, withFileLock } from "@swcstudio/continuum-utils";
 import type { ResetCreditAccountStatus, ResetCreditRedeemOutcome, ResetCreditTarget } from "./auth-storage";
 import { ATTEMPT_COOLDOWN_MS } from "./codex-auto-reset";
 
@@ -28,7 +28,7 @@ export function resetLockPath(lockKey: string, root = getAgentDbPath()): string 
 
 /** One saved-reset spend attempt and how it ended. */
 export interface ResetSpendAttempt {
-	/** A session's blocked-account pass or salvage sweep, or a user's `/usage reset` / `omp usage reset`. */
+	/** A session's blocked-account pass or salvage sweep, or a user's `/usage reset` / `continuum usage reset`. */
 	trigger: "blocked" | "sweep" | "manual";
 	target: ResetCreditTarget;
 	/**

@@ -1,5 +1,5 @@
-import type { SymbolSet } from "@oh-my-pi/pi-tui/theme/contract";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { SymbolSet } from "@swcstudio/continuum-tui/theme/contract";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the tree reads off a job. */
 export interface JobTreeJob {

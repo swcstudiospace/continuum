@@ -25,7 +25,7 @@ pub(crate) fn push_wtf8(dst: &mut Vec<u8>, src: impl IntoIterator<Item = u16>) {
 pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 	const REPLACEMENT: u16 = 0xfffd;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < src.len()) {
 			return Some(());
 		}

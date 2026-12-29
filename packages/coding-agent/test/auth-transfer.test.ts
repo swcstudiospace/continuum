@@ -1,12 +1,12 @@
 import { expect, it } from "bun:test";
-import { type AuthCredential, type OAuthCredential, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { type AuthCredential, type OAuthCredential, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
 import {
 	AuthTransferError,
 	exportAuthCredentials,
 	importAuthCredentials,
 	parseAuthExport,
-} from "@oh-my-pi/pi-coding-agent/commands/auth";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/commands/auth";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const apiKey: AuthCredential = { type: "api_key", key: "test-laptop-key" };
 const login: OAuthCredential = {
@@ -22,7 +22,7 @@ const other = { ...login, email: "other@example.com", accountId: "acct-2" };
 it.each([[false], [true]])(
 	"round-trips refreshable credentials and replaces matching accounts (seeded: %s)",
 	async seeded => {
-		using dir = TempDir.createSync("omp-auth-transfer-");
+		using dir = TempDir.createSync("continuum-auth-transfer-");
 		const laptop = await SqliteAuthCredentialStore.open(dir.join("laptop.db"));
 		const cloud = await SqliteAuthCredentialStore.open(dir.join("cloud.db"));
 		try {

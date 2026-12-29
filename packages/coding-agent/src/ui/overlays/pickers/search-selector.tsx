@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The selector `ctx.ui.searchSelect` opens: a `picker` sheet whose options a
  * source fetches for the typed query (drawn in the terminal with the hook
@@ -18,8 +18,8 @@
  * last page and the next page loads once that scrolls into sight; elsewhere a
  * trailing "Load more…" row fetches it.
  */
-import { batch, computed, type JSXNode, type KeyEvent, onCleanup, signal } from "@oh-my-pi/pi-tui";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import { batch, computed, type JSXNode, type KeyEvent, onCleanup, signal } from "@swcstudio/continuum-tui";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import {
 	type ExtensionUISearchItem,
@@ -34,7 +34,7 @@ import type { HookLookTerm } from "../../styles/pickers/hook";
 import { editSearchLine, type LineState } from "../settings/line-edit";
 import { menuCoerce, menuMove } from "./menu";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SearchSelectorProps<T> {
 	readonly title: string;
@@ -323,7 +323,7 @@ export function SearchSelector<T>(props: SearchSelectorProps<T>): JSXNode {
 	};
 
 	const term = (): HookLookTerm => ({
-		look: "omp.hook",
+		look: "continuum.hook",
 		title: props.title,
 		details: [],
 		outline: false,

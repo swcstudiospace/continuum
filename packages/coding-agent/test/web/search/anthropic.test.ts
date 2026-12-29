@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { buildDiscoveredModel, buildModel } from "@oh-my-pi/pi-catalog/build";
-import { COPILOT_API_HEADERS } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { SearchParams } from "@oh-my-pi/pi-coding-agent/web/search/providers/base";
-import { searchAnthropic } from "@oh-my-pi/pi-coding-agent/web/search/providers/anthropic";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import { buildDiscoveredModel, buildModel } from "@swcstudio/continuum-catalog/build";
+import { COPILOT_API_HEADERS } from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { SearchParams } from "@swcstudio/continuum-coding-agent/web/search/providers/base";
+import { searchAnthropic } from "@swcstudio/continuum-coding-agent/web/search/providers/anthropic";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 import { rejectionOf } from "../../helpers/rejection";
 
@@ -213,15 +213,15 @@ describe("Anthropic search request body", () => {
 	});
 
 	it("sends API version 2026-10-21 without temperature when opted in on the official API", async () => {
-		const previous = Bun.env.PI_ANTHROPIC_API_VERSION;
-		Bun.env.PI_ANTHROPIC_API_VERSION = "2026-10-21";
+		const previous = Bun.env.CONTINUUM_ANTHROPIC_API_VERSION;
+		Bun.env.CONTINUUM_ANTHROPIC_API_VERSION = "2026-10-21";
 		try {
 			const { headers, body } = await request(fixture({ baseUrl: OFFICIAL_BASE_URL }), { temperature: 0.1 });
 			expect(headers?.get("anthropic-version")).toBe("2026-10-21");
 			expect(body).not.toHaveProperty("temperature");
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_ANTHROPIC_API_VERSION;
-			else Bun.env.PI_ANTHROPIC_API_VERSION = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_ANTHROPIC_API_VERSION;
+			else Bun.env.CONTINUUM_ANTHROPIC_API_VERSION = previous;
 		}
 	});
 

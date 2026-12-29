@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
+import { extractHttpStatusFromError } from "@swcstudio/continuum-utils";
 import type {
 	CredentialRotation,
 	LimitsApi,
@@ -12,7 +12,7 @@ import * as AIError from "./error";
 import { isAuthRetryableError, isInvalidatedOAuthTokenError, isRevokedOAuthBearerError } from "./error/auth-classify";
 import { isAccountPolicyError, isUsageLimit } from "./error/flags";
 import { isConcurrencyCapExclusion, isUsageLimitOutcome } from "./error/rate-limit";
-import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Context passed to an {@link ApiKeyResolver} on each resolution attempt.

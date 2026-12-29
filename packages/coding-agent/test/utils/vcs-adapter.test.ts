@@ -2,14 +2,14 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { git } from "../helpers/ucodingagen14";
 
 const repos: TempDir[] = [];
 function tempRepo(init = true): string {
-	const repo = TempDir.createSync("omp-git-vcs-adapter-");
+	const repo = TempDir.createSync("continuum-git-vcs-adapter-");
 	repos.push(repo);
 	if (init) git(repo.path(), "init", "-q", "-b", "main");
 	return repo.path();
@@ -88,9 +88,9 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $ } from "bun";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
-const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-split-commit-"));
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-split-commit-"));
 try {
 	await $\`git init --initial-branch=main\`.cwd(dir).quiet();
 	await $\`git config user.email tester@example.com\`.cwd(dir).quiet();

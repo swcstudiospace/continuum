@@ -1,10 +1,10 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { AgentBusyError, type AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { stripRawHttpRequestDiagnostics } from "@oh-my-pi/pi-ai/utils/http-inspector";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
+import { AgentBusyError, type AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { stripRawHttpRequestDiagnostics } from "@swcstudio/continuum-ai/utils/http-inspector";
+import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
 import {
 	getAgentDir,
 	getBlobsDir,
@@ -14,7 +14,7 @@ import {
 	type postmortem,
 	prompt,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import {
 	type Agent,
 	type AgentSideConnection,
@@ -55,7 +55,7 @@ import {
 	type SetSessionModeRequest,
 	type SetSessionModeResponse,
 	type Usage,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import { disableProvider, enableProvider } from "../../capability";
 import acpPlanNotApprovedPrompt from "../../prompts/system/acp-plan-not-approved.md" with { type: "text" };
 import { formatModelStringWithRouting, resolveExactModelIdentity } from "../../config/model-resolver";
@@ -141,7 +141,7 @@ import {
 	cfgMcpStartupTimeoutMs,
 } from "../../mcp/settings";
 import { cfgPlanEnabled } from "../../plan-mode/settings";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { extensionTheme } from "../../ui/extensions/render-output";
 import {
 	type Break,
@@ -153,7 +153,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ACP_DEFAULT_MODE_ID = "default";
 const ACP_PLAN_MODE_ID = "plan";
@@ -181,7 +181,7 @@ const SPEECH_MODELS_LIST_METHOD = "speech.models.list";
  * codex-acp (spec proposal: ACP `session/inject`,
  * agentclientprotocol/agent-client-protocol#1261, still open). Advertised via
  * top-level `_meta.steering.supported` in the `initialize` response; params
- * carry `{ sessionId, prompt: ContentBlock[] }`. The omp extension
+ * carry `{ sessionId, prompt: ContentBlock[] }`. The continuum extension
  * `_meta.steering.queue: "followUp"` routes to the native follow-up queue
  * instead of the steering queue. Idle sessions are never consumed or started:
  * the response is always `promptRequired`, so the host submits the prompt
@@ -405,7 +405,7 @@ const STEERING_BLOCK_STRING_FIELDS: Record<string, string[]> = {
 };
 
 /**
- * `_meta.steering.queue` of a `_session/steering` request — the omp-specific
+ * `_meta.steering.queue` of a `_session/steering` request — the continuum-specific
  * opt-in routing the message to the native follow-up queue instead of the
  * steering queue. Everything else (including `idleBehavior`) is unused: idle
  * sessions always answer `promptRequired`, so the host keeps owning the turn.
@@ -421,7 +421,11 @@ function steeringQueueFromMeta(meta: unknown): "steering" | "followUp" {
 }
 
 type AcpLifetimeNotification = {
-	method: "_omp/compaction/start" | "_omp/compaction/end" | "_omp/retry/start" | "_omp/retry/end";
+	method:
+		| "_continuum/compaction/start"
+		| "_continuum/compaction/end"
+		| "_continuum/retry/start"
+		| "_continuum/retry/end";
 	params: Record<string, unknown>;
 };
 
@@ -1120,7 +1124,7 @@ export class AcpAgent implements Agent {
 			{
 				id: "agent",
 				name: "Use existing local credentials",
-				description: "Authenticate via the provider keys/OAuth state already configured under ~/.omp.",
+				description: "Authenticate via the provider keys/OAuth state already configured under ~/.continuum.",
 			},
 		];
 		if (params.clientCapabilities?.auth?.terminal === true) {
@@ -1135,7 +1139,7 @@ export class AcpAgent implements Agent {
 		return {
 			protocolVersion: PROTOCOL_VERSION,
 			agentInfo: {
-				name: "omp",
+				name: "continuum",
 				title: "Continuum",
 				version: VERSION,
 			},
@@ -1817,10 +1821,11 @@ export class AcpAgent implements Agent {
 	}
 
 	async extMethod(method: string, params: { [key: string]: unknown }): Promise<{ [key: string]: unknown }> {
+		if (method.startsWith("_omp/")) method = `_continuum/${method.slice("_omp/".length)}`; // rename:keep
 		switch (method) {
 			case SPEECH_MODELS_LIST_METHOD:
 				return buildAcpSpeechModelsCatalog();
-			case "_omp/sessions/listAll": {
+			case "_continuum/sessions/listAll": {
 				const limit = typeof params.limit === "number" ? Math.max(1, Math.min(5000, params.limit as number)) : 1000;
 				const sessions = await SessionManager.listAll();
 				const sorted = sessions.sort((l, r) => r.modified.getTime() - l.modified.getTime()).slice(0, limit);
@@ -1829,7 +1834,7 @@ export class AcpAgent implements Agent {
 					total: sessions.length,
 				};
 			}
-			case "_omp/projects/list": {
+			case "_continuum/projects/list": {
 				const sessions = await SessionManager.listAll();
 				const buckets = new Map<
 					string,
@@ -1857,7 +1862,7 @@ export class AcpAgent implements Agent {
 				const projects = Array.from(buckets.values()).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 				return { projects, totalSessions: sessions.length };
 			}
-			case "_omp/chats/byCwd": {
+			case "_continuum/chats/byCwd": {
 				const cwd = typeof params.cwd === "string" ? (params.cwd as string) : undefined;
 				if (!cwd) throw new Error("cwd required");
 				const limit = typeof params.limit === "number" ? Math.max(1, Math.min(500, params.limit as number)) : 100;
@@ -1865,7 +1870,7 @@ export class AcpAgent implements Agent {
 				const sorted = sessions.sort((l, r) => r.modified.getTime() - l.modified.getTime()).slice(0, limit);
 				return { sessions: sorted.map(s => this.#toSessionInfo(s)) };
 			}
-			case "_omp/usage": {
+			case "_continuum/usage": {
 				const [firstRecord] = this.#sessions.values();
 				const target = firstRecord?.session ?? this.#initialSession;
 				if (!target) {
@@ -1874,7 +1879,7 @@ export class AcpAgent implements Agent {
 				const reports = await requestUsageReports(target);
 				return { reports: reports ?? [] };
 			}
-			case "_omp/extensions": {
+			case "_continuum/extensions": {
 				const cwd = typeof params.cwd === "string" ? (params.cwd as string) : undefined;
 				const sm = cwd ? await Settings.loadReadOnly({ cwd }) : await Settings.init();
 				const disabledIds = cfgDisabledExtensions.get(sm);
@@ -1886,7 +1891,7 @@ export class AcpAgent implements Agent {
 				});
 				return { extensions: extensions as unknown as Array<{ [key: string]: unknown }> };
 			}
-			case "_omp/extensions/toggle": {
+			case "_continuum/extensions/toggle": {
 				const providerId = params.providerId;
 				if (typeof providerId !== "string") throw new Error("providerId required");
 				if (params.enabled === false) {
@@ -1922,11 +1927,11 @@ export class AcpAgent implements Agent {
 	 *   always `promptRequired`, so the host submits the content through
 	 *   `session/prompt` and keeps owning the turn.
 	 *
-	 * omp deliberately never returns `startedNewTurn` (claude-agent-acp's
+	 * continuum deliberately never returns `startedNewTurn` (claude-agent-acp's
 	 * behavior without the `idleBehavior` opt-in) because a detached turn has
 	 * no `session/prompt` response to carry a failed start, so a rejection
 	 * would be invisible to the client (claude-agent-acp#903). `queue` is
-	 * `followUp` when the request opts into the omp-specific
+	 * `followUp` when the request opts into the continuum-specific
 	 * `_meta.steering.queue: "followUp"` routing.
 	 */
 	async #handleSessionSteering(params: { [key: string]: unknown }): Promise<{ [key: string]: unknown }> {
@@ -2205,13 +2210,13 @@ export class AcpAgent implements Agent {
 		let notification: AcpLifetimeNotification;
 		if (event.type === "auto_compaction_start") {
 			notification = {
-				method: "_omp/compaction/start",
+				method: "_continuum/compaction/start",
 				params: { sessionId, reason: event.reason, action: event.action },
 			};
 		} else if (event.type === "auto_compaction_end") {
 			// Undefined members drop out of the JSON-RPC payload.
 			notification = {
-				method: "_omp/compaction/end",
+				method: "_continuum/compaction/end",
 				params: {
 					sessionId,
 					action: event.action,
@@ -2224,7 +2229,7 @@ export class AcpAgent implements Agent {
 			};
 		} else if (event.type === "auto_retry_start") {
 			notification = {
-				method: "_omp/retry/start",
+				method: "_continuum/retry/start",
 				params: {
 					sessionId,
 					attempt: event.attempt,
@@ -2235,7 +2240,7 @@ export class AcpAgent implements Agent {
 			};
 		} else if (event.type === "auto_retry_end") {
 			notification = {
-				method: "_omp/retry/end",
+				method: "_continuum/retry/end",
 				params: {
 					sessionId,
 					attempt: event.attempt,
@@ -2258,11 +2263,11 @@ export class AcpAgent implements Agent {
 	}
 
 	#deliverLifetimeNotification(record: ManagedSessionRecord, notification: AcpLifetimeNotification): void {
-		this.#trackLifetimeDelivery(
-			record,
-			notification.method,
-			this.#connection.extNotification(notification.method, notification.params),
-		);
+		const { method, params } = notification;
+		// Sent under both names: a client written for the upstream one would otherwise lose these silently.
+		const legacy = method.replace("_continuum/", "_omp/"); // rename:keep
+		this.#trackLifetimeDelivery(record, method, this.#connection.extNotification(method, params));
+		this.#trackLifetimeDelivery(record, legacy, this.#connection.extNotification(legacy, params));
 	}
 
 	#activateLifetimeUpdates(record: ManagedSessionRecord): void {
@@ -2685,7 +2690,7 @@ export class AcpAgent implements Agent {
 
 	#assertAbsoluteCwd(cwd: string): void {
 		if (!path.isAbsolute(cwd)) {
-			// The other platform's absolute path: the editor runs on another machine than omp.
+			// The other platform's absolute path: the editor runs on another machine than continuum.
 			const foreign = path.win32.isAbsolute(cwd) || path.posix.isAbsolute(cwd);
 			throw new Error(
 				foreign
@@ -3790,7 +3795,7 @@ export class AcpAgent implements Agent {
 			enqueueMcpToolsRefresh().catch(() => {});
 		});
 		// Honor the user's startup window like the interactive path does
-		// (`sdk.ts`); `OMP_MCP_STARTUP_TIMEOUT_MS` still takes precedence.
+		// (`sdk.ts`); `CONTINUUM_MCP_STARTUP_TIMEOUT_MS` still takes precedence.
 		const result = await manager.connectServers(
 			configs,
 			sources,

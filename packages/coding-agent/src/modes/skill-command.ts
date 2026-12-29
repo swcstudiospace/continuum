@@ -1,13 +1,13 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AudioContent, ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import { flattenRichText, type RichTextPart } from "@swcstudio/continuum-wire";
 import { richTextToPlainCopy } from "../atoms/format";
 import { type BuiltSkillPromptMessage, getSkillSlashCommandName, parseSkillInvocation } from "../extensibility/skills";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../session/messages";
 import type { AgentSession } from "../session/agent-session";
 import type { DroppedPrompt } from "../session/agent-session-types";
 import type { InteractiveModeContext } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type SkillCommandHost = Pick<
 	InteractiveModeContext,

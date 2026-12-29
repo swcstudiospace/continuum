@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getWorktreeDir, hashPath } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getWorktreeDir, hashPath } from "@swcstudio/continuum-utils";
 import { cfgIsolationBackend, cfgWorktreeClone } from "../task/settings";
 import { parseIsolationBackend } from "../task/worktree";
 import type { WorktreeBackend } from "./backend";

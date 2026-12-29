@@ -1,6 +1,6 @@
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
 import { ProviderHttpError } from "../../error";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type CodexRateLimit = {
 	used_percent?: number;

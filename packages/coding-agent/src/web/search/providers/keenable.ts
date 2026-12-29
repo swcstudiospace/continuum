@@ -6,7 +6,13 @@
  * per-IP rate-limited https://api.keenable.ai/v1/search/public endpoint.
  * Docs: https://docs.keenable.ai/api-reference/search
  */
-import { type AuthStorage, type FetchImpl, resolveApiKeyOnce, seedApiKeyResolver, withAuth } from "@oh-my-pi/pi-ai";
+import {
+	type AuthStorage,
+	type FetchImpl,
+	resolveApiKeyOnce,
+	seedApiKeyResolver,
+	withAuth,
+} from "@swcstudio/continuum-ai";
 import type { StructuredQuery } from "../query";
 import { parseSearchQuery } from "../query";
 import type { SearchResponse, SearchSource } from "../types";
@@ -23,12 +29,12 @@ import {
 	siteHosts,
 	withHardTimeout,
 } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search";
 const KEENABLE_PUBLIC_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
 /** App identifier the keyless endpoint requires; requests without it are rejected with 400. */
-const KEENABLE_APP_TITLE = "oh-my-pi";
+const KEENABLE_APP_TITLE = "continuum";
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 50;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;

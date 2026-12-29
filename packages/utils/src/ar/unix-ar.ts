@@ -5,7 +5,7 @@ import { type ArchiveLimits, assertArchiveMemberSizeField, assertEntryCount, ass
 import { assertArchivePathBytes, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const SIGNATURE = "!<arch>\n";
 const HEADER_SIZE = 60;

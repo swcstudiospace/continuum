@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
 import {
 	AssignModelRequestSchema,
 	AssignModelResponseSchema,
@@ -26,13 +26,13 @@ import {
 	type ModelAssignment,
 	PromptCacheOptionsSchema,
 	StopReason,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
-import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@oh-my-pi/pi-catalog/wire/devin";
-import { decodeDevinUnaryMessage } from "@oh-my-pi/pi-catalog/wire/devin-proto";
-import { isRecord, logger, parseStreamingJsonThrottled, sanitizeText } from "@oh-my-pi/pi-utils";
-import { asUnsharedBytes } from "@oh-my-pi/pi-utils/bytes";
+} from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { calculateUsageCost } from "@swcstudio/continuum-catalog/models";
+import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@swcstudio/continuum-catalog/wire/devin";
+import { decodeDevinUnaryMessage } from "@swcstudio/continuum-catalog/wire/devin-proto";
+import { isRecord, logger, parseStreamingJsonThrottled, sanitizeText } from "@swcstudio/continuum-utils";
+import { asUnsharedBytes } from "@swcstudio/continuum-utils/bytes";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 
@@ -81,7 +81,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Base host for Codeium/Windsurf's Cascade chat API (Connect protocol over HTTP/1.1). */
 export const DEVIN_API_URL = DEVIN_DEFAULT_BASE_URL;
@@ -854,7 +854,7 @@ function decodeThoughtSignature(raw: string): DevinThoughtSignature {
 	return { signature: raw, type: "", modelUid: "" };
 }
 
-/** Map omp `Message` history onto Cascade `ChatMessagePrompt`s (USER / SYSTEM / TOOL channels). */
+/** Map continuum `Message` history onto Cascade `ChatMessagePrompt`s (USER / SYSTEM / TOOL channels). */
 function buildChatMessagePrompts(
 	messages: Message[],
 	cascadeId: string,

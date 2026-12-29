@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { RETRY_AFTER_WINDOW_ID, type UsageProvider, type UsageReport } from "@oh-my-pi/pi-ai/usage";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { RETRY_AFTER_WINDOW_ID, type UsageProvider, type UsageReport } from "@swcstudio/continuum-ai/usage";
 import { removeWithRetries } from "../../utils/src/temp";
 
 const PROVIDER = "unit-retry-after";

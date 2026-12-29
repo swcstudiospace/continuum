@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { approvalCacheKeyForPath, approvalDirectoryKey } from "@oh-my-pi/pi-coding-agent/tools/approval-cache";
-import { parseSideTernCommand, sideTernApprovalTargets } from "@oh-my-pi/pi-coding-agent/tools/side-tern";
+import { approvalCacheKeyForPath, approvalDirectoryKey } from "@swcstudio/continuum-coding-agent/tools/approval-cache";
+import { parseSideTernCommand, sideTernApprovalTargets } from "@swcstudio/continuum-coding-agent/tools/side-tern";
 
 describe("side-turn tern commands", () => {
 	it("passes commands that look or add a block through as argv", () => {

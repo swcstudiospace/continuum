@@ -1,13 +1,13 @@
 /** The run status `EventController` publishes (title separator + OSC 7501): the main session's run, what a settled turn leaves behind. */
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgTerminalShowProgress } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { cfgTerminalShowProgress } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import * as runStatus from "@swcstudio/continuum-coding-agent/utils/run-status";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import {
 	AGENT_START,

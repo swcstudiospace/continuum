@@ -7,14 +7,14 @@
  * spawned subagent.
  */
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { cfgContextPromotionEnabled } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { cfgContextPromotionEnabled } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { COLLECT_DEADLINE_MS, collected } from "../helpers/gc";
 import { localSession } from "../helpers/local-session";
@@ -23,7 +23,7 @@ import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10"
 const AGENT_ID = "ParkedRelease";
 const MOCK_API_SOURCE = "test/parked-subagent-session-release";
 
-const workspace = useMockWorkspace("omp-parked-release-", MOCK_API_SOURCE);
+const workspace = useMockWorkspace("continuum-parked-release-", MOCK_API_SOURCE);
 
 /** Kept out of the test body so no strong local binding outlives the capture. */
 function weakRefToLiveSession(id: string): WeakRef<AgentSession> {

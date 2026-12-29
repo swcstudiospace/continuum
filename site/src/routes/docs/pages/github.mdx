@@ -170,7 +170,7 @@ Nested groups are supported: write the project as `group/subgroup/project`.
 
 - **Your account is the limit.** Continuum cannot get around organization SSO, repository permissions, branch protection, or fork restrictions.
 - **Checkouts are isolated.** PR and MR checkouts go to separate worktrees and never switch the branch you are on.
-- **Views are cached.** Issue, PR, and MR views and diffs are cached in `~/.omp/cache/github-cache.db`. The cache can hold private issue bodies, comments, reviews, and diffs, so treat it as sensitive. A cached view is reused for 5 minutes, and nothing is kept longer than 7 days. Diffs are checked against the latest revision on every read.
+- **Views are cached.** Issue, PR, and MR views and diffs are cached in `~/.continuum/cache/github-cache.db`. The cache can hold private issue bodies, comments, reviews, and diffs, so treat it as sensitive. A cached view is reused for 5 minutes, and nothing is kept longer than 7 days. Diffs are checked against the latest revision on every read.
 
 ## Settings
 
@@ -181,7 +181,7 @@ Nested groups are supported: write the project as `group/subgroup/project`.
 | `github.cache.enabled` | `true` | Caches issue, PR, and MR views and diffs on disk. |
 | `github.cache.softTtlSec` | `300` | Seconds a cached view is reused before it is checked again. |
 | `github.cache.hardTtlSec` | `604800` | Maximum age of cached data, in seconds. |
-| `worktree.base` | `~/.omp/wt` | Where PR and MR worktrees are created. `OMP_WORKTREE_DIR` overrides it. |
+| `worktree.base` | `~/.continuum/wt` | Where PR and MR worktrees are created. `CONTINUUM_WORKTREE_DIR` overrides it. |
 | `worktree.clone` | `true` | Starts a PR worktree as a copy-on-write clone of your checkout, so ignored files such as `node_modules` and `.env` carry over. |
 
 See [Settings](/docs/settings) for where to change them.

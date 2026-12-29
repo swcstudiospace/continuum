@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A request's usage under its answer: natively one quiet line (`18:02 · Δ 6.2s · in 18K · out 640 · cache 12K ·
  * ttft 0.9s · 42.1 tok/s`); in the terminal a dim metric strip with icons (`⤵ 18K  ⤴ 640  💾 12K`).
  * A step caption (`display.stepSummaries`) takes its own line above the metrics once it lands.
  */
-import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
 import {
@@ -19,7 +19,7 @@ import {
 import { outputRate } from "../../../utils/token-rate";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import "../../styles/panels/usage-row";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface UsageRowProps extends RequestUsage {
 	/** The terminal's clock; 24-hour when unset. */
@@ -112,7 +112,7 @@ function stepSummarySpans(caption: string): TspSpan[] {
 	];
 }
 
-/** The metrics line (`omp.usage.turn`) alone. */
+/** The metrics line (`continuum.usage.turn`) alone. */
 function MetricsRow(props: UsageRowProps): JSXNode {
 	const rate = throughput(props);
 	const metrics = usageMetrics(props);
@@ -133,7 +133,7 @@ function MetricsRow(props: UsageRowProps): JSXNode {
 	};
 	return (
 		<row
-			role="omp.usage.turn"
+			role="continuum.usage.turn"
 			gap="none"
 			align="baseline"
 			title={() => (stamped(props) ? stamp(props.timestamp, read(props.hour12)) : undefined)}
@@ -151,7 +151,7 @@ export function UsageRow(props: UsageRowProps): JSXNode {
 		// A caption arriving after the request ends sits above the unchanged metrics.
 		if (!caption) return metricsRow;
 		return (
-			<col role="omp.usage.step" gap="none">
+			<col role="continuum.usage.step" gap="none">
 				<text spans={stepSummarySpans(caption)} />
 				{metricsRow}
 			</col>

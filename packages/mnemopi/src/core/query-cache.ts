@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { type Env, enhancedRecallEnabled } from "../config";
 import { openDatabase } from "../db";
 import { cosineSimilarity } from "./vector-math";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type QueryCacheResult = Record<string, unknown>;
 export type QueryEmbedding = readonly number[];

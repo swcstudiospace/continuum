@@ -10,21 +10,21 @@ import type {
 	TextContent,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { emptyUsage } from "@oh-my-pi/pi-ai/images/shared";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { ledgerEntries, planTurn } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { DEVIN_DEFAULT_BASE_URL } from "@oh-my-pi/pi-catalog/wire/devin";
-import { decorateContextImages } from "@oh-my-pi/pi-coding-agent/blob-broker/context-images";
+} from "@swcstudio/continuum-ai";
+import { emptyUsage } from "@swcstudio/continuum-ai/images/shared";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { ledgerEntries, planTurn } from "@swcstudio/continuum-ai/providers/antigravity-cli/reconcile";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import { DEVIN_DEFAULT_BASE_URL } from "@swcstudio/continuum-catalog/wire/devin";
+import { decorateContextImages } from "@swcstudio/continuum-coding-agent/blob-broker/context-images";
 import {
 	capArchiveFrameBytes,
 	clampProviderContextImageBytes,
 	markTextFrames,
 	clampProviderContextImages,
-} from "@oh-my-pi/pi-coding-agent/session/provider-image-budget";
+} from "@swcstudio/continuum-coding-agent/session/provider-image-budget";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 const SPEC_BASE = {
@@ -72,7 +72,7 @@ const DEVIN_GATEWAY_GEMINI_MODEL = devinModel("gemini-4-carbon", "https://devin-
 const HALF_ANTHROPIC_IMAGE_BUDGET = "A".repeat(60_000_000);
 // Anthropic's Messages API refuses request bodies over 128 MB (HTTP 413).
 const ANTHROPIC_BODY_LIMIT = 128_000_000;
-// omp's default 500 KiB image resize target, as base64.
+// continuum's default 500 KiB image resize target, as base64.
 const RESIZED = "A".repeat(Math.ceil((500 * 1024) / 3) * 4);
 const IMAGE_OMITTED = "[image omitted: provider image limit]";
 
@@ -286,14 +286,17 @@ describe("provider context image budgets", () => {
 		["GPT on Cursor", CURSOR_GPT_MODEL, 64_000_000],
 		// Devin refuses a request over 32 MiB; a gateway gets no byte budget.
 		["Gemini through a Devin gateway", DEVIN_GATEWAY_GEMINI_MODEL, 33_554_432],
-	] as const)("keeps %s under its measured body limit at omp's 500 KiB image resize target", (_l, model, limit) => {
-		// No byte budget applies on these hosts, so the count alone bounds the inline bytes of resized screenshots.
-		const context = ctx(seq(1_000, i => user([image(RESIZED)], i)));
-		const kept = imageData(clampProviderContextImages(context, model));
-		expect(clampProviderContextImageBytes(context, model)).toBe(context);
-		expect(kept.length).toBeGreaterThan(5);
-		expect(kept.reduce((bytes, data) => bytes + data.length, 0)).toBeLessThan(limit);
-	});
+	] as const)(
+		"keeps %s under its measured body limit at continuum's 500 KiB image resize target",
+		(_l, model, limit) => {
+			// No byte budget applies on these hosts, so the count alone bounds the inline bytes of resized screenshots.
+			const context = ctx(seq(1_000, i => user([image(RESIZED)], i)));
+			const kept = imageData(clampProviderContextImages(context, model));
+			expect(clampProviderContextImageBytes(context, model)).toBe(context);
+			expect(kept.length).toBeGreaterThan(5);
+			expect(kept.reduce((bytes, data) => bytes + data.length, 0)).toBeLessThan(limit);
+		},
+	);
 
 	describe("with eviction memory", () => {
 		// 13 images over UMANS's cap of 10 drop the oldest 2-image steps: images 0-3.

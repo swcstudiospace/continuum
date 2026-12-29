@@ -4,9 +4,9 @@
  * shutdown blocks on the tail (#7635), including signal teardown (#18450).
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { postmortem } from "@swcstudio/continuum-utils";
 import { assistantText, fakePrintSession } from "./helpers/ucodingagen17";
 
 afterEach(() => {

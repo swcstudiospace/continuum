@@ -5,11 +5,11 @@
  */
 import { describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
-import type { ImageContent, Message, Model } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
+import type { ImageContent, Message, Model } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import { assistantMessage, sonnet, useSessionHarness } from "./helpers/agent-session-8";
 import { createTestImageDescriptions } from "./helpers/image-description";
 

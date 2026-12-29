@@ -92,7 +92,7 @@ pub fn locale_name(ex: &mut Expander<'_, '_>, cat: Cat) -> X<BString> {
 		Cat::Messages => b"LC_MESSAGES",
 		Cat::Monetary => b"LC_MONETARY",
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter([&b"LC_ALL"[..], var, b"LANG"]),
 		|v| -> X<std::ops::ControlFlow<_>> {
 			if let Some(s) = params::getsparam(ex, v)?
@@ -114,7 +114,7 @@ pub fn locale_name(ex: &mut Expander<'_, '_>, cat: Cat) -> X<BString> {
 /// A target without the C library's locale data, a store failure.
 pub fn scan(ex: &mut Expander<'_, '_>) -> X<Option<PValue>> {
 	let mut out = Vec::with_capacity(ITEMS.len());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(ITEMS),
 		|&(name, cat)| -> X<std::ops::ControlFlow<_>> {
 			let loc = locale_name(ex, cat)?;

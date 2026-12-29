@@ -5,11 +5,11 @@ import {
 	type CredentialCipher,
 	credentialVaultAvailable,
 	loadCredentialCipher,
-} from "@oh-my-pi/pi-ai/auth/credential-cipher";
-import { getAgentDbPath, getAgentDir, logger } from "@oh-my-pi/pi-utils";
-import { openSqliteDatabase } from "@oh-my-pi/pi-utils/sqlite";
+} from "@swcstudio/continuum-ai/auth/credential-cipher";
+import { getAgentDbPath, getAgentDir, logger } from "@swcstudio/continuum-utils";
+import { openSqliteDatabase } from "@swcstudio/continuum-utils/sqlite";
 import { normalizeSecretId } from "./id";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const SCHEMA = `
 	CREATE TABLE IF NOT EXISTS user_secrets (

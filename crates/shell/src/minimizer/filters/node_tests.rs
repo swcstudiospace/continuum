@@ -207,7 +207,7 @@ fn is_code_frame_line(trimmed: &str) -> bool {
 fn is_playwright_numbered_failure(trimmed: &str) -> bool {
 	let mut chars = trimmed.chars();
 	let mut saw_digit = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 			if ch.is_ascii_digit() {
 				saw_digit = true;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { TextContent } from "@oh-my-pi/pi-ai";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { cfgTodoEnabled, cfgTodoReminders } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import type { TextContent } from "@swcstudio/continuum-ai";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { cfgTodoEnabled, cfgTodoReminders } from "@swcstudio/continuum-coding-agent/tools/settings";
 import {
 	createTodoSession,
 	disposeTestSessions,

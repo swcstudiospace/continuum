@@ -1,7 +1,7 @@
 import { afterEach, expect, it, mock, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import { Writable } from "node:stream";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { RpcOutputWriter } from "../src/modes/rpc/rpc-output";
 
 afterEach(() => {

@@ -1,7 +1,7 @@
-/** Dividers and turn markers (`omp.divider`, `omp.marker.*`): a short rule and the label between blank rows. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+/** Dividers and turn markers (`continuum.divider`, `continuum.marker.*`): a short rule and the label between blank rows. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { termOf } from "./fill";
 
 /** Terminal facts of a divider. */
@@ -30,6 +30,6 @@ function paintDivider(node: UiNode, cx: PaintContext): Block {
 	return { rows: ["", dividerLine(cx, termOf<DividerTerm>(node)), ""] };
 }
 
-defineRolePainter("rule", "omp.divider", paintDivider);
-defineRolePainter("rule", "omp.marker", paintDivider, { prefix: true });
-defineRolePainter("row", "omp.marker", paintDivider, { prefix: true });
+defineRolePainter("rule", "continuum.divider", paintDivider);
+defineRolePainter("rule", "continuum.marker", paintDivider, { prefix: true });
+defineRolePainter("row", "continuum.marker", paintDivider, { prefix: true });

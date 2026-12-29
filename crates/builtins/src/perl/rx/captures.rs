@@ -125,7 +125,7 @@ impl MatchState {
 			let mut out = vec![None; self.captures.spans.len()];
 			let (mut byte, mut character) = (0, 0);
 			positions.into_iter().for_each(|(pos, group, end)| {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if byte >= pos {
 						return Some(());
 					}

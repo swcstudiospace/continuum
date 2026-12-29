@@ -228,8 +228,8 @@ async fn windows_externals_share_input_with_the_shell() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fifo_redirect_waits_for_a_late_writer() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(5),
@@ -254,8 +254,8 @@ async fn fifo_redirect_waits_for_a_late_writer() {
 fn fifo_redirects_do_not_hold_the_worker_their_other_end_needs() {
 	let root = tempfile::tempdir().expect("scratch directory");
 	for name in ["f", "g"] {
-		omp_vfs::BlockingFs::native()
-			.make_node(root.path().join(name), omp_vfs::NodeKind::Fifo, 0o600)
+		continuum_vfs::BlockingFs::native()
+			.make_node(root.path().join(name), continuum_vfs::NodeKind::Fifo, 0o600)
 			.expect("create FIFO");
 	}
 	let (result, output) = capture_on_runtime(
@@ -303,8 +303,8 @@ async fn session_runs_pipelines_on_a_current_thread_runtime() {
 #[tokio::test(flavor = "multi_thread")]
 async fn background_external_command_opens_its_fifo_redirect_itself() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -338,8 +338,8 @@ async fn killed_job_leaves_no_reader_on_its_fifo() {
 	use std::os::unix::fs::OpenOptionsExt;
 	let root = tempfile::tempdir().expect("scratch directory");
 	let fifo = root.path().join("f");
-	omp_vfs::BlockingFs::native()
-		.make_node(&fifo, omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(&fifo, continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -374,8 +374,8 @@ async fn killed_job_leaves_no_reader_on_its_fifo() {
 #[tokio::test(flavor = "multi_thread")]
 async fn killed_job_releases_its_fifo_before_the_next_command() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(30),
@@ -405,8 +405,8 @@ async fn killed_job_releases_its_fifo_before_the_next_command() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deferred_redirects_keep_descriptor_paths_and_the_environment() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -433,8 +433,8 @@ async fn deferred_redirects_keep_descriptor_paths_and_the_environment() {
 #[tokio::test(flavor = "multi_thread")]
 async fn later_redirects_of_a_deferred_descriptor_stay_in_the_child() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -466,8 +466,8 @@ async fn later_redirects_of_a_deferred_descriptor_stay_in_the_child() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deferred_duplications_read_the_descriptors_the_parent_holds() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -494,8 +494,8 @@ async fn deferred_duplications_read_the_descriptors_the_parent_holds() {
 #[tokio::test(flavor = "multi_thread")]
 async fn builtins_waiting_on_a_fifo_see_its_writer_close() {
 	let root = tempfile::tempdir().expect("scratch directory");
-	omp_vfs::BlockingFs::native()
-		.make_node(root.path().join("f"), omp_vfs::NodeKind::Fifo, 0o600)
+	continuum_vfs::BlockingFs::native()
+		.make_node(root.path().join("f"), continuum_vfs::NodeKind::Fifo, 0o600)
 		.expect("create FIFO");
 	let (result, output) = run_command_capture_within(
 		Duration::from_secs(10),
@@ -666,7 +666,7 @@ async fn cancel_stops_a_read_whose_parts_never_wait() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn endless_nul_input_is_not_kept() {
-	const MARKER: &str = "PI_SHELL_TEST_ENDLESS_NUL_INPUT";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_ENDLESS_NUL_INPUT";
 	if std::env::var_os(MARKER).is_none() {
 		// The child reads at full speed: no timed test of this process runs
 		// beside it.
@@ -1262,9 +1262,9 @@ async fn exit_and_errexit_keep_session_state() {
 			.expect("run")
 			.exit_code
 	};
-	let state_intact = "test \"$PI_KEPT\" = kept && pi_kept_fn";
+	let state_intact = "test \"$CONTINUUM_KEPT\" = kept && pi_kept_fn";
 
-	let set_state = "set -e; PI_KEPT=kept; pi_kept_fn() { true; }; false; true";
+	let set_state = "set -e; CONTINUUM_KEPT=kept; pi_kept_fn() { true; }; false; true";
 	assert_eq!(exit_code(set_state).await, Some(1), "errexit stops the command");
 	assert_eq!(exit_code(state_intact).await, Some(0), "state lost after errexit");
 	assert_eq!(exit_code("false; true").await, Some(0), "errexit carried into a later command");
@@ -1497,19 +1497,20 @@ async fn fork_starts_from_the_state_before_the_running_command() {
 	run_ok(
 		&shell,
 		&format!(
-			"PI_FORK_VAR=before; pi_fork_fn() {{ printf 'fn:%s' \"$1\"; }}; cd {}; RANDOM=7",
+			"CONTINUUM_FORK_VAR=before; pi_fork_fn() {{ printf 'fn:%s' \"$1\"; }}; cd {}; RANDOM=7",
 			quote_arg(&dir_path.to_string_lossy())
 		),
 	)
 	.await;
 
-	let owner = run_held(&shell, "PI_FORK_VAR=during", &gate).await;
+	let owner = run_held(&shell, "CONTINUUM_FORK_VAR=during", &gate).await;
 	let fork = shell.fork();
 	let seen = time::timeout(
 		Duration::from_secs(5),
 		run_ok(
 			&fork,
-			"printf '%s|%s|%s' \"$PI_FORK_VAR\" \"$(pi_fork_fn x)\" \"$PWD\"; PI_FORK_VAR=fork",
+			"printf '%s|%s|%s' \"$CONTINUUM_FORK_VAR\" \"$(pi_fork_fn x)\" \"$PWD\"; \
+			 CONTINUUM_FORK_VAR=fork",
 		),
 	)
 	.await
@@ -1519,7 +1520,7 @@ async fn fork_starts_from_the_state_before_the_running_command() {
 	assert_ne!(run_ok(&shell.fork(), random).await, run_ok(&shell.fork(), random).await);
 
 	release_held(owner, &gate).await;
-	assert_eq!(run_ok(&shell, "printf %s \"$PI_FORK_VAR\"").await, "during");
+	assert_eq!(run_ok(&shell, "printf %s \"$CONTINUUM_FORK_VAR\"").await, "during");
 }
 
 /// A fork of a busy shell leaves the jobs that shell still runs out of its
@@ -1665,14 +1666,15 @@ async fn adopt_carries_a_fork_back_and_the_last_command_to_end_wins() {
 	fs::create_dir(dir_path.join("sub")).expect("subdirectory");
 	let gate = dir_path.join("gate");
 	let shell = Arc::new(Shell::new(None));
-	let setup = format!("cd {}; PI_A=base; PI_B=base", quote_arg(&dir_path.to_string_lossy()));
+	let setup =
+		format!("cd {}; CONTINUUM_A=base; CONTINUUM_B=base", quote_arg(&dir_path.to_string_lossy()));
 	run_ok(&shell, &setup).await;
 
-	let owner = run_held(&shell, "PI_B=owner", &gate).await;
+	let owner = run_held(&shell, "CONTINUUM_B=owner", &gate).await;
 	let fork = shell.fork();
-	run_ok(&fork, "PI_A=fork; PI_B=fork; pi_fn() { printf fn; }; cd sub").await;
+	run_ok(&fork, "CONTINUUM_A=fork; CONTINUUM_B=fork; pi_fn() { printf fn; }; cd sub").await;
 	assert!(shell.adopt(&fork));
-	let read = "printf '%s|%s|%s|%s' \"$PI_A\" \"$PI_B\" \"$(pi_fn)\" \"$PWD\"";
+	let read = "printf '%s|%s|%s|%s' \"$CONTINUUM_A\" \"$CONTINUUM_B\" \"$(pi_fn)\" \"$PWD\"";
 	let cwd = dir_path.display();
 	assert_eq!(run_ok(&shell.fork(), read).await, format!("fork|fork|fn|{cwd}"));
 
@@ -1680,9 +1682,9 @@ async fn adopt_carries_a_fork_back_and_the_last_command_to_end_wins() {
 	assert_eq!(run_ok(&shell, read).await, format!("fork|owner|fn|{cwd}"));
 
 	let fork = shell.fork();
-	run_ok(&fork, "PI_B=late").await;
+	run_ok(&fork, "CONTINUUM_B=late").await;
 	assert!(shell.adopt(&fork));
-	assert_eq!(run_ok(&shell, "printf %s \"$PI_B\"").await, "late");
+	assert_eq!(run_ok(&shell, "printf %s \"$CONTINUUM_B\"").await, "late");
 }
 
 #[cfg(unix)]
@@ -1863,7 +1865,7 @@ async fn jq_run_that_reported_an_error_is_not_minimized() {
 			cwd: Some(root.to_string_lossy().into_owned()),
 			// the built-in jq even when the environment turns builtins off
 			session_env: Some(HashMap::from([(
-				"PI_DISABLE_UUTILS_BUILTINS".to_string(),
+				"CONTINUUM_DISABLE_UUTILS_BUILTINS".to_string(),
 				"0".to_string(),
 			)])),
 			minimizer: Some(minimizer::MinimizerOptions { enabled: Some(true), ..Default::default() }),
@@ -2023,8 +2025,8 @@ async fn exit_trap_in_chain_runs_after_the_chain() {
 
 /// Regression: a `&&` / `;` chain whose later pipeline stage is a compound
 /// command (`while … done`) must execute instead of failing with
-/// "omp-natives:command: syntax error at end of input". The segmented chain
-/// runner rebuilt each segment by re-printing the parsed AST, but only
+/// "continuum-natives:command: syntax error at end of input". The segmented
+/// chain runner rebuilt each segment by re-printing the parsed AST, but only
 /// validated the *first* pipeline stage — so a compound later stage was
 /// reconstructed without its terminator and re-run as invalid shell. Such a
 /// command now bails out of segmentation and runs whole via the single path.
@@ -2162,7 +2164,7 @@ async fn embedded_external_command_runs_in_its_own_session() {
 	let host_sid = unsafe { libc::getsid(0) };
 	assert!(host_sid >= 0, "getsid(0) failed: {}", std::io::Error::last_os_error());
 
-	// Build the same kind of session omp-natives uses in production.
+	// Build the same kind of session continuum-natives uses in production.
 	let mut session = default_session().await;
 
 	// Output pipe shared between the child and a concurrent reader. The
@@ -2579,8 +2581,8 @@ async fn cancelling_while_sourcing_snapshot_kills_snapshot_foreground_child() {
 /// Regression for the `suspended (tty input)` bug: an **interactive child
 /// inside a pipeline** (`zsh -i ... | awk`) used to stay in the host
 /// session, open `/dev/tty`, `tcsetpgrp` itself to the foreground, and
-/// leave the embedded host (OMP) stopped on its next tty read. The earlier
-/// embedded-host fix carved pipelines out of `detach_session` because a
+/// leave the embedded host (CONTINUUM) stopped on its next tty read. The
+/// earlier embedded-host fix carved pipelines out of `detach_session` because a
 /// later stage that `setpgid`-joined a detached leader failed with EPERM.
 ///
 /// This test boots a real embedded session and runs a two-stage
@@ -2934,9 +2936,9 @@ async fn execute_shell_streams_works_when_sinks_are_none() {
 }
 
 /// The shell expands `$env:NAME` against the `env` shell variable by default,
-/// collapsing PowerShell references like `Write-Host $env:OMPCODE` to
-/// `:OMPCODE`. The session-level fallback below defines `env=$env` so the
-/// expansion is the literal `$env:OMPCODE`, preserving the PowerShell
+/// collapsing PowerShell references like `Write-Host $env:CONTINUUMCODE` to
+/// `:CONTINUUMCODE`. The session-level fallback below defines `env=$env` so the
+/// expansion is the literal `$env:CONTINUUMCODE`, preserving the PowerShell
 /// token when the command is forwarded to a child shell.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -3130,7 +3132,10 @@ async fn xargs_background_job_keeps_its_virtual_pid() {
 #[tokio::test(flavor = "multi_thread")]
 async fn env_changes_reach_the_program_it_runs() {
 	for (command, expected) in [
-		("env PI_TEST_MARKER=passed /bin/sh -c 'printf %s \"$PI_TEST_MARKER\"'", "passed"),
+		(
+			"env CONTINUUM_TEST_MARKER=passed /bin/sh -c 'printf %s \"$CONTINUUM_TEST_MARKER\"'",
+			"passed",
+		),
 		("env FOO=old FOO=new /bin/sh -c 'printf %s \"$FOO\"'", "new"),
 	] {
 		let (tx, rx) = flume::unbounded::<String>();

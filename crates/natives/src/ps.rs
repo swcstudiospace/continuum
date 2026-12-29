@@ -1,19 +1,21 @@
 //! N-API bindings for cross-platform process tree management.
 //!
-//! The platform-specific implementation lives in [`omp_shell::proctree`]; this
-//! module is a thin shim that exposes that crate's `Process` surface to
+//! The platform-specific implementation lives in [`continuum_shell::proctree`];
+//! this module is a thin shim that exposes that crate's `Process` surface to
 //! JavaScript and re-exports the termination primitives used by other native
 //! modules (e.g. [`crate::pty`]).
 
 use std::time::Duration;
 
+use continuum_shell::proctree::{self as core_process, ProcessStatus as CoreProcessStatus};
+pub use continuum_shell::proctree::{
+	KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill_process_group,
+};
 use napi::{
 	Env, JsString, Result,
 	bindgen_prelude::{PromiseRaw, Unknown},
 };
 use napi_derive::napi;
-use omp_shell::proctree::{self as core_process, ProcessStatus as CoreProcessStatus};
-pub use omp_shell::proctree::{KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill_process_group};
 
 use crate::{js::into_string, task};
 
@@ -226,12 +228,12 @@ impl Process {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	Some(start_to_epoch_ms()?(omp_builtins::proc_sys::start_time(pid)?))
+	Some(start_to_epoch_ms()?(continuum_builtins::proc_sys::start_time(pid)?))
 }
 
 /// Converts a kernel start time (`/proc/<pid>/stat` clock ticks since boot,
-/// the unit of `omp_shell::sys::proc::ProcInfo::start`) to milliseconds since
-/// the Unix epoch.
+/// the unit of `continuum_shell::sys::proc::ProcInfo::start`) to milliseconds
+/// since the Unix epoch.
 #[cfg(target_os = "linux")]
 fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
 	// The clock fallback is read once per process: recomputed per scan it drifts
@@ -277,7 +279,8 @@ fn boot_secs_from_clock() -> Option<f64> {
 }
 
 /// Converts a kernel start time (µs since the epoch on macOS, the unit of
-/// `omp_shell::sys::proc::ProcInfo::start`) to milliseconds since the epoch.
+/// `continuum_shell::sys::proc::ProcInfo::start`) to milliseconds since the
+/// epoch.
 #[cfg(target_os = "macos")]
 #[allow(clippy::unnecessary_wraps, reason = "matches the Linux conversion, which can fail")]
 fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
@@ -287,14 +290,14 @@ fn start_to_epoch_ms() -> Option<impl Fn(u64) -> f64> {
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(target_os = "macos")]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	let info = omp_builtins::proc_sys::bsdinfo(pid)?;
+	let info = continuum_builtins::proc_sys::bsdinfo(pid)?;
 	Some((info.pbi_start_tvsec as f64).mul_add(1000.0, info.pbi_start_tvusec as f64 / 1000.0))
 }
 
 /// Start time of `pid` in milliseconds since the Unix epoch.
 #[cfg(windows)]
 fn start_time_ms(pid: i32) -> Option<f64> {
-	use omp_builtins::proc_sys as sys;
+	use continuum_builtins::proc_sys as sys;
 	/// FILETIME ticks (100 ns) between 1601-01-01 and 1970-01-01.
 	const EPOCH_DELTA_TICKS: u64 = 116_444_736_000_000_000;
 	let handle =
@@ -380,8 +383,8 @@ pub fn kill_process_family(pids: Vec<i32>) -> Result<u32> {
 mod scan {
 	use std::io;
 
-	use omp_builtins::proc_sys;
-	use omp_shell::sys::proc::{self, ProcInfo, ProcState};
+	use continuum_builtins::proc_sys;
+	use continuum_shell::sys::proc::{self, ProcInfo, ProcState};
 
 	use super::TaggedProcess;
 
@@ -501,16 +504,16 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use omp_shell::sys::proc::{self, ProcState};
+	use continuum_shell::sys::proc::{self, ProcState};
 
 	use super::{
 		TaggedProcess, kill_process_family, list_processes_with_env_prefix, process_info,
 		process_output_files,
 	};
 
-	const TAG: &str = "OMP_PS_TEST_TAG";
+	const TAG: &str = "CONTINUUM_PS_TEST_TAG";
 	/// Set in [`sleeper`]'s environment when a test spawns it.
-	const SLEEPER: &str = "OMP_PS_TEST_SLEEPER";
+	const SLEEPER: &str = "CONTINUUM_PS_TEST_SLEEPER";
 	/// [`sleeper`]'s libtest name.
 	const SLEEPER_TEST: &str = "ps::tests::sleeper";
 

@@ -1,11 +1,11 @@
 /**
- * `omp acp` has no local terminal overlay, so a `pty: true` bash call from the model must still run
+ * `continuum acp` has no local terminal overlay, so a `pty: true` bash call from the model must still run
  * its command and hand the output back.
  */
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { type Client, ClientSideConnection, ndJsonStream } from "@oh-my-pi/pi-utils/acp";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { type Client, ClientSideConnection, ndJsonStream } from "@swcstudio/continuum-utils/acp";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -55,7 +55,7 @@ const client: Client = {
 };
 
 test("a pty bash call over ACP runs without a terminal and returns its output", async () => {
-	using temp = TempDir.createSync("omp-acp-bash-pty-");
+	using temp = TempDir.createSync("continuum-acp-bash-pty-");
 	const home = temp.join("home");
 	const { server, toolResults } = bashCallingProvider({ command: "echo pty-$((40 + 2))", pty: true });
 	const loopback = {
@@ -64,7 +64,7 @@ test("a pty bash call over ACP runs without a terminal and returns its output", 
 		auth: "none",
 		models: [{ id: "loopback-model", reasoning: false }],
 	};
-	await Bun.write(path.join(home, ".omp", "agent", "models.yml"), JSON.stringify({ providers: { loopback } }));
+	await Bun.write(path.join(home, ".continuum", "agent", "models.yml"), JSON.stringify({ providers: { loopback } }));
 	const proc = Bun.spawn([process.execPath, cliEntry, "acp"], {
 		cwd: temp.path(),
 		env: {
@@ -72,9 +72,9 @@ test("a pty bash call over ACP runs without a terminal and returns its output", 
 			HOME: home,
 			USERPROFILE: home,
 			TMPDIR: Bun.env.TMPDIR,
-			OMP_DAEMON_DIR: temp.join("daemon"),
+			CONTINUUM_DAEMON_DIR: temp.join("daemon"),
 			NO_COLOR: "1",
-			PI_TEST_RUNTIME: "1",
+			CONTINUUM_TEST_RUNTIME: "1",
 		},
 		stdin: "pipe",
 		stdout: "pipe",

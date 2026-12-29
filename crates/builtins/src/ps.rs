@@ -1,4 +1,4 @@
-//! The `ps` process-status builtin, moved from `omp-shell`.
+//! The `ps` process-status builtin, moved from `continuum-shell`.
 
 #[cfg(unix)]
 use std::collections::HashSet;
@@ -463,7 +463,7 @@ fn parse_ps_args(argv: &[String], paths: &ShellPaths) -> std::result::Result<Par
 	let mut options = PsOptions::default();
 	let mut index = 0;
 	let mut options_done = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
 		if !(index < argv.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -582,7 +582,7 @@ fn parse_ps_flag_group(
 	if bsd {
 		options.bsd_syntax = true;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(group.char_indices(), |(start, option)| -> std::result::Result<std::ops::ControlFlow<_>, (u8, String)> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(group.char_indices(), |(start, option)| -> std::result::Result<std::ops::ControlFlow<_>, (u8, String)> {
 		let remainder = &group[start + option.len_utf8()..];
 		match option {
 			'A' => options.all = true,

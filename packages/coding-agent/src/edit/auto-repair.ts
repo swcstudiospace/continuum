@@ -13,9 +13,9 @@
  * 94% under 150 lines; smol fixed 99% with one feedback retry, with ~12% of
  * raw candidates being reverts — hence the explicit revert rejection.
  */
-import { completeSimple, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { diffLineRuns, diffLineRunsWithin, editDiffString, parseCodeStatus } from "@oh-my-pi/pi-natives";
-import { isEnoent, logger, prompt } from "@oh-my-pi/pi-utils";
+import { completeSimple, retryTransientCompletion } from "@swcstudio/continuum-ai";
+import { diffLineRuns, diffLineRunsWithin, editDiffString, parseCodeStatus } from "@swcstudio/continuum-natives";
+import { isEnoent, logger, prompt } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { resolveRoleSelection } from "../config/model-resolver";
 import type { WritethroughCallback } from "../lsp";
@@ -34,7 +34,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Context lines shown around the culprit hunks. */
 const CONTEXT_LINES = 6;

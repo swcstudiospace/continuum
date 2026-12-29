@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Rewrites loop statements in TypeScript sources into `@oh-my-pi/pi-continuum`
- * calls. Run it after merging upstream omp, then format and typecheck.
+ * Rewrites loop statements in TypeScript sources into `@swcstudio/continuum-kernel`
+ * calls. Run it after merging upstream, then format and typecheck.
  *
  *   bun scripts/continuum/codemod.ts [--dry-run] [path or glob ...]
  *
@@ -11,13 +11,13 @@
  * rewrite and left unchanged.
  */
 import * as path from "node:path";
-import { unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { unfold } from "@swcstudio/continuum-kernel/unfold";
 import { ts } from "ts-morph";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 /** Iterations one recursive step runs before returning to `unfold`, so V8, without tail calls, stays shallow. */
 const SPIN = 64;
-const KERNEL = "@oh-my-pi/pi-continuum/unfold";
+const KERNEL = "@swcstudio/continuum-kernel/unfold";
 const DEFAULT_GLOB = "packages/*/src/**/*.{ts,tsx}";
 /** Generated sources, and code serialized into pages, where an import would not exist. */
 export const EXCLUDED =

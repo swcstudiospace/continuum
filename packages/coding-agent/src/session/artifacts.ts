@@ -2,15 +2,15 @@
  * Session-scoped spill storage for truncated tool outputs and shaped originals.
  *
  * Spill `N` is the file `<N>.log` at the session's `local://` root, read back as
- * `local://<N>.log` (see `spillUrl` in `@oh-my-pi/pi-utils`).
+ * `local://<N>.log` (see `spillUrl` in `@swcstudio/continuum-utils`).
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEexist, logger, spillFileName, spillIdOfFileName, toError } from "@oh-my-pi/pi-utils";
+import { isEexist, logger, spillFileName, spillIdOfFileName, toError } from "@swcstudio/continuum-utils";
 import { replaceFileAtomically } from "../utils/atomic-file";
 import { type ProjectPathMove, remapMovePath } from "./move-control";
 import { ProjectMoveWriter } from "./project-move-writer";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Persist an artifact only when the filesystem confirms the complete payload is

@@ -1,13 +1,13 @@
 /**
- * Probe engine for `omp size-bench`.
+ * Probe engine for `continuum size-bench`.
  *
  * Runs stratified Wikidata founding-year probes and Project Gutenberg verbatim
  * next-word probes concurrently against each target (defaulting to reasoning
  * disabled so measurements isolate static weight capacity), emitting real-time
  * progress callbacks for the interactive board.
  */
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
+import type { ResolvedThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { errorMessage } from "@swcstudio/continuum-utils/type-guards";
 import {
 	type BenchRuntime,
 	type BenchTarget,
@@ -34,7 +34,7 @@ import {
 	type VerbatimProbe,
 	type VerbatimProbeOutcome,
 } from "./score";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Probe family tag for live board updates. */
 export type SizeBenchProbeKind = "fact" | "verbatim";
@@ -131,7 +131,7 @@ async function runTarget(
 	const sessionId = options.randomSessionId();
 	const preflight = await options.runtime.modelRegistry.getApiKey(model, sessionId);
 	if (!preflight) {
-		const error = `No credentials for provider "${model.provider}". Run \`omp\` and use /login, or set the provider API key.`;
+		const error = `No credentials for provider "${model.provider}". Run \`continuum\` and use /login, or set the provider API key.`;
 		const empty = summarizeSizeBench([], []);
 		const report: SizeBenchModelReport = {
 			selector,

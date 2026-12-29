@@ -5,7 +5,7 @@
  * `<system-*>` envelope, bookkeeping entries spelled out with sanitized
  * metadata. Styling belongs to the screen that draws the rows.
  */
-import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
+import { isRecord, sanitizeText } from "@swcstudio/continuum-utils";
 import { formatIdleCompactionLabel } from "../../../session/compaction/labels";
 import { compactionEntryLabel, shakeDeltaMarker } from "../../../session/compaction/transcript-label";
 import { shortenPath, toPathList } from "../../../utils/render-utils";
@@ -18,7 +18,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Per-message cap on text folded into a row or the search index. */
 export const SEARCH_TEXT_LIMIT = 200;

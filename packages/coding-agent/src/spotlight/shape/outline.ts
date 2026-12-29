@@ -6,7 +6,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { SpotlightReason } from "../../tools/details/spotlight";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import { countNewlines } from "@swcstudio/continuum-utils";
 import { fileLines, readTargets, resolveTarget, SOURCE_PATH } from "./command";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";
 import { type LineRun, renderFolds, type SourcePeak, type View } from "./view";
@@ -21,7 +21,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Outline knobs, tuned by replaying outlined reads against later recoveries and their turn cost. */
 const MIN_WINDOW = 200;

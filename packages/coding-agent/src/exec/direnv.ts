@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { Shell } from "@swcstudio/continuum-natives";
+import { isEnoent, logger } from "@swcstudio/continuum-utils";
 import { cfgBashDirenvLoadTimeoutMs } from "./settings";
 import {
 	type Returned,
@@ -11,7 +11,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -26,7 +26,7 @@ const STATE_VARS = [
 	"DIRENV_REQUIRED",
 	"DIRENV_EXE_PATH",
 ];
-const UTILITY_GATE = "PI_DISABLE_UUTILS_BUILTINS";
+const UTILITY_GATE = "CONTINUUM_DISABLE_UUTILS_BUILTINS";
 const TRUST_ROOT_VARS = ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DIRENV_CONFIG"];
 
 /** Walk up to the nearest `.envrc`, optionally treating `.env` as a candidate. */
@@ -273,7 +273,7 @@ async function allowedFile(
 	return found?.allowed === 0 && typeof found.path === "string" && path.isAbsolute(found.path) ? found.path : null;
 }
 
-/** Load a project environment with omp-shell's native direnv builtin. */
+/** Load a project environment with continuum-shell's native direnv builtin. */
 export async function loadDirenvEnv(
 	cwd: string,
 	opts?: { timeoutMs?: number; signal?: AbortSignal },

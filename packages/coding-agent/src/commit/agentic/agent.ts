@@ -1,8 +1,8 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { prompt } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { prompt } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import typesDescriptionPrompt from "../../commit/prompts/types-description.md" with { type: "text" };
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
@@ -14,9 +14,9 @@ import agentUserPrompt from "./prompts/session-user.md" with { type: "text" };
 import agentSystemPrompt from "./prompts/system.md" with { type: "text" };
 import type { CommitAgentState } from "./state";
 import { createCommitTools } from "./tools";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/render";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CommitAgentInput {
 	cwd: string;

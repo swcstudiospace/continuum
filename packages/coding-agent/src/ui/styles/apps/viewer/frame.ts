@@ -1,15 +1,15 @@
-/** `omp.viewer.frame`: a debug viewer's rounded box of header rows, a scrollable body window and footer rows. */
-import type { UiKind, UiNode } from "@oh-my-pi/pi-tui";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { boxBottom, boxRow, boxRule, boxTop, scrollbar } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { padTo, truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+/** `continuum.viewer.frame`: a debug viewer's rounded box of header rows, a scrollable body window and footer rows. */
+import type { UiKind, UiNode } from "@swcstudio/continuum-tui";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { boxBottom, boxRow, boxRule, boxTop, scrollbar } from "@swcstudio/continuum-tui/term/painters/picker";
+import { padTo, truncate } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The terminal role of a viewer frame's `canvas`. */
-export const FRAME_ROLE = "omp.viewer.frame";
+export const FRAME_ROLE = "continuum.viewer.frame";
 
 /** One resolved frame: content rows and the body window. */
 export interface ViewerFrameLayout {

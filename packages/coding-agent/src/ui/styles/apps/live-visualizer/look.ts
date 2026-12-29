@@ -1,15 +1,15 @@
 /**
- * `omp.app.live`: the call panel, a box around a two-row energy spectrum and the transcript, the voice
+ * `continuum.app.live`: the call panel, a box around a two-row energy spectrum and the transcript, the voice
  * model on its top edge, status and hints on its bottom edge.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { padTo, truncate, truncateStart, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTextProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { padTo, truncate, truncateStart, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspTextProps } from "@swcstudio/continuum-wire";
 import type { LiveCardTerm } from "../../../apps/live-visualizer/live-visualizer";
 import { type LivePhase, PHASE_COLORS, PHASE_ICONS } from "../../../apps/live-visualizer/model";
 import { keyLabel } from "../../../keys/hints";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const BLOCKS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
 const SPECTRUM_ROWS = 2;
@@ -54,7 +54,7 @@ function transcriptOf(card: UiNode): string {
 	return ((text?.props() as TspTextProps | undefined)?.spans ?? []).map(span => span.t).join("");
 }
 
-defineRolePainter("card", "omp.app.live", (node, cx): Block => {
+defineRolePainter("card", "continuum.app.live", (node, cx): Block => {
 	const theme = cx.theme;
 	const facts = (node.props() as { term?: LiveCardTerm }).term;
 	const phase = (facts?.phase ?? "connecting") as LivePhase;

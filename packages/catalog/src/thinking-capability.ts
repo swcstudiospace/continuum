@@ -9,7 +9,7 @@ import {
 import { GOOGLE_THINKING_BUDGETS } from "./model-thinking";
 import { toModelSpec } from "./provider-models/bundled-references";
 import type { AnthropicCompat, Api, Model, OpenAICompat, OpenAIReasoningDisableMode, ThinkingConfig } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Request parameter dialect exercised by an out-of-band reasoning probe. */
 export type ThinkingProbeFormat =

@@ -2,11 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -111,7 +111,7 @@ async function runOnFormPage<T>(code: string): Promise<{ value: T; printed: stri
 }
 
 beforeAll(async () => {
-	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-forms-"));
+	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-browser-forms-"));
 });
 
 afterAll(async () => {

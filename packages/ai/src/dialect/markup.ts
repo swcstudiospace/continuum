@@ -4,7 +4,7 @@
  */
 
 /** One piece of markup as regex sources; a defused copy has a zero-width space between `head` and `tail`. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MarkupOpener {
 	readonly head: string;

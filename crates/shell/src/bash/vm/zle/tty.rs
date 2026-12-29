@@ -216,7 +216,7 @@ impl Tty {
 	pub fn flush(&mut self, k: &Kernel) -> Option<WaitKey> {
 		let mut tcx = Context::from_waker(&k.waker);
 		let mut off = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if off >= self.out.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

@@ -3,7 +3,7 @@
  *
  * @example
  * ```ts
- * import { hexToHsv, hsvToHex } from "@oh-my-pi/pi-utils";
+ * import { hexToHsv, hsvToHex } from "@swcstudio/continuum-utils";
  *
  * // Rotate the hue by 90°
  * const hsv = hexToHsv("#4ade80");
@@ -12,7 +12,7 @@
  * ```
  */
 
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface HSV {
 	/** Hue in degrees (0-360) */

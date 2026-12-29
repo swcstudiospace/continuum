@@ -1,7 +1,7 @@
-import { getEnvApiKey } from "@oh-my-pi/pi-ai";
+import { getEnvApiKey } from "@swcstudio/continuum-ai";
 import type { AgentStorageApi } from "../session/agent-storage";
 import { findCredential } from "./search/providers/utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PARALLEL_API_URL = "https://api.parallel.ai";
 export const PARALLEL_SEARCH_URL = `${PARALLEL_API_URL}/v1/search`;

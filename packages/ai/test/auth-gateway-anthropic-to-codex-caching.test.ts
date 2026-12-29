@@ -8,5 +8,5 @@ import { describeCachingE2E } from "./helpers/tai7";
 await describeCachingE2E({
 	title: "anthropic-messages → openai-codex caching",
 	wire: "messages",
-	model: Bun.env.OMP_E2E_CODEX_MODEL ?? "gpt-5.3-codex",
+	model: Bun.env.CONTINUUM_E2E_CODEX_MODEL ?? "gpt-5.3-codex",
 });

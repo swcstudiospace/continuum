@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Transcript notices: one-line status rows, status blocks, toasts and the
  * boxed notices (rules injected, todo reminders).
@@ -14,11 +14,11 @@
  *
  * Terminal looks: `src/ui/styles/messages/notice.ts`.
  */
-import { actionRef, type JSXNode, nativeRendering, type Reactive, read, signal } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspChecklistItem, TspPreview, TspSpan, TspText, TspTone } from "@oh-my-pi/pi-wire";
+import { actionRef, type JSXNode, nativeRendering, type Reactive, read, signal } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspChecklistItem, TspPreview, TspSpan, TspText, TspTone } from "@swcstudio/continuum-wire";
 import type { BackgroundTanDispatchDetails, TanResultDetails } from "../../../session/transcript/messages";
 import type { StatusDelivery } from "../../../modes/view-model/chrome/status-notice";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
@@ -28,7 +28,7 @@ import type { NotificationRule } from "../../../session/transcript/ttsr-notifica
 import { expandKeyLabel } from "../../keys/hints";
 import { cardExpansion } from "../expansion";
 import { ansiSpans } from "./spans";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type NoticeTone = "info" | "success" | "warning" | "error";
 
@@ -71,7 +71,7 @@ export function Notice(props: NoticeProps): JSXNode {
 	return (
 		<row
 			key={props.nodeKey}
-			role={`omp.notice.${tone}`}
+			role={`continuum.notice.${tone}`}
 			tone={tone}
 			gap="sm"
 			align="start"
@@ -138,7 +138,7 @@ export function StatusBlock(props: { rows: readonly StatusRow[] }): JSXNode {
 		else groups.push({ head: row, body: [] });
 	});
 	return (
-		<col role="omp.status-block" term={{ rows: props.rows }}>
+		<col role="continuum.status-block" term={{ rows: props.rows }}>
 			{groups.map(group => (
 				<Notice
 					tone={group.head.native.tone}
@@ -168,14 +168,14 @@ export function StatusNotice(props: {
 	onAction?: (act: string) => void;
 }): JSXNode {
 	const term = { message: props.message, color: props.color };
-	if (props.delivery === "terminal") return <col role="omp.toast.status" hidden={nativeRendering} term={term} />;
+	if (props.delivery === "terminal") return <col role="continuum.toast.status" hidden={nativeRendering} term={term} />;
 	if (props.delivery === "inline") {
 		return <Notice tone="info" message={ansiSpans(props.message)} term={{ status: term }} />;
 	}
 	const text = stripEscapes(props.message);
 	return props.action ? (
 		<toast
-			role="omp.toast.status"
+			role="continuum.toast.status"
 			tone={props.delivery}
 			text={text}
 			action={props.action.act}
@@ -184,14 +184,20 @@ export function StatusNotice(props: {
 			onAction={act => props.onAction?.(act)}
 		/>
 	) : (
-		<toast role="omp.toast.status" tone={props.delivery} text={text} term={term} />
+		<toast role="continuum.toast.status" tone={props.delivery} text={text} term={term} />
 	);
 }
 
 /** The idle recap: where the session stands, written while the user was away. */
 export function Recap(props: { recap: string }): JSXNode {
 	return (
-		<row gap="sm" align="start" role="omp.recap" title="Recap while you were away" term={{ recap: props.recap }}>
+		<row
+			gap="sm"
+			align="start"
+			role="continuum.recap"
+			title="Recap while you were away"
+			term={{ recap: props.recap }}
+		>
 			<icon key="icon" name="history" />
 			<text text={props.recap} wrap="word" />
 		</row>
@@ -203,7 +209,7 @@ export function StrippedToolCalls(props: { count: number; visible: Reactive<bool
 	const label = `${props.count} tool call${props.count === 1 ? "" : "s"} elided — no result on this branch`;
 	return (
 		<text
-			role="omp.tool.elided"
+			role="continuum.tool.elided"
 			spans={[{ t: label, s: "dim em" }]}
 			wrap="word"
 			hidden={() => (read(props.visible) ? undefined : true)}
@@ -307,7 +313,11 @@ export function TangentResult(props: {
 		}
 	};
 	return (
-		<col role="omp.status-block" term={{ rows: [{ parts }] }} onAction={(act, event) => onAction(act, event.value)}>
+		<col
+			role="continuum.status-block"
+			term={{ rows: [{ parts }] }}
+			onAction={(act, event) => onAction(act, event.value)}
+		>
 			{() => (
 				<TanNote
 					obfuscator={props.obfuscator}
@@ -349,7 +359,7 @@ export interface NoticeNative {
 
 /** A boxed transcript notice (tool activity: hidden with it). */
 export interface MessageNoticeProps {
-	/** `omp.notice.<name>`. */
+	/** `continuum.notice.<name>`. */
 	readonly role: string;
 	/** Theme color of the box (default `warning`). */
 	readonly severity?: string;
@@ -505,7 +515,7 @@ export function TtsrNotice(props: {
 	return (
 		<col>
 			<MessageNotice
-				role="omp.notice.ttsr"
+				role="continuum.notice.ttsr"
 				expanded={props.expanded}
 				visible={props.visible}
 				onToggle={props.onToggle}
@@ -582,7 +592,7 @@ export function TodoReminder(props: {
 				},
 			]}
 			note={note}
-			role="omp.notice.todo"
+			role="continuum.notice.todo"
 			hidden={() => (props.visible === undefined || read(props.visible) ? undefined : true)}
 			term={{
 				box: {

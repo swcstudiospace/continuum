@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The settings window's footer keycaps follow the theme's symbol preset:
  * the ascii preset spells keys out instead of drawing unicode keycaps.

@@ -1,6 +1,6 @@
-import { emit, end } from "@oh-my-pi/pi-continuum/generate";
-import { emitLast, mapStream } from "@oh-my-pi/pi-utils/stream";
-import { cloneJsonTree, extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
+import { emit, end } from "@swcstudio/continuum-kernel/generate";
+import { emitLast, mapStream } from "@swcstudio/continuum-utils/stream";
+import { cloneJsonTree, extractHttpStatusFromError } from "@swcstudio/continuum-utils";
 import type { RawSseEvent } from "../types";
 import { sanitizeOpenAIResponsesAssistantHistoryItemsForReplay } from "../utils";
 import { toWebSocketUrl } from "../utils/websocket";
@@ -14,7 +14,7 @@ import type {
 import { buildResponsesDeltaInput, isOpenAIResponsesStalePreviousResponseError } from "./openai-shared";
 import { ResponsesWebSocketConnection, ResponsesWebSocketTransportError } from "./responses-websocket-connection";
 import type { OpenAICursorRole, OpenAIWireTransport } from "./openai-wire-prefix";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const IDLE_REUSE_MS = 30_000;
 /** Consecutive definite anchor rejections before a logical session stops sending continuation anchors (matches HTTP). */

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import type { Model } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { streamSimple } from "../src/stream";
 import { inspectPayload, modelFixture, userContext } from "./helpers/uai9";
 

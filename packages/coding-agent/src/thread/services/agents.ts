@@ -23,7 +23,7 @@
  * Worker side: proxies installed with `installGlobal`, the bridge handed to
  * peer handles, and a `SessionPublisher` for every session constructed here.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { IrcBus } from "../../irc/bus";
 import { type AdoptOptions, type AgentReviver, AgentLifecycleManager } from "../../registry/agent-lifecycle";
 import { AgentRegistry, type RegistryListener } from "../../registry/agent-registry";
@@ -56,7 +56,7 @@ import {
 import { RemoteAgentLifecycle, RemoteAgentRegistry, RemoteIrcBus } from "./agents-remote";
 import { ownWorkerToolScope } from "./integrations";
 import { trackWorkerSubscription } from "./support";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Boot globals of {@link agentsThreadService}: main's singletons and this worker's session bridge. */
 export interface AgentsThreadGlobals {

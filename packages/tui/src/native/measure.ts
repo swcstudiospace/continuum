@@ -5,9 +5,9 @@
  * surface width; the terminal's own fonts and padding differ, so callers
  * compare against a fraction of the viewport, not an exact fit.
  */
-import type { TspExtent, TspText, TspTreeNode } from "@oh-my-pi/pi-wire";
+import type { TspExtent, TspText, TspTreeNode } from "@swcstudio/continuum-wire";
 import { jsonLines } from "../term/painters/json";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A described node as the estimator reads it: its kind, the props last sent and its wire children. */
 export interface Measured {

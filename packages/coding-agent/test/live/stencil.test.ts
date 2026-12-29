@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
 import {
 	buildDelegationContextAppend,
 	buildSessionContextAppend,
 	buildSessionStateUpdate,
 	type LiveServerEvent,
-} from "@oh-my-pi/pi-coding-agent/live/protocol";
+} from "@swcstudio/continuum-coding-agent/live/protocol";
 import {
 	PublicLiveAdapter,
 	STENCIL_TURN_QUIET_MS,
 	toPublicLiveMessage,
-} from "@oh-my-pi/pi-coding-agent/live/public-protocol";
-import { LiveTransport, resolveLiveProvider } from "@oh-my-pi/pi-coding-agent/live/transport";
+} from "@swcstudio/continuum-coding-agent/live/public-protocol";
+import { LiveTransport, resolveLiveProvider } from "@swcstudio/continuum-coding-agent/live/transport";
 
 /** Variables that would hand the test a real Stencil credential or Cloud deployment. */
 const ISOLATED_ENV = ["STENCIL_API_KEY", "STENCIL_CLOUD_URL", "TERN_PANE", "TERN_PANE_SOCKET"];

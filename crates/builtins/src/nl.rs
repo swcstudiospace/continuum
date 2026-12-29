@@ -298,7 +298,7 @@ impl NumberFormat {
 /// Writes `count` bytes of `source`'s fill character in bounded chunks: GNU
 /// accepts widths up to `INT_MAX`, which must not become one allocation.
 fn fill(out: &mut impl Write, source: &[u8; 64], mut count: usize) -> io::Result<()> {
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if !(count > 0) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -566,7 +566,7 @@ impl Stop {
 	/// Classifies an input failure; a cancelled provider read is the shell's
 	/// abort, not an error in the operand.
 	fn read(error: io::Error) -> Self {
-		if omp_vfs::is_cancelled(&error) { Self::Cancelled } else { Self::Read(error) }
+		if continuum_vfs::is_cancelled(&error) { Self::Cancelled } else { Self::Read(error) }
 	}
 
 	fn write(error: io::Error) -> Self {
@@ -605,7 +605,7 @@ impl<'s> Numberer<'s> {
 		cancel: &AtomicBool,
 	) -> Result<(), Stop> {
 		let settings = self.settings;
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
 			if cancel.load(Ordering::Relaxed) {
 				return Ok(std::ops::ControlFlow::Break(Err(Stop::Cancelled)));
 			}

@@ -4,19 +4,23 @@
  * exporter is registered.
  */
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { agentLoop, agentLoopDetailed } from "@oh-my-pi/pi-agent-core/agent-loop";
+import { type } from "@swcstudio/continuum-schema";
+import { agentLoop, agentLoopDetailed } from "@swcstudio/continuum-agent-core/agent-loop";
 import {
 	type AgentRunSummary,
 	aggregateAgentRunCoverage,
 	aggregateAgentRunSummaries,
 	emptyAgentRunCoverage,
 	emptyAgentRunSummary,
-} from "@oh-my-pi/pi-agent-core/run-collector";
-import { EXECUTE_TOOL_STATUS_ATTR, GenAIAttr, OmpGenAIAggregateAttr } from "@oh-my-pi/pi-agent-core/telemetry";
-import type { AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core/types";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
+} from "@swcstudio/continuum-agent-core/run-collector";
+import {
+	EXECUTE_TOOL_STATUS_ATTR,
+	GenAIAttr,
+	ContinuumGenAIAggregateAttr,
+} from "@swcstudio/continuum-agent-core/telemetry";
+import type { AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core/types";
+import type { Message } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
 import type { AttributeValue, Span, SpanOptions, SpanStatus, Tracer } from "@opentelemetry/api";
 import { createUserMessage, earlierSettledOf, withToolCall } from "./helpers";
 
@@ -166,12 +170,12 @@ describe("AgentRunSummary aggregation", () => {
 		});
 		expect(telemetry?.cost.estimatedUsd).toBeCloseTo(0.002, 6);
 		expect(tracer.findSpan("invoke_agent")?.attributes).toMatchObject({
-			[OmpGenAIAggregateAttr.ChatsCount]: 2,
-			[OmpGenAIAggregateAttr.ToolsCount]: 1,
-			[OmpGenAIAggregateAttr.ToolsOkCount]: 1,
-			[OmpGenAIAggregateAttr.UsageInputTokensTotal]: 13,
-			[OmpGenAIAggregateAttr.UsageTotalTokensTotal]: 16,
-			[OmpGenAIAggregateAttr.ToolsInvoked]: ["alpha"],
+			[ContinuumGenAIAggregateAttr.ChatsCount]: 2,
+			[ContinuumGenAIAggregateAttr.ToolsCount]: 1,
+			[ContinuumGenAIAggregateAttr.ToolsOkCount]: 1,
+			[ContinuumGenAIAggregateAttr.UsageInputTokensTotal]: 13,
+			[ContinuumGenAIAggregateAttr.UsageTotalTokensTotal]: 16,
+			[ContinuumGenAIAggregateAttr.ToolsInvoked]: ["alpha"],
 		});
 	});
 

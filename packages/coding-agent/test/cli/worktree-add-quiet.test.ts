@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { addWorktree } from "@oh-my-pi/pi-coding-agent/cli/worktree-cli";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { stripGitRepoLocationEnv } from "@oh-my-pi/pi-utils";
+import { addWorktree } from "@swcstudio/continuum-coding-agent/cli/worktree-cli";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { stripGitRepoLocationEnv } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 
 const cloneWarning = "warning: worktree clone fell back to plain checkout:";
@@ -23,7 +23,7 @@ describe("worktree add clone warnings", () => {
 	let errorSpy: { mock: { calls: unknown[][] }; mockRestore(): void };
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wt-quiet-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wt-quiet-"));
 		repo = path.join(root, "repo");
 		gitEnv = {};
 		for (const [key, value] of Object.entries(process.env)) {

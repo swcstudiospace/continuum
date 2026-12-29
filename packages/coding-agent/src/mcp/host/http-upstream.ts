@@ -13,7 +13,7 @@
  * session bounds its requests and, on a 401/403, re-resolves its headers and
  * attaches to the unit those headers identify.
  */
-import { isRecord, logger, postmortem, readSseEvents, readSseJson, sleepLong } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, postmortem, readSseEvents, readSseJson, sleepLong } from "@swcstudio/continuum-utils";
 import {
 	createMCPJsonRpcError,
 	type MCPFailureStage,
@@ -29,7 +29,15 @@ import type { JsonRpcError, JsonRpcMessage, MCPRequestOptions, MCPTransport } fr
 import type { McpRemoteSpec } from "./contract";
 import { type MCPFetchInit, mcpFetch, withoutHeader } from "./header-policy";
 import { answerServerRequest, jsonRpcErrorOf } from "./stdio-upstream";
-import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Which Streamable HTTP binding an {@link HttpUpstream} speaks. */
 export type HttpUpstreamMode = "modern" | "legacy";

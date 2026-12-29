@@ -28,7 +28,7 @@ use std::{
 	sync::atomic::Ordering,
 };
 
-use omp_vfs::{Metadata, NodeKind};
+use continuum_vfs::{Metadata, NodeKind};
 
 use crate::rsync::{
 	time::split_time,
@@ -130,7 +130,7 @@ fn suffix(ctx: &Ctx) -> Vec<u8> {
 fn backup_dir_prefix(ctx: &Ctx) -> Option<Vec<u8>> {
 	let dir = ctx.opts.backup_dir.as_ref()?;
 	let mut bytes: &[u8] = &crate::host::os_bytes_lossy(dir);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes.starts_with(b"./")) {
 			return Some(());
 		}
@@ -211,7 +211,7 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 	let mut stack: Vec<Tree> = vec![trees.dest.clone()];
 	let mut remaining = elements(dir);
 	let mut hops = 40u32;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match remaining.pop_front() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match remaining.pop_front() {
 		Some(comp) => {
 		let Some(cur) = stack.last().cloned() else {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(paths::loop_error()))));
@@ -241,7 +241,7 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 			Err(err) if err.kind() == io::ErrorKind::NotFound => {
 				// Everything from here on is created below `cur`.
 				let mut rest = name.to_path_buf();
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(remaining.iter().filter(|el| el.as_slice() != b"."), |el| -> io::Result<std::ops::ControlFlow<_>> {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(remaining.iter().filter(|el| el.as_slice() != b"."), |el| -> io::Result<std::ops::ControlFlow<_>> {
 					if el.as_slice() == b".." {
 						return Ok(std::ops::ControlFlow::Break(Err(io::Error::from(io::ErrorKind::NotFound))));
 					}
@@ -303,7 +303,7 @@ fn relative_backup_tree(ctx: &Ctx, trees: &DestTrees, dir: &[u8], create: bool) 
 fn absolute_backup_tree(ctx: &Ctx, host: PathBuf, create: bool) -> io::Result<Tree> {
 	let mut base = host.clone();
 	let mut missing = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!ctx.fs.metadata(&base).is_ok_and(|m| m.is_dir())) {
 			return Some(());
 		}
@@ -398,7 +398,7 @@ fn copy_valid_path(
 		let Ok(path) = bytes_path(dir) else {
 			return std::ops::ControlFlow::Break(false);
 		};
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			match tree.mkdir(&path, ACCESSPERMS) {
 				Ok(()) => return Some(std::ops::ControlFlow::Continue(())),
 				Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
@@ -764,7 +764,7 @@ fn copy_file(ctx: &Ctx, from_tree: &Tree, from: &Path, tree: &Tree, to: &Path, m
 	}
 	let mut dst = tree.open_write(to, true, true)?;
 	let mut buf = vec![0u8; 256 * 1024];
-	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if ctx.cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::cancelled_io()))));
 		}

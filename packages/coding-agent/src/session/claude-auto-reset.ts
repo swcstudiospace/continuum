@@ -8,8 +8,8 @@ import {
 	type UsageReport,
 	type UsageResetCredit,
 	type UsageResetCreditDetail,
-} from "@oh-my-pi/pi-ai";
-import { claudeRankingStrategy } from "@oh-my-pi/pi-ai/usage/claude";
+} from "@swcstudio/continuum-ai";
+import { claudeRankingStrategy } from "@swcstudio/continuum-ai/usage/claude";
 import {
 	ATTEMPT_COOLDOWN_MS,
 	DEBOUNCE_BUCKET_MS,
@@ -21,7 +21,7 @@ import {
 	type CodexResetTrigger,
 } from "./codex-auto-reset";
 import type { ResetWindow, ResetWindowModes } from "./settings";
-import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const CLAUDE_PROVIDER = "anthropic";
 const JUNIPER_PROGRAM = "juniper_tide";

@@ -2,28 +2,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ASYNC_JOB_LABEL_MAX_CHARS, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { ASYNC_JOB_LABEL_MAX_CHARS, AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	capExtensionJobOutcome,
 	startExtensionJob,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/async-jobs";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/async-jobs";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
 import type {
 	ExtensionAsyncJobAccess,
 	ExtensionAsyncJobRunContext,
 	ExtensionContext,
 	ExtensionRuntime,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AsyncResultEntry } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { resolveArtifactSpillThreshold } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { logger, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AsyncResultEntry } from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { resolveArtifactSpillThreshold } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { logger, Snowflake } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 function createRunner(asyncJobs?: ExtensionAsyncJobAccess): ExtensionRunner {

@@ -23,7 +23,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolTier } from "@swcstudio/continuum-agent-core";
 import {
 	type ShellAccess,
 	type ShellFileChange,
@@ -35,8 +35,8 @@ import {
 	type ShellFsRequest,
 	ShellFsResolve,
 	type ShellFsResponse,
-} from "@oh-my-pi/pi-natives";
-import { isFsError } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { isFsError } from "@swcstudio/continuum-utils";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";
 import { TIER_RANK } from "../tools/approval";
 import { type ParsedSelector, parseSel, resolveTailSelector } from "../tools/read-selector";
@@ -60,7 +60,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const URL_PATH_RE = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is;
 /** Symlink hops before ELOOP (Linux MAXSYMLINKS). */
@@ -164,7 +164,7 @@ function encodeSegment(name: string): string {
 
 /**
  * `base` URL followed by a `/`-separated path of raw entry names (a native
- * walk's root-relative result), each name percent-encoded as `omp_vfs::child_path` does.
+ * walk's root-relative result), each name percent-encoded as `continuum_vfs::child_path` does.
  */
 export function joinUrlPath(base: string, relative: string): string {
 	return appendSegments(

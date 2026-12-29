@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
-import { planRequirementFor, quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { slugify, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { planRequirementFor, quotaTierFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
+import { slugify, USER_AGENT } from "@swcstudio/continuum-utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingContext,
@@ -28,7 +28,7 @@ import {
 	throwOnUsageAuthFailure,
 	usageStatus,
 } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CODEX_USAGE_PATH = "wham/usage";
 const CODEX_VERIFIED_ACCESS_PATH = "accounts/verified_access";
@@ -253,7 +253,7 @@ function parseAdditionalRateLimit(payload: unknown): ParsedAdditionalUsage | nul
 /**
  * True when paid credits can still fund plan-window overage. Codex CLI never
  * gates on `/wham/usage`, so once the plan allowance is spent it keeps working
- * off this balance; omp must mirror that or it parks a perfectly usable account
+ * off this balance; continuum must mirror that or it parks a perfectly usable account
  * until the weekly reset.
  *
  * Scoped to the plan verdict on purpose. `credits` describes the account's
@@ -568,7 +568,7 @@ function buildAdditionalUsageLimit(args: {
 			accountId: args.accountId,
 			tier: args.slug,
 			// The meter is per model even when the payload names only its feature
-			// codename; `omp usage` keeps rows with a `modelId` out of the account-wide state.
+			// codename; `continuum usage` keeps rows with a `modelId` out of the account-wide state.
 			modelId: args.limitName ?? args.meteredFeature,
 			windowId: usageWindow.id,
 			shared: true,

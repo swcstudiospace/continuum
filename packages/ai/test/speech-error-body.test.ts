@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { synthesizeSpeech } from "@swcstudio/continuum-ai/speech";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const model = getBundledModel("deepinfra", "hexgrad/Kokoro-82M");
 

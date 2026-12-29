@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
 import {
 	createCompactionSummaryMessage,
 	defaultConvertToLlm,
 	generateHandoff,
 	generateHandoffFromContext,
 	MAX_SUMMARY_TOKENS,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-agent-core/compaction";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { Effort } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { createAssistantMessage } from "./helpers";
 
 const model = getBundledModel("anthropic", "claude-sonnet-4-5");

@@ -4,8 +4,8 @@
  * Normalizes Copilot quota usage into the shared UsageReport schema.
  */
 
-import { toBoolean, toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@oh-my-pi/pi-catalog/wire/github-copilot";
+import { toBoolean, toNumber } from "@swcstudio/continuum-catalog/utils";
+import { COPILOT_GITHUB_HEADERS, readCopilotTokenBilling } from "@swcstudio/continuum-catalog/wire/github-copilot";
 import * as AIError from "../error";
 import type {
 	UsageAmount,
@@ -21,7 +21,7 @@ import type {
 import { isRecord } from "../utils";
 import { fetchOkJson } from "../utils/fetch-json";
 import { parseIsoTimestamp } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type CopilotQuotaDetail = {
 	entitlement: number;

@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Judge } from "@oh-my-pi/pi-ai";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Judge } from "@swcstudio/continuum-ai";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { compileRuleCondition, type Rule } from "../../capability/rule";
 import { buildRuleFromMarkdown, createSourceMeta } from "../../discovery/helpers";
 import { judgeRules, TtsrManager, type TtsrOutput } from "../../export/ttsr";
@@ -15,7 +15,7 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface ParsedGeneratedRule {
 	rule: Rule;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { Context } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import type { Context } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { textReply } from "./helpers/tagent2";
 
 const model = createMockModel({ responses: [] }).model;

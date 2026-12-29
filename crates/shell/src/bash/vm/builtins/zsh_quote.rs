@@ -109,7 +109,7 @@ fn wcs_nicechar(c: u32, src: &[u8], quotable: bool, print_eight: bool, out: &mut
 pub fn niceformat(s: &[u8], quote: bool, cs: Charset) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -129,7 +129,7 @@ pub fn niceformat(s: &[u8], quote: bool, cs: Charset) -> Vec<u8> {
 /// zsh `is_mb_niceformat`: whether [`niceformat`] changes `s`.
 pub fn needs_niceformat(s: &[u8], cs: Charset) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -251,7 +251,7 @@ pub fn quotestring_backslash(s: &[u8], shownull: bool, o: QuoteOpts) -> Vec<u8> 
 		out.extend_from_slice(b"''");
 	}
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

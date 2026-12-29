@@ -124,7 +124,7 @@ Streaming/UI behavior:
 
 Side-channel artifacts outside the model tool result:
 
-- `createReportBundle()` writes `omp-report-<timestamp>.tar.gz` under the reports dir and returns the filesystem path to the UI handler.
+- `createReportBundle()` writes `continuum-report-<timestamp>.tar.gz` under the reports dir and returns the filesystem path to the UI handler.
 - `#handleWorkReport()` writes `/tmp/work-profile-<Date.now()>.svg` before opening it.
 - `RawSseViewerComponent` and `DebugLogViewerComponent` can copy captured text to the clipboard.
 
@@ -161,7 +161,7 @@ Side-channel artifacts outside the model tool result:
 - `protocols`: fires a test desktop notification (unless suppressed), then mounts `ProtocolProbeComponent` with a sample image
 - `open-artifacts`: open the current session artifact directory if it exists
 - `transcript`: delegates to `ctx.handleDebugTranscriptCommand()`
-- `clear-cache`: The confirmation shows the count and size of the saved tool outputs in the folders of sessions in the sessions folder, and the oldest last use among those sessions. If confirmed, `clearArtifactCache()` removes only saved tool outputs from sessions unused for 30 days and keeps transcripts and other session files. Neither reads `%TEMP%/omp-local`, so on Windows the saved tool outputs that a session with a long path keeps there stay.
+- `clear-cache`: The confirmation shows the count and size of the saved tool outputs in the folders of sessions in the sessions folder, and the oldest last use among those sessions. If confirmed, `clearArtifactCache()` removes only saved tool outputs from sessions unused for 30 days and keeps transcripts and other session files. Neither reads `%TEMP%/continuum-local`, so on Windows the saved tool outputs that a session with a long path keeps there stay.
 
 ## Modes / Variants
 
@@ -174,7 +174,7 @@ Side-channel artifacts outside the model tool result:
    - `attach`: explicit `adapter` wins. A `pid` selects the runtime adapter by the live process's executable image (not its display name). A `port` serving a V8 inspector prefers `js-debug-adapter`; other ports prefer `debugpy`. If none match, native debuggers then the first available adapter are tried.
 - **Custom adapter config**
    - Debug adapters can be added or overridden with `dap.json`, `.dap.json`, `dap.yaml`, `.dap.yaml`, `dap.yml`, or `.dap.yml`.
-   - Search order: selected cwd, its project config dir (`.omp/`), the user config dir (`~/.omp/agent/`), plugin roots, then home-root fallback. Files are merged from lowest to highest priority.
+   - Search order: selected cwd, its project config dir (`.continuum/`), the user config dir (`~/.continuum/agent/`), plugin roots, then home-root fallback. Files are merged from lowest to highest priority.
    - Config shape may be either `{ "adapters": { ... } }` or a top-level adapter map.
    - Adapter fields:
       - `command`: executable name or path. Required.
@@ -187,7 +187,7 @@ Side-channel artifacts outside the model tool result:
       - `connectMode`: `"stdio"` (default), `"socket"` (Delve-style platform-dependent socket/callback), or `"tcp"` (spawn a local DAP server with `${port}` substituted into `args`).
       - `acceptsDirectoryProgram`: set `true` for adapters such as `dlv` that can launch a package/project directory.
 
-Example `.omp/dap.json`:
+Example `.continuum/dap.json`:
 
 ```json
 {
@@ -286,8 +286,8 @@ GDB example for an OpenOCD remote target:
 - Subprocesses / native bindings
    - Spawns debugger adapters (`gdb`, `lldb-dap`, `python -m debugpy.adapter`, `dlv`, and others from `defaults.json`) detached.
    - Reverse DAP `runInTerminal` requests spawn the debuggee detached via `ptree.spawn()`; its stdout is consumed in a background drain for its lifetime.
-   - `getWorkProfile(30)` comes from `@oh-my-pi/pi-natives`.
-   - CPU profiling uses `node:inspector/promises`; memory statistics use `process.memoryUsage()` and numeric counters from `bun:jsc`'s `heapStats()` after GC; raw/log viewers sanitize text via `sanitizeText()` from `@oh-my-pi/pi-utils`.
+   - `getWorkProfile(30)` comes from `@swcstudio/continuum-natives`.
+   - CPU profiling uses `node:inspector/promises`; memory statistics use `process.memoryUsage()` and numeric counters from `bun:jsc`'s `heapStats()` after GC; raw/log viewers sanitize text via `sanitizeText()` from `@swcstudio/continuum-utils`.
    - `openPath()` launches the OS default file/browser handler for artifact dirs and SVGs.
    - Log/raw-SSE viewers can call `copyToClipboard()`.
 - Session state (transcript, memory, jobs, checkpoints, registries)
@@ -319,7 +319,7 @@ GDB example for an OpenOCD remote target:
 - Raw SSE buffer caps in `packages/coding-agent/src/debug/raw-sse-buffer.ts`:
    - `MAX_RAW_SSE_EVENTS = 1_000`
    - `MAX_RAW_SSE_CHARS = 512_000`
-   - `MAX_RAW_SSE_EVENT_CHARS = 64_000` per event; over-budget events first compact long `tools` schemas/descriptions to 200-character previews (name/type retained), then, if still oversized, use head+tail trimming with `: omp-debug-elided chars=...`. Trimmed events end with `: omp-debug-truncated originalChars=...`.
+   - `MAX_RAW_SSE_EVENT_CHARS = 64_000` per event; over-budget events first compact long `tools` schemas/descriptions to 200-character previews (name/type retained), then, if still oversized, use head+tail trimming with `: continuum-debug-elided chars=...`. Trimmed events end with `: continuum-debug-truncated originalChars=...`.
 - Log viewer window in `packages/coding-agent/src/ui/apps/log-viewer/entries.ts`:
    - `LOG_CHUNK = 50` (initial window and each older-chunk load)
 - Report/log ingestion caps in `packages/coding-agent/src/debug/report-bundle.ts`:
@@ -389,7 +389,7 @@ GDB example for an OpenOCD remote target:
 - `RawSseDebugBuffer.recordEvent()` increments `totalEvents` before bounded retention. A snapshot can therefore show fewer retained records than total observed events.
 - Raw SSE buffer listener failures are swallowed so viewer bugs do not break capture.
 - `createDebugLogSource()` starts with the current process's log and orders other PID-qualified/rotated logs by day newest-first; `loadOlderLogs()` reverses each requested slice before concatenation.
-- `clearArtifactCache()` removes only saved tool outputs, their staging files, and their replacement backups from sessions unused for 30 days. It checks the session folder, each nested spill root (`<x>/` beside a regular `<x>.jsonl` transcript in a spill root), and each spill root's `local/` child. It compares names exactly. A folder named `local`, in any case, is never a spill root, so a clone or subagent with that name keeps its outputs, and the session's `local://` root loses only its `<N>.log` spills. It keeps all other files, including transcripts, subagent transcripts, drafts, and `/btw` conversations. It removes only folders that the clear leaves empty. Session age uses the newest modification time of the session folder, its transcript, and each regular transcript directly in a spill root of the session (so a resumed subagent or clone keeps the whole session fresh), not the age of individual outputs. A child folder is a nested spill root only beside a transcript that subagent discovery (`listSubSessionFiles()`) reads, so an advisor transcript (`__advisor.jsonl`, `__advisor.<slug>.jsonl`) or a transcript whose name holds `.bak` does not make its sibling folder a spill root. The clear and the stats (`getArtifactCacheStats()`) read only the folders of sessions in the sessions folder, read no transcript header and nothing outside the sessions folder; on Windows, when `<session>/local` reaches 180 characters, `resolveLocalRoot()` puts the `local://` root at `%TEMP%/omp-local/<session id>`, and the saved tool outputs there stay.
+- `clearArtifactCache()` removes only saved tool outputs, their staging files, and their replacement backups from sessions unused for 30 days. It checks the session folder, each nested spill root (`<x>/` beside a regular `<x>.jsonl` transcript in a spill root), and each spill root's `local/` child. It compares names exactly. A folder named `local`, in any case, is never a spill root, so a clone or subagent with that name keeps its outputs, and the session's `local://` root loses only its `<N>.log` spills. It keeps all other files, including transcripts, subagent transcripts, drafts, and `/btw` conversations. It removes only folders that the clear leaves empty. Session age uses the newest modification time of the session folder, its transcript, and each regular transcript directly in a spill root of the session (so a resumed subagent or clone keeps the whole session fresh), not the age of individual outputs. A child folder is a nested spill root only beside a transcript that subagent discovery (`listSubSessionFiles()`) reads, so an advisor transcript (`__advisor.jsonl`, `__advisor.<slug>.jsonl`) or a transcript whose name holds `.bak` does not make its sibling folder a spill root. The clear and the stats (`getArtifactCacheStats()`) read only the folders of sessions in the sessions folder, read no transcript header and nothing outside the sessions folder; on Windows, when `<session>/local` reaches 180 characters, `resolveLocalRoot()` puts the `local://` root at `%TEMP%/continuum-local/<session id>`, and the saved tool outputs there stay.
 - `addDirectoryToArchive()` reads artifact files as text with `Bun.file(...).text()`. Binary artifact contents are not preserved byte-for-byte in the report bundle.
 - The tool renderer truncates displayed output for the TUI preview, but the underlying text result still contains the full returned string.
 - The UI-only JavaScriptCore remote debugger is idempotent after startup and cannot be stopped because `bun:jsc` returns no handle. It binds only to `127.0.0.1`; a loopback readiness probe determines success because Bun may throw a spurious bind error on macOS even when the socket came up.

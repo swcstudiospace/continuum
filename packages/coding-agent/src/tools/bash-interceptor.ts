@@ -11,7 +11,7 @@ import {
 	cfgBashInterceptorPatterns,
 	DEFAULT_BASH_INTERCEPTOR_RULES,
 } from "../exec/settings";
-import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface InterceptionResult {
 	/** If true, the bash command should be blocked */

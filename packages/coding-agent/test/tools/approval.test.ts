@@ -1,10 +1,10 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import type { AgentTool, ToolApproval } from "@oh-my-pi/pi-agent-core";
-import { customToolToDefinition } from "@oh-my-pi/pi-coding-agent/sdk";
+import type { AgentTool, ToolApproval } from "@swcstudio/continuum-agent-core";
+import { customToolToDefinition } from "@swcstudio/continuum-coding-agent/sdk";
 import type {
 	ExtensionUIDialogOptions,
 	ExtensionUISelectItem,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
 import {
 	type ApprovalMode,
 	canToolAllowAvoidPrompt,
@@ -16,10 +16,10 @@ import {
 	resolveApproval,
 	resolveApprovalFromContext,
 	truncateForPrompt,
-} from "@oh-my-pi/pi-coding-agent/tools/approval";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import * as natives from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-coding-agent/tools/approval";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import * as natives from "@swcstudio/continuum-natives";
 import { Settings } from "../../src/config/settings";
 import { EditTool } from "../../src/edit";
 import { MCPTool } from "../../src/mcp/tool-bridge";

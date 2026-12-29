@@ -1,4 +1,4 @@
-import { isRecord, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { isRecord, withLoopPhase } from "@swcstudio/continuum-utils";
 import { type ExtractionDiagnostics, type ExtractionTier, getDiagnostics, safeForLog } from "./extraction/diagnostics";
 import { getHostLlmBackend } from "./llm-backends";
 import {
@@ -14,7 +14,7 @@ import {
 import { getMnemopiRuntimeOptions } from "./runtime-options";
 import { clipToWindow, DEFAULT_INPUT_CHARS } from "./text-window";
 import { envFlag, envInt, envString } from "../util/env";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 function llmEnabled(): boolean {
 	return envFlag("MNEMOPI_LLM_ENABLED", true);

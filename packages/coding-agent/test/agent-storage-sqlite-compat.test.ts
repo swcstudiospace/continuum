@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { closeMemoryDb, openMemoryDb } from "@oh-my-pi/pi-coding-agent/memories/storage";
-import { AgentStorage, SCHEMA_VERSION } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { UsageCounter } from "@oh-my-pi/pi-coding-agent/utils/usage-counter";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { closeMemoryDb, openMemoryDb } from "@swcstudio/continuum-coding-agent/memories/storage";
+import { AgentStorage, SCHEMA_VERSION } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { UsageCounter } from "@swcstudio/continuum-coding-agent/utils/usage-counter";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { readTableSql } from "./helpers/sqlite-inspect";
 
 const LEGACY_TIMESTAMP = 1_700_000_000;
@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 function dbPath(): string {
-	tempDir = TempDir.createSync("omp-agent-storage-compat-");
+	tempDir = TempDir.createSync("continuum-agent-storage-compat-");
 	return tempDir.join("agent.db");
 }
 
@@ -243,7 +243,7 @@ it("accumulates per-name usage counts per kind and survives a reopen", async () 
 	expect(usageCounts(reopened.listUsage("hint"))).toEqual({ agents: 1 });
 });
 
-// An omp start must not fail because another omp process holds agent.db's write lock: a start that
+// An continuum start must not fail because another continuum process holds agent.db's write lock: a start that
 // finds the schema current only reads it. AgentStorage.open's auth-store init used to run an
 // `INSERT OR IGNORE` on every open, so a peer's long write exhausted the BUSY retries.
 it("opens a current AgentStorage and memory schema under a peer's write lock without waiting", async () => {

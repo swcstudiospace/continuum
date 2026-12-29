@@ -12,7 +12,7 @@ use crate::perl::{
 const LONG: &str = "Getopt::Long";
 const PARSER: &str = "Getopt::Long::Parser";
 const CALLBACK: &str = "Getopt::Long::CallBack";
-const STATE: &str = "Getopt::Long::_omp_config";
+const STATE: &str = "Getopt::Long::_continuum_config";
 const ABBREV: i64 = 1;
 const COMPAT: i64 = 2;
 const PERMUTE: i64 = 4;
@@ -327,7 +327,7 @@ fn specs(interp: &mut Interp<'_>, a: &[Sv], flags: i64) -> PResult<Specs> {
 	let mut index = 0;
 	let link = if let Value::Ref(Ref::Hash(h)) = arg(a, 0) { index += 1; Some(h) } else { None };
 	let mut specs = Specs { options: Vec::new(), aliases: BTreeMap::new(), short: BTreeMap::new(), positional: None, link };
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 		if index >= a.len() { return Ok(std::ops::ControlFlow::Break(())); }
 		let src = text(a, index);
 		index += 1;
@@ -434,7 +434,7 @@ fn number_prefix(kind: Kind, input: &[u8]) -> usize {
 	let sign = |at| usize::from(matches!(input.get(at), Some(b'+' | b'-')));
 	let scan = |mut i, radix| {
 		let mut digits = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(input.get(i).is_some_and(|&c| char::from(c).is_digit(radix))) {
 				return Some(());
 			}
@@ -577,7 +577,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 	let result = (|| -> PResult<Ret> {
 		let mut ok = true;
 		// Breaks with the reply of `--help` or `--version`, which ends parsing at once.
-		let answered = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
+		let answered = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
 			let Some(cell) = stream.pop_front() else { return Ok(std::ops::ControlFlow::Break(None)) };
 			let token = interp.read_sv(&cell)?.to_pstr();
 			if token.bytes == b"--" {
@@ -603,7 +603,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 			if bundle && flags & OVERRIDE != 0 && specs.aliases.contains_key(&name) { bundle = false; }
 			let mut offset = prefix;
 			let mut pass = None;
-			let replied = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
+			let replied = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
 				let start = offset;
 				let (lookup, given, inline) = if bundle {
 					let lead = token.bytes[offset];
@@ -652,7 +652,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 							let mut consumed = Vec::new();
 							let mut count = 0;
 							let mut accepted = true;
-							let _ = omp_continuum::try_each(0..spec.max, |n| -> PResult<std::ops::ControlFlow<()>> {
+							let _ = continuum_kernel::try_each(0..spec.max, |n| -> PResult<std::ops::ControlFlow<()>> {
 								let required = n < spec.min && (spec.optional.is_none() || spec.shape == Shape::Hash);
 								let from_inline = n == 0 && inline.is_some();
 								let candidate = if from_inline { inline.clone() }
@@ -753,7 +753,7 @@ fn words(input: &PStr) -> Vec<Value> {
 	let mut quote = None;
 	let mut active = false;
 	let mut chars = input.bytes.iter().copied();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 		match (quote, ch) {
 			(None, b) if b.is_ascii_whitespace() => {
@@ -890,7 +890,7 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 	let spec = text(a, 0);
 	let mut options = BTreeMap::new();
 	let mut symbols = spec.chars().peekable();
-	omp_continuum::unfold(|| match symbols.next() {
+	continuum_kernel::unfold(|| match symbols.next() {
 		Some(name) => {
 		let has_value = !checked || symbols.next_if_eq(&':').is_some();
 		options.insert(name, has_value);
@@ -916,7 +916,7 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 	let mut stream: VecDeque<_> = av.replace_elems(Vec::new()).into();
 	let result = (|| -> PResult<bool> {
 		let mut ok = true;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match stream.pop_front() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match stream.pop_front() {
 			Some(cell) => {
 			let token = interp.read_sv(&cell)?.to_pstr();
 			if token.bytes == b"--" { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -939,7 +939,7 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if !token.bytes.starts_with(b"-") || token.bytes.len() <= 1 { stream.push_front(cell); return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
-			let _ = omp_continuum::try_each(token.chars().skip(1).enumerate(), |(i, cp)| -> PResult<std::ops::ControlFlow<_>> {
+			let _ = continuum_kernel::try_each(token.chars().skip(1).enumerate(), |(i, cp)| -> PResult<std::ops::ControlFlow<_>> {
 				let name = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
 				match options.get(&name).copied() {
 					Some(true) => {

@@ -3,8 +3,8 @@
  * spawn list of its args, the display order of agents, each result's
  * outcome, the run tally, a reviewer's verdict. Plain data, no styling.
  */
-import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { isRecord, sanitizeText } from "@swcstudio/continuum-utils";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import { repairDoubleEncodedJsonString } from "../../../task/repair-args";
 import {
 	type AgentProgress,
@@ -22,7 +22,7 @@ import {
 	replacesCompleteResult,
 	type YieldSectionShapes,
 } from "../../../task/yield-sections";
-import { BREAK, each, first as firstKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first as firstKernel } from "@swcstudio/continuum-kernel/unfold";
 
 /** Agent rows a collapsed list shows; the rest fold into one `… N more agents` row. */
 export const COLLAPSED_AGENT_LIMIT = 4;

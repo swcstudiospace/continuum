@@ -233,7 +233,7 @@ pub(super) fn quote_opts(ctx: &mut Ctx<'_, '_>) -> Result<QuoteOpts, Need> {
 /// 0 when there are none.
 pub(super) fn atoi(s: &[u8]) -> i64 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
 			return Some(());
 		}
@@ -252,7 +252,7 @@ pub(super) fn atoi(s: &[u8]) -> i64 {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(d) => {
 			n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
 			i += 1;
@@ -267,7 +267,7 @@ pub(super) fn atoi(s: &[u8]) -> i64 {
 pub(super) fn rembslash(s: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

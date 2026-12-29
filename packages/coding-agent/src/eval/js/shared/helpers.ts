@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { ToolError } from "../../../tools/tool-errors";
 import type { JsStatusEvent } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface HelperOptions {
 	limit?: number;
@@ -31,7 +31,7 @@ export interface HelperContext {
 }
 
 /**
- * The set of functions exposed to user code via `globalThis.__omp_helpers__`. The JS
+ * The set of functions exposed to user code via `globalThis.__continuum_helpers__`. The JS
  * prelude reads from this bag and attaches short aliases (`read`, `write`, `env`, ...)
  * onto the global scope.
  */

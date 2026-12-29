@@ -22,7 +22,7 @@ import {
 	parseSecurityScanBundle,
 	repositoryRelativePath,
 } from "../contracts";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface CodexManifest {
 	documentType?: string;

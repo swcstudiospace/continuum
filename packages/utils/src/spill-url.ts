@@ -6,7 +6,7 @@
  * These helpers are the only code that spells the URL.
  */
 
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SCHEME = "local://";
 const SUFFIX = ".log";

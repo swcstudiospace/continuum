@@ -7,13 +7,13 @@
  * remaining model/tier scopes, exact-model groups outrank provider-wide ones
  * and untiered groups outrank tiered ones.
  */
-import { RETRY_AFTER_WINDOW_ID, type UsageReport, usageSubscriptionPlan } from "@oh-my-pi/pi-ai";
-import { quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
+import { RETRY_AFTER_WINDOW_ID, type UsageReport, usageSubscriptionPlan } from "@swcstudio/continuum-ai";
+import { quotaTierFor } from "@swcstudio/continuum-catalog/compat/behavior";
 import { summarizeUsageCredits, summarizeUsageResetCredits } from "../../session/usage-display";
 import type { StatusQuota } from "../../ui/status/facts";
 import type { CodexResetUsageSnapshot } from "../view-model/overlays/codex-reset-fireworks";
 import type { StatusAccountIdentity, StatusLineHost } from "../view-model/status-line/host";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Providers whose subscription quota is a single monthly bucket. Providers that

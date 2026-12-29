@@ -13,7 +13,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, parser::ValueSource};
-use omp_vfs::File;
+use continuum_vfs::File;
 use uucore::{
 	display::Quotable,
 	parser::{
@@ -367,7 +367,7 @@ struct Spec {
 fn decode_format(arg: &str, specs: &mut Vec<Spec>) -> Result<(), String> {
 	let quoted = arg.quote();
 	let mut s = arg.as_bytes();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match s.split_off_first() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match s.split_off_first() {
 		Some(&c) => {
 		let (kind, size, width) = match c {
 			b'd' | b'o' | b'u' | b'x' => {
@@ -540,7 +540,7 @@ fn format_g(x: f64, prec: usize) -> String {
 fn float_to_str(x: f64, single: bool) -> String {
 	let (min, dig, bound) = if single { (f64::from(f32::MIN_POSITIVE), 6, 9) } else { (f64::MIN_POSITIVE, 15, 17) };
 	let mut prec = if x.abs() < min { 1 } else { dig };
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let text = format_g(x, prec);
 		let exact = if single {
 			text.parse::<f32>().is_ok_and(|back| f64::from(back) == x)
@@ -699,7 +699,7 @@ impl Inputs {
 	/// GNU `open_next_file`.
 	fn open_next(&mut self, host: &mut Host) -> bool {
 		let mut ok = true;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.current.is_none()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -776,7 +776,7 @@ impl Inputs {
 	}
 
 	fn read_retry(&mut self, host: &mut Host, dst: &mut [u8]) -> usize {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			match self.raw_read(host, dst) {
 				Ok(n) => return Some(n),
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
@@ -793,11 +793,11 @@ impl Inputs {
 	fn read_block(&mut self, host: &mut Host, dst: &mut [u8]) -> (usize, bool) {
 		let mut ok = true;
 		let mut filled = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.current.is_some()) {
 				return Some(());
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(filled < dst.len()) {
 					return Some(());
 				}
@@ -822,7 +822,7 @@ impl Inputs {
 	fn read_char(&mut self, host: &mut Host) -> (Option<u8>, bool) {
 		let mut ok = true;
 		let mut byte = [0u8];
-		if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| {
 			if !(self.current.is_some()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -844,7 +844,7 @@ impl Inputs {
 		if n == 0 {
 			return Ok(true);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.current.is_some()) {
 				return Some(());
 			}
@@ -863,7 +863,7 @@ impl Inputs {
 				}
 			} else {
 				let mut scratch = [0u8; 8192];
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(n > 0) {
 						return Some(());
 					}
@@ -1181,7 +1181,7 @@ impl BlockWriter {
 				let mut pad_remaining = spec.pad;
 				let mut index = fields;
 				let mut at = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(blank < index) {
 						return Some(());
 					}
@@ -1264,7 +1264,7 @@ fn dump(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg: &mut Co
 	let mut line = Vec::new();
 	let mut ok = true;
 	let mut offset = cfg.skip;
-	let n_read = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<usize>, i32> {
+	let n_read = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<usize>, i32> {
 		let bound = if cfg.end_offset < 0 { i64::MAX } else { cfg.end_offset - offset };
 		if bound <= 0 || host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(0));
@@ -1309,7 +1309,7 @@ fn dump_strings(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg:
 	let mut ok = true;
 	let mut buf: Vec<u8> = Vec::new();
 	let mut line = Vec::new();
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
 		if host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ok))));
 		}
@@ -1319,7 +1319,7 @@ fn dump_strings(host: &mut Host, out: &mut impl Write, inputs: &mut Inputs, cfg:
 		buf.clear();
 		// `None`: gave up on this string; `Some(true)`: NUL-terminated.
 		let mut state = Some(false);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, i32> {
 			if !(!(end >= 0 && end <= address)) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}

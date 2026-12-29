@@ -6,15 +6,15 @@
  * live, and refuses when the dispatch settles first.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { Agent, type AgentMessage, type CustomMessage } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentMessage, type CustomMessage } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { withTimeout } from "@swcstudio/continuum-utils";
 
 /** Retriable terminal error (503 overload): the turn's automatic retry backs
  *  off briefly and claims again. */

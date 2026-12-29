@@ -14,7 +14,7 @@
  */
 
 /** Prefix of the stamp slot linked into every addon (`crates/natives/src/lib.rs`). */
-export const VERSION_STAMP_MAGIC = "PI_NATIVES_VERSION_STAMP:";
+export const VERSION_STAMP_MAGIC = "CONTINUUM_NATIVES_VERSION_STAMP:";
 
 /** Total stamp slot size in bytes: magic, version, NUL padding. */
 export const VERSION_STAMP_SIZE = 64;

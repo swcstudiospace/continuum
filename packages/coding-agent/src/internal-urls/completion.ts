@@ -1,5 +1,5 @@
 /**
- * Prompt completion for internal-url schemes (skill://, rule://, omp://,
+ * Prompt completion for internal-url schemes (skill://, rule://, continuum://,
  * local://, memory://, agent://): the composer's provider asks for candidates
  * of the `scheme://` token before the caret and applies the picked one.
  */
@@ -7,7 +7,7 @@ import { type AutocompleteItem, subsequenceMatch, subsequenceScore } from "../au
 import { URL_TOKEN_RE } from "../autocomplete/tokens";
 import { InternalUrlRouter } from "./router";
 import type { ResolveContext } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Upper bound on candidates surfaced in the dropdown. */
 const MAX_URL_SUGGESTIONS = 25;

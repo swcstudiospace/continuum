@@ -1,22 +1,25 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type ContextFile, contextFileCapability } from "@oh-my-pi/pi-coding-agent/capability/context-file";
-import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type ContextFile, contextFileCapability } from "@swcstudio/continuum-coding-agent/capability/context-file";
+import type { EffectiveExtensionRoots } from "@swcstudio/continuum-coding-agent/capability/types";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	disableProvider,
 	enableProvider,
 	initializeWithSettings,
 	loadCapability,
-} from "@oh-my-pi/pi-coding-agent/discovery";
-import { discoverExtensionPaths } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { type ExtensionState, isShadowedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/types";
-import { loadAllExtensions } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager";
+} from "@swcstudio/continuum-coding-agent/discovery";
+import { discoverExtensionPaths } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import {
+	type ExtensionState,
+	isShadowedExtension,
+} from "@swcstudio/continuum-coding-agent/extensibility/inventory/types";
+import { loadAllExtensions } from "@swcstudio/continuum-coding-agent/modes/components/extensions/state-manager";
 import { useTempHome, writeFiles } from "../helpers/tcodingagen30-discovery-plugins";
 
 describe("disabledExtensions runtime filtering", () => {
-	const ctx = useTempHome("omp-disabled-ext-home-");
+	const ctx = useTempHome("continuum-disabled-ext-home-");
 	let project = "";
 	const loadContextFiles = (includeDisabled?: boolean) =>
 		loadCapability<ContextFile>(contextFileCapability.id, { cwd: project, includeDisabled });
@@ -27,16 +30,16 @@ describe("disabledExtensions runtime filtering", () => {
 		const claude = dashboard.find(row => row.path === path.join(project, ".claude", "CLAUDE.md"));
 		return { agents, claude, states: [agents?.state, claude?.state] };
 	};
-	/** Replaces .omp/AGENTS.md with a lower-priority root AGENTS.md competing against .claude/CLAUDE.md. */
+	/** Replaces .continuum/AGENTS.md with a lower-priority root AGENTS.md competing against .claude/CLAUDE.md. */
 	const useClaudeCompetitor = async () => {
-		await fs.rm(path.join(project, ".omp", "AGENTS.md"));
+		await fs.rm(path.join(project, ".continuum", "AGENTS.md"));
 		await writeFiles(project, { "AGENTS.md": "# agents\n", ".claude/CLAUDE.md": "# claude\n" });
 	};
 
 	beforeEach(async () => {
 		resetSettingsForTest();
 		project = path.join(ctx.home, "project");
-		await Bun.write(path.join(project, ".omp", "AGENTS.md"), "# project instructions\n");
+		await Bun.write(path.join(project, ".continuum", "AGENTS.md"), "# project instructions\n");
 		const overrides = { disabledExtensions: ["context-file:project:AGENTS.md"] };
 		initializeWithSettings(await Settings.init({ inMemory: true, cwd: project, overrides }));
 	});
@@ -69,12 +72,12 @@ describe("disabledExtensions runtime filtering", () => {
 	});
 
 	test("marks a disabled lower-priority row shadowed when an enabled higher-priority item owns the key", async () => {
-		// Enabled .omp/AGENTS.md (priority 100) owns project depth 0; disable a lower-priority CLAUDE.md there.
+		// Enabled .continuum/AGENTS.md (priority 100) owns project depth 0; disable a lower-priority CLAUDE.md there.
 		await Bun.write(path.join(project, ".claude", "CLAUDE.md"), "# disabled lower-priority instructions\n");
 		const disabledIds = ["context-file:project:CLAUDE.md"];
 		initializeWithSettings(Settings.isolated({ disabledExtensions: disabledIds }));
 
-		const { claude, states } = await dashboardStates(disabledIds, path.join(".omp", "AGENTS.md"));
+		const { claude, states } = await dashboardStates(disabledIds, path.join(".continuum", "AGENTS.md"));
 		expect(states).toEqual(["active", "disabled"]);
 		// Stays shadowed so the dashboard does not offer it as an independently toggleable row.
 		expect(claude && isShadowedExtension(claude)).toBe(true);
@@ -85,7 +88,7 @@ describe("disabledExtensions runtime filtering", () => {
 		const hello = path.join(fleet, "extensions", "hello.ts");
 		const loose = path.join(project, "loose.ts");
 		await writeFiles(project, {
-			"fleet/package.json": JSON.stringify({ omp: { extensions: ["./extensions/hello.ts"] } }),
+			"fleet/package.json": JSON.stringify({ continuum: { extensions: ["./extensions/hello.ts"] } }),
 			"fleet/extensions/hello.ts": "export default function hello() {}\n",
 			"loose.ts": "export default function loose() {}\n",
 		});
@@ -99,14 +102,14 @@ describe("disabledExtensions runtime filtering", () => {
 			(await loadAllExtensions(project, disabledIds, roots)).filter(row => row.kind === "extension-module");
 
 		// The provider switch does not stop the loader importing configured modules, so rows stay active.
-		disableProvider("omp-plugins");
+		disableProvider("omp-plugins"); // rename:keep
 		try {
 			const rows = await moduleRows([]);
 			expect(rows.map(row => [row.id, row.path, row.source.provider, row.source.level, row.state])).toEqual([
-				["extension-module:hello", hello, "omp-plugins", "project", "active"],
+				["extension-module:hello", hello, "omp-plugins", "project", "active"], // rename:keep
 			]);
 		} finally {
-			enableProvider("omp-plugins");
+			enableProvider("omp-plugins"); // rename:keep
 		}
 
 		// The row id removes the module from the load set; the configured file path always loads (no row).
@@ -122,11 +125,11 @@ describe("disabledExtensions runtime filtering", () => {
 		const fleet = path.join(project, "fleet");
 		const guard = path.join(fleet, "hooks", "pre", "guard.ts");
 		await writeFiles(project, {
-			"fleet/package.json": JSON.stringify({ omp: { extensions: ["./hooks/pre/guard.ts"] } }),
+			"fleet/package.json": JSON.stringify({ continuum: { extensions: ["./hooks/pre/guard.ts"] } }),
 			"fleet/hooks/pre/guard.ts": "export default function guard() {}\n",
 		});
 		// The loader's hook discovery reads configured package roots from disk.
-		await Bun.write(path.join(ctx.home, ".omp", "agent", "config.yml"), `extensions:\n  - ${fleet}\n`);
+		await Bun.write(path.join(ctx.home, ".continuum", "agent", "config.yml"), `extensions:\n  - ${fleet}\n`);
 		const roots: EffectiveExtensionRoots = {
 			explicit: [],
 			mode: "merge",

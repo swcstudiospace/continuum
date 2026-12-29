@@ -1,13 +1,13 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { moduleLoadBuffer } from "@oh-my-pi/pi-utils/timing-buffer";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { moduleLoadBuffer } from "@swcstudio/continuum-utils/timing-buffer";
 
-/** Runs `fn` with PI_DEBUG_STARTUP set (or unset), capturing the `[startup]` markers written to stderr. */
+/** Runs `fn` with CONTINUUM_DEBUG_STARTUP set (or unset), capturing the `[startup]` markers written to stderr. */
 function withMarkerCapture<T>(fn: () => T, enabled = true): { result: T; markers: string[] } {
-	const prev = process.env.PI_DEBUG_STARTUP;
-	if (enabled) process.env.PI_DEBUG_STARTUP = "1";
-	else delete process.env.PI_DEBUG_STARTUP;
+	const prev = process.env.CONTINUUM_DEBUG_STARTUP;
+	if (enabled) process.env.CONTINUUM_DEBUG_STARTUP = "1";
+	else delete process.env.CONTINUUM_DEBUG_STARTUP;
 	const markers: string[] = [];
 	const writeSpy = spyOn(fs, "writeSync").mockImplementation(((_fd: number, data: string) => {
 		const text = String(data);
@@ -18,14 +18,14 @@ function withMarkerCapture<T>(fn: () => T, enabled = true): { result: T; markers
 		return { result: fn(), markers };
 	} finally {
 		writeSpy.mockRestore();
-		if (prev === undefined) delete process.env.PI_DEBUG_STARTUP;
-		else process.env.PI_DEBUG_STARTUP = prev;
+		if (prev === undefined) delete process.env.CONTINUUM_DEBUG_STARTUP;
+		else process.env.CONTINUUM_DEBUG_STARTUP = prev;
 	}
 }
 
-// With PI_DEBUG_STARTUP set, every logger.time phase leaves a synchronous `:start` marker before running, so a phase
+// With CONTINUUM_DEBUG_STARTUP set, every logger.time phase leaves a synchronous `:start` marker before running, so a phase
 // that hangs the process forever is still identified by the last marker on stderr — without startTiming().
-describe("PI_DEBUG_STARTUP streaming markers", () => {
+describe("CONTINUUM_DEBUG_STARTUP streaming markers", () => {
 	it("brackets a phase with start/done markers", () => {
 		const { result, markers } = withMarkerCapture(() => logger.time("phase:test", () => 42));
 		expect(result).toBe(42);
@@ -41,7 +41,7 @@ describe("PI_DEBUG_STARTUP streaming markers", () => {
 		expect(markers).toEqual(["[startup] phase:boom:start", "[startup] phase:boom:fail"]);
 	});
 
-	it("emits a single marker for point spans, and nothing when PI_DEBUG_STARTUP is unset", () => {
+	it("emits a single marker for point spans, and nothing when CONTINUUM_DEBUG_STARTUP is unset", () => {
 		expect(withMarkerCapture(() => logger.time("phase:point")).markers).toEqual(["[startup] phase:point"]);
 		const silent = withMarkerCapture(() => logger.time("phase:silent", () => "ok"), false);
 		expect(silent).toEqual({ result: "ok", markers: [] });

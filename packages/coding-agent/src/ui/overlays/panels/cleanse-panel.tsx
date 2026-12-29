@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The `/cleanse` sheet: a run that checks the workspace, repairs what the
  * checkers report with parallel agents, and verifies again.
@@ -9,10 +9,10 @@
  * lanes), and the footer: escape cancels while running and dismisses once
  * the run ended. {@link CleanseRun} is the board the cleanse command drives.
  */
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import { sanitizeDisplayText } from "../../../extensibility/inventory/display-text";
 import type {
 	CleanseAgentOutcome,
@@ -142,7 +142,7 @@ export class CleanseRun implements CleanseStatusBoard {
 					]
 				: [{ s: "success", t: "✓ " }, { t: `${check.label} ` }, { s: "success", t: "clean" }];
 		verdict.push({ s: "dim", t: ` · ${shortDuration(durationMs)}` });
-		this.#push({ spans: verdict, role: "omp.cleanse.verdict" });
+		this.#push({ spans: verdict, role: "continuum.cleanse.verdict" });
 	}
 	repairFinished(): void {
 		if (!this.#closed) this.repair$.set(undefined);
@@ -178,7 +178,7 @@ export class CleanseRun implements CleanseStatusBoard {
 				shortDuration(this.now() - (lane?.startedAt ?? this.now())),
 			];
 			this.#push({
-				role: "omp.cleanse.outcome",
+				role: "continuum.cleanse.outcome",
 				spans: [
 					{ s: "success", t: "✓ " },
 					{ t: `${outcome.name} ` },
@@ -191,7 +191,7 @@ export class CleanseRun implements CleanseStatusBoard {
 				.replace(/\s+/g, " ")
 				.trim();
 			this.#push({
-				role: "omp.cleanse.outcome",
+				role: "continuum.cleanse.outcome",
 				tone: "error",
 				spans: [
 					{ s: "error", t: "✗ " },
@@ -232,10 +232,10 @@ function RepairHead(props: { readonly repair: RepairState; readonly now: number 
 	if (repair.tokens > 0) facts.push(`${formatNumber(repair.tokens)} tok`);
 	if (repair.cost > 0) facts.push(`$${repair.cost.toFixed(3)}`);
 	return (
-		<row key="repair" role="omp.cleanse.head" align="center" gap="sm">
+		<row key="repair" role="continuum.cleanse.head" align="center" gap="sm">
 			<spinner tone="accent" label="Repairing" />
 			<meter
-				role="omp.cleanse.meter"
+				role="continuum.cleanse.meter"
 				style="bar"
 				size="md"
 				value={total > 0 ? repair.finished / total : 0}
@@ -268,7 +268,7 @@ export function CleanseLive(props: { readonly run: CleanseRun }): JSXNode {
 		if (phase === undefined && checkers.length === 0 && !repair) return null;
 		const now = run.now();
 		return (
-			<col key="live" role="omp.cleanse.live" gap="sm">
+			<col key="live" role="continuum.cleanse.live" gap="sm">
 				{phase !== undefined && <spinner key="phase" tone="warning" label={phase} />}
 				{checkers.map(checker => (
 					<row key={`checker-${stableKey(checker.id)}`} gap="sm">
@@ -278,11 +278,11 @@ export function CleanseLive(props: { readonly run: CleanseRun }): JSXNode {
 				))}
 				{repair && <RepairHead repair={repair} now={now} />}
 				{repair && (
-					<col key="lanes" role="omp.cleanse.lanes" gap="sm">
+					<col key="lanes" role="continuum.cleanse.lanes" gap="sm">
 						{repair.lanes.map(lane => (
 							<agent
 								key={`agent-${stableKey(lane.name)}`}
-								role="omp.cleanse.lane"
+								role="continuum.cleanse.lane"
 								name={lane.name}
 								status="running"
 								task={[{ s: "path", t: assignmentLabel(lane.assignment) }]}
@@ -319,7 +319,7 @@ export function CleansePanel(props: CleansePanelProps): JSXNode {
 	};
 	return (
 		<col
-			role="omp.overlay.cleanse"
+			role="continuum.overlay.cleanse"
 			gap="sm"
 			tone={() => ending()?.tone}
 			term={{ title: `/cleanse${request?.trim() ? ` ${request.replace(/\s+/g, " ").trim()}` : ""}` }}
@@ -330,7 +330,7 @@ export function CleansePanel(props: CleansePanelProps): JSXNode {
 				return true;
 			}}
 		>
-			<row key="head" role="omp.sheet.head" align="center" gap="sm">
+			<row key="head" role="continuum.sheet.head" align="center" gap="sm">
 				{() => !run.ending$() && <spinner />}
 				<text lines={1} truncate="end" spans={head} />
 			</row>

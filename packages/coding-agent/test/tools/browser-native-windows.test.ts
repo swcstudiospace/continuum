@@ -1,18 +1,18 @@
 import { describe, expect, test, vi } from "bun:test";
-import type { DesktopRosterWindow } from "@oh-my-pi/pi-natives";
+import type { DesktopRosterWindow } from "@swcstudio/continuum-natives";
 import {
 	FrontTab,
 	type NativeCallOptions,
 	NativeWindowWatch,
 	readTabFrame,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/native-windows";
-import * as nativeWindows from "@oh-my-pi/pi-coding-agent/tools/browser/native-windows";
-import { WorkerCore } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-worker";
-import type { WorkerInbound, WorkerOutbound } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import { getPuppeteerDir } from "@oh-my-pi/pi-utils";
-import { closeLaunchedBrowser, launchHeadlessBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { frontTabSource } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+} from "@swcstudio/continuum-coding-agent/tools/browser/native-windows";
+import * as nativeWindows from "@swcstudio/continuum-coding-agent/tools/browser/native-windows";
+import { WorkerCore } from "@swcstudio/continuum-coding-agent/tools/browser/tab-worker";
+import type { WorkerInbound, WorkerOutbound } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import { getPuppeteerDir } from "@swcstudio/continuum-utils";
+import { closeLaunchedBrowser, launchHeadlessBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { acquireBrowser, releaseBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { frontTabSource } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -93,7 +93,7 @@ describe("native-window frame timeout cleanup", () => {
 });
 
 describe("front-tab sources", () => {
-	test("reads omp's own visible Chromium and the loopback relay, and leaves every other browser out", () => {
+	test("reads continuum's own visible Chromium and the loopback relay, and leaves every other browser out", () => {
 		expect(frontTabSource({ kind: "headless", headless: true })).toBeUndefined();
 		expect(frontTabSource({ kind: "headless", headless: false })).toBe("chrome");
 		expect(
@@ -217,7 +217,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE || process.platform !== "darwin")("native no
 					name: "notice",
 					code:
 						outcome === "timeout"
-							? 'await page.setRequestInterception(true); await __omp_call_tool__("timeout", {});'
+							? 'await page.setRequestInterception(true); await __continuum_call_tool__("timeout", {});'
 							: outcome === "success"
 								? 'process.stdout.write("progress");'
 								: 'throw new Error("page failed");',
@@ -735,7 +735,7 @@ describe("front tab by the browser's tab list", () => {
 				return new Response(body, { headers: { "content-type": "application/json" } });
 			},
 		});
-		const endpoint = `ws://127.0.0.1:${server.port}/devtools/browser/omp?claim=agent`;
+		const endpoint = `ws://127.0.0.1:${server.port}/devtools/browser/continuum?claim=agent`;
 		const placement: Record<string, number | undefined> = { user: 1, agent: 2 };
 		const agent = new FrontTab("chrome", endpoint, "agent", windows(placement), false);
 		try {
@@ -754,7 +754,7 @@ describe("front tab by the browser's tab list", () => {
 	test("keeps the proof a read was given though the list could not answer it", async () => {
 		let body = "<html>starting</html>";
 		const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(body) });
-		const endpoint = `ws://127.0.0.1:${server.port}/devtools/browser/omp`;
+		const endpoint = `ws://127.0.0.1:${server.port}/devtools/browser/continuum`;
 		const agent = new FrontTab("chrome", endpoint, "agent", windows({ agent: 1, user: 1 }), false);
 		try {
 			expect(await agent.read(true)).toBeUndefined();

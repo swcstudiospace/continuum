@@ -5,8 +5,8 @@ import {
 	readImageHeaderDimensions,
 	readRgba,
 	resizeImage,
-} from "@oh-my-pi/pi-coding-agent/utils/image-resize";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
+} from "@swcstudio/continuum-coding-agent/utils/image-resize";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
 
 describe("readImageHeaderDimensions", () => {
 	it.each([
@@ -114,20 +114,23 @@ describe("resizeImage defaults", () => {
 		["1", false, false],
 		["", false, true],
 		["0", false, true],
-	])("with OMP_NO_WEBP=%p and excludeWebP=%p keeps a small WebP as WebP: %p", async (env, excludeWebP, keepsWebP) => {
-		const prior = Bun.env.OMP_NO_WEBP;
-		try {
-			if (env === undefined) delete Bun.env.OMP_NO_WEBP;
-			else Bun.env.OMP_NO_WEBP = env;
-			const options = excludeWebP ? { excludeWebP } : undefined;
-			const result = await resizeImage({ type: "image", data: smallWebp, mimeType: "image/webp" }, options);
-			expect(result.mimeType === "image/webp").toBe(keepsWebP);
-			if (!keepsWebP) expect(["image/png", "image/jpeg"]).toContain(result.mimeType);
-		} finally {
-			if (prior === undefined) delete Bun.env.OMP_NO_WEBP;
-			else Bun.env.OMP_NO_WEBP = prior;
-		}
-	});
+	])(
+		"with CONTINUUM_NO_WEBP=%p and excludeWebP=%p keeps a small WebP as WebP: %p",
+		async (env, excludeWebP, keepsWebP) => {
+			const prior = Bun.env.CONTINUUM_NO_WEBP;
+			try {
+				if (env === undefined) delete Bun.env.CONTINUUM_NO_WEBP;
+				else Bun.env.CONTINUUM_NO_WEBP = env;
+				const options = excludeWebP ? { excludeWebP } : undefined;
+				const result = await resizeImage({ type: "image", data: smallWebp, mimeType: "image/webp" }, options);
+				expect(result.mimeType === "image/webp").toBe(keepsWebP);
+				if (!keepsWebP) expect(["image/png", "image/jpeg"]).toContain(result.mimeType);
+			} finally {
+				if (prior === undefined) delete Bun.env.CONTINUUM_NO_WEBP;
+				else Bun.env.CONTINUUM_NO_WEBP = prior;
+			}
+		},
+	);
 });
 
 // Deterministic xorshift RGB noise as a PNG. Noise defeats every encoder, so a

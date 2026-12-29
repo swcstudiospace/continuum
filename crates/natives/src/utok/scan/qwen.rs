@@ -53,7 +53,7 @@ pub fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
 #[inline]
 fn lm_run_end<U: Unit>(units: &[U], pos: usize) -> usize {
 	let mut i = pos;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if !cls::is_letter(c) && !cls::is_mark(c) {
 				return Some(());
@@ -93,7 +93,7 @@ fn punct<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let (c, n) = decode_at(units, pos)?;
 	let start = if c == ' ' { pos + n } else { pos };
 	let mut i = start;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if cls::is_ws(c) || cls::is_letter(c) || cls::is_mark(c) || cls::is_number(c) {
 				return Some(());
@@ -106,7 +106,7 @@ fn punct<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	if i == start {
 		return None;
 	}
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if c != '\r' && c != '\n' {
 				return Some(());

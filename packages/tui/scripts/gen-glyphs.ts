@@ -20,7 +20,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { $ } from "bun";
 import { decodeSimpleGlyph, encodeSimpleGlyph, TrueTypeFont } from "./truetype";
-import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const NERD_FONTS_VERSION = "v3.5.1";
 const NERD_FONTS_ARCHIVE = `https://github.com/ryanoasis/nerd-fonts/releases/download/${NERD_FONTS_VERSION}/JetBrainsMono.tar.xz`;
@@ -66,7 +66,7 @@ async function collectCodepoints(): Promise<number[]> {
 
 async function resolveFont(explicit: string | undefined): Promise<string> {
 	if (explicit) return path.resolve(explicit);
-	const cacheDir = path.join(os.homedir(), ".cache", "omp", "gen-glyphs");
+	const cacheDir = path.join(os.homedir(), ".cache", "continuum", "gen-glyphs");
 	const cached = path.join(cacheDir, `${NERD_FONTS_VERSION}-${NERD_FONTS_MEMBER}`);
 	if (await Bun.file(cached).exists()) return cached;
 	console.error(`fetching ${NERD_FONTS_ARCHIVE}`);

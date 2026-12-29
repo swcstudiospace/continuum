@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { dep, loadLegacy, pkgJson, useFixtureDirs } from "../helpers/tcodingagen27";
 
-const writePackage = useFixtureDirs("omp-cjs-classification-");
+const writePackage = useFixtureDirs("continuum-cjs-classification-");
 
 // isCommonJsModulePath: syntax-proven CJS must beat the importer's inherited kind; only ambiguous files inherit.
 it.each([
@@ -58,7 +58,7 @@ it("does not treat CJS-looking text or shadowed bindings as CJS syntax", async (
 			"ambiguous-esm-pkg",
 			{ exports: { ".": { import: "./index.mjs", require: "./index.cjs" } } },
 			{
-				"index.mjs": "import './shim.js'; export default globalThis.__ompLegacyPiAmbiguousValue;",
+				"index.mjs": "import './shim.js'; export default globalThis.__continuumLegacyPiAmbiguousValue;",
 				"index.cjs": "module.exports = 'cjs';",
 				"shim.js": [
 					"const marker = 'module.exports';",
@@ -67,7 +67,7 @@ it("does not treat CJS-looking text or shadowed bindings as CJS syntax", async (
 					"\trequire('shadowed'); module.exports = {}; exports.value = true;",
 					"}",
 					"await Promise.resolve();",
-					"globalThis.__ompLegacyPiAmbiguousValue = marker;",
+					"globalThis.__continuumLegacyPiAmbiguousValue = marker;",
 				].join("\n"),
 			},
 		),
@@ -75,6 +75,6 @@ it("does not treat CJS-looking text or shadowed bindings as CJS syntax", async (
 	try {
 		expect((await loadLegacy(dir, "consumer.mjs")).result).toBe("module.exports");
 	} finally {
-		Reflect.deleteProperty(globalThis, "__ompLegacyPiAmbiguousValue");
+		Reflect.deleteProperty(globalThis, "__continuumLegacyPiAmbiguousValue");
 	}
 });

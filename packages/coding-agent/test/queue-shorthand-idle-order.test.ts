@@ -3,25 +3,28 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { submitInteractiveInput } from "@oh-my-pi/pi-coding-agent/main";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext, SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { DroppedPrompt } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { parseQueueShorthand } from "@oh-my-pi/pi-coding-agent/modes/view-model/prompt/queue-input";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { submitInteractiveInput } from "@swcstudio/continuum-coding-agent/main";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext, SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { DroppedPrompt } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm, USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { parseQueueShorthand } from "@swcstudio/continuum-coding-agent/modes/view-model/prompt/queue-input";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { Composer } from "../src/ui/composer/composer";
 
 const FOLLOW_UPS = ["ITEM TWO", "ITEM THREE"];
@@ -157,7 +160,7 @@ describe("queue shorthand on an idle session with a transcript (#10802)", () => 
 	}
 
 	async function writeSkill(name: string): Promise<Skill> {
-		const skillDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-queue-skill-"));
+		const skillDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-queue-skill-"));
 		cleanupDirs.push(skillDir);
 		const filePath = path.join(skillDir, `${name}.md`);
 		await Bun.write(filePath, `---\nname: ${name}\n---\nSummarize recent changes.\n`);

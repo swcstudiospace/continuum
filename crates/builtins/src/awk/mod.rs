@@ -78,7 +78,7 @@ struct Cli {
 fn parse_cli(args: &[Vec<u8>]) -> Result<Cli, String> {
 	let mut cli = Cli::default();
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < args.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

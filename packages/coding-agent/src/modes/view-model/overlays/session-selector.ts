@@ -1,8 +1,8 @@
 import type { SessionForkTrigger } from "../../../session/session-entries";
 import type { ConversationNode } from "../../../session/conversation-tree";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 /** Session lifecycle status presented by the picker. */
 export type SessionSelectorStatus = "complete" | "interrupted" | "aborted" | "error" | "pending" | "unknown";

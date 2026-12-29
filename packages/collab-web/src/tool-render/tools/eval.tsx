@@ -6,7 +6,7 @@
  * `===== info =====`); all render as discrete highlighted cells. When the result
  * carries typed per-cell details, each cell's output is interleaved beneath its code.
  */
-import { splitAroundViews } from "@oh-my-pi/pi-utils/view-split";
+import { splitAroundViews } from "@swcstudio/continuum-utils/view-split";
 import type { ReactNode } from "react";
 import { Markdown } from "../../components/transcript/Markdown";
 import { Badges, CodeBlock, InvalidArg, Note, Output, ResultImages, ResultText } from "../parts";
@@ -20,7 +20,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface EvalCell {
 	lang: string;

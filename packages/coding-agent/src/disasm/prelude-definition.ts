@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { ToolError } from "../tools/tool-errors";
-import { logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { logger, untilAborted } from "@swcstudio/continuum-utils";
 import type { HostEvalPreludeDefinition } from "../eval/preludes";
 import dsmDocumentation from "../prompts/tools/dsm.md" with { type: "text" };
 import dsmGuidance from "../prompts/tools/dsm-guidance.md" with { type: "text" };
@@ -18,7 +18,7 @@ import dsmPython from "./prelude.py" with { type: "text" };
 import { parseDatabaseHandle } from "./protocol";
 import { DSM_REFERENCES, type DsmReferenceOwner } from "./reference-owner";
 import { isExecutableFile, locateDatabase, splitSliceRef } from "./store";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REQUEST_TIMEOUT_MS = 120_000;
 const handleFields = { lease: type("string > 0"), backend: type.enumerated(...DISASM_BACKEND_IDS) };

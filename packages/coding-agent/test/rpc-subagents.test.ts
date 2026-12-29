@@ -7,9 +7,15 @@ import {
 	type RpcSessionChangeCommand,
 	type RpcSessionChangeResult,
 	type RpcSessionChangeSession,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { RpcSubagentRegistry, readRpcSubagentTranscript } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-subagents";
-import type { RpcSubagentFrame, RpcSubagentSubscriptionLevel } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import {
+	RpcSubagentRegistry,
+	readRpcSubagentTranscript,
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-subagents";
+import type {
+	RpcSubagentFrame,
+	RpcSubagentSubscriptionLevel,
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
 import {
 	type SubagentEventPayload,
 	type SubagentLifecyclePayload,
@@ -17,9 +23,9 @@ import {
 	TASK_SUBAGENT_EVENT_CHANNEL,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { startFakeRpcServer } from "./helpers/ucodingagen23";
 
 const SESSION_FILE = "/tmp/subagent.jsonl";
@@ -214,7 +220,7 @@ describe("RPC subagent registry", () => {
 
 describe("readRpcSubagentTranscript", () => {
 	const tempDir = () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-rpc-subagent-transcript-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-rpc-subagent-transcript-"));
 		tempPaths.push(dir);
 		return dir;
 	};

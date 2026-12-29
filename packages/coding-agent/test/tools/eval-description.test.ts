@@ -1,20 +1,20 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { Tool as AiTool } from "@oh-my-pi/pi-ai";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { JsRuntime, type RuntimeHooks } from "@oh-my-pi/pi-coding-agent/eval/js/shared/runtime";
-import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool, getEvalToolDescription } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { getEvalDocTopics } from "@oh-my-pi/pi-coding-agent/tools/eval-doc-topics";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { Tool as AiTool } from "@swcstudio/continuum-ai";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { JsRuntime, type RuntimeHooks } from "@swcstudio/continuum-coding-agent/eval/js/shared/runtime";
+import type { EvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool, getEvalToolDescription } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { getEvalDocTopics } from "@swcstudio/continuum-coding-agent/tools/eval-doc-topics";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-import { cfgEvalPy } from "@oh-my-pi/pi-coding-agent/eval/settings";
-import { cfgTaskMaxRecursionDepth } from "@oh-my-pi/pi-coding-agent/task/settings";
+import { cfgEvalPy } from "@swcstudio/continuum-coding-agent/eval/settings";
+import { cfgTaskMaxRecursionDepth } from "@swcstudio/continuum-coding-agent/task/settings";
 
 function makeSession(opts: {
 	cwd?: string;
@@ -198,10 +198,10 @@ describe("eval tool description", () => {
 });
 
 describe("eval tool dynamic schema", () => {
-	// resolveEvalBackends lets PI_* env flags override settings; neutralize them so the schema follows settings.
+	// resolveEvalBackends lets CONTINUUM_* env flags override settings; neutralize them so the schema follows settings.
 	let savedEnv: Array<[string, string | undefined]>;
 	beforeEach(() => {
-		savedEnv = ["PI_PY", "PI_JS"].map(flag => [flag, Bun.env[flag]]);
+		savedEnv = ["CONTINUUM_PY", "CONTINUUM_JS"].map(flag => [flag, Bun.env[flag]]);
 		for (const [flag] of savedEnv) delete Bun.env[flag];
 	});
 	afterEach(() => {
@@ -351,15 +351,15 @@ describe("eval tool description await markers", () => {
 					"        value.close()",
 					"        return True",
 					"    return inspect.isawaitable(value)",
-					'saved_artifacts_dir = os.environ.get("PI_ARTIFACTS_DIR")',
-					'os.environ["PI_ARTIFACTS_DIR"] = dir',
+					'saved_artifacts_dir = os.environ.get("CONTINUUM_ARTIFACTS_DIR")',
+					'os.environ["CONTINUUM_ARTIFACTS_DIR"] = dir',
 					"try:",
 					`    res = {name: probe(name) for name in ${JSON.stringify([...documented.keys()])}}`,
 					"finally:",
 					"    if saved_artifacts_dir is None:",
-					'        os.environ.pop("PI_ARTIFACTS_DIR", None)',
+					'        os.environ.pop("CONTINUUM_ARTIFACTS_DIR", None)',
 					"    else:",
-					'        os.environ["PI_ARTIFACTS_DIR"] = saved_artifacts_dir',
+					'        os.environ["CONTINUUM_ARTIFACTS_DIR"] = saved_artifacts_dir',
 					"print(json.dumps(res))",
 				].join("\n");
 				const result = await executePython(code, {

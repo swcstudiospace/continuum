@@ -1,6 +1,6 @@
-import "@oh-my-pi/pi-utils/env";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { CONFIG_DIR_NAME } from "@oh-my-pi/pi-utils/dirs";
+import "@swcstudio/continuum-utils/env";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { CONFIG_DIR_NAME } from "@swcstudio/continuum-utils/dirs";
 import { BUILTIN_TOOL_HELP, type BuiltinToolHelp } from "../tools/builtin-names";
 
 function renderBuiltinToolSummary(help: BuiltinToolHelp): string {
@@ -87,14 +87,14 @@ export function getExtraHelpText(): string {
   TYPESAFE_API_KEY           - TypeSafe System One judgments (auto thinking, unexpected-stop, AI staging, eval judge())
 
   ${chalk.dim("# Configuration")}
-  OMP_PROFILE                 - Named profile for isolated agent state (same as --profile)
+  CONTINUUM_PROFILE                 - Named profile for isolated agent state (same as --profile)
   Use \`continuum --profile <name> --alias <command>\` to create a shell shortcut for a profile
-  PI_CODING_AGENT_DIR        - Session storage directory (default: ~/${CONFIG_DIR_NAME}/agent)
-  PI_PACKAGE_DIR             - Override package directory (for Nix/Guix store paths)
-  PI_SMOL_MODEL              - Override smol/fast model (see --smol)
-  PI_SLOW_MODEL              - Override slow/reasoning model (see --slow)
-  PI_PLAN_MODEL              - Override planning model (see --plan)
-  PI_NO_PTY                  - Disable PTY-based interactive bash execution
+  CONTINUUM_CODING_AGENT_DIR        - Session storage directory (default: ~/${CONFIG_DIR_NAME}/agent)
+  CONTINUUM_PACKAGE_DIR             - Override package directory (for Nix/Guix store paths)
+  CONTINUUM_SMOL_MODEL              - Override smol/fast model (see --smol)
+  CONTINUUM_SLOW_MODEL              - Override slow/reasoning model (see --slow)
+  CONTINUUM_PLAN_MODEL              - Override planning model (see --plan)
+  CONTINUUM_NO_PTY                  - Disable PTY-based interactive bash execution
   For complete environment variable reference, see:
   ${chalk.dim("docs/environment-variables.md")}
 ${chalk.bold("Built-in Tools (names accepted by --tools):")}
@@ -108,6 +108,6 @@ ${renderBuiltinTools("optional")}
   (default on) and computer.enabled (default off) settings.
 
 ${chalk.bold("Useful Commands:")}
-  continuum agents unpack           - Export bundled subagents to ~/.omp/agent/agents (default)
-  continuum agents unpack --project - Export bundled subagents to ./.omp/agents`;
+  continuum agents unpack           - Export bundled subagents to ~/.continuum/agent/agents (default)
+  continuum agents unpack --project - Export bundled subagents to ./.continuum/agents`;
 }

@@ -595,7 +595,7 @@ enum ListDir {
 
 impl FsPending<FsAns> for ListDir {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			match self {
 				Self::Opening(open) => match open.take() {
 					Some(FsPoll::Ready(Ok(dir))) => *self = Self::Reading(dir, Vec::new()),
@@ -636,7 +636,7 @@ struct ReadAll {
 
 impl FsPending<FsAns> for ReadAll {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(file) = &mut self.file {
 				let mut buf = [0u8; 8192];
 				match file.poll_read(cx, &mut buf) {
@@ -681,7 +681,7 @@ struct WriteAll {
 
 impl FsPending<FsAns> for WriteAll {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(file) = &mut self.file {
 				if self.done < self.data.len() {
 					match file.poll_write(cx, &self.data[self.done..]) {

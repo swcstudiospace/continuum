@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getEditStore } from "@oh-my-pi/pi-coding-agent/edit/store";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EditStore, hashlineFileHash } from "@oh-my-pi/pi-natives";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getEditStore } from "@swcstudio/continuum-coding-agent/edit/store";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EditStore, hashlineFileHash } from "@swcstudio/continuum-natives";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const ADVISOR_MODEL = "anthropic/claude-sonnet-4-5";
@@ -21,7 +21,7 @@ describe("sdk edit-store session reset", () => {
 	let kit: LeanSessionKit;
 	let file: string;
 	beforeEach(() => {
-		kit = new LeanSessionKit("omp-edit-store-reset-", { keys: ["anthropic"] });
+		kit = new LeanSessionKit("continuum-edit-store-reset-", { keys: ["anthropic"] });
 		file = kit.dir.join("a.rs");
 	});
 	afterEach(() => kit[Symbol.asyncDispose](), 60_000);

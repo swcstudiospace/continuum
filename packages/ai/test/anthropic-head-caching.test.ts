@@ -6,14 +6,22 @@
  * asserts the budget. No network: a capturing fetch answers 400.
  */
 import { describe, expect, it } from "bun:test";
-import { type AnthropicOptions, streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { MessageCreateParams, TextBlockParam } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { claudeBillingHeaderPrefix } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
-import type { AssistantMessage, CacheRetention, Context, Message, Model, ModelSpec, Tool } from "@oh-my-pi/pi-ai/types";
-import { markPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { type AnthropicOptions, streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { MessageCreateParams, TextBlockParam } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import { claudeBillingHeaderPrefix } from "@swcstudio/continuum-ai/providers/claude-code-fingerprint";
+import type {
+	AssistantMessage,
+	CacheRetention,
+	Context,
+	Message,
+	Model,
+	ModelSpec,
+	Tool,
+} from "@swcstudio/continuum-ai/types";
+import { markPerCallContextMessage } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import { assistantMessage, toolResult } from "./helpers/tai8";
 
 const MODEL_SPEC: ModelSpec<"anthropic-messages"> = {

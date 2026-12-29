@@ -3,10 +3,10 @@ import {
 	type OpenAIResponsesOptions,
 	pollOpenAIResponsesResultForCompletion,
 	streamOpenAIResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import type { AssistantMessageEvent, Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/providers/openai-responses";
+import { configureProviderStoreResponses } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import type { AssistantMessageEvent, Context, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { type ResponsesWireEvent, sse, textEvents } from "./fixtures/openai-responses-server";
 import { withEnv } from "./helpers";
 import { scriptedFetch, type WireItem } from "./helpers/tai4";
@@ -183,14 +183,14 @@ describe("openai-responses socket-drop resume", () => {
 	it.each([
 		["stays off by default", undefined, undefined, undefined, false],
 		["follows the host default when the request leaves it unset", undefined, true, undefined, true],
-		["lets PI_MUSE_STORE_RESPONSES=0 override the host default", "0", true, undefined, false],
-		["follows PI_MUSE_STORE_RESPONSES=1 when the option is unset", "1", undefined, undefined, true],
-		["lets the option override PI_MUSE_STORE_RESPONSES", "1", undefined, false, false],
+		["lets CONTINUUM_MUSE_STORE_RESPONSES=0 override the host default", "0", true, undefined, false],
+		["follows CONTINUUM_MUSE_STORE_RESPONSES=1 when the option is unset", "1", undefined, undefined, true],
+		["lets the option override CONTINUUM_MUSE_STORE_RESPONSES", "1", undefined, false, false],
 	] as const)("storage %s", async (_label, env, hostDefault, storeResponses, stored) => {
 		// Privacy: storage is opt-in. Off sends `store: false` and skips the resume poll.
 		configureProviderStoreResponses(hostDefault === undefined ? undefined : { "muse-code": hostDefault });
 		try {
-			await withEnv({ PI_MUSE_STORE_RESPONSES: env }, async () => {
+			await withEnv({ CONTINUUM_MUSE_STORE_RESPONSES: env }, async () => {
 				const { result, postBodies, gets } = await runDrop("muse-code", { storeResponses });
 				expect(postBodies[0]).toMatchObject({ store: stored });
 				expect(result.stopReason).toBe(stored ? "stop" : "error");
@@ -204,7 +204,7 @@ describe("openai-responses socket-drop resume", () => {
 	it("keeps storage off across chained stateful turns and the strict-tools fallback", async () => {
 		// Chaining forces `store: true` and the strict-tools fallback re-applies it; storage left off
 		// must win on every request. A storing host with strict tool schemas exercises the fallback.
-		await withEnv({ PI_MUSE_STORE_RESPONSES: undefined }, async () => {
+		await withEnv({ CONTINUUM_MUSE_STORE_RESPONSES: undefined }, async () => {
 			// Reject strict tool schemas once so the fallback rebuilds the params.
 			const message = "Invalid schema for function 'lookup': strict mode unsupported";
 			const { fetch, bodies } = scriptedFetch(

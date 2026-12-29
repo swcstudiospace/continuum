@@ -5,19 +5,27 @@
  * had no `mcp_oauth:*` refresh path ("Unknown OAuth provider").
  */
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { AuthStorage, type OAuthCredential, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { createBrokerAuthStorage, refreshBrokerOAuthCredential } from "@oh-my-pi/pi-coding-agent/cli/auth-broker-cli";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { mcpOAuthCredentialId } from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import {
+	AuthStorage,
+	type OAuthCredential,
+	REMOTE_REFRESH_SENTINEL,
+	SqliteAuthCredentialStore,
+} from "@swcstudio/continuum-ai";
+import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import {
+	createBrokerAuthStorage,
+	refreshBrokerOAuthCredential,
+} from "@swcstudio/continuum-coding-agent/cli/auth-broker-cli";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { mcpOAuthCredentialId } from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const SERVER_URL = "https://mcp.granola.ai/mcp";
 const MCP_PROVIDER = mcpOAuthCredentialId(SERVER_URL, "default");
 const BEARER = "e2e-broker-mcp-token";
 
 test("remote MCP token refreshes repeatedly through the broker", async () => {
-	using tempDir = TempDir.createSync("omp-broker-mcp-refresh-");
+	using tempDir = TempDir.createSync("continuum-broker-mcp-refresh-");
 	const tokenRequests: URLSearchParams[] = [];
 	using tokenServer = Bun.serve({
 		port: 0,

@@ -150,7 +150,7 @@ pub fn disasm(unit: &Unit) -> String {
 /// Parse IR text into a unit (id recomputed).
 pub fn asm(text: &str) -> Result<Unit, AsmError> {
 	let mut unit = Unit::empty(b"", ModeId::Bash, 0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		text.lines().enumerate(),
 		|(i, raw)| -> Result<std::ops::ControlFlow<_>, AsmError> {
 			let line = raw.split_once(';').map_or(raw, |(code, _)| code).trim();
@@ -205,7 +205,7 @@ pub fn asm(text: &str) -> Result<Unit, AsmError> {
 						.and_then(|c| c.parse().ok())
 						.ok_or_else(|| err("bad opcode"))?;
 					let mut op = Op { code, flags: 0, ev: code.ev_bits(), a: 0, b: 0, node: 0 };
-					if omp_continuum::try_each(
+					if continuum_kernel::try_each(
 						IntoIterator::into_iter(fields),
 						|t| -> Result<std::ops::ControlFlow<_>, AsmError> {
 							let num = |v: &str| v.parse::<u32>().map_err(|_| err("bad operand"));
@@ -262,7 +262,7 @@ fn unquote(t: &str) -> Option<Vec<u8>> {
 	let body = t.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
 	let mut out = Vec::with_capacity(body.len());
 	let mut i = 0;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		if i >= body.len() {
 			return Some(std::ops::ControlFlow::Break(()));
 		}

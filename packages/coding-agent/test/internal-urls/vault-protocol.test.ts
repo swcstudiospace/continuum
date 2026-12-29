@@ -6,9 +6,9 @@ import {
 	parseInternalUrl,
 	parseVaultUrl,
 	VaultProtocolHandler,
-} from "@oh-my-pi/pi-coding-agent/internal-urls";
-import * as vaultProtocol from "@oh-my-pi/pi-coding-agent/internal-urls/vault-protocol";
-import { $which, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/internal-urls";
+import * as vaultProtocol from "@swcstudio/continuum-coding-agent/internal-urls/vault-protocol";
+import { $which, TempDir } from "@swcstudio/continuum-utils";
 
 function resourceUrl(input: string) {
 	return parseInternalUrl(input);

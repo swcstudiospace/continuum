@@ -223,7 +223,7 @@ impl<'a> RepairParser<'a> {
 		let mut output = String::from("{");
 		let mut first = true;
 
-		omp_continuum::try_unfold(|| {
+		continuum_kernel::try_unfold(|| {
 			self.whitespace();
 			match self.bytes.get(self.pos).copied() {
 				None => {
@@ -292,7 +292,7 @@ impl<'a> RepairParser<'a> {
 		let mut output = String::from("[");
 		let mut first = true;
 
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.whitespace();
 			match self.bytes.get(self.pos).copied() {
 				None => {
@@ -345,7 +345,7 @@ impl<'a> RepairParser<'a> {
 
 	fn atom(&mut self) -> Option<String> {
 		let start = self.pos;
-		omp_continuum::unfold(|| match self.bytes.get(self.pos).copied() {
+		continuum_kernel::unfold(|| match self.bytes.get(self.pos).copied() {
 			Some(byte) => {
 				if matches!(byte, b',' | b'}' | b']') || byte.is_ascii_whitespace() {
 					return Some(());
@@ -373,7 +373,7 @@ impl<'a> RepairParser<'a> {
 		self.pos += 1;
 		let mut output = String::from("\"");
 
-		omp_continuum::try_unfold(|| {
+		continuum_kernel::try_unfold(|| {
 			let Some(byte) = self.bytes.get(self.pos).copied() else {
 				output.push('"');
 				return Some(std::ops::ControlFlow::Break(RepairedString {
@@ -474,7 +474,7 @@ impl<'a> RepairParser<'a> {
 	}
 
 	fn whitespace(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self
 				.bytes
 				.get(self.pos)
@@ -510,7 +510,7 @@ fn find_edits_array(text: &str) -> (bool, Option<usize>) {
 	let mut object_depth = 0_u32;
 	let mut array_depth = 0_u32;
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if pos >= bytes.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -574,7 +574,7 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 	let mut flags = Vec::new();
 	let mut pos = list_start + 1;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if pos >= bytes.len() {
 			return Some(());
 		}
@@ -595,7 +595,7 @@ fn edit_object_closed_flags(text: &str, list_start: usize) -> Vec<bool> {
 		let mut array_depth = 0_u32;
 		pos += 1;
 		let mut is_closed = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if pos >= bytes.len() {
 				return Some(());
 			}
@@ -646,7 +646,7 @@ fn scan_json_string_end(bytes: &[u8], start: usize) -> Option<usize> {
 	let mut pos = start + 1;
 	let mut escaped = false;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match bytes.get(pos).copied() {
+		continuum_kernel::unfold(|| match bytes.get(pos).copied() {
 			Some(byte) => {
 				if escaped {
 					escaped = false;
@@ -666,7 +666,7 @@ fn scan_json_string_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 fn skip_ascii_whitespace(bytes: &[u8], mut pos: usize) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes.get(pos).is_some_and(u8::is_ascii_whitespace)) {
 			return Some(());
 		}

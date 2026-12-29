@@ -1,5 +1,5 @@
 import type { Page } from "puppeteer-core";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** An in-page dialog the page shows now: a modal, an ARIA dialog or an open `<dialog>`. */
 export interface PageDialog {
@@ -26,8 +26,8 @@ interface ShownDialog extends PageDialog {
 const SHOWN_DIALOGS_SOURCE = `(() => {
 	const SHOWN = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal.in, .modal.show, dialog[open]';
 	const BUTTONS = 'button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a.btn';
-	const counter = Symbol.for("omp.pageDialogCounter");
-	const tag = Symbol.for("omp.pageDialogId");
+	const counter = Symbol.for("continuum.pageDialogCounter");
+	const tag = Symbol.for("continuum.pageDialogId");
 	if (!window[counter]) Object.defineProperty(window, counter, { value: { next: 0, origin: String(performance.timeOrigin) } });
 	const ids = window[counter];
 	const flat = (text, max) => {

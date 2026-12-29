@@ -1,4 +1,4 @@
-import type { TspText } from "@oh-my-pi/pi-wire";
+import type { TspText } from "@swcstudio/continuum-wire";
 import type { TranscriptBlock, TranscriptPresentation } from "../../extensibility/extensions/render-types";
 import {
 	type BashExecutionMessage,
@@ -6,7 +6,7 @@ import {
 	type HookMessage,
 	type PythonExecutionMessage,
 } from "./messages";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type WrappedTranscriptBlock = Exclude<TranscriptBlock, { type: "toolCall" }>;
 

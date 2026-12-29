@@ -1,16 +1,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { Extension, ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { initTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { Extension, ExtensionAPI } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { initTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import * as runStatus from "@swcstudio/continuum-coding-agent/utils/run-status";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import { createModeHarness, type ModeHarness } from "../helpers/tcodingagen19";
 import { useControllerEnv } from "../helpers/ucodingagen14";
 

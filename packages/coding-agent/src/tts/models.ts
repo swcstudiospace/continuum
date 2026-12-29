@@ -4,7 +4,7 @@
  * its curated voices, and the speaking-rate calibration.
  */
 import type { PinnedHubFile } from "../downloads/pinned-hub-files";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A selectable voice: a stable id (the `tts.localVoice` value) plus a display label. */
 export interface TtsLocalVoiceSpec {

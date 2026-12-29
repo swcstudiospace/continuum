@@ -1,13 +1,13 @@
 import { afterEach, expect, test, vi } from "bun:test";
 import { fixtureModel } from "./helpers/ucatalog1";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { isCatalogDescriptor, resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models/descriptors";
-import { singularityApiTechModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
-import { SINGULARITYAPI_TECH_API_BASE_URL } from "@oh-my-pi/pi-catalog/wire/singularityapi";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { isCatalogDescriptor, resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { PROVIDER_DESCRIPTORS } from "@swcstudio/continuum-catalog/provider-models/descriptors";
+import { singularityApiTechModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
+import { SINGULARITYAPI_TECH_API_BASE_URL } from "@swcstudio/continuum-catalog/wire/singularityapi";
 
 const key = "sk-test";
 const provider = "singularityapi-tech";

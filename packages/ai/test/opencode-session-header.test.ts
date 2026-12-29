@@ -1,18 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import { completeSimple, type SimpleStreamOptions, stream } from "@oh-my-pi/pi-ai";
-import { buildAnthropicClientOptions } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { applyInferenceHeaders, resolveOpenCodeGoCacheAffinity } from "@oh-my-pi/pi-ai/providers/inference-headers";
+import { completeSimple, type SimpleStreamOptions, stream } from "@swcstudio/continuum-ai";
+import { buildAnthropicClientOptions } from "@swcstudio/continuum-ai/providers/anthropic";
+import {
+	applyInferenceHeaders,
+	resolveOpenCodeGoCacheAffinity,
+} from "@swcstudio/continuum-ai/providers/inference-headers";
 import {
 	normalizeOpenAIPromptCacheKey,
 	type OpenAIRequestSetupModel,
 	type OpenAIRequestSetupOptions,
 	resolveOpenAIRequestSetup,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { Api, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { Api, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { USER_AGENT } from "@swcstudio/continuum-utils";
 
 import { withEnv } from "./helpers";
 
@@ -207,7 +210,7 @@ describe("opencode and gpt session header on OpenAI transports", () => {
 		).toBe("conversation");
 	});
 
-	it("applies omp's common User-Agent through both entrypoints and preserves an explicit one", async () => {
+	it("applies continuum's common User-Agent through both entrypoints and preserves an explicit one", async () => {
 		const userAgents: Array<string | null> = [];
 		const fetch: FetchImpl = async (_input, init) => {
 			userAgents.push(new Headers(init?.headers).get("User-Agent"));
@@ -319,9 +322,9 @@ describe("Go sibling prompt-cache wire affinity", () => {
 		expect(headers.map(header => header.get(SESSION))).toEqual(expected);
 	});
 
-	it("lets an explicit retention override PI_CACHE_RETENTION=none for the family key", async () => {
+	it("lets an explicit retention override CONTINUUM_CACHE_RETENTION=none for the family key", async () => {
 		const family = { sessionId: "child-1", promptCacheKey: "parent:task" };
-		await withEnv({ PI_CACHE_RETENTION: "none" }, async () => {
+		await withEnv({ CONTINUUM_CACHE_RETENTION: "none" }, async () => {
 			const headers = await wireHeaders(goCompletions(), [
 				{ ...family, cacheRetention: "short" },
 				{ ...family, cacheRetention: "long" },

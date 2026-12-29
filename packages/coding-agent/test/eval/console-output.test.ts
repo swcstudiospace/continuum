@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import { collectHooks, sharedJsRuntime } from "../helpers/codingagen-11";
 
-const cellGlobals = ["found", "ompEchoItems", "ompA", "ompEchoParen", "ompEchoAfter", "await"];
+const cellGlobals = ["found", "continuumEchoItems", "continuumA", "continuumEchoParen", "continuumEchoAfter", "await"];
 const savedCellGlobals = new Map(cellGlobals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 
 const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -97,23 +97,26 @@ describe("JS console output", () => {
 	});
 
 	it.each([
-		["a trailing assignment", "const found = [1, 2, 3]; globalThis.ompEchoItems = found;"],
+		["a trailing assignment", "const found = [1, 2, 3]; globalThis.continuumEchoItems = found;"],
 		["a trailing block statement", "if (true) { 42; }"],
-		["a destructuring assignment in its required parentheses", "let ompA; ({ a: ompA } = { a: 1, b: 2 });"],
-		["a trailing sequence of assignments", "globalThis.ompEchoItems = 1, globalThis.ompA = 2"],
-		["an expression followed by a declaration", "42; const ompEchoAfter = 1;"],
-		["an assigned promise", "globalThis.ompEchoItems = Promise.resolve(42)"],
-		["an async-wrapped assigned promise", "await 0; globalThis.ompEchoItems = Promise.resolve(42)"],
+		[
+			"a destructuring assignment in its required parentheses",
+			"let continuumA; ({ a: continuumA } = { a: 1, b: 2 });",
+		],
+		["a trailing sequence of assignments", "globalThis.continuumEchoItems = 1, globalThis.continuumA = 2"],
+		["an expression followed by a declaration", "42; const continuumEchoAfter = 1;"],
+		["an assigned promise", "globalThis.continuumEchoItems = Promise.resolve(42)"],
+		["an async-wrapped assigned promise", "await 0; globalThis.continuumEchoItems = Promise.resolve(42)"],
 	])("returns nothing for %s", async (_label, code) => {
 		expect(await run(code)).toBeUndefined();
 	});
 
 	it.each<[string, unknown]>([
-		["(globalThis.ompEchoParen = 9)", 9],
+		["(globalThis.continuumEchoParen = 9)", 9],
 		['"hello"', "hello"],
-		["(globalThis.ompEchoItems = 1, globalThis.ompA = 2)", 2],
-		["globalThis.ompEchoItems = 1, 3", 3],
-		["await 0; if (true) return 7; const ompEchoAfter = 1;", 7],
+		["(globalThis.continuumEchoItems = 1, globalThis.continuumA = 2)", 2],
+		["globalThis.continuumEchoItems = 1, 3", 3],
+		["await 0; if (true) return 7; const continuumEchoAfter = 1;", 7],
 	])("still returns the completion of %s", async (code, expected) => {
 		expect(await run(code)).toBe(expected);
 	});
@@ -125,7 +128,7 @@ describe("JS console output", () => {
 
 	it.each(["", "await 0; "])("reports rejected assigned promises as run errors with prefix %j", async prefix => {
 		await expect(
-			run(`${prefix}globalThis.ompEchoItems = Promise.reject(new Error('assignment failed'))`),
+			run(`${prefix}globalThis.continuumEchoItems = Promise.reject(new Error('assignment failed'))`),
 		).rejects.toThrow("assignment failed");
 	});
 

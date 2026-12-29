@@ -1,5 +1,5 @@
 import type { TurndownNode, TurndownPlugin, TurndownServiceLike } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Elements named `name` below `node` in document order, not descending into nested tables. */
 function descendantElements(node: TurndownNode, name: string, limit = Number.POSITIVE_INFINITY): TurndownNode[] {

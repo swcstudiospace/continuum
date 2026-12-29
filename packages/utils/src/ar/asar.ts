@@ -12,7 +12,7 @@ import {
 } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ASAR_HEADER_DECODER = new TextDecoder("utf-8", { fatal: true });
 const ASAR_HEADER_ENCODER = new TextEncoder();

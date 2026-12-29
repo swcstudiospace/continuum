@@ -165,7 +165,7 @@ impl Cache {
 			let state =
 				(DirIgnores::source_names(dir.names, CACHED_SOURCES), &mut *session, &mut *scratch);
 			let unchanged =
-				omp_continuum::drive(state, |(mut pending, session, scratch)| async move {
+				continuum_kernel::drive(state, |(mut pending, session, scratch)| async move {
 					let Some((index, name)) = pending.next() else {
 						return std::ops::ControlFlow::Break(true);
 					};

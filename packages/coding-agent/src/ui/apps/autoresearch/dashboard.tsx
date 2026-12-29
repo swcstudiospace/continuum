@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The autoresearch dashboard: a widget above the composer (one line of run
  * counts, the running baseline, or the expanded summary with the latest runs)
@@ -6,12 +6,12 @@
  * metric per run and every run of the segment.
  *
  * The terminal shows both as text dashboards painted from the runtime (the
- * `omp.widget.autoresearch` and `omp.app.autoresearch` looks); the sheet
+ * `continuum.widget.autoresearch` and `continuum.app.autoresearch` looks); the sheet
  * scrolls with ↑/↓ j/k PgUp PgDn g G and closes with Esc or q.
  */
-import { type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { TspScrollBy, TspSpan, TspTableColumn, TspText } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { TspScrollBy, TspSpan, TspTableColumn, TspText } from "@swcstudio/continuum-wire";
 import {
 	currentResults,
 	findBaselineMetric,
@@ -38,9 +38,9 @@ import {
 	segmentSummary,
 	statusCounts,
 } from "./model";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-const WIDGET_ROLE = "omp.widget.autoresearch";
+const WIDGET_ROLE = "continuum.widget.autoresearch";
 
 const STATUS_LABEL: Record<ExperimentResult["status"], string> = {
 	keep: "kept",
@@ -293,13 +293,13 @@ function widgetDashboard(runtime: AutoresearchDashboardRuntime, maxRows: number)
 					token="accent"
 					summary={summary}
 					size="md"
-					role="omp.autoresearch.trend"
+					role="continuum.autoresearch.trend"
 				/>
 			)}
 			{visible.length < indexed.length && (
 				<text key="hidden" spans={[span(`… ${indexed.length - visible.length} earlier runs hidden`, "dim")]} />
 			)}
-			<table key="runs" cols={cols} rows={rows} role="omp.autoresearch.runs" />
+			<table key="runs" cols={cols} rows={rows} role="continuum.autoresearch.runs" />
 		</col>
 	);
 }
@@ -309,7 +309,7 @@ function widgetDashboard(runtime: AutoresearchDashboardRuntime, maxRows: number)
 /** Tern's sheet: a large one titled by the experiment's name, then what the sheet is. */
 export function autoresearchSheet(runtime: AutoresearchDashboardRuntime, revision: () => number): SheetAttributes {
 	return {
-		role: "omp.overlay.autoresearch",
+		role: "continuum.overlay.autoresearch",
 		anchor: "bottom",
 		size: "lg",
 		head: (): TspSpan[] => {
@@ -373,7 +373,7 @@ export function AutoresearchSheet(props: AutoresearchSheetProps): JSXNode {
 	return (
 		<col
 			gap="md"
-			role="omp.app.autoresearch"
+			role="continuum.app.autoresearch"
 			scroll={scroll}
 			term={term}
 			onKey={onKey}
@@ -382,7 +382,7 @@ export function AutoresearchSheet(props: AutoresearchSheetProps): JSXNode {
 			}}
 		>
 			{() => (revision(), sheetBody(runtime, now))}
-			<row key="actions" role="omp.actions" gap="sm" align="center">
+			<row key="actions" role="continuum.actions" gap="sm" align="center">
 				<spacer grow={1} />
 				<ActionButton id="close" label="Close" title="Close  esc" keys={["escape"]} />
 			</row>
@@ -444,13 +444,13 @@ function sheetBody(runtime: AutoresearchDashboardRuntime, now: () => number): JS
 				token="accent"
 				summary={[span(`${state.metricName} per run, ${state.bestDirection} is better`)]}
 				size="md"
-				role="omp.autoresearch.trend"
+				role="continuum.autoresearch.trend"
 			/>,
 		);
 	}
 	children.push(sheetRuns(runtime, indexed));
 	if (archived > 0) {
-		children.push(<text key="archived" spans={[span(archivedNote(archived))]} role="omp.autoresearch.note" />);
+		children.push(<text key="archived" spans={[span(archivedNote(archived))]} role="continuum.autoresearch.note" />);
 	}
 	return children;
 }
@@ -470,9 +470,9 @@ function sheetIntro(runtime: AutoresearchDashboardRuntime, segmented: boolean): 
 	if (state.maxExperiments !== null) meta.push(span("  ·  "), span(`${state.maxExperiments} runs per segment`));
 	if (state.branch) meta.push(span("  ·  "), span(replaceTabs(state.branch), "mono"));
 	return (
-		<col key="intro" gap="xs" role="omp.autoresearch.intro">
-			{goal && <text key="goal" text={replaceTabs(goal)} wrap="word" role="omp.autoresearch.goal" />}
-			<text key="meta" spans={meta} truncate="end" role="omp.autoresearch.meta" />
+		<col key="intro" gap="xs" role="continuum.autoresearch.intro">
+			{goal && <text key="goal" text={replaceTabs(goal)} wrap="word" role="continuum.autoresearch.goal" />}
+			<text key="meta" spans={meta} truncate="end" role="continuum.autoresearch.meta" />
 		</col>
 	);
 }
@@ -483,10 +483,14 @@ function sheetNow(runtime: AutoresearchDashboardRuntime, now: () => number): JSX
 	const running = runtime.runningExperiment;
 	if (running) {
 		return (
-			<row key="now" gap="sm" align="center" role="omp.autoresearch.running" tone="pending">
+			<row key="now" gap="sm" align="center" role="continuum.autoresearch.running" tone="pending">
 				<spinner label={[span("Running")]} tone="pending" />
 				<elapsed age={now() - running.startedAt} format="short" />
-				<text spans={[span(replaceTabs(running.command), "mono")]} truncate="end" role="omp.autoresearch.command" />
+				<text
+					spans={[span(replaceTabs(running.command), "mono")]}
+					truncate="end"
+					role="continuum.autoresearch.command"
+				/>
 			</row>
 		);
 	}
@@ -500,12 +504,12 @@ function sheetNow(runtime: AutoresearchDashboardRuntime, now: () => number): JSX
 		);
 	}
 	return (
-		<row key="now" gap="md" align="center" role="omp.autoresearch.pending" tone="warning">
+		<row key="now" gap="md" align="center" role="continuum.autoresearch.pending" tone="warning">
 			<text spans={result} truncate="end" />
 			<text
 				spans={[span("Log it with "), span("log_experiment", "mono"), span(" before the next run")]}
 				truncate="end"
-				role="omp.autoresearch.next"
+				role="continuum.autoresearch.next"
 			/>
 		</row>
 	);
@@ -523,10 +527,10 @@ function sheetEmpty(runtime: AutoresearchDashboardRuntime, archived: number): JS
 					]
 				: ["No experiments logged yet", "Turn autoresearch mode on to start measuring."];
 	return (
-		<col key="empty" gap="xs" align="center" role="omp.autoresearch.empty">
-			<text spans={[span(title)]} role="omp.autoresearch.empty.title" />
-			<text spans={[span(detail)]} wrap="word" role="omp.autoresearch.empty.detail" />
-			{archived > 0 && <text spans={[span(archivedNote(archived))]} role="omp.autoresearch.note" />}
+		<col key="empty" gap="xs" align="center" role="continuum.autoresearch.empty">
+			<text spans={[span(title)]} role="continuum.autoresearch.empty.title" />
+			<text spans={[span(detail)]} wrap="word" role="continuum.autoresearch.empty.detail" />
+			{archived > 0 && <text spans={[span(archivedNote(archived))]} role="continuum.autoresearch.note" />}
 		</col>
 	);
 }
@@ -539,16 +543,16 @@ function Stat(props: {
 	readonly children: JSXNode;
 }) {
 	return (
-		<col key={props.id} role="omp.autoresearch.stat">
-			<text text={props.label} role="omp.autoresearch.stat.k" />
-			<text spans={props.value} wrap="none" truncate="end" role="omp.autoresearch.stat.v" />
+		<col key={props.id} role="continuum.autoresearch.stat">
+			<text text={props.label} role="continuum.autoresearch.stat.k" />
+			<text spans={props.value} wrap="none" truncate="end" role="continuum.autoresearch.stat.v" />
 			{props.children}
 		</col>
 	);
 }
 
 const statDetail = (spans: TspSpan[]): JSXNode => (
-	<text spans={spans} truncate="end" role="omp.autoresearch.stat.sub" />
+	<text spans={spans} truncate="end" role="continuum.autoresearch.stat.sub" />
 );
 
 /** Best, baseline, confidence and the run tally, then the secondary metrics at the best run. */
@@ -622,8 +626,8 @@ function sheetStats(runtime: AutoresearchDashboardRuntime, current: readonly Exp
 	}
 
 	return (
-		<col key="summary" role="omp.autoresearch.summary">
-			<row role="omp.autoresearch.stats">
+		<col key="summary" role="continuum.autoresearch.summary">
+			<row role="continuum.autoresearch.stats">
 				{bestTile}
 				<Stat
 					id="baseline"
@@ -664,13 +668,13 @@ function sheetStats(runtime: AutoresearchDashboardRuntime, current: readonly Exp
 							},
 						]}
 						size="sm"
-						role="omp.autoresearch.tally"
+						role="continuum.autoresearch.tally"
 					/>
 					{statDetail(tally)}
 				</Stat>
 			</row>
 			{secondary.length > 0 && (
-				<text key="secondary" spans={secondary} truncate="end" role="omp.autoresearch.secondary" />
+				<text key="secondary" spans={secondary} truncate="end" role="continuum.autoresearch.secondary" />
 			)}
 		</col>
 	);
@@ -739,5 +743,5 @@ function sheetRuns(runtime: AutoresearchDashboardRuntime, indexed: readonly Inde
 			});
 			return { id: String(index), cells };
 		});
-	return <table key="runs" cols={cols} rows={rows} role="omp.autoresearch.runs" />;
+	return <table key="runs" cols={cols} rows={rows} role="continuum.autoresearch.runs" />;
 }

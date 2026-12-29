@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { shortenPath, TRUNCATE_LENGTHS } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { setWorktreesDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { shortenPath, TRUNCATE_LENGTHS } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { setWorktreesDir } from "@swcstudio/continuum-utils";
 import { clearWorktrees, listWorktrees } from "../../src/cli/worktree-cli";
 import { Settings } from "../../src/config/settings";
 import * as client from "../../src/ovnfs/client";
@@ -127,13 +127,13 @@ describe("session worktree helpers (real git and ovnfs checkouts)", () => {
 	const branch = "wt/test-session";
 
 	beforeEach(async () => {
-		root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-session-wt-")));
+		root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-session-wt-")));
 		repo = path.join(root, "repo");
 		const mount = path.join(root, "mnt");
 		await fs.mkdir(repo);
-		savedEnv = process.env.OMP_WORKTREE_DIR;
+		savedEnv = process.env.CONTINUUM_WORKTREE_DIR;
 		savedCwd = process.cwd();
-		delete process.env.OMP_WORKTREE_DIR;
+		delete process.env.CONTINUUM_WORKTREE_DIR;
 		setWorktreesDir(path.join(root, "wt"));
 		git(repo, "init", "-q", "-b", "main");
 		git(repo, "config", "core.autocrlf", "false");
@@ -182,8 +182,8 @@ describe("session worktree helpers (real git and ovnfs checkouts)", () => {
 		vi.restoreAllMocks();
 		process.chdir(savedCwd);
 		setWorktreesDir(undefined);
-		if (savedEnv === undefined) delete process.env.OMP_WORKTREE_DIR;
-		else process.env.OMP_WORKTREE_DIR = savedEnv;
+		if (savedEnv === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+		else process.env.CONTINUUM_WORKTREE_DIR = savedEnv;
 		await fs.rm(root, { recursive: true, force: true });
 	});
 

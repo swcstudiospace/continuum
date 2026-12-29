@@ -1,5 +1,5 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * One `task.agentCompactionThresholdOverrides` or `compaction.modelThresholds`

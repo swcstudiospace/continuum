@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { aggregatePerfDir } from "@oh-my-pi/pi-coding-agent/perf/aggregate";
-import type { PerfStall, PerfWindow } from "@oh-my-pi/pi-coding-agent/perf/protocol";
-import { loadPerfReport, parsePerfReportDays } from "@oh-my-pi/pi-coding-agent/perf/report";
-import { walPath } from "@oh-my-pi/pi-coding-agent/perf/wal";
+import { aggregatePerfDir } from "@swcstudio/continuum-coding-agent/perf/aggregate";
+import type { PerfStall, PerfWindow } from "@swcstudio/continuum-coding-agent/perf/protocol";
+import { loadPerfReport, parsePerfReportDays } from "@swcstudio/continuum-coding-agent/perf/report";
+import { walPath } from "@swcstudio/continuum-coding-agent/perf/wal";
 
 const NOW = Date.UTC(2026, 11, 9, 12);
 const DAY_MS = 86_400_000;
@@ -18,7 +18,7 @@ function window(thread: string, at: number, stacks: Record<string, number>, stal
 let dir: string;
 
 beforeEach(async () => {
-	dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-perf-report-"));
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-perf-report-"));
 });
 
 afterEach(async () => {

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "bun:test";
-import { Event, parseHTML } from "@oh-my-pi/pi-utils/dom";
+import { Event, parseHTML } from "@swcstudio/continuum-utils/dom";
 import { ART, rampsOf } from "../extension/overlay/art";
 import { Pointer } from "../extension/overlay/pointer";
 

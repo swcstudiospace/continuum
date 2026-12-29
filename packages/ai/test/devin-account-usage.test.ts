@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { gzipSync } from "node:zlib";
-import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import type { UsageFetchParams, UsageLimit, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { devinUsageProvider } from "@oh-my-pi/pi-ai/usage/devin";
+import { matchesUsageAccount } from "@swcstudio/continuum-ai/auth/usage-report";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import type { UsageFetchParams, UsageLimit, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { devinUsageProvider } from "@swcstudio/continuum-ai/usage/devin";
 import {
 	BillingStrategy,
 	DevinPlanInfoSchema,
@@ -16,8 +16,8 @@ import {
 	TeamsTier,
 	TimestampSchema,
 	UserStatusSchema,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, fromBinary, type InferMessage, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, fromBinary, type InferMessage, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 
 const USER_STATUS_URL = "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus";
 const PLAN_START_MS = 1_767_225_600_000;
@@ -210,7 +210,7 @@ describe("Devin account usage", () => {
 	});
 
 	test("encodes the credential by its shape, whichever way it is stored", async () => {
-		// OMP's Devin login stores the bare session token as an API key; legacy
+		// CONTINUUM's Devin login stores the bare session token as an API key; legacy
 		// Windsurf keys can be stored as either kind and are rejected when prefixed.
 		const payload = userStatusPayload({ planName: "Devin Pro" }, { userId: "user-1" });
 		const sent = async (token: string, type: "oauth" | "api_key") => {

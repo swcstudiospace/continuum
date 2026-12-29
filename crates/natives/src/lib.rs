@@ -1,4 +1,4 @@
-//! Native utilities exported via N-API for the omp toolchain.
+//! Native utilities exported via N-API for the continuum toolchain.
 //!
 //! # Overview
 //! High-performance primitives for clipboard access, grep, file discovery,
@@ -7,7 +7,7 @@
 //!
 //! # Example
 //! ```ignore
-//! use pi_natives::text::visible_width;
+//! use continuum_natives::text::visible_width;
 //!
 //! let width = visible_width("hello");
 //! assert_eq!(width, 5);
@@ -104,7 +104,7 @@ pub mod vcs;
 #[cfg(not(target_family = "wasm"))]
 pub mod web;
 #[cfg(not(target_family = "wasm"))]
-pub use omp_ast::language;
+pub use continuum_ast::language;
 
 #[cfg(not(target_family = "wasm"))]
 pub mod power;
@@ -236,7 +236,7 @@ fn probe_spawnable_workers(target: usize) -> usize {
 	let _ = (0..target).try_for_each(|_| {
 		let keep = Arc::clone(&keep_running);
 		match std::thread::Builder::new().spawn(move || {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(keep.load(Ordering::Relaxed)) {
 					return Some(());
 				}
@@ -283,12 +283,12 @@ fn configure_rayon_pool() {
 			.num_threads(threads)
 			.build_global(),
 		RayonPoolPlan::SkipGlobalPool => {
-			omp_shell::set_rayon_global_pool_available(false);
+			continuum_shell::set_rayon_global_pool_available(false);
 			return;
 		},
 	};
 	if result.is_ok() {
-		omp_shell::set_rayon_global_pool_available(true);
+		continuum_shell::set_rayon_global_pool_available(true);
 	}
 }
 
@@ -322,14 +322,14 @@ fn create_windows_napi_tokio_runtime() -> Option<tokio::runtime::Runtime> {
 
 /// Size of the post-link version stamp slot, including magic and NUL padding.
 const VERSION_STAMP_LEN: usize = 64;
-/// Length of the `PI_NATIVES_VERSION_STAMP:` magic prefix.
-const VERSION_STAMP_MAGIC_LEN: usize = 25;
+/// Length of the `CONTINUUM_NATIVES_VERSION_STAMP:` magic prefix.
+const VERSION_STAMP_MAGIC_LEN: usize = 32;
 
 /// Build the placeholder at compile time so the magic bytes exist exactly once
 /// in the binary (inside [`VERSION_STAMP`]) — a second copy (e.g. a literal
 /// used for comparison) would make the stamp tool's search ambiguous.
 const fn version_stamp_placeholder() -> [u8; VERSION_STAMP_LEN] {
-	let magic = b"PI_NATIVES_VERSION_STAMP:";
+	let magic = b"CONTINUUM_NATIVES_VERSION_STAMP:";
 	assert!(magic.len() == VERSION_STAMP_MAGIC_LEN);
 	copy_from(magic, 0, [0u8; VERSION_STAMP_LEN])
 }
@@ -362,7 +362,7 @@ static VERSION_STAMP: [u8; VERSION_STAMP_LEN] = version_stamp_placeholder();
 /// `package.json#version` so a `.node` from another release fails at load time
 /// with an actionable error instead of a later `<sym> is not a function` crash.
 #[napi(js_name = "__piNativesBuildVersion")]
-pub fn pi_natives_build_version() -> Option<String> {
+pub fn continuum_natives_build_version() -> Option<String> {
 	let base = (&raw const VERSION_STAMP).cast::<u8>();
 	// Byte-wise volatile reads: the optimizer must not fold the compile-time
 	// (unstamped) contents, and `[u8; N]` is not volatile-compatible as a whole.
@@ -381,11 +381,11 @@ pub fn pi_natives_build_version() -> Option<String> {
 /// Native module entry point: install crash diagnostics before any tool can
 /// invoke a panicking or allocating native call, and make the programs the
 /// shell starts for the model the out-of-memory killer's first pick
-/// ([`omp_builtins::oom`]), not the host. This runs during `.node`
+/// ([`continuum_builtins::oom`]), not the host. This runs during `.node`
 /// load, while the dynamic-loader lock is held, so it MUST NOT spawn threads —
 /// the Tokio runtime is installed afterwards on Windows by
-/// [`omp_install_tokio_runtime`], which the JS loader calls once `dlopen` has
-/// returned.
+/// [`continuum_install_tokio_runtime`], which the JS loader calls once `dlopen`
+/// has returned.
 ///
 /// On Windows, the custom Tokio runtime is host-sized to prevent aborts under
 /// memory limits (see [`create_windows_napi_tokio_runtime`]). Non-Windows
@@ -397,12 +397,12 @@ fn init_native_module() {
 	#[cfg(not(target_family = "wasm"))]
 	{
 		crash_handler::install();
-		omp_builtins::oom::enable();
+		continuum_builtins::oom::enable();
 	}
 }
 
-/// Guards [`omp_install_tokio_runtime`] so the runtime is built at most once
-/// per process even if the loader invokes it more than once.
+/// Guards [`continuum_install_tokio_runtime`] so the runtime is built at most
+/// once per process even if the loader invokes it more than once.
 #[cfg(target_os = "windows")]
 static TOKIO_RUNTIME_INSTALLED: AtomicBool = AtomicBool::new(false);
 
@@ -429,9 +429,9 @@ static TOKIO_RUNTIME_INSTALLED: AtomicBool = AtomicBool::new(false);
 /// spawnable, patched Rayon callsites stay sequential rather than registering a
 /// current-thread-only global pool that cannot steal work from later native
 /// calls. Idempotent.
-#[napi(js_name = "__ompInstallTokioRuntime")]
+#[napi(js_name = "__continuumInstallTokioRuntime")]
 #[allow(clippy::missing_const_for_fn, reason = "napi macro is incompatible with const fn")]
-pub fn omp_install_tokio_runtime() {
+pub fn continuum_install_tokio_runtime() {
 	#[cfg(target_os = "windows")]
 	if TOKIO_RUNTIME_INSTALLED.swap(true, Ordering::SeqCst) {
 		return;

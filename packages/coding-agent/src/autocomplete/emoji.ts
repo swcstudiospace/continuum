@@ -1,7 +1,7 @@
 import { findEmojiNameStart, hasEmojiLeftBoundary } from "./tokens";
 import type { AutocompleteItem } from "./autocomplete";
 import buckets from "./data/emojis.json" with { type: "json" };
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Bucket layout: `{ "<first-char>": [["<name>", "<emoji>"], ...] }`, with each
 // bucket pre-sorted by name. Built offline by scripts/build-emojis.py

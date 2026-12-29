@@ -17,7 +17,7 @@ It reflects the current implementation, including partial semantics and metadata
 - [`packages/coding-agent/src/discovery/index.ts`](../packages/coding-agent/src/discovery/index.ts)
 - [`packages/coding-agent/src/discovery/helpers.ts`](../packages/coding-agent/src/discovery/helpers.ts)
 - [`packages/coding-agent/src/discovery/builtin.ts`](../packages/coding-agent/src/discovery/builtin.ts)
-- [`packages/coding-agent/src/discovery/omp-plugins.ts`](../packages/coding-agent/src/discovery/omp-plugins.ts)
+- [`packages/coding-agent/src/discovery/continuum-plugins.ts`](../packages/coding-agent/src/discovery/continuum-plugins.ts)
 - [`packages/coding-agent/src/discovery/builtin-defaults.ts`](../packages/coding-agent/src/discovery/builtin-defaults.ts)
 - [`packages/coding-agent/src/discovery/agents.ts`](../packages/coding-agent/src/discovery/agents.ts)
 - [`packages/coding-agent/src/sdk.ts`](../packages/coding-agent/src/sdk.ts)
@@ -66,14 +66,14 @@ Consequence: precedence and deduplication are **name-based only**. Two different
 
 ### Native provider (`builtin.ts`)
 
-Loads `.omp` rules from:
+Loads `.continuum` rules from:
 
-- project rules: `<cwd>/.omp/rules/*.{md,mdc}` when the cwd's `.omp/` directory is non-empty
+- project rules: `<cwd>/.continuum/rules/*.{md,mdc}` when the cwd's `.continuum/` directory is non-empty
 - user rules: `<active-native-agent-dir>/rules/*.{md,mdc}`
 - sticky user rule: `<active-native-agent-dir>/RULES.md`
-- sticky project rule: `RULES.md` from the nearest non-empty `.omp/` directory selected while walking from cwd toward the repository root; Continuum does not continue farther when that directory lacks the file
+- sticky project rule: `RULES.md` from the nearest non-empty `.continuum/` directory selected while walking from cwd toward the repository root; Continuum does not continue farther when that directory lacks the file
 
-The active native agent directory is `~/.omp/agent` by default, follows named profiles, and honors `PI_CODING_AGENT_DIR`.
+The active native agent directory is `~/.continuum/agent` by default, follows named profiles, and honors `CONTINUUM_CODING_AGENT_DIR`.
 
 Normalization:
 
@@ -136,7 +136,7 @@ Within a provider, item order comes from `loadFilesFromDir` glob result ordering
 
 Notable source-order differences:
 
-- `native` appends project `.omp/rules`, user `~/.omp/agent/rules`, user `RULES.md`, then nearest project `RULES.md`.
+- `native` appends project `.continuum/rules`, user `~/.continuum/agent/rules`, user `RULES.md`, then nearest project `RULES.md`.
 - `omp-plugins` appends `rules/` results per configured extension package root.
 - `agents` appends project-walk `.agent`/`.agents` rule dirs before user home dirs.
 - `builtin-defaults` uses the embedded rule source order.

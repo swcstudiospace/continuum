@@ -1,8 +1,8 @@
 {
   "type": "module",
-  "name": "@oh-my-pi/pi-mnemopi",
+  "name": "@swcstudio/continuum-mnemopi",
   "version": "19.8.15",
-  "description": "Local SQLite memory engine for omp agents",
+  "description": "Local SQLite memory engine for continuum agents",
   "homepage": "https://github.com/swcstudiospace/continuum",
   "author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
   "contributors": [
@@ -39,11 +39,11 @@
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
   },
   "dependencies": {
-    "@oh-my-pi/pi-ai": "catalog:",
-    "@oh-my-pi/pi-catalog": "catalog:",
-    "@oh-my-pi/pi-continuum": "catalog:",
-    "@oh-my-pi/pi-natives": "catalog:",
-    "@oh-my-pi/pi-utils": "catalog:"
+    "@swcstudio/continuum-ai": "catalog:",
+    "@swcstudio/continuum-catalog": "catalog:",
+    "@swcstudio/continuum-kernel": "catalog:",
+    "@swcstudio/continuum-natives": "catalog:",
+    "@swcstudio/continuum-utils": "catalog:"
   },
   "peerDependencies": {
     "fastembed": "3.0.0",

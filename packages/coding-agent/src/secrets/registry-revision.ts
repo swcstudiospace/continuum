@@ -5,7 +5,7 @@
  * can never leave a stale result in place — there is no separate invalidation
  * step to forget.
  */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export class RegistryRevision {
 	value = 0;

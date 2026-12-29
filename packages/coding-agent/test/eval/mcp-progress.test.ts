@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import type { EvalStatusEvent, EvalToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
-import type { MCPProgress } from "@oh-my-pi/pi-coding-agent/tools/mcp-progress";
-import { setAgentDir, TempDir, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolUpdateCallback } from "@swcstudio/continuum-agent-core";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { callSessionTool } from "@swcstudio/continuum-coding-agent/eval/js/tool-bridge";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import type { EvalStatusEvent, EvalToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/eval";
+import type { MCPProgress } from "@swcstudio/continuum-coding-agent/tools/mcp-progress";
+import { setAgentDir, TempDir, untilAborted } from "@swcstudio/continuum-utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 
 let temp: TempDir;

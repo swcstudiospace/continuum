@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as blobs from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as blobs from "@swcstudio/continuum-coding-agent/session/blob-store";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const data = Buffer.from("image-bytes");
 
@@ -10,7 +10,7 @@ describe("BlobStore", () => {
 	afterEach(() => vi.restoreAllMocks());
 
 	it("creates the store on demand, never republishes same content, refreshes stale mtimes, repairs torn blobs", async () => {
-		using tempDir = TempDir.createSync("omp-blob-store-dedupe-");
+		using tempDir = TempDir.createSync("continuum-blob-store-dedupe-");
 		const store = new blobs.BlobStore(path.join(tempDir.path(), "blobs"));
 		const { path: blobPath } = store.putSync(data);
 		expect(fs.readFileSync(blobPath)).toEqual(data);
@@ -25,7 +25,7 @@ describe("BlobStore", () => {
 		await store.put(data);
 		expect(fingerprint()).toBe(before);
 
-		// A new reference to an hour-old blob needs a fresh mtime, or a concurrent `omp gc` sweeps it.
+		// A new reference to an hour-old blob needs a fresh mtime, or a concurrent `continuum gc` sweeps it.
 		const old = new Date(Date.now() - 3_600_000);
 		fs.utimesSync(blobPath, old, old);
 		store.putSync(data);
@@ -37,7 +37,7 @@ describe("BlobStore", () => {
 	});
 
 	it("never leaves a partial blob at its hash path when a write is interrupted", () => {
-		using tempDir = TempDir.createSync("omp-blob-store-interrupted-");
+		using tempDir = TempDir.createSync("continuum-blob-store-interrupted-");
 		const realWriteFileSync = fs.writeFileSync;
 		vi.spyOn(fs, "writeFileSync").mockImplementationOnce(
 			(file: fs.PathOrFileDescriptor, written: string | NodeJS.ArrayBufferView) => {
@@ -51,7 +51,7 @@ describe("BlobStore", () => {
 	});
 
 	it("writes a copied display sidecar once without hardlinks and repairs it when torn", () => {
-		using tempDir = TempDir.createSync("omp-blob-store-sidecar-copy-");
+		using tempDir = TempDir.createSync("continuum-blob-store-sidecar-copy-");
 		const store = new blobs.BlobStore(tempDir.path());
 		vi.spyOn(fs, "linkSync").mockImplementation(() => {
 			throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
@@ -71,7 +71,7 @@ describe("terminalBlobFiles", () => {
 	const hash = (bytes: Uint8Array) => new Bun.SHA256().update(bytes).digest("hex");
 
 	it("resolves a stored blob to its canonical path and persists bytes not stored yet", async () => {
-		using tempDir = TempDir.createSync("omp-blob-files-");
+		using tempDir = TempDir.createSync("continuum-blob-files-");
 		const store = new blobs.BlobStore(path.join(tempDir.path(), "blobs"));
 		const files = blobs.terminalBlobFiles(store);
 		const stored = store.putSync(data);
@@ -85,7 +85,7 @@ describe("terminalBlobFiles", () => {
 	});
 
 	it("reads a noted source file while it keeps its size and mtime, else persists the bytes", async () => {
-		using tempDir = TempDir.createSync("omp-blob-files-source-");
+		using tempDir = TempDir.createSync("continuum-blob-files-source-");
 		const store = new blobs.BlobStore(path.join(tempDir.path(), "blobs"));
 		const files = blobs.terminalBlobFiles(store);
 		const bytes = Buffer.from("source-image-bytes");

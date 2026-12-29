@@ -20,7 +20,7 @@
  *   `,` / `}` / `]` / newline.
  */
 
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const QUOTE = 0x22;
 export const SQUOTE = 0x27;

@@ -119,7 +119,7 @@ fn qp_encode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut out = PStr::default();
 	let mut line_len = 0;
 	let mut rest = bytes.as_ref();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!rest.is_empty()) {
 			return Some(());
 		}
@@ -152,7 +152,7 @@ fn qp_decode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let bytes = byte_view(&s).ok_or_else(|| width(i, "subroutine entry"))?;
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut rest = bytes.as_ref();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!rest.is_empty()) {
 			return Some(());
 		}
@@ -166,7 +166,7 @@ fn qp_decode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		}
 		let soft = has_nl && line.ends_with(b"=");
 		if soft { line = &line[..line.len() - 1]; }
-		omp_continuum::unfold(|| match line.split_first() {
+		continuum_kernel::unfold(|| match line.split_first() {
 			Some((&b, tail)) => {
 			if b == b'=' && let Some(&[h, l]) = tail.first_chunk::<2>()
 				&& let (Some(h), Some(l)) = (char::from(h).to_digit(16), char::from(l).to_digit(16)) {
@@ -429,7 +429,7 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let (v, data, mut state) = state_arg(i, &args)?;
 	let file = arg(&args, 1);
 	if let Some(io) = digest_handle(i, &file) {
-		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 			let s = io.borrow_mut().read(64 * 1024).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
 			if s.is_empty() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -445,7 +445,7 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		if matches!(state.alg, Algo::Md5) { return Err(i.die_msg(format!("Bad filehandle: {}", file.to_string_lossy()))); }
 		if file.bytes == b"-" {
 			let io = i.handle("main::STDIN", false).ok_or_else(|| i.die_msg("Bad filehandle: STDIN"))?;
-			match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 				let bytes = io.borrow_mut().read(16 * 1024).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
 				if bytes.is_empty() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -463,7 +463,7 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			let mut cr = false;
 			let mut normalize = mode == "U";
 			let mut first = true;
-			match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 				let n = input.read(&mut buf).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
 				if n == 0 { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -480,7 +480,7 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 					let mut rest = block;
 					if cr && rest.first() == Some(&b'\n') { rest = &rest[1..]; }
 					cr = false;
-					omp_continuum::unfold(|| match memchr::memchr(b'\r', rest) {
+					continuum_kernel::unfold(|| match memchr::memchr(b'\r', rest) {
 						Some(at) => {
 						state.append(&rest[..at]);
 						state.append(b"\n");
@@ -553,7 +553,7 @@ fn digest_load(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let bytes = if name.is_empty() || name.bytes == b"-" {
 		let Some(stdin) = i.handle("main::STDIN", false) else { return Ok(Ret::One(Value::Undef)); };
 		let mut data = Vec::new();
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let Ok(piece) = stdin.borrow_mut().read(8192) else { return Some(std::ops::ControlFlow::Break(Ok(Ret::One(Value::Undef)))); };
 			if piece.is_empty() { return Some(std::ops::ControlFlow::Continue(())); }
 			data.extend_from_slice(&piece.bytes);

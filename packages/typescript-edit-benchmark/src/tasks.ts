@@ -8,7 +8,7 @@
 /// <reference types="./bun-imports.d.ts" />
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface EditTask {
 	id: string;

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { recoverOrphanedBackups } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage, MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { recoverOrphanedBackups } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage, MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
 
 const fsError = (code: string, message: string) => Object.assign(new Error(message), { code });
 const isTempReplace = (source: string, target: string) => source.includes(".tmp") && target.endsWith(".jsonl");
@@ -38,7 +38,7 @@ class FailingRenameStorage extends FileSessionStorage {
 
 let dir: string;
 beforeEach(() => {
-	dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-eperm-"));
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-eperm-"));
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 const leftovers = () => fs.readdirSync(dir).filter(name => name.endsWith(".tmp") || name.endsWith(".bak"));

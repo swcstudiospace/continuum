@@ -152,7 +152,7 @@ impl PieceMatcher {
 			self.root_goto[usize::from(self.edge_bytes[i])] = child;
 			queue.push_back(child);
 		});
-		omp_continuum::unfold(|| match queue.pop_front() {
+		continuum_kernel::unfold(|| match queue.pop_front() {
 			Some(u) => {
 				let fail = self.states[u as usize].fail;
 				self.states[u as usize].out_len = if terminal[u as usize] {
@@ -209,7 +209,7 @@ impl PieceMatcher {
 	#[inline]
 	fn advance(&self, state: u32, b: u8) -> u32 {
 		let mut at = state;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at == 0 {
 				return Some(self.root_goto[usize::from(b)]);
 			}
@@ -241,7 +241,7 @@ impl Iterator for Matches<'_> {
 
 	#[inline]
 	fn next(&mut self) -> Option<usize> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let st = &self.vocab.states[self.at as usize];
 			let len = st.out_len;
 			self.at = st.dict;
@@ -432,7 +432,7 @@ impl<'a> Cursor<'a> {
 	fn varint(&mut self) -> usize {
 		let mut value = 0usize;
 		let mut shift = 0u32;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let byte = self.u8();
 			value |= usize::from(byte & 0x7f) << shift;
 			if byte & 0x80 == 0 {

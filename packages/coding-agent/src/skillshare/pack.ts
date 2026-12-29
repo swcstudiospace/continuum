@@ -9,12 +9,17 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, parseFrontmatter } from "@oh-my-pi/pi-utils";
-import { SKILL_DEFAULT_IGNORES, SKILL_LIMITS, SKILL_NAME_MAX, SKILL_NAME_RE } from "@oh-my-pi/pi-wire/skillshare";
+import { isEnoent, parseFrontmatter } from "@swcstudio/continuum-utils";
+import {
+	SKILL_DEFAULT_IGNORES,
+	SKILL_LIMITS,
+	SKILL_NAME_MAX,
+	SKILL_NAME_RE,
+} from "@swcstudio/continuum-wire/skillshare";
 import { validateAgentSkillFrontmatter } from "../discovery/agent-plugin-format";
 import { CREDENTIAL_PATTERNS } from "../secrets/patterns";
 import { type TarEntry, writeTar } from "./tar";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface PackedFile {
 	path: string;
@@ -82,7 +87,7 @@ interface RegistryFrontmatter {
 	description: string;
 }
 
-/** Agent Skills spec validation plus the registry's stricter rules (see `@oh-my-pi/pi-wire/skillshare`). */
+/** Agent Skills spec validation plus the registry's stricter rules (see `@swcstudio/continuum-wire/skillshare`). */
 function validateRegistryFrontmatter(frontmatter: Record<string, unknown>): RegistryFrontmatter {
 	const rawName = typeof frontmatter.name === "string" ? frontmatter.name : "";
 	// The package id comes from `name`, not the checkout directory (CI clones

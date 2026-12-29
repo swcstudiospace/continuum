@@ -1,25 +1,25 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import {
 	IndexedSessionStorage,
 	type SessionStorageBackend,
-} from "@oh-my-pi/pi-coding-agent/session/indexed-session-storage";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+} from "@swcstudio/continuum-coding-agent/session/indexed-session-storage";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
 import {
 	SessionManager,
 	SessionPersistenceIndeterminateError,
 	type SessionPersistenceNotice,
-} from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	FileSessionStorage,
 	MemorySessionStorage,
 	type SessionStorageWriter,
 	type WriteTextAtomicOptions,
-} from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import type { SessionTitleUpdate } from "@oh-my-pi/pi-coding-agent/session/session-title-slot";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-storage";
+import type { SessionTitleUpdate } from "@swcstudio/continuum-coding-agent/session/session-title-slot";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
@@ -370,7 +370,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 		{ path: "an atomic rewrite (compaction, branch, entry discard)", tornTail: false },
 		{ path: "the synchronous rewrite an append runs on a session that needs repair", tornTail: true },
 	])("keeps another writer's entries in the file it owns after $path", async ({ tornTail }) => {
-		using tempDir = TempDir.createSync("omp-session-rewrite-conflict-");
+		using tempDir = TempDir.createSync("continuum-session-rewrite-conflict-");
 		const { file } = await createSession(tempDir.path());
 		// A torn line makes the next append replace the whole file.
 		if (tornTail) await fs.appendFile(file, '{"type":"message"\n');
@@ -409,7 +409,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 	}
 
 	it("moves to a sibling instead of re-serializing forever when a writer without the lease races every retry", async () => {
-		using tempDir = TempDir.createSync("omp-session-rewrite-raced-");
+		using tempDir = TempDir.createSync("continuum-session-rewrite-raced-");
 		const { file } = await createSession(tempDir.path());
 		const storage = new RacedStorage();
 		const ours = await openFile(file, tempDir.path(), storage);
@@ -460,7 +460,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 	});
 
 	it("recreates a session file deleted under its open append writer instead of appending to the orphan", async () => {
-		using tempDir = TempDir.createSync("@omp-session-deleted-under-writer-");
+		using tempDir = TempDir.createSync("@continuum-session-deleted-under-writer-");
 		const { file } = await createSession(tempDir.path());
 		const storage = new FileSessionStorage();
 		const ours = await openFile(file, tempDir.path(), storage);
@@ -469,7 +469,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 		const held = "our turn before the delete";
 		ours.appendMessage(userTurn(held));
 
-		// Something outside omp deletes the live transcript; the writer's descriptor now names an unlinked inode.
+		// Something outside continuum deletes the live transcript; the writer's descriptor now names an unlinked inode.
 		// One attempt meets the stale size and one republishes the whole transcript; later turns append again.
 		const rewrites = await countFullRewrites(storage, ours, async () => {
 			await fs.unlink(file);
@@ -489,7 +489,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 	});
 
 	it("does not recreate a journal deleted together with its directory, as `/delete` removes a parent's subagent journals", async () => {
-		using tempDir = TempDir.createSync("@omp-session-tree-removed-");
+		using tempDir = TempDir.createSync("@continuum-session-tree-removed-");
 		// A subagent journal lives in its parent session's artifacts directory, which a session delete removes whole.
 		const dir = path.join(tempDir.path(), "deleted-parent-artifacts");
 		const { file } = await createSession(dir);
@@ -527,7 +527,7 @@ describe("SessionManager cross-process rewrite freshness", () => {
 	])(
 		"moves to one sibling instead of writing a file another process owns, on $path",
 		async ({ firstTurns, firstWrite }) => {
-			using tempDir = TempDir.createSync("omp-session-owned-elsewhere-");
+			using tempDir = TempDir.createSync("continuum-session-owned-elsewhere-");
 			const { file: owned, sessionId: ownedId, artifactId } = await createSession(tempDir.path(), "tool output");
 			if (!artifactId) throw new Error("Expected artifact");
 			const ownedBytes = await Bun.file(owned).text();

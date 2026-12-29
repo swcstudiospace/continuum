@@ -1,5 +1,5 @@
 /**
- * Terminal look of the subagents HUD (`col` `omp.hud.subagents`): a blank
+ * Terminal look of the subagents HUD (`col` `continuum.hud.subagents`): a blank
  * row; inset `Subagents` (bold accent) ` · 2 running` (dim) with the
  * hub key dim at the right edge; then the agents as a dim tree, one cell
  * further in: `⟳ Id: description` in accent (the `⟳` muted while the agent
@@ -10,18 +10,24 @@
  * then the dim expander. Every row is cut to the width. Clicks on an agent's
  * rows send `subagents.focus=<id>`, on the expander `subagents.toggle`.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type Hit,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
 import { terminalPaddingX } from "../terminal-padding";
 import { FEED_MODEL_BADGE_WIDTH, previewLine } from "../../../utils/render-utils";
 import { keyLabel } from "../../keys/hints";
 import { type SubagentCall, type SubagentEntry, type SubagentHudModel, subagentLayout } from "../../dock/subagents";
 import { termOf } from "../messages/fill";
 import { styledModelBadge } from "../tools/agent-common";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A running call earns an elapsed marker past this, ms. */
 const ELAPSED_MIN_MS = 5000;
@@ -213,4 +219,4 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 	return { rows, hits };
 }
 
-defineRolePainter("col", "omp.hud.subagents", paintSubagents);
+defineRolePainter("col", "continuum.hud.subagents", paintSubagents);

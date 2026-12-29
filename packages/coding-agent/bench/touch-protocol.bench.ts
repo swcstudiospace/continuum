@@ -1,5 +1,5 @@
 /**
- * Paired folder pulls on a private ovnfs mount: no reporting vs Go → omp daemon → native session.
+ * Paired folder pulls on a private ovnfs mount: no reporting vs Go → continuum daemon → native session.
  * Times the real pull RPC, then the session flush separately. Excludes daemon startup, Go CLI launch,
  * source fixture writes, and journal/diff rendering. Needs a built ovnfs and mount permission.
  *
@@ -8,8 +8,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $ } from "bun";
-import { TouchSession } from "@oh-my-pi/pi-natives";
-import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
+import { TouchSession } from "@swcstudio/continuum-natives";
+import { isRecord, TempDir } from "@swcstudio/continuum-utils";
 import { isolateDaemonForSmokeTest } from "../src/daemon/client";
 import { openDaemonTouch } from "../src/daemon/touch-client";
 import { callSocket, socketFeatures } from "../src/ovnfs/client";

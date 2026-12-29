@@ -2,7 +2,7 @@
 
 use std::{io, path::Path};
 
-use omp_vfs::{CanonicalizeOptions, MissingHandling, ResolveMode};
+use continuum_vfs::{CanonicalizeOptions, MissingHandling, ResolveMode};
 
 use super::{cwd, env, export_tag, failure, isa, one, os, path_value};
 use crate::perl::{
@@ -132,7 +132,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 	let path = if matches!(script.bytes.as_slice(), b"-e" | b"-") {
 		let pwd = cwd(interp);
 		let pwd = interp.host().fs().canonicalize(&pwd).unwrap_or(pwd);
-		omp_vfs::join_path(&pwd, Path::new(&*os(&script.bytes)))
+		continuum_vfs::join_path(&pwd, Path::new(&*os(&script.bytes)))
 	} else {
 		let path = interp.resolve_path(&script.bytes);
 		if interp.host().fs().metadata(&path).is_ok_and(|m| m.is_file()) {
@@ -142,7 +142,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 				let search = env(interp, b"PATH")?;
 				search.bytes.split(|b| *b == b':').find_map(|dir| {
 					let parent = interp.resolve_path(if dir.is_empty() { b"." } else { dir });
-					let candidate = omp_vfs::join_path(&parent, Path::new(&*os(&script.bytes)));
+					let candidate = continuum_vfs::join_path(&parent, Path::new(&*os(&script.bytes)));
 					interp.host().fs().metadata(&candidate).is_ok_and(|m| m.is_file()).then_some(candidate)
 				})
 			};
@@ -151,7 +151,7 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 	};
 	let real = interp.host().fs().canonicalize(&path).unwrap_or_else(|_| path.clone());
 	IntoIterator::into_iter([("Bin", "Dir", "Script", &path), ("RealBin", "RealDir", "RealScript", &real)]).for_each(|(bin, alias, name, path)| {
-		let parent = omp_vfs::parent_path(path).filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+		let parent = continuum_vfs::parent_path(path).filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
 		interp.sv(&format!("FindBin::{bin}")).set(path_value(parent));
 		let slot = interp.glob(&format!("FindBin::{bin}")).scalar.borrow().clone();
 		interp.glob(&format!("FindBin::{alias}")).scalar.replace(slot);
@@ -231,7 +231,7 @@ fn basename(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let (mut name, dir) = split_basename(&path, style);
 	if name.is_empty() { return one(Value::Str(dir)); }
 	let mut end = name.bytes.len();
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(args.iter().skip(1), |suffix| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(args.iter().skip(1), |suffix| -> PResult<std::ops::ControlFlow<_>> {
 		let suffix = interp.read_sv(suffix)?;
 		let suffix = interp.stringify(&suffix)?;
 		if let Some(i) = end.checked_sub(suffix.bytes.len()) {
@@ -277,7 +277,7 @@ fn fileparse(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let style = Style::current(interp);
 	let (mut name, dir) = split_basename(&path, style);
 	let mut suffix = PStr::default();
-	let _ = omp_continuum::try_each(args.iter().skip(1), |pattern| -> PResult<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(args.iter().skip(1), |pattern| -> PResult<std::ops::ControlFlow<_>> {
 		let value = interp.read_sv(pattern)?;
 		let (source, mut flags) = match value {
 			Value::Ref(Ref::Regexp(rx)) => (rx.regex.source().clone(), rx.regex.flags()),
@@ -379,7 +379,7 @@ fn abs2rel(path: PStr, base: PStr) -> PStr {
 	if path == base { return PStr::from_bytes(b"."); }
 	let mut target = path.bytes.split(|b| *b == b'/').filter(|p| !p.is_empty()).peekable();
 	let mut origin = base.bytes.split(|b| *b == b'/').filter(|p| !p.is_empty()).peekable();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(target.peek().is_some() && target.peek() == origin.peek()) {
 			return Some(());
 		} target.next(); origin.next();

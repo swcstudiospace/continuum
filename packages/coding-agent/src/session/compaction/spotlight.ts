@@ -25,13 +25,13 @@ import {
 	type SessionEntry,
 	shakeRegionKey,
 	type Tokenizer,
-} from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import compactFollowupProbe from "../../prompts/spotlight/compact-followup-probe.md" with { type: "text" };
 import compactStateProbe from "../../prompts/spotlight/compact-state-probe.md" with { type: "text" };
 import { SpotlightError, type SpotlightReply, type SpotlightRequest } from "../../spotlight/client";
 import type { SpotlightThinking } from "../../spotlight/types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default target token budget for Spotlight contextual compaction. */
 export const DEFAULT_SPOTLIGHT_COMPACT_TARGET_TOKENS = 64_000;

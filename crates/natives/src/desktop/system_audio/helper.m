@@ -129,7 +129,7 @@ int main(int argc, const char **argv) {
 		// The parent's watchdog deadline may already have consumed a few ms of
 		// startup time. The independent frame limit is for the original consent.
 		if (*end || !framesRemaining || framesRemaining > 300000UL * 48) return 64;
-		samples = dispatch_queue_create("omp.system-audio", DISPATCH_QUEUE_SERIAL);
+		samples = dispatch_queue_create("continuum.system-audio", DISPATCH_QUEUE_SERIAL);
 		// Deadline, or the parent closing stdin (stop, or its exit): pad the
 		// silence through now and end. The hard watchdog enforces the lifetime
 		// even if a write blocks because the parent's reader is suspended.

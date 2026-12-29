@@ -7,16 +7,16 @@ import {
 	AuthStorage,
 	SqliteAuthCredentialStore,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import type { AuthStorageOptions } from "@oh-my-pi/pi-ai/auth/types";
-import { usageCacheIdentity } from "@oh-my-pi/pi-ai/auth/usage-cache";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { alibabaTokenPlanUsageProvider } from "@oh-my-pi/pi-ai/usage/alibaba-token-plan";
-import * as claudeUsage from "@oh-my-pi/pi-ai/usage/claude";
-import { googleAiUltraUsageProvider } from "@oh-my-pi/pi-ai/usage/google-ai-ultra";
-import { stencilUsageProvider } from "@oh-my-pi/pi-ai/usage/stencil";
-import { serializeAlibabaTokenPlanCredential } from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
+} from "@swcstudio/continuum-ai/auth-storage";
+import type { AuthStorageOptions } from "@swcstudio/continuum-ai/auth/types";
+import { usageCacheIdentity } from "@swcstudio/continuum-ai/auth/usage-cache";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import type { UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { alibabaTokenPlanUsageProvider } from "@swcstudio/continuum-ai/usage/alibaba-token-plan";
+import * as claudeUsage from "@swcstudio/continuum-ai/usage/claude";
+import { googleAiUltraUsageProvider } from "@swcstudio/continuum-ai/usage/google-ai-ultra";
+import { stencilUsageProvider } from "@swcstudio/continuum-ai/usage/stencil";
+import { serializeAlibabaTokenPlanCredential } from "@swcstudio/continuum-catalog/wire/alibaba-token-plan";
 
 const claude = claudeUsage.claudeUsageProvider;
 

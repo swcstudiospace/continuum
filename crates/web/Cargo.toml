@@ -1,5 +1,5 @@
 [package]
-name = "omp-web"
+name = "continuum-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 stencil-encoding.workspace = true
 encoding_rs.workspace = true
 flate2.workspace = true

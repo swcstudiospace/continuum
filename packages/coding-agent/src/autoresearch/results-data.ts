@@ -1,5 +1,5 @@
 import type { ExperimentResult, MetricDef, MetricDirection, NumericMetricMap } from "./tool-details";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Format an experiment duration for display. */
 export function formatElapsed(milliseconds: number): string {

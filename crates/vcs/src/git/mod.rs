@@ -213,7 +213,7 @@ fn walk_up(mut current: PathBuf, git_dirs: bool) -> Result<Option<GitRepoInfo>> 
 			is_reftable,
 		}
 	};
-	omp_continuum::unfold(|| -> Option<Result<Option<GitRepoInfo>>> {
+	continuum_kernel::unfold(|| -> Option<Result<Option<GitRepoInfo>>> {
 		let git_entry_path = current.join(".git");
 		// Historically a marker (or its HEAD) that cannot be inspected is
 		// skipped. Only errors *reading a gitfile* affect the whole walk.

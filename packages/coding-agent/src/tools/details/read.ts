@@ -1,5 +1,5 @@
-import type { ToolFileTargets } from "@oh-my-pi/pi-agent-core";
-import type { SummaryResult } from "@oh-my-pi/pi-natives";
+import type { ToolFileTargets } from "@swcstudio/continuum-agent-core";
+import type { SummaryResult } from "@swcstudio/continuum-natives";
 import { formatNumberedLine } from "../hashline-format";
 import { parseLineRanges } from "../line-ranges";
 import type { OutputRows } from "../../edit/store";
@@ -7,7 +7,7 @@ import type { OutputMeta } from "../output-meta-format";
 import type { TruncationResult } from "../streaming-output";
 import type { CfgReadDetails } from "./cfg-render";
 import type { ProcReadDetails } from "./proc-render";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Read result metadata retains truncation statistics, not a second copy of the body. */
 export type ReadTruncationStats = Omit<TruncationResult, "content">;

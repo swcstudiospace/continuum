@@ -1,11 +1,11 @@
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
-import { batch } from "@oh-my-pi/pi-tui";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { presentNarrationAsAnswer } from "@swcstudio/continuum-ai/utils/narration";
+import { batch } from "@swcstudio/continuum-tui";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { formatThinkingForDisplay, hasDisplayableThinking } from "../../session/transcript/thinking-display";
 import type { AssistantView } from "../types";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const STREAMING_REVEAL_FRAME_MS = 1000 / 30;
 export const MIN_STEP = 3;

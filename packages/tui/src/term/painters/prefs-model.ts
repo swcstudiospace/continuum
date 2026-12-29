@@ -4,7 +4,7 @@
  * props (plus the `term` facts a program adds for exact looks). Shared by the
  * `prefs` painter and widget so drawing and keys agree.
  */
-import type { TspPrefsControl, TspPrefsProps, TspPrefsRow, TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspPrefsControl, TspPrefsProps, TspPrefsRow, TspSpan } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import {
@@ -16,7 +16,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal-only facts a program may put on a `prefs` node's `term` prop. */
 export type PrefsTerm = {

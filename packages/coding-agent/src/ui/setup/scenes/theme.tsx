@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Theme: curated looks (follow the terminal, the default dark and light
  * themes, colorblind colors, ANSI-safe), or every installed theme. Moving the
@@ -16,11 +16,11 @@ import {
 	type Signal,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { loadTheme } from "@oh-my-pi/pi-tui/theme/loader";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { loadTheme } from "@swcstudio/continuum-tui/theme/loader";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { fuzzyFilter } from "../../../utils/fuzzy";
 import "../../styles/setup";
 import { fittedListMax } from "../../styles/setup/scenes";
@@ -256,7 +256,7 @@ function ThemePreview(): JSXNode {
 		{ s: "accent", t: "accent" },
 	];
 	return (
-		<col role="omp.setup.theme.preview">
+		<col role="continuum.setup.theme.preview">
 			<text spans={[{ s: "strong", t: "Preview" }]} />
 			<text spans={samples} />
 			<text spans={[{ s: "muted", t: "Status line" }]} />
@@ -297,7 +297,7 @@ export const themeScene: SetupScene = {
 		return {
 			body: (
 				<col
-					role="omp.setup.theme"
+					role="continuum.setup.theme"
 					gap="sm"
 					term={() => ({ maxLines: context.maxLines() })}
 					onKey={key => model.key(key)}
@@ -310,7 +310,7 @@ export const themeScene: SetupScene = {
 					<Show
 						when={model.loading}
 						fallback={
-							<col role="omp.select" term={{ pointer: pointer }}>
+							<col role="continuum.select" term={{ pointer: pointer }}>
 								<list
 									key="list"
 									empty={() => (model.query() ? "No matching items" : "No items")}

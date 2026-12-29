@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, Model } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, Model } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const testContext: Context = { messages: [{ role: "user", content: "hello", timestamp: Date.now() }] };
 

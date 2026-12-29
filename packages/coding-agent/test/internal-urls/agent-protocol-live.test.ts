@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { resetRegisteredArtifactDirsForTests } from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import * as mesh from "@oh-my-pi/pi-coding-agent/irc/mesh";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { resetRegisteredArtifactDirsForTests } from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import * as mesh from "@swcstudio/continuum-coding-agent/irc/mesh";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { readText, sessionJsonl, userMessage } from "../helpers/ucodingagen8";
 
 let tempDir: TempDir;
@@ -74,7 +74,7 @@ function reset() {
 describe("agent:// for agents without a published output", () => {
 	beforeEach(async () => {
 		reset();
-		tempDir = TempDir.createSync("omp-agent-live-");
+		tempDir = TempDir.createSync("continuum-agent-live-");
 		rootSessionFile = path.join(tempDir.path(), "session.jsonl");
 		artifactsDir = rootSessionFile.slice(0, -6);
 		await fs.mkdir(artifactsDir, { recursive: true });

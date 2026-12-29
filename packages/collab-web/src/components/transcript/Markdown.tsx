@@ -1,11 +1,19 @@
-import type { Token } from "@oh-my-pi/pi-utils/marked";
-import { Marked } from "@oh-my-pi/pi-utils/marked";
-import { listMayContinueAt } from "@oh-my-pi/pi-utils/marked-list";
+import type { Token } from "@swcstudio/continuum-utils/marked";
+import { Marked } from "@swcstudio/continuum-utils/marked";
+import { listMayContinueAt } from "@swcstudio/continuum-utils/marked-list";
 import type { ReactNode } from "react";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { escapeHtml } from "../../lib/format";
 import { mathExtension } from "./math";
-import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 function unescapeHtml(raw: string): string {
 	const parseCodePoint = (value: number): string => {

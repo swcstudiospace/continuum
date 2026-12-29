@@ -113,7 +113,7 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 	let mut i = 0;
 	let mut matching = false;
 	// `Break(None)` ends the option words, `Break(Some(_))` fails the builtin.
-	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	let stopped = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let Some(arg) = args.get(i) else {
 			return Ok(std::ops::ControlFlow::Break(None));
 		};
@@ -124,7 +124,7 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 		let arg: &[u8] = if arg.len() == 1 { b"--" } else { arg };
 		let mut k = 1;
 		// `Continue` moves to the next word, `Break` ends the option words.
-		let word = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		let word = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 			if k >= arg.len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -220,7 +220,7 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut local, mut reset, mut list) = (false, false, false);
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(arg) => {
 			if arg.first() != Some(&b'-') || arg.len() == 1 {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -301,7 +301,7 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut cmd: Option<BString> = None;
 	let mut pos = 0;
 	let mut command = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(pos) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest.get(pos) {
 		Some(arg) => {
 			let Some(&sign @ (b'-' | b'+')) = arg.first() else {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -312,7 +312,7 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			let mut at = 1;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if at >= arg.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

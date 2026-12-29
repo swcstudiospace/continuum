@@ -3,12 +3,12 @@
  * surface recovery guidance and a clean `process.exit(1)`, not a raw uncaught `AuthBrokerError`.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AuthBrokerError, MissingApiKeyError } from "@oh-my-pi/pi-ai/error";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { describeAuthBrokerStartupError } from "@oh-my-pi/pi-coding-agent/session/auth-broker-config";
-import { setInteractiveHost } from "@oh-my-pi/pi-utils";
+import { AuthBrokerError, MissingApiKeyError } from "@swcstudio/continuum-ai/error";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { describeAuthBrokerStartupError } from "@swcstudio/continuum-coding-agent/session/auth-broker-config";
+import { setInteractiveHost } from "@swcstudio/continuum-utils";
 
 class ProcessExitSignal extends Error {
 	constructor(readonly code: number) {
@@ -18,7 +18,7 @@ class ProcessExitSignal extends Error {
 }
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
-afterEach(() => clearOmpExtensionCliRoots());
+afterEach(() => clearContinuumExtensionCliRoots());
 
 describe("describeAuthBrokerStartupError", () => {
 	it("turns a broker connection failure into recovery guidance and leaves other errors to the caller", async () => {
@@ -29,9 +29,12 @@ describe("describeAuthBrokerStartupError", () => {
 		// Both recovery routes: start it, or disable it.
 		expect(message).toContain("continuum auth-broker serve");
 		expect(message).toContain("continuum config reset auth.broker.url");
-		expect(message).toContain("OMP_AUTH_BROKER_URL");
+		expect(message).toContain("CONTINUUM_AUTH_BROKER_URL");
 		// A missing-token message passes through unchanged; unrelated errors return null so the caller rethrows.
-		const err = new MissingApiKeyError(undefined, "OMP_AUTH_BROKER_URL is set but no bearer token is available.");
+		const err = new MissingApiKeyError(
+			undefined,
+			"CONTINUUM_AUTH_BROKER_URL is set but no bearer token is available.",
+		);
 		expect(await describeAuthBrokerStartupError(err)).toBe(err.message);
 		expect(await describeAuthBrokerStartupError(new TypeError("nope"))).toBeNull();
 	});

@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { McpRemoteSpec } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { setGeneratedHeader } from "@oh-my-pi/pi-coding-agent/mcp/host/header-policy";
-import { HttpUpstream } from "@oh-my-pi/pi-coding-agent/mcp/host/http-upstream";
+import type { McpRemoteSpec } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { setGeneratedHeader } from "@swcstudio/continuum-coding-agent/mcp/host/header-policy";
+import { HttpUpstream } from "@swcstudio/continuum-coding-agent/mcp/host/http-upstream";
 import { rejectionOf } from "../helpers/rejection";
 import { httpSpec } from "./upstream-support";
 
@@ -67,7 +67,7 @@ describe("setGeneratedHeader", () => {
 describe("header policy of a remote MCP upstream", () => {
 	it("trusts a CA loaded after startup, for direct requests and for origin-locked redirects", async () => {
 		const originalCa = Bun.env.NODE_EXTRA_CA_CERTS;
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-ca-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-ca-"));
 		const caFile = path.join(dir, "ca.pem");
 		const server = Bun.serve({
 			port: 0,

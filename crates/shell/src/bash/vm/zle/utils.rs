@@ -187,7 +187,7 @@ pub fn alignmultiwordleft(ed: &Editor, pos: &mut usize, setpos: bool) -> bool {
 		return false;
 	}
 	loccs -= 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let c = ed.line[loccs];
 		if is_basechar(c) {
 			if setpos {
@@ -215,7 +215,7 @@ pub fn alignmultiwordright(ed: &Editor, pos: &mut usize, setpos: bool) -> bool {
 		return false;
 	}
 	let mut loccs = *pos + 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if loccs >= ed.line.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -544,7 +544,7 @@ pub fn findeol(ed: &Editor) -> usize {
 /// [`findbol`] from position `x`.
 pub fn findbol_at(line: &[char], x: usize) -> usize {
 	let mut x = x.min(line.len());
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(x > 0 && line[x - 1] != '\n') {
 			return Some(());
 		}
@@ -557,7 +557,7 @@ pub fn findbol_at(line: &[char], x: usize) -> usize {
 /// [`findeol`] from position `x`.
 pub fn findeol_at(line: &[char], x: usize) -> usize {
 	let mut x = x.min(line.len());
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(x != line.len() && line[x] != '\n') {
 			return Some(());
 		}
@@ -801,7 +801,7 @@ pub fn upline_by(ed: &mut Editor, n: i64) -> i64 {
 		ed.ls.lastcol = hl_pos(ed.cs - findbol(ed));
 	}
 	ed.cs = findbol(ed);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if n == 0 {
 			return Some(());
 		}
@@ -829,7 +829,7 @@ pub fn downline_by(ed: &mut Editor, n: i64) -> i64 {
 	if ed.ls.lastcol == -1 {
 		ed.ls.lastcol = hl_pos(ed.cs - findbol(ed));
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if n == 0 {
 			return Some(());
 		}
@@ -866,7 +866,7 @@ fn line_col(ed: &mut Editor) {
 /// zsh `vifirstnonblank`: the cursor to the first non-blank of its line.
 pub fn vifirstnonblank(ed: &mut Editor) {
 	ed.cs = findbol(ed);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(ed.cs != ed.line.len() && iblank(ed.line[ed.cs])) {
 			return Some(());
 		}
@@ -985,7 +985,7 @@ fn overwrite_room(ed: &mut Editor, zstr: &[char], m: usize, total: usize) {
 		.saturating_mul(m);
 	let mut pos = ed.cs;
 	let mut i = count;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pos < ed.line.len() && ed.line[pos] != '\n' && i > 0) {
 			return Some(());
 		}
@@ -1007,7 +1007,7 @@ fn overwrite_room(ed: &mut Editor, zstr: &[char], m: usize, total: usize) {
 /// base. Digits that would overflow are ignored (zsh truncates there).
 pub fn zstrtol0(s: &[u8]) -> i64 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(i).is_some_and(|&c| c == b' ' || c == b'\t')) {
 			return Some(());
 		}
@@ -1036,7 +1036,7 @@ pub fn zstrtol0(s: &[u8]) -> i64 {
 	};
 	let mut calc: u64 = 0;
 	let mut trunc = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match s
 			.get(i)
 			.and_then(|&c| char::from(c).to_digit(36))

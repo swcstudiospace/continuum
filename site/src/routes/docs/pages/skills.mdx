@@ -33,7 +33,7 @@ continuum "/skill:postgres review migrations/042_add_status.sql"
 
 ## Write a skill
 
-Create `.omp/skills/release-check/SKILL.md` in your project:
+Create `.continuum/skills/release-check/SKILL.md` in your project:
 
 ```md
 ---
@@ -55,7 +55,7 @@ That is a complete skill. Call it with `/skill:release-check`, or ask Continuum 
 
 | Field | What it does |
 |---|---|
-| `description` | Tells the model when to use the skill. Required for skills in `.omp/skills/`. |
+| `description` | Tells the model when to use the skill. Required for skills in `.continuum/skills/`. |
 | `name` | The name used in `/skill:<name>`. Defaults to the folder name. |
 | `hide: true` | Keeps the skill out of the list the model sees. You can still call it with `/skill:<name>`. |
 | `disable-model-invocation: true` | Same effect as `hide: true`, in the spelling other agents use. |
@@ -88,8 +88,8 @@ Each skill is one folder directly inside a skills directory. `skills/postgres/SK
 
 | Location | Scope | Notes |
 |---|---|---|
-| `.omp/skills/` | Project | Checked in the directory you start Continuum from and each parent up to the repository root. |
-| `~/.omp/agent/skills/` | User | Available in every project. |
+| `.continuum/skills/` | Project | Checked in the directory you start Continuum from and each parent up to the repository root. |
+| `~/.continuum/agent/skills/` | User | Available in every project. |
 | `.claude/skills/` | Project | Checked up to the repository root. |
 | `.agents/skills/` or `.agent/skills/` | Project | Checked up to the repository root. |
 | `~/.agents/skills/` or `~/.agent/skills/` | User | Available in every project. |
@@ -97,7 +97,7 @@ Each skill is one folder directly inside a skills directory. `skills/postgres/SK
 | Installed plugins | Either | A plugin can bundle skills. See [Plugins & marketplaces](/docs/plugins). |
 | Folders in `skills.customDirectories` | Either | Any other folder you list in settings. |
 
-Continuum does not read skills from another agent's home directory, such as `~/.claude/skills/` or `~/.codex/skills/`. Copy the ones you want into `~/.omp/agent/skills/`.
+Continuum does not read skills from another agent's home directory, such as `~/.claude/skills/` or `~/.codex/skills/`. Copy the ones you want into `~/.continuum/agent/skills/`.
 
 When two different skills share a name, one keeps the plain name and the other stays reachable as `<namespace>/<name>`, for example `/skill:my-plugin/postgres`. A skill you wrote wins over one installed from the registry, and a skill in `skills.customDirectories` wins over the default locations. Continuum prints a warning that names both paths.
 
@@ -121,7 +121,7 @@ Continuum uses the public skill registry at `https://skills.omp.sh`, which upstr
 | `/skills installed` | Lists installed registry skills. |
 | `/skills update` | Updates installed skills within their version ranges. Name packages to update only those. |
 
-A project install is recorded in `.omp/skills.json`. Commit that file, and a teammate gets the same skills by running `continuum skill install` with no arguments.
+A project install is recorded in `.continuum/skills.json`. Commit that file, and a teammate gets the same skills by running `continuum skill install` with no arguments.
 
 If a skill ships scripts, Continuum asks **Install skill with scripts?** before it installs.
 
@@ -146,7 +146,7 @@ With auto-learn on, Continuum can write skills for itself. After the agent finis
 continuum config set autolearn.enabled true
 ```
 
-Learned skills are stored in `~/.omp/agent/managed-skills/`, apart from the skills you write. Continuum shows a notice when it creates one. A skill you wrote always wins over a learned skill with the same name.
+Learned skills are stored in `~/.continuum/agent/managed-skills/`, apart from the skills you write. Continuum shows a notice when it creates one. A skill you wrote always wins over a learned skill with the same name.
 
 | Command | What it does |
 |---|---|
@@ -188,9 +188,9 @@ A skill added during a session is found the first time you call it by name. To r
 | Symptom | Fix |
 |---|---|
 | A skill never triggers on its own. | Rewrite its `description` to name the task in the words you use. Check that `/skillful` is on and the skill does not set `hide: true`. |
-| A skill in `.omp/skills/` is not found. | Add a `description` to its frontmatter. Check that `SKILL.md` is one folder deep. |
+| A skill in `.continuum/skills/` is not found. | Add a `description` to its frontmatter. Check that `SKILL.md` is one folder deep. |
 | `/skill:<name>` is not offered. | Run `/reload keep`. Check that `skills.enableSkillCommands` is `true` and that the skill is on in `/extensions`. |
-| A skill from `~/.claude/skills/` is missing. | Continuum does not read that folder. Copy the skill to `~/.omp/agent/skills/`. |
+| A skill from `~/.claude/skills/` is missing. | Continuum does not read that folder. Copy the skill to `~/.continuum/agent/skills/`. |
 | Two skills have the same name. | The warning names both paths. Rename one, or call the second by its `<namespace>/<name>` form. |
 | `/skills install` fails with **This directory is not a project root; pass --global to install for your user.** | Run it inside a project, or add `-g`. |
 

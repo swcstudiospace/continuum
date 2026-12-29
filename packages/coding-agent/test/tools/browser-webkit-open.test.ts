@@ -3,20 +3,20 @@
  * against a fake `ABHost` process: no real engine and no real Chromium.
  */
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import * as registry from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import * as supervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import * as registry from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import * as supervisor from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { isolateEnv } from "../helpers/Ucodingagen6";
 import { rejectionOf } from "../helpers/rejection";
 import { createFakeHost, type FakeHost, type FakeHostMode, isProcessAlive } from "./webkit-fake-host";
 
-// Ambient browser env of the developer's shell (and of an omp running the suite) must not pick the backend.
-// PI_TERMINAL_OWNER_PID is inherited from an interactive omp when the tests run from its bash tool.
+// Ambient browser env of the developer's shell (and of an continuum running the suite) must not pick the backend.
+// CONTINUUM_TERMINAL_OWNER_PID is inherited from an interactive continuum when the tests run from its bash tool.
 const ENV_KEYS =
-	"PI_BROWSER_WEBKIT PI_BROWSER_WEBKIT_PATH PI_BROWSER_RELAY PI_BROWSER_TERN PI_BROWSER_CMUX TERN_PANE_SOCKET TERN_PANE CMUX_SOCKET_PATH PI_TERMINAL_OWNER_PID".split(
+	"CONTINUUM_BROWSER_WEBKIT CONTINUUM_BROWSER_WEBKIT_PATH CONTINUUM_BROWSER_RELAY CONTINUUM_BROWSER_TERN CONTINUUM_BROWSER_CMUX TERN_PANE_SOCKET TERN_PANE CMUX_SOCKET_PATH CONTINUUM_TERMINAL_OWNER_PID".split(
 		" ",
 	);
 
@@ -33,7 +33,7 @@ isolateEnv(ENV_KEYS);
 
 async function useFakeHost(mode?: FakeHostMode): Promise<FakeHost> {
 	fake = await createFakeHost(mode);
-	process.env.PI_BROWSER_WEBKIT_PATH = fake.dir;
+	process.env.CONTINUUM_BROWSER_WEBKIT_PATH = fake.dir;
 	return fake;
 }
 
@@ -115,7 +115,7 @@ describe("browser.open on Continuum's WebKit host", () => {
 		expect(a2).toBe(a1);
 		expect(b).not.toBe(a1);
 
-		// The process belongs to omp: closing its last tab ends its input and it exits.
+		// The process belongs to continuum: closing its last tab ends its input and it exits.
 		const pid = await host.pid();
 		for (const name of opened.splice(0)) await supervisor.releaseTab(name, { kill: false });
 		expect(await host.sawEndOfInput()).toBe(true);

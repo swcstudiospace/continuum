@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { getSettingsForTab } from "@oh-my-pi/pi-coding-agent/config/settings-defs";
-import { createSettingsHost } from "@oh-my-pi/pi-coding-agent/config/settings-ui";
-import { autosaveApprovedPlan, resolvePlanAutosaveDir } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-autosave";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import type { PlanYolo } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { PrewalkCoordinator, type PrewalkCoordinatorHost } from "@oh-my-pi/pi-coding-agent/session/prewalk";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { getSettingsForTab } from "@swcstudio/continuum-coding-agent/config/settings-defs";
+import { createSettingsHost } from "@swcstudio/continuum-coding-agent/config/settings-ui";
+import {
+	autosaveApprovedPlan,
+	resolvePlanAutosaveDir,
+} from "@swcstudio/continuum-coding-agent/plan-mode/plan-autosave";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import type { PlanYolo } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { PrewalkCoordinator, type PrewalkCoordinatorHost } from "@swcstudio/continuum-coding-agent/session/prewalk";
+import type { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-import { cfgPlanAutosave, cfgPlanEnabled } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
+import { cfgPlanAutosave, cfgPlanEnabled } from "@swcstudio/continuum-coding-agent/plan-mode/settings";
 
 let tempDir: TempDir | undefined;
 
@@ -62,7 +65,7 @@ describe("resolvePlanAutosaveDir", () => {
 			[absolute, absolute],
 			["~/my-plans", path.join(os.homedir(), "my-plans")],
 			["docs/plans", path.join(cwd, "docs", "plans")],
-			["   ", path.join(cwd, ".omp", "plans")],
+			["   ", path.join(cwd, ".continuum", "plans")],
 		] as const) {
 			expect(resolvePlanAutosaveDir(Settings.isolated({ "plan.autosaveDir": configured }), cwd)).toBe(expected);
 		}
@@ -78,7 +81,7 @@ describe("autosaveApprovedPlan", () => {
 	it.each([false, true])("does not create a file when disabled or empty (enabled: %s)", async enabled => {
 		const cwd = makeCwd();
 		expect(await saver(cwd, enabled)(enabled ? "  \n" : "# Plan\n")).toBeNull();
-		expect(await Bun.file(path.join(cwd, ".omp", "plans", "AUTH_STORAGE_PLAN.md")).exists()).toBe(false);
+		expect(await Bun.file(path.join(cwd, ".continuum", "plans", "AUTH_STORAGE_PLAN.md")).exists()).toBe(false);
 	});
 
 	it.each([false, true])("uses unique filenames without overwriting (concurrent: %s)", async concurrent => {
@@ -87,7 +90,7 @@ describe("autosaveApprovedPlan", () => {
 		const first = save("# v1\n");
 		if (!concurrent) await first;
 		const files = await Promise.all([first, save("# v2\n")]);
-		const base = path.join(cwd, ".omp", "plans", "AUTH_STORAGE_PLAN");
+		const base = path.join(cwd, ".continuum", "plans", "AUTH_STORAGE_PLAN");
 		expect(new Set(files)).toEqual(new Set([`${base}.md`, `${base}-1.md`]));
 		expect(await Promise.all(files.map(file => Bun.file(file!).text()))).toEqual(["# v1\n", "# v2\n"]);
 	});
@@ -162,7 +165,7 @@ describe("plan-yolo approval autosave", () => {
 			message: expect.stringContaining(blocked ? "Plan autosave failed" : "Plan autosaved to"),
 			source: "plan-yolo",
 		});
-		if (!blocked) expect(await Bun.file(path.join(cwd, ".omp", "plans", "AUTH_PLAN.md")).text()).toBe(plan);
+		if (!blocked) expect(await Bun.file(path.join(cwd, ".continuum", "plans", "AUTH_PLAN.md")).text()).toBe(plan);
 	});
 
 	it("leaves an extension-shadowed write out of the plan-yolo tool set (#14030)", async () => {

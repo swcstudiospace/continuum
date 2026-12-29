@@ -1,6 +1,6 @@
-import type { AudioContent } from "@oh-my-pi/pi-ai";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { RichTextPixelSize } from "@oh-my-pi/pi-wire";
+import type { AudioContent } from "@swcstudio/continuum-ai";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { RichTextPixelSize } from "@swcstudio/continuum-wire";
 
 /** An image the draft carries (base64 bytes). */
 export interface DraftImage {

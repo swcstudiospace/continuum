@@ -12,9 +12,9 @@ import {
 	type ToolCall,
 	type ToolResultMessage,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { getSessionsDir, isEnoent, readLines } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { getSessionsDir, isEnoent, readLines } from "@swcstudio/continuum-utils";
 import type {
 	AgentType,
 	MessageStatsInput,
@@ -47,7 +47,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Basename of an advisor agent's transcript inside a session artifacts dir. */
 const ADVISOR_TRANSCRIPT_BASENAME = "__advisor.jsonl";
@@ -1067,10 +1067,10 @@ export async function listSessionFolders(): Promise<string[]> {
 }
 
 /**
- * Name prefix of the scratch directories `omp gc --compress` creates beside
+ * Name prefix of the scratch directories `continuum gc --compress` creates beside
  * the files it copies on APFS. Their `.jsonl` files are transient copies of
  * transcripts, never transcripts of their own; a killed run can leave one
- * behind until the next `omp gc --compress --apply` removes it.
+ * behind until the next `continuum gc --compress --apply` removes it.
  */
 export const COMPRESS_SCRATCH_PREFIX = ".omp-gc-compress-";
 
@@ -1102,7 +1102,7 @@ export function isExcludedTranscriptPath(relativePath: string): boolean {
 
 /**
  * List all session files in a folder, excluding copies inside
- * `omp gc --compress` scratch directories.
+ * `continuum gc --compress` scratch directories.
  *
  * Walks manually rather than `readdir(..., { recursive: true })`: recursive
  * readdir follows directory symlinks on both Node and Bun (verified on Node 22

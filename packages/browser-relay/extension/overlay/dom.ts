@@ -3,8 +3,8 @@
  * Types policy can't refuse it.
  */
 
-import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@oh-my-pi/collab-web/src/components/shell/continuum-mark";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@swcstudio/continuum-collab-web/src/components/shell/continuum-mark";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 

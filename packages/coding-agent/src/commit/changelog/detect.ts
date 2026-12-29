@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ChangelogBoundary } from "../../commit/types";
-import { type Returned, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, eachAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const CHANGELOG_NAME = "CHANGELOG.md";
 

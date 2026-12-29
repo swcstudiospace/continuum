@@ -155,7 +155,7 @@ fn insert(events: &mut Vec<SchedEvent>, e: SchedEvent) {
 		return;
 	}
 	let mut k = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(k + 1 < events.len() && events[k + 1].time < e.time) {
 			return Some(());
 		}
@@ -171,7 +171,7 @@ pub fn sched(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut flags = 0;
 	let mut i = 0;
 	if let Some(out) =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
 			let Some(a) = args.get(i).filter(|a| a.first() == Some(&b'-')) else {
 				return Ok(std::ops::ControlFlow::Break(None));
 			};
@@ -298,7 +298,7 @@ fn parse_time(ctx: &mut Ctx<'_, '_>, s: &[u8]) -> Result<Option<i64>, super::Nee
 fn list(ctx: &mut Ctx<'_, '_>) -> R {
 	let ev = events(ctx.cx.store, ctx.vp)?;
 	let mut out = Vec::new();
-	if let std::ops::ControlFlow::Break(out) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(out) = continuum_kernel::try_each(
 		ev.iter().enumerate(),
 		|(n, e)| -> Result<std::ops::ControlFlow<R>, super::Need> {
 			let tbuf = match zx(ctx, |ex| ztrftime(ex, b"%a %b %e %k:%M:%S", e.time))? {

@@ -13,8 +13,8 @@
  *   one only when its syntax says so (`@m:`, `^`, `#123`, a path, the files lock): a clear winner
  *   takes the list over without becoming the scope.
  */
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPickerColumn, TspPickerGroup, TspPickerItem } from "@oh-my-pi/pi-wire";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspPickerColumn, TspPickerGroup, TspPickerItem } from "@swcstudio/continuum-wire";
 import { type MentionNamespace, mentionTypedPart } from "./parse";
 import { MENTION_SCOPES, type MentionScopeDef, mentionScopeOf } from "./scopes";
 import {
@@ -28,7 +28,7 @@ import {
 	type MentionSourceMeta,
 	type MentionSourceResult,
 } from "./types";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const FILES_WITH_OTHERS_CAP = 6;
 const SECONDARY_CATEGORY_CAP = 2;

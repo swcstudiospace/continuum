@@ -9,9 +9,9 @@
  * routes them to the home thread. `subscribe`/`subscribeRunState` keep one
  * main-side forwarding subscription each, shared by every local listener.
  */
-import type { AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, Model } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { IrcMessage } from "../irc/irc-types";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type {
@@ -47,7 +47,7 @@ import type {
 	SessionMirrorState,
 	SessionRunState,
 } from "./session-mirror";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 let bridge: SessionBridgeClient | undefined;
 

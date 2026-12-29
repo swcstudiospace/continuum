@@ -4,12 +4,15 @@
  * holds again after the answer.
  */
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { trackUserWaits } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/user-wait";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { computerTurnInFlight, registerComputerController } from "@oh-my-pi/pi-coding-agent/tools/computer/supervisor";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionUIContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { trackUserWaits } from "@swcstudio/continuum-coding-agent/extensibility/extensions/user-wait";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import {
+	computerTurnInFlight,
+	registerComputerController,
+} from "@swcstudio/continuum-coding-agent/tools/computer/supervisor";
 import { initTheme } from "../src/ui/theme/service";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 

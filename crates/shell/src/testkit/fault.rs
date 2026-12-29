@@ -142,7 +142,7 @@ impl Rig {
 		let snapshots =
 			!matches!(fault, Fault::None | Fault::PauseResume { .. } | Fault::RandomPause { .. });
 		let mut snap_blocked = snapshots;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let shell = self
 				.shell
 				.as_mut()

@@ -20,8 +20,8 @@
  * The live event path (`EventController`) and the transcript replay (`UiHelpers.replaySteps`) fold
  * both the same way.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { CustomMessage } from "../../session/messages";
 import {
 	ASYNC_NOTIFY_MESSAGE_TYPE,
@@ -32,7 +32,7 @@ import { type CoordinationDetails, isOpenWaitDetails, isWaitingPollDetails } fro
 import type { Transcript } from "../../ui/shell/transcript";
 import type { WaitRun } from "../../ui/tools/wait";
 import type { PendingTool } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Output lines a wait run keeps per job or service; older ones only count. */
 const RUN_MAX_LINES = 200;

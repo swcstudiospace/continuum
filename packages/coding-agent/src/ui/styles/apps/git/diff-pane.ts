@@ -7,13 +7,13 @@
  * center a dim message; a streaming file shows its arrived lines side by
  * side; a media/binary change compares its two sides.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type PaintImages } from "@oh-my-pi/pi-tui/term/paint";
-import { renderSpans } from "@oh-my-pi/pi-tui/text/highlight";
-import { sliceCells, spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatBytes } from "@oh-my-pi/pi-utils";
-import { mixHex } from "@oh-my-pi/pi-utils/color";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type PaintImages } from "@swcstudio/continuum-tui/term/paint";
+import { renderSpans } from "@swcstudio/continuum-tui/text/highlight";
+import { sliceCells, spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatBytes } from "@swcstudio/continuum-utils";
+import { mixHex } from "@swcstudio/continuum-utils/color";
 import type { DiffDocument } from "../../../../cli/git-tui/model/diff-pane";
 import type { FileAssetSide } from "../../../../cli/git-tui/model/state";
 import {
@@ -34,7 +34,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const RESET = "\x1b[0m";
 
@@ -53,7 +53,7 @@ interface Palette {
 	readonly text: string;
 }
 
-const kPalette = Symbol("omp.git.diff-palette");
+const kPalette = Symbol("continuum.git.diff-palette");
 
 interface PaletteHolder {
 	[kPalette]?: Palette;
@@ -625,7 +625,7 @@ export function paintDiffPane(
 	return documentRows(model, theme, doc, width, height);
 }
 
-defineRolePainter("diff", "omp.app.git.diff", (node: UiNode, cx) => {
+defineRolePainter("diff", "continuum.app.git.diff", (node: UiNode, cx) => {
 	const pane = (node.props() as { term?: { pane?: DiffPaneModel } }).term?.pane;
 	return { rows: pane ? paintDiffPane(pane, cx.theme, cx.width, cx.height ?? 24, cx.images) : [] };
 });

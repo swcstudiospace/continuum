@@ -2,12 +2,12 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
 /**
- * Harbor benchmark runner for the local `omp` build.
+ * Harbor benchmark runner for the local `continuum` build.
  *
  * Orchestrates Harbor (`harbor run`) against any Harbor dataset (default
- * terminal-bench-2) using a custom agent (`agent/omp_local.py`) that installs
+ * terminal-bench-2) using a custom agent (`agent/continuum_local.py`) that installs
  * the working tree at /work/pi and routes all model auth through the host pm2
  * auth-gateway (no provider keys ever enter the task containers).
  *
@@ -24,7 +24,7 @@ import { BENCH_SETTINGS } from "./bench-settings";
 import { defaultJobName, harborRunnerArgs, type LaunchRequest } from "./launch-args";
 import { gatewayProviderIds, type ProviderForwarder, routingModelsYaml, startProviderForwarder } from "./tb/forwarder";
 import type { ProviderRoutes } from "./tb/types";
-import { type Break, BREAK, each, forInKeys, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // ────────────────────────────────────────────────────────────────────── config
 
@@ -32,28 +32,28 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 const PKG_DIR = path.resolve(import.meta.dir, "..");
 const AGENT_DIR = path.join(PKG_DIR, "agent");
 const CODING_AGENT_DIR = path.join(REPO_ROOT, "packages", "coding-agent");
-const AGENT_IMPORT_PATH = "omp_local:OmpLocal";
+const AGENT_IMPORT_PATH = "continuum_local:ContinuumLocal";
 const PI_UPSTREAM_IMPORT_PATH = "pi_upstream:PiUpstream";
 const ISOLATED_LOGS_ENV_IMPORT_PATH = "docker_isolated_logs:DockerIsolatedLogsEnvironment";
 /** Upstream `@earendil-works/pi-coding-agent` version pinned for `--agent pi`. */
 const PI_UPSTREAM_VERSION = "0.86.1";
-/** Agents this runner installs itself (config + secrets travel via `OMP_BENCH_*`). */
-const MANAGED_AGENTS: Record<string, true> = { omp: true, pi: true };
+/** Agents this runner installs itself (config + secrets travel via `CONTINUUM_BENCH_*`). */
+const MANAGED_AGENTS: Record<string, true> = { continuum: true, pi: true };
 
-/** Container-side mount points for `--install source` (must match omp_local.py defaults). */
-const SOURCE_SRC_MOUNT = "/opt/omp/src";
-const SOURCE_BIN_MOUNT = "/opt/omp/bin";
+/** Container-side mount points for `--install source` (must match continuum_local.py defaults). */
+const SOURCE_SRC_MOUNT = "/opt/continuum/src";
+const SOURCE_BIN_MOUNT = "/opt/continuum/bin";
 
 /** Host address containers see on Apple Container's vmnet (bridge) network. */
 const VMNET_HOST_IP = "192.168.64.1";
 const DOCKER_GATEWAY_URL = "http://host.docker.internal:4000";
 const VMNET_GATEWAY_URL = `http://${VMNET_HOST_IP}:4000`;
 /**
- * Resolver injected into Apple Container runs (OMP_BENCH_CONTAINER_DNS overrides).
+ * Resolver injected into Apple Container runs (CONTINUUM_BENCH_CONTAINER_DNS overrides).
  * The vmnet gateway resolver (192.168.64.1:53) is unreachable when VPN/DNS
  * agents on the host intercept port 53, so containers get an explicit one.
  */
-const CONTAINER_DNS = process.env.OMP_BENCH_CONTAINER_DNS || "1.1.1.1";
+const CONTAINER_DNS = process.env.CONTINUUM_BENCH_CONTAINER_DNS || "1.1.1.1";
 
 export interface Config {
 	models: string[];
@@ -64,11 +64,11 @@ export interface Config {
 	include: string[];
 	exclude: string[];
 	thinking: string | null;
-	/** Extra args forwarded verbatim to the in-container omp CLI invocation (repeatable). */
+	/** Extra args forwarded verbatim to the in-container continuum CLI invocation (repeatable). */
 	agentArgs: string[];
-	/** omp tool allowlist (`--tools`); `null` keeps omp's default tool set. */
+	/** continuum tool allowlist (`--tools`); `null` keeps continuum's default tool set. */
 	tools: string[] | null;
-	/** Extra omp settings written into the container config (dotted key → JSON value). */
+	/** Extra continuum settings written into the container config (dotted key → JSON value). */
 	settings: Record<string, unknown>;
 
 	agent: string;
@@ -84,7 +84,7 @@ export interface Config {
 	gatewayToken: string;
 	providers: string[];
 	gateway: boolean;
-	/** Enable omp's Spotlight experiment, ranked through the auth gateway's `/v1/spotlight`. */
+	/** Enable continuum's Spotlight experiment, ranked through the auth gateway's `/v1/spotlight`. */
 	spotlight: boolean;
 	webSearch: boolean;
 	allowHosts: string[];
@@ -120,7 +120,7 @@ function defaultConfig(): Config {
 		tools: null,
 		settings: {},
 
-		agent: "omp",
+		agent: "continuum",
 		install: "source",
 		version: null,
 		tarball: null,
@@ -151,7 +151,7 @@ function defaultConfig(): Config {
 	};
 }
 
-const HELP = `metaharness runner (local omp)
+const HELP = `metaharness runner (local continuum)
 
 Usage: metaharness harbor [options] [-- <extra harbor args>]
 
@@ -160,19 +160,19 @@ Commands:
 
 Model / agent:
   -m, --model <provider/model>   Model (repeatable). Default anthropic/claude-sonnet-5-6
-      --agent <name>             omp (default) | oracle | nop | any harbor agent
-      --install <source|local|published> omp install mode (default: source).
+      --agent <name>             continuum (default) | oracle | nop | any harbor agent
+      --install <source|local|published> continuum install mode (default: source).
                                  source = mount /work/pi read-only + prebuilt linux deps tree; TS changes
                                  apply per-trial with no rebuild. local = pack a tarball. published = npm.
-      --version <v>              omp version for published install (default: latest)
+      --version <v>              continuum version for published install (default: latest)
       --thinking <level>         off|minimal|low|medium|high|xhigh|max|persistent
 
-      --tarball <path>           Reuse a prebuilt omp tarball (implies --install local, --no-build)
+      --tarball <path>           Reuse a prebuilt continuum tarball (implies --install local, --no-build)
       --no-build                 Skip packing; reuse newest tarball in bench dir (--install local)
-      --agent-arg <arg>          Extra arg forwarded verbatim to the in-container omp CLI (repeatable)
-      --tools <a,b,c>            omp tool allowlist; enables the find tool when listed
-      --setting <key=value>      omp setting for the container config, e.g. edit.mode=sloppy (repeatable; JSON values)
-      --env <KEY[=VALUE]>        Forward env into omp container (repeatable).
+      --agent-arg <arg>          Extra arg forwarded verbatim to the in-container continuum CLI (repeatable)
+      --tools <a,b,c>            continuum tool allowlist; enables the find tool when listed
+      --setting <key=value>      continuum setting for the container config, e.g. edit.mode=sloppy (repeatable; JSON values)
+      --env <KEY[=VALUE]>        Forward env into continuum container (repeatable).
                                  KEY alone forwards the host value; nothing else from the host env is forwarded.
 
 Dataset / scale:
@@ -184,14 +184,14 @@ Dataset / scale:
   -d, --dataset <name@ver>       Default terminal-bench@2.0
 
 Gateway (auth, no keys in container; providers the gateway doesn't serve but
-~/.omp/agent/models.yml defines go through a host-side credential forwarder):
+~/.continuum/agent/models.yml defines go through a host-side credential forwarder):
       --gateway-url <url>        Default http://host.docker.internal:4000
       --gateway-token <tok>      Default "no-auth" (gateway runs --no-auth)
       --providers <csv>          Providers to route (default: model provider + anthropic,openai-codex)
       --no-gateway               Pass host provider API keys into containers instead
-      --spotlight                Enable omp's Spotlight experiment, ranked through the gateway's
+      --spotlight                Enable continuum's Spotlight experiment, ranked through the gateway's
                                  /v1/spotlight with the host's stencil.so login (needs the gateway)
-      --web-search               Enable omp web_search (off by default; can't auth via gateway)
+      --web-search               Enable continuum web_search (off by default; can't auth via gateway)
       --allow-host <host>        harbor --allow-agent-host (repeatable)
 
 Environment:
@@ -434,7 +434,7 @@ export function parseArgs(argv: string[]): Config {
 	if (cfg.models.length === 0) cfg.models = ["anthropic/claude-sonnet-5-6"];
 	if (cfg.spotlight) {
 		if (!cfg.gateway) throw new Error("--spotlight needs the auth gateway (drop --no-gateway)");
-		if (cfg.agent !== "omp") throw new Error("--spotlight needs --agent omp");
+		if (cfg.agent !== "continuum") throw new Error("--spotlight needs --agent continuum");
 	}
 	if (cfg.envType === "apple-container") {
 		if (cfg.hostNetwork) throw new Error("--host-network is docker-only (compose overlay)");
@@ -645,19 +645,19 @@ function probeLine(line: string, probe: CostProbe): void {
 
 /**
  * Realtime usage for a still-running trial, read incrementally from its
- * `agent/omp.txt` JSONL. Only bytes appended since the previous call are read
+ * `agent/continuum.txt` JSONL. Only bytes appended since the previous call are read
  * and parsed — both this runner's render loop and the manager's 2s sync tick
  * call this for every live trial, and a full-file reread used to block the
  * event loop for seconds (and OOM outright on runaway multi-GB transcripts).
  */
-function probeTrialCost(ompLogPath: string): CostProbe | null {
+function probeTrialCost(continuumLogPath: string): CostProbe | null {
 	let size: number;
 	try {
-		size = fs.statSync(ompLogPath).size;
+		size = fs.statSync(continuumLogPath).size;
 	} catch {
-		return costProbes.get(ompLogPath) ?? null;
+		return costProbes.get(continuumLogPath) ?? null;
 	}
-	let probe = costProbes.get(ompLogPath);
+	let probe = costProbes.get(continuumLogPath);
 	if (!probe || size < probe.offset) {
 		// New (or truncated/rotated) transcript. Skip a pre-existing giant head.
 		probe = {
@@ -669,12 +669,12 @@ function probeTrialCost(ompLogPath: string): CostProbe | null {
 			tokOut: 0,
 			tokCache: 0,
 		};
-		costProbes.set(ompLogPath, probe);
+		costProbes.set(continuumLogPath, probe);
 	}
 	if (size === probe.offset) return probe;
 	let fd: number;
 	try {
-		fd = fs.openSync(ompLogPath, "r");
+		fd = fs.openSync(continuumLogPath, "r");
 	} catch {
 		return probe;
 	}
@@ -729,8 +729,8 @@ function parseTrial(dir: string, name: string): Trial | null {
 			/* ignore */
 		}
 
-		// Realtime cost from the live agent omp.txt log, parsed incrementally.
-		const probe = probeTrialCost(path.join(dir, "agent", "omp.txt"));
+		// Realtime cost from the live agent continuum.txt log, parsed incrementally.
+		const probe = probeTrialCost(path.join(dir, "agent", "continuum.txt"));
 		const costUsd = probe?.costUsd ?? 0;
 		const tokIn = probe?.tokIn ?? 0;
 		const tokOut = probe?.tokOut ?? 0;
@@ -749,7 +749,7 @@ function parseTrial(dir: string, name: string): Trial | null {
 		};
 	}
 	// Trial finished: usage now comes from result.json; drop the live-parse state.
-	costProbes.delete(path.join(dir, "agent", "omp.txt"));
+	costProbes.delete(path.join(dir, "agent", "continuum.txt"));
 	const raw = readJson(resultPath);
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw as Record<string, unknown>;
@@ -1007,7 +1007,7 @@ function writeReport(st: RenderState, benchDir: string, exitCode: number): strin
 	const tot = aggregate(trials, readJobResult(st.jobDir), st.expected);
 	const successPct = tot.done > 0 ? (tot.pass / tot.done) * 100 : 0;
 	const lines: string[] = [];
-	const isOmp = st.cfg.agent === "omp";
+	const isContinuum = st.cfg.agent === "continuum";
 	const argsLabel = agentArgsLabel(st.cfg);
 	const baseModelLine = st.cfg.models.join(", ");
 	const modelLine = argsLabel ? `${baseModelLine} (${argsLabel})` : baseModelLine;
@@ -1015,7 +1015,7 @@ function writeReport(st: RenderState, benchDir: string, exitCode: number): strin
 	lines.push("");
 	lines.push(`- dataset: \`${st.cfg.dataset}\``);
 	lines.push(`- tasks: ${st.cfg.tasks} · attempts: ${st.cfg.attempts} · concurrency: ${st.cfg.concurrency}`);
-	if (isOmp) {
+	if (isContinuum) {
 		lines.push(
 			`- install: ${st.cfg.install} · auth: ${st.cfg.gateway ? "host gateway (no keys in container)" : "direct provider keys"}`,
 		);
@@ -1061,10 +1061,9 @@ function readPkgVersion(): string {
 	return "latest";
 }
 
-function buildTarball(benchDir: string): string {
-	process.stdout.write(dim("packing local omp (bun pm pack)…\n"));
-	const r = spawnSync("bun", ["pm", "pack", "--destination", benchDir], {
-		cwd: CODING_AGENT_DIR,
+function packPackage(dir: string, destination: string): void {
+	const r = spawnSync("bun", ["pm", "pack", "--destination", destination], {
+		cwd: dir,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -1072,6 +1071,18 @@ function buildTarball(benchDir: string): string {
 		process.stderr.write((r.stdout ?? "") + (r.stderr ?? ""));
 		throw new Error("bun pm pack failed");
 	}
+}
+
+function buildTarball(benchDir: string): string {
+	process.stdout.write(dim("packing local continuum (bun pm pack)…\n"));
+	// Nothing is on npm: the container gets the addon package (with the built `.node` files) and its
+	// one dependency from `deps/`, which `continuum_local.py` reads beside the tarball.
+	const deps = path.join(benchDir, "deps");
+	fs.rmSync(deps, { recursive: true, force: true });
+	fs.mkdirSync(deps, { recursive: true });
+	packPackage(path.join(REPO_ROOT, "packages/natives"), deps);
+	packPackage(path.join(REPO_ROOT, "packages/continuum"), deps);
+	packPackage(CODING_AGENT_DIR, benchDir);
 	const tgz = fs
 		.readdirSync(benchDir)
 		.filter(f => f.endsWith(".tgz"))
@@ -1096,7 +1107,7 @@ function newestTarball(benchDir: string): string | null {
 
 // ─────────────────────────────────────────────────────── source mount (--install source)
 
-/** Linux deps tree + mount plan for running omp straight from the mounted repo. */
+/** Linux deps tree + mount plan for running continuum straight from the mounted repo. */
 export interface SourceMount {
 	arch: "arm64" | "x64";
 	/** Host dir holding the linux `bin/bun` + skeleton `node_modules` trees. */
@@ -1277,13 +1288,13 @@ export function prepareSourceDeps(cfg: Config): SourceMount {
 
 /**
  * Compose overlay applied to every trial's `main` service: host networking, the
- * read-only source + linux-deps mounts, and for omp an OOM-exempt container.
+ * read-only source + linux-deps mounts, and for continuum an OOM-exempt container.
  * Returns null when nothing needs overlaying.
  *
- * omp runs inside the task's memory limit and raises everything it spawns for the
+ * continuum runs inside the task's memory limit and raises everything it spawns for the
  * model to `oom_score_adj` 1000, but it cannot exempt itself (lowering needs
  * `CAP_SYS_RESOURCE`). When a killed child leaves the task list before its memory
- * is uncharged, the kernel picks a second victim, and omp is then the largest
+ * is uncharged, the kernel picks a second victim, and continuum is then the largest
  * process left. At -1000, inherited by `docker exec`, the kernel never picks it.
  *
  * A resumed job keeps the overlay it started with: harbor's job lock pins its
@@ -1291,11 +1302,11 @@ export function prepareSourceDeps(cfg: Config): SourceMount {
  * trials `--filter-error-type` selected.
  */
 function writeComposeOverlay(benchDir: string, cfg: Config, source: SourceMount | null): string | null {
-	const file = path.join(benchDir, "omp-compose-overlay.yaml");
+	const file = path.join(benchDir, "continuum-compose-overlay.yaml");
 	if (cfg.resume && fs.existsSync(file)) return file;
 	const lines: string[] = [];
 	if (cfg.hostNetwork) lines.push('    network_mode: "host"');
-	if (cfg.agent === "omp") lines.push("    oom_score_adj: -1000");
+	if (cfg.agent === "continuum") lines.push("    oom_score_adj: -1000");
 	if (source) {
 		lines.push("    volumes:");
 		lines.push(`      - ${REPO_ROOT}:${SOURCE_SRC_MOUNT}:ro`);
@@ -1337,7 +1348,7 @@ const PI_UPSTREAM_SYSTEM_PROMPT = path.join(AGENT_DIR, "pi-upstream-system.md");
 /**
  * Catalog facts for each `provider/model` the upstream agent needs in its
  * `models.json`: wire api, limits, modalities and cost, so its usage accounting
- * matches omp's for the same model.
+ * matches continuum's for the same model.
  */
 function upstreamModelSpecs(cfg: Config): Array<Record<string, unknown>> {
 	return cfg.models.map(spec => {
@@ -1494,7 +1505,7 @@ function buildHarborArgs(
 	if (mountsJson) a.push("--mounts", mountsJson);
 
 	if (MANAGED_AGENTS[cfg.agent]) {
-		// Config + secrets travel via env (OMP_BENCH_*); the agent reads os.environ.
+		// Config + secrets travel via env (CONTINUUM_BENCH_*); the agent reads os.environ.
 		a.push("--agent-import-path", cfg.agent === "pi" ? PI_UPSTREAM_IMPORT_PATH : AGENT_IMPORT_PATH);
 		void modelsYaml;
 		void tarball;
@@ -1526,14 +1537,14 @@ function gatewaySpotlightUrl(cfg: Config): string {
 	return `${cfg.gatewayUrl.replace(/\/+$/, "")}/v1/spotlight`;
 }
 
-/** omp settings `--spotlight` adds to the container config: the experiment on, ranked through the gateway. */
+/** continuum settings `--spotlight` adds to the container config: the experiment on, ranked through the gateway. */
 function spotlightSettings(cfg: Config): Record<string, unknown> {
 	return cfg.spotlight ? { "spotlight.experiment.enabled": true, "spotlight.url": gatewaySpotlightUrl(cfg) } : {};
 }
 
 /**
- * Env vars injected into the in-container omp run: the explicit `--env` entries
- * only (host env, including omp's `.env`-loaded `PI_*` values, never leaks in).
+ * Env vars injected into the in-container continuum run: the explicit `--env` entries
+ * only (host env, including continuum's `.env`-loaded `CONTINUUM_*` values, never leaks in).
  * `--spotlight` adds the gateway token as `STENCIL_API_KEY` so the gateway's
  * Spotlight route accepts the container; an explicit `--env` still wins.
  */
@@ -1549,9 +1560,9 @@ export function buildHarborEnv(
 	source: SourceMount | null = null,
 ): Record<string, string> {
 	const env: Record<string, string> = { ...(process.env as Record<string, string>) };
-	// Drop any stale OMP_BENCH_FORWARD_ENV inherited from the caller's shell before
+	// Drop any stale CONTINUUM_BENCH_FORWARD_ENV inherited from the caller's shell before
 	// the agent-type early return, so it never leaks (incl. into the dry-run dump).
-	delete env.OMP_BENCH_FORWARD_ENV;
+	delete env.CONTINUUM_BENCH_FORWARD_ENV;
 	// Harbor sends each job's model names, dataset names, cost and commands to
 	// PostHog unless HARBOR_TELEMETRY turns it off. Default it off for every
 	// harbor process this runner starts; a non-blank value the caller set is kept.
@@ -1564,36 +1575,36 @@ export function buildHarborEnv(
 	prepend("PYTHONPATH", AGENT_DIR);
 	if (!MANAGED_AGENTS[cfg.agent]) return env;
 	if (cfg.agent === "pi") {
-		env.OMP_BENCH_PI_VERSION = cfg.version ?? PI_UPSTREAM_VERSION;
-		env.OMP_BENCH_PI_MODELS = JSON.stringify(upstreamModelSpecs(cfg));
-		env.OMP_BENCH_PI_SYSTEM_PROMPT = PI_UPSTREAM_SYSTEM_PROMPT;
+		env.CONTINUUM_BENCH_PI_VERSION = cfg.version ?? PI_UPSTREAM_VERSION;
+		env.CONTINUUM_BENCH_PI_MODELS = JSON.stringify(upstreamModelSpecs(cfg));
+		env.CONTINUUM_BENCH_PI_SYSTEM_PROMPT = PI_UPSTREAM_SYSTEM_PROMPT;
 	}
-	env.OMP_BENCH_INSTALL = cfg.install;
-	env.OMP_BENCH_VERSION = cfg.version ?? version;
-	env.OMP_BENCH_BUN_VERSION = repoBunVersion();
-	if (tarball) env.OMP_BENCH_TARBALL = tarball;
+	env.CONTINUUM_BENCH_INSTALL = cfg.install;
+	env.CONTINUUM_BENCH_VERSION = cfg.version ?? version;
+	env.CONTINUUM_BENCH_BUN_VERSION = repoBunVersion();
+	if (tarball) env.CONTINUUM_BENCH_TARBALL = tarball;
 	if (source) {
-		env.OMP_BENCH_SOURCE_DIR = SOURCE_SRC_MOUNT;
-		env.OMP_BENCH_SOURCE_BUN = `${SOURCE_BIN_MOUNT}/bun`;
-		env.OMP_BENCH_SOURCE_ARCH = source.arch;
+		env.CONTINUUM_BENCH_SOURCE_DIR = SOURCE_SRC_MOUNT;
+		env.CONTINUUM_BENCH_SOURCE_BUN = `${SOURCE_BIN_MOUNT}/bun`;
+		env.CONTINUUM_BENCH_SOURCE_ARCH = source.arch;
 	}
-	if (cfg.binaryArm64) env.OMP_BENCH_BINARY_ARM64 = cfg.binaryArm64;
-	if (cfg.binaryX64) env.OMP_BENCH_BINARY_X64 = cfg.binaryX64;
-	if (cfg.thinking) env.OMP_BENCH_THINKING = cfg.thinking;
-	if (cfg.agentArgs.length > 0) env.OMP_BENCH_AGENT_ARGS = JSON.stringify(cfg.agentArgs);
-	if (cfg.tools) env.OMP_BENCH_TOOLS = cfg.tools.join(",");
-	env.OMP_BENCH_SETTINGS = JSON.stringify({ ...BENCH_SETTINGS, ...spotlightSettings(cfg), ...cfg.settings });
-	if (cfg.webSearch) env.OMP_BENCH_WEB_SEARCH = "1";
-	env.OMP_BENCH_GATEWAY = cfg.gateway ? "1" : "0";
+	if (cfg.binaryArm64) env.CONTINUUM_BENCH_BINARY_ARM64 = cfg.binaryArm64;
+	if (cfg.binaryX64) env.CONTINUUM_BENCH_BINARY_X64 = cfg.binaryX64;
+	if (cfg.thinking) env.CONTINUUM_BENCH_THINKING = cfg.thinking;
+	if (cfg.agentArgs.length > 0) env.CONTINUUM_BENCH_AGENT_ARGS = JSON.stringify(cfg.agentArgs);
+	if (cfg.tools) env.CONTINUUM_BENCH_TOOLS = cfg.tools.join(",");
+	env.CONTINUUM_BENCH_SETTINGS = JSON.stringify({ ...BENCH_SETTINGS, ...spotlightSettings(cfg), ...cfg.settings });
+	if (cfg.webSearch) env.CONTINUUM_BENCH_WEB_SEARCH = "1";
+	env.CONTINUUM_BENCH_GATEWAY = cfg.gateway ? "1" : "0";
 	if (cfg.gateway) {
-		env.OMP_BENCH_MODELS_YAML = modelsYaml;
-		env.OMP_BENCH_GATEWAY_URL = cfg.gatewayUrl;
-		env.OMP_BENCH_GATEWAY_TOKEN = cfg.gatewayToken;
-		env.OMP_BENCH_GATEWAY_PROVIDERS = deriveProviders(cfg).join(",");
+		env.CONTINUUM_BENCH_MODELS_YAML = modelsYaml;
+		env.CONTINUUM_BENCH_GATEWAY_URL = cfg.gatewayUrl;
+		env.CONTINUUM_BENCH_GATEWAY_TOKEN = cfg.gatewayToken;
+		env.CONTINUUM_BENCH_GATEWAY_PROVIDERS = deriveProviders(cfg).join(",");
 	}
-	if (cfg.envType === "apple-container") env.OMP_BENCH_CONTAINER_DNS = CONTAINER_DNS;
+	if (cfg.envType === "apple-container") env.CONTINUUM_BENCH_CONTAINER_DNS = CONTAINER_DNS;
 	const forward = collectForwardEnv(cfg);
-	if (Object.keys(forward).length > 0) env.OMP_BENCH_FORWARD_ENV = JSON.stringify(forward);
+	if (Object.keys(forward).length > 0) env.CONTINUUM_BENCH_FORWARD_ENV = JSON.stringify(forward);
 	return env;
 }
 
@@ -1717,7 +1728,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 	if (!Bun.which("harbor")) {
 		throw new Error("harbor not found on PATH. Install with: uv tool install harbor");
 	}
-	if (cfg.agent === "omp" && cfg.envType === "docker" && !Bun.which("docker")) {
+	if (cfg.agent === "continuum" && cfg.envType === "docker" && !Bun.which("docker")) {
 		throw new Error("docker not found on PATH (required to run task containers).");
 	}
 	if (cfg.envType === "apple-container" && !Bun.which("container")) {
@@ -1740,7 +1751,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 
 	// tarball (local install only)
 	let tarball: string | null = cfg.tarball;
-	if (cfg.agent === "omp" && cfg.install === "local" && !cfg.binaryArm64 && !cfg.binaryX64) {
+	if (cfg.agent === "continuum" && cfg.install === "local" && !cfg.binaryArm64 && !cfg.binaryX64) {
 		if (tarball) {
 			process.stdout.write(dim(`using tarball ${tarball}\n`));
 		} else if (cfg.build) {
@@ -1753,7 +1764,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 
 	// source mount (default): repo bind-mounted read-only + cached linux deps tree
 	let source: SourceMount | null = null;
-	if (cfg.agent === "omp" && cfg.install === "source" && !cfg.binaryArm64 && !cfg.binaryX64) {
+	if (cfg.agent === "continuum" && cfg.install === "source" && !cfg.binaryArm64 && !cfg.binaryX64) {
 		source = prepareSourceDeps(cfg);
 	}
 
@@ -1761,7 +1772,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 	// only the host models.yml defines go through a loopback credential forwarder.
 	let modelsYaml = "";
 	let forwarder: ProviderForwarder | null = null;
-	if (cfg.agent === "omp" && cfg.gateway) {
+	if (cfg.agent === "continuum" && cfg.gateway) {
 		const providers = deriveProviders(cfg);
 		// Containers reach the gateway via host.docker.internal or the vmnet bridge; this host via loopback.
 		const hostGatewayUrl = cfg.gatewayUrl
@@ -1795,19 +1806,20 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 			process.stdout.write(bold("models.yml:\n"));
 			process.stdout.write(`${fs.readFileSync(modelsYaml, "utf8")}\n`);
 		}
-		process.stdout.write(bold("omp env:\n"));
+		process.stdout.write(bold("continuum env:\n"));
 		each(forInKeys(harborEnv), key => {
-			if (key === "OMP_BENCH_FORWARD_ENV") return;
-			if (key.startsWith("OMP_BENCH_") || key === "PYTHONPATH") process.stdout.write(`  ${key}=${harborEnv[key]}\n`);
+			if (key === "CONTINUUM_BENCH_FORWARD_ENV") return;
+			if (key.startsWith("CONTINUUM_BENCH_") || key === "PYTHONPATH")
+				process.stdout.write(`  ${key}=${harborEnv[key]}\n`);
 		});
-		if (harborEnv.OMP_BENCH_FORWARD_ENV) {
-			const parsedForwardEnv: unknown = JSON.parse(harborEnv.OMP_BENCH_FORWARD_ENV);
+		if (harborEnv.CONTINUUM_BENCH_FORWARD_ENV) {
+			const parsedForwardEnv: unknown = JSON.parse(harborEnv.CONTINUUM_BENCH_FORWARD_ENV);
 			if (parsedForwardEnv !== null && typeof parsedForwardEnv === "object" && !Array.isArray(parsedForwardEnv)) {
 				const keys: string[] = [];
 				each(forInKeys(parsedForwardEnv), key => {
 					keys.push(key);
 				});
-				process.stdout.write(`  OMP_BENCH_FORWARD_ENV=${keys.join(",")} (values hidden)\n`);
+				process.stdout.write(`  CONTINUUM_BENCH_FORWARD_ENV=${keys.join(",")} (values hidden)\n`);
 			}
 		}
 		process.stdout.write(`\njob dir: ${jobDir}\nbench dir: ${benchDir}\n`);

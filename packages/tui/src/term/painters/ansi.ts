@@ -10,13 +10,13 @@
  * Collapsed, `preview.lines` clamps the rows (the tail when `follow`), with a
  * dim count of the rows left out.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import type { TspAnsiProps } from "@oh-my-pi/pi-wire";
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import type { TspAnsiProps } from "@swcstudio/continuum-wire";
+import { escapeLength } from "@swcstudio/continuum-utils/ansi-escape";
 import { SgrState, sgrParams } from "../../text/ansi";
 import { replaceTabs, visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../paint";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface ScreenCell {
 	readonly ch: string;

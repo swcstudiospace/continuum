@@ -1,21 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import * as taskExecutor from "@oh-my-pi/pi-coding-agent/task/executor";
-import { followMCPTools } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CustomTool } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import * as taskExecutor from "@swcstudio/continuum-coding-agent/task/executor";
+import { followMCPTools } from "@swcstudio/continuum-coding-agent/task/executor";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { manyToolName } from "./fixtures/many-tools-mcp";
 
 const FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "many-tools-mcp.ts");
@@ -40,7 +40,7 @@ describe("subagent session MCP tools follow the shared manager", () => {
 	const sessions: AgentSession[] = [];
 
 	beforeEach(async () => {
-		dir = await TempDir.create("omp-subagent-mcp-follow-");
+		dir = await TempDir.create("continuum-subagent-mcp-follow-");
 		authStorage = await AuthStorage.create(dir.join("auth.db"));
 		authStorage.keys.setRuntime("openai", "test-key");
 		manager = new MCPManager(dir.path(), async () => ({ configs: {}, sources: {}, exaApiKeys: [] }));

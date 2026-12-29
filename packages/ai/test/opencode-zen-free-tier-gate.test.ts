@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { AssistantMessage, FetchImpl } from "@swcstudio/continuum-ai/types";
 import { modelFixture } from "./helpers/uai9";
 
 // Issue #12306: Zen refuses its free tier to every client but OpenCode's own.
@@ -80,7 +80,7 @@ describe("OpenCode Zen free-tier client gate (#12306)", () => {
 		expect(result.errorStatus).toBe(403);
 		expect(result.errorMessage).toContain("OpenCode Console only serves its free models to the OpenCode app");
 		expect(result.errorMessage).toContain("/model");
-		// The provider's own wording stays visible beneath omp's explanation.
+		// The provider's own wording stays visible beneath continuum's explanation.
 		expect(result.errorMessage).toContain("free tier can only be used from within OpenCode");
 		expect(AIError.isAuthRetryableError(new AIError.ProviderHttpError(result.errorMessage ?? "", 403))).toBe(false);
 

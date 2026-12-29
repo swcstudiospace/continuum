@@ -4,13 +4,13 @@ import {
 	encodeResponse,
 	encodeStream,
 	parseRequest,
-} from "@oh-my-pi/pi-ai/providers/openai-chat-server";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { convertOpenAICodexResponsesTools } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import type { AssistantMessage, AssistantMessageEvent, Model, ToolCall } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/providers/openai-chat-server";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { convertOpenAICodexResponsesTools } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
+import type { AssistantMessage, AssistantMessageEvent, Model, ToolCall } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { createCodexModel } from "./helpers";
 import { testModel } from "./helpers/uai7";
 import { assistant, eventsFor, rawStream, readSse, streamOf, usage } from "./helpers/tai7";

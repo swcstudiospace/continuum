@@ -116,7 +116,7 @@ impl Process {
 	/// Blocks until the process exits and returns its exit code; `None` once
 	/// the shell cancels the command.
 	fn wait(&self, host: &Host) -> Option<u32> {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: the handle is open for the life of `self`.
 			match unsafe { WaitForSingleObject(self.0, POLL_MS) } {
 				WAIT_OBJECT_0 => {
@@ -414,7 +414,7 @@ fn start_line(words: Vec<String>, opens: impl Fn(&str) -> bool) -> StartLine {
 	};
 	let mut title_taken = false;
 	let mut words = words.into_iter().peekable();
-	omp_continuum::unfold(|| match words.next() {
+	continuum_kernel::unfold(|| match words.next() {
 		Some(word) => {
 		if let Some(switch) = word.strip_prefix('/') {
 			match switch.to_ascii_uppercase().as_str() {
@@ -460,7 +460,7 @@ fn start_line(words: Vec<String>, opens: impl Fn(&str) -> bool) -> StartLine {
 fn opens(host: &Host, word: &str) -> bool {
 	const EXTENSIONS: [&str; 5] = ["", ".exe", ".cmd", ".bat", ".com"];
 	let path = host.resolve(word);
-	if omp_vfs::is_virtual_path(&path) || path.exists() || super::reads_as_url(word) {
+	if continuum_vfs::is_virtual_path(&path) || path.exists() || super::reads_as_url(word) {
 		return true;
 	}
 	host.var("PATH").is_some_and(|path| {

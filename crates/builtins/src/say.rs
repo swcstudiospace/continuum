@@ -342,7 +342,7 @@ impl Say {
 			quality:     self.quality.as_deref(),
 		};
 		let runs = synthesizer.speak(&speech, text).into_iter();
-		let failed = omp_continuum::drive((runs, &mut *host), move |(mut runs, host)| async move {
+		let failed = continuum_kernel::drive((runs, &mut *host), move |(mut runs, host)| async move {
 			let Some(run) = runs.next() else {
 				return std::ops::ControlFlow::Break(Ok::<_, String>(None));
 			};
@@ -495,7 +495,7 @@ impl Say {
 				..Speech::default()
 			};
 			let runs = synthesizer.speak(&speech, "").into_iter();
-			return omp_continuum::drive(
+			return continuum_kernel::drive(
 				(runs, &mut *host, 0),
 				|(mut runs, host, code)| async move {
 					let Some(run) = runs.next() else {
@@ -635,7 +635,7 @@ mod tests {
 		stdin:    String,
 		speech:   Option<Arc<FakeSpeech>>,
 		programs: Programs,
-		fs:       omp_vfs::Fs,
+		fs:       continuum_vfs::Fs,
 	}
 
 	impl Scene {
@@ -646,7 +646,7 @@ mod tests {
 				stdin: String::new(),
 				speech,
 				programs: Programs::default(),
-				fs: omp_vfs::Fs::native(),
+				fs: continuum_vfs::Fs::native(),
 			}
 		}
 
@@ -708,12 +708,12 @@ mod tests {
 	}
 
 	#[async_trait::async_trait]
-	impl omp_vfs::FileSystem for LocalUrls {
+	impl continuum_vfs::FileSystem for LocalUrls {
 		fn is_native_local(&self, path: &Path) -> bool {
-			!omp_vfs::is_virtual_path(path)
+			!continuum_vfs::is_virtual_path(path)
 		}
 
-		async fn open(&self, path: &Path, options: &omp_vfs::OpenOptions) -> std::io::Result<omp_vfs::File> {
+		async fn open(&self, path: &Path, options: &continuum_vfs::OpenOptions) -> std::io::Result<continuum_vfs::File> {
 			let file = std::fs::OpenOptions::new()
 				.read(options.is_read())
 				.write(options.is_write())
@@ -725,11 +725,11 @@ mod tests {
 			Ok(file.into())
 		}
 
-		async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
-			omp_vfs::Metadata::from_file(&std::fs::File::open(self.host(path)?)?)
+		async fn metadata(&self, path: &Path) -> std::io::Result<continuum_vfs::Metadata> {
+			continuum_vfs::Metadata::from_file(&std::fs::File::open(self.host(path)?)?)
 		}
 
-		async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+		async fn read_dir(&self, _path: &Path) -> std::io::Result<continuum_vfs::ReadDir> {
 			Err(std::io::ErrorKind::NotFound.into())
 		}
 	}
@@ -743,7 +743,7 @@ mod tests {
 		let mut scene = Scene::new(Some(Arc::clone(&speech)));
 		let store = tempfile::tempdir().expect("url store");
 		std::fs::write(store.path().join("notes.md"), "from a url").expect("notes");
-		scene.fs = omp_vfs::Fs::new(Arc::new(LocalUrls { root: store.path().to_path_buf() }));
+		scene.fs = continuum_vfs::Fs::new(Arc::new(LocalUrls { root: store.path().to_path_buf() }));
 
 		let ran = scene.say(&["-f", "local://notes.md", "-o", "local://spoken"]).await;
 		assert_eq!(ran, (0, String::new(), String::new()));

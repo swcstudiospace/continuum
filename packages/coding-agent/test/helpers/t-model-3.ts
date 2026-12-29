@@ -1,9 +1,9 @@
 import { afterEach, beforeEach } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Api, FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Api, FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** Fresh temp dir and AuthStorage (in-memory by default) per test; read the fields inside tests and hooks. */
 export function useRegistryFixture(prefix: string, createAuth = () => AuthStorage.create(":memory:")) {

@@ -1,17 +1,25 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The extension link browser: the session's replies on the alternate screen, so extension links (registered link
  * schemes) that scrolled into the terminal's history can still be picked. The terminal draws the replies' prose
  * with each link label tagged (type the tag or click the label), scrolled by keys and wheel, opening at the bottom;
  * Tern (which clicks such links in the transcript itself) gets a card listing them. Terminal look:
- * `omp.overlay.linkBrowser` (`src/ui/styles/pickers/link-browser.ts`).
+ * `continuum.overlay.linkBrowser` (`src/ui/styles/pickers/link-browser.ts`).
  */
-import { computed, type JSXNode, type KeyEvent, read, type Reactive, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { isDirective, lexMarkdown, type Token, type Tokens } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import {
+	computed,
+	type JSXNode,
+	type KeyEvent,
+	read,
+	type Reactive,
+	signal,
+	type UiNode,
+} from "@swcstudio/continuum-tui";
+import { isDirective, lexMarkdown, type Token, type Tokens } from "@swcstudio/continuum-tui/text/markdown/lexer";
 import "../../styles/pickers/link-browser";
 import { type LinkBrowserTerm, linkBrowserMeasure } from "../../styles/pickers/link-browser";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One reply's prose (its text blocks, as the transcript draws them). */
 export interface LinkReply {
@@ -129,7 +137,7 @@ export function LinkBrowser(props: LinkBrowserProps): JSXNode {
 	};
 
 	const term = computed((): LinkBrowserTerm => ({
-		role: "omp.overlay.linkBrowser",
+		role: "continuum.overlay.linkBrowser",
 		replies: read(props.replies).map(reply => reply.text),
 		schemes: read(props.schemes),
 		offset: offset(),
@@ -139,7 +147,7 @@ export function LinkBrowser(props: LinkBrowserProps): JSXNode {
 
 	return (
 		<card
-			role="omp.overlay.linkBrowser"
+			role="continuum.overlay.linkBrowser"
 			head="Extension links"
 			term={term}
 			ref={node => {

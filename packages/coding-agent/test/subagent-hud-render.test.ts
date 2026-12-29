@@ -7,40 +7,43 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { Agent, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import {
 	isSettingsInitialized,
 	resetSettingsForTest,
 	Settings,
 	settings,
-} from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { cfgDisplayPinnedAgents, cfgDisplaySubagentLivePreview } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/config/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import {
+	cfgDisplayPinnedAgents,
+	cfgDisplaySubagentLivePreview,
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	type SubagentLifecyclePayload,
 	type SubagentProgressPayload,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task";
+} from "@swcstudio/continuum-coding-agent/task";
 import {
 	type ObservableSession,
 	SessionObserverRegistry,
-} from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { cfgTaskShowResolvedModelBadge } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { cfgTasksTodoClearDelay } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { createRoot, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { cfgTaskShowResolvedModelBadge } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { cfgTasksTodoClearDelay } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { createRoot, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { createTestTerminal, type TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { StatusHud, SubagentHud, SubagentHudModel, subagentEntries, subagentLayout, TodoHud } from "../src/ui/dock";
 import { thinkingLevelGlyph } from "../src/ui/tools/agent-common";
 import { setActiveTodoDescriptions } from "../src/ui/tools/todo";

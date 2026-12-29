@@ -22,7 +22,7 @@
  * - every run-state transition, unconditionally (registry status sync);
  * - every provider request's facts, unconditionally: its begin and milestones
  *   at once, changed counters once a second while live, so main's debug tools
- *   (`/debug request`, report bundles, `omp debug`) see every agent's request
+ *   (`/debug request`, report bundles, `continuum debug`) see every agent's request
  *   without focusing it;
  * - while main watches it (`watch(true)`): the full event stream, plus the
  *   view state and the entry list (a full `view` snapshot when the watch
@@ -52,9 +52,9 @@
  * A claimed message that goes back to a queue loses its id and mark, so main
  * sees it as a fresh, restorable entry.
  */
-import type { AgentMessage, AgentTool, QueuedMessageGate } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage, AgentTool, QueuedMessageGate } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Rule } from "../capability/rule";
 import type { OverlayLayers, Settings } from "../config/settings";
 import type { Skill } from "../extensibility/skills";
@@ -98,7 +98,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Cadence of the mirrored request's counters; milestones push immediately. */
 const REQUEST_TICK_MS = 1_000;
@@ -136,9 +136,9 @@ export function captureSessionState(session: AgentSession): PublishedSessionStat
 }
 
 /** Id main knows a queued message by (see the module doc). */
-const kQueuedMessageId = Symbol("omp.queuedMessageId");
+const kQueuedMessageId = Symbol("continuum.queuedMessageId");
 /** Set on a queued message the gate let through for delivery. */
-const kQueuedMessageClaimed = Symbol("omp.queuedMessageClaimed");
+const kQueuedMessageClaimed = Symbol("continuum.queuedMessageClaimed");
 let queuedMessageSeq = 0;
 
 /** The id `message` was published under, if it was. */

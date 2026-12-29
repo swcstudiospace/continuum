@@ -1,16 +1,16 @@
 /**
  * Custom tool loader - loads TypeScript tool modules through the same loader
- * as extensions, so `@oh-my-pi/*` imports resolve to the host's bundled copy
+ * as extensions, so `@swcstudio/continuum-*` imports resolve to the host's bundled copy
  * (in the compiled binary there is no other copy to resolve).
  *
  * Dependencies are also injected through CustomToolAPI so tools loaded from
  * user directories need no workspace module resolution.
  */
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as zod from "@oh-my-pi/omptype/zod";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import * as zod from "@swcstudio/continuum-schema/zod";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import { toolCapability } from "../../capability/tool";
 import type { EffectiveExtensionRoots } from "../../capability/types";
 import { type CustomTool, loadCapability } from "../../discovery";
@@ -23,7 +23,7 @@ import { getCodingAgentApi } from "../host-api";
 import * as typebox from "../legacy-typebox";
 import { createNoOpUIContext, resolvePath, withHostGuard } from "../utils";
 import type { CustomToolAPI, CustomToolFactory, LoadedCustomTool, ToolLoadError } from "./types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface LoadToolResult {
 	tools: LoadedCustomTool[];
@@ -292,7 +292,7 @@ export interface DiscoverCustomToolPathOptions {
 /**
  * Collect the absolute tool-source paths to load, without importing or
  * binding factories. Hot path on session startup — the scan walks
- * `.omp/tools/`, `.claude/tools/`, the plugin tree, and any configured paths.
+ * `.continuum/tools/`, `.claude/tools/`, the plugin tree, and any configured paths.
  *
  * Subagents reuse the parent's collected paths via the SDK's
  * `preloadedCustomToolPaths` option, then call `loadCustomTools` themselves
@@ -331,7 +331,7 @@ export async function discoverCustomToolPaths(
 		cwd,
 		agentDir,
 		filter: tool => /\.(ts|js|mjs|cjs)$/.test(tool.path) && !tool.path.endsWith(".d.ts"),
-		...(ambient ? {} : { providers: ["omp-plugins"] }),
+		...(ambient ? {} : { providers: ["omp-plugins"] }), // rename:keep
 		...(options.extensionRoots ? { extensionRoots: options.extensionRoots } : {}),
 	});
 	each(discoveredTools.items, tool => {
@@ -342,7 +342,7 @@ export async function discoverCustomToolPaths(
 		});
 	});
 
-	// 2. Plugin tools: ~/.omp/plugins/node_modules/*/
+	// 2. Plugin tools: ~/.continuum/plugins/node_modules/*/
 	if (ambient) {
 		each(await getAllPluginToolPaths(cwd), pluginPath => {
 			addPath(pluginPath, { provider: "plugin", providerName: "Plugin", level: "user" });
@@ -360,7 +360,7 @@ export async function discoverCustomToolPaths(
 /**
  * Discover and load tools from standard locations via capability system:
  * 1. User and project tools discovered by capability providers
- * 2. Installed plugins (~/.omp/plugins/node_modules/*)
+ * 2. Installed plugins (~/.continuum/plugins/node_modules/*)
  * 3. Explicitly configured paths from settings or CLI
  *
  * Composed of {@link discoverCustomToolPaths} (FS scan) + {@link loadCustomTools}

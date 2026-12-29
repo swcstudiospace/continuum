@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import * as fsp from "node:fs/promises";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import type { AgentSnapshot } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import type { AgentSnapshot } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
 import {
 	getRunningSubagentBadgeAgentIds,
 	getRunningSubagentBadgeRegistry,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/running-subagent-badge";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/running-subagent-badge";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
 import { cleanupCollab, guestContext, onCleanup, welcomingRoom } from "../helpers/ucodingagen12";
 import { installInMemoryRelay } from "./helpers/in-memory-relay";
 import { waitFor } from "./helpers/throttled-host";

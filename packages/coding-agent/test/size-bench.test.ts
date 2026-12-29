@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { BenchModelRegistry, StreamSimpleFn } from "@oh-my-pi/pi-coding-agent/cli/bench-runtime";
-import { runSizeBenchCommand, type SizeBenchCommandArgs } from "@oh-my-pi/pi-coding-agent/size-bench";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { BenchModelRegistry, StreamSimpleFn } from "@swcstudio/continuum-coding-agent/cli/bench-runtime";
+import { runSizeBenchCommand, type SizeBenchCommandArgs } from "@swcstudio/continuum-coding-agent/size-bench";
 import {
 	formatParamCount,
 	formatTierSparkline,
@@ -14,7 +14,7 @@ import {
 	scoreFactProbe,
 	scoreVerbatimProbe,
 	summarizeSizeBench,
-} from "@oh-my-pi/pi-coding-agent/size-bench/score";
+} from "@swcstudio/continuum-coding-agent/size-bench/score";
 
 const model = buildModel({
 	provider: "openrouter",

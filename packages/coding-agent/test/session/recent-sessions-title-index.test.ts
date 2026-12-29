@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getRecentSessions } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { getRecentSessions } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { useTempAgentDir, writeJsonl } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "../session-manager/helpers";
 
 /** Truncating a file leaves the history.db title index as the only source of its name. */
 describe("recent sessions title index", () => {
-	const dirs = useTempAgentDir("omp-recent-titles-");
+	const dirs = useTempAgentDir("continuum-recent-titles-");
 
 	it("resolves a titled session from the index without reading file contents", async () => {
 		const session = SessionManager.create(dirs.cwd);

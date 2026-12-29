@@ -1,5 +1,5 @@
 import { ArchiveError } from "./error";
-import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PATH_ERROR_PREVIEW_BYTES = 256;
 

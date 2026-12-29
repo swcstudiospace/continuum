@@ -108,7 +108,7 @@ impl Tokenizer {
 		// in the rows of a large chunk.
 		let mut tokens = Vec::new();
 		let mut start = 0;
-		omp_continuum::unfold(|| match self.buffer[start..].find('\n') {
+		continuum_kernel::unfold(|| match self.buffer[start..].find('\n') {
 			Some(offset) => {
 				let end = start + offset;
 				let line = &self.buffer[start..end];
@@ -347,7 +347,7 @@ fn parse_number_prefix(raw: &str) -> Option<(u32, usize)> {
 		return None;
 	}
 	let mut end = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end < bytes.len() && bytes[end].is_ascii_digit()) {
 			return Some(());
 		}
@@ -362,7 +362,7 @@ fn parse_range(raw: &str, allow_single: bool) -> Option<(ParsedRange, usize, boo
 	let (start, used) = parse_number_prefix(&raw[leading..])?;
 	let mut cursor = leading + used;
 	let mut saw_non_ws = false;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		if cursor >= raw.len() {
 			return Some(std::ops::ControlFlow::Break(()));
 		}
@@ -377,7 +377,7 @@ fn parse_range(raw: &str, allow_single: bool) -> Option<(ParsedRange, usize, boo
 	})?;
 	if let Some((end, count)) = parse_number_prefix(&raw[cursor..]) {
 		cursor += count;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(cursor < raw.len() && raw.as_bytes()[cursor].is_ascii_whitespace()) {
 				return Some(());
 			}

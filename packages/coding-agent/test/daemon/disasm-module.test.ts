@@ -1,5 +1,5 @@
 /**
- * Contract of the daemon's `disasm` module (`src/daemon/modules/disasm.ts`) as omp processes see
+ * Contract of the daemon's `disasm` module (`src/daemon/modules/disasm.ts`) as continuum processes see
  * it through `disasm/client.ts`: one shared worker per database, tunnel-owned references, the
  * idle/cap policies, the database file lock, and re-adoption across a daemon crash.
  *
@@ -11,15 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { closeDaemonClient, daemonClient } from "@oh-my-pi/pi-coding-agent/daemon/client";
-import { GLOBAL_SCOPE, type UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { DisasmDatabase, findDatabaseHandle, releaseDatabases } from "@oh-my-pi/pi-coding-agent/disasm/client";
+import { closeDaemonClient, daemonClient } from "@swcstudio/continuum-coding-agent/daemon/client";
+import { GLOBAL_SCOPE, type UnitSnapshot } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import { DisasmDatabase, findDatabaseHandle, releaseDatabases } from "@swcstudio/continuum-coding-agent/disasm/client";
 import {
 	DISASM_UNIT_KIND,
 	type DisasmUnitParams,
 	disasmUnitKey,
 	parseDatabaseHandle,
-} from "@oh-my-pi/pi-coding-agent/disasm/protocol";
+} from "@swcstudio/continuum-coding-agent/disasm/protocol";
 import { daemonLockHeld, IsolatedDaemon, waitFor } from "../fixtures/daemon-harness";
 
 setDefaultTimeout(60_000);
@@ -136,7 +136,7 @@ function parsedHandle(handle: string) {
 describe.skipIf(!PYTHON3 || process.platform === "win32")("daemon disasm module", () => {
 	beforeEach(async () => {
 		daemon = await IsolatedDaemon.create();
-		tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omp-disasm-")));
+		tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "continuum-disasm-")));
 		journal = path.join(tmp, "journal.ndjson");
 		shim = path.join(tmp, "python-shim");
 		fs.writeFileSync(shim, `#!/bin/sh\nexec '${PYTHON3}' '${FIXTURE}' "$@"\n`, { mode: 0o755 });
@@ -251,7 +251,7 @@ describe.skipIf(!PYTHON3 || process.platform === "win32")("daemon disasm module"
 		await Bun.sleep(500);
 		expect(isLive(await describeUnit(key))).toBe(true);
 
-		// Regression: nobody waits anymore, yet the analysis ran on for hours after omp exited.
+		// Regression: nobody waits anymore, yet the analysis ran on for hours after continuum exited.
 		second.abort();
 		await expect(waits[1]).rejects.toThrow();
 		await waitUnitGone(key);

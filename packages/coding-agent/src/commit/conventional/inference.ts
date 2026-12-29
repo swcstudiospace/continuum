@@ -1,7 +1,7 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, ApiKey, AuthStorage, Model } from "@oh-my-pi/pi-ai";
-import { completeSimple } from "@oh-my-pi/pi-ai";
-import { toError } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, ApiKey, AuthStorage, Model } from "@swcstudio/continuum-ai";
+import { completeSimple } from "@swcstudio/continuum-ai";
+import { toError } from "@swcstudio/continuum-utils";
 import { journalCompletion, type ModelUsageLedger } from "../../session/model-usage-journal";
 import { toReasoningEffort } from "../../thinking/levels";
 import type { ResolvedCommitModel } from "../model-selection";
@@ -9,7 +9,7 @@ import { extractTextContent } from "../utils";
 import { type CommitInferenceCache, computeCommitCacheKey } from "./cache";
 import type { ConventionalGenerationConfig } from "./config";
 import type { ConventionalPromptFamily } from "./prompts";
-import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Model roles preserved from llm-git's analysis/summary/map/fast pipeline. */
 export type CommitInferenceRole = "analysis" | "summary" | "map" | "fast";
@@ -46,8 +46,8 @@ interface InferenceTarget {
 	thinkingLevel?: ThinkingLevel;
 }
 
-/** Omp's model/provider adapter for llm-git's parser-aware one-shot algorithm. */
-export class OmpCommitInference implements CommitInference {
+/** Continuum's model/provider adapter for llm-git's parser-aware one-shot algorithm. */
+export class ContinuumCommitInference implements CommitInference {
 	readonly #targets: Record<CommitInferenceRole, InferenceTarget>;
 	readonly #config: ConventionalGenerationConfig;
 	readonly #cache: CommitInferenceCache | null;

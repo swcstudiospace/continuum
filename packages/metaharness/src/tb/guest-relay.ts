@@ -4,7 +4,7 @@
  * Vibemon sandboxes cannot open connections to the runner's host (private and
  * CGNAT ranges are always denied), so the host's loopback services (the auth
  * gateway, the provider forwarder) are reached the other way round: `vmon.ts`
- * uploads this file and runs it with the guest's omp binary as Bun
+ * uploads this file and runs it with the guest's continuum binary as Bun
  * (`BUN_BE_BUN=1`), passing the number of host targets. It listens on one
  * guest loopback port per target; every accepted connection is relayed as
  * frames to the host, which dials that target and relays the replies back on
@@ -16,7 +16,7 @@
  * - host → guest: `data {id, d}`, `end {id}`
  *
  * `d` is base64. When run as a script, this file must stay self-contained:
- * the guest has only this file and the omp binary, so it imports no package at runtime.
+ * the guest has only this file and the continuum binary, so it imports no package at runtime.
  */
 import type { Socket } from "bun";
 

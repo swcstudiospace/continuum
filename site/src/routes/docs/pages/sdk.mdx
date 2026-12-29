@@ -11,10 +11,10 @@ Use the SDK when your host is TypeScript or JavaScript running on Bun. For any o
 
 ## Install
 
-The `@oh-my-pi/*` packages on npm are upstream Oh My Pi builds, not Continuum. To embed Continuum, [install it from source](/docs/quickstart), then link the checkout into your application:
+Continuum does not publish to npm. To embed Continuum, [install it from source](/docs/quickstart), then link the checkout into your application:
 
 ```sh
-bun link @oh-my-pi/pi-coding-agent
+bun link @swcstudio/continuum-coding-agent
 ```
 
 The package needs Bun 1.4.4 or newer. It does not run on Node.js.
@@ -26,7 +26,7 @@ A session uses the credentials Continuum already has. Before your first prompt, 
 Create `embed.ts`:
 
 ```ts
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent";
 
 const { session, modelFallbackMessage } = await createAgentSession({
   cwd: process.cwd(),
@@ -104,7 +104,7 @@ So a session created in a project you already use with Continuum behaves like Co
 By default the conversation is saved, and you can later open it in the terminal UI with `continuum --resume`. For request-scoped work that should leave nothing behind, keep it in memory:
 
 ```ts
-import { createAgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession, SessionManager } from "@swcstudio/continuum-coding-agent";
 
 const { session } = await createAgentSession({
   sessionManager: SessionManager.inMemory(),
@@ -137,7 +137,7 @@ import {
   ModelRegistry,
   SessionManager,
   Settings,
-} from "@oh-my-pi/pi-coding-agent";
+} from "@swcstudio/continuum-coding-agent";
 
 const authStorage = await discoverAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);
@@ -222,7 +222,7 @@ import {
   createAgentSession,
   type CustomTool,
   z,
-} from "@oh-my-pi/pi-coding-agent";
+} from "@swcstudio/continuum-coding-agent";
 
 const lookupTicket: CustomTool = {
   name: "lookup_ticket",
@@ -296,7 +296,7 @@ Call `session.abortCompaction()` to cancel either one. See [Context & compaction
 Each top-level session registers itself under the name `Main`, and one registry allows only one `Main`. To run independent sessions side by side, give each its own registry:
 
 ```ts
-import { AgentRegistry, createAgentSession } from "@oh-my-pi/pi-coding-agent";
+import { AgentRegistry, createAgentSession } from "@swcstudio/continuum-coding-agent";
 
 const { session } = await createAgentSession({
   agentRegistry: new AgentRegistry(),

@@ -60,7 +60,7 @@ fn drive(
 	budget: Budget,
 	stop_blocked: bool,
 ) -> Stop {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let step = shell.step(&mut Cx { host: &mut *host, store: &mut *store }, budget);
 		match step {
 			Step::Done { run: r, status } if r == run => return Some(Stop::Done(status)),
@@ -106,7 +106,7 @@ impl Wake for Unpark {
 pub fn wait_runnable(ctl: &ControlHandle) {
 	let waker = Waker::from(Arc::new(Unpark(thread::current())));
 	let mut cx = Context::from_waker(&waker);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		NativeSpawner::poll_orphans(&cx);
 		if ctl.poll_runnable(&mut cx).is_ready() {
 			return Some(());

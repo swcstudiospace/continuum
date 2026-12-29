@@ -1,7 +1,15 @@
-import { type ToolCall, toolWireSchema } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type ToolCall, toolWireSchema } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { APPLY_TOOLS } from "./magic-tools";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface WrittenToolCall {
 	name: string;

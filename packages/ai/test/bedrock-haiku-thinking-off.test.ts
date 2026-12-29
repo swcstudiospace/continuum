@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Context, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { type } from "@oh-my-pi/omptype";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Context, SimpleStreamOptions } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	BEDROCK_TEST_CONTEXT,
 	type BedrockCapture,

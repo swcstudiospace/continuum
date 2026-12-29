@@ -1,10 +1,10 @@
-import { type Type, type } from "@oh-my-pi/omptype";
-import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
-import type { DesktopCapabilities } from "@oh-my-pi/pi-natives";
-import { once } from "@oh-my-pi/pi-utils";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
+import { type Type, type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult, ToolApprovalDecision } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { classifyModel } from "@swcstudio/continuum-catalog/identity";
+import type { DesktopCapabilities } from "@swcstudio/continuum-natives";
+import { once } from "@swcstudio/continuum-utils";
+import * as prompt from "@swcstudio/continuum-utils/prompt";
 import { callSessionTool } from "../eval/js/tool-bridge";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import computerUsePrompt from "../prompts/system/computer-use.md" with { type: "text" };
@@ -38,7 +38,7 @@ import {
 	cfgComputerMaxWidth,
 	cfgToolsMaxTimeout,
 } from "./settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 // Image transports that cannot preserve native screenshot detail resize frames
 // without returning transformed dimensions. Keep their native coordinate frames
@@ -185,7 +185,7 @@ export function computerApproval(args: unknown): ToolApprovalDecision {
 }
 
 /**
- * Computer prompts rendered per `computer.takeover` mode and act setting; `ompTakeover` says whether omp (under
+ * Computer prompts rendered per `computer.takeover` mode and act setting; `continuumTakeover` says whether continuum (under
  * `foreground` and `always`) rather than the model decides takeover. Each template renders once per combination.
  */
 const computerPromptRenders = new Map<string, (string | undefined)[]>();
@@ -197,11 +197,11 @@ const COMPUTER_TAKEOVER_MODES: readonly ComputerSessionSnapshot["takeover"][] = 
 ];
 
 function renderComputerPrompt(template: string, mode: ComputerSessionSnapshot["takeover"], act: boolean): string {
-	const ompTakeover = !modelChoosesTakeover(mode);
+	const continuumTakeover = !modelChoosesTakeover(mode);
 	let renders = computerPromptRenders.get(template);
 	if (!renders) computerPromptRenders.set(template, (renders = []));
 	const slot = COMPUTER_TAKEOVER_MODES.indexOf(mode) * 2 + (act ? 1 : 0);
-	return (renders[slot] ??= prompt.render(template, { ompTakeover, takeover: mode, act }));
+	return (renders[slot] ??= prompt.render(template, { continuumTakeover, takeover: mode, act }));
 }
 
 /** Create the enabled-only computer host prelude for one tool session. */

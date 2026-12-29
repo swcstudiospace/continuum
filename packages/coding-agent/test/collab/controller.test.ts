@@ -4,7 +4,7 @@
  * dialogs raised before the relay connects; the registry sees one entry per
  * process keyed by a stable instance ID with an increasing generation; a
  * session switch revokes the old room before its successor is published; and
- * the published access level caps what `omp collab link` can obtain.
+ * the published access level caps what `continuum collab link` can obtain.
  *
  * Real CollabHost/CollabSocket run over the in-memory relay; publication is
  * redirected into a temp dir via a spy on `publishCollabHost`.
@@ -13,44 +13,44 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, type Mock, spyOn
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cfgAdvisorEnabled } from "@oh-my-pi/pi-coding-agent/advisor/settings";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { CollabController } from "@oh-my-pi/pi-coding-agent/collab/controller";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { CollabHost, CollabHostStoppedError } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { COLLAB_PROTO, type CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
-import { CollabSocket } from "@oh-my-pi/pi-coding-agent/collab/relay-client";
-import { cfgCollabAutoStart } from "@oh-my-pi/pi-coding-agent/collab/settings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pluginHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { CfgProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/cfg-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+import { cfgAdvisorEnabled } from "@swcstudio/continuum-coding-agent/advisor/settings";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { CollabController } from "@swcstudio/continuum-coding-agent/collab/controller";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { CollabHost, CollabHostStoppedError } from "@swcstudio/continuum-coding-agent/collab/host";
+import { COLLAB_PROTO, type CollabFrame } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import * as registry from "@swcstudio/continuum-coding-agent/collab/registry";
+import { CollabSocket } from "@swcstudio/continuum-coding-agent/collab/relay-client";
+import { cfgCollabAutoStart } from "@swcstudio/continuum-coding-agent/collab/settings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pluginHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { CfgProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/cfg-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
 import {
 	cfgMarketplaceAutoUpdate,
 	cfgStartupChangelogMode,
 	cfgStartupCheckUpdate,
 	cfgStartupSetupWizard,
 	cfgStartupShowSplash,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { beginStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-composer";
-import { stopPendingStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-frame";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import * as utils from "@oh-my-pi/pi-utils";
-import { getProjectDir, isInteractiveHost, setInteractiveHost, setProjectDir } from "@oh-my-pi/pi-utils";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import { beginStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-composer";
+import { stopPendingStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-frame";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import * as utils from "@swcstudio/continuum-utils";
+import { getProjectDir, isInteractiveHost, setInteractiveHost, setProjectDir } from "@swcstudio/continuum-utils";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { AppFrame } from "../../src/modes/interactive/frame";
 import { Shell } from "../../src/ui/shell/shell";
 import { initTheme } from "../../src/ui/theme/service";
@@ -61,7 +61,7 @@ import { FakeWebSocket, installInMemoryRelay, uninstallInMemoryRelay } from "./h
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
 
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", "PI_PROFILE", "OMP_PROFILE"] as const;
+const ENV_KEYS = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 const originalEnv = ENV_KEYS.map(key => [key, process.env[key]] as const);
 const WEB_URL = "https://collab.example";
 const CWD = "/tmp/collab-controller-test";
@@ -151,7 +151,7 @@ function switchSession(state: ControllerContextState, sessionId = `sess-next-${c
 	for (const cb of state.sessionChangeCallbacks) cb();
 }
 
-/** The session moved to a sibling file (open in another omp): re-id, then a persistence notice only. */
+/** The session moved to a sibling file (open in another continuum): re-id, then a persistence notice only. */
 function moveSessionFile(state: ControllerContextState): void {
 	state.sessionId = `sess-moved-${crypto.randomUUID()}`;
 	for (const cb of state.sessionMoveCallbacks) cb();
@@ -180,7 +180,7 @@ let savedInteractiveHost: boolean;
 
 beforeEach(async () => {
 	savedInteractiveHost = isInteractiveHost();
-	tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-collabctl-"));
+	tmp = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-collabctl-"));
 	utils.setAgentDir(path.join(tmp, "agent"));
 	installInMemoryRelay();
 	spyOn(utils, "getConfigRootDir").mockReturnValue(tmp);
@@ -207,7 +207,7 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	setInteractiveHost(savedInteractiveHost);
 	// `runRootCommand` registers the CLI's extension roots process-wide.
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 	for (const [key, value] of originalEnv) {
 		if (value === undefined) delete process.env[key];
 		else process.env[key] = value;
@@ -773,7 +773,7 @@ describe("CollabController", () => {
 
 	it.each([
 		["a session switch", switchSession],
-		["a move to a new file because another omp process has it open", moveSessionFile],
+		["a move to a new file because another continuum process has it open", moveSessionFile],
 	])("revokes the old room before publishing the next generation on %s", async (_, change) => {
 		const { ctx, state, host: first, controller } = await autoStarted();
 		const goodbye = Promise.withResolvers<void>();

@@ -1,20 +1,20 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, type AgentOptions, type AgentState } from "@oh-my-pi/pi-agent-core";
-import { createCompactionSummaryMessage } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Api, AssistantMessage, Context, Model, ModelUsageHealth, ToolCall } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { CodexApiError } from "@oh-my-pi/pi-ai/providers/openai-codex/response-handler";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { __resetDirsFromEnvForTests, TempDir } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentOptions, type AgentState } from "@swcstudio/continuum-agent-core";
+import { createCompactionSummaryMessage } from "@swcstudio/continuum-agent-core/compaction";
+import type { Api, AssistantMessage, Context, Model, ModelUsageHealth, ToolCall } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { CodexApiError } from "@swcstudio/continuum-ai/providers/openai-codex/response-handler";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { __resetDirsFromEnvForTests, TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../../src/ui/theme/service";
 import { restoreEnvValue } from "./settings-test-state";
 
@@ -350,7 +350,9 @@ export function useRetryFallbackHarness(): RetryFallbackHarness {
 	let shared: ModelRegistry;
 	let registry: ModelRegistry;
 	const sessions: AgentSession[] = [];
-	const savedEnv = ["PI_CODING_AGENT_DIR", "PI_PROFILE", "OMP_PROFILE"].map(key => [key, process.env[key]] as const);
+	const savedEnv = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"].map(
+		key => [key, process.env[key]] as const,
+	);
 
 	beforeAll(async () => {
 		tempDir = TempDir.createSync("pi-retry-fallback-");

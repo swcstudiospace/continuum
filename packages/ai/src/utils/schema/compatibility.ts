@@ -1,6 +1,6 @@
 import { COMBINATOR_KEYS, NON_STRUCTURAL_SCHEMA_KEYS, UNSUPPORTED_SCHEMA_FIELDS } from "./fields";
 import { isJsonObject, type JsonObject } from "./types";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Schema compatibility audits.

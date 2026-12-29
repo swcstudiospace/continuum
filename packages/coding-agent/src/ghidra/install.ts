@@ -9,8 +9,8 @@ import {
 	logger,
 	USER_AGENT,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
-import { extractArchive } from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils";
+import { extractArchive } from "@swcstudio/continuum-utils/ar";
 import { $ } from "bun";
 import { DisasmUnavailableError } from "../disasm/backend";
 import { type DownloadTracker, trackDownload, withDownload } from "../downloads/activity";
@@ -18,7 +18,7 @@ import { ensureManagedVenv } from "../eval/py/venv";
 import { workerEnvFromParent } from "../subprocess/worker-client";
 import { downloadFile } from "../downloads/file";
 import { ghidraHostSupported, ghidraNativesPlatform } from "./platform";
-import { type Returned, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Pinned release whose PyGhidra and Java APIs are supported by the worker. */
 export const GHIDRA_RELEASE = {
@@ -29,7 +29,15 @@ export const GHIDRA_RELEASE = {
 	dirName: "ghidra_12.2_PUBLIC",
 } as const;
 
-const READY_MARKER = ".omp-ready";
+const READY_MARKER = ".continuum-ready";
+/** Marker of installs made by earlier releases; accepted so Ghidra and the JDK are not downloaded again. */
+const LEGACY_READY_MARKER = ".omp-ready"; // rename:keep
+async function isMarkedReady(dir: string): Promise<boolean> {
+	return (
+		(await Bun.file(path.join(dir, READY_MARKER)).exists()) ||
+		(await Bun.file(path.join(dir, LEGACY_READY_MARKER)).exists())
+	);
+}
 const INSTALL_LOCK_OPTIONS = { retries: 3600, retryDelayMs: 1000 };
 const ARCHIVE_OPTIONS = { limits: { maxMemberSize: 512 * 1024 * 1024 } };
 let status: string | undefined;
@@ -198,10 +206,7 @@ export async function ensureGhidraInstall(configured: string | undefined, javaHo
 		return await withFileLock(
 			path.join(root, "install"),
 			async () => {
-				if (
-					!(await Bun.file(path.join(installDir, READY_MARKER)).exists()) ||
-					!(await isGhidraInstall(installDir))
-				) {
+				if (!(await isMarkedReady(installDir)) || !(await isGhidraInstall(installDir))) {
 					await installManagedGhidra(root, installDir);
 				}
 				await ensureManagedNatives(installDir, javaHome, root);
@@ -239,8 +244,7 @@ async function managedJdk(jdkRoot: string): Promise<string | undefined> {
 			async (directory): Promise<Returned<string | undefined> | undefined> => {
 				if (!directory.isDirectory()) return;
 				const dir = path.join(jdkRoot, directory.name);
-				if ((await Bun.file(path.join(dir, READY_MARKER)).exists()) && (await isSuitableJdk(jdkHome(dir))))
-					return returning(jdkHome(dir));
+				if ((await isMarkedReady(dir)) && (await isSuitableJdk(jdkHome(dir)))) return returning(jdkHome(dir));
 			},
 		);
 		if (walked1) return walked1.value;

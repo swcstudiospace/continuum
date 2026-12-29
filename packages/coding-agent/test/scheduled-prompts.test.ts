@@ -5,8 +5,8 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { scheduler as eventLoop } from "node:timers/promises";
-import type { UsageLimit } from "@oh-my-pi/pi-ai";
-import type { MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
+import type { UsageLimit } from "@swcstudio/continuum-ai";
+import type { MockResponse } from "@swcstudio/continuum-ai/providers/mock";
 import {
 	BUSY_RETRY_MS,
 	PromptScheduler,
@@ -16,8 +16,8 @@ import {
 	type ScheduledPromptsEntryData,
 	resolveRateLimitResetAt,
 	resolveScheduleWhen,
-} from "@oh-my-pi/pi-coding-agent/session/scheduled-prompts";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/session/scheduled-prompts";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createTestSession, disposeTestSessions } from "./helpers/t-agent-session-7";
 
 afterEach(disposeTestSessions);
@@ -57,7 +57,7 @@ describe("resolveScheduleWhen", () => {
 		});
 	});
 
-	it("reset is refused when omp does not know the reset time", async () => {
+	it("reset is refused when continuum does not know the reset time", async () => {
 		expect(await resolveScheduleWhen("reset", now, noReset)).toMatchObject({ kind: "unknown-reset" });
 		// A reset already behind us is no answer either.
 		expect(await resolveScheduleWhen("reset", now, async () => now - MIN)).toMatchObject({

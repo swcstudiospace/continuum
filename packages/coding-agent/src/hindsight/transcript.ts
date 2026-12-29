@@ -10,10 +10,10 @@
  * event time.
  */
 
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import { type SessionEntry, type SessionHeader, TAN_FORK_BOUNDARY_CUSTOM_TYPE } from "../session/session-entries";
 import { type HindsightMessage, hasSubstantiveContent } from "./content";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Finds the first retainable entry, skipping the transcript copied into this `/tan` fork. */
 export function retentionStart(entries: readonly SessionEntry[], header?: SessionHeader | null): number {

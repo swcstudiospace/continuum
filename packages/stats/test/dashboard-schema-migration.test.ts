@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
-import { getModelDashboardStats, getOverviewStats } from "@oh-my-pi/omp-stats/aggregator";
-import * as db from "@oh-my-pi/omp-stats/db";
-import { refreshRollups } from "@oh-my-pi/omp-stats/rollup";
-import { getConfigRootDir, getStatsDbPath } from "@oh-my-pi/pi-utils";
+import { getModelDashboardStats, getOverviewStats } from "@swcstudio/continuum-stats/aggregator";
+import * as db from "@swcstudio/continuum-stats/db";
+import { refreshRollups } from "@swcstudio/continuum-stats/rollup";
+import { getConfigRootDir, getStatsDbPath } from "@swcstudio/continuum-utils";
 import { whileLocked, withBusyTimeout } from "./helpers/open-lock";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

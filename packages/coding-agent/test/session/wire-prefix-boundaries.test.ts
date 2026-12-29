@@ -5,14 +5,17 @@ import {
 	compact,
 	remoteCompactionPolicyModel,
 	requestCompactionV2Streaming,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import * as ai from "@oh-my-pi/pi-ai";
-import { extractOpenAIWireCacheRoot, freezeOpenAIWirePrefix } from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CacheWarmer } from "@oh-my-pi/pi-coding-agent/session/cache-warmer";
-import { cfgTextVerbosity } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core/compaction";
+import * as ai from "@swcstudio/continuum-ai";
+import {
+	extractOpenAIWireCacheRoot,
+	freezeOpenAIWirePrefix,
+} from "@swcstudio/continuum-ai/providers/openai-wire-prefix";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CacheWarmer } from "@swcstudio/continuum-coding-agent/session/cache-warmer";
+import { cfgTextVerbosity } from "@swcstudio/continuum-coding-agent/session/settings";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { useSessionHarness } from "../helpers/agent-session-9";
 
 interface RecordedFrame {

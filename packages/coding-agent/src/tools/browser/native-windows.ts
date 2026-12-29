@@ -1,10 +1,10 @@
-import type { AxNode, DesktopRosterWindow } from "@oh-my-pi/pi-natives";
-import { createDesktopSession, desktopWindowRoster } from "@oh-my-pi/pi-natives/desktop";
-import { isRecord, prompt, withTimeout } from "@oh-my-pi/pi-utils";
+import type { AxNode, DesktopRosterWindow } from "@swcstudio/continuum-natives";
+import { createDesktopSession, desktopWindowRoster } from "@swcstudio/continuum-natives/desktop";
+import { isRecord, prompt, withTimeout } from "@swcstudio/continuum-utils";
 import type { Browser, Page } from "puppeteer-core";
 import nativeWindowNotice from "../../prompts/tools/browser-native-window.md" with { type: "text" };
 import { probeCdpResponse } from "./attach";
-import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Longest a call waits to read where the tab's window is on screen, or for the tab list. */
 const READ_TIMEOUT_MS = 300;
@@ -93,9 +93,9 @@ interface Frame {
 }
 
 /**
- * The tab list that says whether a call's tab is in front of its window (the page cannot: omp focus-emulates every
+ * The tab list that says whether a call's tab is in front of its window (the page cannot: continuum focus-emulates every
  * tab it drives, keeping a background tab "visible"). `chrome`: Chrome's `/json/list`, ranking pages by when each was
- * last shown (or created). `relay`: the omp relay's `/json/list`, whose `active` marks each window's selected tab.
+ * last shown (or created). `relay`: the continuum relay's `/json/list`, whose `active` marks each window's selected tab.
  */
 export type FrontTabSource = "chrome" | "relay";
 
@@ -135,7 +135,7 @@ export async function readBrowserPageFrames(browser: Pick<Browser, "pages">): Pr
  * (`DevToolsHttpHandler::RespondToJsonList` sorts by `WebContents::GetLastActiveTimeTicks()`, set at creation and
  * whenever the tab is updated while visible; focus emulation and captures of a hidden tab do not move it). A tab listed
  * after another page of its window is behind it. One listed first is in front only if it has been shown, since a
- * never-shown tab ranks by its creation. omp knows a tab was shown when it opened it in front, when its page reports a
+ * never-shown tab ranks by its creation. continuum knows a tab was shown when it opened it in front, when its page reports a
  * browser window's place ({@link NativeWindowWatch}), or once the list places it ahead of a page a read saw listed
  * before it. A tab alone in its window is in front of it.
  */
@@ -149,7 +149,7 @@ export class FrontTab {
 	/** Pages of the tab's window that some read listed before it, while it was not known to have been shown. */
 	#ahead = new Set<string>();
 
-	/** `openedInFront`: omp opened the tab in front of its window, which shows it. */
+	/** `openedInFront`: continuum opened the tab in front of its window, which shows it. */
 	constructor(
 		source: FrontTabSource,
 		endpoint: string,
@@ -675,7 +675,7 @@ export function classifyChromeDialog(layer: number, content: PopupContent | unde
 	return "other";
 }
 
-/** An omp tab whose browser can raise popups: where its worker last found its window, and its browser's process. */
+/** An continuum tab whose browser can raise popups: where its worker last found its window, and its browser's process. */
 export interface PopupTab {
 	name: string;
 	window?: NativeTabWindow;
@@ -685,7 +685,7 @@ export interface PopupTab {
 /**
  * The browser popups on screen over a window of one of `tabs`' browsers: a menu or panel overlapping it, or a smaller
  * ordinary window inside it (a bubble or sheet), never a tab's own window. `tab` names the tab the popup is over: the
- * only omp tab of that window, else the one in front of it.
+ * only continuum tab of that window, else the one in front of it.
  */
 export function chromePopups(
 	roster: readonly DesktopRosterWindow[],

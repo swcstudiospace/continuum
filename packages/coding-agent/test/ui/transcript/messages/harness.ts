@@ -1,6 +1,6 @@
-import { isUiNode, type JSXNode, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import { CONSERVATIVE_EMOJI } from "@oh-my-pi/pi-tui/theme/contract";
+import { isUiNode, type JSXNode, type UiNode } from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import { CONSERVATIVE_EMOJI } from "@swcstudio/continuum-tui/theme/contract";
 import "../../../../src/ui/styles/figures";
 import "../../../../src/ui/styles/messages";
 

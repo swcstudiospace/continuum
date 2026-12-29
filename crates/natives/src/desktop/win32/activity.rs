@@ -4,10 +4,11 @@
 //!
 //! Windows dates only the session's newest input, of any kind and from any
 //! program (`GetLastInputInfo`), this process's own `SendInput` included. So
-//! each of OMP's sends first reads the date it is about to overwrite, keeping
-//! the input from before it, then records its window on the timer: from that
-//! reading to the end of the send. A date inside OMP's newest window of at most
-//! [`MAX_SEND`] is OMP's. Nothing is registered and no hook or thread is added.
+//! each of CONTINUUM's sends first reads the date it is about to overwrite,
+//! keeping the input from before it, then records its window on the timer: from
+//! that reading to the end of the send. A date inside CONTINUUM's newest window
+//! of at most [`MAX_SEND`] is CONTINUUM's. Nothing is registered and no hook or
+//! thread is added.
 #[cfg(target_os = "windows")]
 use std::cell::Cell;
 use std::time::Duration;
@@ -40,9 +41,9 @@ const MAX_SEND: Duration = Duration::from_millis(50);
 /// What the session's input dates say, on `GetTickCount64`'s clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct History {
-	/// The newest input that was not OMP's.
+	/// The newest input that was not CONTINUUM's.
 	user: Option<Duration>,
-	/// OMP's newest send window: from its reading to the end of the send.
+	/// CONTINUUM's newest send window: from its reading to the end of the send.
 	own:  Option<(Duration, Duration)>,
 	/// The last input tick read, and the clock then.
 	seen: Option<(u32, Duration)>,
@@ -80,8 +81,8 @@ impl History {
 		self.count(dated, previous, now);
 	}
 
-	/// Counts a new date that was not OMP's: `dated` (none when ahead of the
-	/// clock), read at `now` after the `previous` reading.
+	/// Counts a new date that was not CONTINUUM's: `dated` (none when ahead of
+	/// the clock), read at `now` after the `previous` reading.
 	fn count(&mut self, dated: Option<Duration>, previous: Option<(u32, Duration)>, now: Duration) {
 		// Programs may date their injected input: a date ahead of the clock, or
 		// before the previous reading of another date, is input since then.
@@ -93,8 +94,8 @@ impl History {
 		self.user = self.user.max(Some(at));
 	}
 
-	/// Before OMP sends: reads the session's last input (`tick`, between two
-	/// `clock` readings), which the send is about to overwrite, and returns
+	/// Before CONTINUUM sends: reads the session's last input (`tick`, between
+	/// two `clock` readings), which the send is about to overwrite, and returns
 	/// where the send's window starts: before that reading, so input from then
 	/// until the send falls inside the window. Without a reading the send
 	/// may have overwritten unseen input, so it gets no window.
@@ -109,7 +110,7 @@ impl History {
 		Some(before)
 	}
 
-	/// Records OMP's send from `before` ([`Self::sending`]) to `after`.
+	/// Records CONTINUUM's send from `before` ([`Self::sending`]) to `after`.
 	const fn sent(&mut self, before: Duration, after: Duration) {
 		self.own = Some((before, after));
 	}
@@ -122,8 +123,8 @@ pub(super) struct Admission {
 }
 
 impl Admission {
-	/// Whether the session has had no input but OMP's since, and nothing is
-	/// `held`.
+	/// Whether the session has had no input but CONTINUUM's since, and nothing
+	/// is `held`.
 	fn holds(self, last_input: Option<Duration>, held: bool) -> bool {
 		last_input == self.user && !held
 	}
@@ -152,15 +153,17 @@ pub(super) fn last_input_tick() -> Option<u32> {
 	(unsafe { GetLastInputInfo(&raw mut info) } != 0).then_some(info.dwTime)
 }
 
-/// OMP's input on its way out. It holds the history until [`Sending::sent`],
-/// so no reading of this process falls between a send and its record.
+/// CONTINUUM's input on its way out. It holds the history until
+/// [`Sending::sent`], so no reading of this process falls between a send and
+/// its record.
 #[cfg(target_os = "windows")]
 pub(super) struct Sending {
 	history: MutexGuard<'static, History>,
 	before:  Option<Duration>,
 }
 
-/// Before OMP sends input: keeps the input the send is about to overwrite.
+/// Before CONTINUUM sends input: keeps the input the send is about to
+/// overwrite.
 #[cfg(target_os = "windows")]
 pub(super) fn sending() -> Sending {
 	let mut history = HISTORY.lock();
@@ -179,7 +182,7 @@ impl Sending {
 	}
 }
 
-/// The newest input that was not OMP's.
+/// The newest input that was not CONTINUUM's.
 #[cfg(target_os = "windows")]
 pub(super) fn last_input() -> CoreResult<Option<Duration>> {
 	let mut history = HISTORY.lock();
@@ -214,8 +217,8 @@ pub(super) fn input_held() -> bool {
 }
 
 /// Before a window or element takeover takes the input lease: waits until the
-/// session has had no input but OMP's for [`QUIET`] and no button or modifier
-/// is held, at most until shortly before the call's deadline.
+/// session has had no input but CONTINUUM's for [`QUIET`] and no button or
+/// modifier is held, at most until shortly before the call's deadline.
 #[cfg(target_os = "windows")]
 pub(super) fn admit() -> CoreResult<()> {
 	ADMITTED.set(None);
@@ -225,8 +228,8 @@ pub(super) fn admit() -> CoreResult<()> {
 	Ok(())
 }
 
-/// With the input lease held: whether the session has had no input but OMP's
-/// since [`admit`], and nothing is held.
+/// With the input lease held: whether the session has had no input but
+/// CONTINUUM's since [`admit`], and nothing is held.
 #[cfg(target_os = "windows")]
 pub(super) fn admitted() -> CoreResult<bool> {
 	let Some(admission) = ADMITTED.get() else {
@@ -276,7 +279,7 @@ fn activating_with(
 			 nothing was sent; try again once the user pauses",
 		));
 	}
-	// Read last: the checks above can wait on OMP's own sends.
+	// Read last: the checks above can wait on CONTINUUM's own sends.
 	if time_left().is_some_and(|left| left.is_zero()) {
 		return Err(DesktopError::timeout(
 			"the call's deadline passed before takeover input could be sent; nothing was sent",
@@ -296,7 +299,7 @@ fn admit_with(
 	// only input after it.
 	let mut before_limit = None;
 	let mut last_held = None;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		let user = last_input()?;
 		let holding = held();
 		let now = now();
@@ -361,7 +364,7 @@ mod tests {
 	}
 
 	#[test]
-	fn only_input_dated_inside_omps_newest_short_send_is_omps() {
+	fn only_input_dated_inside_continuums_newest_short_send_is_continuums() {
 		const WRAP: u64 = 1 << 32;
 		let rows = [
 			("no send yet", None, 1_000, 3_000, Some(1_000)),
@@ -407,8 +410,8 @@ mod tests {
 			history.read(at as u32, ms(at + 100));
 			history.user
 		};
-		// A short send: its input is OMP's and the user's 8_000 stands. A key
-		// pressed within it would be dated inside it too, and go unseen.
+		// A short send: its input is CONTINUUM's and the user's 8_000 stands. A
+		// key pressed within it would be dated inside it too, and go unseen.
 		assert_eq!(send(0, 20, true), Some(ms(8_000)));
 		// Descheduled after the reading, or between the last-input reading and
 		// the clock: a key pressed then was overwritten, so the window is too
@@ -429,7 +432,7 @@ mod tests {
 		// Another program's input dated 8_000 arrived after the 20_000 reading.
 		history.read(8_000, ms(21_000));
 		assert_eq!(history.user, Some(ms(21_000)));
-		// OMP's send window explains its own date, read once; another
+		// CONTINUUM's send window explains its own date, read once; another
 		// program's later input dated inside that window does not hide.
 		let mut history = History::default();
 		history.sent(ms(990), ms(1_010));
@@ -438,7 +441,7 @@ mod tests {
 		history.read(1_001, ms(20_000));
 		assert_eq!(history.user, Some(ms(20_000)));
 		// An older date Windows registered late, read right after the send:
-		// it counts, and the send's date is still OMP's when it shows.
+		// it counts, and the send's date is still CONTINUUM's when it shows.
 		let mut history = History::default();
 		history.read(900, ms(999));
 		history.sent(ms(1_000), ms(1_010));
@@ -454,7 +457,7 @@ mod tests {
 		history.read(990, ms(20_000));
 		history.read(1_005, ms(26_000));
 		assert_eq!(history.user, Some(ms(26_000)));
-		// The send's own date read first, long after it, is still OMP's.
+		// The send's own date read first, long after it, is still CONTINUUM's.
 		let mut history = History::default();
 		history.read(900, ms(999));
 		history.sent(ms(1_000), ms(1_010));

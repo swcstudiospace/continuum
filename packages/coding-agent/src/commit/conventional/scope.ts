@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { NumstatEntry } from "../types";
 import type { ConventionalGenerationConfig } from "./config";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PLACEHOLDER_DIRS: Record<string, true> = {
 	src: true,

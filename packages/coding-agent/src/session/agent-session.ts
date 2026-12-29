@@ -50,7 +50,7 @@ import {
 	systemPromptHash,
 	wireModelKey,
 	wireToolsHash,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	type CompactionPreparation,
 	type CompactionResult,
@@ -59,7 +59,7 @@ import {
 	generateBranchSummary,
 	getMessageFromEntry,
 	messageEstimateVersion,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core/compaction";
 import type {
 	AnthropicFallbackCreditHandle,
 	AssistantMessage,
@@ -90,38 +90,38 @@ import type {
 	ToolResultMessage,
 	UsageReport,
 	UsageResetCredit,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	type Effort,
 	SERVICE_TIER_UNAVAILABLE_FEATURE,
 	serviceTierFamily,
 	streamSimple,
 	validateToolCall,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { getOAuthCredentialProvider } from "@oh-my-pi/pi-ai/oauth";
-import { providerManagesServerContext } from "@oh-my-pi/pi-ai/provider-session-state";
-import { clearAnthropicFastModeFallback } from "@oh-my-pi/pi-ai/providers/anthropic-state";
-import { noteClaudeCacheActivity } from "@oh-my-pi/pi-ai/providers/anthropic-cache-keepalive";
-import { prewarmModelConnection } from "@oh-my-pi/pi-ai/providers/connection-prewarm";
-import { resetOpenAICodexHistoryAfterCompaction } from "@oh-my-pi/pi-ai/providers/openai-codex-state";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { getOAuthCredentialProvider } from "@swcstudio/continuum-ai/oauth";
+import { providerManagesServerContext } from "@swcstudio/continuum-ai/provider-session-state";
+import { clearAnthropicFastModeFallback } from "@swcstudio/continuum-ai/providers/anthropic-state";
+import { noteClaudeCacheActivity } from "@swcstudio/continuum-ai/providers/anthropic-cache-keepalive";
+import { prewarmModelConnection } from "@swcstudio/continuum-ai/providers/connection-prewarm";
+import { resetOpenAICodexHistoryAfterCompaction } from "@swcstudio/continuum-ai/providers/openai-codex-state";
+import { withCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
 import {
 	type CursorExecResolvedCarrier,
 	isSideRequestStart,
 	kCursorExecResolved,
 	markPerCallContextMessage,
 	markSideRequestStart,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { supportsOutputTokenLimit } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { canCacheMidTurnSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@oh-my-pi/pi-catalog/compat/tools";
-import { modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { EditStore, type PowerAssertionOptions } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import { presentNarrationAsAnswer } from "@swcstudio/continuum-ai/utils/narration";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { supportsOutputTokenLimit } from "@swcstudio/continuum-catalog/compat/output-limits";
+import { canCacheMidTurnSideTurn } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@swcstudio/continuum-catalog/compat/tools";
+import { modelsAreEqual, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import type { CatalogPolicyInputs } from "@swcstudio/continuum-catalog/types";
+import { EditStore, type PowerAssertionOptions } from "@swcstudio/continuum-natives";
 import {
 	$env,
 	escapeXmlText,
@@ -145,10 +145,10 @@ import {
 	withTimeout,
 	spillUrl,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
-import { writeArchive } from "@oh-my-pi/pi-utils/ar";
-import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
-import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-utils";
+import { writeArchive } from "@swcstudio/continuum-utils/ar";
+import { flattenRichText, type RichText, type RichTextPart } from "@swcstudio/continuum-wire";
+import { frameDataBytesBudget, readerIncludesThinking } from "@swcstudio/continuum-snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import {
 	expandUnwrappedPastes,
@@ -709,7 +709,7 @@ import { sessionTreeAiu, sumSubagentTreeCost } from "../modes/agent-hub-runtime"
 import type { AgentCostSnapshot, AgentTreeSpend } from "../modes/view-model/overlays/agent-hub-projection";
 import { registerPersistedSubagents } from "../registry/persisted-agents";
 import type { SessionObserverRegistry } from "../task/session-observer-registry";
-import { isPromptCachePersistent } from "@oh-my-pi/pi-catalog/compat/prompt-cache-persistent";
+import { isPromptCachePersistent } from "@swcstudio/continuum-catalog/compat/prompt-cache-persistent";
 import {
 	samePromptBlocks,
 	type HeadFold,
@@ -862,7 +862,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Advisor settings whose edit toggles or rebuilds a running advisor. */
 const cfgAdvisorRuntimeInputs = combine({
@@ -5707,7 +5707,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/**
-	 * When the active model's account can send again (epoch ms), from what omp knows: the
+	 * When the active model's account can send again (epoch ms), from what continuum knows: the
 	 * provider's usage-limit headers, the newest usage-limit error, and the account's usage
 	 * windows (refreshed here). Undefined when none of them says.
 	 */
@@ -8374,7 +8374,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/**
 	 * What the next request finds in the prompt cache at `nowMs`. Undefined
 	 * without a warmer (side sessions) or a reply that used the cache, except
-	 * under a model whose cache lifetime omp does not track, where the newest
+	 * under a model whose cache lifetime continuum does not track, where the newest
 	 * reply's report alone is a cold status without a reason.
 	 * `nextTokens` is the next request's context size when the caller already
 	 * counted it (the status line); otherwise it is counted here.
@@ -9391,7 +9391,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * `metadata.user_id` shaped like real Claude Code's `getAPIMetadata` output:
 	 * `{ device_id, account_uuid, session_id }`. `account_uuid` is included only
 	 * when an Anthropic OAuth credential with a known account UUID is loaded;
-	 * `device_id` is derived from both the persistent omp install id and that
+	 * `device_id` is derived from both the persistent continuum install id and that
 	 * account UUID. Resolving live keeps the value in sync with auth-state changes
 	 * (login/logout, token refresh that surfaces a new account UUID) without
 	 * needing to re-call `#syncAgentSessionId()` on every such event.
@@ -9622,7 +9622,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * Turn-settle checkpoint for owned headless browser tabs (issue #8246).
 	 * Close tabs idle past `browser.idleCloseSec` as the memory backstop,
 	 * then freeze the survivors so idle animated pages stop burning CPU/GPU
-	 * while keeping their state for millisecond resume. Scoped to OMP-owned
+	 * while keeping their state for millisecond resume. Scoped to CONTINUUM-owned
 	 * headless tabs of this session only — relay/CDP/spawned tabs, other
 	 * sessions' tabs, and `persist` tabs are never touched. Best-effort:
 	 * never throws, so teardown cannot break the event flow.
@@ -9739,7 +9739,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#cancelExitRecorder = undefined;
 		this.#cancelFatalRecoveryHint?.();
 		this.#cancelFatalRecoveryHint = undefined;
-		// The last todo change may still be on its way to the backend: `omp -p` exits right after its final tool call.
+		// The last todo change may still be on its way to the backend: `continuum -p` exits right after its final tool call.
 		// From here on a backend gets no further list: its extension releases state on `session_shutdown`. Not asked
 		// of the setting: a list can still be queued for a backend the user has since switched away from. As with
 		// the shutdown event below, a failure here must not keep the session from being torn down.
@@ -9759,7 +9759,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#recovery.abortRetry();
 		this.abortCompaction();
 		// A process ending under a turn still in flight cuts it off instead of
-		// stopping it: label it as interrupted so `omp --restore` goes on with it.
+		// stopping it: label it as interrupted so `continuum --restore` goes on with it.
 		const abortReason = cutsTurnOff(options.reason) ? INTERRUPTED_TURN_ERROR : undefined;
 		const postPromptDrain = this.#cancelPostPromptTasks(abortReason);
 		this.agent.abort(abortReason);
@@ -13719,7 +13719,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// Await the idempotent dispose() before exiting so the browser
 				// reaper and other bounded teardown complete — a fire-and-forget
 				// `void this.dispose()` raced process.exit() and could leave an
-				// OMP-owned Chromium alive (#5643).
+				// CONTINUUM-owned Chromium alive (#5643).
 				void this.dispose().finally(() => process.exit(0));
 			},
 			resolvePlanReview: () => false,
@@ -15781,7 +15781,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * user set is never replaced.
 	 */
 	#scheduleTitleRefresh(trigger: SessionNameTrigger): void {
-		if ($env.PI_NO_TITLE) return;
+		if ($env.CONTINUUM_NO_TITLE) return;
 		// A title nobody sees only burns tiny-model calls whose result lands in
 		// JSONL. Only hosts that show the title (the TUI, RPC and ACP clients)
 		// name an untitled main session here, so print/eval/SDK main sessions never
@@ -15854,7 +15854,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * is still titled from the assistant's reading. An existing deferral is kept.
 	 */
 	#noteTitleInput(message: AgentMessage): void {
-		if (!this.#autoTitle || this.sessionName || $env.PI_NO_TITLE) return;
+		if (!this.#autoTitle || this.sessionName || $env.CONTINUUM_NO_TITLE) return;
 		const text = operatorTitleText(message);
 		if (!text) return;
 		const sessionId = this.sessionManager.getSessionId();
@@ -16072,7 +16072,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// while the previous retry ran loses the only try it had.
 		if (this.#titleGenerationInFlightFor === sessionId) return;
 		this.#deferredTitle = undefined;
-		if ($env.PI_NO_TITLE) return;
+		if ($env.CONTINUUM_NO_TITLE) return;
 		const context = this.#buildReplanTitleContext();
 		if (!context || isLowSignalTitleInput(context)) return;
 		this.#startAutoTitle(context, sessionId);
@@ -16144,7 +16144,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/**
 	 * Journal a title request as a `model_usage` entry on the branch it ran
 	 * from: its billed usage, so `/usage`, `getUsageStatistics()`, and
-	 * `omp stats` count title spend, and what it was sent and replied. The
+	 * `continuum stats` count title spend, and what it was sent and replied. The
 	 * title model (`title`) records its `prompt`; the fork (`title-fork`) has
 	 * none, since it reads the conversation at `owner.parentId`. Titles are
 	 * cosmetic: a stale session owner or a failed journal write is logged and
@@ -18195,7 +18195,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/**
-	 * Go on with the turn the previous process was in when it ended (`omp --restore`).
+	 * Go on with the turn the previous process was in when it ended (`continuum --restore`).
 	 *
 	 * A turn cut off without an exit record (a crash, SIGKILL or power loss records
 	 * none) is first closed the way exit recovery closes one whose exit was recorded:
@@ -21535,7 +21535,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			entries.push([`subagents/${key}.md`, `${text}\n`]);
 			subagentCount++;
 		});
-		const filePath = path.join(os.tmpdir(), `omp-dump-${Snowflake.next()}.zip`);
+		const filePath = path.join(os.tmpdir(), `continuum-dump-${Snowflake.next()}.zip`);
 		await writeArchive(filePath, "zip", entries);
 		return { path: filePath, files: entries.map(([name]) => name), subagentCount, subagentError };
 	}
@@ -21556,7 +21556,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			sessionFile: this.sessionManager.getSessionFile(),
 			malformedRecords: this.sessionManager.loadedMalformedRecords,
 		});
-		const filePath = path.join(os.tmpdir(), `omp-dump-anon-${Snowflake.next()}.zip`);
+		const filePath = path.join(os.tmpdir(), `continuum-dump-anon-${Snowflake.next()}.zip`);
 		await writeArchive(filePath, "zip", result.files);
 		return {
 			path: filePath,
@@ -21584,7 +21584,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async dumpLlmRequestToTmpDir(): Promise<string | undefined> {
 		const messages = this.messages;
 		if (messages.length === 0) return undefined;
-		const filePath = path.join(os.tmpdir(), `omp-llm-request-${Snowflake.next()}.json`);
+		const filePath = path.join(os.tmpdir(), `continuum-llm-request-${Snowflake.next()}.json`);
 		await Bun.write(filePath, await this.#formatLlmRequestJson(messages));
 		return filePath;
 	}

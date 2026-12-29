@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { cleanupEmptyMoveSession, SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { cleanupEmptyMoveSession, SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "./helpers";
 
 describe("SessionManager.createEmptySessionFile", () => {
-	const dirs = useTempAgentDir("omp-empty-session-");
+	const dirs = useTempAgentDir("continuum-empty-session-");
 
 	async function openEmpty(): Promise<{ file: string; manager: SessionManager }> {
 		const file = SessionManager.createEmptySessionFile(dirs.cwd);

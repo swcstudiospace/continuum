@@ -521,7 +521,8 @@ mod tests {
 	/// directory.
 	#[cfg(target_os = "macos")]
 	fn bundles(test: &str, entries: &[(&str, &str)]) -> (std::path::PathBuf, Vec<String>) {
-		let root = std::env::temp_dir().join(format!("pi-natives-{test}-{}", std::process::id()));
+		let root =
+			std::env::temp_dir().join(format!("continuum-natives-{test}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&root);
 		let paths = entries
 			.iter()
@@ -586,7 +587,7 @@ mod tests {
 
 	#[test]
 	fn existing_files_and_folders_open_as_documents_on_macos_only() {
-		let dir = std::env::temp_dir().join(format!("pi-natives-open-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("continuum-natives-open-{}", std::process::id()));
 		let bundle = dir.join("Editor.app");
 		std::fs::create_dir_all(&bundle).unwrap();
 		let file = dir.join("notes.txt");
@@ -603,7 +604,8 @@ mod tests {
 
 	#[test]
 	fn an_exact_inventory_identity_is_never_shadowed_by_a_url_or_a_file() {
-		let dir = std::env::temp_dir().join(format!("pi-natives-route-{}", std::process::id()));
+		let dir =
+			std::env::temp_dir().join(format!("continuum-natives-route-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
 		let file = dir.join("com.example.Editor");
 		std::fs::write(&file, "x").unwrap();

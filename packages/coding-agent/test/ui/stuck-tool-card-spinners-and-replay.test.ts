@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as evalIndex from "@oh-my-pi/pi-coding-agent/eval";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import type { EvalToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
-import { createRoot, isUiNode, type JSXNode, jsx, type UiNode } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as evalIndex from "@swcstudio/continuum-coding-agent/eval";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import type { EvalToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/eval";
+import { createRoot, isUiNode, type JSXNode, jsx, type UiNode } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { runExperimentPresenter } from "../../src/ui/tools/autoresearch";
 import { bashPresenter, type BashTerm } from "../../src/ui/tools/bash";
 import { editToolPresenter, type EditTerm } from "../../src/ui/tools/edit";
@@ -235,7 +235,9 @@ describe("PR 3: tool-card spinners, clocks, and historical replay", () => {
 			{
 				content: [],
 				details: {
-					screens: [{ id: "w1", cli: "omp", state: "running", turns: 1, queued: 0, trace: [], outputTail: [] }],
+					screens: [
+						{ id: "w1", cli: "continuum", state: "running", turns: 1, queued: 0, trace: [], outputTail: [] },
+					],
 					wait: { waiting: true, settled: [], timedOut: false },
 				} as never,
 			},

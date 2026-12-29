@@ -2,12 +2,12 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getOverviewStats } from "@oh-my-pi/omp-stats/aggregator";
-import { initDb, insertMessageStats } from "@oh-my-pi/omp-stats/db";
-import { classifyAgentType } from "@oh-my-pi/omp-stats/parser";
-import { getUsageAttribution } from "@oh-my-pi/omp-stats/rollup";
-import type { AgentType, MessageStats } from "@oh-my-pi/omp-stats/types";
-import { getConfigRootDir, getSessionsDir, getStatsDbPath } from "@oh-my-pi/pi-utils";
+import { getOverviewStats } from "@swcstudio/continuum-stats/aggregator";
+import { initDb, insertMessageStats } from "@swcstudio/continuum-stats/db";
+import { classifyAgentType } from "@swcstudio/continuum-stats/parser";
+import { getUsageAttribution } from "@swcstudio/continuum-stats/rollup";
+import type { AgentType, MessageStats } from "@swcstudio/continuum-stats/types";
+import { getConfigRootDir, getSessionsDir, getStatsDbPath } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-agent-type-");

@@ -144,7 +144,7 @@ impl Template<'_, '_> {
 	}
 
 	fn skip(&mut self) {
-		omp_continuum::unfold(|| match self.peek() {
+		continuum_kernel::unfold(|| match self.peek() {
 			Some(b) => {
 			if b == b'#' {
 				self.i += self.bytes[self.i..].iter().position(|&b| b == b'\n').unwrap_or(self.bytes.len() - self.i);
@@ -167,7 +167,7 @@ impl Template<'_, '_> {
 
 	fn number(&mut self) -> Result<usize, String> {
 		let mut n = 0usize;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.peek() {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.peek() {
 			Some(b @ b'0'..=b'9') => {
 			n = n.checked_mul(10).and_then(|n| n.checked_add(usize::from(b - b'0'))).filter(|&n| n <= i64::MAX as usize)
 				.ok_or_else(|| OVERFLOW.to_owned())?;
@@ -209,7 +209,7 @@ impl Template<'_, '_> {
 	fn sequence(&mut self, close: Option<u8>, depth: usize, in_bracket: bool) -> Result<Vec<Field>, String> {
 		if depth > 100 { return Err("Too deeply nested ()-groups".into()); }
 		let mut fields = Vec::new();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.next(close, depth, in_bracket, fields.is_empty(), false)? {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.next(close, depth, in_bracket, fields.is_empty(), false)? {
 			Some(f) => {
 			fields.push(f);
 			Ok(std::ops::ControlFlow::Continue(()))
@@ -254,7 +254,7 @@ impl Template<'_, '_> {
 		};
 		let mut bang = false;
 		let mut order = Order::Native;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match self.peek() {
 			Some(m @ (b'!' | b'<' | b'>')) => {
 			self.i += 1;
 			let allowed = if m == b'!' { BANG } else { MODIFIERS };
@@ -297,7 +297,7 @@ impl Template<'_, '_> {
 
 	fn group_end(&mut self, depth: usize) -> Result<usize, String> {
 		let mut level = 1;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match self.peek() {
 			Some(code) => {
 			if level + depth > 100 { return Some(std::ops::ControlFlow::Break(Err("Too deeply nested ()-groups".into()))); }
 			self.i += 1;
@@ -390,7 +390,7 @@ fn bracket_delta(f: &Field) -> i128 {
 
 fn layout(fields: &[Field]) -> Option<Layout> {
 	let mut out = Layout::EMPTY;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Option<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(fields), |f| -> Option<std::ops::ControlFlow<_>> {
 		let piece = match f.code {
 			b'(' => layout(&f.group)?.repeat(f.count.or(1, 0)),
 			b'x' | b'X' if f.bang => return Some(std::ops::ControlFlow::Break(None)),
@@ -412,7 +412,7 @@ fn layout(fields: &[Field]) -> Option<Layout> {
 // be skipped arithmetically. This also handles huge bracket counts with x!.
 fn alignment_period(fields: &[Field]) -> Option<usize> {
 	fn gcd(mut a: usize, mut b: usize) -> usize {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(b != 0) {
 				return Some(());
 			} (a, b) = (b, a % b);
@@ -439,7 +439,7 @@ fn bracket_length(fields: &[Field], op: Operation) -> Result<usize, String> {
 		usize::try_from(new).ok().filter(|&n| n <= i64::MAX as usize).ok_or_else(|| OVERFLOW.to_owned())
 	}
 	fn measure(fields: &[Field], mut pos: usize, op: Operation) -> Result<usize, String> {
-		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
+		if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
 			let n = f.count.or(1, 0);
 			let delta = match f.code {
 				b'(' if n == 0 => 0,
@@ -450,7 +450,7 @@ fn bracket_length(fields: &[Field], op: Operation) -> Result<usize, String> {
 						fixed.delta
 					} else {
 						let period = alignment_period(&f.group);
-						let _ = omp_continuum::try_each((0..n).rev(), |left| -> Result<std::ops::ControlFlow<_>, String> {
+						let _ = continuum_kernel::try_each((0..n).rev(), |left| -> Result<std::ops::ControlFlow<_>, String> {
 							let new = measure(&f.group, pos, op)?;
 							if new == pos { return Ok(std::ops::ControlFlow::Break(())); }
 							if left > 1 && period.is_some_and(|period| pos % period == new % period) {
@@ -612,7 +612,7 @@ pub(super) fn sprintf_char(bytes: &[u8]) -> (u64, usize, Option<String>) {
 /// The template's first code letter, past whitespace and comments.
 fn first_symbol(template: &[u8]) -> Option<u8> {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match template.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match template.get(i) {
 		Some(&b) => {
 		if b == b'#' {
 			i += template[i..].iter().position(|&b| b == b'\n')?;
@@ -673,7 +673,7 @@ fn advance(bytes: &[u8], mut pos: usize, count: usize, utf8: bool) -> (usize, us
 		return (pos + taken, count - taken);
 	}
 	let mut left = count;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(left != 0 && pos < bytes.len()) {
 			return Some(());
 		}
@@ -688,7 +688,7 @@ fn retreat(bytes: &[u8], mut pos: usize, n: usize, utf8: bool) -> Option<usize> 
 	if !utf8 { return pos.checked_sub(n); }
 	(0..n).try_for_each(|_| -> Option<()> {
 		pos = pos.checked_sub(1)?;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(pos > 0 && bytes.get(pos).is_some_and(|b| b & 0xc0 == 0x80)) {
 				return Some(());
 			} pos -= 1;
@@ -704,7 +704,7 @@ fn distance(bytes: &[u8], from: usize, to: usize, utf8: bool) -> i64 {
 	if !utf8 { return (to - from) as i64; }
 	let mut pos = from;
 	let mut chars = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pos < to) {
 			return Some(());
 		}
@@ -868,7 +868,7 @@ fn ber_bytes(value: u64, storage: &mut [u8; 10]) -> &[u8] {
 	let mut i = storage.len() - 1;
 	storage[i] = n as u8 & 127;
 	n >>= 7;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n != 0) {
 			return Some(());
 		}
@@ -886,7 +886,7 @@ fn big_ber_bytes(decimal: &[u8]) -> Vec<u8> {
 		limbs.push(chunk.iter().fold(0, |n, b| n * 10 + u32::from(b - b'0')));
 	});
 	let mut bytes = Vec::with_capacity(limbs.len() * 5);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let mut carry = 0;
 		limbs.iter_mut().rev().for_each(|digit| {
 			carry = carry * LIMB + u64::from(*digit);
@@ -894,7 +894,7 @@ fn big_ber_bytes(decimal: &[u8]) -> Vec<u8> {
 			carry &= 127;
 		});
 		bytes.push(carry as u8 | if bytes.is_empty() { 0 } else { 128 });
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(limbs.last() == Some(&0)) {
 				return Some(());
 			} limbs.pop();
@@ -1042,7 +1042,7 @@ impl<'a> Packer<'a, '_, '_> {
 		match code {
 			b'(' => {
 				if f.group.is_empty() { return Ok(()); }
-				let _ = omp_continuum::try_each(0..count.or(1, self.remaining()), |_| -> Result<std::ops::ControlFlow<_>, String> {
+				let _ = continuum_kernel::try_each(0..count.or(1, self.remaining()), |_| -> Result<std::ops::ControlFlow<_>, String> {
 					if count == Count::Star && self.remaining() == 0 { return Ok(std::ops::ControlFlow::Break(())); }
 					let before = (self.out.bytes.len(), self.out.utf8, self.arg);
 					self.bases.push(before.0);
@@ -1178,7 +1178,7 @@ impl<'a> Packer<'a, '_, '_> {
 		let mut chars = s.chars();
 		let mut wide = false;
 		let mut line = [0u8; 63];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let mut len = 0;
 			line[..width].iter_mut().zip(chars.by_ref()).for_each(|(slot, cp)| {
 				wide |= cp > 255;
@@ -1257,7 +1257,7 @@ impl<'a> Packer<'a, '_, '_> {
 				// Base-128 digits of the floored float, most significant first.
 				let mut rest = n.floor();
 				let mut digits = Vec::new();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let next = (rest / 128.0).floor();
 					digits.push((rest - next * 128.0) as u8 | 0x80);
 					rest = next;
@@ -1299,7 +1299,7 @@ pub(super) fn pack(template: &PStr, args: &[Value], temporaries: &[bool], cx: &m
 	packer.sequence(&fields, if starts_unicode { Mode::Raw } else { Mode::Characters }, Order::Native)?;
 	if packer.out.utf8 {
 		let mut pos = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(pos < packer.out.bytes.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1420,7 +1420,7 @@ impl Unpacker<'_, '_, '_> {
 		let mut octets = [0; 13];
 		let mut n = 0;
 		let bytes = self.bytes();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(n < octets.len() && offsets[n] < bytes.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1468,7 +1468,7 @@ impl Unpacker<'_, '_, '_> {
 
 	fn sequence(&mut self, fields: &[Field], mode: Mode, inherited: Order) -> Result<(), String> {
 		let mut state = UnpackSequence::new(mode);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
 			if self.one(f, &mut state, inherited, None, 0)? { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 			Ok(std::ops::ControlFlow::Continue(()))
 		})? {
@@ -1480,7 +1480,7 @@ impl Unpacker<'_, '_, '_> {
 	fn sequence_lazy(&mut self, bytes: &[u8], mode: Mode, inherited: Order, depth: usize) -> Result<(), String> {
 		let mut state = UnpackSequence::new(mode);
 		let mut offset = 0;
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			let mut template = Template { bytes, i: offset, op: Operation::Unpack, cx: &mut *self.cx, comma_warned: self.comma_warned };
 			let Some(f) = template.next(None, depth, false, offset == 0, true)? else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))) };
 			offset = template.i;
@@ -1538,7 +1538,7 @@ impl Unpacker<'_, '_, '_> {
 			b'(' => {
 				if f.group.is_empty() && lazy_group.is_none_or(|s| s.is_empty()) { return Ok(()); }
 				let mut done = 0;
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 					if !(done < n) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1586,7 +1586,7 @@ impl Unpacker<'_, '_, '_> {
 			},
 			b'w' => {
 				let n = if self.scalar && !f.slash { n.min(1) } else { n };
-				let _ = omp_continuum::try_each(0..n, |_| -> Result<std::ops::ControlFlow<_>, String> {
+				let _ = continuum_kernel::try_each(0..n, |_| -> Result<std::ops::ControlFlow<_>, String> {
 					if self.pos == self.bytes().len() { return Ok(std::ops::ControlFlow::Break(())); }
 					let value = self.ber(*mode)?;
 					self.out.push(value);
@@ -1609,7 +1609,7 @@ impl Unpacker<'_, '_, '_> {
 				let mut pointer = [0; std::mem::size_of::<usize>()];
 				let length = n;
 				let n = if self.scalar && !f.slash { n.min(1) } else { n };
-				let _ = omp_continuum::try_each(0..if code == b'P' { 1 } else { n }, |_| -> Result<std::ops::ControlFlow<_>, String> {
+				let _ = continuum_kernel::try_each(0..if code == b'P' { 1 } else { n }, |_| -> Result<std::ops::ControlFlow<_>, String> {
 					if !self.take_bytes(&mut pointer, *mode) { return Ok(std::ops::ControlFlow::Break(())); }
 					let address = read_word(&pointer, word_order(code, order));
 					let value = self.pointers.resolve(address).map(|bytes| {
@@ -1691,7 +1691,7 @@ impl Unpacker<'_, '_, '_> {
 		let end = if star { bytes.len() } else { advance(bytes, start, n, chars).0 };
 		if let Some(sum) = sum {
 			let mut at = start;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at < end) {
 					return Some(());
 				}
@@ -1713,7 +1713,7 @@ impl Unpacker<'_, '_, '_> {
 			b'A' if chars => {
 				let mut stop = start;
 				let mut at = start;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at < end) {
 						return Some(());
 					}
@@ -1732,7 +1732,7 @@ impl Unpacker<'_, '_, '_> {
 		let string = if chars && !with_utf8_flag {
 			let mut bytes = Vec::with_capacity(slice.len());
 			let mut at = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if !(at < slice.len()) {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -1750,7 +1750,7 @@ impl Unpacker<'_, '_, '_> {
 			// units to NUL without losing valid extended Perl code points.
 			let mut bytes = Vec::with_capacity(slice.len());
 			let mut at = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at < slice.len()) {
 					return Some(());
 				}
@@ -1773,7 +1773,7 @@ impl Unpacker<'_, '_, '_> {
 		let count = if star { count.saturating_mul(stride) } else { count };
 		let mut remaining = count;
 		let mut text = if sum.is_none() { Some(Vec::with_capacity(count.min(self.bytes().len().saturating_sub(self.pos).saturating_mul(stride)))) } else { None };
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(remaining != 0) {
 				return Some(());
 			}
@@ -1799,7 +1799,7 @@ impl Unpacker<'_, '_, '_> {
 	fn uudecode(&mut self, mut output: Option<Vec<u8>>) {
 		let bytes = self.bytes();
 		let mut pos = self.pos;
-		omp_continuum::unfold(|| match bytes.get(pos) {
+		continuum_kernel::unfold(|| match bytes.get(pos) {
 			Some(&first @ (b'!'..=b'`')) => {
 			pos += 1;
 			let n = usize::from(first.wrapping_sub(32) & 63);
@@ -1808,7 +1808,7 @@ impl Unpacker<'_, '_, '_> {
 				let mut digits = bytes[pos..line].iter().copied();
 				let mut digit = || digits.next().filter(|b| (32..=96).contains(b)).map_or(0, |b| (b - 32) & 63);
 				let mut add = n;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(add != 0) {
 						return Some(());
 					}
@@ -1833,7 +1833,7 @@ impl Unpacker<'_, '_, '_> {
 	fn ber(&mut self, mode: Mode) -> Result<Value, String> {
 		let mut number = 0u64;
 		let mut big = None;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some(cp) = self.take_unit(mode) else { return Some(Err("Unterminated compressed integer in unpack".into())) };
 			let b = cp as u8;
 			let lo = u64::from(b & 127);
@@ -1841,7 +1841,7 @@ impl Unpacker<'_, '_, '_> {
 			else if number <= u64::MAX >> 7 { number = (number << 7) | lo; }
 			else {
 				let mut limbs = Vec::with_capacity(4);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if number == 0 {
 						return Some(());
 					}

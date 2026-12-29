@@ -15,7 +15,7 @@ use std::{
 
 use crate::openfile::OpenFile;
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValue};
-use omp_vfs::{BlockingFs, File, OpenOptions};
+use continuum_vfs::{BlockingFs, File, OpenOptions};
 use uucore::display::Quotable;
 
 use crate::host::{Host, Utility, matches_parser};
@@ -150,7 +150,7 @@ fn copy(mut input: impl Read, output: &mut MultiWriter, stderr: &mut impl Write)
 	const FIRST_BUF_SIZE: usize = 8 * 1024;
 	let mut buffer = [0_u8; FIRST_BUF_SIZE];
 	let mut len = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if !(!output.writers.is_empty()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -395,7 +395,7 @@ mod tests {
 
 	#[cfg(unix)]
 	use crate::openfile::OpenFile;
-	use omp_vfs::OpenOptions;
+	use continuum_vfs::OpenOptions;
 
 	use super::{MultiWriter, NamedWriter, OutputErrorMode, Tee, Writer, copy};
 	#[cfg(unix)]

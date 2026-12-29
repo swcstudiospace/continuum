@@ -1,17 +1,17 @@
 /** The bordered loader: ruled top and bottom around the spinner, the muted message and key hints. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTextProps } from "@oh-my-pi/pi-wire";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspTextProps } from "@swcstudio/continuum-wire";
 import { terminalPaddingX } from "../terminal-padding";
 import { activityFrame, hintText, plainText, propsOf, roleOf, rule } from "./common";
 import { findNode } from "../../node-tree";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-defineRolePainter("card", "omp.hook.loader", (node, cx): Block => {
+defineRolePainter("card", "continuum.hook.loader", (node, cx): Block => {
 	const theme = cx.theme;
 	const message = findNode(node, child => child.kind === "text" && child.key() === "message");
 	const text = message ? plainText(propsOf<TspTextProps>(message).spans) : "";
-	const hints = findNode(node, child => roleOf(child) === "omp.overlay.hints");
+	const hints = findNode(node, child => roleOf(child) === "continuum.overlay.hints");
 	const paddingX = terminalPaddingX();
 	const pad = " ".repeat(paddingX);
 	const inner = Math.max(1, cx.width - 2 * paddingX);

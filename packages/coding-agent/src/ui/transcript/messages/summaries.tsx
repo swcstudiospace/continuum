@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * History-collapse points: compaction, handoff and branch summaries, and the
  * shared context a subagent was spawned with. Each is a collapsible `section`
@@ -6,14 +6,14 @@
  * labeled rule with the expansion hint and, expanded, the summary in a filled
  * box below it.
  *
- * Terminal look: `omp.compaction` / `omp.handoff` / `omp.branch` / `omp.task.context`
+ * Terminal look: `continuum.compaction` / `continuum.handoff` / `continuum.branch` / `continuum.task.context`
  * (`src/ui/styles/messages/summary.ts`).
  */
-import type { IdleCompactionInfo } from "@oh-my-pi/pi-agent-core/compaction/idle";
-import { computed, type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { IdleCompactionInfo } from "@swcstudio/continuum-agent-core/compaction/idle";
+import { computed, type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { compactionLabel, compactionSummaryLabel } from "../../../session/compaction/labels";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import { cardExpansion } from "../expansion";
@@ -121,7 +121,7 @@ export function CompactionSummaryBlock(props: {
 	const tokenSuffix = amounts ? ` · ${amounts.before}→${amounts.after}` : "";
 	return (
 		<SummaryDivider
-			role="omp.compaction"
+			role="continuum.compaction"
 			head={head}
 			expanded={props.expanded}
 			onToggle={props.onToggle}
@@ -130,7 +130,7 @@ export function CompactionSummaryBlock(props: {
 				return { label: name() + tokenSuffix, warning: !!message.warning, detail: text ?? "", marks };
 			}}
 		>
-			<text propKey="caption" role="omp.compaction.caption" spans={[{ t: caption, s: "dim" }]} />
+			<text propKey="caption" role="continuum.compaction.caption" spans={[{ t: caption, s: "dim" }]} />
 			{message.warning && <Notice tone="warning" nodeKey="warning" message={message.warning} />}
 			<md propKey="summary" {...providerMarkdown(message.summary, props.obfuscator?.())} />
 		</SummaryDivider>
@@ -165,7 +165,7 @@ export function HandoffSummaryBlock(props: {
 	const label = computed(() => compactionLabel("handoff", "done", currentTheme().symbols));
 	return (
 		<SummaryDivider
-			role="omp.handoff"
+			role="continuum.handoff"
 			head={() => [{ t: label(), s: "muted" }]}
 			expanded={props.expanded}
 			onToggle={props.onToggle}
@@ -188,7 +188,7 @@ export function SharedContextBlock(props: {
 	const shown = providerMarkdown(props.context, props.obfuscator?.());
 	return (
 		<SummaryDivider
-			role="omp.task.context"
+			role="continuum.task.context"
 			head={[{ t: "Shared context", s: "muted" }]}
 			expanded={props.expanded}
 			term={{ glyph: "icon.context", label: "shared context", detail: shown.text ?? "", marks: shown.marks }}
@@ -208,7 +208,7 @@ export function BranchSummaryBlock(props: {
 	const shown = providerMarkdown(`**Branch summary**\n\n${props.summary}`, props.obfuscator?.());
 	return (
 		<SummaryDivider
-			role="omp.branch"
+			role="continuum.branch"
 			head={[{ t: "Branch summarized", s: "muted" }]}
 			expanded={props.expanded}
 			onToggle={props.onToggle}

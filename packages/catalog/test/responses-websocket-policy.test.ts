@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveResponsesWebSocketPreference as prefer } from "@oh-my-pi/pi-catalog/compat/responses-websocket";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveResponsesWebSocketPreference as prefer } from "@swcstudio/continuum-catalog/compat/responses-websocket";
+import type { Api, ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { spec } from "./helpers/ucatalog2";
 
 const responses = (overrides: Partial<ModelSpec<Api>> = {}) =>

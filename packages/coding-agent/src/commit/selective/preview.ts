@@ -8,7 +8,7 @@
  * Everything else prints as the patch has it.
  */
 import { changedRegions } from "./attribution";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A changed line longer than this prints as a word row. Up to here no line reaches the default column cap. */
 const WIDE_LINE = 240;

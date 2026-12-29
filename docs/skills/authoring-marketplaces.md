@@ -7,7 +7,7 @@ description: Use when creating a new Continuum marketplace. Covers marketplace.j
 
 # Authoring Marketplaces
 
-A marketplace is a Git repository (or local directory) that contains a catalog file at either `.omp-plugin/marketplace.json` (preferred for Continuum-specific catalogs) or `.claude-plugin/marketplace.json` (Claude Code-compatible; used as the fallback). Anyone can author one. Users add it with `/marketplace add owner/repo` and then install individual plugins from it.
+A marketplace is a Git repository (or local directory) that contains a catalog file at either `.continuum-plugin/marketplace.json` (preferred for Continuum-specific catalogs) or `.claude-plugin/marketplace.json` (Claude Code-compatible; used as the fallback). Anyone can author one. Users add it with `/marketplace add owner/repo` and then install individual plugins from it.
 
 ## Minimum viable marketplace
 
@@ -45,7 +45,7 @@ Push to GitHub. Users install with:
 
 ## marketplace.json schema
 
-The catalog file lives at either `.omp-plugin/marketplace.json` or `.claude-plugin/marketplace.json` in the repository root. Continuum prefers the `.omp-plugin/` path and falls back to the Claude path; a repository may publish both to expose tool-specific catalogs from a single source tree.
+The catalog file lives at either `.continuum-plugin/marketplace.json` or `.claude-plugin/marketplace.json` in the repository root. Continuum prefers the `.continuum-plugin/` path and falls back to the Claude path; a repository may publish both to expose tool-specific catalogs from a single source tree.
 
 ### Top-level fields
 
@@ -107,7 +107,7 @@ The catalog file lives at either `.omp-plugin/marketplace.json` or `.claude-plug
 			"category": "devops",
 			"source": {
 				"source": "github",
-				"repo": "acme-corp/omp-deploy-plugin",
+				"repo": "acme-corp/continuum-deploy-plugin",
 				"ref": "main"
 			}
 		}
@@ -190,7 +190,7 @@ Declares the plugin as an npm package. `version` is optional:
 ```json
 "source": {
   "source": "npm",
-  "package": "@acme/omp-plugin",
+  "package": "@acme/continuum-plugin",
   "version": "1.2.0"
 }
 ```
@@ -210,13 +210,13 @@ my-plugin/
   tools/                         ← custom tools
   .mcp.json                      ← MCP server definitions (default location)
   .claude-plugin/plugin.json     ← optional paths for skills/commands and other manifest metadata
-  package.json                   ← optional version and `omp.extensions`
+  package.json                   ← optional version and `continuum.extensions`
   README.md                      ← recommended: description + usage
 ```
 
-> Note: MCP servers may instead be declared by the manifest's `mcpServers` field — either an inline server map or a path to a config file inside the plugin root (`{ "mcpServers": "./mcp-omp.json" }`). Continuum reads `.omp-plugin/plugin.json` first, then `.claude-plugin/plugin.json`; a manifest declaration replaces the default `.mcp.json` rather than merging with it, so one published tree can carry a per-harness MCP config.
+> Note: MCP servers may instead be declared by the manifest's `mcpServers` field — either an inline server map or a path to a config file inside the plugin root (`{ "mcpServers": "./mcp-continuum.json" }`). Continuum reads `.continuum-plugin/plugin.json` first, then `.claude-plugin/plugin.json`; a manifest declaration replaces the default `.mcp.json` rather than merging with it, so one published tree can carry a per-harness MCP config.
 
-> Note: extension modules declared via `package.json` `omp.extensions` **are** loaded from marketplace installs — installation symlinks the cached plugin into the scope's `node_modules` and records it in `omp-plugins.lock.json`, the same runtime surfaces used by npm-installed and `continuum plugin link`ed plugins.
+> Note: extension modules declared via `package.json` `continuum.extensions` **are** loaded from marketplace installs — installation symlinks the cached plugin into the scope's `node_modules` and records it in `omp-plugins.lock.json`, the same runtime surfaces used by npm-installed and `continuum plugin link`ed plugins.
 
 ## Install command
 
@@ -235,8 +235,8 @@ continuum plugin install name@marketplace-name
 
 Scope behavior:
 
-- **user** (default) — installed in the user plugins data root's `installed_plugins.json` (`~/.omp/plugins/installed_plugins.json` by default), available in all projects. On Linux and macOS, `continuum config init-xdg` initializes (but does not migrate data into) the XDG roots; with the XDG variables set, initialized roots store new user state in `$XDG_DATA_HOME/omp/plugins/installed_plugins.json`.
-- **project** — installed in `<project>/.omp/plugins/installed_plugins.json`, available only in that project
+- **user** (default) — installed in the user plugins data root's `installed_plugins.json` (`~/.continuum/plugins/installed_plugins.json` by default), available in all projects. On Linux and macOS, `continuum config init-xdg` initializes (but does not migrate data into) the XDG roots; with the XDG variables set, initialized roots store new user state in `$XDG_DATA_HOME/continuum/plugins/installed_plugins.json`.
+- **project** — installed in `<project>/.continuum/plugins/installed_plugins.json`, available only in that project
 
 An enabled project-scoped install shadows an enabled user-scoped install of the same `name@marketplace` ID. A disabled project copy leaves the user copy active.
 
@@ -264,7 +264,7 @@ Names retain their spelling, but collision checks are case-insensitive: `My-Plug
 
 ## Publishing workflow
 
-1. Create `marketplace.json` at `.omp-plugin/marketplace.json` (Continuum-only) or `.claude-plugin/marketplace.json` (shared with Claude Code) in a new Git repo.
+1. Create `marketplace.json` at `.continuum-plugin/marketplace.json` (Continuum-only) or `.claude-plugin/marketplace.json` (shared with Claude Code) in a new Git repo.
 2. Add plugin entries pointing to subdirectories (or external sources).
 3. Push to GitHub.
 4. Share the `owner/repo` string. Users add it with `/marketplace add owner/repo`.

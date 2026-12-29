@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type ProtoMessage, pb } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { collapseVariantId } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
+import { type ProtoMessage, pb } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { collapseVariantId } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
 import { AgySessionStore, defaultAgyAppDataDir } from "../src/session/agy-session-store";
 import { ClaudeSessionStore } from "../src/session/claude-session-store";
 import { CodexSessionStore } from "../src/session/codex-session-store";
@@ -22,7 +22,7 @@ let claudeRoot: string;
 let originalClaudeConfigDir: string | undefined;
 
 beforeEach(async () => {
-	tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-foreign-sessions-"));
+	tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-foreign-sessions-"));
 	claudeRoot = path.join(tempRoot, ".claude");
 	originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 	delete process.env.CLAUDE_CONFIG_DIR;
@@ -806,7 +806,7 @@ describe("AgySessionStore", () => {
 			content: [{ type: "text", text: "subagent finished" }],
 			details: { stepType: "SYSTEM_MESSAGE", source: "SYSTEM" },
 		});
-		// An unknown agy model label stays on the message and selects no omp model.
+		// An unknown agy model label stays on the message and selects no continuum model.
 		expect(manager.getEntries().some(entry => entry.type === "model_change")).toBe(false);
 	});
 
@@ -1010,7 +1010,7 @@ describe("AgySessionStore", () => {
 		]);
 	});
 
-	it("imports agy commands, reads and edits as omp's bash, read and edit with their results", async () => {
+	it("imports agy commands, reads and edits as continuum's bash, read and edit with their results", async () => {
 		const manager = await loadOnly([
 			agyStep(0, "USER_INPUT", { content: "go" }),
 			agyStep(1, "PLANNER_RESPONSE", {
@@ -1079,9 +1079,9 @@ describe("AgySessionStore", () => {
 	});
 });
 
-it("persists a foreign session with a fresh OMP identity and source provenance", async () => {
+it("persists a foreign session with a fresh CONTINUUM identity and source provenance", async () => {
 	const { info, store } = await createClaudeFixture();
-	const sessionDir = path.join(tempRoot, "omp-sessions");
+	const sessionDir = path.join(tempRoot, "continuum-sessions");
 	const persisted = await persistForeignSession(store, info, { sessionDir, suppressBreadcrumb: true });
 	const sessionFile = persisted.getSessionFile()!;
 	await persisted.close();
@@ -1102,7 +1102,7 @@ it("persists a foreign session with a fresh OMP identity and source provenance",
 it("imports an exact Claude file into the requested worktree even when the original checkout exists", async () => {
 	const { info, store } = await createClaudeFixture();
 	const worktree = path.join(tempRoot, "selected worktree");
-	const sessions = path.join(tempRoot, "omp-sessions");
+	const sessions = path.join(tempRoot, "continuum-sessions");
 	await fs.mkdir(info.cwd);
 	await fs.mkdir(worktree);
 	const before = await fs.readFile(info.path, "utf8");
@@ -1144,7 +1144,7 @@ it("rejects a directory named like a Claude transcript", async () => {
 
 it("does not claim the destination was Claude's source when the transcript records no directory", async () => {
 	const file = await writeJsonl(path.join(tempRoot, "claude.jsonl"), [claudeUser("Continue here")]);
-	const sessions = path.join(tempRoot, "omp-sessions");
+	const sessions = path.join(tempRoot, "continuum-sessions");
 	const imported = await new ClaudeSessionStore(claudeRoot).importTranscript(file, tempRoot, {
 		sessionDir: sessions,
 		suppressBreadcrumb: true,
@@ -1166,7 +1166,7 @@ it("does not claim the destination was Claude's source when the transcript recor
 });
 
 describe("imported tool calls", () => {
-	it("turns Claude's tools into omp's, with exit codes, read lines, edit diffs and the todo list", async () => {
+	it("turns Claude's tools into continuum's, with exit codes, read lines, edit diffs and the todo list", async () => {
 		const file = await writeJsonl(path.join(tempRoot, "claude-tools.jsonl"), [
 			claudeUser("go", { uuid: "u0" }),
 			{
@@ -1259,7 +1259,7 @@ describe("imported tool calls", () => {
 			["edit", { path: "/w/a.ts", old_string: "beta", new_string: "gamma" }],
 			["todo", { op: "init", list: [{ phase: "Tasks", items: ["Build", "Ship"] }] }],
 			["mcp__github_create_issue", { title: "x" }],
-			// No omp counterpart: the call stays Claude's.
+			// No continuum counterpart: the call stays Claude's.
 			["ExitPlanMode", { plan: "p" }],
 		]);
 		const [bash, read, edit, , mcp, plan] = toolResults(manager);
@@ -1269,7 +1269,7 @@ describe("imported tool calls", () => {
 			content: [{ type: "text", text: "no rule\n\n[exit code 2]" }],
 			details: { exitCode: 2, timeoutSeconds: 120 },
 		});
-		// Claude's `N\t` prefixes and harness note give way to omp's numbering.
+		// Claude's `N\t` prefixes and harness note give way to continuum's numbering.
 		expect(read).toMatchObject({
 			content: [{ type: "text", text: "3:alpha\n4:beta" }],
 			details: { displayContent: { text: "alpha\nbeta", startLine: 3 } },
@@ -1291,7 +1291,7 @@ describe("imported tool calls", () => {
 		]);
 	});
 
-	it("turns Codex shells, patches and plans into omp's bash, edit and todo", async () => {
+	it("turns Codex shells, patches and plans into continuum's bash, edit and todo", async () => {
 		const cwd = path.join(tempRoot, "codex-tools");
 		const records: Array<[string, Record<string, unknown>]> = [
 			["session_meta", { id: "codex-tools", cwd }],
@@ -1552,7 +1552,7 @@ describe("imported tool calls", () => {
 			),
 		).toBe(true);
 		const [script, broken] = toolCalls(assistants(manager));
-		// A code-mode script replays as omp's own eval, not as Codex's `exec` custom tool.
+		// A code-mode script replays as continuum's own eval, not as Codex's `exec` custom tool.
 		expect(script).toEqual({
 			type: "toolCall",
 			id: "script",

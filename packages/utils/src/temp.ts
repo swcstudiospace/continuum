@@ -3,13 +3,13 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isFsError } from "./fs-error";
-import { returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Owned temporary directory, removed via `remove()` or `using`/`await using`.
  *
  * Relative prefixes create under the OS temp dir, never the process cwd; an
- * absolute prefix picks the parent, e.g. `path.join(os.homedir(), ".omp-x-")`.
+ * absolute prefix picks the parent, e.g. `path.join(os.homedir(), ".continuum-x-")`.
  * No prefix means `"pi-temp-"`.
  */
 export class TempDir {

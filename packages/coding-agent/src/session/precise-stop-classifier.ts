@@ -3,21 +3,21 @@
  * against a predicted next user message using atomic Jev questions, gating
  * auto-continuation to high-precision defect/gap catches with zero side effects.
  */
-import type { AgentMessage, AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage, AgentTelemetryConfig } from "@swcstudio/continuum-agent-core";
 import {
 	type AssistantMessage,
 	type JudgmentState,
 	judgeQuestions,
 	type Model,
 	type TextContent,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
 import { type JudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
 import questionFile from "../prompts/judge/precise-stop.json" with { type: "json" };
 import { operatorTitleText } from "./messages";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Maximum automatic precise-mode corrections per operator turn. Empirically

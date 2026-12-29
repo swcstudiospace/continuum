@@ -4,7 +4,7 @@
 
 `pi-native` is the lossless transport between a pi-ai client and an
 `continuum auth-gateway`. It is **not a textual tool-call dialect**: there is no
-`<call:NAME>` grammar, parser, renderer, or `PI_DIALECT=pi-native` value in the
+`<call:NAME>` grammar, parser, renderer, or `CONTINUUM_DIALECT=pi-native` value in the
 current implementation. Tool calls remain canonical pi-ai `ToolCall` content
 blocks inside `Context` and `AssistantMessageEvent`.
 
@@ -21,8 +21,8 @@ Historically, "pi-native" named an in-band tool-call serialization: an XML
 dialect of `<call:NAME …>` blocks, replaced by a sigil-delimited format
 (upstream v16.0.10, `f743ddc`, 2026-06-18), then deleted outright (v16.2.2,
 `053da98`, 2026-06-27) along with its selection knobs (`tools.format: "pi"`,
-`PI_DIALECT=pi`). Nothing in `packages/ai` emits or parses either spelling.
-Old references to `<call:…>` blocks or `§` headers as "the omp tool-call
+`CONTINUUM_DIALECT=pi`). Nothing in `packages/ai` emits or parses either spelling.
+Old references to `<call:…>` blocks or `§` headers as "the continuum tool-call
 format" describe a format that no longer exists; the in-band dialects that
 remain serve third-party model families (the live list is the registry in
 `packages/ai/src/dialect/factory.ts`).
@@ -155,7 +155,7 @@ The client parses every event and pushes it verbatim into
 `AssistantMessageEventStream`; there is no partial-content reconstruction or
 tool conversion. A caller abort cancels the response body. First-event and
 idle watchdogs use request options when supplied, otherwise the standard
-`PI_STREAM_FIRST_EVENT_TIMEOUT_MS` / `PI_STREAM_IDLE_TIMEOUT_MS` policy.
+`CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS` / `CONTINUUM_STREAM_IDLE_TIMEOUT_MS` policy.
 The initial `start` event is not considered progress for the idle watchdog.
 
 If the SSE connection closes without a terminal event and the caller did not

@@ -10,7 +10,7 @@ import type { TraceSpanKind, TraceTrack } from "../types";
 import type { TimelineViewport } from "./TimelineCanvas";
 import type { TraceScale } from "./time-scale";
 import { type TraceTheme, useTraceTheme } from "./trace-colors";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MinimapProps {
 	tracks: TraceTrack[];

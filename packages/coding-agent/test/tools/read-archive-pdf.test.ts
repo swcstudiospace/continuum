@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import * as piNatives from "@oh-my-pi/pi-natives";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import * as pdfRead from "@oh-my-pi/pi-coding-agent/tools/read-pdf";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import * as markit from "@oh-my-pi/pi-coding-agent/utils/markit";
-import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
-import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import * as ar from "@oh-my-pi/pi-utils/ar";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import * as piNatives from "@swcstudio/continuum-natives";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import * as pdfRead from "@swcstudio/continuum-coding-agent/tools/read-pdf";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import * as markit from "@swcstudio/continuum-coding-agent/utils/markit";
+import type { ReadToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/read";
+import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import * as ar from "@swcstudio/continuum-utils/ar";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 const MEMBER = "folder/sample document.pdf";
@@ -59,7 +59,7 @@ function textOf(result: AgentToolResult<ReadToolDetails>): string {
 }
 
 describe("PDF archive members", () => {
-	const ENV_KEYS = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+	const ENV_KEYS = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 	const pdf = textPdf();
 	let temp: TempDir;
 	let savedEnv: (string | undefined)[] = [];

@@ -2,15 +2,15 @@
  * Pieces the picker screen looks share: a query field with its caret, key
  * hint rows, search-hit highlighting.
  */
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { renderInline } from "@oh-my-pi/pi-tui/text/markdown/inline";
-import { lexInline } from "@oh-my-pi/pi-tui/text/markdown/lexer";
-import { markdownStyles } from "@oh-my-pi/pi-tui/text/markdown/styles";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
-import { sliceCells, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { renderInline } from "@swcstudio/continuum-tui/text/markdown/inline";
+import { lexInline } from "@swcstudio/continuum-tui/text/markdown/lexer";
+import { markdownStyles } from "@swcstudio/continuum-tui/text/markdown/styles";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
+import { sliceCells, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * A single-line field: `prompt` then `text` with the caret cell inverted (a

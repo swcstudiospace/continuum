@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { type CliConfig, type CommandCtor, type CommandMetadata, renderRootHelp } from "@oh-my-pi/pi-utils/cli";
+import { type CliConfig, type CommandCtor, type CommandMetadata, renderRootHelp } from "@swcstudio/continuum-utils/cli";
 import { commands } from "../src/cli-commands";
 import { getExtraHelpText } from "../src/cli/help-extra";
 
@@ -28,7 +28,7 @@ describe("CLI command help metadata", () => {
 			constructors.set(entry.name, await entry.load());
 		}
 
-		const base = { bin: "omp", version: "test" };
+		const base = { bin: "continuum", version: "test" };
 		const metadataConfig: CliConfig<CommandMetadata> = { ...base, commands: metadata };
 		const constructorConfig: CliConfig = { ...base, commands: constructors };
 		const metadataRoot = captureStdout(() => renderRootHelp(metadataConfig));
@@ -40,7 +40,7 @@ describe("CLI command help metadata", () => {
 		const launch = commands.find(entry => entry.name === "launch");
 		expect(launch?.help).toBeDefined();
 		const metadata = new Map<string, CommandMetadata>([["launch", launch!.help!]]);
-		const root = captureStdout(() => renderRootHelp({ bin: "omp", version: "test", commands: metadata }));
+		const root = captureStdout(() => renderRootHelp({ bin: "continuum", version: "test", commands: metadata }));
 		for (const name of [
 			"fork",
 			"session",

@@ -1,4 +1,4 @@
-# Test --source install from local repo
+# Test source install from local repo
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y curl ca-certificates unzip build-essential && rm -rf /var/lib/apt/lists/*

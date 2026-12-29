@@ -6,7 +6,7 @@ a line, so a test reads the file to see what was saved. The view records its und
 `bv.undo_log` and its analysis updates in `bv.updates`.
 """
 
-MARKER = "omp-binaryninja-stub\n"
+MARKER = "continuum-binaryninja-stub\n"
 
 
 class _Names:

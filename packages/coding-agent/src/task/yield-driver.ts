@@ -3,14 +3,14 @@
  * results supersede a recorded yield, and the reminder ladder that asks a model for the
  * yield it skipped.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import submitReminderTemplate from "../prompts/system/subagent-yield-reminder.md" with { type: "text" };
 import type { AgentSession, PromptOptions } from "../session/agent-session";
 import { ASYNC_RESULT_MESSAGE_TYPE } from "../session/async-job-delivery";
 import { isUserInterruptAbort } from "../session/messages";
 import { buildNamedToolChoice } from "../utils/tool-choice";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_YIELD_RETRIES = 3;
 

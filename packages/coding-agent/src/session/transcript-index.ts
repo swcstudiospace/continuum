@@ -15,7 +15,7 @@
 import type { Database, Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { textContent } from "./transcript/transcript-entry";
 import {
 	getSessionsDir,
@@ -25,8 +25,8 @@ import {
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
 	tryAcquireFileLock,
-} from "@oh-my-pi/pi-utils";
-import { isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-utils";
+import { isTestOnRealAgentDir } from "@swcstudio/continuum-utils/dirs";
 import { matchingExcerpt, type WordQuery } from "./search-query";
 import { listSessionFiles } from "./session-listing";
 import type { TimeWindow } from "./time-window";
@@ -39,7 +39,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const TRANSCRIPT_INDEX_DDL = `
 PRAGMA journal_mode=WAL;

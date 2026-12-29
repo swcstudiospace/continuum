@@ -1,12 +1,12 @@
 /**
  * A real `bash` tool call through AgentSession → BashTool → `Shell.run` spawns each external as its own session
- * leader (`Sessions::Detach`); otherwise `/dev/tty`/`tcsetpgrp` users can SIGTTIN/SIGTTOU the OMP host.
+ * leader (`Sessions::Detach`); otherwise `/dev/tty`/`tcsetpgrp` users can SIGTTIN/SIGTTOU the CONTINUUM host.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools";
 import { toolCallResponse, useSessionHarness } from "./helpers/agent-session-8";
 
 const skip = process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0;

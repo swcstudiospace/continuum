@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { AgentOutputManager } from "@oh-my-pi/pi-coding-agent/task/output-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { AgentOutputManager } from "@swcstudio/continuum-coding-agent/task/output-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 // Contract: subagent output ids are the requested name, cleaned to `A-Za-z0-9_-`,
 // then used as is the first time and suffixed (`-2`, `-3`, …) only when the same
@@ -13,7 +13,7 @@ import { TempDir } from "@oh-my-pi/pi-utils";
 
 /** A temp dir holding `files`, removed when disposed. */
 async function withFiles(files: string[], run: (dir: string) => Promise<void>): Promise<void> {
-	using tmp = TempDir.createSync("omp-output-manager-");
+	using tmp = TempDir.createSync("continuum-output-manager-");
 	for (const file of files) await Bun.write(path.join(tmp.path(), file), "prior");
 	await run(tmp.path());
 }
@@ -87,7 +87,7 @@ describe("AgentOutputManager", () => {
 	});
 
 	it("reserves remote transcript names when the local artifacts are gone", async () => {
-		using tmp = TempDir.createSync("omp-output-manager-");
+		using tmp = TempDir.createSync("continuum-output-manager-");
 		const storage = new MemorySessionStorage();
 		await storage.writeText(tmp.join("Anna", "anna.Bob.jsonl"), "prior transcript");
 		const manager = new AgentOutputManager(() => tmp.path(), {
@@ -118,7 +118,7 @@ describe("AgentOutputManager", () => {
 		expect(await mgr.allocate("__advisor")).toBe("__advisor-2");
 		// Unrelated names that begin like a reserved name are unaffected.
 		expect(await mgr.allocate("__advisor-notes")).toBe("__advisor-notes");
-		expect(await mgr.allocate("omp-other")).toBe("omp-other");
+		expect(await mgr.allocate("continuum-other")).toBe("continuum-other");
 	});
 
 	it("reserves each fixed entry name of the session folder, in any letter case", async () => {

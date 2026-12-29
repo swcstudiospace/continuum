@@ -1,12 +1,12 @@
-import { type Api, type AuthStorage, getOpenRouterHeaders, type Model, withAuth } from "@oh-my-pi/pi-ai";
-import { mergeHeaders } from "@oh-my-pi/pi-ai/providers/anthropic-headers";
+import { type Api, type AuthStorage, getOpenRouterHeaders, type Model, withAuth } from "@swcstudio/continuum-ai";
+import { mergeHeaders } from "@swcstudio/continuum-ai/providers/anthropic-headers";
 import type { SearchCitation, SearchResponse, SearchSource, SearchUsage } from "../types";
-import { asRecord } from "@oh-my-pi/pi-utils";
+import { asRecord } from "@swcstudio/continuum-utils";
 import { SearchProviderError } from "../../../web/search/types";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_NUM_RESULTS = 5;
 

@@ -1,5 +1,5 @@
-import type { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import type { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { withTimeout } from "@swcstudio/continuum-utils";
 
 /**
  * Runs `action`, then waits for the next `session_settled` frame. It subscribes before the action, so a frame the

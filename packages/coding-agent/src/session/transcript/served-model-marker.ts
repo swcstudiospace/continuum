@@ -1,5 +1,5 @@
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { classifyModel } from "@swcstudio/continuum-catalog/identity";
 
 /** A turn whose response provably came from a different model than was requested. */
 export interface ServedModelMismatch {

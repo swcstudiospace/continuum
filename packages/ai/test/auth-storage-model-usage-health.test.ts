@@ -6,11 +6,11 @@ import {
 	type AuthStorageOptions,
 	SqliteAuthCredentialStore,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import type { CredentialRankingStrategy, UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { claudeRankingStrategy } from "@oh-my-pi/pi-ai/usage/claude";
-import { logger } from "@oh-my-pi/pi-utils";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+} from "@swcstudio/continuum-ai/auth-storage";
+import type { CredentialRankingStrategy, UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { claudeRankingStrategy } from "@swcstudio/continuum-ai/usage/claude";
+import { logger } from "@swcstudio/continuum-utils";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { oauthCredential, seededAuthStore } from "./helpers/uai1";
 
 function makeStore(rows: StoredAuthCredential[], blocked?: Map<number, number>) {

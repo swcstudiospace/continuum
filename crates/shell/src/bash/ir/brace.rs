@@ -176,16 +176,16 @@ impl<'s> Brace<'s> {
 		prefix: Vec<u32>,
 	) -> Result<Option<Vec<Vec<u32>>>, u128> {
 		let src = self.src;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			inner.iter().enumerate().skip(from),
 			|(j, p)| -> Result<std::ops::ControlFlow<_>, u128> {
 				let st::Part::Param(param) = p.get() else {
 					return Ok(std::ops::ControlFlow::Continue(()));
 				};
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 					IntoIterator::into_iter(param.words().into_iter().flatten()),
 					|(slot, word)| -> Result<std::ops::ControlFlow<_>, u128> {
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 							word.parts().iter().enumerate(),
 							|(k, sub)| -> Result<std::ops::ControlFlow<_>, u128> {
 								let st::Part::DQuote(q) = sub.get() else {
@@ -305,7 +305,7 @@ impl<'s> Brace<'s> {
 /// Expand `toks` into `out`; `false` when nothing expanded.
 fn expand_toks(toks: &[Tok], alts: &[Vec<u32>], out: &mut Vec<Vec<Tok>>) -> Result<bool, u128> {
 	let mut start = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, u128> {
 			match toks[start..]
 				.iter()
@@ -551,7 +551,7 @@ impl Sequence {
 fn split_dots(text: &[u8]) -> Vec<&[u8]> {
 	let mut out = Vec::new();
 	let mut rest = text;
-	omp_continuum::unfold(|| match rest.windows(2).position(|w| w == b"..") {
+	continuum_kernel::unfold(|| match rest.windows(2).position(|w| w == b"..") {
 		Some(i) => {
 			out.push(&rest[..i]);
 			rest = &rest[i + 2..];

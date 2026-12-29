@@ -1,18 +1,18 @@
 /**
  * Agent discovery from filesystem.
  *
- * Discovers agent definitions from OMP-native task-agent roots:
- *   - ~/.omp/agent/agents/*.md (user-level)
- *   - .omp/agents/*.md (project-level)
- *   - <ext>/agents/*.md for every OMP extension package wired through
- *     `listOmpExtensionRoots` (CLI `--extension` roots, `extensions:` in
+ * Discovers agent definitions from CONTINUUM-native task-agent roots:
+ *   - ~/.continuum/agent/agents/*.md (user-level)
+ *   - .continuum/agents/*.md (project-level)
+ *   - <ext>/agents/*.md for every CONTINUUM extension package wired through
+ *     `listContinuumExtensionRoots` (CLI `--extension` roots, `extensions:` in
  *     settings, and enabled npm/link plugins under `<plugins>/node_modules/`).
  *     Mirrors the same sub-discovery convention applied to `skills/`,
- *     `hooks/`, `tools/`, etc. by `discovery/omp-plugins.ts`.
+ *     `hooks/`, `tools/`, etc. by `discovery/continuum-plugins.ts`.
  *
  * Claude Code marketplace plugin agents are discovered separately via the
  * claude-plugins provider. Direct cross-harness roots such as .claude/agents
- * are intentionally skipped because their frontmatter schema is not the OMP
+ * are intentionally skipped because their frontmatter schema is not the CONTINUUM
  * task-agent contract.
  *
  * Agent files use markdown with YAML frontmatter.
@@ -20,32 +20,32 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getAgentDir, getTaskAgentsCachePath, logger } from "@oh-my-pi/pi-utils";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
+import { getAgentDir, getTaskAgentsCachePath, logger } from "@swcstudio/continuum-utils";
+import { isBunTestRuntime } from "@swcstudio/continuum-utils/env";
 import { isProviderEnabled } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { findAllNearestProjectConfigDirs } from "../config";
 import { pluginUsesClaudeModelDialect } from "../discovery/agent-plugin-format";
 import { listClaudePluginRoots } from "../discovery/helpers";
-import { listOmpExtensionRoots } from "../discovery/omp-extension-roots";
+import { listContinuumExtensionRoots } from "../discovery/continuum-extension-roots";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import { normalizeClaudeCodeToolName, normalizeToolNames } from "../tools/builtin-names";
 import { loadBundledAgents } from "./agents";
 import { type AgentFileCache, createAgentFileCache } from "./discovery-cache";
 import type { AgentSource } from "./task-details";
 import type { AgentDefinition } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const enum PluginAgentSources {
 	None = 0,
-	OmpPackages = 1,
+	ContinuumPackages = 1,
 	ClaudeMarketplace = 2,
 }
 
 /** Snapshot the provider switches that affect the task agent roster. */
 export function getAgentDiscoverySources(): PluginAgentSources {
 	return (
-		(isProviderEnabled("omp-plugins") ? PluginAgentSources.OmpPackages : PluginAgentSources.None) |
+		(isProviderEnabled("omp-plugins") ? PluginAgentSources.ContinuumPackages : PluginAgentSources.None) | // rename:keep
 		(isProviderEnabled("claude-plugins") ? PluginAgentSources.ClaudeMarketplace : PluginAgentSources.None)
 	);
 }
@@ -63,13 +63,13 @@ interface AgentDirectory {
 	source: AgentSource;
 	/**
 	 * Plugin install path supplying these agents. `${CLAUDE_PLUGIN_ROOT}` /
-	 * `${OMP_PLUGIN_ROOT}` in the agent Markdown body are substituted with it
+	 * `${CONTINUUM_PLUGIN_ROOT}` in the agent Markdown body are substituted with it
 	 * when the definition is loaded, not in bash (#20165).
 	 */
 	pluginRoot?: string;
 	/**
-	 * Root of the OMP extension package supplying these agents. Their fields keep
-	 * the OMP dialect, except that a package whose manifest declares the Claude
+	 * Root of the CONTINUUM extension package supplying these agents. Their fields keep
+	 * the CONTINUUM dialect, except that a package whose manifest declares the Claude
 	 * format drops Claude Code's `skills`, as a Claude plugin root does.
 	 */
 	packageRoot?: string;
@@ -90,7 +90,7 @@ async function loadAgentsFromDir(
 
 	// The manifest, not the registry, determines the dialect. Agents of a Claude
 	// plugin root get the model, tools and skills handling below; those of an
-	// extension package keep OMP models and tools and drop only `skills`.
+	// extension package keep CONTINUUM models and tools and drop only `skills`.
 	// Do not wait for another plugin's manifest (or probe roots with no agents).
 	const manifestRoot = pluginRoot ?? packageRoot;
 	const [claudeDialect, loaded] = await Promise.all([
@@ -110,7 +110,7 @@ async function loadAgentsFromDir(
 	const agents: AgentDefinition[] = [];
 	each(loaded, parsed => {
 		if (!parsed) return;
-		// Claude Code's `skills` preloads the skills it names (OMP's `autoloadSkills`) and limits none.
+		// Claude Code's `skills` preloads the skills it names (CONTINUUM's `autoloadSkills`) and limits none.
 		const fields = claudeDialect && parsed.skills !== undefined ? { ...parsed, skills: undefined } : parsed;
 		if (pluginRoot === undefined) {
 			agents.push(fields.source === source ? fields : { ...fields, source });
@@ -131,8 +131,8 @@ async function loadAgentsFromDir(
 
 /**
  * Discover agents from filesystem and merge with bundled agents.
- * Precedence (highest wins): project `.omp/agents`, user `.omp/agents`,
- * OMP extension-package agents from the effective `extensions` setting,
+ * Precedence (highest wins): project `.continuum/agents`, user `.continuum/agents`,
+ * CONTINUUM extension-package agents from the effective `extensions` setting,
  * installed npm/link plugins, Claude marketplace plugin agents (project scope
  * before user), then bundled.
  * @param cwd - Current working directory for project agent discovery
@@ -161,8 +161,8 @@ export async function discoverAgents(
 	// regardless of which provider or directory finishes first.
 	const [native, packages, marketplace] = await Promise.all([
 		Promise.all(nativeDirs.map(load)),
-		sources & PluginAgentSources.OmpPackages
-			? listOmpExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
+		sources & PluginAgentSources.ContinuumPackages
+			? listContinuumExtensionRoots({ cwd: resolvedCwd, home, repoRoot: null, extensionRoots }).then(roots =>
 					Promise.all(
 						roots.map(root =>
 							load({ dir: path.join(root.path, "agents"), source: root.level, packageRoot: root.path }),

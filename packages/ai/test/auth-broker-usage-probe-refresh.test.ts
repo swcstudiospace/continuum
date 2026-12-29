@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { AuthBrokerClient, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 test("keeps the broker row when a client usage probe's refresh gets invalid_grant", async () => {
 	await using temp = await TempDir.create("auth-broker-usage-probe-");

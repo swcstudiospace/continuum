@@ -1,19 +1,19 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The ctrl+p role-cycle track (`modelCycle` slot): the cycled roles in a row,
  * each in its position's theme color, the active one filled as a chip. It
  * clears itself four seconds after the last cycle.
  *
- * - Natively (role `omp.track`): one `text` per role, the active one roled
- *   `omp.track.active` (the terminal fills it as a chip), the rest
- *   `omp.track.item`; no caps or separators travel.
+ * - Natively (role `continuum.track`): one `text` per role, the active one roled
+ *   `continuum.track.active` (the terminal fills it as a chip), the rest
+ *   `continuum.track.item`; no caps or separators travel.
  * - In a text terminal (`src/ui/styles/dock/track.ts`): a blank row, then one
  *   cell in: plain labels joined by a thin `┆`, the active one a powerline
  *   chip (`◀ slow ▶`) in its color with a contrasting bold label, padded by
  *   two spaces instead of separators.
  */
-import { computed, type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { computed, type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import "../styles/dock";
 import { segmentPalette } from "../styles/segment-palette";
 
@@ -55,13 +55,13 @@ export function ModelCycleTrack(props: { readonly model: ModelCycleModel }): JSX
 		if (!track) return undefined;
 		const colors = palette();
 		return (
-			<row role="omp.track" gap="sm" align="center" term={{ track }}>
+			<row role="continuum.track" gap="sm" align="center" term={{ track }}>
 				{track.segments.map((label, index) => (
 					<text
 						key={`${index}`}
 						spans={[{ t: label, s: colors[index % colors.length]! }]}
 						wrap="none"
-						role={index === track.active ? "omp.track.active" : "omp.track.item"}
+						role={index === track.active ? "continuum.track.active" : "continuum.track.item"}
 					/>
 				))}
 			</row>

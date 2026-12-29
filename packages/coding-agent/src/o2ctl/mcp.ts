@@ -1,7 +1,7 @@
 /** `o2ctl mcp`: mount, inspect, reconnect, and unmount MCP servers from the embedded shell. */
 import * as path from "node:path";
-import type { ShellCommandRequest, ShellCommandResult } from "@oh-my-pi/pi-natives";
-import { getMCPConfigPath, logger } from "@oh-my-pi/pi-utils";
+import type { ShellCommandRequest, ShellCommandResult } from "@swcstudio/continuum-natives";
+import { getMCPConfigPath, logger } from "@swcstudio/continuum-utils";
 import type { McpUpstreamStatus } from "../mcp/host/contract";
 import { MCPManager, type MCPManagerApi, type MCPServerDetail, type MCPServerSummary } from "../mcp/manager";
 import { hasMcpAuthorizationHeader } from "../mcp/oauth-credentials";
@@ -14,7 +14,15 @@ import { openTernPage, type TernPage } from "../tools/browser/tern/user-page";
 import { copyToClipboard } from "../utils/clipboard";
 import { openPath } from "../utils/open";
 import { usageError, usageHelp } from "./usage";
-import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** `o2ctl mcp` usage lines, without the `usage:` lead. */
 export const MCP_USAGE: readonly string[] = [
@@ -254,7 +262,7 @@ function parseStdinConfig(request: ShellCommandRequest): MCPServerConfig | strin
 /**
  * Run `connect` (a mount or reconnect of `name`); when the server refuses for want of
  * authorization and a user can log in, run its OAuth flow and connect again. The login
- * page opens beside omp's Tern pane, else in the system browser (its URL also copied),
+ * page opens beside continuum's Tern pane, else in the system browser (its URL also copied),
  * and the call waits for the login, its abort, or the flow's deadline. The credential
  * lands in the profile's url-keyed row, so nothing is written to config for a mount.
  * Other auth failures name the ways to supply credentials.
@@ -324,7 +332,7 @@ async function oauthTarget(
 	return found && { ...found, disabled: false };
 }
 
-/** Show an authorization page: a Tern browser block beside omp's pane, else the system browser. */
+/** Show an authorization page: a Tern browser block beside continuum's pane, else the system browser. */
 async function openAuthorizationPage(url: string): Promise<TernPage | null> {
 	const page = await openTernPage(url, "beside");
 	if (page) return page;

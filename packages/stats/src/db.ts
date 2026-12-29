@@ -1,16 +1,16 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
-import type { ServiceTier, StopReason, Usage } from "@oh-my-pi/pi-ai";
-import { pricingPeerFor } from "@oh-my-pi/pi-catalog/compat/behavior";
+import type { ServiceTier, StopReason, Usage } from "@swcstudio/continuum-ai";
+import { pricingPeerFor } from "@swcstudio/continuum-catalog/compat/behavior";
 import {
 	calculateUncachedInputCost,
 	calculateUsageCost,
 	type GeneratedProvider,
 	getBundledModel,
 	hasRecurringTariff,
-} from "@oh-my-pi/pi-catalog/models";
-import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
-import { $envpos, getConfigRootDir, getStatsDbPath, VERSION } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/models";
+import type { ModelCost } from "@swcstudio/continuum-catalog/types";
+import { $envpos, getConfigRootDir, getStatsDbPath, VERSION } from "@swcstudio/continuum-utils";
 import { ChunkedInsert } from "./chunked-insert";
 import { classifyAgentType, type ParseSessionResult, readResetFork, type SessionParserState } from "./parser";
 import { ensureRollupSchema, getDailyActivityFromRollup } from "./rollup";
@@ -36,8 +36,8 @@ import type {
 	UserMessageLink,
 	UserMessageStats,
 } from "./types";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type UsageCost = Usage["cost"];
 type CostTokens = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration" | "cttl">;
@@ -189,7 +189,7 @@ const BUSY_TIMEOUT_MS = 5000;
  * connections this module opens; for tests that hold the write lock. Read at
  * open time, so worker threads inherit it from the spawning process.
  */
-export const STATS_BUSY_TIMEOUT_MS_ENV = "OMP_STATS_BUSY_TIMEOUT_MS";
+export const STATS_BUSY_TIMEOUT_MS_ENV = "CONTINUUM_STATS_BUSY_TIMEOUT_MS";
 
 function busyTimeoutPragma(): string {
 	return `PRAGMA busy_timeout = ${$envpos(STATS_BUSY_TIMEOUT_MS_ENV, BUSY_TIMEOUT_MS)}`;
@@ -1333,7 +1333,7 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
 
 /**
  * SQLite `PRAGMA data_version` of the open connection, or null before
- * {@link initDb}. It moves only when another connection (another omp process)
+ * {@link initDb}. It moves only when another connection (another continuum process)
  * commits, so a caller can detect foreign writes without scanning.
  */
 export function getDataVersion(): number | null {
@@ -1353,7 +1353,7 @@ export function completeSessionSync(reconcile: boolean): void {
  * Insert message stats into the database.
  *
  * Forked / branched sessions (see `SessionManager.fork()` and
- * `createBranchedSession()` in `@oh-my-pi/pi-coding-agent`) deep-copy a parent
+ * `createBranchedSession()` in `@swcstudio/continuum-coding-agent`) deep-copy a parent
  * session's entries into a new JSONL — same `entry_id`, `timestamp`, `model`,
  * `provider`, token counts, and `responseId`. The `UNIQUE(session_file,
  * entry_id)` constraint alone keys each row by file, so without the guard

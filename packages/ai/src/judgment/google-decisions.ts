@@ -19,11 +19,11 @@
  * `x-goog-api-key`. Billing is input tokens only, so cost is priced from the
  * catalog model.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { type Answer, idMap, type Question, tokenUsage } from "./types";
 import { finiteNumber, type JudgmentWire, questionKey } from "./wire";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function encodeQuestion(id: string, question: Question): Record<string, unknown> {
 	switch (question.type) {

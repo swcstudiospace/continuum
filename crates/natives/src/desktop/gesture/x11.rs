@@ -77,7 +77,7 @@ impl Directed {
 
 	fn child_at(&self, x: i16, y: i16) -> CoreResult<Window> {
 		let mut child = self.window;
-		if omp_continuum::try_each(0..64, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+		if continuum_kernel::try_each(0..64, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 			let next = self
 				.input
 				.conn

@@ -8,27 +8,29 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Args, parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import * as modelResolverModule from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pluginHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { createSessionManager, runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { SessionInfo } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import * as sessionListingModule from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { type Args, parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import * as modelResolverModule from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pluginHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { createSessionManager, runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { SessionInfo } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import * as sessionListingModule from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	__resetDirsFromEnvForTests,
 	getProjectDir,
 	normalizePathForComparison,
 	setAgentDir,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 
 const SESSION_ID = "019e84ed-b4cc-7000-9c87-5afe6df992c1";
-const savedEnv = ["PI_CODING_AGENT_DIR", "PI_PROFILE", "OMP_PROFILE"].map(key => [key, process.env[key]] as const);
+const savedEnv = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"].map(
+	key => [key, process.env[key]] as const,
+);
 const stubSettings = { get: () => undefined } as unknown as Settings;
 const tempRoots: string[] = [];
 const samePath = (a: string, b: string) => normalizePathForComparison(a) === normalizePathForComparison(b);
@@ -40,13 +42,13 @@ async function tempRoot(prefix: string): Promise<string> {
 }
 
 beforeEach(async () => {
-	setAgentDir(path.join(await tempRoot("omp-xproj-agent-dir-"), "agent"));
+	setAgentDir(path.join(await tempRoot("continuum-xproj-agent-dir-"), "agent"));
 });
 
 afterEach(async () => {
 	vi.restoreAllMocks();
 	// `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 	for (const [key, value] of savedEnv) {
 		if (value === undefined) delete process.env[key];
 		else process.env[key] = value;
@@ -106,7 +108,7 @@ function denyProbe(method: "stat" | "access", matches: (target: string) => boole
 }
 
 it("createSessionManager opens a cross-project journal in its recorded cwd without a relocation prompt", async () => {
-	const existingProject = await tempRoot("omp-xproj-");
+	const existingProject = await tempRoot("continuum-xproj-");
 	const session = await mockGlobalMatch(existingProject);
 	const movePrompt = vi.fn(async () => "declined" as const);
 	const result = (await createSessionManager(buildArgs("019e84ed"), "/current/project", stubSettings, movePrompt))!;
@@ -123,7 +125,7 @@ it.each([
 	["cannot be probed", "stat", false],
 	["denies search permission", "access", true],
 ] as const)("SessionManager.open keeps the launch cwd when the recorded cwd %s", async (_name, method, exists) => {
-	const root = await tempRoot("omp-xproj-denied-");
+	const root = await tempRoot("continuum-xproj-denied-");
 	const launchProject = path.join(root, "launch");
 	const deniedProject = path.join(root, "denied");
 	await fsp.mkdir(launchProject);
@@ -146,7 +148,7 @@ describe("runRootCommand — cross-project --resume", () => {
 
 	beforeEach(async () => {
 		originalProject = getProjectDir();
-		root = await tempRoot("omp-xproj-root-");
+		root = await tempRoot("continuum-xproj-root-");
 		launchProject = path.join(root, "launch");
 		resumedProject = path.join(root, "resumed");
 		await Promise.all([fsp.mkdir(launchProject), fsp.mkdir(resumedProject)]);
@@ -158,7 +160,7 @@ describe("runRootCommand — cross-project --resume", () => {
 		setProjectDir(originalProject);
 	});
 
-	/** Runs `omp [...] --resume 019e84ed --print`, stopping once session options are built. */
+	/** Runs `continuum [...] --resume 019e84ed --print`, stopping once session options are built. */
 	async function resume(settings: Settings, launchArgs: string[] = [], onSession?: (cwd?: string) => void) {
 		const authStorage = await AuthStorage.create(path.join(root, "auth.db"));
 		const rawArgs = [...launchArgs, "--resume", "019e84ed", "--print"];
@@ -250,7 +252,7 @@ describe("createSessionManager — cross-project --resume relocation (moved work
 	let missingProject: string;
 
 	beforeEach(async () => {
-		missingRoot = await tempRoot("omp-moved-xproj-");
+		missingRoot = await tempRoot("continuum-moved-xproj-");
 		missingProject = path.join(missingRoot, "worktree-gone");
 	});
 

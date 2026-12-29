@@ -411,7 +411,7 @@ fn igetmatch(
 					// Then the shortest, by brute force.
 					let lim = mlen;
 					let mut t = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if t >= lim {
 							return Some(());
 						}
@@ -439,7 +439,7 @@ fn igetmatch(
 			}
 			let mut ioff = 0;
 			let mut t = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if t >= send {
 					return Some(());
 				}
@@ -464,7 +464,7 @@ fn igetmatch(
 			// Longest match at the tail: move forwards until a match.
 			let mut ioff = 0;
 			let mut t = 0;
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				im.set_start(t);
 				if im.try_(t, send - t, ioff).is_some() {
 					return Some(std::ops::ControlFlow::Break(()));
@@ -501,10 +501,10 @@ fn igetmatch(
 			}
 			let mut t = 0;
 			let mut ioff = 0;
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				// Loop over all matches for a global substitution.
 				let mut found = false;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if t > send {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -515,7 +515,7 @@ fn igetmatch(
 						if !long && !pures {
 							// The shortest: grow from zero length.
 							let mut ptr = t;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if ptr >= mpos {
 									return Some(());
 								}
@@ -552,7 +552,7 @@ fn igetmatch(
 						if t == send {
 							return Some(std::ops::ControlFlow::Continue(()));
 						}
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if t >= mpos {
 								return Some(());
 							}
@@ -601,7 +601,7 @@ fn igetmatch(
 			let mut tmatch = 0;
 			let mut ioff = 0;
 			let mut t = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if t >= send {
 					return Some(());
 				}
@@ -619,7 +619,7 @@ fn igetmatch(
 					n = nmatches - n;
 					ioff = 0;
 					t = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if t >= send {
 							return Some(());
 						}
@@ -641,7 +641,7 @@ fn igetmatch(
 				if !long && !pures {
 					// The shortest match from there.
 					let mut t = tmatch;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if t >= mpos {
 							return Some(());
 						}

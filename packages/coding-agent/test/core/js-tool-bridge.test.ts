@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	EVAL_TIMEOUT_PAUSE_OP,
 	EVAL_TIMEOUT_RESUME_OP,
 	isEvalTimeoutControlEvent,
-} from "@oh-my-pi/pi-coding-agent/eval/bridge-timeout";
-import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
-import { type TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { TodoTool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/eval/bridge-timeout";
+import { callSessionTool } from "@swcstudio/continuum-coding-agent/eval/js/tool-bridge";
+import { type TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { TodoTool, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 

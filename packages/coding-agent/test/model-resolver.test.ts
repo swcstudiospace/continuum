@@ -1,12 +1,12 @@
 import { describe, expect, test, vi } from "bun:test";
-import { type Api, Effort, type Model, type ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog/provider-models";
-import type { ThinkingConfig } from "@oh-my-pi/pi-catalog/types";
-import { logger } from "@oh-my-pi/pi-utils";
-import { parseModelString } from "@oh-my-pi/pi-coding-agent/config/model-selector";
+import { type Api, Effort, type Model, type ModelSpec } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { getBundledModel, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@swcstudio/continuum-catalog/provider-models";
+import type { ThinkingConfig } from "@swcstudio/continuum-catalog/types";
+import { logger } from "@swcstudio/continuum-utils";
+import { parseModelString } from "@swcstudio/continuum-coding-agent/config/model-selector";
 import {
 	expandRoleAlias,
 	extractExplicitThinkingSelector,
@@ -35,12 +35,15 @@ import {
 	rolePriorityDefaults,
 	resolveProviderModelReference,
 	formatModelStringWithRouting,
-} from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { DEFAULT_MODEL_ROLE_ALIAS, LEGACY_MODEL_ROLE_ALIAS_PREFIX } from "@oh-my-pi/pi-coding-agent/config/model-roles";
-import { kNoAuth, ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import {
+	DEFAULT_MODEL_ROLE_ALIAS,
+	LEGACY_MODEL_ROLE_ALIAS_PREFIX,
+} from "@swcstudio/continuum-coding-agent/config/model-roles";
+import { kNoAuth, ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
 
 type Level = ConfiguredThinkingLevel | undefined;
 type Roles = Record<string, string | string[]>;

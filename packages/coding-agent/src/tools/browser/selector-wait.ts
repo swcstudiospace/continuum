@@ -1,9 +1,9 @@
 import { ToolError } from "../tool-errors";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import type { ElementHandle } from "puppeteer-core";
 import { isNavigatedContextError } from "./navigation";
 import { untilAbortedOrReleased } from "./op-timeouts";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Hint appended to a selector op's fail-fast timeout, given the selector's current

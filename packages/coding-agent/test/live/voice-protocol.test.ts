@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { buildSessionContextAppend, type LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
+import { buildSessionContextAppend, type LiveServerEvent } from "@swcstudio/continuum-coding-agent/live/protocol";
 import {
 	buildVoiceSession,
 	grokVoice,
 	opusPacketMs,
 	VoiceCallAdapter,
 	type VoiceClientEvent,
-} from "@oh-my-pi/pi-coding-agent/live/voice-protocol";
+} from "@swcstudio/continuum-coding-agent/live/voice-protocol";
 
 /** A 10 ms Opus packet, as the server sends them (configuration 26, one frame). */
 const PACKET = Buffer.from([0b1101_0000, 1, 2]).toString("base64");

@@ -1,6 +1,6 @@
-import { Args, type CommandMetadata, Flags } from "@oh-my-pi/pi-utils/cli";
-import { CLI_NAME } from "@oh-my-pi/pi-utils/dirs";
-import { formatKey, keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
+import { Args, type CommandMetadata, Flags } from "@swcstudio/continuum-utils/cli";
+import { CLI_NAME } from "@swcstudio/continuum-utils/dirs";
+import { formatKey, keyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
 import { CLI_THINKING_LEVELS } from "../thinking/cli-levels";
 import { SERVICE_TIER_OPENAI_VALUES } from "../config/service-tier";
 import { PREPAINT_MODES } from "../cli/prepaint";
@@ -19,9 +19,9 @@ export const launchHelp = {
 		model: Flags.string({
 			description: 'Model to use (fuzzy match: "opus", "gpt-5.2"; exact with a provider: "openai/gpt-5.2")',
 		}),
-		smol: Flags.string({ description: "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)" }),
-		slow: Flags.string({ description: "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)" }),
-		plan: Flags.string({ description: "Plan model for architectural planning (or PI_PLAN_MODEL env)" }),
+		smol: Flags.string({ description: "Smol/fast model for lightweight tasks (or CONTINUUM_SMOL_MODEL env)" }),
+		slow: Flags.string({ description: "Slow/reasoning model for thorough analysis (or CONTINUUM_SLOW_MODEL env)" }),
+		plan: Flags.string({ description: "Plan model for architectural planning (or CONTINUUM_PLAN_MODEL env)" }),
 		preset: Flags.string({
 			description: "Start on a saved model preset (its role models and default thinking level)",
 		}),
@@ -59,7 +59,7 @@ export const launchHelp = {
 		"allow-home": Flags.boolean({ description: "Allow starting in ~ without auto-switching to a temp dir" }),
 		"untrusted-project": Flags.boolean({
 			description:
-				"Ignore all configuration, prompts and code the project supplies to Continuum, and disable LSP; start outside the project and pass --cwd. Relative --config and --extension paths resolve against the agent directory (~/.omp/agent), so prefer absolute ones",
+				"Ignore all configuration, prompts and code the project supplies to Continuum, and disable LSP; start outside the project and pass --cwd. Relative --config and --extension paths resolve against the agent directory (~/.continuum/agent), so prefer absolute ones",
 		}),
 		profile: Flags.string({ description: "Use an isolated profile for auth, sessions, settings, and caches" }),
 		alias: Flags.string({ description: "Create a shell shortcut for the selected profile and exit" }),
@@ -165,15 +165,15 @@ export const launchHelp = {
 		"no-title": Flags.boolean({ description: "Disable title auto-generation" }),
 		"spinner-interval": Flags.string({
 			description:
-				"Milliseconds between spinner frames (default 80, terminal title 250; 0 = static). Overrides tui.spinnerInterval and PI_SPINNER_INTERVAL for this run",
+				"Milliseconds between spinner frames (default 80, terminal title 250; 0 = static). Overrides tui.spinnerInterval and CONTINUUM_SPINNER_INTERVAL for this run",
 		}),
 		"max-fps": Flags.string({
 			description:
-				"Repaint ceiling in frames per second (default 30; 1-120); keystroke echo keeps 30 fps. Overrides tui.maxFps and PI_MAX_FPS for this run",
+				"Repaint ceiling in frames per second (default 30; 1-120); keystroke echo keeps 30 fps. Overrides tui.maxFps and CONTINUUM_MAX_FPS for this run",
 		}),
 		motion: Flags.string({
 			description:
-				"Animation preset: full (default), reduced (250 ms spinners, no shimmer or blink), or none (static). Overrides tui.motion and PI_MOTION for this run",
+				"Animation preset: full (default), reduced (250 ms spinners, no shimmer or blink), or none (static). Overrides tui.motion and CONTINUUM_MOTION for this run",
 		}),
 		prepaint: Flags.string({
 			description:
@@ -217,11 +217,11 @@ export const launchHelp = {
 		`# Include files in initial message\n  ${CLI_NAME} @prompt.md @image.png "What color is the sky?"`,
 		`# Non-interactive mode (process and exit)\n  ${CLI_NAME} -p "List all .ts files in src/"`,
 		`# Continue previous session\n  ${CLI_NAME} --continue "What did we discuss?"`,
-		`# Pick a session back up after a crash, subagents included\n  ${CLI_NAME} --restore ~/.omp/agent/sessions/--path--/session.jsonl`,
+		`# Pick a session back up after a crash, subagents included\n  ${CLI_NAME} --restore ~/.continuum/agent/sessions/--path--/session.jsonl`,
 		`# Create a shell shortcut for a work profile\n  ${CLI_NAME} --profile work --alias continuum-work`,
 		`# Use different model (fuzzy matching)\n  ${CLI_NAME} --model opus "Help me refactor this code"`,
 		`# Start on a saved model preset\n  ${CLI_NAME} --preset deep "Help me refactor this code"`,
 		`# Limit model cycling to specific models\n  ${CLI_NAME} --models claude-sonnet,claude-haiku,gpt-4o`,
-		`# Export a session file to HTML\n  ${CLI_NAME} --export ~/.omp/agent/sessions/--path--/session.jsonl`,
+		`# Export a session file to HTML\n  ${CLI_NAME} --export ~/.continuum/agent/sessions/--path--/session.jsonl`,
 	],
 } satisfies CommandMetadata;

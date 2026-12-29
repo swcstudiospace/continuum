@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
-import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import * as natives from "@oh-my-pi/pi-natives/clipboard";
+import { copyToClipboard } from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import * as natives from "@swcstudio/continuum-natives/clipboard";
 import { spySpawn, usePlatformEnv } from "../helpers/ucodingagen14";
 
 const setPlatform = usePlatformEnv();

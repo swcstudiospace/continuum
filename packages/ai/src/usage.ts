@@ -4,9 +4,9 @@
  * Provides a normalized schema to represent multiple limit windows, model tiers,
  * and shared quotas across providers.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type { FetchImpl, Provider, ServiceTier } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 export type UsageUnit = "percent" | "tokens" | "requests" | "credits" | "usd" | "kwh" | "minutes" | "bytes" | "unknown";
 
 export type UsageStatus = "ok" | "warning" | "exhausted" | "unknown";
@@ -199,7 +199,7 @@ export interface UsageReport {
 	credits?: UsageCredits;
 	/**
 	 * Provider-wide disclaimers shown once above per-account sections.
-	 * Use this for caveats that apply to every limit (e.g. "OMP-observed
+	 * Use this for caveats that apply to every limit (e.g. "CONTINUUM-observed
 	 * spend only"). Per-limit notes that differ per window (e.g. "Overage
 	 * requests: N") stay on {@link UsageLimit.notes}.
 	 */
@@ -329,10 +329,10 @@ export interface ClientUsageReport {
 	installId: string;
 	/** Human-readable machine name for display surfaces. */
 	hostname?: string;
-	/** Application label for the process that burned the tokens (e.g. `omp`, `robomp`). */
+	/** Application label for the process that burned the tokens (e.g. `continuum`, `robomp`). */
 	app?: string;
 	/**
-	 * omp version of the process that sent its own report (never a gateway-relayed one). Stored
+	 * continuum version of the process that sent its own report (never a gateway-relayed one). Stored
 	 * per install, so apps sharing a config root leave the last version any of them reported.
 	 */
 	version?: string;

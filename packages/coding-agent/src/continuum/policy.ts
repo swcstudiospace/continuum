@@ -1,5 +1,5 @@
-/** Wanda's view of an omp session: its policy from settings and its verdict on a tool. */
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
+/** Wanda's view of an continuum session: its policy from settings and its verdict on a tool. */
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
 import {
 	type Decision,
 	decide,
@@ -7,7 +7,7 @@ import {
 	effectOf,
 	type Policy,
 	type Verdict,
-} from "@oh-my-pi/pi-continuum/wanda/index";
+} from "@swcstudio/continuum-kernel/wanda/index";
 import type { Settings } from "../config/settings";
 import type { ToolTier } from "../tools/approval";
 import { cfgContinuumPlan, cfgContinuumRules, cfgContinuumTools } from "./settings";

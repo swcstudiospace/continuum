@@ -2,29 +2,32 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { EditStore } from "@oh-my-pi/pi-natives";
-import { encodeArchive } from "@oh-my-pi/pi-utils/ar";
-import { extractFileMentions, generateFileMentionMessages } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
-import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { EditStore } from "@swcstudio/continuum-natives";
+import { encodeArchive } from "@swcstudio/continuum-utils/ar";
+import {
+	extractFileMentions,
+	generateFileMentionMessages,
+} from "@swcstudio/continuum-coding-agent/utils/file-mentions";
+import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 const tempDirs: string[] = [];
 let originalAgentDir: string | undefined;
-let originalOmpProfile: string | undefined;
+let originalContinuumProfile: string | undefined;
 let originalPiProfile: string | undefined;
 
 beforeEach(async () => {
-	originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-	originalOmpProfile = process.env.OMP_PROFILE;
-	originalPiProfile = process.env.PI_PROFILE;
+	originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
+	originalContinuumProfile = process.env.CONTINUUM_PROFILE;
+	originalPiProfile = process.env.CONTINUUM_PROFILE;
 	const agentDir = await createTempDir();
 	setAgentDir(agentDir);
 });
 
 afterEach(async () => {
-	restoreEnvValue("PI_CODING_AGENT_DIR", originalAgentDir);
-	restoreEnvValue("OMP_PROFILE", originalOmpProfile);
-	restoreEnvValue("PI_PROFILE", originalPiProfile);
+	restoreEnvValue("CONTINUUM_CODING_AGENT_DIR", originalAgentDir);
+	restoreEnvValue("CONTINUUM_PROFILE", originalContinuumProfile);
+	restoreEnvValue("CONTINUUM_PROFILE", originalPiProfile);
 	__resetDirsFromEnvForTests();
 	for (const dir of tempDirs.splice(0, tempDirs.length)) {
 		await removeWithRetries(dir);

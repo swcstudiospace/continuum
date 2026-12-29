@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import * as pythonExecutor from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
+import * as pythonExecutor from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 const baseResult = {

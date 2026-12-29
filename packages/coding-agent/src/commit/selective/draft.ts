@@ -15,9 +15,9 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { BINARY_SNIFF_BYTES, isEnoent, isProbablyBinaryHeader } from "@oh-my-pi/pi-utils";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { BINARY_SNIFF_BYTES, isEnoent, isProbablyBinaryHeader } from "@swcstudio/continuum-utils";
 import { parseGitBool } from "../../utils/git-config";
 import { parseDirtyPathsWithStatus } from "../../autoresearch/git";
 import {
@@ -42,7 +42,7 @@ import {
 } from "./attribution";
 import type { ChangeJournal, ChangeRecord, RecordedWrite } from "./journal";
 import { formatTextPatch } from "./patch";
-import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Files above this size are selected whole, without line attribution. */
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;

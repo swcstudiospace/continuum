@@ -5,10 +5,10 @@
  * conversation ({@link ToolSession.state}); every {@link EditSession} the edit
  * tool opens shares it.
  */
-import { EditStore } from "@oh-my-pi/pi-natives";
+import { EditStore } from "@swcstudio/continuum-natives";
 import type { ToolSession } from "../tools";
 import { getToolConversationState } from "../tools/tool-state";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The session's store, created on first use. */
 export function getEditStore(session: ToolSession): EditStore {

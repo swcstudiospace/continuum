@@ -1,22 +1,22 @@
 /**
- * Terminal look of the setup wizard (`omp.setup`), a full-screen frame:
+ * Terminal look of the setup wizard (`continuum.setup`), a full-screen frame:
  *
- * - a scene (`omp.setup.scene`): the mark, `continuum`, "Setup step N of M", the
+ * - a scene (`continuum.setup.scene`): the mark, `continuum`, "Setup step N of M", the
  *   title and subtitle, the body (indented four cells, at least 20 wide,
  *   cut with an ellipsis where the screen is narrower), and the key hints on
  *   the last row. Too few rows for a body: the head alone, cut to the screen.
  *   Right after the splash the frame dissolves in over it, top to bottom.
- * - the outro (`omp.setup.outro`): the pulsing mark, "Setup saved", and a bar
+ * - the outro (`continuum.setup.outro`): the pulsing mark, "Setup saved", and a bar
  *   filling over the outro's length, over the splash's currents.
  * - done: blank rows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import { markRows, PULSE_MS } from "../../welcome/logo";
 import { centered, currents, splashRows } from "./splash";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the wizard root. */
 export type WizardTerm = { readonly rows: number };
@@ -103,10 +103,10 @@ function paintScene(node: UiNode, cx: PaintContext): Block {
 	return { rows, hits: [{ row: 0, col: 0, width: cx.width, height, node }, ...frameHits] };
 }
 
-defineRolePainter("col", "omp.setup.scene", paintScene);
+defineRolePainter("col", "continuum.setup.scene", paintScene);
 
 /** The body col: the scene body as it paints itself. */
-defineRolePainter("col", "omp.setup.body", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.body", (node, cx): Block => {
 	const child = node.children()[0];
 	return child ? cx.paint(child, cx.width) : { rows: [] };
 });
@@ -135,10 +135,10 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	return { rows, hits: [{ row: 0, col: 0, width, height, node, act: "continue" }] };
 }
 
-defineRolePainter("col", "omp.setup.outro", paintOutro);
+defineRolePainter("col", "continuum.setup.outro", paintOutro);
 
 /** The wizard root: its phase's frame at the screen's size. */
-defineRolePainter("col", "omp.setup", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup", (node, cx): Block => {
 	const term = termOf<WizardTerm>(node);
 	const height = term?.rows ?? cx.height ?? 30;
 	const child = node.children()[0];
@@ -156,7 +156,7 @@ defineRolePainter("col", "omp.setup", (node, cx): Block => {
 });
 
 /** The wheel over a scene frame goes to the wizard (which scrolls the scene). */
-defineRoleWidget("col", "omp.setup.scene", {
+defineRoleWidget("col", "continuum.setup.scene", {
 	mouse(_node, mouse, _at, cx) {
 		if (mouse.action !== "press" || (mouse.button !== "wheel-up" && mouse.button !== "wheel-down")) return false;
 		cx.emit({ type: "action", key: cx.keypath, act: mouse.button, mods: [] });

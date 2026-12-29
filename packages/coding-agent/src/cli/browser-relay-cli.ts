@@ -1,5 +1,5 @@
 /**
- * `omp browser-relay` implementation: install and sync the omp Chrome extension, restart Chrome without the debugging
+ * `continuum browser-relay` implementation: install and sync the continuum Chrome extension, restart Chrome without the debugging
  * infobar, and run its native host (which serves the browser relay while Chrome runs). Standalone CLI command —
  * console output here is intentional user-facing output.
  */
@@ -20,9 +20,9 @@ import { installRelayExtension, registeredRelayExtensionIds, syncRelayInstalls }
 import { runNativeHost } from "../tools/browser/relay/native-host";
 import { registerRelayNativeHost } from "../tools/browser/relay/native-host-manifest";
 import { cfgBrowserRelayBrowser, type RelayBrowserPreference } from "../tools/browser/settings";
-import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** Subcommands supported by `omp browser-relay`. */
+/** Subcommands supported by `continuum browser-relay`. */
 export const BROWSER_RELAY_ACTIONS = ["install", "sync", "chill", "native-host"] as const;
 
 /** Chrome switch that hides the "started debugging this browser" infobar from `chrome.debugger` extensions. */
@@ -34,7 +34,7 @@ export type BrowserRelayAction = (typeof BROWSER_RELAY_ACTIONS)[number];
 /** Parsed browser-relay command and options. */
 export interface BrowserRelayCommandArgs {
 	action: BrowserRelayAction;
-	/** Install target directory; defaults to ~/.omp/browser-relay/extension. */
+	/** Install target directory; defaults to ~/.continuum/browser-relay/extension. */
 	dir?: string;
 	/** Install into real Chrome profiles (default true; `--no-chrome` falls back to the manual steps). */
 	chrome?: boolean;

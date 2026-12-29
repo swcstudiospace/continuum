@@ -1,19 +1,19 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import * as autoThinking from "@oh-my-pi/pi-coding-agent/auto-thinking/classifier";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import * as autoThinking from "@swcstudio/continuum-coding-agent/auto-thinking/classifier";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import * as settingsStream from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import { VibeSessionRegistry } from "@swcstudio/continuum-coding-agent/vibe/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 import { vibeParent } from "../helpers/Ucodingagen20";
 
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 it("shares Vibe sibling cache routing by worker type while keeping conversations separate", async () => {
-	using directory = TempDir.createSync("omp-vibe-cache-");
+	using directory = TempDir.createSync("continuum-vibe-cache-");
 	vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network is disabled in this test"));
 	// Task workers classify each turn's difficulty through the judge role, whose native backends
 	// retry a failed request with backoff; fail the classification outright, as offline, so each

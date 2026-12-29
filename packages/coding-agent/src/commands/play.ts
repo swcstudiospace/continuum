@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
-import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { isEnoent } from "@swcstudio/continuum-utils";
+import { Args, CliUsageError, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { playHelp as commandHelp } from "../cli/command-help";
 import { playRecording } from "../stream/player";
 import { latestRecording, parseRecording, type Recording, recordingsDir } from "../stream/recording";
@@ -19,7 +19,7 @@ export default class Play extends Command {
 
 	static examples = [
 		"continuum play",
-		"continuum play /tmp/omp-recordings/2026-09-22T10-00-00-1a2b3c4d.ompcast -s 2 -i 1",
+		"continuum play /tmp/continuum-recordings/2026-09-22T10-00-00-1a2b3c4d.ompcast -s 2 -i 1", // rename:keep
 	];
 
 	async run(): Promise<void> {

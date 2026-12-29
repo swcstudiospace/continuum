@@ -8,14 +8,14 @@ import {
 	type AgentToolContext,
 	agentLoop,
 	type ToolCallContext,
-} from "@oh-my-pi/pi-agent-core";
-import type { Message, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import type { Message, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const temporaryDirectories: string[] = [];
 

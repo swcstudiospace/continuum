@@ -1,11 +1,11 @@
 /**
  * Setup CLI command handler.
  *
- * Handles `omp setup` for onboarding and `omp setup <component>` for optional dependencies.
+ * Handles `continuum setup` for onboarding and `continuum setup <component>` for optional dependencies.
  */
 import * as path from "node:path";
-import { getProjectDir, getPythonEnvDir } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { getProjectDir, getPythonEnvDir } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { formatKeyHint } from "../ui/keys/hints";
 import { Settings } from "../config/settings";
 import { ModelRegistry } from "../config/model-registry";
@@ -19,8 +19,8 @@ import { downloadTtsModel, isTtsLocalModelKey, isTtsModelCached, TTS_LOCAL_MODEL
 import { selectStandaloneItem } from "../ui/apps/standalone-picker";
 
 import { cfgPythonInterpreter } from "../eval/settings";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type SetupComponent = "python" | "speech";
 
@@ -64,7 +64,7 @@ export async function checkPythonSetup(cwd: string, interpreter?: string): Promi
  * Install Python packages using uv (preferred) or pip.
  */
 // Python installation helper removed: the subprocess runner has no Python
-// package dependencies beyond a working interpreter. `omp setup python --check`
+// package dependencies beyond a working interpreter. `continuum setup python --check`
 // remains as a probe; users install optional libs (pandas, matplotlib, ...)
 // directly via pip or the in-process `%pip` magic.
 
@@ -204,7 +204,7 @@ function buildSpeechComponents(settings: Settings, registry: ModelRegistry): Spe
 }
 
 /**
- * Unified `omp setup speech` flow. Drives every {@link SpeechComponent} through
+ * Unified `continuum setup speech` flow. Drives every {@link SpeechComponent} through
  * one path: report (`--json`/`--check`) or install (interactive pick + ensure
  * with single-line progress; non-TTY skips pickers and installs configured
  * values).

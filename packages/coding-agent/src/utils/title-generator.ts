@@ -12,10 +12,10 @@ import {
 	type Message,
 	type Model,
 	retryTransientCompletion,
-} from "@oh-my-pi/pi-ai";
-import { MarkupHealingScanner } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+} from "@swcstudio/continuum-ai";
+import { MarkupHealingScanner } from "@swcstudio/continuum-ai/utils/stream-markup-healing";
 import { SPINNER_FRAMES } from "../modes/view-model/theme/symbols";
-import { $env, isTerminalHeadless, isWsl, logger, prompt } from "@oh-my-pi/pi-utils";
+import { $env, isTerminalHeadless, isWsl, logger, prompt } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { roleCandidatePool } from "../config/model-roles";
@@ -28,13 +28,21 @@ import { cfgRetryModelFallback } from "../session/settings";
 import { isLowSignalTitleInput, isNoTitleSentinel, normalizeGeneratedTitle } from "../tiny/text";
 import { tinyTitleClient } from "../tiny/title-client";
 import { DEFAULT_TITLE_SPINNER_INTERVAL_MS, SPINNER_INTERVAL_STATIC } from "../config/spinner-interval";
-import { createRoot, effect, nativeRendering, untrack } from "@oh-my-pi/pi-tui";
-import { detectTerminalId } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
+import { createRoot, effect, nativeRendering, untrack } from "@swcstudio/continuum-tui";
+import { detectTerminalId } from "@swcstudio/continuum-tui/driver/caps/identity";
+import { writeTerminalSequence } from "@swcstudio/continuum-tui/driver/session";
 import { reportProgramResume } from "./program-resume";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { formatTitleUserMessage } from "../tiny/message-preproc";
-import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const TITLE_SYSTEM_PROMPT = prompt.render(titleSystemPrompt);
 const TITLE_MARKER_INSTRUCTION = prompt.render(titleMarkerInstruction);
@@ -55,7 +63,7 @@ function copiesPromptExample(title: string, customSystemPrompt: string | undefin
 	return customSystemPrompt === undefined && TITLE_SYSTEM_EXAMPLE_TITLES.has(title.trim().toLowerCase());
 }
 
-// Plain ∞, not the nerd-font `icon.omp` glyph: window/tab titles render in the
+// Plain ∞, not the nerd-font `icon.continuum` glyph: window/tab titles render in the
 // OS UI font, which has no nerd-font PUA coverage.
 const DEFAULT_TERMINAL_TITLE = "∞";
 /** The native tab title without a session name. */
@@ -123,7 +131,7 @@ function setWindowsConsoleTitle(title: string): boolean {
 }
 
 /**
- * Whether the live console title differs from `title`, the one omp last set.
+ * Whether the live console title differs from `title`, the one continuum last set.
  * The console title is shared by every process attached to the console, so a
  * child (a worker, `browser-relay`, an npm `.cmd` shim's `title`) can replace
  * it behind the dedupe cache. Unreadable titles and the latched OSC fallback
@@ -162,7 +170,7 @@ const TITLE_MAX_TOKENS = 1024;
 
 /** Matches the title the model wraps in `<title>...</title>`. */
 const TITLE_MARKER_GLOBAL_RE = /<title>([\s\S]*?)<\/title>|<title\s*\/>|<title>\s*$/gi;
-const TITLE_VISIBILITY_SENTINEL = "\uE000omp-title-visible\uE000";
+const TITLE_VISIBILITY_SENTINEL = "\uE000continuum-title-visible\uE000";
 const THINKING_TAG_ENVELOPE_RE = /<(think|thinking|reasoning)>\s*[\s\S]*?<\/\1>/gi;
 const THINKING_FENCE_ENVELOPE_RE = /```(?:thinking|reasoning)\b[\s\S]*?```/gi;
 const LEADING_THINKING_TAG_RE = /^\s*<(think|thinking|reasoning)>\s*[\s\S]*?<\/\1>\s*/i;
@@ -799,7 +807,7 @@ export function nerdGlyphsActive(): boolean {
 }
 
 /** The OSC 1337 user variable Tern reads the session file from (for `/fork`, cloud, and session links). */
-const TERN_SESSION_FILE_VAR = "omp_session_file";
+const TERN_SESSION_FILE_VAR = "omp_session_file"; // rename:keep
 
 /** The live session as Tern hears about it (read from the interactive session manager). */
 export interface TerminalSessionSource {
@@ -820,8 +828,8 @@ let reportedCwd: string | undefined;
  * Name the live session's source. Every session title update (start, new
  * session, resume, cwd switch) and {@link reportTernSession} re-read it and, in
  * Tern, report what changed: the file, so Tern's daemon can relaunch
- * `omp --resume <file>` after it restarts, and the directory, which Tern names
- * in omp's composer bar.
+ * `continuum --resume <file>` after it restarts, and the directory, which Tern names
+ * in continuum's composer bar.
  */
 export function setTerminalSessionSource(source: TerminalSessionSource | undefined): void {
 	sessionSource = source;
@@ -830,7 +838,7 @@ export function setTerminalSessionSource(source: TerminalSessionSource | undefin
 
 /**
  * The OSC 7 URL for working directory `cwd`: `file://<this host>/<path>`, the
- * authority naming the machine omp runs on, as a shell reports it. A UNC share
+ * authority naming the machine continuum runs on, as a shell reports it. A UNC share
  * keeps its server in the path (`//server/share/x`), which Tern reads back as
  * `\\server\share\x`; `pathToFileURL` alone moves it into the authority.
  */
@@ -1039,7 +1047,7 @@ export function buildTerminalTitleWithState(
 }
 
 /**
- * The tab title while a TSP terminal renders: the session name (`omp` before
+ * The tab title while a TSP terminal renders: the session name (`continuum` before
  * there is one) and the branch's pull request. The terminal shows run state
  * itself, so there is no brand or state separator.
  */
@@ -1151,7 +1159,7 @@ export function setTerminalTitleStateEnabled(enabled: boolean): void {
 
 /**
  * The terminal confirmed it shows the run state itself (an OSC 7501 receiver
- * holding omp's record), or stopped doing so. While it does, the title drops
+ * holding continuum's record), or stopped doing so. While it does, the title drops
  * the run-state separator and its spinner, as with `tui.titleState` off: the
  * state would show twice, and every spinner frame rewrites the tab's label.
  */
@@ -1168,7 +1176,7 @@ function syncTitleSeparator(): void {
 }
 
 /**
- * Set the marker put before omp's composed title (driven by `tui.titlePrefix`).
+ * Set the marker put before continuum's composed title (driven by `tui.titlePrefix`).
  * Surrounding whitespace is dropped; an extension's `setTitle()` override stays
  * verbatim.
  */
@@ -1238,7 +1246,7 @@ export function initTerminalTitleState(): void {
 	terminalTitleRuntime.nativeTitleFailed = false;
 	terminalTitleRuntime.nativeTitleRestored = false;
 	// `??=` keeps the shell's title across a repeat claim, which would otherwise
-	// read omp's own title back.
+	// read continuum's own title back.
 	try {
 		terminalTitleRuntime.initialWindowsConsoleTitle ??= getWindowsConsoleTitleApi()?.get();
 	} catch {
@@ -1309,7 +1317,7 @@ export function pushTerminalTitle(): void {
  * Clears the title (OSC 0) before popping the one {@link pushTerminalTitle} saved
  * (CSI 23;2t): a terminal with a title stack (xterm, iTerm2, VTE, mintty) restores
  * the saved title over the clear, and one without a stack ignores the pop and
- * keeps the clear instead of omp's title. Writes nothing when teardown already
+ * keeps the clear instead of continuum's title. Writes nothing when teardown already
  * restored a Windows console title natively.
  */
 export function popTerminalTitle(): void {

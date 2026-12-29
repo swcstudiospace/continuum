@@ -261,7 +261,7 @@ pub(super) fn scroll_into_view<S: Scroll>(
 	};
 	let mut waited = Duration::ZERO;
 	let (mut last, mut since) = (Some(bounds), waited);
-	let settled = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	let settled = continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		let frame = app.bounds(element);
 		if frame != last {
 			(last, since) = (frame, waited);

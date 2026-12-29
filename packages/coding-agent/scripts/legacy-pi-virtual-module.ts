@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import {
 	type Break,
 	type Returned,
@@ -11,20 +11,20 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Build-time specifier resolved to bundled legacy Pi module namespaces. */
-export const LEGACY_PI_MODULES_SPECIFIER = "omp-legacy-pi-modules";
+export const LEGACY_PI_MODULES_SPECIFIER = "continuum-legacy-pi-modules";
 
-const VIRTUAL_NAMESPACE = "omp-legacy-pi-modules-build";
+const VIRTUAL_NAMESPACE = "continuum-legacy-pi-modules-build";
 
 /**
  * Where the bundled Pi packages live. The monorepo keeps them under
  * `packages/<dir>`; an npm install puts them next to the installed
- * `@oh-my-pi/pi-coding-agent` under the `@oh-my-pi` scope.
+ * `@swcstudio/continuum-coding-agent` under the `@swcstudio` scope.
  */
 export interface LegacyPiLayout {
-	/** Root of the `@oh-my-pi/pi-coding-agent` package holding this script. */
+	/** Root of the `@swcstudio/continuum-coding-agent` package holding this script. */
 	readonly packageDir: string;
 	/** Root the monorepo layout hangs off: the repository root, which holds `packages/<dir>`. */
 	readonly repoRoot: string;
@@ -45,7 +45,7 @@ type RootWildcard = "flat" | "nested" | null;
 
 interface BundledPackage {
 	readonly dir: string;
-	/** Directory of the package under the `@oh-my-pi` scope in an npm install (`agent` ships as `pi-agent-core`). */
+	/** Directory of the package under the `@swcstudio` scope in an npm install (`agent` ships as `continuum-agent-core`). */
 	readonly npmDir: string;
 	readonly identifier: string;
 	readonly rootShim: string | null;
@@ -53,24 +53,24 @@ interface BundledPackage {
 }
 
 const BUNDLED_PACKAGES: readonly BundledPackage[] = [
-	{ dir: "agent", npmDir: "pi-agent-core", identifier: "PiAgentCore", rootShim: null, rootWildcard: null },
-	{ dir: "ai", npmDir: "pi-ai", identifier: "PiAi", rootShim: "legacy-pi-ai-shim.ts", rootWildcard: null },
-	{ dir: "catalog", npmDir: "pi-catalog", identifier: "PiCatalog", rootShim: null, rootWildcard: "flat" },
+	{ dir: "agent", npmDir: "continuum-agent-core", identifier: "PiAgentCore", rootShim: null, rootWildcard: null },
+	{ dir: "ai", npmDir: "continuum-ai", identifier: "PiAi", rootShim: "legacy-pi-ai-shim.ts", rootWildcard: null },
+	{ dir: "catalog", npmDir: "continuum-catalog", identifier: "PiCatalog", rootShim: null, rootWildcard: "flat" },
 	{
 		dir: "coding-agent",
-		npmDir: "pi-coding-agent",
+		npmDir: "continuum-coding-agent",
 		identifier: "PiCodingAgent",
 		rootShim: "legacy-pi-coding-agent-shim.ts",
 		rootWildcard: null,
 	},
-	{ dir: "natives", npmDir: "pi-natives", identifier: "PiNatives", rootShim: null, rootWildcard: null },
+	{ dir: "natives", npmDir: "continuum-natives", identifier: "PiNatives", rootShim: null, rootWildcard: null },
 	// pi-tui keeps the reactive runtime, the current theme and painter registries
 	// in root-level and nested modules; extension nodes must share the host's.
-	{ dir: "ui", npmDir: "pi-tui", identifier: "PiUi", rootShim: null, rootWildcard: "nested" },
-	{ dir: "utils", npmDir: "pi-utils", identifier: "PiUtils", rootShim: null, rootWildcard: "flat" },
-	// Extensions import omptype for schema builders; they must share the host's lazy JIT
+	{ dir: "ui", npmDir: "continuum-tui", identifier: "PiUi", rootShim: null, rootWildcard: "nested" },
+	{ dir: "utils", npmDir: "continuum-utils", identifier: "PiUtils", rootShim: null, rootWildcard: "flat" },
+	// Extensions import continuum-schema for schema builders; they must share the host's lazy JIT
 	// runtime, and resolving it from the host keeps them off the install cache.
-	{ dir: "omptype", npmDir: "omptype", identifier: "OmpType", rootShim: null, rootWildcard: "flat" },
+	{ dir: "schema", npmDir: "continuum-schema", identifier: "ContinuumType", rootShim: null, rootWildcard: "flat" },
 ];
 
 const TYPEBOX_MODULE_KEY = "typebox";
@@ -149,7 +149,7 @@ async function resolveInstalledPackage(
 	pkg: BundledPackage,
 	layout: LegacyPiLayout,
 ): Promise<{ root: string; manifest: unknown }> {
-	const specifier = `@oh-my-pi/${pkg.npmDir}`;
+	const specifier = `@swcstudio/${pkg.npmDir}`;
 	let entry: string;
 	try {
 		entry = Bun.resolveSync(specifier, path.join(layout.packageDir, "package.json"));
@@ -302,8 +302,8 @@ export function __renderLegacyPiVirtualModule(entries: readonly BundledPiEntry[]
  * directory, so anchoring it there makes Node resolution look through that
  * package's own dependency graph (nested `node_modules`, hoisted siblings,
  * pnpm links) instead of the host project's — a host that installs
- * `@oh-my-pi/pi-coding-agent` without its dependencies hoisted to the top
- * level would otherwise fail to resolve `@oh-my-pi/pi-agent-core`.
+ * `@swcstudio/continuum-coding-agent` without its dependencies hoisted to the top
+ * level would otherwise fail to resolve `@swcstudio/continuum-agent-core`.
  */
 export async function createLegacyPiVirtualModulePlugin(
 	layout: LegacyPiLayout = DEFAULT_LAYOUT,
@@ -311,9 +311,9 @@ export async function createLegacyPiVirtualModulePlugin(
 	const source = __renderLegacyPiVirtualModule(await collectBundledPiEntries(layout));
 	const virtualPath = path.join(layout.packageDir, LEGACY_PI_MODULES_SPECIFIER);
 	return {
-		name: "omp:legacy-pi-modules",
+		name: "continuum:legacy-pi-modules",
 		setup(build) {
-			build.onResolve({ filter: /^omp-legacy-pi-modules$/ }, () => ({
+			build.onResolve({ filter: /^continuum-legacy-pi-modules$/ }, () => ({
 				path: virtualPath,
 				namespace: VIRTUAL_NAMESPACE,
 			}));

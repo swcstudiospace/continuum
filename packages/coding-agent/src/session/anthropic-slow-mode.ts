@@ -1,5 +1,5 @@
 /**
- * Anthropic subscription slow mode — omp's port of Claude Code's `/low-priority`,
+ * Anthropic subscription slow mode — continuum's port of Claude Code's `/low-priority`,
  * enabled on Anthropic models by `/slow on` (`providers.anthropic.slowMode: auto`).
  *
  * Past a Claude subscription's usage limit, requests move through two stages:
@@ -28,11 +28,11 @@ import type {
 	AnthropicSlowModeRetry,
 	AnthropicSlowModeSignal,
 	Model,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AuthStorage } from "./auth-storage";
 import type { UsageLimitState } from "./usage-limit";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Why an active slow-mode window ended. */
 export type AnthropicSlowModeEndReason =

@@ -16,7 +16,7 @@ use crate::desktop::{
 	native_helper::{HelperDirectory, socket_pair},
 };
 
-const HELPER: &[u8] = include_bytes!(env!("OMP_AGENT_CURSOR_DARWIN_HELPER"));
+const HELPER: &[u8] = include_bytes!(env!("CONTINUUM_AGENT_CURSOR_DARWIN_HELPER"));
 const OP_SHOW: u32 = 1;
 const OP_HIDE: u32 = 2;
 const OP_REFRESH: u32 = 3;
@@ -39,8 +39,8 @@ pub(super) const fn available(_: Option<&str>) -> bool {
 }
 
 pub(super) fn open() -> CoreResult<Box<dyn Surface>> {
-	let directory = HelperDirectory::create("omp-agent-cursor")?;
-	let path = directory.write("omp-agent-cursor", HELPER, 0o700)?;
+	let directory = HelperDirectory::create("continuum-agent-cursor")?;
+	let path = directory.write("continuum-agent-cursor", HELPER, 0o700)?;
 	Ok(Box::new(launch(&path, directory)?))
 }
 

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { encodeHostError, type McpRemoteSpec } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { HostLink, type HostLinkReattach } from "@oh-my-pi/pi-coding-agent/mcp/link";
+import { encodeHostError, type McpRemoteSpec } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { HostLink, type HostLinkReattach } from "@swcstudio/continuum-coding-agent/mcp/link";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, REMOTE_SPEC, settled, unauthorized } from "./link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 
 function withToken(token: string): McpRemoteSpec {
 	return { ...REMOTE_SPEC, headers: { Authorization: `Bearer ${token}` } };

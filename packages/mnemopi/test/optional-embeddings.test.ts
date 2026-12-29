@@ -11,10 +11,10 @@ import {
 	setEmbeddingProviderForTests,
 	setLocalModelInitializerForTests,
 	type StandardEmbeddingModel,
-} from "@oh-my-pi/pi-mnemopi/core/embeddings";
-import { Mnemopi } from "@oh-my-pi/pi-mnemopi/core/memory";
-import { withMnemopiRuntimeOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
-import { getFastembedCacheDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-mnemopi/core/embeddings";
+import { Mnemopi } from "@swcstudio/continuum-mnemopi/core/memory";
+import { withMnemopiRuntimeOptions } from "@swcstudio/continuum-mnemopi/core/runtime-options";
+import { getFastembedCacheDir } from "@swcstudio/continuum-utils";
 import packageJson from "../package.json" with { type: "json" };
 
 beforeEach(resetEmbeddingProviderForTests);
@@ -107,9 +107,9 @@ describe("optional embeddings", () => {
 			fetch: async request => {
 				requests += 1;
 				expect(request.headers.get("content-type")).toBe("application/json");
-				expect(request.headers.get("user-agent")).toBe(`omp/${packageJson.version}`);
-				expect(request.headers.get("http-referer")).toBe("https://omp.sh/");
-				expect(request.headers.get("x-openrouter-title")).toBe("omp");
+				expect(request.headers.get("user-agent")).toBe(`continuum/${packageJson.version}`);
+				expect(request.headers.get("http-referer")).toBe("https://swcstudiospace.github.io/continuum/");
+				expect(request.headers.get("x-openrouter-title")).toBe("Continuum");
 				expect(request.headers.get("x-openrouter-categories")).toBe("cli-agent");
 				expect(request.headers.get("x-title")).toBeNull();
 				expect(request.headers.get("authorization")).toBeNull();

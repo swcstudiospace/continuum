@@ -6,16 +6,16 @@ import {
 	type Model,
 	type SimpleStreamOptions,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
+} from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { registerCustomApi } from "@swcstudio/continuum-ai/api-registry";
 import { isTinyLocalModelKey } from "./models";
 import { tinyModelClient } from "./title-client";
 import type { TinyChatMessage } from "./title-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const LOCAL_INFERENCE_API = "local-inference";
-const LOCAL_INFERENCE_SOURCE = "omp/local-inference";
+const LOCAL_INFERENCE_SOURCE = "continuum/local-inference";
 const LOCAL_INFERENCE_NO_OUTPUT = "Local inference returned no output.";
 const LOCAL_INFERENCE_ABORTED = "Local inference request aborted.";
 

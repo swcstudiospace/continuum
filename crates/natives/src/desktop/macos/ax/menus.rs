@@ -94,7 +94,7 @@ fn append_submenus<N>(
 	items: &mut Vec<DesktopMenuItem>,
 	read: &mut impl FnMut(&N, &[String]) -> CoreResult<MenuLevel<MenuNode<N>>>,
 ) -> CoreResult<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		nodes.into_iter().zip(level),
 		|(node, item)| -> CoreResult<std::ops::ControlFlow<_>> {
 			let item = items.push_mut(item);
@@ -214,7 +214,7 @@ fn settle<T>(
 ) -> CoreResult<T> {
 	let deadline = Instant::now() + timeout;
 	let mut last = None;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(Instant::now() < deadline) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -501,7 +501,7 @@ pub(super) fn bounded_children(
 
 fn submenu(element: &AXUIElement) -> CoreResult<Option<CFRetained<AXUIElement>>> {
 	let mut menu = None;
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(
 		IntoIterator::into_iter(bounded_children(element, true)?),
 		|child| -> CoreResult<std::ops::ControlFlow<_>> {
 			if copy_required_string(&child, "AXRole")? == "AXMenu" {

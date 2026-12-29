@@ -1,11 +1,11 @@
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { escapeXmlText, prompt } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { escapeXmlText, prompt } from "@swcstudio/continuum-utils";
 import evalStateContextPrompt from "../prompts/system/eval-state-context.md" with { type: "text" };
 import type { CustomMessage } from "../session/messages";
 import type { ToolSession } from "../tools";
 import { defaultEvalSessionId } from "./session-id";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `customType` of the hidden eval runtime snapshot `AgentSession` appends after the

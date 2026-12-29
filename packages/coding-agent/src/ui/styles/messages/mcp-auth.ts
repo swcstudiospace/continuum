@@ -1,5 +1,5 @@
 /**
- * The MCP OAuth fallback link (`col` role `omp.mcp.auth-link`): the prompt,
+ * The MCP OAuth fallback link (`col` role `continuum.mcp.auth-link`): the prompt,
  * a clickable `Click here to authorize` (OSC 8 when the terminal draws
  * hyperlinks), then the full URL as the `Copy URL:` target, and the local
  * `/launch` shortcut when there is one.
@@ -13,13 +13,13 @@
  * So no trailing OAuth parameter is ever cut off (#4418). Where the terminal
  * draws hyperlinks, every chunk links to the full URL (#20192).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { hyperlink } from "@oh-my-pi/pi-tui/text/osc";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { hyperlink } from "@swcstudio/continuum-tui/text/osc";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { termOf } from "./fill";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The narrowest URL chunk: below it the terminal is unusable, but every character still shows. */
 const MIN_WRAP_WIDTH = 16;
@@ -76,4 +76,4 @@ function paintAuthLink(node: UiNode, cx: PaintContext): Block {
 	return { rows: mcpAuthLinkRows(cx.theme, { url: term.url, launchUrl: term.launchUrl }, cx.width, cx.hyperlinks) };
 }
 
-defineRolePainter("col", "omp.mcp.auth-link", paintAuthLink);
+defineRolePainter("col", "continuum.mcp.auth-link", paintAuthLink);

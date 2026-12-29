@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import type { Args } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { buildInitialMessage } from "@oh-my-pi/pi-coding-agent/cli/initial-message";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { renderWorkflowNotice } from "@oh-my-pi/pi-coding-agent/modes/magic-keywords";
-import { submitCliPrompt } from "@oh-my-pi/pi-coding-agent/modes/skill-command";
-import { SessionSecrets } from "@oh-my-pi/pi-coding-agent/secrets/session-secrets";
-import * as memoryBackend from "@oh-my-pi/pi-coding-agent/memory-backend";
-import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { Args } from "@swcstudio/continuum-coding-agent/cli/args";
+import { buildInitialMessage } from "@swcstudio/continuum-coding-agent/cli/initial-message";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { renderWorkflowNotice } from "@swcstudio/continuum-coding-agent/modes/magic-keywords";
+import { submitCliPrompt } from "@swcstudio/continuum-coding-agent/modes/skill-command";
+import { SessionSecrets } from "@swcstudio/continuum-coding-agent/secrets/session-secrets";
+import * as memoryBackend from "@swcstudio/continuum-coding-agent/memory-backend";
+import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "@swcstudio/continuum-coding-agent/session/messages";
 import { stubTool, useSessionHarness } from "./helpers/agent-session-9";
 
 afterEach(() => {

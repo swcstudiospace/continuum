@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { formatModelStringWithRouting, resolveModelOverride } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { DEFAULT_TITLE_SPINNER_INTERVAL_MS } from "@oh-my-pi/pi-coding-agent/config/spinner-interval";
-import { tinyTitleClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import {
+	formatModelStringWithRouting,
+	resolveModelOverride,
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { DEFAULT_TITLE_SPINNER_INTERVAL_MS } from "@swcstudio/continuum-coding-agent/config/spinner-interval";
+import { tinyTitleClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
 import titleSystemPrompt from "../src/prompts/system/title-system.md" with { type: "text" };
 import {
 	disposeTerminalTitleState,
@@ -19,9 +22,9 @@ import {
 	setTerminalTitleSpinnerStyle,
 	setTerminalTitleState,
 	TERMINAL_TITLE_SPINNER_STYLES,
-} from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import { setNativeRenderingForTest as setNativeRendering } from "@oh-my-pi/pi-tui";
-import { isWsl, logger, setTerminalHeadless } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import { setNativeRenderingForTest as setNativeRendering } from "@swcstudio/continuum-tui";
+import { isWsl, logger, setTerminalHeadless } from "@swcstudio/continuum-utils";
 import { mockWindowsConsoleTitle, type WindowsConsoleTitleMock } from "./terminal-title-test-utils";
 
 function bundled(provider: GeneratedProvider, id: string): Model<Api> {
@@ -720,7 +723,7 @@ describe("terminal title runtime", () => {
 	});
 
 	it("reclaims the Windows console title after another process replaces it (#16842)", () => {
-		// A child omp attached to the pane's console retitled it; the dedupe cache must not swallow the re-emit.
+		// A child continuum attached to the pane's console retitled it; the dedupe cache must not swallow the re-emit.
 		withPlatform("win32", () => {
 			setNativeRendering(true);
 			try {
@@ -729,7 +732,7 @@ describe("terminal title runtime", () => {
 				setTerminalTitleState("working");
 				expect(native.titles).toEqual([]);
 
-				native.current = "omp";
+				native.current = "continuum";
 				setTerminalTitleState("idle");
 				expect(native.titles).toEqual(["HOST: Summarize self-host blog post"]);
 				expect(writes).toEqual([]);

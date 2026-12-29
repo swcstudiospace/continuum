@@ -7,10 +7,10 @@
  * {@link ComposerHint.learnedAfter} times: the host records each use under the
  * hint's id and reports counts through {@link ComposerHintContext.uses}.
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { KeybindingsManager } from "../../../config/keybindings/keybindings";
 import { formatDoubleTap, formatKeyHint } from "../../../ui/keys/hints";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Stable hint ids; persisted as usage-counter keys, so never rename one. */
 export type ComposerHintId = "agents" | "effort";

@@ -69,7 +69,7 @@ impl Random {
 
 	/// The next `$RANDOM` value (0–32767).
 	pub fn next(&mut self) -> u32 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.seed = Self::step(self.seed);
 			let v = ((self.seed >> 16) ^ (self.seed & 0xffff)) & 0x7fff;
 			(v != self.last).then(|| {
@@ -493,7 +493,7 @@ impl Root {
 	/// a scope is pushed above them, something is bound in one, or the
 	/// frames are externalized (a restored shell counts the store's).
 	pub fn materialize(&mut self, store: &mut dyn StateStore) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.lazy == 0 {
 				return Some(());
 			}
@@ -798,7 +798,7 @@ fn root_binding_below(
 	}
 	// The innermost function scope, read once a private binding needs it.
 	let mut func = FuncScope::Unread;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		(SCOPE_BITS..top).rev(),
 		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			if root_binds(root, store, name, depth, hide_private, &mut func)? {
@@ -810,7 +810,7 @@ fn root_binding_below(
 		return value;
 	}
 	let mut bits = root.locals & below(top);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, StoreError> {
 			match bits.checked_ilog2() {
 				Some(depth) => {
@@ -934,7 +934,7 @@ pub fn innermost_private(
 
 /// The innermost root function scope.
 fn root_func_scope(root: &Root, store: &mut dyn StateStore) -> Result<Option<u32>, StoreError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		(SCOPE_BITS..root.depth).rev(),
 		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			if root_scope(store, depth)?.0.is_some() {
@@ -950,7 +950,7 @@ fn root_func_scope(root: &Root, store: &mut dyn StateStore) -> Result<Option<u32
 
 /// The innermost root scope holding positional parameters.
 fn root_params_scope(root: &Root, store: &mut dyn StateStore) -> Result<Option<u32>, StoreError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		(SCOPE_BITS..root.depth).rev(),
 		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			if root_scope(store, depth)?.1.is_some() {
@@ -1131,7 +1131,7 @@ pub fn deref(
 		return Ok(Deref::Plain);
 	}
 	let mut cur = BString::from(name);
-	let walk = omp_continuum::try_each(
+	let walk = continuum_kernel::try_each(
 		0..MAX_DEREF,
 		|hop| -> Result<std::ops::ControlFlow<Deref>, StoreError> {
 			let Some(target) = lookup_declared(root, store, vp, &cur)?
@@ -2959,7 +2959,7 @@ pub fn insert_scope(
 		return;
 	}
 	let mut above = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if (root.depth + root.lazy) as usize <= at {
 			return Some(());
 		}

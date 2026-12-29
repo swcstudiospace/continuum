@@ -45,7 +45,7 @@ use std::{
 	thread,
 };
 
-use omp_vfs::ChangeCollector;
+use continuum_vfs::ChangeCollector;
 
 use self::arch::{AUDIT_ARCH, TRACED};
 use super::errno;
@@ -379,7 +379,8 @@ pub(super) struct ParentChannel {
 
 /// Written by a child that installed the filter but could not pass on its
 /// listener.
-const LOST_LISTENER: &[u8] = b"omp: file-change tracking: cannot pass the seccomp listener on\n";
+const LOST_LISTENER: &[u8] =
+	b"continuum: file-change tracking: cannot pass the seccomp listener on\n";
 
 impl ChildSetup {
 	/// Both halves of a tracked spawn; builds the filter, so the forked
@@ -461,7 +462,7 @@ impl ParentChannel {
 		// Without the thread the socket closes, and with it any listener in
 		// flight: the calls the filter traps then fail with `ENOSYS`.
 		let _ = thread::Builder::new()
-			.name("omp-seccomp".to_owned())
+			.name("continuum-seccomp".to_owned())
 			.stack_size(128 << 10)
 			.spawn(move || supervisor_loop(sock, collector));
 	}
@@ -512,7 +513,7 @@ fn send_fd(sock: RawFd, fd: RawFd) -> bool {
 		(*cmsg).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as libc::c_uint) as _;
 		libc::CMSG_DATA(cmsg).cast::<RawFd>().write_unaligned(fd);
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `msg` and the buffers it points at are live for the call.
 		if unsafe { libc::sendmsg(sock, &raw const msg, libc::MSG_NOSIGNAL) } >= 0 {
 			return Some(true);
@@ -540,7 +541,7 @@ fn recv_fd(sock: RawFd) -> Received {
 	let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: byte.len() };
 	let mut control = Control { bytes: [0; FD_SPACE] };
 	let mut msg = message(&mut iov, &mut control);
-	let received = omp_continuum::unfold(|| {
+	let received = continuum_kernel::unfold(|| {
 		// SAFETY: `msg` describes `iov` and `control`, live and writable for
 		// the call.
 		let received = unsafe { libc::recvmsg(sock, &raw mut msg, libc::MSG_CMSG_CLOEXEC) };
@@ -577,7 +578,7 @@ fn supervisor_loop(sock: OwnedFd, collector: ChangeCollector) {
 	let mut listeners: Vec<OwnedFd> = Vec::with_capacity(1);
 	let mut polled: Vec<libc::pollfd> = Vec::with_capacity(2);
 	let mut buf = [0; PATH_BYTES];
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if sock.is_none() && listeners.is_empty() {
 			return Some(());
 		}
@@ -636,7 +637,7 @@ fn serve(listener: RawFd, collector: &ChangeCollector, buf: &mut [u8; PATH_BYTES
 		error: 0,
 		flags: SECCOMP_USER_NOTIF_FLAG_CONTINUE,
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `resp` is a `struct seccomp_notif_resp`, the size the
 		// request encodes.
 		if unsafe { libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &raw const resp) } == 0 {
@@ -714,7 +715,7 @@ fn read_u64(pid: libc::pid_t, addr: u64) -> Option<u64> {
 /// read; `None` past `PATH_MAX` or unreadable memory.
 fn read_child_cstr(pid: libc::pid_t, addr: u64, buf: &mut [u8; PATH_BYTES]) -> Option<&[u8]> {
 	let mut len = 0;
-	let end = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<usize>> {
+	let end = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<usize>> {
 		if len >= buf.len() {
 			return None;
 		}
@@ -782,7 +783,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use omp_vfs::{ChangeCollector, ChangeSink, Fs};
+	use continuum_vfs::{ChangeCollector, ChangeSink, Fs};
 	use tempfile::TempDir;
 
 	use super::{ChildSetup, supported};

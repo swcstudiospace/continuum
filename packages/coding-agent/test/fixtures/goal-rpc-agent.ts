@@ -1,22 +1,22 @@
 import * as path from "node:path";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgGoalContinuationModes } from "@oh-my-pi/pi-coding-agent/goals/settings";
-import { cfgMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/settings";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgGoalContinuationModes } from "@swcstudio/continuum-coding-agent/goals/settings";
+import { cfgMemoryBackend } from "@swcstudio/continuum-coding-agent/memory-backend/settings";
 import {
 	cfgMnemopiAutoRecall,
 	cfgMnemopiAutoRetain,
 	cfgMnemopiLlmMode,
 	cfgMnemopiNoEmbeddings,
-} from "@oh-my-pi/pi-coding-agent/mnemopi/settings";
-import { getMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { runRpcMode } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-hub-types";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/mnemopi/settings";
+import { getMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { runRpcMode } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-hub-types";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 // Real SDK session (goal tool registered as in production), RPC dispatch and goal
 // runtime; only the model is scripted.

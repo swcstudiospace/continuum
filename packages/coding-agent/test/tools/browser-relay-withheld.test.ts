@@ -3,11 +3,11 @@ import {
 	describeWithheldPage,
 	detachedToPage,
 	withheldPage,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/withheld";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/withheld";
 
 const FOREIGN = "Cannot access a chrome-extension:// URL of different extension";
 
-describe("what keeps omp out of a relay tab", () => {
+describe("what keeps continuum out of a relay tab", () => {
 	it("tells Chrome's PDF viewer from another extension's frame by the refusal and the URL", () => {
 		expect(withheldPage("https://bank.example/statement.pdf?sig=abc", FOREIGN)?.kind).toBe("pdf");
 		expect(withheldPage("blob:https://bank.example/5e1f", FOREIGN)?.kind).toBe("pdf");

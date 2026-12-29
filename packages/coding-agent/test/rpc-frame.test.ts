@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { stringifyJsonLine } from "@oh-my-pi/pi-utils/json";
+import { stringifyJsonLine } from "@swcstudio/continuum-utils/json";
 import {
 	encodeRpcFrame,
 	MAX_RPC_FRAME_BYTES,

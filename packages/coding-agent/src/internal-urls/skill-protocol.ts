@@ -12,7 +12,7 @@
 import type * as fsTypes from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger, withTimeout } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, withTimeout } from "@swcstudio/continuum-utils";
 import { resolveContainedPath } from "../discovery/contained-path";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import {
@@ -287,7 +287,7 @@ async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Pr
 
 	const content = await Bun.file(targetPath).text();
 	// Claude Code parity (#20165): plugin skills resolve ${CLAUDE_PLUGIN_ROOT} /
-	// ${OMP_PLUGIN_ROOT} in Markdown content when it is loaded, not in bash.
+	// ${CONTINUUM_PLUGIN_ROOT} in Markdown content when it is loaded, not in bash.
 	// Non-Markdown files (bundled scripts, data) are served verbatim.
 	let substituted = content;
 	if (skill.pluginRoot !== undefined && contentTypeForPath(targetPath) === "text/markdown") {

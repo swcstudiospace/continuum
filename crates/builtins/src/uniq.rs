@@ -11,7 +11,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser};
-use omp_vfs::File;
+use continuum_vfs::File;
 use uucore::{
 	display::Quotable,
 	parser::shortcut_value_parser::ShortcutValueParser,
@@ -103,7 +103,7 @@ impl UniqState {
 		let mut next_buf = Vec::with_capacity(1024);
 		let mut next_meta = LineMeta::default();
 
-		omp_continuum::try_unfold(|| -> PortResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PortResult<std::ops::ControlFlow<_>> {
 			if !Self::read_line(&mut reader, &mut next_buf, line_terminator)? {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -181,7 +181,7 @@ impl UniqState {
 		if let Some(skip_fields) = self.skip_fields {
 			let mut idx = 0;
 			if let std::ops::ControlFlow::Break(value) = (0..skip_fields).try_for_each(|_| {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(idx < line.len() && line[idx].is_ascii_whitespace()) {
 						return Some(());
 					}
@@ -191,7 +191,7 @@ impl UniqState {
 				if idx >= line.len() {
 					return std::ops::ControlFlow::Break(line.len());
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(idx < line.len() && !line[idx].is_ascii_whitespace()) {
 						return Some(());
 					}
@@ -735,7 +735,7 @@ fn validate_special_clap_errors(args: &[OsString]) -> Result<(), String> {
 		}
 		if let Some(shorts) = arg.strip_prefix('-') {
 			let mut chars = shorts.chars();
-			omp_continuum::unfold(|| match chars.next() {
+			continuum_kernel::unfold(|| match chars.next() {
 				Some(option) => {
 				if matches!(option, 'c' | 'd' | 'D' | 'u') {
 					has_conflict = true;

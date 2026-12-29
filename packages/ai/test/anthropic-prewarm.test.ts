@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { Context, Model } from "@oh-my-pi/pi-ai/types";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { Context, Model } from "@swcstudio/continuum-ai/types";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 import { captureFetch, modelFixture } from "./helpers/uai9";
 

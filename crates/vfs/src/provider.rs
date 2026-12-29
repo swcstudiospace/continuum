@@ -142,7 +142,7 @@ pub trait FileSystem: Send + Sync + fmt::Debug + 'static {
 			return Err(not_a_directory());
 		}
 		let entries = self.read_dir(path).await?.collect::<io::Result<Vec<_>>>()?;
-		omp_continuum::drive(entries.into_iter(), |mut entries| async move {
+		continuum_kernel::drive(entries.into_iter(), |mut entries| async move {
 			let Some(entry) = entries.next() else {
 				return std::ops::ControlFlow::Break(Ok::<_, io::Error>(()));
 			};
@@ -190,7 +190,7 @@ pub trait FileSystem: Send + Sync + fmt::Debug + 'static {
 			.await?;
 		let (reader, writer) = (&source, &target);
 		let state = (vec![0; COPY_CHUNK], 0u64);
-		let copied = omp_continuum::drive(state, |(mut chunk, copied)| async move {
+		let copied = continuum_kernel::drive(state, |(mut chunk, copied)| async move {
 			let n = match reader.read_async(&mut chunk).await {
 				Ok(0) => return std::ops::ControlFlow::Break(Ok::<_, io::Error>(copied)),
 				Ok(n) => n,

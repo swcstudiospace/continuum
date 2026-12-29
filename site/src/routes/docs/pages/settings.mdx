@@ -7,7 +7,7 @@ lede: Find where a setting lives, change it from the session or the shell, and k
 
 Continuum runs without a config file. Every setting has a built-in default, and you only write down the ones you change.
 
-There are two ways to change a setting: the `/settings` panel inside a session, and the `continuum config` command in a shell. Both save to one YAML file, `~/.omp/agent/config.yml`. A project can override it with its own `.omp/config.yml`.
+There are two ways to change a setting: the `/settings` panel inside a session, and the `continuum config` command in a shell. Both save to one YAML file, `~/.continuum/agent/config.yml`. A project can override it with its own `.continuum/config.yml`.
 
 ```sh
 continuum config set theme.dark catppuccin-macchiato   # change a value
@@ -57,16 +57,16 @@ Keys are full dotted paths: `theme.dark`, not `theme`. Values are parsed by the 
 
 | Scope | Location | Written by |
 |---|---|---|
-| Global | `~/.omp/agent/config.yml` | `/settings`, `continuum config set`, `continuum config reset`, or your editor |
-| Profile | `~/.omp/profiles/<name>/agent/config.yml` | The same commands, run under `continuum --profile <name>` |
-| Project | `.omp/config.yml` in the directory you start Continuum from | Your editor |
+| Global | `~/.continuum/agent/config.yml` | `/settings`, `continuum config set`, `continuum config reset`, or your editor |
+| Profile | `~/.continuum/profiles/<name>/agent/config.yml` | The same commands, run under `continuum --profile <name>` |
+| Project | `.continuum/config.yml` in the directory you start Continuum from | Your editor |
 | One run | Any YAML file passed with `--config <file>` | Never saved |
 | One run | Command-line flags such as `--approval-mode` and `--motion` | Never saved |
 
 The files are plain YAML. A dotted key becomes nested mappings:
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 theme:
   dark: continuum
 tools:
@@ -90,12 +90,12 @@ From lowest to highest priority:
 Layers merge key by key. Lists are the exception: a list in a higher layer replaces the lower list instead of adding to it.
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 tools:
   approvalMode: write
 disabledProviders: [anthropic, openai]
 
-# <repo>/.omp/config.yml
+# <repo>/.continuum/config.yml
 tools:
   approval:
     bash: prompt
@@ -188,10 +188,10 @@ Feature pages document their own settings next to the behavior they control. Key
 
 ## Use different settings in one project
 
-Create `.omp/config.yml` in the directory where you start Continuum:
+Create `.continuum/config.yml` in the directory where you start Continuum:
 
 ```yaml
-# <repo>/.omp/config.yml
+# <repo>/.continuum/config.yml
 modelRoles:
   default: anthropic/claude-sonnet-4-5
 
@@ -209,7 +209,7 @@ Keep credentials out of a committed project file. Use a sign-in, an environment 
 To vary a list by directory without a project file, give `disabledProviders` or `enabledModels` an entry with a `path`:
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 disabledProviders:
   - ollama                     # everywhere
   - path: ~/clients/acme
@@ -225,7 +225,7 @@ continuum --config ./ci.yml "diagnose this failure"
 continuum --config ./base.yml --config ./experiment.yml
 ```
 
-Later files win over earlier ones. An overlay must exist and must be a YAML mapping, or Continuum stops at startup. Scripts can set `PI_CONFIG_FILES` to a path list instead; those files load before any `--config` file.
+Later files win over earlier ones. An overlay must exist and must be a YAML mapping, or Continuum stops at startup. Scripts can set `CONTINUUM_CONFIG_FILES` to a path list instead; those files load before any `--config` file.
 
 ## When edits take effect
 
@@ -237,8 +237,8 @@ Some work happens only at startup, such as loading extensions. Restart Continuum
 
 | Symptom | Fix |
 |---|---|
-| A project value does not apply. | Start Continuum in the directory that contains `.omp/config.yml`. Then run `continuum config get <key>` there to see the value in effect. |
-| `continuum config set` printed **Project settings override this value here; edit or remove it there for the saved value to apply.** | The project file sets the same key. Edit `.omp/config.yml`. |
+| A project value does not apply. | Start Continuum in the directory that contains `.continuum/config.yml`. Then run `continuum config get <key>` there to see the value in effect. |
+| `continuum config set` printed **Project settings override this value here; edit or remove it there for the saved value to apply.** | The project file sets the same key. Edit `.continuum/config.yml`. |
 | `continuum config set` says an environment variable overrides the value. | Unset the variable it names, or accept that it wins for this shell. |
 | A list from your global config disappeared in a project. | The project list replaced it. Repeat the entries you still want in the project file. |
 | `Unknown setting: <key>` | Run `continuum config list` and copy the full dotted key. |

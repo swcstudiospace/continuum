@@ -1,4 +1,4 @@
-import { getWebKitHostPath } from "@oh-my-pi/pi-utils";
+import { getWebKitHostPath } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../registry";
 import { resolveToCwd } from "../path-utils";
 import { ToolError } from "../tool-errors";
@@ -30,7 +30,7 @@ export const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 export function configuredRelayUrl(session: ToolSession, env: Record<string, string | undefined>): string | undefined {
 	const url = cfgBrowserRelayUrl.get(session.settings);
-	return isRelayOnly(env) ? (env.PI_PANEL_RELAY_URL ?? url) : url;
+	return isRelayOnly(env) ? (env.CONTINUUM_PANEL_RELAY_URL ?? url) : url;
 }
 
 /**
@@ -38,8 +38,8 @@ export function configuredRelayUrl(session: ToolSession, env: Record<string, str
  * keyword; `tern`/`webkit` throw when unavailable), the relay, `browser.cdpUrl`, Tern (`target`
  * adopts a block over the `browser.tern` setting; `headed` does not opt out), a cmux surface, then
  * {@link ownBrowserKind}. `app: "auto"` skips the relay. Tern and cmux are automatic only while no
- * other omp owns the terminal, and no user surface is automatic for a subagent.
- * `PI_BROWSER_RELAY=only` (side-panel sessions) sends every open to the relay and rejects any other `app`.
+ * other continuum owns the terminal, and no user surface is automatic for a subagent.
+ * `CONTINUUM_BROWSER_RELAY=only` (side-panel sessions) sends every open to the relay and rejects any other `app`.
  */
 export function selectBrowserKind(
 	params: BrowserParams,
@@ -71,7 +71,7 @@ export function selectBrowserKind(
 	const relayUrl = cfgBrowserRelayUrl.get(session.settings);
 	switch (app) {
 		case "relay": {
-			// Wins over every setting; PI_BROWSER_RELAY stays the final kill switch
+			// Wins over every setting; CONTINUUM_BROWSER_RELAY stays the final kill switch
 			// (a relay that is down would otherwise brick the tool).
 			const relayKind = selectRelayKind({ settingEnabled: true, url: relayUrl }, env);
 			if (relayKind) return relayKind;
@@ -81,7 +81,7 @@ export function selectBrowserKind(
 			const ternKind = resolveTernKind({ settingEnabled: true }, env);
 			if (ternKind) return ternKind;
 			throw new ToolError(
-				'app: "tern" requires running inside a Tern pane (TERN_PANE_SOCKET and TERN_PANE are not set) with PI_BROWSER_TERN not set to 0.',
+				'app: "tern" requires running inside a Tern pane (TERN_PANE_SOCKET and TERN_PANE are not set) with CONTINUUM_BROWSER_TERN not set to 0.',
 			);
 		}
 		case "webkit": {
@@ -89,7 +89,7 @@ export function selectBrowserKind(
 			const webkitKind = resolveWebKitKind({ settingEnabled: true, settingPath }, env);
 			if (webkitKind) return webkitKind;
 			throw new ToolError(
-				`app: "webkit" requires Continuum's WebKit engine, and none is installed: its host executable must be ${getWebKitHostPath()}, or be named by PI_BROWSER_WEBKIT_PATH or the browser.webkitPath setting, with PI_BROWSER_WEBKIT not set to 0.`,
+				`app: "webkit" requires Continuum's WebKit engine, and none is installed: its host executable must be ${getWebKitHostPath()}, or be named by CONTINUUM_BROWSER_WEBKIT_PATH or the browser.webkitPath setting, with CONTINUUM_BROWSER_WEBKIT not set to 0.`,
 			);
 		}
 		case "chromium":
@@ -107,10 +107,10 @@ export function selectBrowserKind(
 	}
 	const configuredCdpUrl = cfgBrowserCdpUrl.get(session.settings)?.trim();
 	if (configuredCdpUrl) return { kind: "connected", cdpUrl: configuredCdpUrl.replace(/\/+$/, "") };
-	// Tern and cmux show the tab beside the omp drawn in that terminal. An omp started from that
+	// Tern and cmux show the tab beside the continuum drawn in that terminal. An continuum started from that
 	// session's commands inherited the pane env, and its tabs would float over the other session's
 	// work. A subagent has no pane either (its tabs would pile over the parent's), so it skips both
-	// even when PI_BROWSER_TERN=1 or PI_BROWSER_CMUX=1 forces them for the parent.
+	// even when CONTINUUM_BROWSER_TERN=1 or CONTINUUM_BROWSER_CMUX=1 forces them for the parent.
 	const ownsPane = ownsTerminal(env);
 	if (!subagent || params.target !== undefined) {
 		// `target` inside Tern names a browser block to adopt: an explicit request, like `app: "tern"`.
@@ -136,7 +136,7 @@ export async function resolveBrowserKind(
 	const kind = selectBrowserKind(params, session, env);
 	if (kind.kind === "relay") return resolveRelayEndpoint(kind);
 	// A running relay's URL as `app` drives that relay (one runs per Chrome profile with the
-	// extension), not a bare CDP attach; PI_BROWSER_RELAY=0 leaves it a browser to attach to.
+	// extension), not a bare CDP attach; CONTINUUM_BROWSER_RELAY=0 leaves it a browser to attach to.
 	if (kind.kind === "connected" && params.app !== undefined && URL_SCHEME.test(params.app)) {
 		// The endpoint as discovery spells it, so `localhost:<port>` names the same browser as `targets()` and `relay`.
 		const endpoint = await relayEndpointFor(kind.cdpUrl, cfgBrowserRelayUrl.get(session.settings));
@@ -147,8 +147,8 @@ export async function resolveBrowserKind(
 }
 
 /**
- * omp's own browser: its WebKit host when that backend is on (`browser.webkit`, `PI_BROWSER_WEBKIT`)
- * and installed (`PI_BROWSER_WEBKIT_PATH`, `browser.webkitPath`, else `~/.o2/lib/abkit/ABHost`);
+ * continuum's own browser: its WebKit host when that backend is on (`browser.webkit`, `CONTINUUM_BROWSER_WEBKIT`)
+ * and installed (`CONTINUUM_BROWSER_WEBKIT_PATH`, `browser.webkitPath`, else `~/.o2/lib/abkit/ABHost`);
  * managed Chromium otherwise, and for a visible window the engine has no viewer to show.
  */
 export function ownBrowserKind(
@@ -167,7 +167,7 @@ export function ownBrowserKind(
 	return webkit;
 }
 
-/** The Chromium browser an open launches when no attach/app mode applies and omp's WebKit host does not take it. */
+/** The Chromium browser an open launches when no attach/app mode applies and continuum's WebKit host does not take it. */
 export function chromiumKind(
 	params: BrowserParams,
 	session: ToolSession,

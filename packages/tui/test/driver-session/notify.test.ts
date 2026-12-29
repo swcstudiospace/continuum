@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { setTerminalHeadless } from "@oh-my-pi/pi-utils";
+import { setTerminalHeadless } from "@swcstudio/continuum-utils";
 import type { NotifyProtocol } from "../../src/driver/caps/identity";
 import * as desktopNotify from "../../src/driver/desktop-notify";
 import type { Env } from "../../src/driver/mux/detect";
@@ -43,7 +43,7 @@ function send(
 
 /** Kitty's answer to the driver's OSC 99 capability query, listing title and body payloads. */
 function confirmOsc99(probes: string): string {
-	const id = /\x1b\]99;i=(omp-probe-\d+):p=\?;\x1b\\/u.exec(probes)?.[1];
+	const id = /\x1b\]99;i=(continuum-probe-\d+):p=\?;\x1b\\/u.exec(probes)?.[1];
 	if (!id) throw new Error("no OSC 99 capability query");
 	return `\x1b]99;i=${id}:p=?;p=title,body:a=focus,report:s=system,silent:w=1\x1b\\`;
 }
@@ -103,11 +103,11 @@ describe("notification formatting", () => {
 	});
 
 	it("generates OSC 99 ids that differ between notifications and between processes", () => {
-		// Kitty tracks ids per terminal process, so two omp processes in one kitty
+		// Kitty tracks ids per terminal process, so two continuum processes in one kitty
 		// instance must never reuse each other's ids.
 		const script = `
 			import { formatNotification } from "${new URL("../../src/driver/notify.ts", import.meta.url).href}";
-			for (let i = 0; i < 2; i++) console.log(formatNotification({ title: "omp", body: "Complete" }, "osc99", true));
+			for (let i = 0; i < 2; i++) console.log(formatNotification({ title: "continuum", body: "Complete" }, "osc99", true));
 		`;
 		const idsFromProcess = () => {
 			const result = Bun.spawnSync([process.execPath, "-e", script], { cwd: import.meta.dir });
@@ -123,12 +123,12 @@ describe("notification formatting", () => {
 });
 
 describe("notification suppression", () => {
-	it("honors PI_NOTIFICATIONS=off|0|false", () => {
+	it("honors CONTINUUM_NOTIFICATIONS=off|0|false", () => {
 		for (const value of ["off", "0", "false"]) {
-			expect(isNotificationSuppressed({ PI_NOTIFICATIONS: value })).toBe(true);
-			expect(send("ping", { PI_NOTIFICATIONS: value })).toEqual([]);
+			expect(isNotificationSuppressed({ CONTINUUM_NOTIFICATIONS: value })).toBe(true);
+			expect(send("ping", { CONTINUUM_NOTIFICATIONS: value })).toEqual([]);
 		}
-		expect(isNotificationSuppressed({ PI_NOTIFICATIONS: "on" })).toBe(false);
+		expect(isNotificationSuppressed({ CONTINUUM_NOTIFICATIONS: "on" })).toBe(false);
 		expect(isNotificationSuppressed({})).toBe(false);
 	});
 

@@ -11,7 +11,7 @@ import type {
 import { getStreamingPartialJson, setStreamingPartialJson } from "./block-symbols";
 import { AssistantMessageEventStream } from "./event-stream";
 import glyphNotice from "./glyph-notice.md" with { type: "text" };
-import { type Returned, BREAK, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, forAwait, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const GLYPH_OPEN = "⟦";
 const GLYPH_ESCAPE = "⟦E⟧";

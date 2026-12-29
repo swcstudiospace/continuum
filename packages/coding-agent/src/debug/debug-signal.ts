@@ -1,5 +1,5 @@
 /**
- * SIGUSR2 handler behind `omp debug`: runs one debug action on this live
+ * SIGUSR2 handler behind `continuum debug`: runs one debug action on this live
  * process, out of band of the TUI (protocol in `./debug-request`).
  *
  * - `profile`: CPU-profiles the main thread and every booted subagent worker
@@ -13,7 +13,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { formatBytes, getReportsDir, isEnoent, logger, withTimeout } from "@oh-my-pi/pi-utils";
+import { formatBytes, getReportsDir, isEnoent, logger, withTimeout } from "@swcstudio/continuum-utils";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import { existingSubagentWorkerPool } from "../thread/subagent-worker";
@@ -30,7 +30,7 @@ import {
 import { type CpuProfile, captureCpuProfile, collectMemoryStats } from "./profiler";
 import { snapshotAgents } from "./agents";
 import { createReportBundle, type ReportBundleOptions } from "./report-bundle";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a worker may overrun the profile window before its capture counts as failed. */
 const WORKER_PROFILE_GRACE_MS = 15_000;
@@ -47,9 +47,9 @@ export type DebugActionRunner = (request: DebugRequest, reportsDir: string) => P
 /** Overrides for {@link handleDebugSignal}; production uses none. */
 export interface DebugSignalOptions {
 	pid?: number;
-	/** Request/result directory (default `~/.omp/debug`). */
+	/** Request/result directory (default `~/.continuum/debug`). */
 	dir?: string;
-	/** Output directory (default `~/.omp/reports`). */
+	/** Output directory (default `~/.continuum/reports`). */
 	reportsDir?: string;
 	runners?: Readonly<Record<DebugAction, DebugActionRunner>>;
 }
@@ -154,7 +154,7 @@ async function runProfile(request: DebugRequest, reportsDir: string): Promise<De
 	}));
 	// File-name-safe UTC timestamp, as report bundles name theirs.
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const dir = path.join(reportsDir, `omp-profile-${process.pid}-${stamp}`);
+	const dir = path.join(reportsDir, `continuum-profile-${process.pid}-${stamp}`);
 	await writeProfileCapture(dir, seconds, captures);
 	const failed = captures.filter(capture => capture.result.status === "rejected").length;
 	const workerText = workers.length === 1 ? "1 worker" : `${workers.length} workers`;
@@ -215,7 +215,7 @@ async function runReport(): Promise<DebugActionOutput> {
 async function runMemory(_request: DebugRequest, reportsDir: string): Promise<DebugActionOutput> {
 	const memoryStats = collectMemoryStats();
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const file = path.join(reportsDir, `omp-memory-${process.pid}-${stamp}.json`);
+	const file = path.join(reportsDir, `continuum-memory-${process.pid}-${stamp}.json`);
 	await fs.mkdir(reportsDir, { recursive: true });
 	await Bun.write(file, `${JSON.stringify(memoryStats, null, 2)}\n`);
 	const bundle = await createReportBundle({ ...(await mainSessionBundleOptions()), memoryStats });

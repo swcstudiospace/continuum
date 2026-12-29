@@ -12,8 +12,9 @@
 //! (`comp_support::sgr_transcript`). The record must equal the snapshot in
 //! `tests/fixtures/zsh_comp_pty/<case>.txt`.
 //!
-//! `PI_COMP_ORACLE=1` runs `/bin/zsh` against the snapshots;
-//! `PI_COMP_ORACLE=1 PI_COMP_BLESS=1` rewrites them from `/bin/zsh`.
+//! `CONTINUUM_COMP_ORACLE=1` runs `/bin/zsh` against the snapshots;
+//! `CONTINUUM_COMP_ORACLE=1 CONTINUUM_COMP_BLESS=1` rewrites them from
+//! `/bin/zsh`.
 
 #![cfg(unix)]
 
@@ -141,7 +142,10 @@ fn check(name: &str, setup: Setup, rc: &str, steps: &[&str], what: Record) {
 	// Blessing writes the snapshot, so it has none to wait for.
 	let want = (!bless()).then(|| {
 		fs::read_to_string(&path).unwrap_or_else(|e| {
-			panic!("{}: {e} (write it with PI_COMP_ORACLE=1 PI_COMP_BLESS=1)", path.display())
+			panic!(
+				"{}: {e} (write it with CONTINUUM_COMP_ORACLE=1 CONTINUUM_COMP_BLESS=1)",
+				path.display()
+			)
 		})
 	});
 	let screens = want
@@ -154,7 +158,10 @@ fn check(name: &str, setup: Setup, rc: &str, steps: &[&str], what: Record) {
 			Err(e) => panic!("pty session failed: {e}"),
 		};
 	let Some(want) = want else {
-		assert!(oracle(), "PI_COMP_BLESS needs PI_COMP_ORACLE (snapshots come from /bin/zsh)");
+		assert!(
+			oracle(),
+			"CONTINUUM_COMP_BLESS needs CONTINUUM_COMP_ORACLE (snapshots come from /bin/zsh)"
+		);
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
 		fs::write(&path, &got).unwrap();
 		return;

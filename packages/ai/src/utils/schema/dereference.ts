@@ -9,9 +9,9 @@
  *
  * After dereferencing, `$defs` and `definitions` are stripped from the root.
  */
-import { parseLocalRefPointer } from "@oh-my-pi/omptype";
+import { parseLocalRefPointer } from "@swcstudio/continuum-schema";
 import { isJsonObject, type JsonObject } from "./types";
-import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 // Only schema-valued keywords may contain references; literal JSON is opaque.
 const SCHEMA_MAP_KEYS: Record<string, true> = {

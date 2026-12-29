@@ -8,7 +8,7 @@ import type { PrDiffFile, PrDiffPayload } from "../tools/gh-pr-diff";
 import type { ViewLookupResult } from "../tools/gh-view";
 import { formatFreshnessNote } from "../tools/github-cache";
 import type { InternalResource, InternalUrl, ResolveContext } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Implicit Git and forge URLs use the checkout selected by the calling session.

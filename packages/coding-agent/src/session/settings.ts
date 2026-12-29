@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import type { CacheRetention } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { CacheRetention } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { CACHE_RETENTION_SETTING_VALUES } from "../config/cache-retention";
 import { combine, effect, register, type ScopeLike, type Setting, type SettingValueOf } from "../config/registry";
 import {
@@ -29,15 +29,15 @@ import {
 } from "../tiny/dtype";
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, MAX_WEB_SEARCH_TIMEOUT_SECONDS } from "../web/search/types";
 import { compileModelPatterns } from "../utils/model-patterns";
-import { DEFAULT_USAGE_RESERVE_PCT } from "@oh-my-pi/pi-ai/auth-storage";
-import { configureAgyConversationSweep } from "@oh-my-pi/pi-ai/providers/antigravity-cli/conversation-store";
-import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import { configureCodexAccessPrograms } from "@oh-my-pi/pi-ai/providers/openai-codex/access-programs";
-import { configureProviderMaxInFlightRequests } from "@oh-my-pi/pi-ai/stream";
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { DEFAULT_USAGE_RESERVE_PCT } from "@swcstudio/continuum-ai/auth-storage";
+import { configureAgyConversationSweep } from "@swcstudio/continuum-ai/providers/antigravity-cli/conversation-store";
+import { configureProviderStoreResponses } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import { configureCodexAccessPrograms } from "@swcstudio/continuum-ai/providers/openai-codex/access-programs";
+import { configureProviderMaxInFlightRequests } from "@swcstudio/continuum-ai/stream";
+import { THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
 import { formatKeyHint } from "../ui/keys/hints";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const EMPTY_NUMBER_RECORD: Record<string, number> = {};
 const EMPTY_STRING_ARRAYS_RECORD: Record<string, string[]> = {};
@@ -261,7 +261,7 @@ export const cfgProvidersMaxInFlightRequests = register({
 effect(cfgProvidersMaxInFlightRequests, limits =>
 	configureProviderMaxInFlightRequests(normalizeProviderMaxInFlightRequests(limits)),
 );
-// The limits bind every omp process of this config root, through the daemon.
+// The limits bind every continuum process of this config root, through the daemon.
 // Subprocess entrypoints install explicitly; this covers hosts embedded
 // through the session/settings graph.
 installDaemonProviderSlotBroker();
@@ -391,7 +391,7 @@ export const cfgModelLoopGuardEnabled = register({
 	type: "boolean",
 	default: true,
 	// Kill switch shared with pi-ai's stream-level guard (`utils/thinking-loop.ts`); only `1` disables.
-	env: { name: "PI_NO_THINKING_LOOP_GUARD", parse: raw => (raw === "1" ? false : undefined) },
+	env: { name: "CONTINUUM_NO_THINKING_LOOP_GUARD", parse: raw => (raw === "1" ? false : undefined) },
 	ui: {
 		tab: "model",
 		group: "Thinking",
@@ -1107,7 +1107,7 @@ export const cfgProvidersAnthropicDumpRefusals = register({
 		group: "Privacy",
 		label: "Save Refused Requests",
 		description:
-			"When Claude refuses a request, save the request and the reply streamed before the refusal to ~/.omp/logs/http-400-requests/ (kept 7 days, 64 MB total); the error names the file",
+			"When Claude refuses a request, save the request and the reply streamed before the refusal to ~/.continuum/logs/http-400-requests/ (kept 7 days, 64 MB total); the error names the file",
 	},
 });
 
@@ -1216,7 +1216,7 @@ export const cfgProvidersTinyModelDevice = register({
 	values: TINY_MODEL_DEVICE_SETTING_VALUES,
 	default: TINY_MODEL_DEVICE_DEFAULT,
 	env: {
-		name: "PI_TINY_DEVICE",
+		name: "CONTINUUM_TINY_DEVICE",
 		parse: raw => TINY_MODEL_DEVICE_SETTING_VALUES.find(value => value === raw.trim().toLowerCase()),
 	},
 	ui: {
@@ -1224,7 +1224,7 @@ export const cfgProvidersTinyModelDevice = register({
 		group: "Tiny Model",
 		label: "Tiny Model Device",
 		description:
-			"Inference backend for local tiny models (titles + memory): an ONNX execution provider, or `mlx` to download MLX weights and run them through mlx-lm on Apple silicon. Default uses CPU-only ONNX. The PI_TINY_DEVICE env var overrides this.",
+			"Inference backend for local tiny models (titles + memory): an ONNX execution provider, or `mlx` to download MLX weights and run them through mlx-lm on Apple silicon. Default uses CPU-only ONNX. The CONTINUUM_TINY_DEVICE env var overrides this.",
 		options: TINY_MODEL_DEVICE_SETTING_OPTIONS,
 	},
 });
@@ -1235,7 +1235,7 @@ export const cfgProvidersTinyModelDtype = register({
 	values: TINY_MODEL_DTYPE_SETTING_VALUES,
 	default: TINY_MODEL_DTYPE_DEFAULT,
 	env: {
-		name: "PI_TINY_DTYPE",
+		name: "CONTINUUM_TINY_DTYPE",
 		parse: raw => TINY_MODEL_DTYPE_SETTING_VALUES.find(value => value === raw.trim().toLowerCase()),
 	},
 	ui: {
@@ -1243,7 +1243,7 @@ export const cfgProvidersTinyModelDtype = register({
 		group: "Tiny Model",
 		label: "Tiny Model Precision",
 		description:
-			"ONNX quantization/precision for local tiny models. Default uses each model's shipped dtype (q4); lower precision is faster, higher is more faithful. Ignored by the MLX backend (its repos are pre-quantized 4-bit). The PI_TINY_DTYPE env var overrides this.",
+			"ONNX quantization/precision for local tiny models. Default uses each model's shipped dtype (q4); lower precision is faster, higher is more faithful. Ignored by the MLX backend (its repos are pre-quantized 4-bit). The CONTINUUM_TINY_DTYPE env var overrides this.",
 		options: TINY_MODEL_DTYPE_SETTING_OPTIONS,
 	},
 });
@@ -1389,7 +1389,7 @@ export const cfgProvidersMuseCodeStoreResponses = register({
 	id: "providers.muse-code.storeResponses",
 	type: "boolean",
 	default: false,
-	env: "PI_MUSE_STORE_RESPONSES",
+	env: "CONTINUUM_MUSE_STORE_RESPONSES",
 	ui: {
 		tab: "providers",
 		group: "Protocol",
@@ -1442,7 +1442,7 @@ export const cfgProvidersCacheRetention = register({
 				value: "auto",
 				label: "Auto",
 				description:
-					"Provider default — Anthropic OAuth subscriber sessions default to 1h, API keys use 5m; PI_CACHE_RETENTION still applies",
+					"Provider default — Anthropic OAuth subscriber sessions default to 1h, API keys use 5m; CONTINUUM_CACHE_RETENTION still applies",
 			},
 			{
 				value: "short",
@@ -1462,7 +1462,7 @@ export const cfgProvidersCacheRetention = register({
 
 /**
  * `providers.cacheRetention` as a request's `cacheRetention`. `auto` leaves it
- * unset so provider defaults and the `PI_CACHE_RETENTION` override keep working.
+ * unset so provider defaults and the `CONTINUUM_CACHE_RETENTION` override keep working.
  */
 export function configuredCacheRetention(scope: ScopeLike): CacheRetention | undefined {
 	const retention = cfgProvidersCacheRetention.get(scope);
@@ -1576,7 +1576,7 @@ export const cfgProvidersStreamFirstEventTimeoutSeconds = register({
 		description:
 			"Seconds to wait for the first model stream event; -1 uses provider/env defaults, 0 disables the watchdog",
 		options: [
-			{ value: "-1", label: "Auto", description: "Use provider defaults and PI_* timeout env vars" },
+			{ value: "-1", label: "Auto", description: "Use provider defaults and CONTINUUM_* timeout env vars" },
 			{ value: "0", label: "Off", description: "Disable first-event timeout" },
 			{ value: "300", label: "5 minutes" },
 			{ value: "600", label: "10 minutes" },
@@ -1596,7 +1596,7 @@ export const cfgProvidersStreamIdleTimeoutSeconds = register({
 		description:
 			"Seconds a model stream may stay silent between events; -1 uses provider/env defaults, 0 disables the watchdog",
 		options: [
-			{ value: "-1", label: "Auto", description: "Use provider defaults and PI_* timeout env vars" },
+			{ value: "-1", label: "Auto", description: "Use provider defaults and CONTINUUM_* timeout env vars" },
 			{ value: "0", label: "Off", description: "Disable idle timeout" },
 			{ value: "300", label: "5 minutes" },
 			{ value: "600", label: "10 minutes" },
@@ -1675,7 +1675,7 @@ export const cfgProvidersWebSearchProviderChoice = register({
 /**
  * Whether `web_search` and the URL reader may use third-party services the user
  * holds no credential for. Off, they stick to configured services; a per-request
- * `omp q --model` selector still runs.
+ * `continuum q --model` selector still runs.
  */
 export const cfgProvidersWebKeyless = register({
 	id: "providers.webKeyless",
@@ -1914,7 +1914,7 @@ function validateCostThreshold(id: string): (raw: unknown) => void {
 	};
 }
 
-/** Session-tree spend (USD) at which omp warns once; `--warn-cost` overrides it for one run. */
+/** Session-tree spend (USD) at which continuum warns once; `--warn-cost` overrides it for one run. */
 export const cfgSessionWarnCost = register({
 	id: "session.warnCost",
 	type: "number",
@@ -1922,7 +1922,7 @@ export const cfgSessionWarnCost = register({
 	validate: validateCostThreshold("session.warnCost"),
 });
 
-/** Session-tree spend (USD) at which omp stops sending model requests; `--max-cost` overrides it for one run. */
+/** Session-tree spend (USD) at which continuum stops sending model requests; `--max-cost` overrides it for one run. */
 export const cfgSessionMaxCost = register({
 	id: "session.maxCost",
 	type: "number",

@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { Snowflake, TempDir } from "@oh-my-pi/pi-utils";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { Snowflake, TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const PRIMARY = "anthropic/claude-sonnet-4-5";

@@ -25,7 +25,7 @@ use unix as platform;
 use windows as platform;
 
 #[cfg(not(any(unix, target_os = "windows")))]
-compile_error!("omp-natives file locks require Unix or Windows");
+compile_error!("continuum-natives file locks require Unix or Windows");
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn memory_lock_name(path: &str) -> String {
@@ -34,7 +34,7 @@ fn memory_lock_name(path: &str) -> String {
 	let bytes = path.as_bytes();
 	let high = xxhash_rust::xxh64::xxh64(bytes, HIGH_SEED);
 	let low = xxhash_rust::xxh64::xxh64(bytes, LOW_SEED);
-	format!("omp-file-lock-{high:016x}{low:016x}")
+	format!("omp-file-lock-{high:016x}{low:016x}") // rename:keep
 }
 
 /// Process-owned cross-platform advisory lock.
@@ -156,8 +156,8 @@ mod tests {
 			.duration_since(UNIX_EPOCH)
 			.expect("system clock")
 			.as_nanos();
-		let path =
-			std::env::temp_dir().join(format!("omp-file-lock-{label}-{}-{nonce}", std::process::id()));
+		let path = std::env::temp_dir()
+			.join(format!("continuum-file-lock-{label}-{}-{nonce}", std::process::id()));
 		path.to_str().expect("utf-8 temp path").to_owned()
 	}
 

@@ -128,7 +128,7 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_candidate(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
 				if self.from >= buf.len() {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -163,7 +163,7 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_confirmed(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
 				if self.from >= buf.len() {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -194,7 +194,7 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_multi(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
 				if self.done || self.from >= buf.len() {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -308,7 +308,7 @@ impl Scanner {
 		// false means a NUL ended the scan.
 		let flush_after =
 			|pending: &mut After, floor: &mut usize, out: &mut Vec<Match>, limit: usize| {
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(pending.left > 0 && pending.pos < limit && pending.pos < buf.len()) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -333,7 +333,7 @@ impl Scanner {
 				true
 			};
 
-		if omp_continuum::try_unfold(
+		if continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
 				match blocks.next()? {
 					Some((bs, be)) => {
@@ -346,7 +346,7 @@ impl Scanner {
 								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
 							}
 							let mut pos = bs;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(self.starts.len() < before && pos > floor) {
 									return Some(());
 								}

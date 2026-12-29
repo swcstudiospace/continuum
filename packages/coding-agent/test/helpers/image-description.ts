@@ -1,7 +1,7 @@
-import type { AssistantMessage, completeSimple } from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ImageDescriptions } from "@oh-my-pi/pi-coding-agent/utils/image-vision-fallback";
+import type { AssistantMessage, completeSimple } from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ImageDescriptions } from "@swcstudio/continuum-coding-agent/utils/image-vision-fallback";
 
 /**
  * The image descriptions the SDK installs, for tests that build `Agent` and `AgentSession` directly: pass

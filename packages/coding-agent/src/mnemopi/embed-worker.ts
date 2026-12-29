@@ -1,6 +1,6 @@
 /**
- * Mnemopi local-embeddings worker: a child of the omp daemon's `infer` module,
- * re-entered through the agent CLI's hidden `__omp_worker_mnemopi_embed`
+ * Mnemopi local-embeddings worker: a child of the continuum daemon's `infer` module,
+ * re-entered through the agent CLI's hidden `__continuum_worker_mnemopi_embed`
  * selector, speaking LF-delimited JSON over stdin/stdout. The whole point of
  * this module is that `loadFastembed()` — and therefore `onnxruntime-node`'s
  * NAPI constructor + finalizer — only ever runs in this child address space.
@@ -9,13 +9,13 @@
  * shutdown (issue #3031, mnemopi sibling of #1606/#1607) never runs.
  */
 
-import { defaultLocalModelInitializer, type StandardEmbeddingModel } from "@oh-my-pi/pi-mnemopi/core";
-import { logger } from "@oh-my-pi/pi-utils";
+import { defaultLocalModelInitializer, type StandardEmbeddingModel } from "@swcstudio/continuum-mnemopi/core";
+import { logger } from "@swcstudio/continuum-utils";
 import { claimWorkerStdout, type WorkerStdout } from "../daemon/modules/speech-frames";
 import { startParentWatchdog } from "../subprocess/parent-watchdog";
 import { lineReader } from "../utils/line-reader";
 import type { MnemopiEmbedModelId, MnemopiEmbedWorkerInbound, MnemopiEmbedWorkerOutbound } from "./embed-protocol";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** The reply channel, claimed when the worker starts. */
 let stdout: WorkerStdout | undefined;

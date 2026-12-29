@@ -216,7 +216,7 @@ fn normalized(s: &[u8]) -> impl Iterator<Item = u8> + '_ {
 	std::iter::from_fn(move || {
 		let c = *s.get(i)?;
 		if inblank(c) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(s.get(i).is_some_and(|&c| inblank(c))) {
 					return Some(());
 				}
@@ -480,7 +480,7 @@ impl Hist {
 	/// The first ring position whose number is not below `num`.
 	fn lower_bound(&self, num: i64) -> usize {
 		let (mut lo, mut hi) = (0, self.ring_len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if lo >= hi {
 				return Some(());
 			}
@@ -517,7 +517,7 @@ impl Hist {
 	/// zsh `movehistent`: `n` positions away from `i`, skipping those
 	/// whose flags meet `xflags`.
 	pub fn movehistent(&self, mut i: usize, mut n: i64, xflags: u32) -> Option<usize> {
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			if n >= 0 {
 				return Some(std::ops::ControlFlow::Break(()));
 			}
@@ -527,7 +527,7 @@ impl Hist {
 			}
 			Some(std::ops::ControlFlow::Continue(()))
 		})?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if n <= 0 {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -680,7 +680,7 @@ impl Hist {
 			if !cursor.going {
 				cursor.max_unique = self.st.savehistsiz;
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let at_top = he == n - 1;
 				cursor.max_unique -= 1;
 				if cursor.max_unique < 0 || at_top {
@@ -710,7 +710,7 @@ impl Hist {
 	pub fn resize(&mut self, dups_first: bool) {
 		let max = usize::try_from(self.st.histsiz.max(1)).unwrap_or(usize::MAX);
 		let mut cursor = Expire::default();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.entries.len() <= max {
 				return Some(());
 			}

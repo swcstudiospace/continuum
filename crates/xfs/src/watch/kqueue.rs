@@ -185,7 +185,7 @@ impl State {
 	fn add(&mut self, path: PathBuf, root: u32, top: bool, announce: bool) -> io::Result<()> {
 		let recursive = self.roots[root as usize].recursive;
 		let mut stack = vec![(path, top, true)];
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match stack.pop() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match stack.pop() {
 			Some((path, top, listed)) => {
 				let follow = top || self.follow_links;
 				let metadata = if follow {
@@ -480,7 +480,7 @@ impl State {
 			tv_nsec: timeout.subsec_nanos().into(),
 		});
 		let limit = timeout.as_ref().map_or(ptr::null(), ptr::from_ref);
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: `events` is writable for `EVENTS` records; `limit` is
 			// null or points at a live `timespec`.
 			let taken = unsafe {
@@ -509,7 +509,7 @@ impl State {
 
 	fn run(mut self) {
 		let mut events = [blank(); EVENTS];
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let recheck = (self.missing > 0).then_some(MISSING_ROOT_RECHECK);
 			let Some(mut taken) = self.take(&mut events, recheck) else {
 				return Some(());
@@ -519,7 +519,7 @@ impl State {
 					return Some(());
 				}
 				// What the first call took, then whatever else is queued.
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(taken > 0) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -609,7 +609,7 @@ impl Kqueue {
 			emitter,
 		};
 		state.register(state.wake.as_raw_fd(), libc::EVFILT_READ, 0)?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			0..state.roots.len() as u32,
 			|root| -> io::Result<std::ops::ControlFlow<_>> {
 				let path = state.roots[root as usize].path.clone();
@@ -634,7 +634,7 @@ impl Kqueue {
 			return value;
 		}
 		let thread = thread::Builder::new()
-			.name("omp-watch".into())
+			.name("continuum-watch".into())
 			.spawn(move || state.run())?;
 		Ok(Self { stop, thread: Some(thread) })
 	}

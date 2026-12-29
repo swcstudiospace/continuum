@@ -22,7 +22,7 @@
 //!   with no run, so a miss shows whether the per-shell base or the per-frame
 //!   cost dominates.
 //!
-//! Run (release): `cango bench -p omp-shell --bench frames`.
+//! Run (release): `cango bench -p continuum-shell --bench frames`.
 //! Output: one `frames …` line per measurement with `PASS`/`MISS` against its
 //! target, then the breakdown.
 
@@ -38,7 +38,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{
+use continuum_shell::{
 	bash::{
 		Budget, Cx, Engine, EngineConfig, Event, EventData, EventKind, EventMask, MemStore,
 		RestoreOpts, RunId, Script, Shell, Step, Verdict,

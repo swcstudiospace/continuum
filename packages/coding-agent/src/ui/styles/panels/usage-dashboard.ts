@@ -6,13 +6,13 @@
  * providers on one line, then draws the activity calendar to the width;
  * Details shows the classic report. The wheel scrolls two rows a notch.
  */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sliceCells, truncate, truncateMiddle, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { colorLuma, hexToRgb, rgbToHex } from "@oh-my-pi/pi-utils/color";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sliceCells, truncate, truncateMiddle, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import { colorLuma, hexToRgb, rgbToHex } from "@swcstudio/continuum-utils/color";
 import { sanitizeDisplayLine } from "../../../extensibility/inventory/display-text";
 import { formatAiuCredits } from "../../../session/aiu-billing";
 import { formatAllowance, isCriticalAllowance, usageUnavailable } from "../../../session/usage-display";
@@ -30,7 +30,7 @@ import {
 } from "../../overlays/panels/usage-dashboard-model";
 import { hangingWrap } from "../tools/frame";
 import { bindingGlyph, boxRows, keyGlyph, selectNavGlyphs, termOf } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CARD_MIN_WIDTH = 32;
 const CARD_GUTTER = 3;
@@ -351,7 +351,7 @@ function calendarLines(theme: Theme, model: UsageDashboardModel, inner: number):
 
 const DIVIDER = "\u0000";
 
-defineRolePainter("col", "omp.usage.dashboard", (node, cx): Block => {
+defineRolePainter("col", "continuum.usage.dashboard", (node, cx): Block => {
 	const model = termOf<{ model: UsageDashboardModel }>(node).model;
 	if (!model || cx.width < 6) return EMPTY_BLOCK;
 	const theme = cx.theme;
@@ -404,7 +404,7 @@ defineRolePainter("col", "omp.usage.dashboard", (node, cx): Block => {
 	};
 });
 
-defineRoleWidget("col", "omp.usage.dashboard", {
+defineRoleWidget("col", "continuum.usage.dashboard", {
 	mouse(node, mouse) {
 		const model = termOf<{ model: UsageDashboardModel }>(node).model;
 		if (!model || mouse.action !== "press") return false;

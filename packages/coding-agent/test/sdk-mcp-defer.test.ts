@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
-import { type } from "@oh-my-pi/omptype";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPToolDefinition } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/sdk";
-import { __saveDirsForTests, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { type } from "@swcstudio/continuum-schema";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPToolDefinition } from "@swcstudio/continuum-coding-agent/mcp/types";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/sdk";
+import { __saveDirsForTests, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 let restoreDirs: () => void;
@@ -17,8 +17,8 @@ beforeEach(() => {
 	kit = new LeanSessionKit("pi-sdk-mcp-defer-");
 	// Discovery also reads user-level MCP config through the process agent dir and os.homedir(): point both at an
 	// empty home so only the fixtures are discovered.
-	fs.mkdirSync(kit.dir.join("home", ".omp", "agent"), { recursive: true });
-	setAgentDir(kit.dir.join("home", ".omp", "agent"));
+	fs.mkdirSync(kit.dir.join("home", ".continuum", "agent"), { recursive: true });
+	setAgentDir(kit.dir.join("home", ".continuum", "agent"));
 	spyOn(os, "homedir").mockReturnValue(kit.dir.join("home"));
 });
 afterEach(async () => {

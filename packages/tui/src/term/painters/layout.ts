@@ -4,13 +4,13 @@
  * Generic looks for the structural vocabulary; screens that need a specific
  * look style a role (see `defineRolePainter`).
  */
-import type { TspSpace, TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import type { TspSpace, TspSpan, TspText } from "@swcstudio/continuum-wire";
 import type { CanvasProps, UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, type Cell, definePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "../paint";
 import { defineWidget } from "../widgets";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Blank rows a spacing step stands for. */
 export function spaceRows(space: TspSpace | undefined): number {

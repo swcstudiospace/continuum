@@ -161,7 +161,7 @@ impl PStr {
 		let end = byte_idx.min(self.bytes.len());
 		if !self.utf8 { return end; }
 		let (mut count, mut at) = (0, 0);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < end) {
 				return Some(());
 			}
@@ -185,7 +185,7 @@ impl PStr {
 		}
 		let mut bytes = self.bytes.as_slice();
 		let mut s = String::with_capacity(bytes.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!bytes.is_empty()) {
 				return Some(());
 			}
@@ -508,7 +508,7 @@ pub(in crate::perl) fn format_float(f: f64) -> PStr {
 	let (negative_exp, exp_digits) = match exp.strip_prefix(b"-") { Some(d) => (true, d), None => (false, exp) };
 	let mut exp = exp_digits.iter().fold(0i32, |n, &b| n * 10 + i32::from(b - b'0'));
 	if negative_exp { exp = -exp; }
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n > 1 && mantissa[n - 1] == b'0') {
 			return Some(());
 		} n -= 1;
@@ -615,7 +615,7 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 	let mut i = 0;
 	let mut loose = false;
 	let mut negative = false;
-	omp_continuum::unfold(|| match bytes.get(i).filter(|&&b| numeric_space(b) || b == 0xa0) {
+	continuum_kernel::unfold(|| match bytes.get(i).filter(|&&b| numeric_space(b) || b == 0xa0) {
 		Some(&b) => {
 		loose |= b == 0xa0;
 		i += 1;
@@ -626,7 +626,7 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 	if let Some(&b) = bytes.get(i).filter(|&&b| matches!(b, b'+' | b'-')) {
 		negative = b == b'-';
 		i += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.get(i).is_some_and(|&b| numeric_space(b) || b == 0xa0)) {
 				return Some(());
 			} loose = true; i += 1;
@@ -644,7 +644,7 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 		return Some(NumberToken { form, start, end: start + len, negative, loose });
 	}
 	let digit = |b: &u8| b.is_ascii_digit();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes.get(i).is_some_and(digit)) {
 			return Some(());
 		} i += 1;
@@ -654,7 +654,7 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 	let dot = bytes.get(i) == Some(&b'.');
 	if dot {
 		i += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.get(i).is_some_and(digit)) {
 				return Some(());
 			} i += 1;
@@ -669,7 +669,7 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 		let mut end = i + 1;
 		if matches!(bytes.get(end), Some(b'+' | b'-')) { end += 1; }
 		let first_digit = end;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.get(end).is_some_and(digit)) {
 				return Some(());
 			} end += 1;
@@ -1091,7 +1091,7 @@ fn release_container(v: Value) {
 	impl Drop for Reset { fn drop(&mut self) { let _ = RELEASING.try_with(|flag| flag.set(false)); } }
 	RELEASING.with(|flag| flag.set(true));
 	let _reset = Reset;
-	omp_continuum::unfold(|| match RELEASE_QUEUE.with(|queue| queue.borrow_mut().pop()) {
+	continuum_kernel::unfold(|| match RELEASE_QUEUE.with(|queue| queue.borrow_mut().pop()) {
 		Some(next) => { drop(next);
 		None
 	}
@@ -1384,7 +1384,7 @@ impl HKey {
 				s.utf8 = false;
 			} else if s.chars().all(|cp| cp <= 0xff) {
 				let (mut src, mut dst) = (0, 0);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(src < s.bytes.len()) {
 						return Some(());
 					}
@@ -1417,7 +1417,7 @@ impl std::borrow::Borrow<PStr> for HKey {
 /// Format an IV/UV exactly as Perl's decimal scalar string, without allocating a temporary key.
 pub(super) fn decimal_key(mut n: u64, negative: bool, buf: &mut [u8; 20]) -> &[u8] {
 	let mut i = buf.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		i -= 1;
 		buf[i] = b'0' + (n % 10) as u8;
 		n /= 10;

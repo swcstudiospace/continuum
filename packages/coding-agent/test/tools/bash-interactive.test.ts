@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { runInteractiveBashPty } from "@oh-my-pi/pi-coding-agent/tools/bash-interactive";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import type { ExtensionUiHost } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/render-types";
-import type { ExtensionCustomFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ensureTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { createRoot, type UiNode } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { runInteractiveBashPty } from "@swcstudio/continuum-coding-agent/tools/bash-interactive";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import type { ExtensionUiHost } from "@swcstudio/continuum-coding-agent/extensibility/extensions/render-types";
+import type { ExtensionCustomFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ensureTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import { createRoot, type UiNode } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { extensionTheme } from "../../src/ui/extensions/render-output";
 import { keyEvent } from "../helpers/input-harness";
 
@@ -38,13 +38,13 @@ function headlessUi(onView?: (view: UiNode) => void): InteractiveUi {
 	return { custom };
 }
 
-const ptyUnavailable = process.platform === "win32" || Bun.env.PI_NO_PTY === "1" || !fs.existsSync("/bin/bash");
+const ptyUnavailable = process.platform === "win32" || Bun.env.CONTINUUM_NO_PTY === "1" || !fs.existsSync("/bin/bash");
 
 describe("runInteractiveBashPty", () => {
 	let tempDir: TempDir;
 
 	beforeEach(async () => {
-		tempDir = TempDir.createSync("omp-bash-pty-env-");
+		tempDir = TempDir.createSync("continuum-bash-pty-env-");
 		resetSettingsForTest();
 		await Settings.init({ inMemory: true, cwd: tempDir.path() });
 	});
@@ -57,7 +57,7 @@ describe("runInteractiveBashPty", () => {
 
 	/** Run the env probe on a real PTY as a program started from the session exports `env`. */
 	async function probe(env: Record<string, string>): Promise<string> {
-		const command = `printf 'probe=%s term=%s ci=%s no_color=%s git_editor=%s gpg_tty=%s tty=%s\\n' "\${OMP_PTY_PROBE-unset}" "$TERM" "\${CI-unset}" "\${NO_COLOR-unset}" "\${GIT_EDITOR-unset}" "\${GPG_TTY-unset}" "$([ -t 0 ] && echo yes)"`;
+		const command = `printf 'probe=%s term=%s ci=%s no_color=%s git_editor=%s gpg_tty=%s tty=%s\\n' "\${CONTINUUM_PTY_PROBE-unset}" "$TERM" "\${CI-unset}" "\${NO_COLOR-unset}" "\${GIT_EDITOR-unset}" "\${GPG_TTY-unset}" "$([ -t 0 ] && echo yes)"`;
 		const result = await runInteractiveBashPty(headlessUi(), {
 			command,
 			application: "/bin/bash",
@@ -74,11 +74,11 @@ describe("runInteractiveBashPty", () => {
 		"starts the program on a terminal from the session's exports, without the guards of unattended commands",
 		async () => {
 			// What the launch environment itself gives the program for the guarded names.
-			const launch = await probe({ OMP_PTY_PROBE: "from-session" });
+			const launch = await probe({ CONTINUUM_PTY_PROBE: "from-session" });
 
 			// What the session shell exports while it runs a command nobody can answer.
 			const output = await probe({
-				OMP_PTY_PROBE: "from-session",
+				CONTINUUM_PTY_PROBE: "from-session",
 				TERM: "dumb",
 				CI: "true",
 				NO_COLOR: "1",

@@ -1,5 +1,5 @@
 /**
- * The transcript's tool block (`tool` nodes with role `omp.tool.*`): what
+ * The transcript's tool block (`tool` nodes with role `continuum.tool.*`): what
  * every tool shares around its look.
  *
  * - Hidden activity paints nothing (handled by the paint cache).
@@ -17,15 +17,21 @@
  *   (while images are on), each after a blank row; the look leaves their
  *   placeholders out.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { anchoredRise } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import { coveredCells, hasGraphics } from "@oh-my-pi/pi-tui/driver/output/ansi";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { imageLabel, paintImage } from "@oh-my-pi/pi-tui/term/painters/image";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { anchoredRise } from "@swcstudio/continuum-tui/driver/images/anchor";
+import { coveredCells, hasGraphics } from "@swcstudio/continuum-tui/driver/output/ansi";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type Hit,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { imageLabel, paintImage } from "@swcstudio/continuum-tui/term/painters/image";
 import { terminalPaddingX } from "../terminal-padding";
 import { tint, tintRow } from "./default";
 import { imageLink, resultPictures } from "./file-common";
@@ -33,7 +39,7 @@ import { bodySpans, paintPresenterRows } from "../figures/presented";
 import { type HubRecentLine, recentActivityRow } from "../pickers/agent-hub";
 import { isActive } from "./frame";
 import { lookFor, type ToolProps, toolProps } from "./look";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** `cx` with some fields replaced (its getters keep reading the paint environment). */
 function withContext(
@@ -339,4 +345,4 @@ function paintLookRows(node: UiNode, cx: PaintContext): Block {
 	return look.paint(node, still);
 }
 
-defineRolePainter("tool", "omp.tool", paintToolBlock, { prefix: true });
+defineRolePainter("tool", "continuum.tool", paintToolBlock, { prefix: true });

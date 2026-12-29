@@ -17,8 +17,8 @@ continuum
 ```
 
 Requires Bun ≥ 1.4.4 and the Rust toolchain in `rust-toolchain.toml`. Update with
-`git pull && bun setup`; do not run `continuum update` on a source checkout (it
-looks for upstream releases).
+`git pull && bun setup`; on a source checkout `continuum update` only reminds you
+of that command.
 
 For coding-agent development commands and repository structure, see
 [`packages/coding-agent/DEVELOPMENT.md`](packages/coding-agent/DEVELOPMENT.md).
@@ -26,7 +26,7 @@ For coding-agent development commands and repository structure, see
 ## No loop statements
 
 First-party source holds no loop statements (`for`, `for…of`, `for…in`, `while`,
-`do`). Use array methods or `@oh-my-pi/pi-continuum/unfold`. CI enforces this;
+`do`). Use array methods or `@swcstudio/continuum-kernel/unfold`. CI enforces this;
 run the gate before opening a pull request:
 
 ```sh

@@ -1,4 +1,4 @@
-"""OMP Python runner — subprocess wrapper used by the coding-agent host.
+"""CONTINUUM Python runner — subprocess wrapper used by the coding-agent host.
 
 NDJSON protocol over stdin/stdout. Host writes one JSON object per line;
 wrapper writes typed frames back.
@@ -262,22 +262,22 @@ class _RunnerState:
 
 
 _CURRENT_RID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "omp_current_rid", default=None
+    "continuum_current_rid", default=None
 )
 _CURRENT_DISPLAYED_MATPLOTLIB_FIGURE_IDS: contextvars.ContextVar[set[int] | None] = (
     contextvars.ContextVar(
-        "omp_displayed_matplotlib_figure_ids",
+        "continuum_displayed_matplotlib_figure_ids",
         default=None,
     )
 )
 # Per run: the small views each print site sent, or -1 once it sent a full-size one.
 _CURRENT_VIEW_SITES: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
-    "omp_view_sites", default=None
+    "continuum_view_sites", default=None
 )
 # Per run: values prelude helpers printed themselves or were told to keep quiet; the
 # trailing-expression echo leaves them out (matched by identity).
 _CURRENT_ECHO_SKIPS: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar(
-    "omp_echo_skips", default=None
+    "continuum_echo_skips", default=None
 )
 
 
@@ -320,7 +320,7 @@ def _start_capture_drain() -> None:
     if _CAPTURE_READ_FD is None:
         return
     thread = threading.Thread(
-        target=_drain_captured_stdout, name="omp-fd1-capture", daemon=True
+        target=_drain_captured_stdout, name="continuum-fd1-capture", daemon=True
     )
     thread.start()
 
@@ -456,12 +456,12 @@ def transform_cell(source: str) -> str:
 
     Rules
     -----
-    * ``%name args``              -> ``__omp_magic("name", "args")``
-    * ``%load path``              -> ``await __omp_magic_async("load", "path")``
-    * ``var = %name args``        -> ``var = __omp_magic("name", "args")``
-    * ``!cmd``                    -> ``__omp_shell("cmd")``
-    * ``var = !cmd``              -> ``var = __omp_shell("cmd")``
-    * ``%%name args\\n<body>``    -> ``__omp_magic_cell("name", "args", "<body>")``
+    * ``%name args``              -> ``__continuum_magic("name", "args")``
+    * ``%load path``              -> ``await __continuum_magic_async("load", "path")``
+    * ``var = %name args``        -> ``var = __continuum_magic("name", "args")``
+    * ``!cmd``                    -> ``__continuum_shell("cmd")``
+    * ``var = !cmd``              -> ``var = __continuum_shell("cmd")``
+    * ``%%name args\\n<body>``    -> ``__continuum_magic_cell("name", "args", "<body>")``
       (cell magic must be the first non-whitespace token of a top-level line and
       consumes the remainder of the cell)
 
@@ -502,7 +502,7 @@ def transform_cell(source: str) -> str:
             body_lines = lines[i + 1 :]
             body = "\n".join(body_lines)
             out.append(
-                f"{indent}__omp_magic_cell({_quote_arg(name)}, {_quote_arg(args)}, {_quote_arg(body)})"
+                f"{indent}__continuum_magic_cell({_quote_arg(name)}, {_quote_arg(args)}, {_quote_arg(body)})"
             )
             return "\n".join(out)
 
@@ -513,7 +513,7 @@ def transform_cell(source: str) -> str:
             indent = folded[: len(folded) - len(stripped_folded)]
             head, _ = _split_magic_head(stripped_folded[1:])
             name, args = head
-            call = "__omp_magic_async" if name == "load" else "__omp_magic"
+            call = "__continuum_magic_async" if name == "load" else "__continuum_magic"
             prefix = "await " if name == "load" else ""
             out.append(f"{indent}{prefix}{call}({_quote_arg(name)}, {_quote_arg(args)})")
             i += consumed
@@ -524,7 +524,7 @@ def transform_cell(source: str) -> str:
             stripped_folded = folded.lstrip()
             indent = folded[: len(folded) - len(stripped_folded)]
             cmd = stripped_folded[1:].strip()
-            out.append(f"{indent}__omp_shell({_quote_arg(cmd)})")
+            out.append(f"{indent}__continuum_shell({_quote_arg(cmd)})")
             i += consumed
             return None
 
@@ -535,14 +535,14 @@ def transform_cell(source: str) -> str:
             if rhs.startswith("!"):
                 cmd = rhs[1:].strip()
                 out.append(
-                    f"{m.group('indent')}{m.group('lhs').rstrip()} = __omp_shell({_quote_arg(cmd)})"
+                    f"{m.group('indent')}{m.group('lhs').rstrip()} = __continuum_shell({_quote_arg(cmd)})"
                 )
                 i += 1
                 return None
             if rhs.startswith("%") and not rhs.startswith("%%"):
                 head, _ = _split_magic_head(rhs[1:])
                 name, args = head
-                call = "__omp_magic_async" if name == "load" else "__omp_magic"
+                call = "__continuum_magic_async" if name == "load" else "__continuum_magic"
                 prefix = "await " if name == "load" else ""
                 out.append(
                     f"{m.group('indent')}{m.group('lhs').rstrip()} = {prefix}{call}({_quote_arg(name)}, {_quote_arg(args)})"
@@ -1255,19 +1255,19 @@ def _run_shell_body(body: str, *, shell_arg: str) -> int:
     return proc.returncode
 
 
-def __omp_magic(name: str, args: str) -> Any:
+def __continuum_magic(name: str, args: str) -> Any:
     fn = _LINE_MAGICS.get(name)
     if fn is None:
         raise NameError(f"UsageError: Line magic function '%{name}' not found.")
     return fn(args)
 
 
-async def __omp_magic_async(name: str, args: str) -> Any:
-    result = __omp_magic(name, args)
+async def __continuum_magic_async(name: str, args: str) -> Any:
+    result = __continuum_magic(name, args)
     return await result if inspect.isawaitable(result) else result
 
 
-def __omp_magic_cell(name: str, args: str, body: str) -> Any:
+def __continuum_magic_cell(name: str, args: str, body: str) -> Any:
     fn = _CELL_MAGICS.get(name)
     if fn is None:
         raise NameError(f"UsageError: Cell magic function '%%{name}' not found.")
@@ -1290,7 +1290,7 @@ class _ShellResult(list):
         return " ".join(self)
 
 
-def __omp_shell(cmd: str) -> _ShellResult:
+def __continuum_shell(cmd: str) -> _ShellResult:
     # stdin=DEVNULL: see _run_shell_body.
     proc = subprocess.Popen(
         cmd,
@@ -1403,8 +1403,8 @@ def _emit_image_dict(value: Any) -> bool:
     return True
 
 
-def _omp_image(value: Any) -> dict | None:
-    """Payload of an omp image dict ``{type: "image", mimeType, data, ...}``."""
+def _continuum_image(value: Any) -> dict | None:
+    """Payload of an continuum image dict ``{type: "image", mimeType, data, ...}``."""
     if isinstance(value, dict) and value.get("type") == "image":
         return _image_payload(value)
     return None
@@ -1791,7 +1791,7 @@ def _rich_value(value: Any, to_text: Callable[[Any], str]) -> tuple[str, list[tu
         return text, [] if view is None else [("view", view)]
     if type(value) in _PLAIN_TEXT_TYPES:
         return to_text(value), []
-    image = _omp_image(value)
+    image = _continuum_image(value)
     if image is not None:
         return f"<image {image['mimeType']}>", [("image", image)]
     if not isinstance(value, type):
@@ -1958,17 +1958,17 @@ def _register_sync_helpers(*helpers: Callable[..., Any]) -> None:
 
 
 def _install_builtins(ns: dict) -> None:
-    ns["__omp_emit_status"] = _emit_status
-    ns["__omp_register_sync_helpers"] = _register_sync_helpers
-    ns["__omp_emit_image"] = _emit_image_dict
-    ns["__omp_magic"] = __omp_magic
-    ns["__omp_magic_async"] = __omp_magic_async
-    ns["__omp_magic_cell"] = __omp_magic_cell
-    ns["__omp_shell"] = __omp_shell
+    ns["__continuum_emit_status"] = _emit_status
+    ns["__continuum_register_sync_helpers"] = _register_sync_helpers
+    ns["__continuum_emit_image"] = _emit_image_dict
+    ns["__continuum_magic"] = __continuum_magic
+    ns["__continuum_magic_async"] = __continuum_magic_async
+    ns["__continuum_magic_cell"] = __continuum_magic_cell
+    ns["__continuum_shell"] = __continuum_shell
     # Plain threads (ThreadPoolExecutor) do not inherit the ContextVar: fall back
     # to the request currently executing, the same target fd-1 capture uses.
-    ns["__omp_current_run_id__"] = lambda: _CURRENT_RID.get() or _STATE.capture_rid
-    ns["__omp_skip_echo__"] = _skip_echo
+    ns["__continuum_current_run_id__"] = lambda: _CURRENT_RID.get() or _STATE.capture_rid
+    ns["__continuum_skip_echo__"] = _skip_echo
 
 
 _install_builtins(_STATE.user_ns)
@@ -2400,7 +2400,7 @@ def _asyncio_run(main: Any, **kwargs: Any) -> Any:
     worker = threading.Thread(
         target=call.run,
         args=(contextvars.copy_context(),),
-        name="omp-asyncio-run",
+        name="continuum-asyncio-run",
         daemon=True,
     )
     try:
@@ -2502,7 +2502,7 @@ def _end_exec_sigint() -> None:
         _install_idle_sigint()
 
 
-_INTERRUPT_EVENT_ENV = "PI_PYTHON_INTERRUPT_EVENT"
+_INTERRUPT_EVENT_ENV = "CONTINUUM_PYTHON_INTERRUPT_EVENT"
 _SYNCHRONIZE = 0x00100000
 _INFINITE = 0xFFFFFFFF
 _WAIT_OBJECT_0 = 0
@@ -2551,19 +2551,20 @@ def _start_windows_interrupt_watcher() -> None:
 
         _unfold(relay)
 
-    threading.Thread(target=watch, name="omp-interrupt-watcher", daemon=True).start()
+    threading.Thread(target=watch, name="continuum-interrupt-watcher", daemon=True).start()
 
 
 _MANAGED_ENV_KEYS = (
-    "PI_SESSION_FILE",
-    "PI_ARTIFACTS_DIR",
-    "PI_TOOL_BRIDGE_URL",
-    "PI_TOOL_BRIDGE_TOKEN",
-    "PI_TOOL_BRIDGE_SESSION",
-    "PI_EVAL_LOCAL_ROOTS",
-    "PI_TOUCH_SOCK",
-    "PI_TOUCH_ID",
-    "PI_TOUCH_SYNC",
+    "CONTINUUM_SESSION_FILE",
+    "PI_SESSION_FILE",  # rename:keep
+    "CONTINUUM_ARTIFACTS_DIR",
+    "CONTINUUM_TOOL_BRIDGE_URL",
+    "CONTINUUM_TOOL_BRIDGE_TOKEN",
+    "CONTINUUM_TOOL_BRIDGE_SESSION",
+    "CONTINUUM_EVAL_LOCAL_ROOTS",
+    "CONTINUUM_TOUCH_SOCK",
+    "CONTINUUM_TOUCH_ID",
+    "CONTINUUM_TOUCH_SYNC",
 )
 
 
@@ -2646,7 +2647,7 @@ def _start_parent_watchdog() -> None:
 
         _unfold(check)
 
-    thread = threading.Thread(target=watch, name="omp-parent-watchdog", daemon=True)
+    thread = threading.Thread(target=watch, name="continuum-parent-watchdog", daemon=True)
     thread.start()
 
 
@@ -2673,7 +2674,7 @@ def _tool_loop() -> asyncio.AbstractEventLoop:
     with _TOOL_LOOP_LOCK:
         if _TOOL_LOOP is None:
             loop = asyncio.new_event_loop()
-            threading.Thread(target=loop.run_forever, name="omp-tool-loop", daemon=True).start()
+            threading.Thread(target=loop.run_forever, name="continuum-tool-loop", daemon=True).start()
             _TOOL_LOOP = loop
         return _TOOL_LOOP
 
@@ -2701,7 +2702,7 @@ def _start_tool_request(req: dict) -> None:
     threading.Thread(
         target=_handle_tool_request,
         args=(req,),
-        name=f"omp-tool-{rid}",
+        name=f"continuum-tool-{rid}",
         daemon=True,
     ).start()
 
@@ -2744,7 +2745,7 @@ def _handle_tool_request(req: dict) -> None:
     status = "ok"
     _emit({"type": "started", "id": rid})
     try:
-        tools = _STATE.user_ns.get("__omp_tools__") or {}
+        tools = _STATE.user_ns.get("__continuum_tools__") or {}
         op = req.get("op")
         if op == "describe":
             requested = req.get("names") or list(tools)
@@ -2942,7 +2943,7 @@ def _start_memory_request(req: dict) -> None:
     threading.Thread(
         target=_handle_memory_request,
         args=(req,),
-        name=f"omp-memory-{req.get('id')}",
+        name=f"continuum-memory-{req.get('id')}",
         daemon=True,
     ).start()
 
@@ -2987,7 +2988,7 @@ async def _handle_request_async(req: dict) -> None:
     view_sites_token = _CURRENT_VIEW_SITES.set({})
     echo_skips_token = _CURRENT_ECHO_SKIPS.set([])
     _STATE.capture_rid = rid
-    _STATE.user_ns["__omp_run_id__"] = rid
+    _STATE.user_ns["__continuum_run_id__"] = rid
     _STATE.cancel_requested = False
     _STATE.execution_count += 1
     execution_count = _STATE.execution_count
@@ -3203,7 +3204,7 @@ async def _serve_posix(loop: asyncio.AbstractEventLoop, stdin) -> None:
     reader = threading.Thread(
         target=_read_stdin,
         args=(loop, queue, stdin),
-        name="omp-stdin-reader",
+        name="continuum-stdin-reader",
         daemon=True,
     )
     reader.start()

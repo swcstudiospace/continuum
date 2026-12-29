@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("/mcp add <name> wizard", () => {

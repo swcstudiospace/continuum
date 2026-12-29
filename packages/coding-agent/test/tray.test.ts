@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { AsyncJob } from "@swcstudio/continuum-coding-agent/async/job-manager";
 import {
 	buildTape,
 	buildTrayItems,
@@ -13,8 +13,8 @@ import {
 	TrayMainActivity,
 	TrayMemory,
 	trayAgentDetail,
-} from "@oh-my-pi/pi-coding-agent/modes/tray";
-import type { AgentRecordLike } from "@oh-my-pi/pi-coding-agent/registry/agent-hub-types";
+} from "@swcstudio/continuum-coding-agent/modes/tray";
+import type { AgentRecordLike } from "@swcstudio/continuum-coding-agent/registry/agent-hub-types";
 import {
 	type ObservableSession,
 	SessionObserverRegistry,
@@ -22,14 +22,14 @@ import {
 	type SubagentProgressPayload,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import type { TspTapeCommand } from "@oh-my-pi/pi-wire";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import type { TspTapeCommand } from "@swcstudio/continuum-wire";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { type TapeView, Tray, type TrayAgentItem, type TrayItem, TrayModel, trayDoingText } from "../src/ui/dock";
 import { COLLECT_DEADLINE_MS, collected } from "./helpers/gc";
 
@@ -460,10 +460,10 @@ describe("tray items", () => {
 		model.items.set([restored as TrayAgentItem]);
 		const card = children(describeTray(model))[0];
 		expect(children(children(card)[0]).map(role)).toEqual([
-			"omp.tray.dot",
-			"omp.tray.name",
-			"omp.tray.time",
-			"omp.tray.tools",
+			"continuum.tray.dot",
+			"continuum.tray.name",
+			"continuum.tray.time",
+			"continuum.tray.tools",
 		]);
 		expect(children(children(card)[0])[2]!.p).toMatchObject({ age: 95_000, stopped: 95_000 });
 	});
@@ -965,7 +965,7 @@ describe("TrayFeed", () => {
 
 	const refs = (root: NativeNode): unknown[] =>
 		children(root)
-			.filter(node => role(node) === "omp.tray.card")
+			.filter(node => role(node) === "continuum.tray.card")
 			.map(node => prop(node, "ref"));
 
 	it("keeps the cards nothing happened to and redraws those whose facts were replaced", () => {
@@ -1109,18 +1109,18 @@ describe("TrayFeed", () => {
 		// Neither a stranger nor a job has a card to look closer at.
 		for (const ref of ["nobody", "bg_1"]) {
 			tray.act("tray.peek", ref);
-			expect(children(tray.describe()).some(node => role(node) === "omp.tray.peek")).toBe(false);
+			expect(children(tray.describe()).some(node => role(node) === "continuum.tray.peek")).toBe(false);
 		}
 
 		tray.act("tray.peek", "Review");
 		const look = children(tray.describe()).at(-1);
-		expect(look?.p).toMatchObject({ role: "omp.tray.peek", ref: "Review" });
+		expect(look?.p).toMatchObject({ role: "continuum.tray.peek", ref: "Review" });
 		expect(JSON.stringify(look)).toContain('"tray.dismiss=Review"');
 
 		// Its result is delivered: it folds into the done card.
 		f.consumed.add("Review");
 		const root = tray.describe();
-		expect(children(root).some(node => role(node) === "omp.tray.peek")).toBe(false);
+		expect(children(root).some(node => role(node) === "continuum.tray.peek")).toBe(false);
 		expect(prop(root, "peek")).toBeUndefined();
 	});
 
@@ -1141,7 +1141,7 @@ describe("TrayFeed", () => {
 		expect(tray.feed.caption()).toBe("1 agent finished");
 		// Only delivered work: the tray is quiet, and a caption over it would announce nothing.
 		f.consumed.add("Broke");
-		expect(tray.describe().p).toMatchObject({ role: "omp.tray", quiet: true, main: "working" });
+		expect(tray.describe().p).toMatchObject({ role: "continuum.tray", quiet: true, main: "working" });
 		expect(tray.feed.caption()).toBeUndefined();
 		// No agents, the job still running: no cards, no caption.
 		f.refs.splice(0, 1);
@@ -1167,7 +1167,7 @@ describe("TrayFeed", () => {
 
 		tray.act("tray.peek", "Openable");
 		const look = children(tray.describe()).at(-1)!;
-		expect(look.p).toMatchObject({ role: "omp.tray.peek", ref: "Openable" });
+		expect(look.p).toMatchObject({ role: "continuum.tray.peek", ref: "Openable" });
 		expect(
 			children(children(look)[0])
 				.filter(node => node.k === "button")
@@ -1208,7 +1208,7 @@ describe("TrayFeed", () => {
 		const looks = Object.fromEntries(children(tray.describe()).map(card => [prop(card, "ref"), prop(card, "look")]));
 		expect(looks).toEqual({ Scout: undefined, Woken: false, done: undefined });
 		tray.act("tray.peek", "Woken");
-		expect(children(tray.describe()).some(node => role(node) === "omp.tray.peek")).toBe(false);
+		expect(children(tray.describe()).some(node => role(node) === "continuum.tray.peek")).toBe(false);
 		// Its menu works without a closer look.
 		tray.act("tray.stop", "Woken");
 		expect(host.stopTurn).toHaveBeenCalledWith("Woken");
@@ -1251,7 +1251,7 @@ describe("TrayFeed", () => {
 		tray.describe();
 		tray.act("tray.peek", "done");
 		const look = children(tray.describe()).at(-1)!;
-		expect(look.p).toMatchObject({ role: "omp.tray.peek", ref: "done" });
+		expect(look.p).toMatchObject({ role: "continuum.tray.peek", ref: "done" });
 		// Only the close button: the rows open agents, nothing opens the done card.
 		const head = children(look)[0]!;
 		expect(
@@ -1261,27 +1261,32 @@ describe("TrayFeed", () => {
 		).toEqual([{ click: "tray.peek=" }]);
 
 		const list = children(look)[1]!;
-		expect(list.p).toMatchObject({ role: "omp.tray.done" });
+		expect(list.p).toMatchObject({ role: "continuum.tray.done" });
 		const rows = children(list);
 		expect(rows).toHaveLength(51);
 		expect(rows.slice(0, 3).map(row => prop(row, "ref"))).toEqual(["Fresh", "Restored", "Old52"]);
-		expect(rows.at(-1)!.p).toMatchObject({ role: "omp.tray.done.more", text: "+5 earlier" });
+		expect(rows.at(-1)!.p).toMatchObject({ role: "continuum.tray.done.more", text: "+5 earlier" });
 
 		const [fresh, restored, old] = rows;
 		expect(fresh!.p).toMatchObject({
-			role: "omp.tray.done.item",
+			role: "continuum.tray.done.item",
 			status: "failed",
 			actions: { click: "tray.open=Fresh" },
 			aria: "Fresh, failed, claude-opus-4-5 · high · 4m12s · 38 tools · $0.120, Tests fail in auth",
 		});
 		expect(children(fresh).map(node => [role(node), prop(node, "text") ?? prop(node, "spans")])).toEqual([
-			["omp.tray.dot", [{ t: "▲", s: "error" }]],
-			["omp.tray.name", "Fresh"],
-			["omp.tray.meta", [{ t: "claude-opus-4-5 · high · 4m12s · 38 tools · $0.120", s: "dim" }]],
-			["omp.tray.line", "Tests fail in auth"],
+			["continuum.tray.dot", [{ t: "▲", s: "error" }]],
+			["continuum.tray.name", "Fresh"],
+			["continuum.tray.meta", [{ t: "claude-opus-4-5 · high · 4m12s · 38 tools · $0.120", s: "dim" }]],
+			["continuum.tray.line", "Tests fail in auth"],
 		]);
 		// Unknown numbers are left out rather than printed as zeros.
-		expect(children(restored).map(role)).toEqual(["omp.tray.dot", "omp.tray.name", "omp.tray.meta", "omp.tray.line"]);
+		expect(children(restored).map(role)).toEqual([
+			"continuum.tray.dot",
+			"continuum.tray.name",
+			"continuum.tray.meta",
+			"continuum.tray.line",
+		]);
 		expect(JSON.stringify(children(restored)[2]!.p)).toContain('"4 tools"');
 		expect(children(restored)[0]!.p).toMatchObject({ spans: [{ t: "■", s: "muted" }] });
 		// A row nothing can open sends no click.
@@ -1297,12 +1302,12 @@ describe("TrayFeed", () => {
 	it("says what the main agent is doing on the tray node while it has cards, and nothing without", () => {
 		const f = fixture();
 		const { tray } = setup(f);
-		expect(tray.describe().p).toEqual({ role: "omp.tray", hub: true, hidden: true });
+		expect(tray.describe().p).toEqual({ role: "continuum.tray", hub: true, hidden: true });
 		f.main = "waiting";
 		expect(tray.feed.syncMain()).toBe(false);
 
 		f.refs.push(ref("Live", "running"));
-		expect(tray.describe().p).toMatchObject({ role: "omp.tray", main: "waiting" });
+		expect(tray.describe().p).toMatchObject({ role: "continuum.tray", main: "waiting" });
 		f.main = "idle";
 		expect(tray.feed.syncMain()).toBe(true);
 		expect(tray.describe().p).toMatchObject({ main: "idle" });
@@ -1317,11 +1322,11 @@ describe("fleet", () => {
 	}
 
 	function card(root: NativeNode, ref: string): NativeNode {
-		return children(root).find(node => role(node) === "omp.tray.card" && node.p?.ref === ref)!;
+		return children(root).find(node => role(node) === "continuum.tray.card" && node.p?.ref === ref)!;
 	}
 
 	function clicks(node: NativeNode): unknown[] {
-		const acts = children(node).find(child => role(child) === "omp.tray.acts");
+		const acts = children(node).find(child => role(child) === "continuum.tray.acts");
 		return children(acts).map(button => [
 			button.p?.text,
 			(button.p?.actions as { click?: string } | undefined)?.click,
@@ -1346,7 +1351,9 @@ describe("fleet", () => {
 		const { tray } = fleetHost(f);
 		const root = tray.describe();
 		const charts = card(root, "Charts");
-		expect(children(charts).find(node => role(node) === "omp.tray.why")?.p?.text).toBe("error[E0425] cpu.rs:652");
+		expect(children(charts).find(node => role(node) === "continuum.tray.why")?.p?.text).toBe(
+			"error[E0425] cpu.rs:652",
+		);
 		expect(clicks(charts)).toEqual([
 			["Retry", "tray.retry=Charts"],
 			["Log", "tray.thread=Charts"],
@@ -1376,7 +1383,7 @@ describe("fleet", () => {
 		const offered = (id: string) => {
 			tray.act("tray.peek", id);
 			const root = tray.describe();
-			const look = children(root).find(node => role(node) === "omp.tray.peek")!;
+			const look = children(root).find(node => role(node) === "continuum.tray.peek")!;
 			return [card(root, id), look].map(node => JSON.stringify(node).match(/tray\.(stop|kill)=\w+/g));
 		};
 		expect(offered("Remote")).toEqual([["tray.kill=Remote"], ["tray.kill=Remote"]]);

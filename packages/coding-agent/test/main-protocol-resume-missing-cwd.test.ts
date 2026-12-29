@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readlinePromises from "node:readline/promises";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import * as rpcInputModule from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-input";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createSessionWorktree } from "@oh-my-pi/pi-coding-agent/session/session-worktree";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import * as rpcInputModule from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-input";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createSessionWorktree } from "@swcstudio/continuum-coding-agent/session/session-worktree";
 import * as themeService from "../src/ui/theme/service";
 import {
 	__resetDirsFromEnvForTests,
@@ -23,7 +23,7 @@ import {
 	setInteractiveHost,
 	setProjectDir,
 	TempDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 import { makeAssistantMessage } from "./session-manager/helpers";
@@ -47,18 +47,18 @@ const QUIET_FLAGS = ["--no-extensions", "--no-skills", "--no-rules", "--no-tools
 
 /** Variables a test or `runRootCommand` sets; each is put back after every test. */
 const ENV_KEYS = [
-	"PI_CODING_AGENT_DIR",
-	"PI_PROFILE",
-	"OMP_PROFILE",
-	"PI_NO_PTY",
-	"PI_NO_TITLE",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_NO_PTY",
+	"CONTINUUM_NO_TITLE",
 	"GIT_CONFIG_GLOBAL",
 	"GIT_CONFIG_NOSYSTEM",
 	"GIT_AUTHOR_NAME",
 	"GIT_AUTHOR_EMAIL",
 	"GIT_COMMITTER_NAME",
 	"GIT_COMMITTER_EMAIL",
-	"OMP_WORKTREE_DIR",
+	"CONTINUUM_WORKTREE_DIR",
 ] as const;
 
 let tempDir: TempDir;
@@ -82,7 +82,7 @@ beforeEach(() => {
 	originalProject = getProjectDir();
 	originalInteractiveHost = isInteractiveHost();
 	originalIsTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-	tempDir = TempDir.createSync("omp-resume-missing-cwd-");
+	tempDir = TempDir.createSync("continuum-resume-missing-cwd-");
 	root = fs.realpathSync(tempDir.path());
 	setAgentDir(path.join(root, "agent"));
 	answer = "n";
@@ -127,7 +127,7 @@ afterEach(async () => {
 	setInteractiveHost(originalInteractiveHost);
 	themeService.stopThemeWatcher();
 	// `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 	setProjectDir(originalProject);
 	for (const key of ENV_KEYS) restoreEnvValue(key, originalEnv[key]);
 	__resetDirsFromEnvForTests();
@@ -278,12 +278,12 @@ describe.skipIf(process.platform === "win32")("a removed worktree is still moved
 			GIT_AUTHOR_EMAIL: "test@example.com",
 			GIT_COMMITTER_NAME: "Test",
 			GIT_COMMITTER_EMAIL: "test@example.com",
-			OMP_WORKTREE_DIR: path.join(root, "wt-base"),
+			CONTINUUM_WORKTREE_DIR: path.join(root, "wt-base"),
 		});
 		repo = path.join(root, "repo");
 		await fs.promises.mkdir(repo);
 		await $`git init -q && git commit -q --allow-empty -m init`.cwd(repo).quiet();
-		// `/wt` moves a session into a new worktree's session directory; `omp worktree clear` removes and prunes it.
+		// `/wt` moves a session into a new worktree's session directory; `continuum worktree clear` removes and prunes it.
 		const manager = await answeredManager(repo);
 		// Pin the git backend: an installed ovnfs would otherwise create a checkout `git worktree remove` cannot see.
 		const { path: worktree } = await createSessionWorktree(

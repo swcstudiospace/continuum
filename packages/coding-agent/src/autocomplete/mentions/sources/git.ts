@@ -16,7 +16,7 @@ import {
 } from "../types";
 import { GithubMentionPart } from "./forge";
 import { GitRefsMentionPart } from "./vcs";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The halves' results in order, under one header: the best tier and the summed totals. */
 function mergeResults(results: readonly MentionSourceResult[]): MentionSourceResult {

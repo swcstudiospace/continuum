@@ -1,7 +1,7 @@
-"""omp Ghidra worker: drives one PyGhidra program over an NDJSON socket protocol.
+"""continuum Ghidra worker: drives one PyGhidra program over an NDJSON socket protocol.
 
 Launched as `worker.py --socket PATH` (Unix socket) or `worker.py --port-file PATH` (loopback TCP;
-the bound port is written to PATH). The omp daemon connects, sends `{"token": $OMP_DISASM_WORKER_TOKEN}`
+the bound port is written to PATH). The continuum daemon connects, sends `{"token": $CONTINUUM_DISASM_WORKER_TOKEN}`
 as its first line, then speaks:
 
 Request:  {"id": int, "method": str, "params": dict}
@@ -54,7 +54,7 @@ def _listen():
     raise SystemExit("usage: worker.py --socket PATH | --port-file PATH")
 
 
-_TOKEN = os.environ.pop("OMP_DISASM_WORKER_TOKEN", "")
+_TOKEN = os.environ.pop("CONTINUUM_DISASM_WORKER_TOKEN", "")
 _listener = _listen()
 
 # Set by SIGTERM: the main loop saves and exits once the running request (if any) finishes.
@@ -390,7 +390,7 @@ def rename(t, name):
     table = program.getSymbolTable()
     symbol = table.getPrimarySymbol(address)
     old = str(symbol.getName()) if symbol is not None else ""
-    with pyghidra.transaction(program, "omp rename"):
+    with pyghidra.transaction(program, "continuum rename"):
         f = program.getFunctionManager().getFunctionAt(address)
         if f is not None:
             f.setName(name, SourceType.USER_DEFINED)
@@ -406,7 +406,7 @@ def comment(t, text, repeatable=False):
     ea = resolve(t)
     program = _program()
     address = _address(ea)
-    with pyghidra.transaction(program, "omp comment"):
+    with pyghidra.transaction(program, "continuum comment"):
         kind = CommentType.REPEATABLE if repeatable else CommentType.EOL
         program.getListing().setComment(address, kind, text)
         f = program.getFunctionManager().getFunctionAt(address)
@@ -425,7 +425,7 @@ def set_type(t, decl):
     address = _address(ea)
     dtm = program.getDataTypeManager()
     declaration = decl.rstrip("; ")
-    with pyghidra.transaction(program, "omp set_type"):
+    with pyghidra.transaction(program, "continuum set_type"):
         f = program.getFunctionManager().getFunctionAt(address)
         if f is not None:
             signature = FunctionSignatureParser(dtm, None).parse(f.getSignature(), declaration)
@@ -445,7 +445,7 @@ def make_function(t):
     ea = resolve(t)
     program = _program()
     address = _address(ea)
-    with pyghidra.transaction(program, "omp make_function"):
+    with pyghidra.transaction(program, "continuum make_function"):
         if program.getListing().getInstructionAt(address) is None:
             cmd = DisassembleCommand(address, None, True)
             if not cmd.applyTo(program):
@@ -586,7 +586,7 @@ def _seed_objc_types(program):
             types.addDataType(TypedefDataType(category, name, pointer), DataTypeConflictHandler.DEFAULT_HANDLER)
             added = True
 
-    with pyghidra.transaction(program, "omp: Objective-C types"):
+    with pyghidra.transaction(program, "continuum: Objective-C types"):
         collections.deque(
             map(add_type, (("ID", VoidDataType.dataType), ("SEL", CharDataType.dataType))), maxlen=0
         )
@@ -621,7 +621,7 @@ def _repair_objc_retain(program):
         function.updateFunction("default", result, List.of(parameter),
                                 FunctionUpdateType.CUSTOM_STORAGE, True, SourceType.ANALYSIS)
 
-    with pyghidra.transaction(program, "omp: Objective-C retain registers"):
+    with pyghidra.transaction(program, "continuum: Objective-C retain registers"):
         collections.deque(map(repair, _iter(program.getFunctionManager().getFunctions(True))), maxlen=0)
 
 
@@ -637,9 +637,9 @@ def _rpc_open(params):
     directory = os.path.dirname(binary)
     project_directory = params["project"]
     name = os.path.basename(binary)
-    # The omp daemon already holds its OS database lock, so only stale project locks
+    # The continuum daemon already holds its OS database lock, so only stale project locks
     # can remain here (e.g. after a worker crash).
-    lock_path = str(ProjectLocator(project_directory, "omp").getProjectLockFile())
+    lock_path = str(ProjectLocator(project_directory, "omp").getProjectLockFile())  # rename:keep
 
     def remove_stale(stale):
         try:
@@ -648,13 +648,13 @@ def _rpc_open(params):
             pass
 
     collections.deque(map(remove_stale, (lock_path, lock_path + "~")), maxlen=0)
-    PROJECT = pyghidra.open_project(project_directory, "omp", create=True)
+    PROJECT = pyghidra.open_project(project_directory, "omp", create=True)  # rename:keep
     if PROJECT.getProjectData().getFile("/" + name) is None:
         with pyghidra.program_loader().project(PROJECT).source(binary).projectFolderPath("/").name(name).load() as results:
             results.save(MONITOR)
     PROGRAM, CONSUMER = pyghidra.consume_program(PROJECT, "/" + name)
-    _DATABASE_PATH = os.path.join(directory, "omp.gpr")
-    with pyghidra.transaction(PROGRAM, "omp: analysis"):
+    _DATABASE_PATH = os.path.join(directory, "continuum.gpr")
+    with pyghidra.transaction(PROGRAM, "continuum: analysis"):
         macho = str(PROGRAM.getExecutableFormat()) == "Mac OS X Mach-O"
         seeded = _seed_objc_types(PROGRAM) if macho and _has_objc_metadata(PROGRAM) else False
         # Revisit old databases whose message analyzer skipped the missing types.
@@ -665,7 +665,7 @@ def _rpc_open(params):
         if macho:
             _repair_objc_retain(PROGRAM)
     if PROGRAM.isChanged():
-        PROGRAM.save("omp: analysis", MONITOR)
+        PROGRAM.save("continuum: analysis", MONITOR)
     FLAT = FlatProgramAPI(PROGRAM)
     NS.clear()
     NS.update({
@@ -715,7 +715,7 @@ def _rpc_exec(params):
     error = None
     tid = None
     try:
-        tid = program.startTransaction("omp exec")
+        tid = program.startTransaction("continuum exec")
         tree = ast.parse(code, _EXEC_FILE, "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -754,7 +754,7 @@ def _rpc_make_function(params):
 
 
 def _rpc_save(params):
-    _program().save("omp", MONITOR)
+    _program().save("continuum", MONITOR)
     return {"idb": _DATABASE_PATH}
 
 
@@ -827,7 +827,7 @@ def _accept_connections():
         except OSError:
             traceback.print_exc()
             return True
-        threading.Thread(target=_read_requests, args=(conn,), name="omp-ghidra-conn", daemon=True).start()
+        threading.Thread(target=_read_requests, args=(conn,), name="continuum-ghidra-conn", daemon=True).start()
 
     unfold(step)
 
@@ -924,7 +924,7 @@ def _close(save):
     try:
         try:
             if PROGRAM is not None and save and PROGRAM.isChanged():
-                PROGRAM.save("omp", MONITOR)
+                PROGRAM.save("continuum", MONITOR)
         finally:
             try:
                 if PROGRAM is not None:
@@ -993,7 +993,7 @@ def _handle(line):
 def main():
     # Ghidra uses monitor cancellation plus a frame-triggered Python interrupt on
     # every platform: POSIX signals alone cannot cancel JVM analysis/decompilation.
-    threading.Thread(target=_accept_connections, name="omp-ghidra-accept", daemon=True).start()
+    threading.Thread(target=_accept_connections, name="continuum-ghidra-accept", daemon=True).start()
     def step():
         try:
             if _terminate:

@@ -1,7 +1,7 @@
-import { parseFlag } from "@oh-my-pi/pi-utils";
+import { parseFlag } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
 import type { Observation, ObservationEntry } from "../tab-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** cmux could not host a browser here: its socket refused the connection, or it opened no browser split. */
 export class CmuxUnavailableError extends ToolError {}
@@ -110,10 +110,10 @@ export function serializeEvalWithEnvelope(fn: string | ((...args: unknown[]) => 
 	return `(() => {
 		try {
 			const __v = (${expr});
-			if (__v && typeof __v.then === "function") return { __ompPromise: true };
-			return { __ompOk: __v === undefined ? null : __v };
+			if (__v && typeof __v.then === "function") return { __continuumPromise: true };
+			return { __continuumOk: __v === undefined ? null : __v };
 		} catch (e) {
-			return { __ompErr: (e && (e.stack || e.message)) || String(e) };
+			return { __continuumErr: (e && (e.stack || e.message)) || String(e) };
 		}
 	})()`;
 }
@@ -124,15 +124,15 @@ export function serializeEvalWithEnvelope(fn: string | ((...args: unknown[]) => 
  */
 export function unwrapEvalEnvelope<R>(value: unknown, label: string): R {
 	if (value && typeof value === "object") {
-		if ("__ompErr" in value && typeof value.__ompErr === "string") {
-			throw new ToolError(`${label} threw a JavaScript exception:\n${value.__ompErr}`);
+		if ("__continuumErr" in value && typeof value.__continuumErr === "string") {
+			throw new ToolError(`${label} threw a JavaScript exception:\n${value.__continuumErr}`);
 		}
-		if ("__ompPromise" in value && value.__ompPromise === true) {
+		if ("__continuumPromise" in value && value.__continuumPromise === true) {
 			throw new ToolError(
 				`${label} returned a Promise, but this surface evaluates synchronously and cannot await it — return a plain value (poll with waitForFunction for async state instead)`,
 			);
 		}
-		if ("__ompOk" in value) return value.__ompOk as R;
+		if ("__continuumOk" in value) return value.__continuumOk as R;
 	}
 	return value as R;
 }
@@ -146,6 +146,6 @@ export function resolveCmuxKind(
 	env: Record<string, string | undefined> = process.env,
 ): CmuxKind | null {
 	const socketPath = env.CMUX_SOCKET_PATH;
-	if (!parseFlag(env.PI_BROWSER_CMUX, options?.settingEnabled ?? true) || !socketPath) return null;
+	if (!parseFlag(env.CONTINUUM_BROWSER_CMUX, options?.settingEnabled ?? true) || !socketPath) return null;
 	return { kind: "cmux", socketPath, password: env.CMUX_SOCKET_PASSWORD || undefined, surface: options?.surface };
 }

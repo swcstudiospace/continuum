@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { closeDb, initDb } from "@oh-my-pi/omp-stats/db";
-import type { SpotlightAgentScope, SpotlightDashboardStats } from "@oh-my-pi/omp-stats/shared-types";
-import { buildSpotlightDashboard } from "@oh-my-pi/omp-stats/spotlight-aggregator";
-import { editedPaths, editFindBlocks, locateFind } from "@oh-my-pi/omp-stats/spotlight-ingest";
-import { getSessionsDir, spillFileName, spillUrl } from "@oh-my-pi/pi-utils";
+import { syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import { closeDb, initDb } from "@swcstudio/continuum-stats/db";
+import type { SpotlightAgentScope, SpotlightDashboardStats } from "@swcstudio/continuum-stats/shared-types";
+import { buildSpotlightDashboard } from "@swcstudio/continuum-stats/spotlight-aggregator";
+import { editedPaths, editFindBlocks, locateFind } from "@swcstudio/continuum-stats/spotlight-ingest";
+import { getSessionsDir, spillFileName, spillUrl } from "@swcstudio/continuum-utils";
 import { type ShapeSpec, SpotlightSessionBuilder } from "./helpers/spotlight-session";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

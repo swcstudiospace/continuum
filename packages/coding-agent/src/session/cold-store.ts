@@ -18,8 +18,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { logger } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Fields shorter than this, as JSON, stay in memory: their accessor would cost about as much. */
 const MIN_STOW_CHARS = 2048;
@@ -103,7 +103,7 @@ export class ColdStore {
 	 */
 	static open(dir: string): ColdStore | undefined {
 		const unlinkOpen = process.platform !== "win32";
-		const file = path.join(unlinkOpen ? dir : os.tmpdir(), `.omp-cold-${process.pid}-${Bun.randomUUIDv7()}`);
+		const file = path.join(unlinkOpen ? dir : os.tmpdir(), `.continuum-cold-${process.pid}-${Bun.randomUUIDv7()}`);
 		let fd: number;
 		try {
 			fd = fs.openSync(file, "wx+", 0o600);

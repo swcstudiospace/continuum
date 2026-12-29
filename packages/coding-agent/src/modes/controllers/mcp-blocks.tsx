@@ -1,7 +1,7 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Transcript blocks the `/mcp` command controller mounts (OAuth prompt, connection spinner, test hint). */
-import { type Accessor, type JSXNode, onCleanup, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { type Accessor, type JSXNode, onCleanup, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { sanitizeMcpStatusText } from "../../mcp/startup-events";
 import { TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import { AnsiText } from "../../ui/transcript/ansi-text";

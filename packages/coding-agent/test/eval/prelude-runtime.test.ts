@@ -1,17 +1,17 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Message } from "@oh-my-pi/pi-ai";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { normalizeModelContextMessages } from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, Message } from "@swcstudio/continuum-ai";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import type { EvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { normalizeModelContextMessages } from "@swcstudio/continuum-coding-agent/utils/image-loading";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 
 const IMAGE_DATA = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
 
@@ -26,14 +26,14 @@ function definition(
 		javascript: `{
 			globalThis.fixture = {
 				version: ${JSON.stringify(version)},
-				invoke: parameters => __omp_prelude__("fixture", parameters),
+				invoke: parameters => __continuum_prelude__("fixture", parameters),
 			};
 		}`,
 		python: `class _FixturePrelude:
     version = ${JSON.stringify(version)}
 
     async def invoke(self, **parameters):
-        return await _omp_prelude("fixture", parameters)
+        return await _continuum_prelude("fixture", parameters)
 
 fixture = _FixturePrelude()
 del _FixturePrelude`,
@@ -194,7 +194,7 @@ print(json.dumps([success.isError, failure["isError"], failure.isError]))`;
 			{ code: "await fixture.invoke({ value: 3 })", out: v2, calls: 2 },
 			{ swap: "none", code: "typeof fixture", out: "undefined", calls: 2 },
 			{ code: "await globalThis.savedFixtureInvoke({ value: 2 })", error: disabled, calls: 2 },
-			{ code: "await __omp_prelude__('missing', {})", error: missing, calls: 2 },
+			{ code: "await __continuum_prelude__('missing', {})", error: missing, calls: 2 },
 		],
 		py: [
 			{
@@ -216,7 +216,7 @@ print(json.dumps([success.isError, failure["isError"], failure.isError]))`;
 				calls: 2,
 			},
 			{ code: "await saved_fixture_invoke(value=2)", error: disabled, calls: 2 },
-			{ code: "await _omp_prelude('missing', {})", error: missing, calls: 2 },
+			{ code: "await _continuum_prelude('missing', {})", error: missing, calls: 2 },
 		],
 	};
 

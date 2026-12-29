@@ -1,8 +1,8 @@
-import type { TerminalDriverOptions } from "@oh-my-pi/pi-tui/driver/index";
-import { encodeTsp, encodeTspJson } from "@oh-my-pi/pi-tui/native/apc";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspEvent, TspNode } from "@oh-my-pi/pi-wire";
+import type { TerminalDriverOptions } from "@swcstudio/continuum-tui/driver/index";
+import { encodeTsp, encodeTspJson } from "@swcstudio/continuum-tui/native/apc";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspEvent, TspNode } from "@swcstudio/continuum-wire";
 import { FakeTern } from "../../../tui/test/native/fake-tern";
 import { Shell } from "../../src/ui/shell/shell";
 
@@ -40,7 +40,7 @@ export interface NativeShellOptions {
 	readonly features?: readonly string[];
 	/** Terminal width in columns (default the peer's 80). */
 	readonly cols?: number;
-	/** Starts the shell on the Tern stream (default: `shell.start` in the `omp.session` role). */
+	/** Starts the shell on the Tern stream (default: `shell.start` in the `continuum.session` role). */
 	readonly start?: (driver: TerminalDriverOptions) => Promise<void>;
 }
 
@@ -66,7 +66,7 @@ export async function nativeShell(shell = new Shell(), options?: NativeShellOpti
 		if (event.type === "tsp" && (event.verb === "r" || event.verb === "e"))
 			term.feed(encodeTsp(event.verb, event.body, event.params));
 	});
-	const start = options?.start ?? (driver => shell.start({ theme: currentTheme, driver, role: "omp.session" }));
+	const start = options?.start ?? (driver => shell.start({ theme: currentTheme, driver, role: "continuum.session" }));
 	await start(term.options);
 	const sf = tern.frames[0]?.sf;
 	if (!shell.native() || !sf || !shell.host?.feature("aside")) throw new Error("The shell did not negotiate Tern");

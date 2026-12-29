@@ -349,7 +349,7 @@ fn unescape_octal(field: &str) -> String {
 	let bytes = field.as_bytes();
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(());
 		}

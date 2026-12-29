@@ -17,7 +17,7 @@
  * request or a forwarded resource subscription reached it, it carries session
  * state and stays up until the unit stops. A restarted upstream starts clean.
  */
-import { isRecord, logger, stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, stableStringifyJson } from "@swcstudio/continuum-utils";
 import type { ChildSpawn, ManagedChild, ManagedChildState, ModuleTunnel, ModuleUnit } from "../../daemon/module";
 import { type MCPTransportKind, MCPTransportError, normalizeMCPTransportError } from "../errors";
 import {
@@ -47,7 +47,7 @@ import {
 	type McpUpstreamStatus,
 	mcpIdentity,
 	mcpPublicIdentity,
-	OmpMeta,
+	ContinuumMeta,
 } from "./contract";
 import type { McpPeer, McpPeerDeps, McpPeerState, McpPeerSubscription, McpRoot, McpUpstreams } from "./peer";
 import { cacheParamsKey, isFresh, MCP_ERA_RECHECK_MS, type McpCacheEntry, type McpStore } from "./store";
@@ -61,7 +61,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type RequestId = string | number;
 
@@ -336,7 +336,7 @@ function sameContent(a: Record<string, unknown>, b: Record<string, unknown>): bo
 function upstreamMeta(meta: Record<string, unknown>): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
 	each(forInKeys(meta), key => {
-		if (key === MCPMeta.progressToken || key.startsWith("omp/")) return;
+		if (key === MCPMeta.progressToken || key.startsWith("continuum/")) return;
 		result[key] = meta[key];
 	});
 	return result;
@@ -775,7 +775,14 @@ export class McpEndpoint implements ModuleUnit {
 				: undefined;
 		let response: unknown;
 		try {
-			const result = await this.#answer(link, method, forwarded, meta[OmpMeta.cache], controller.signal, onProgress);
+			const result = await this.#answer(
+				link,
+				method,
+				forwarded,
+				meta[ContinuumMeta.cache],
+				controller.signal,
+				onProgress,
+			);
 			response = { jsonrpc: "2.0", id, result };
 		} catch (error) {
 			response = errorResponse(id, this.#encode(error));
@@ -819,7 +826,7 @@ export class McpEndpoint implements ModuleUnit {
 				this.#refetch(method, params, key);
 			}
 			const stored = isRecord(entry.result._meta) ? entry.result._meta : undefined;
-			return { ...entry.result, _meta: { ...stored, [OmpMeta.stale]: true } };
+			return { ...entry.result, _meta: { ...stored, [ContinuumMeta.stale]: true } };
 		}
 		this.#served = link;
 		return await this.#join(this.#flight(method, params, key, !mayAskUser(params)), signal, onProgress);

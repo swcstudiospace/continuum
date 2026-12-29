@@ -288,7 +288,7 @@ pub fn get_comp_string(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 /// `t`, whole (UTF-8) characters only.
 pub fn pfxlen(s: &[u8], t: &[u8]) -> usize {
 	let (mut i, mut lasti, mut pending) = (0usize, 0usize, 0u8);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -345,7 +345,7 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 	{
 		i = i + 2 + p + 1;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -357,7 +357,7 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 			} else if at(s, i) == STRING || at(s, i) == QSTRING {
 				i += 1;
 			} else {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < s.len() && matches!(s[i], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
 						return Some(());
 					}
@@ -797,7 +797,7 @@ fn getcurcmd_pos(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 		inwhat:    IN_NOTHING,
 	});
 	let mut s = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let curlincmd = lx.incmdpos();
 		lx.ctxtlex();
 		let tok = lx.tok();
@@ -1013,8 +1013,8 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 		// Parameter expressions: expansion when the cursor ends one.
 		if lst == COMP_EXPAND_COMPLETE {
 			// zsh's do-while over the word.
-			omp_continuum::unfold(|| {
-				omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(q < s.len() && s[q] != STRING) {
 						return Some(());
 					}
@@ -1028,7 +1028,7 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 							lst = COMP_EXPAND;
 						}
 					} else {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(q < s.len() && matches!(s[q], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE))
 							{
 								return Some(());
@@ -1047,7 +1047,7 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 						} else if matches!(sav2, b'?' | b'*' | b'$' | b'-' | b'!' | b'@') {
 							q += 1;
 						} else if sav2.is_ascii_digit() {
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(at(&s, q).is_ascii_digit()) {
 									return Some(());
 								}
@@ -1144,7 +1144,7 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 					let mut s = s;
 					if !compfunc {
 						let mut p = usize::from(matches!(s.first(), Some(&(TILDE | EQUALS))));
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if p >= s.len() {
 								return Some(());
 							}

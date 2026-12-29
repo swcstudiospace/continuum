@@ -2,20 +2,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bu
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import "@oh-my-pi/pi-coding-agent/discovery";
-import { CombinedAutocompleteProvider } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
-import { getWslWindowsHomeCandidate, runHostProbe } from "@oh-my-pi/pi-coding-agent/discovery/agents";
+import "@swcstudio/continuum-coding-agent/discovery";
+import { CombinedAutocompleteProvider } from "@swcstudio/continuum-coding-agent/autocomplete/autocomplete";
+import { getWslWindowsHomeCandidate, runHostProbe } from "@swcstudio/continuum-coding-agent/discovery/agents";
 import {
 	type LoadSkillsOptions,
 	loadSkills,
 	loadSkillsFromDir,
 	parseSkillInvocation,
 	type Skill,
-} from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { SkillProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/skill-protocol";
-import { buildSystemPrompt } from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { SkillProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/skill-protocol";
+import { buildSystemPrompt } from "@swcstudio/continuum-coding-agent/system-prompt";
+import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 const fixturesDir = path.resolve(import.meta.dirname, "fixtures/skills");
@@ -34,7 +34,7 @@ const DISABLE_ALL_BUILTIN_SKILLS = {
 	enableAgentsUser: false,
 	enableAgentsProject: false,
 };
-/** Third-party toggles off, OMP-native agents toggles left at their default (on). */
+/** Third-party toggles off, CONTINUUM-native agents toggles left at their default (on). */
 const THIRD_PARTY_OFF = { enableClaudeProject: false, enablePiUser: false, enablePiProject: false };
 
 /** Loads only `customDirectories`, with every built-in source off. */
@@ -63,9 +63,15 @@ async function copySkill(from: string, to: string): Promise<void> {
 }
 
 // Every provider resolves user-level roots from `os.homedir()` and the agent dir; point both at an
-// empty temp home so real `~/.omp/plugins` and `~/.agents/skills` installs never leak in. Bun fixes
+// empty temp home so real `~/.continuum/plugins` and `~/.agents/skills` installs never leak in. Bun fixes
 // `os.homedir()` at process start on POSIX, so HOME alone is not enough.
-const isolatedEnvKeys = ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const isolatedEnvKeys = [
+	"HOME",
+	"USERPROFILE",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+] as const;
 const originalEnv: Record<string, string | undefined> = Object.fromEntries(
 	isolatedEnvKeys.map(key => [key, process.env[key]]),
 );
@@ -80,7 +86,7 @@ beforeAll(async () => {
 		process.env[key] = isolatedHome;
 		Bun.env[key] = isolatedHome;
 	}
-	setAgentDir(path.join(isolatedHome, ".omp", "agent"));
+	setAgentDir(path.join(isolatedHome, ".continuum", "agent"));
 });
 beforeEach(() => {
 	isolateHomedir();
@@ -150,7 +156,7 @@ describe("skill discovery", () => {
 	});
 
 	it("skips enabled:false skills and hides disable-model-invocation skills (Agent Skills spec)", async () => {
-		await using temp = await TempDir.create("omp-skill-frontmatter-");
+		await using temp = await TempDir.create("continuum-skill-frontmatter-");
 		await writeSkills(temp.path(), {
 			"disabled-skill": "description: Should not be discovered.\nenabled: false",
 			"hidden-by-spec": "description: Hidden via the standard field.\ndisable-model-invocation: true",
@@ -331,7 +337,7 @@ describe("collision handling", () => {
 		expect(same.skills.map(skill => [skill.name, skill.filePath])).toEqual([["calendar", skillFile(first)]]);
 		expect(same.warnings.filter(warning => warning.message.includes("collision"))).toHaveLength(0);
 
-		await using temp = await TempDir.create("omp-skills-mirror-");
+		await using temp = await TempDir.create("continuum-skills-mirror-");
 		await copySkill(skillFile(second), skillFile(temp.join("third")));
 		const across = await loadCustom([first, second, temp.join("third")]);
 		expect(names(across.skills)).toEqual(["calendar", "second/calendar"]);

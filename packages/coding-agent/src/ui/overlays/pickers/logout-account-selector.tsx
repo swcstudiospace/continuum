@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The account picker `/logout` opens once the provider is chosen. Enter uses the primary sign-out action; for
  * providers with separate local sign-out and disconnect actions, only the explicit disconnect revokes access.
  */
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import type { TspPickerAction, TspSpan } from "@oh-my-pi/pi-wire";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import type { TspPickerAction, TspSpan } from "@swcstudio/continuum-wire";
 import type { LogoutAccount, LogoutAccountAction } from "../../../modes/view-model/overlays/logout-account-selector";
 import { closeAction, pickerAction, SelectSheet } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";

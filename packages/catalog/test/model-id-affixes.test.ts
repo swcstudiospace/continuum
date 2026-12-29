@@ -4,7 +4,7 @@ import {
 	getLongestModelLikeIdSegment,
 	getModelLikeIdSegments,
 	stripBracketedModelIdAffixes,
-} from "@oh-my-pi/pi-catalog/identity/id";
+} from "@swcstudio/continuum-catalog/identity/id";
 
 describe("model-like id segments", () => {
 	test.each([

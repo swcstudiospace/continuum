@@ -8,10 +8,10 @@ import {
 	logger,
 	parseFrontmatter,
 	prompt,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { jtdToTypeScript } from "../tools/jtd-to-typescript";
 import { parseCommandArgs, substituteArgs } from "../utils/command-args";
-import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Represents a prompt template loaded from a markdown file
@@ -182,7 +182,7 @@ export interface LoadPromptTemplatesOptions {
 /**
  * Load all prompt templates from:
  * 1. Global: agentDir/prompts/
- * 2. Project: cwd/.omp/prompts/
+ * 2. Project: cwd/.continuum/prompts/
  */
 export async function loadPromptTemplates(options: LoadPromptTemplatesOptions = {}): Promise<PromptTemplate[]> {
 	const resolvedCwd = options.cwd ?? getProjectDir();
@@ -195,7 +195,7 @@ export async function loadPromptTemplates(options: LoadPromptTemplatesOptions = 
 	const globalPromptsDir = options.agentDir ? path.join(options.agentDir, "prompts") : resolvedAgentDir;
 	templates.push(...(await loadTemplatesFromDir(globalPromptsDir, "user")));
 
-	// 2. Load project templates from cwd/.omp/prompts/
+	// 2. Load project templates from cwd/.continuum/prompts/
 	if (isProjectTrusted()) {
 		templates.push(...(await loadTemplatesFromDir(getProjectPromptsDir(resolvedCwd), "project")));
 	}

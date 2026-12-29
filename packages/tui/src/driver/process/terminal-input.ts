@@ -16,8 +16,8 @@ import {
 	MacOSAppearance,
 	restoreConsoleInputMode,
 	startConsoleInputReader,
-} from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
 import { isDarkBackground } from "../caps/color";
 import { detectTerminal } from "../caps/detect";
 import { rawBackspaceIsCtrl, synchronizedOutputOverride } from "../caps/env";
@@ -55,7 +55,7 @@ import {
 	tmuxSessionSpeaksTsp,
 	wrapPassthrough,
 } from "../mux/tmux";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The stdin surface the input half needs (process.stdin satisfies it). */
 export interface TtyInput {
@@ -106,11 +106,11 @@ export interface ProcessInputOptions {
 	readonly isLoopStalled?: () => boolean;
 	/** Runs tmux for the client identity and passthrough lookups. */
 	readonly tmux?: TmuxRunner;
-	/** The Windows console input mode switch (native console only). Default: `@oh-my-pi/pi-natives`. */
+	/** The Windows console input mode switch (native console only). Default: `@swcstudio/continuum-natives`. */
 	readonly consoleMode?: ConsoleMode;
 	/** Reads Windows Terminal's displayed cell aspect from its settings (genuine local WT only). */
 	readonly windowsTerminalCell?: (env: Env, platform: NodeJS.Platform) => Promise<number | null>;
-	/** Starts the macOS appearance fallback watcher (terminals without Mode 2031). Default: `@oh-my-pi/pi-natives`. */
+	/** Starts the macOS appearance fallback watcher (terminals without Mode 2031). Default: `@swcstudio/continuum-natives`. */
 	readonly macAppearance?: MacAppearanceWatcherFactory;
 	readonly decoder?: Omit<InputDecoderOptions, "clock" | "backspaceIsCtrl">;
 }
@@ -236,8 +236,8 @@ const CPR_TIMEOUT_MS = 500;
  * WezTerm sizes emoji presentation selectors only from Unicode 14 on: save its
  * version under our label, switch to 14, and pop back to the label on stop.
  */
-const WEZTERM_UNICODE_PUSH = "\x1b]1337;UnicodeVersion=push omp\x1b\\\x1b]1337;UnicodeVersion=14\x1b\\";
-const WEZTERM_UNICODE_POP = "\x1b]1337;UnicodeVersion=pop omp\x1b\\";
+const WEZTERM_UNICODE_PUSH = "\x1b]1337;UnicodeVersion=push continuum\x1b\\\x1b]1337;UnicodeVersion=14\x1b\\";
+const WEZTERM_UNICODE_POP = "\x1b]1337;UnicodeVersion=pop continuum\x1b\\";
 /** A text-default emoji with its presentation selector: two cells by our width table. */
 const EMOJI_WIDTH_SAMPLE = "\u2714\uFE0F";
 /** Cursor positions the emoji width probe reads (before and after printing the sample). */
@@ -421,7 +421,8 @@ export class ProcessTerminalInput implements TerminalInput {
 		this.#identity = detected.identity;
 		this.#baseline = detected.capabilities;
 		this.#capabilities = this.#baseline;
-		this.#forcedImages = env.PI_FORCE_IMAGE_PROTOCOL !== undefined && env.PI_FORCE_IMAGE_PROTOCOL !== "";
+		this.#forcedImages =
+			env.CONTINUUM_FORCE_IMAGE_PROTOCOL !== undefined && env.CONTINUUM_FORCE_IMAGE_PROTOCOL !== "";
 		this.#size = this.#osSize();
 
 		this.#decoder = new InputDecoder(
@@ -1065,11 +1066,11 @@ export class ProcessTerminalInput implements TerminalInput {
 		// Never behind a multiplexer: it forwards the query but cannot route the reply back to the
 		// pane, so the reply would leak into the pane as text.
 		if (this.#identity.notify === "osc99" && !insideMultiplexer(this.#env)) {
-			this.#notifyProbe = `omp-probe-${nextNotifyProbe++}`;
+			this.#notifyProbe = `continuum-probe-${nextNotifyProbe++}`;
 			out += `\x1b]99;i=${this.#notifyProbe}:p=?;\x1b\\`;
 		}
 		// Glyph Protocol support; never behind a multiplexer (the APC reply cannot route back to the pane).
-		if (this.#env.PI_NO_GLYPH_PROTOCOL !== "1" && !insideMultiplexer(this.#env)) {
+		if (this.#env.CONTINUUM_NO_GLYPH_PROTOCOL !== "1" && !insideMultiplexer(this.#env)) {
 			this.#glyphPhase = "support";
 			out += GLYPH_SUPPORT_QUERY;
 		}
@@ -1092,9 +1093,9 @@ export class ProcessTerminalInput implements TerminalInput {
 	/** Why a TSP `hello` cannot reach the terminal from here, or null when it can. */
 	#tspBlocker(): string | null {
 		const env = this.#env;
-		const override = env.PI_TUI_NATIVE;
-		if (override === "0") return "PI_TUI_NATIVE=0";
-		// Tern's own per-run switch, which its SDKs and agent CLI wrappers honor too; `PI_TUI_NATIVE=1` doesn't override it.
+		const override = env.CONTINUUM_TUI_NATIVE;
+		if (override === "0") return "CONTINUUM_TUI_NATIVE=0";
+		// Tern's own per-run switch, which its SDKs and agent CLI wrappers honor too; `CONTINUUM_TUI_NATIVE=1` doesn't override it.
 		if (env.TERN_TSP === "0") return "TERN_TSP=0";
 		// tmux makes APC bodies the pane title unless the hosting terminal asked for TSP through `@tern-tsp`.
 		if (env.TMUX) {

@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-use omp_vfs::File;
+use continuum_vfs::File;
 
 use super::{Loc, Receiver};
 use crate::rsync::{
@@ -97,7 +97,7 @@ impl<'f> BasisMap<'f> {
 				}
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(filled < size) {
 				return Some(());
 			}
@@ -262,7 +262,7 @@ impl<'f> Output<'f> {
 		let mut start = lead;
 		let mut i = lead;
 		let result = (|| -> io::Result<()> {
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(i < end) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -331,7 +331,7 @@ pub(super) fn punch_hole(file: &File, pos: u64, len: u64) -> io::Result<()> {
 		let (Ok(off), Ok(n)) = (libc::off_t::try_from(pos), libc::off_t::try_from(len)) else {
 			return Err(io::Error::from_raw_os_error(libc::EFBIG));
 		};
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter([libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE, libc::FALLOC_FL_ZERO_RANGE]), |mode| -> io::Result<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter([libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE, libc::FALLOC_FL_ZERO_RANGE]), |mode| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: `fd` is the open descriptor `native` owns for the whole call.
 			if unsafe { libc::fallocate(fd, mode, off, n) } == 0 {
 				let mut f = file;
@@ -347,7 +347,7 @@ pub(super) fn punch_hole(file: &File, pos: u64, len: u64) -> io::Result<()> {
 	f.seek(SeekFrom::Start(pos))?;
 	let zeros = [0u8; 4096];
 	let mut left = len;
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if !(left > 0) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -535,7 +535,7 @@ impl Receiver<'_, '_> {
 				let chunk = CHUNK_SIZE as u64;
 				let mut offset = 0u64;
 				let mut j = chunk;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j < flength) {
 						return Some(());
 					}
@@ -566,7 +566,7 @@ impl Receiver<'_, '_> {
 			}
 		}
 
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			ctx.check_cancel()?;
 			let offset = st.offset;
 			// The literal borrows the decoder: everything below touches other fields only.

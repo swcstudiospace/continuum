@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { Extension, ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { type KeyId } from "@oh-my-pi/pi-coding-agent/config/keybindings/key-id";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { Extension, ExtensionAPI } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { type KeyId } from "@swcstudio/continuum-coding-agent/config/keybindings/key-id";
 import {
 	getKeybindings,
 	KeybindingsManager,
 	setKeybindings,
-} from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { logger } from "@swcstudio/continuum-utils";
 import { noopContextActions, noopExtensionActions } from "./helpers/sdk-bare-session";
 
 const noop = (): void => {};
@@ -84,7 +87,7 @@ describe("extension shortcuts", () => {
 	});
 
 	it("matches an uppercase-letter chord the way it is bound, lowercased", async () => {
-		// A JavaScript extension can pass what the `KeyId` type rejects; omp binds `ctrl+C` as `ctrl+c`.
+		// A JavaScript extension can pass what the `KeyId` type rejects; continuum binds `ctrl+C` as `ctrl+c`.
 		const {
 			runner,
 			apis: [, second],

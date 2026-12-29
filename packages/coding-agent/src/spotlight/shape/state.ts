@@ -1,9 +1,9 @@
-import { messageEstimateVersion } from "@oh-my-pi/pi-agent-core/compaction/message-cache";
-import type { Message } from "@oh-my-pi/pi-ai";
+import { messageEstimateVersion } from "@swcstudio/continuum-agent-core/compaction/message-cache";
+import type { Message } from "@swcstudio/continuum-ai";
 import { messageTexts } from "../context";
 import type { CallContext, ShapedTool } from "../types";
 import { identifiers, norm, pairKey, WITNESS_CHARS, words } from "./lines";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What of the model's context a result's lines are checked against before they collapse as shown before. */
 export interface Seen {

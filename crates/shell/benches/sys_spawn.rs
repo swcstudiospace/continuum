@@ -9,7 +9,7 @@
 //! - `posix_spawn_pumped`: `posix_spawn` with stdout pumped into an engine file
 //!   (pump thread + completion on drain).
 //!
-//! Run: `cango bench -p omp-shell --bench sys_spawn`.
+//! Run: `cango bench -p continuum-shell --bench sys_spawn`.
 //! Reports median and p99 after untimed warmup, like the engine benches.
 
 #[cfg(unix)]
@@ -29,7 +29,7 @@ mod unix {
 	};
 
 	use bstr::{BString, ByteSlice};
-	use omp_shell::{
+	use continuum_shell::{
 		bash::{
 			CmdTag, EnvView, ExitStatus, ExtProc, File, FileKind, JobId, OsHandle, PgroupSpec, RunId,
 			SigSet, SpawnSpec, StdioSpec, Vpid,
@@ -92,7 +92,7 @@ mod unix {
 	}
 
 	fn process_umask() -> u32 {
-		omp_builtins::read_process_umask().expect("read process umask")
+		continuum_builtins::read_process_umask().expect("read process umask")
 	}
 
 	fn spec<'a>(argv: &'a [BString], env: &'a EnvView, umask: u32, out: StdioSpec) -> SpawnSpec<'a> {
@@ -109,7 +109,7 @@ mod unix {
 			umask,
 			sigmask_ign: SigSet::EMPTY,
 			rlimits: &[],
-			lineage: omp_shell::bash::Lineage::default(),
+			lineage: continuum_shell::bash::Lineage::default(),
 			redirs: None,
 			ctty: None,
 		}

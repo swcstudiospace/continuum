@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Message, Model } from "@oh-my-pi/pi-ai";
+import { type AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Message, Model } from "@swcstudio/continuum-ai";
 import {
 	AggregationTemporality,
 	type DataPoint,
@@ -10,17 +10,20 @@ import {
 	MeterProvider,
 	PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EVAL_STATE_CONTEXT_TYPE } from "@oh-my-pi/pi-coding-agent/eval/state";
-import { ComposerPredictionController } from "@oh-my-pi/pi-coding-agent/modes/controllers/composer-prediction-controller";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EVAL_STATE_CONTEXT_TYPE } from "@swcstudio/continuum-coding-agent/eval/state";
+import { ComposerPredictionController } from "@swcstudio/continuum-coding-agent/modes/controllers/composer-prediction-controller";
 import {
 	parseComposerPrediction,
 	parseComposerPredictions,
-} from "@oh-my-pi/pi-coding-agent/session/composer-prediction";
-import type { EphemeralTurnOptions, EphemeralTurnResult } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createRoot, effect } from "@oh-my-pi/pi-tui";
-import { getHistoryDbPath, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/composer-prediction";
+import type {
+	EphemeralTurnOptions,
+	EphemeralTurnResult,
+} from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createRoot, effect } from "@swcstudio/continuum-tui";
+import { getHistoryDbPath, TempDir } from "@swcstudio/continuum-utils";
 import { Composer } from "../src/ui/composer/composer";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
@@ -306,7 +309,7 @@ describe("ComposerPredictionController", () => {
 				purpose: "composer-prediction",
 				parentId: firstLeafId,
 				usage: expect.objectContaining({ input: 10, output: 5 }),
-				// Kept for `omp stats`, marked so a resume does not revive it.
+				// Kept for `continuum stats`, marked so a resume does not revive it.
 				completion: { reply: "too late", offered: false },
 			}),
 		]);
@@ -395,7 +398,7 @@ describe("ComposerPredictionController", () => {
 });
 
 describe("composer prediction history", () => {
-	const dirs = useTempAgentDir("omp-composer-prediction-history-");
+	const dirs = useTempAgentDir("continuum-composer-prediction-history-");
 
 	function readOffers() {
 		using db = new Database(getHistoryDbPath(dirs.dir), { readonly: true });
@@ -703,7 +706,9 @@ describe("ComposerPredictionController metrics", () => {
 		failed.controller.request();
 		await failed.fail(0, new Error("overloaded"));
 
-		expect(await metrics.counts("omp.composer.prediction.requests", "omp.composer.prediction.outcome")).toEqual({
+		expect(
+			await metrics.counts("continuum.composer.prediction.requests", "continuum.composer.prediction.outcome"),
+		).toEqual({
 			offered: 2,
 			skipped: 1,
 			stale: 1,
@@ -712,19 +717,25 @@ describe("ComposerPredictionController metrics", () => {
 			error: 1,
 		});
 		const model = "anthropic/claude-sonnet-4-5";
-		expect(await metrics.histogram("omp.composer.prediction.duration")).toEqual(
+		expect(await metrics.histogram("continuum.composer.prediction.duration")).toEqual(
 			expect.arrayContaining([
 				{
-					"omp.composer.prediction.outcome": "offered",
-					"omp.composer.prediction.model": model,
-					"omp.composer.prediction.choices": 1,
+					"continuum.composer.prediction.outcome": "offered",
+					"continuum.composer.prediction.model": model,
+					"continuum.composer.prediction.choices": 1,
 					count: 2,
 				},
-				{ "omp.composer.prediction.outcome": "timeout", "omp.composer.prediction.model": model, count: 1 },
+				{
+					"continuum.composer.prediction.outcome": "timeout",
+					"continuum.composer.prediction.model": model,
+					count: 1,
+				},
 			]),
 		);
 		// Nothing was painted, so nothing was shown.
-		expect(await metrics.counts("omp.composer.prediction.shown", "omp.composer.prediction.model")).toEqual({});
+		expect(
+			await metrics.counts("continuum.composer.prediction.shown", "continuum.composer.prediction.model"),
+		).toEqual({});
 		await metrics.shutdown();
 	});
 
@@ -741,7 +752,9 @@ describe("ComposerPredictionController metrics", () => {
 		stale.advance("something else");
 		stale.paint();
 
-		expect(await metrics.counts("omp.composer.prediction.shown", "omp.composer.prediction.model")).toEqual({
+		expect(
+			await metrics.counts("continuum.composer.prediction.shown", "continuum.composer.prediction.model"),
+		).toEqual({
 			"anthropic/claude-sonnet-4-5": 1,
 		});
 		await metrics.shutdown();
@@ -788,15 +801,19 @@ describe("ComposerPredictionController metrics", () => {
 
 		const model = "anthropic/claude-sonnet-4-5";
 		// Every shown prediction resolves exactly once.
-		expect(await metrics.counts("omp.composer.prediction.shown", "omp.composer.prediction.model")).toEqual({
+		expect(
+			await metrics.counts("continuum.composer.prediction.shown", "continuum.composer.prediction.model"),
+		).toEqual({
 			[model]: 4,
 		});
-		expect(await metrics.counts("omp.composer.prediction.resolved", "omp.composer.prediction.result")).toEqual({
+		expect(
+			await metrics.counts("continuum.composer.prediction.resolved", "continuum.composer.prediction.result"),
+		).toEqual({
 			accepted: 1,
 			ignored: 3,
 		});
-		expect(await metrics.histogram("omp.composer.prediction.accept.delay")).toEqual([
-			{ "omp.composer.prediction.model": model, "omp.composer.prediction.choices": 1, count: 1 },
+		expect(await metrics.histogram("continuum.composer.prediction.accept.delay")).toEqual([
+			{ "continuum.composer.prediction.model": model, "continuum.composer.prediction.choices": 1, count: 1 },
 		]);
 		await metrics.shutdown();
 	});
@@ -826,34 +843,36 @@ describe("ComposerPredictionController metrics", () => {
 		ignored.paint();
 		ignored.controller.cancel();
 
-		expect(await metrics.counts("omp.composer.prediction.shown", "omp.composer.prediction.choices")).toEqual({
+		expect(
+			await metrics.counts("continuum.composer.prediction.shown", "continuum.composer.prediction.choices"),
+		).toEqual({
 			"2": 1,
 			"3": 1,
 			"4": 1,
 		});
 		const model = "anthropic/claude-sonnet-4-5";
-		const resolved = await metrics.series("omp.composer.prediction.resolved");
+		const resolved = await metrics.series("continuum.composer.prediction.resolved");
 		expect(resolved).toHaveLength(3);
 		expect(resolved).toEqual(
 			expect.arrayContaining([
 				{
-					"omp.composer.prediction.result": "accepted",
-					"omp.composer.prediction.model": model,
-					"omp.composer.prediction.choices": 3,
-					"omp.composer.prediction.rank": 1,
+					"continuum.composer.prediction.result": "accepted",
+					"continuum.composer.prediction.model": model,
+					"continuum.composer.prediction.choices": 3,
+					"continuum.composer.prediction.rank": 1,
 					value: 1,
 				},
 				{
-					"omp.composer.prediction.result": "accepted",
-					"omp.composer.prediction.model": model,
-					"omp.composer.prediction.choices": 2,
-					"omp.composer.prediction.rank": 1,
+					"continuum.composer.prediction.result": "accepted",
+					"continuum.composer.prediction.model": model,
+					"continuum.composer.prediction.choices": 2,
+					"continuum.composer.prediction.rank": 1,
 					value: 1,
 				},
 				{
-					"omp.composer.prediction.result": "ignored",
-					"omp.composer.prediction.model": model,
-					"omp.composer.prediction.choices": 4,
+					"continuum.composer.prediction.result": "ignored",
+					"continuum.composer.prediction.model": model,
+					"continuum.composer.prediction.choices": 4,
 					value: 1,
 				},
 			]),

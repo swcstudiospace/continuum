@@ -11,7 +11,7 @@ use std::{
 
 use clap::ArgMatches;
 use memchr::memrchr_iter;
-use omp_vfs::File;
+use continuum_vfs::File;
 use thiserror::Error;
 use uucore::{display::Quotable, line_ending::LineEnding};
 
@@ -181,7 +181,7 @@ fn process_num_block(
 	let mut multiplier = None;
 	let mut line_multiplier: usize = 1;
 	let mut c = last_char;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match c {
 			// we want to preserve order
 			// this also saves us 1 heap allocation
@@ -353,7 +353,7 @@ impl TakeAllBuffer {
 	fn fill_buffer(&mut self, reader: &mut impl Read) -> std::io::Result<usize> {
 		self.buffer.resize(BUF_SIZE, 0);
 		self.start_index = 0;
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			match reader.read(&mut self.buffer[..]) {
 				Ok(n) => {
 					self.buffer.truncate(n);
@@ -429,8 +429,8 @@ pub(super) fn copy_all_but_n_bytes(
 	let mut empty_buffer_pool: Vec<TakeAllBuffer> = vec![];
 	let mut buffered_bytes: usize = 0;
 	let mut total_bytes_copied = 0;
-	omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
-		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 			// Try to buffer at least enough to write the entire first buffer.
 			let front_buffer = buffers.front();
 			if let Some(front_buffer) = front_buffer
@@ -585,9 +585,9 @@ pub(super) fn copy_all_but_n_lines<R: Read, W: Write>(
 	let mut buffered_terminated_lines: usize = 0;
 	let mut empty_buffers = vec![];
 	let mut total_bytes_copied = 0;
-	omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 		// Try to buffer enough such that we can write out the entire first buffer.
-		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> {
 			// First check if we have enough lines buffered that we can write out the entire
 			// front buffer. If so, break.
 			let front_buffer = buffers.front();
@@ -1065,7 +1065,7 @@ fn consumes_separate_value(token: &str) -> bool {
 		return false;
 	};
 	let mut chars = cluster.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match c {
 			// Value-taking shorts: a trailing `-n`/`-c` consumes the next
@@ -1275,7 +1275,7 @@ where
 	let mut check_last_byte_first_loop = true;
 	let mut bytes_remaining_to_search = file_size;
 
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<u64>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<u64>> {
 		// the casts here are ok, `buffer.len()` should never be above a few k
 		let bytes_to_read_this_loop = bytes_remaining_to_search.min(buffer.len().try_into().unwrap());
 		let read_start_offset = bytes_remaining_to_search - bytes_to_read_this_loop;
@@ -1304,7 +1304,7 @@ where
 			}
 		}
 
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(memrchr_iter(separator, &buffer[..])), |separator_offset| -> io::Result<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(memrchr_iter(separator, &buffer[..])), |separator_offset| -> io::Result<std::ops::ControlFlow<_>> {
 			lines += 1;
 			if lines == n + 1 {
 				input.rewind()?;

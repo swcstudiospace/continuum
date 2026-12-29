@@ -1,5 +1,5 @@
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
-import type { VcsNumstatEntry } from "@oh-my-pi/pi-natives";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
+import type { VcsNumstatEntry } from "@swcstudio/continuum-natives";
 import type { ConventionalDetail } from "./types";
 
 export function extractToolCall(message: AssistantMessage, name: string): ToolCall | undefined {

@@ -1,5 +1,5 @@
-import { providerBaseUrl } from "@oh-my-pi/pi-catalog/compat/providers";
-import { ptree } from "@oh-my-pi/pi-utils";
+import { providerBaseUrl } from "@swcstudio/continuum-catalog/compat/providers";
+import { ptree } from "@swcstudio/continuum-utils";
 import { ProviderHttpError } from "../error/classes";
 import type {
 	CredentialRankingStrategy,

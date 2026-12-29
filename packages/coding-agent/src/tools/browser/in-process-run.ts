@@ -4,7 +4,7 @@
  * Guest promise rejections are attributed to the run whose guest file appears in their stack.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { logger, postmortem } from "@swcstudio/continuum-utils";
 import { JsRuntime, type RuntimeHooks } from "../../eval/js/shared/runtime";
 import { callSessionTool } from "../../eval/js/tool-bridge";
 import type { ToolSession } from "../index";
@@ -22,7 +22,7 @@ import { ToolAbortError, ToolError, throwIfAborted } from "../tool-errors";
 import { cloneSafe, describeThrown, RunOutput } from "./run-output";
 import { materializeTabCallArgs, type ParsedTabCall, parseTabCall, type TabCallStep } from "./tab-call";
 import type { RunResultOk, ScreenshotResult, SessionSnapshot } from "./tab-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What a tab facade may use while one run is active. */
 export interface InProcessRunContext {

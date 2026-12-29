@@ -87,10 +87,10 @@ export function adaptDesktopSession(NativeDesktopSession, addon = nativeAddonSta
  */
 function outdatedAddonMessage(missing, addon) {
 	const loaded = addon
-		? ` Loaded ${addon.path} (${addon.version ? `@oh-my-pi/pi-natives@${addon.version}` : "no release stamp"}; this host is @${addon.packageVersion}).`
+		? ` Loaded ${addon.path} (${addon.version ? `@swcstudio/continuum-natives@${addon.version}` : "no release stamp"}; this host is @${addon.packageVersion}).`
 		: "";
 	return (
 		`Unsupported: the desktop native addon is older than this host (missing ${missing.join(", ")}).${loaded} ` +
-		"Rebuild it with `bun run build:native` from the repository root, or reinstall omp; computer use stays unavailable until then."
+		"Rebuild it with `bun run build:native` from the repository root, or reinstall continuum; computer use stays unavailable until then."
 	);
 }

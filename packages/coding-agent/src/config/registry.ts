@@ -23,7 +23,7 @@
  * Declaration order is significant: the settings panel lists a tab's settings in registration order
  * (sections follow `TAB_GROUPS`), and `config/all-settings.ts` imports every domain in that order.
  */
-import { logger, parseFlag } from "@oh-my-pi/pi-utils";
+import { logger, parseFlag } from "@swcstudio/continuum-utils";
 import type { AnyUiMetadata, SubmenuOption, UiBase } from "./settings-defs";
 import type { SettingProvenance, Settings } from "./settings";
 import {
@@ -35,7 +35,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Definitions
@@ -120,7 +120,7 @@ interface DefinitionBase {
 	protocolDefault?: readonly ProtocolHost[];
 	/**
 	 * The prepaint frame (`modes/startup-composer.ts`) draws this setting from the last launch's
-	 * startup cache before settings load, so a `--config` / `PI_CONFIG_FILES` overlay configuring it
+	 * startup cache before settings load, so a `--config` / `CONTINUUM_CONFIG_FILES` overlay configuring it
 	 * skips that frame (`overlaysKeepPrepaint`). Declare it only in `modes/settings.ts`: the CLI loads
 	 * that module alone to find these.
 	 */
@@ -663,7 +663,7 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
 	}
 
 	/**
-	 * Parses user- or agent-supplied text (`omp config set`, `write cfg://…`) into a value of this
+	 * Parses user- or agent-supplied text (`continuum config set`, `write cfg://…`) into a value of this
 	 * setting's type. Booleans accept true/false, yes/no, on/off, 1/0; arrays and records take JSON;
 	 * strings and enums accept bare text or a JSON-quoted string.
 	 *

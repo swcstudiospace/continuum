@@ -4,13 +4,13 @@
  * marks, keys at the row's end, details muted under the label, the program's
  * `active` row on the selection band, disabled rows dim.
  */
-import type { TspMenuItem, TspMenuProps } from "@oh-my-pi/pi-wire";
+import type { TspMenuItem, TspMenuProps } from "@swcstudio/continuum-wire";
 import type { Theme } from "../../theme/contract";
 import { spaces, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import "../widgets/menu";
 import { keycaps } from "./button";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A menu row that can be chosen. */
 export type MenuRow = Extract<TspMenuItem, { id: string }>;

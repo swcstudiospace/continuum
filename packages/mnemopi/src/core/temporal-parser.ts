@@ -1,5 +1,5 @@
 import { parseQueryTime, type QueryTime } from "../util/datetime";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 export type DatePrecision = "day" | "week" | "month" | "year" | "relative" | "unknown";
 export type ParsedNaturalDate = [eventDate: Date, precision: Exclude<DatePrecision, "unknown">, temporalTags: string[]];

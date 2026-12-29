@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
 import {
 	demangleSymbol,
 	parseSampleProfile,
 	renderSampleProfile,
-} from "@oh-my-pi/pi-coding-agent/utils/sample-profile";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/utils/sample-profile";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { profileSession, resultText, testProfileReads } from "./helpers/Ucodingagen27";
 
 const BOX_MEASURE = "_RNvNtCsfMEenOU8j5j_11slab_kernel6layout11box_measure";
@@ -133,7 +133,7 @@ testProfileReads({
 });
 
 it("spills an oversized summary to an artifact instead of a :N continuation into the file", async () => {
-	using tmp = TempDir.createSync("omp-sample-profile-");
+	using tmp = TempDir.createSync("continuum-sample-profile-");
 	const tmpDir = tmp.path();
 	const threads = Array.from({ length: 200 }, (_, t) => [
 		`    100 Thread_${t}: worker-${t}`,

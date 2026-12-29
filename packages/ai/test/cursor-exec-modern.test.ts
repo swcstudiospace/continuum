@@ -6,10 +6,15 @@ import {
 	handleServerMessage,
 	processInteractionUpdate,
 	type ToolCallState,
-} from "@oh-my-pi/pi-ai/providers/cursor";
-import type { AssistantMessage, CursorExecHandlers, TextContent, ToolResultMessage } from "@oh-my-pi/pi-ai/types";
-import { kCursorExecResolved, setStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-ai/providers/cursor";
+import type {
+	AssistantMessage,
+	CursorExecHandlers,
+	TextContent,
+	ToolResultMessage,
+} from "@swcstudio/continuum-ai/types";
+import { kCursorExecResolved, setStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import {
 	type AgentClientMessage,
 	AgentClientMessageSchema,
@@ -69,8 +74,8 @@ import {
 	type ToolCall,
 	ToolCallSchema,
 	WebFetchAllowlistPrecheckArgsSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 import { cursorAssistant, cursorBlockState } from "./helpers/tai9";
 
 type ExecMessage = ExecServerMessage["message"];
@@ -285,7 +290,7 @@ describe("Cursor stream teardown", () => {
 		// A connect-SCM block arrives with complete `arguments` and never feeds the streamed
 		// partial-JSON buffer; reparsing every open block on teardown erased exactly those args.
 		const run = interaction();
-		const block = run.start("envelope-a", scmCall("inner-id", { repo: ["can1357", "oh-my-pi"] }));
+		const block = run.start("envelope-a", scmCall("inner-id", { repo: ["can1357", "continuum"] }));
 		const argsBeforeTeardown = block.arguments;
 		expect(argsBeforeTeardown).not.toEqual({});
 
@@ -845,11 +850,11 @@ describe("Cursor modern exec frames: server-resolved tool calls leave a paired b
 
 	it("reads the connectScm repository out of the target oneof, not a flat field", () => {
 		const { output, results } = connectScm(
-			scmCall("call-scm-1", { repo: ["can1357", "oh-my-pi"], result: scmSuccess }),
+			scmCall("call-scm-1", { repo: ["can1357", "continuum"], result: scmSuccess }),
 		);
 		const blocks = toolBlocks(output);
 		expect(blocks).toMatchObject([
-			{ id: "call-scm-1", name: "connect_scm", arguments: { owner: "can1357", repo: "oh-my-pi" } },
+			{ id: "call-scm-1", name: "connect_scm", arguments: { owner: "can1357", repo: "continuum" } },
 		]);
 		expect(blocks[0][kCursorExecResolved]).toBe(true);
 		expect(results.map(r => r.toolCallId)).toEqual(["call-scm-1"]);

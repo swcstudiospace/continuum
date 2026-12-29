@@ -22,7 +22,7 @@ import {
 } from "./art";
 import { el, skipMotion } from "./dom";
 import type { Point } from "./motion";
-import { type Break, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Path corners kept; a denser path loses its far end first. */
 const CORNERS = 64;

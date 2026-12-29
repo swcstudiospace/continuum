@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 import { FLASH, MINI, SONNET, sel, turn, useRetryFallbackHarness } from "./helpers/retry-fallback-harness";
 

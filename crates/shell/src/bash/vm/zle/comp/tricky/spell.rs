@@ -152,7 +152,7 @@ pub fn spckword(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, cmd: bool, k: SpK) -> WResu
 		}
 	}
 	let mut t = usize::from(matches!(s[0], TILDE | EQUALS | STRING));
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if t >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -277,7 +277,7 @@ fn word_part(zw: &mut Zw<'_, '_>, sc: Box<Scratch>, mut job: Job, k: SpK) -> WRe
 
 /// The rest of `spckword`, over the host's file-system answers.
 fn fs_part(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, job: Job, k: SpK) -> WResult {
-	let outcome = omp_continuum::unfold(|| {
+	let outcome = continuum_kernel::unfold(|| {
 		let res = {
 			let sc_ref = &sc;
 			let mut look = |p: &Probe| probe::cached(sc_ref, p).cloned();
@@ -525,8 +525,8 @@ fn spname(fs: &mut Fs<'_>, oldname: &[u8], job: &Job) -> Ans<Option<Vec<u8>>> {
 	let mut new: Vec<u8> = Vec::new();
 	let mut old = 0;
 	let (mut bestdist, mut maxthresh) = (0, 0);
-	omp_continuum::try_unfold(|| -> Ans<std::ops::ControlFlow<Option<Vec<u8>>>> {
-		omp_continuum::unfold(|| {
+	continuum_kernel::try_unfold(|| -> Ans<std::ops::ControlFlow<Option<Vec<u8>>>> {
+		continuum_kernel::unfold(|| {
 			if at(oldname, old) != b'/' {
 				return Some(());
 			}
@@ -538,7 +538,7 @@ fn spname(fs: &mut Fs<'_>, oldname: &[u8], job: &Job) -> Ans<Option<Vec<u8>>> {
 			return Ok(std::ops::ControlFlow::Break(Some(std::mem::take(&mut new))));
 		}
 		let start = old;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(old < oldname.len() && oldname[old] != b'/') {
 				return Some(());
 			}
@@ -587,7 +587,7 @@ fn mindist(
 	let mut d = 100;
 	let mut best = Vec::new();
 	if let Some(names) = fs.readdir(&unmetafy(dir))? {
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(names),
 			|fname| -> Ans<std::ops::ControlFlow<_>> {
 				let fname = metafy(&fname);
@@ -624,7 +624,7 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 0;
 	}
 	let (mut p, mut q) = (0, 0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(p < s.len() && at(s, p).eq_ignore_ascii_case(&at(t, q))) {
 			return Some(());
 		}
@@ -639,7 +639,7 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 200;
 	}
 	let (mut p, mut q) = (0, 0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(p < s.len() && q < t.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -676,7 +676,7 @@ pub fn spdist(s: &[u8], t: &[u8], thresh: i32, dvorak: bool) -> i32 {
 		return 2;
 	}
 	let (mut p, mut q) = (0, 0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(p < s.len() && q < t.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

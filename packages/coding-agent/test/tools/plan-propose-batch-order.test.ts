@@ -8,16 +8,16 @@ import {
 	type AgentTool,
 	type AgentToolContext,
 	agentLoop,
-} from "@oh-my-pi/pi-agent-core";
-import { type } from "@oh-my-pi/omptype";
-import type { Message, ToolCall } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { earlierCalls, OBSERVED_BY } from "@oh-my-pi/pi-coding-agent/tools/earlier-calls";
-import { specialToolCommands } from "@oh-my-pi/pi-coding-agent/tools/resolve";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import type { Message, ToolCall } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { earlierCalls, OBSERVED_BY } from "@swcstudio/continuum-coding-agent/tools/earlier-calls";
+import { specialToolCommands } from "@swcstudio/continuum-coding-agent/tools/resolve";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const directories: string[] = [];
 

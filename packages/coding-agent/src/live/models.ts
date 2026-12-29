@@ -2,13 +2,13 @@
  * The voice models a live call can run on, and the rows the call panel's picker offers of them.
  * They speak for the call only: the work it hands over runs on the session's own model.
  */
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import { LIVE_MODEL } from "./protocol";
 import { STENCIL_LIVE_MODEL } from "./public-protocol";
 import type { LiveRoute } from "./routes";
 import type { LiveProvider } from "./transport";
 import { STENCIL_VOICE_MODEL } from "./voice-protocol";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** A voice model as the settings and the call panel show it. */
 interface LiveVoiceModelInfo {

@@ -170,7 +170,7 @@ fn history_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
 	let mut n = n;
-	let found = omp_continuum::unfold(|| {
+	let found = continuum_kernel::unfold(|| {
 		let Some(j) = h.movehistent(i, dir, flags) else {
 			return Some(false);
 		};
@@ -239,7 +239,7 @@ fn history_beginning_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
 	let mut n = n;
-	let found = omp_continuum::unfold(|| {
+	let found = continuum_kernel::unfold(|| {
 		let Some(j) = h.movehistent(i, dir, flags) else {
 			return Some(false);
 		};
@@ -324,7 +324,7 @@ pub fn downlineorsearch(zw: &mut Zw<'_, '_>) -> WResult {
 /// before ring position `i`, that is the same as the buffer.
 fn infernexthist(ed: &Editor, h: &Hist, i: usize) -> Option<usize> {
 	let mut j = h.movehistent(i, -2, HIST_FOREIGN);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match j {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match j {
 		Some(k) => {
 			if zlinecmp(&zt_at(ed, h, k), &ed.line) == 0 {
 				return Some(std::ops::ControlFlow::Break(h.movehistent(k, 1, HIST_FOREIGN)));
@@ -397,7 +397,7 @@ fn strtol10(s: &[u8]) -> i64 {
 		i += 1;
 	}
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(d) => {
 			v = v.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
 			i += 1;
@@ -479,7 +479,7 @@ pub fn insertlastword(zw: &mut Zw<'_, '_>) -> WResult {
 		(Some(line_words(ed, &h)), None)
 	} else {
 		let mut he = h.index_of(evhist);
-		omp_continuum::unfold(|| match he {
+		continuum_kernel::unfold(|| match he {
 			Some(i) if histstep == -1 && !more_args && h.words_at(i).is_empty() => {
 				evhist = h.addhistnum(evhist, histstep, HIST_FOREIGN);
 				he = h.index_of(evhist);
@@ -645,7 +645,7 @@ fn visrch_cmd(zw: &mut Zw<'_, '_>, mut r: ViRead, got: Got) -> WResult {
 			r.sbuf.pop();
 		},
 		b"backward-kill-word" | b"vi-backward-kill-word" => {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(r.sbuf.last().is_some_and(|&c| iblank(c))) {
 					return Some(());
 				}
@@ -654,7 +654,7 @@ fn visrch_cmd(zw: &mut Zw<'_, '_>, mut r: ViRead, got: Got) -> WResult {
 			});
 			if let Some(&c) = r.sbuf.last() {
 				if iident(c) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(r.sbuf.last().is_some_and(|&c| iident(c))) {
 							return Some(());
 						}
@@ -662,7 +662,7 @@ fn visrch_cmd(zw: &mut Zw<'_, '_>, mut r: ViRead, got: Got) -> WResult {
 						None
 					});
 				} else {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(r.sbuf.last().is_some_and(|&c| !iident(c) && !iblank(c))) {
 							return Some(());
 						}
@@ -732,7 +732,7 @@ fn vi_repeat(zw: &mut Zw<'_, '_>) -> i32 {
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match h.movehistent(i, sense, flags) {
+		continuum_kernel::unfold(|| match h.movehistent(i, sense, flags) {
 			Some(j) => {
 				i = j;
 				if skip_dup(nodups, &h, i) {

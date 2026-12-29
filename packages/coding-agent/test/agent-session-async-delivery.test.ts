@@ -6,43 +6,46 @@
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import * as autoBackground from "@oh-my-pi/pi-coding-agent/async/auto-background";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { LineJournal, runJobOutputs } from "@oh-my-pi/pi-coding-agent/async/job-output";
-import { collectElapsedTails, tailCursors } from "@oh-my-pi/pi-coding-agent/async/wait-output";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { DaemonCompletionEvent } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { AcpAgent } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-agent";
-import { MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { ArtifactManager } from "@oh-my-pi/pi-coding-agent/session/artifacts";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import * as autoBackground from "@swcstudio/continuum-coding-agent/async/auto-background";
+import type { AsyncJob } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { LineJournal, runJobOutputs } from "@swcstudio/continuum-coding-agent/async/job-output";
+import { collectElapsedTails, tailCursors } from "@swcstudio/continuum-coding-agent/async/wait-output";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { DaemonCompletionEvent } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { AcpAgent } from "@swcstudio/continuum-coding-agent/modes/acp/acp-agent";
+import { MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { ArtifactManager } from "@swcstudio/continuum-coding-agent/session/artifacts";
 import {
 	ASYNC_INLINE_RESULT_MAX_CHARS,
 	type AsyncResultDetails,
 	type AsyncResultEntry,
 	buildAsyncResultBatchMessage,
 	buildTanResultMessages,
-} from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { type CustomMessage, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { formatTaskResultSummary, INLINE_OUTPUT_CHARS } from "@oh-my-pi/pi-coding-agent/task/result-summary";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { formatOutputNotice, type OutputMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { AgentSideConnection, SessionNotification } from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { type CustomMessage, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { formatTaskResultSummary, INLINE_OUTPUT_CHARS } from "@swcstudio/continuum-coding-agent/task/result-summary";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { formatOutputNotice, type OutputMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { AgentSideConnection, SessionNotification } from "@swcstudio/continuum-utils/acp";
 import "../src/ui/styles/messages";
 import { printRows } from "../src/ui/print-rows";
 import { AsyncResult } from "../src/ui/transcript/messages/async-cards";

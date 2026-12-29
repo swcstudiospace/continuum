@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import * as path from "node:path";
 import type { BlobDestinationId } from "../src/blob-broker/destinations";
 import type { BlobUploadRequest } from "../src/blob-broker/publication";
@@ -68,7 +68,7 @@ describe("self-hosted uploader wire contracts", () => {
 	});
 
 	it("does not corrupt FTP command stdin or mis-map the remote path to its public URL", async () => {
-		await using dir = TempDir.createSync("omp-ftp-uploader-");
+		await using dir = TempDir.createSync("continuum-ftp-uploader-");
 		const temp = dir.path();
 		const argsFile = path.join(temp, "args");
 		const bodyFile = path.join(temp, "body");
@@ -119,7 +119,7 @@ fs.writeFileSync(${JSON.stringify(bodyFile)}, new Uint8Array(await Bun.stdin.arr
 	});
 
 	it("kills a stalled FTP upload command once its timeout elapses", async () => {
-		await using dir = TempDir.createSync("omp-ftp-stall-");
+		await using dir = TempDir.createSync("continuum-ftp-stall-");
 		const temp = dir.path();
 		const executable = await compileFakeExecutable(
 			temp,
@@ -145,7 +145,7 @@ fs.writeFileSync(${JSON.stringify(bodyFile)}, new Uint8Array(await Bun.stdin.arr
 	});
 
 	it("does not mis-map an encoded shared-folder path or write outside its configured subtree", async () => {
-		await using dir = TempDir.createSync("omp-shared-uploader-");
+		await using dir = TempDir.createSync("continuum-shared-uploader-");
 		const root = dir.path();
 		const uploader = requiredUploader(
 			createSelfHostedUploader(
@@ -353,7 +353,7 @@ const legacyCases: LegacyCase[] = [
 		endpoint: "https://replacement.test/puush",
 		credentials: { apiKey: "puush-key" },
 		field: "f",
-		fields: { k: "puush-key", z: "omp" },
+		fields: { k: "puush-key", z: "continuum" },
 		response: () => new Response("0,https://cdn.test/puush.png,p-42"),
 		expected: { url: "https://cdn.test/puush.png", remoteId: "p-42" },
 	},

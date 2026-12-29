@@ -6,9 +6,9 @@
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import { canonicalKeyId } from "../../config/keybindings/key-id";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
-import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
+import { keyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
 import { formatKeyHint, formatKeyHints } from "./hints";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One piece of a shortcut cell: key alternatives (ids like `ctrl+r`; none: unbound), a typed token (`#<number>`), or prose. */
 export type HotkeyPart = { readonly keys: readonly string[] } | { readonly token: string } | { readonly text: string };

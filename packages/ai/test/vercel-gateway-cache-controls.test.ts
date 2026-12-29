@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { StreamOptions, VercelGatewayRouting } from "@oh-my-pi/pi-ai/types";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { StreamOptions, VercelGatewayRouting } from "@swcstudio/continuum-ai/types";
 import { withEnv } from "./helpers";
 import { testModel, userMessage } from "./helpers/uai7";
 
@@ -55,7 +55,7 @@ it.each([
 	["explicit short", "short", undefined],
 	["environment short", undefined, "short"],
 ] as const)("omits the TTL with %s retention", async (_name, option, env) => {
-	await withEnv({ PI_CACHE_RETENTION: env }, async () => {
+	await withEnv({ CONTINUUM_CACHE_RETENTION: env }, async () => {
 		const payload = await responses(option);
 		expect(payload.providerOptions).toEqual({ gateway });
 		expectCacheFields(payload, "auto");
@@ -66,7 +66,7 @@ it.each([
 	["explicit none", "none", undefined],
 	["environment none", undefined, "none"],
 ] as const)("preserves routing but omits automatic cache controls with %s retention", async (_name, option, env) => {
-	await withEnv({ PI_CACHE_RETENTION: env }, async () => {
+	await withEnv({ CONTINUUM_CACHE_RETENTION: env }, async () => {
 		for (const payload of await Promise.all([chat(option), responses(option)])) {
 			expect(payload.providerOptions).toEqual({ gateway });
 			expectCacheFields(payload);

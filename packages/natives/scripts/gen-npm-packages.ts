@@ -2,7 +2,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface LeafTarget {
 	tag: string;
@@ -62,7 +62,7 @@ const packageDirDefault = path.join(import.meta.dir, "..");
 const NATIVE_LEAF_LEGAL_FILES = ["LICENSE", "THIRD-PARTY-NOTICES.txt"] as const;
 
 function expectedAddonFilenames(tag: string): string[] {
-	return [`pi_natives.${tag}.node`];
+	return [`continuum_natives.${tag}.node`];
 }
 
 function discoverAddonFiles(nativeDir: string, tag: string): Promise<string[]> {
@@ -74,7 +74,7 @@ function discoverAddonFiles(nativeDir: string, tag: string): Promise<string[]> {
 }
 
 function selectPrimaryAddonFile(tag: string, files: readonly string[]): string {
-	const defaultFile = `pi_natives.${tag}.node`;
+	const defaultFile = `continuum_natives.${tag}.node`;
 	if (files.includes(defaultFile)) return defaultFile;
 	return files[0];
 }
@@ -87,7 +87,7 @@ export function buildLeafManifest({ tag, os, cpu, files, version }: BuildLeafMan
 	});
 	const main = selectPrimaryAddonFile(tag, addonFiles);
 	return {
-		name: `@oh-my-pi/pi-natives-${tag}`,
+		name: `@swcstudio/continuum-natives-${tag}`,
 		version,
 		author: "Stencil Labs, Inc.",
 		os: [os],
@@ -107,7 +107,7 @@ export function buildLeafManifest({ tag, os, cpu, files, version }: BuildLeafMan
 }
 
 function buildReadme(tag: string, manifest: LeafManifest): string {
-	return `# ${manifest.name}\n\nPlatform native addon package for \`@oh-my-pi/pi-natives\` on ${tag}.\n\nThis package is generated during release and installed as an optional dependency of the core package.\n`;
+	return `# ${manifest.name}\n\nPlatform native addon package for \`@swcstudio/continuum-natives\` on ${tag}.\n\nThis package is generated during release and installed as an optional dependency of the core package.\n`;
 }
 
 function selectTargets(tags: readonly string[] | undefined): readonly LeafTarget[] {

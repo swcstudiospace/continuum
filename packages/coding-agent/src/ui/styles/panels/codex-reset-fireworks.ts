@@ -4,12 +4,12 @@
  * on the paint clock, over a banner with the spaced-out title and the line.
  * Too few rows for the banner leave the sky blank.
  */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface FireworksTerm {
 	readonly title: string;
@@ -146,7 +146,7 @@ function sky(theme: Theme, width: number, height: number, frame: number): string
 	});
 }
 
-defineRolePainter("col", "omp.fireworks", (node, cx): Block => {
+defineRolePainter("col", "continuum.fireworks", (node, cx): Block => {
 	const theme = cx.theme;
 	const term = termOf<FireworksTerm>(node);
 	const screen = cx.height ?? term.rows ?? 36;

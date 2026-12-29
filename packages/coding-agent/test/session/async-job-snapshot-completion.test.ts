@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { asyncJobSnapshot } from "@oh-my-pi/pi-coding-agent/session/async-job-views";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { asyncJobSnapshot } from "@swcstudio/continuum-coding-agent/session/async-job-views";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
 import { useSessionHarness } from "../helpers/agent-session-8";
 
 describe.skipIf(process.platform === "win32")("native shell children on session dispose", () => {

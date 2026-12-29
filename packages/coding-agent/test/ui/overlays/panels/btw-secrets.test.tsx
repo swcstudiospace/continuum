@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Secret placeholders in a side question or its answer: shown as secrets on every /btw surface, never as math. */
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { createRoot, type JSXNode, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { createRoot, type JSXNode, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { type MessageFaceEnv, messageFace } from "../../../../src/modes/interactive/messages";
 import type { BtwInjectState } from "../../../../src/modes/view-model/overlays/btw-inject";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";

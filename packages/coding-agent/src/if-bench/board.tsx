@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * Live board and scoreboard for `omp if-bench`.
+ * Live board and scoreboard for `continuum if-bench`.
  *
  * Interactive terminals get one repainted row per model — a turn ladder that
  * fills as turns pass, the in-flight turn as a warning cell, and the live
@@ -8,8 +8,8 @@
  * settles. Non-TTY output falls back to one plain line per turn so scripted
  * callers keep a parseable trace.
  */
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type {
 	IfBenchFailure,
 	IfBenchModelReport,
@@ -27,7 +27,7 @@ import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrom
 import { printRows } from "../ui/print-rows";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import type { IfBenchSummary } from "./runner";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const LADDER_WIDTH = 28;
 
@@ -40,7 +40,7 @@ const FAILURE_TEXT: Record<IfBenchFailure, string> = {
 	provider: "provider error",
 };
 
-/** Rendering surface for one `omp if-bench` run. */
+/** Rendering surface for one `continuum if-bench` run. */
 export interface IfBenchBoard extends IfBenchObserver {
 	readonly interactive: boolean;
 	/** Print a permanent line above the live rows (plain write when non-TTY). */

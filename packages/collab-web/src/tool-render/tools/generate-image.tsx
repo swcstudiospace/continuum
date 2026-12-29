@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, Kv, KvGrid, Note, PathText, ResultImages, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultBlock, ToolResultLike } from "../types";
 import { detailsRecord, isRecord, normalizeWs, resultImagesOf, str, truncate } from "../util";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Result with `details.images` (`{data, mimeType}[]`) appended as image blocks. */
 function withDetailImages(result: ToolResultLike | undefined): ToolResultLike | undefined {

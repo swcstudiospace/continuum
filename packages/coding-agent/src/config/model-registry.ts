@@ -1,17 +1,27 @@
 import { deserialize, serialize } from "bun:jsc";
 import * as path from "node:path";
-import type { ApiKeyResolver, CredentialSource, FetchImpl, ResolvedApiKey, UsageProvider } from "@oh-my-pi/pi-ai";
-import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@oh-my-pi/pi-ai/auth-storage";
-import { registerCustomApi, unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { registerOAuthProvider, unregisterOAuthProvider, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
-import { setCodexAttestationProvider } from "@oh-my-pi/pi-ai/providers/openai-codex-attestation";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { OAuthRefreshUnavailableError, SealedCredentialError } from "@oh-my-pi/pi-ai/error";
-import { serviceTierOffersByAccount } from "@oh-my-pi/pi-ai/types";
-import { wrapFetchForProxy } from "@oh-my-pi/pi-ai/utils/proxy";
+import type {
+	ApiKeyResolver,
+	CredentialSource,
+	FetchImpl,
+	ResolvedApiKey,
+	UsageProvider,
+} from "@swcstudio/continuum-ai";
+import { type AuthApiKeyOptions, type AuthPeekOptions, oauthAccountKey } from "@swcstudio/continuum-ai/auth-storage";
+import { registerCustomApi, unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { getProviderHooks, type ProviderHooks, setProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import {
+	registerOAuthProvider,
+	unregisterOAuthProvider,
+	unregisterOAuthProviders,
+} from "@swcstudio/continuum-ai/oauth";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@swcstudio/continuum-ai/oauth/types";
+import { setCodexAttestationProvider } from "@swcstudio/continuum-ai/providers/openai-codex-attestation";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { OAuthRefreshUnavailableError, SealedCredentialError } from "@swcstudio/continuum-ai/error";
+import { serviceTierOffersByAccount } from "@swcstudio/continuum-ai/types";
+import { wrapFetchForProxy } from "@swcstudio/continuum-ai/utils/proxy";
 import type {
 	Api,
 	Context,
@@ -21,37 +31,44 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 	ThinkingConfig,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import type {
 	ImageGenerationOptions,
 	ImageGenerationRequest,
 	ImageGenerationResult,
-} from "@oh-my-pi/pi-ai/images/types";
-import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { litellmUsageProvider } from "@oh-my-pi/pi-ai/usage/litellm";
-import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/images/types";
+import type { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { litellmUsageProvider } from "@swcstudio/continuum-ai/usage/litellm";
+import { buildDiscoveredModel, buildModel, nextBuildPriceChange } from "@swcstudio/continuum-catalog/build";
 import {
 	cascadeRulesRevision,
 	catalogAxisProviders,
 	hasRuntimeProviderRules,
 	setRuntimeProviderRule,
-} from "@oh-my-pi/pi-catalog/compat/cascade";
-import { setFallbackProviderImageBudget } from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-catalog/compat/cascade";
+import { setFallbackProviderImageBudget } from "@swcstudio/continuum-snapcompact";
 import {
 	collapseBuiltVariants,
 	collapsedVariantAliasRevision,
 	reviewedCollapseTable,
-} from "@oh-my-pi/pi-catalog/compat/collapse";
-import { compileRuleDirectives, isRuleDirective } from "@oh-my-pi/pi-catalog/compat/axes";
-import { readEndpointTypeDetection, writeEndpointTypeDetection } from "@oh-my-pi/pi-catalog/compat/endpoint-detection";
+} from "@swcstudio/continuum-catalog/compat/collapse";
+import { compileRuleDirectives, isRuleDirective } from "@swcstudio/continuum-catalog/compat/axes";
+import {
+	readEndpointTypeDetection,
+	writeEndpointTypeDetection,
+} from "@swcstudio/continuum-catalog/compat/endpoint-detection";
 import {
 	clampCodexContextWindow,
 	clampsContextOverride,
 	resolveMaxContextWindow,
-} from "@oh-my-pi/pi-catalog/compat/context-window";
-import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@oh-my-pi/pi-catalog/hosts";
-import { getBundledModelReferenceIndex } from "@oh-my-pi/pi-catalog/identity/bundled";
-import { applyCatalogMetrics, CatalogMetricsIndex, catalogMetricsOf } from "@oh-my-pi/pi-catalog/identity/metrics";
+} from "@swcstudio/continuum-catalog/compat/context-window";
+import { hasVertexUrlTemplate, vertexUrlTemplateValues } from "@swcstudio/continuum-catalog/hosts";
+import { getBundledModelReferenceIndex } from "@swcstudio/continuum-catalog/identity/bundled";
+import {
+	applyCatalogMetrics,
+	CatalogMetricsIndex,
+	catalogMetricsOf,
+} from "@swcstudio/continuum-catalog/identity/metrics";
 import {
 	areModelCacheRowsAbsent,
 	type CacheEntry,
@@ -65,7 +82,7 @@ import {
 	retainModelCacheConnection,
 	staticCatalogSources,
 	writeComposedCatalog,
-} from "@oh-my-pi/pi-catalog/model-cache";
+} from "@swcstudio/continuum-catalog/model-cache";
 import {
 	createModelManager,
 	DEFAULT_CACHE_TTL_MS,
@@ -74,13 +91,13 @@ import {
 	type ModelRefreshStrategy,
 	resolveProviderModels,
 	shouldFetchRemoteSources,
-} from "@oh-my-pi/pi-catalog/model-manager";
+} from "@swcstudio/continuum-catalog/model-manager";
 import {
 	getBundledCatalogHash,
 	getBundledModels,
 	getBundledModelSlice,
 	getBundledProviders,
-} from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-catalog/models";
 import {
 	isCredentialScopedModelCacheProvider,
 	kiroModelManagerOptions,
@@ -93,13 +110,13 @@ import {
 	resolveModelCacheProviderId,
 	resolveOllamaModelCacheProviderId,
 	resolvePiNativeModelCacheProviderId,
-} from "@oh-my-pi/pi-catalog/provider-models";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { withThinkingCapability } from "@oh-my-pi/pi-catalog/thinking-capability";
-import { apiServesKind, type InputModality, modelKind, type ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { isOfficialCodexApiUrl } from "@oh-my-pi/pi-catalog/wire/codex";
-import { STENCIL_PROVIDER, stencilCloudOriginOverride } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/provider-models";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import { withThinkingCapability } from "@swcstudio/continuum-catalog/thinking-capability";
+import { apiServesKind, type InputModality, modelKind, type ModelKind } from "@swcstudio/continuum-catalog/types";
+import { isOfficialCodexApiUrl } from "@swcstudio/continuum-catalog/wire/codex";
+import { STENCIL_PROVIDER, stencilCloudOriginOverride } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { getAgentDir, isBunTestRuntime, logger, wrapFetchForExtraCa } from "@swcstudio/continuum-utils";
 import { groupModelCandidates, resolveProviderModelReference } from "../config/model-resolver";
 import { generateCodexAttestation } from "../live/attestation";
 import type { AuthStorage } from "../session/auth-storage";
@@ -218,8 +235,8 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 /** One pause of sliced work: `yield*` of a {@link flatMapLazy} stops once per item that returns it. */
 const PAUSE: readonly [undefined] = [undefined];
@@ -599,7 +616,7 @@ function selectProviderModels<T extends { provider: string }>(models: T[], provi
  * Online discovery (`strategy: "online"`) is independent of credential minting:
  * opening `/models` and hovering a provider fetch catalogs without re-running
  * `!command` helpers. Pass `refreshCommandCredentials` only for explicit user
- * refresh (`omp models refresh`, TUI F5).
+ * refresh (`continuum models refresh`, TUI F5).
  */
 /** A provider whose endpoint type may be fingerprinted (see {@link endpointTypeProbeBaseUrl}). */
 interface EndpointProbeTarget {
@@ -2130,7 +2147,7 @@ export class ModelRegistry {
 	#publishModelsFileWarnings(result: LoadResult<ModelsConfig>): void {
 		// The same cached load is what every registry in the process reads.
 		// Publish when that object changes, and replace the findings copied
-		// from the previous one: `omp models refresh` force-reparses before
+		// from the previous one: `continuum models refresh` force-reparses before
 		// anything drains #configWarnings, and a second registry must still
 		// see the modality warning the first one already published.
 		if (result === this.#publishedModelsLoad) return;
@@ -4251,8 +4268,8 @@ export class ModelRegistry {
 	}
 
 	/**
-	 * Fetch for one provider's discovery requests: honors `PI_PROXY_<PROVIDER>` (then
-	 * `PI_PROXY`) the same way the provider's inference transport does.
+	 * Fetch for one provider's discovery requests: honors `CONTINUUM_PROXY_<PROVIDER>` (then
+	 * `CONTINUUM_PROXY`) the same way the provider's inference transport does.
 	 */
 	#discoveryFetch(provider: string): FetchImpl {
 		return wrapFetchForProxy(this.#fetch, provider);
@@ -5964,7 +5981,7 @@ export class ModelRegistry {
 	 * Whether an unresolved selector on `provider` may still be supplied by
 	 * discovery this process has not finished. Two states qualify:
 	 * - `idle`: a config-declared provider with a cold cache has no catalog yet
-	 *   (e.g. after `omp update` bumps the cache namespace, #10048).
+	 *   (e.g. after `continuum update` bumps the cache namespace, #10048).
 	 * - `cached`/`unavailable` while the initial background refresh is in
 	 *   flight: startup replayed a cache row or fell back to the bundled
 	 *   catalog, and that refresh may still add ids (a cold namespace after an
@@ -6013,7 +6030,7 @@ export class ModelRegistry {
 	 * first chat model that defines one, then any model that does.
 	 *
 	 * The overrides lead because a model-derived answer is only available once
-	 * discovery has populated the registry. `omp usage` builds a `ModelRegistry`
+	 * discovery has populated the registry. `continuum usage` builds a `ModelRegistry`
 	 * and probes credentials immediately, and providers whose roster is
 	 * discovery-only (no bundled rows) have no model to read a URL from at that
 	 * point — so deriving solely from models returned `undefined` cache-cold and
@@ -7003,7 +7020,7 @@ function ruleDirectives(provider: string, config: ProviderConfigInput): Readonly
 	const directives: Record<string, unknown> = {};
 	each(forInKeys(config.optionalRules), name => {
 		if (isRuleDirective(name)) directives[name] = config.optionalRules![name];
-		else logger.debug("Skipping optional provider rule this omp does not know", { provider, directive: name });
+		else logger.debug("Skipping optional provider rule this continuum does not know", { provider, directive: name });
 	});
 	return Object.assign(directives, config.rules);
 }
@@ -7050,7 +7067,7 @@ export interface ProviderConfigInput {
 	 */
 	rules?: Readonly<Record<string, unknown>>;
 	/**
-	 * Like {@link rules}, for directives an older omp may not know: unknown ones are skipped, invalid
+	 * Like {@link rules}, for directives an older continuum may not know: unknown ones are skipped, invalid
 	 * values of known ones still fail. `rules` wins where both name a directive.
 	 */
 	optionalRules?: Readonly<Record<string, unknown>>;

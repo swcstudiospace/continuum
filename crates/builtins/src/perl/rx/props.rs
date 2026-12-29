@@ -20,7 +20,7 @@ pub(super) fn resolve(interp: &mut Interp<'_>, source: &PStr, caseless: bool) ->
 	let mut out: Vec<UserProperty> = Vec::new();
 	let bytes = &source.bytes;
 	let mut i = 0;
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		if !(i + 1 < bytes.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -117,7 +117,7 @@ fn parse(interp: &mut Interp<'_>, text: &PStr, caseless: bool, stack: &mut Vec<S
 	let mut include = Vec::new();
 	let mut exclude = Vec::new();
 	let mut intersect = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(text.split('\n'), |raw| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(text.split('\n'), |raw| -> PResult<std::ops::ControlFlow<_>> {
 		let line = raw.split('#').next().unwrap_or_default().trim();
 		if line.is_empty() { return Ok(std::ops::ControlFlow::Continue(())); }
 		let (op, rest) = match line.as_bytes()[0] {

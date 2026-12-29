@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
 import {
 	humanizePlanTitle,
 	normalizePlanTitle,
 	planFileUrlForSlug,
 	resolveApprovedPlan,
 	resolvePlanTitle,
-} from "@oh-my-pi/pi-coding-agent/plan-mode/approved-plan";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
+} from "@swcstudio/continuum-coding-agent/plan-mode/approved-plan";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
 import { createModeHarness, type ModeHarness } from "../helpers/tcodingagen19";
 
 const auth = "local://auth-plan.md";

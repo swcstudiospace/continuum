@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isProjectTrusted } from "@oh-my-pi/pi-utils";
+import { isProjectTrusted } from "@swcstudio/continuum-utils";
 import { getConfigDirPaths } from "../config";
 import { type ClaudePluginRoot, getPreloadedPluginRoots } from "../discovery/helpers";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Turns raw file content (from `filePath`) into a config, or `null` to skip the file. */
 export type ConfigFileAdapter<T> = (content: string, filePath: string) => T | null;

@@ -24,29 +24,29 @@ import type { ModelSpeed } from "./service-tier";
  *   CLI flags, scope globs — onto that pipeline.
  */
 
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { resolveBareVariantSelector, resolveVariantSelector } from "@oh-my-pi/pi-catalog/compat/collapse";
-import { cascadeRulesRevision, catalogAxisProviders } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { collapseVariantId, stripThinkingVariantSuffix } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { modelMatchesHost } from "@oh-my-pi/pi-catalog/hosts";
-import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
+import type { Api, Model, ModelSpec } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { roleDefaultModels } from "@swcstudio/continuum-catalog/compat/behavior";
+import { resolveBareVariantSelector, resolveVariantSelector } from "@swcstudio/continuum-catalog/compat/collapse";
+import { cascadeRulesRevision, catalogAxisProviders } from "@swcstudio/continuum-catalog/compat/cascade";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { collapseVariantId, stripThinkingVariantSuffix } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { modelMatchesHost } from "@swcstudio/continuum-catalog/hosts";
+import { buildModelProviderPriorityRank } from "@swcstudio/continuum-catalog/identity";
 import {
 	getBundledModelSlice,
 	getUpstreamPin,
 	modelsAreEqual,
 	routedModelsAreEqual,
-} from "@oh-my-pi/pi-catalog/models";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog/provider-models";
+} from "@swcstudio/continuum-catalog/models";
+import { modelKind } from "@swcstudio/continuum-catalog/types";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@swcstudio/continuum-catalog/provider-models";
 import { fuzzyMatch } from "../utils/fuzzy";
 import { compileModelGlob } from "../utils/model-patterns";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	AUTO_THINKING,
 	automaticThinkingLevel,
@@ -78,7 +78,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Pick the first auto-selectable provider-default model in availability order.

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * GitHub: the operation as the title (`GitHub Search Issues`), its subject
  * (repo, query, branch) after it. Results are the CLI's markdown; a run
@@ -7,14 +7,14 @@
  *
  * Terminal look: `github` (`src/ui/styles/tools/github.ts`).
  */
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { sanitizeDisplayWarning } from "../../utils/render-utils";
 import type { ToolPresenter, ToolView, ToolViewState } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** GitHub args. */
 export interface GithubArgs {
@@ -427,7 +427,7 @@ export const githubPresenter: ToolPresenter<GithubArgs, GithubDetails> = {
 			return {
 				label: label(title, parts),
 				tone: "error",
-				body: <text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
+				body: <text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
 				term: {
 					look: "github",
 					result: true,

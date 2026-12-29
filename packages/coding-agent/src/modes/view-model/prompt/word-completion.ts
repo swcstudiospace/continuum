@@ -1,8 +1,8 @@
-import { type Accessor, signal } from "@oh-my-pi/pi-tui/reactive";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type Accessor, signal } from "@swcstudio/continuum-tui/reactive";
+import { logger } from "@swcstudio/continuum-utils";
 import { maskNonProse } from "./markdown-prose";
 import { isProseWord, lineContext, ProseSource } from "./prose-gate";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Values of the `spelling.autocomplete` setting. */
 export const WORD_COMPLETION_METHODS = ["off", "auto", "ngram", "smollm", "apple"] as const;

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, type Mock, vi } from "bun:test";
-import { TodoCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/todo-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TodoCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/todo-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const WORK: TodoPhase[] = [{ name: "Work", tasks: [{ content: "Ship it", status: "pending" }] }];
 
@@ -13,7 +13,7 @@ afterEach(async () => {
 
 /** A controller over `phases` whose session cwd is a fresh temp dir. */
 function setup(phases: TodoPhase[] = []) {
-	const dir = TempDir.createSync("omp-todo-");
+	const dir = TempDir.createSync("continuum-todo-");
 	dirs.push(dir);
 	const sessionManager = { appendMessage: vi.fn(), getBranch: () => [], getCwd: () => dir.path() };
 	const session = { getTodoPhases: () => phases, commitTodoPhases: vi.fn(), sessionManager };

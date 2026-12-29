@@ -298,7 +298,7 @@ impl PulseStream {
 		let stream = unsafe {
 			(api.simple_new)(
 				ptr::null(),
-				c"omp".as_ptr(),
+				c"continuum".as_ptr(),
 				direction,
 				device.map_or(ptr::null(), CStr::as_ptr),
 				c"voice".as_ptr(),
@@ -567,7 +567,7 @@ fn pulse_playback_loop(
 	samples: usize,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if stop.load(Ordering::Acquire) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -611,7 +611,7 @@ fn pulse_capture_loop(
 	samples: usize,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if stop.load(Ordering::Acquire) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -689,7 +689,7 @@ fn alsa_playback_loop(
 	timeout_ms: c_int,
 ) -> Result<(), String> {
 	let mut buffer = vec![0.0_f32; samples];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if stop.load(Ordering::Acquire) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -697,7 +697,7 @@ fn alsa_playback_loop(
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let mut offset = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if offset >= samples || stop.load(Ordering::Acquire) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -781,7 +781,7 @@ fn alsa_capture_loop(
 			"audio period exceeds ALSA frame range".to_owned(),
 		);
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if stop.load(Ordering::Acquire) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

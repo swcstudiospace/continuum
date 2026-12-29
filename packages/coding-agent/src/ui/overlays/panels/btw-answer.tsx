@@ -1,7 +1,7 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** A side answer's body: markdown and its figures, its `<inject>` block (the drafted steering prompt) apart as a card. */
-import type { Accessor, JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspMarkdownProps, TspSpan } from "@oh-my-pi/pi-wire";
+import type { Accessor, JSXNode } from "@swcstudio/continuum-tui";
+import type { TspMarkdownProps, TspSpan } from "@swcstudio/continuum-wire";
 import { sanitizeDisplayText } from "../../../extensibility/inventory/display-text";
 import {
 	BTW_INJECT_LABEL,
@@ -104,14 +104,14 @@ export function BtwInjectAnswer(props: {
 	return (
 		<col gap="sm">
 			{prose("before")}
-			<col role="omp.btw.inject" tone={sent ? "success" : "user"} gap="xs">
+			<col role="continuum.btw.inject" tone={sent ? "success" : "user"} gap="xs">
 				{providerDisplayText(formatBtwInjectText(rawInject), obfuscator?.(), props.stream && !parts.closed)
 					.split("\n")
 					.map(line => (
 						<text text={line} wrap="word" />
 					))}
 				<text
-					role={clickable ? "omp.btw.inject.action" : undefined}
+					role={clickable ? "continuum.btw.inject.action" : undefined}
 					title={clickable ? `${BTW_INJECT_LABEL}${props.sendKey ? `  ${props.sendKey}` : ""}` : undefined}
 					actions={clickable ? { click: props.sendAction } : undefined}
 					spans={actionSpans}

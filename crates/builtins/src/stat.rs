@@ -56,7 +56,7 @@ mod imp {
 		fmt::strtime::{BrokenDownTime, Config},
 		tz::TimeZone,
 	};
-	use omp_vfs::{BlockingFs, FileType, Metadata, StatFs};
+	use continuum_vfs::{BlockingFs, FileType, Metadata, StatFs};
 	use thiserror::Error;
 	use uucore::{
 		display::Quotable,
@@ -392,7 +392,7 @@ for details about the options it supports.";
 		};
 		let mut alone = (s.len() - 1) % 3 + 1;
 		res.push_str(&s[..alone]);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(alone != s.len()) {
 				return Some(());
 			}
@@ -854,7 +854,7 @@ for details about the options it supports.";
 
 	impl Stater {
 		fn process_flags(chars: &[char], i: &mut usize, bound: usize, flag: &mut Flags) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(*i < bound) {
 					return Some(());
 				}
@@ -987,7 +987,7 @@ for details about the options it supports.";
 					// Parse octal escape sequence (up to 3 digits)
 					let mut value = 0u8;
 					let mut count = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(*i < bound && count < 3) {
 							return Some(());
 						}
@@ -1048,7 +1048,7 @@ for details about the options it supports.";
 			let chars = format_str.chars().collect::<Vec<char>>();
 			let bound = chars.len();
 			let mut i = 0;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, StatError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, StatError> {
 				if !(i < bound) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}

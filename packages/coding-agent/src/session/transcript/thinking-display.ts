@@ -1,7 +1,7 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isDotPlaceholder, isReasoningPlaceholder } from "@oh-my-pi/pi-ai/utils/reasoning-source";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { isDotPlaceholder, isReasoningPlaceholder } from "@swcstudio/continuum-ai/utils/reasoning-source";
 import { closesFence, openingFence } from "../../utils/render-utils";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Small per-mode MRU memo for formatThinkingForDisplay. During a streaming
 // tick the same growing thinking text is formatted up to three times (reveal

@@ -4,18 +4,18 @@
  * the OSC 8 links every tool look draws on them, and which result images a
  * card draws as pictures.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { terminalIdentity } from "@oh-my-pi/pi-tui/driver/session";
-import { type PaintContext, roleOf } from "@oh-my-pi/pi-tui/term/paint";
-import { hyperlink } from "@oh-my-pi/pi-tui/text/osc";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { terminalIdentity } from "@swcstudio/continuum-tui/driver/session";
+import { type PaintContext, roleOf } from "@swcstudio/continuum-tui/term/paint";
+import { hyperlink } from "@swcstudio/continuum-tui/text/osc";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { diagnosticOrder, type FileDiagnostics, type ParsedDiagnostic, parseDiagnostic } from "../../tools/file-common";
 import { fileUriForTerminal } from "../../../utils/file-links";
 import { imageLinkTarget, READ_IMAGE_ROLE, RESULT_IMAGE_ROLE } from "../../transcript/image-links";
 import { expandHint } from "./frame";
 import { toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Diagnostics shown while collapsed. */
 const COLLAPSED_DIAGNOSTICS = 5;
@@ -25,7 +25,7 @@ const FILE_NAME_COLOR = "customMessageLabel";
 /**
  * `text` linked (OSC 8) to `filePath`, at `line` when given, on a terminal
  * that draws links: the terminal's file-link form (`vscode://file/…:line` in
- * VS Code, a configured `PI_LINK_SCHEME` handler, else `file://`). Plain text
+ * VS Code, a configured `CONTINUUM_LINK_SCHEME` handler, else `file://`). Plain text
  * otherwise, and when the path cannot be encoded.
  */
 export function fileLink(

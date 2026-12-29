@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, CacheRetention, Context, Model } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import type { AssistantMessage, CacheRetention, Context, Model } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	PromptCacheFanout,
 	type PromptCacheFanoutMember,
 	type PromptCacheHeadClaim,
 	type PromptCacheHeadRequest,
 	sendWithPromptCacheHead,
-} from "@oh-my-pi/pi-coding-agent/task/prompt-cache-fanout";
+} from "@swcstudio/continuum-coding-agent/task/prompt-cache-fanout";
 
 const gpt = getBundledModel("openai", "gpt-5.6");
 const claude = getBundledModel("anthropic", "claude-sonnet-4-5");

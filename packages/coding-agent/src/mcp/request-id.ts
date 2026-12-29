@@ -1,4 +1,4 @@
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import { Snowflake } from "@swcstudio/continuum-utils";
 import type { MCPRequestIdFormat } from "./types";
 
 /**

@@ -1,11 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getProjectAgentDir } from "@oh-my-pi/pi-utils";
+import { getProjectAgentDir } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 
 import { expandTilde } from "../tools/path-utils";
 import { cfgPlanAutosave, cfgPlanAutosaveDir } from "./settings";
-import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PLAN_SAVE_STEM_MAX_LENGTH = 32;
 const MAX_AUTOSAVE_CANDIDATES = 1000;
@@ -28,7 +28,7 @@ export function planSaveFileName(title: string): string {
 	return `${stem.endsWith("_PLAN") ? stem : `${stem}_PLAN`}.md`;
 }
 
-/** Default autosave location: `<project>/.omp/plans/`. */
+/** Default autosave location: `<project>/.continuum/plans/`. */
 export function defaultPlanAutosaveDir(cwd: string): string {
 	return path.join(getProjectAgentDir(cwd), "plans");
 }

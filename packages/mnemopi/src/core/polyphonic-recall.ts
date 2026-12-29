@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { logger, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { logger, withLoopPhase } from "@swcstudio/continuum-utils";
 import { type Env, polyphonicRecallEnabled } from "../config";
 import { closeQuietly, type DatabasePath, openDatabase } from "../db";
 import { backfillConsolidatedFacts, ensureVeracityConsolidator } from "./beam/consolidate";
@@ -17,7 +17,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type PolyphonicVoice = "hybrid" | "vector" | "graph" | "fact" | "temporal";
 

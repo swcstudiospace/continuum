@@ -61,7 +61,7 @@ Servers start on first use, and Continuum instances in the same project keep the
 
 ### Change or add a server
 
-Put overrides in `.omp/lsp.json` in the project, or in `~/.omp/agent/lsp.json` for all projects. YAML works too (`lsp.yaml`). Entries merge with the built-in definitions by server name, so you only write what changes.
+Put overrides in `.continuum/lsp.json` in the project, or in `~/.continuum/agent/lsp.json` for all projects. YAML works too (`lsp.yaml`). Entries merge with the built-in definitions by server name, so you only write what changes.
 
 ```json
 {
@@ -149,7 +149,7 @@ A Neovim Mason install of `js-debug-adapter` is found too. For any other locatio
 
 ### Change or add an adapter
 
-Put overrides in `.omp/dap.json` in the project, or in `~/.omp/agent/dap.json` for all projects. Entries merge with the built-in adapters by name. This uses the project's virtual environment for Python:
+Put overrides in `.continuum/dap.json` in the project, or in `~/.continuum/agent/dap.json` for all projects. Entries merge with the built-in adapters by name. This uses the project's virtual environment for Python:
 
 ```json
 {
@@ -194,9 +194,9 @@ continuum --no-lsp
 | A server stays `available` | That is normal. It starts when Continuum first needs it. Set `lsp.lazy` to `false` to start servers with the session. |
 | A server shows `error` | Run its command in your shell to see why it fails, then ask Continuum to reload language servers. |
 | Diagnostics arrive late or not at all on a large project | The server is still indexing. Raise `lsp.requestTimeout`. |
-| The wrong Python or JavaScript server is used | Several are installed. Disable the ones you do not want in `.omp/lsp.json`. |
+| The wrong Python or JavaScript server is used | Several are installed. Disable the ones you do not want in `.continuum/lsp.json`. |
 | A rename misses string keys or comments | Language servers rename code symbols only. Ask Continuum to search for the remaining text. |
-| **adapter 'debugpy' is not available: python not found in PATH** | Put `python` on `PATH`, or set the adapter's `command` in `.omp/dap.json`. |
+| **adapter 'debugpy' is not available: python not found in PATH** | Put `python` on `PATH`, or set the adapter's `command` in `.continuum/dap.json`. |
 | **adapter '…' is not available: configured command '…' did not resolve** | The `command` in your `dap.json` does not exist. Fix the path. |
 | A breakpoint is never hit | Check that the path and line belong to the code that is actually running. Rebuild with debug symbols; check source maps for generated JavaScript. |
 | Continuum cannot start a second debug session | Only one can be active. Ask Continuum to terminate the current one first. |

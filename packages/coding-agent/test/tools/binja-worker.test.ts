@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $ } from "bun";
-import { binjaPythonDir, locateBinjaInstall } from "@oh-my-pi/pi-coding-agent/binja/install";
-import { BINJA_PROBE, BINJA_PROBE_TIMEOUT_MS, buildBinjaEnv } from "@oh-my-pi/pi-coding-agent/binja/runtime";
-import { DISASM_BACKENDS, type WorkerRuntime } from "@oh-my-pi/pi-coding-agent/disasm/backend";
-import type { DatabaseLocation } from "@oh-my-pi/pi-coding-agent/disasm/store";
-import { DisasmWorker, type WorkerRequestOptions } from "@oh-my-pi/pi-coding-agent/disasm/supervisor";
-import { IpcConnection } from "@oh-my-pi/pi-natives";
-import { acquireFileLock, TempDir } from "@oh-my-pi/pi-utils";
+import { binjaPythonDir, locateBinjaInstall } from "@swcstudio/continuum-coding-agent/binja/install";
+import { BINJA_PROBE, BINJA_PROBE_TIMEOUT_MS, buildBinjaEnv } from "@swcstudio/continuum-coding-agent/binja/runtime";
+import { DISASM_BACKENDS, type WorkerRuntime } from "@swcstudio/continuum-coding-agent/disasm/backend";
+import type { DatabaseLocation } from "@swcstudio/continuum-coding-agent/disasm/store";
+import { DisasmWorker, type WorkerRequestOptions } from "@swcstudio/continuum-coding-agent/disasm/supervisor";
+import { IpcConnection } from "@swcstudio/continuum-natives";
+import { acquireFileLock, TempDir } from "@swcstudio/continuum-utils";
 import { waitFor } from "../fixtures/daemon-harness";
 
 const BACKEND = DISASM_BACKENDS.binja;
@@ -67,7 +67,7 @@ describe.skipIf(!runtime)("Binary Ninja worker", () => {
 	let endpoints: number;
 
 	beforeEach(() => {
-		tmp = TempDir.createSync("omp-binja-worker-test-");
+		tmp = TempDir.createSync("continuum-binja-worker-test-");
 		live = [];
 		endpoints = 0;
 	});
@@ -195,9 +195,9 @@ int api(const char *s) { return helper(dep_fn(puts(s))); }
 		return worker.request<ExecResult>("exec", { code }, options);
 	}
 
-	/** Names starting with `omp_` that the database currently gives its functions, by address. */
-	async function ompFunctions(worker: DisasmWorker): Promise<string | null> {
-		return (await exec(worker, "[name for _, name in functions('^omp_')]")).value;
+	/** Names starting with `continuum_` that the database currently gives its functions, by address. */
+	async function continuumFunctions(worker: DisasmWorker): Promise<string | null> {
+		return (await exec(worker, "[name for _, name in functions('^continuum_')]")).value;
 	}
 
 	function unnamedFunctions(overview: string): [string, string][] {
@@ -268,22 +268,24 @@ missing`;
 			expect(entryAsm.split("\n").length).toBe([...entryAsm.matchAll(/^0x[0-9a-f]+ {2}\S/gm)].length);
 
 			// Each mutation answers with its result and reads back.
-			expect(await worker.request("rename", { target: edited[1], name: "omp_kept" })).toEqual({
+			expect(await worker.request("rename", { target: edited[1], name: "continuum_kept" })).toEqual({
 				ea: `0x${edited[0]}`,
 				old: edited[1],
-				new: "omp_kept",
+				new: "continuum_kept",
 			});
 			expect(worker.needsSave).toBe(true);
-			expect(await worker.request("comment", { target: "omp_kept", text: "omp note", repeatable: true })).toEqual({
+			expect(
+				await worker.request("comment", { target: "continuum_kept", text: "continuum note", repeatable: true }),
+			).toEqual({
 				ea: `0x${edited[0]}`,
 			});
-			const prototype = { target: "omp_kept", decl: "int omp_kept(int a, char *b);" };
+			const prototype = { target: "continuum_kept", decl: "int continuum_kept(int a, char *b);" };
 			expect(await worker.request("set_type", prototype)).toEqual({
 				ea: `0x${edited[0]}`,
-				type: "int32_t omp_kept(int32_t a, char* b)",
+				type: "int32_t continuum_kept(int32_t a, char* b)",
 			});
 			// A data type at a function start is refused instead of being silently dropped.
-			await expect(worker.request("set_type", { target: "omp_kept", decl: "int" })).rejects.toThrow(
+			await expect(worker.request("set_type", { target: "continuum_kept", decl: "int" })).rejects.toThrow(
 				/function prototype/,
 			);
 			const data = `0x${dataStart}`;
@@ -291,10 +293,10 @@ missing`;
 				ea: data,
 				type: "uint32_t",
 			});
-			expect(await worker.request("rename", { target: data, name: "omp_global" })).toEqual({
+			expect(await worker.request("rename", { target: data, name: "continuum_global" })).toEqual({
 				ea: data,
 				old: "",
-				new: "omp_global",
+				new: "continuum_global",
 			});
 			const inside = entryAddresses[1];
 			if (!inside) throw new Error("_start has a single instruction");
@@ -308,8 +310,8 @@ missing`;
 			const failed = await exec(
 				worker,
 				[
-					`rename('${untouched[1]}', 'omp_reverted')`,
-					"comment('omp_kept', 'reverted note')",
+					`rename('${untouched[1]}', 'continuum_reverted')`,
+					"comment('continuum_kept', 'reverted note')",
 					"print('ran')",
 					"raise RuntimeError('boom')",
 				].join("\n"),
@@ -317,16 +319,21 @@ missing`;
 			expect(failed.output).toBe("ran\n");
 			expect(failed.value).toBeNull();
 			expect(failed.error).toContain("RuntimeError: boom");
-			expect((await exec(worker, "[name for _, name in functions('^omp_')], func('omp_kept').comment")).value).toBe(
-				"(['omp_kept'], 'omp note')",
-			);
+			expect(
+				(await exec(worker, "[name for _, name in functions('^continuum_')], func('continuum_kept').comment"))
+					.value,
+			).toBe("(['continuum_kept'], 'continuum note')");
 
 			// An interrupt ends the running exec with the interrupt error, reverts it, and the worker carries on.
-			const interrupted = await exec(worker, `rename('${untouched[1]}', 'omp_interrupted')\nwhile True: pass`, {
-				timeoutMs: 500,
-			});
+			const interrupted = await exec(
+				worker,
+				`rename('${untouched[1]}', 'continuum_interrupted')\nwhile True: pass`,
+				{
+					timeoutMs: 500,
+				},
+			);
 			expect(interrupted.error).toBe("KeyboardInterrupt: interrupted (timeout or cancel)");
-			expect(await ompFunctions(worker)).toBe("['omp_kept']");
+			expect(await continuumFunctions(worker)).toBe("['continuum_kept']");
 
 			await worker.request("save", {});
 			expect(worker.needsSave).toBe(false);
@@ -341,20 +348,20 @@ missing`;
 			expect(worker.needsSave).toBe(false);
 			// No input file sits beside an in-place database: it reports the digests of the file it was created from.
 			expect(await view(worker, "overview")).toContain(`sha256 ${sha256}\n`);
-			expect((await view(worker, "pseudocode", "omp_kept")).split("\n").slice(0, 2)).toEqual([
-				expect.stringMatching(new RegExp(`^// omp_kept @ 0x${edited[0]}-0x[0-9a-f]+$`)),
-				"int32_t omp_kept(int32_t a, char* b)",
+			expect((await view(worker, "pseudocode", "continuum_kept")).split("\n").slice(0, 2)).toEqual([
+				expect.stringMatching(new RegExp(`^// continuum_kept @ 0x${edited[0]}-0x[0-9a-f]+$`)),
+				"int32_t continuum_kept(int32_t a, char* b)",
 			]);
 			const persisted = await exec(
 				worker,
 				[
-					"func('omp_kept').comment",
+					"func('continuum_kept').comment",
 					`str(bv.get_data_var_at(0x${dataStart}).type)`,
-					"hex(resolve('omp_global'))",
+					"hex(resolve('continuum_global'))",
 					`func(0x${inside}).start == 0x${inside}`,
 				].join(", "),
 			);
-			expect(persisted.value).toBe(`('omp note', 'uint32_t', '0x${dataStart}', True)`);
+			expect(persisted.value).toBe(`('continuum note', 'uint32_t', '0x${dataStart}', True)`);
 			// A name Binary Ninja generated has no symbol and no cached IL after a reopen; it still opens both ways.
 			const cold = await view(worker, "pseudocode", untouched[1]);
 			expect(cold).toStartWith(`// ${untouched[1]} @ 0x${untouched[0]}-0x`);
@@ -376,9 +383,9 @@ missing`;
 			let { worker } = staged;
 			const [first, second] = unnamedFunctions(await view(worker, "overview"));
 			if (!first || !second) throw new Error(`${INPUT} has no unnamed functions to edit`);
-			await worker.request("rename", { target: first[1], name: "omp_saved" });
+			await worker.request("rename", { target: first[1], name: "continuum_saved" });
 			await worker.request("save", {});
-			await worker.request("rename", { target: second[1], name: "omp_unsaved" });
+			await worker.request("rename", { target: second[1], name: "continuum_unsaved" });
 
 			// A connection without the token is closed unanswered.
 			const { endpoint, token } = worker.state();
@@ -399,21 +406,21 @@ missing`;
 			// An authenticated replacement disconnects when the supervisor reconnects.
 			await connect(token);
 			expect(await worker.request("status", {})).toMatchObject({ open: true, idb: path.join(dir, "true.bndb") });
-			expect(await ompFunctions(worker)).toBe("['omp_saved', 'omp_unsaved']");
+			expect(await continuumFunctions(worker)).toBe("['continuum_saved', 'continuum_unsaved']");
 
 			await finish(worker);
 
 			worker = await staged.reopen();
 			// A managed database reports the digests of its staged input.
 			expect(await view(worker, "overview")).toContain(`sha256 ${await digest()}\n`);
-			expect(await ompFunctions(worker)).toBe("['omp_saved']");
-			await worker.request("rename", { target: second[1], name: "omp_sigterm" });
+			expect(await continuumFunctions(worker)).toBe("['continuum_saved']");
+			await worker.request("rename", { target: second[1], name: "continuum_sigterm" });
 			expect(worker.needsSave).toBe(true);
 			process.kill(worker.pid, "SIGTERM");
 			expect(await worker.exited).toBe(0);
 
 			worker = await staged.reopen();
-			expect(await ompFunctions(worker)).toBe("['omp_saved', 'omp_sigterm']");
+			expect(await continuumFunctions(worker)).toBe("['continuum_saved', 'continuum_sigterm']");
 			await finish(worker);
 		},
 		TEST_TIMEOUT_MS,
@@ -503,9 +510,9 @@ def interrupted_commit(span):
     signal.raise_signal(signal.SIGINT)
     return commit(span)
 bv.commit_undo_actions = interrupted_commit
-rename('${first[1]}', 'omp_committed')`;
+rename('${first[1]}', 'continuum_committed')`;
 			expect((await exec(worker, atCommit)).error).toBeNull();
-			expect(await ompFunctions(worker)).toBe("['omp_committed']");
+			expect(await continuumFunctions(worker)).toBe("['continuum_committed']");
 			expect(await undoEntries()).toBe(1);
 
 			const atBegin = `import signal
@@ -517,13 +524,13 @@ def interrupted_begin():
     return span
 bv.begin_undo_actions = interrupted_begin`;
 			expect((await exec(worker, atBegin)).error).toBeNull();
-			await expect(worker.request("rename", { target: second[1], name: "omp_never" })).rejects.toThrow(
+			await expect(worker.request("rename", { target: second[1], name: "continuum_never" })).rejects.toThrow(
 				/interrupted/,
 			);
-			expect(await ompFunctions(worker)).toBe("['omp_committed']");
+			expect(await continuumFunctions(worker)).toBe("['continuum_committed']");
 			// An edit made under a span left open would never become an undo entry.
-			await worker.request("rename", { target: second[1], name: "omp_after" });
-			expect(await ompFunctions(worker)).toBe("['omp_committed', 'omp_after']");
+			await worker.request("rename", { target: second[1], name: "continuum_after" });
+			expect(await continuumFunctions(worker)).toBe("['continuum_committed', 'continuum_after']");
 			expect(await undoEntries()).toBe(2);
 			await finish(worker);
 		},
@@ -548,11 +555,11 @@ bv.begin_undo_actions = interrupted_begin`;
 
 			// Metadata raises neither dirty flag, yet it came from an exec: the saving close keeps it.
 			worker = await staged.reopen();
-			expect((await exec(worker, "bv.store_metadata('omp.note', 'kept')")).error).toBeNull();
+			expect((await exec(worker, "bv.store_metadata('continuum.note', 'kept')")).error).toBeNull();
 			await finish(worker, true);
 			expect(await digest(database)).not.toBe(created);
 			worker = await staged.reopen();
-			expect((await exec(worker, "bv.query_metadata('omp.note')")).value).toBe("'kept'");
+			expect((await exec(worker, "bv.query_metadata('continuum.note')")).value).toBe("'kept'");
 			await finish(worker);
 		},
 		TEST_TIMEOUT_MS,

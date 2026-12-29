@@ -1,14 +1,14 @@
 /**
  * Pictures of side answers in a terminal. Image protocols need whole rows, and a side answer sits behind a rail or
- * in a box: its text holds a ` ▣ <name>` note (`omp.btw.figure`), and the pictures follow below it on full rows.
+ * in a box: its text holds a ` ▣ <name>` note (`continuum.btw.figure`), and the pictures follow below it on full rows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { type Picture, pictureRows } from "@oh-my-pi/pi-tui/term/painters/image";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { type Picture, pictureRows } from "@swcstudio/continuum-tui/term/painters/image";
 import type { EmbedTerm } from "../../transcript/figures/embed";
 import { paintEmbed } from "../figures/figure";
 import { propsOf, roleOf, termOf } from "./common";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** The picture `node` holds once loaded: an image, or a page's captured still. */
 function pictureOf(node: UiNode): Picture | undefined {
@@ -16,18 +16,18 @@ function pictureOf(node: UiNode): Picture | undefined {
 	return picture.blob && picture.w && picture.h ? picture : undefined;
 }
 
-defineRolePainter("col", "omp.btw.figure", (node, cx) => {
+defineRolePainter("col", "continuum.btw.figure", (node, cx) => {
 	const [figure] = node.children();
 	if (!figure) return EMPTY_BLOCK;
 	if (!cx.images || !pictureOf(figure)) return cx.paint(figure, cx.width);
-	if (roleOf(figure) !== "omp.embed") return { rows: [` ${cx.theme.fg("dim", "▣ SVG figure")}`] };
+	if (roleOf(figure) !== "continuum.embed") return { rows: [` ${cx.theme.fg("dim", "▣ SVG figure")}`] };
 	return paintEmbed(figure, Object.create(cx, { images: { value: undefined } }) as PaintContext);
 });
 
 function collectPictures(node: UiNode, out: UiNode[]): void {
 	each(node.children(), child => {
 		const role = roleOf(child);
-		if (role === "omp.user.images" || role === "omp.btw.figure") out.push(...child.children());
+		if (role === "continuum.user.images" || role === "continuum.btw.figure") out.push(...child.children());
 		else if (child.kind === "col") collectPictures(child, out);
 	});
 }

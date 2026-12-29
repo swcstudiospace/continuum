@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { normalizeTools } from "@oh-my-pi/pi-agent-core/agent-loop";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { normalizeTools } from "@swcstudio/continuum-agent-core/agent-loop";
+import type { AgentTool } from "@swcstudio/continuum-agent-core/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { withEnv } from "./helpers/uagent2";
 
 const toolSchema = type({
@@ -83,17 +83,17 @@ describe("normalizeTools — pruneDescriptions", () => {
 		expect(params(false)).not.toBe(params(true));
 	});
 
-	it("describes the intent field per caller over a shared schema, PI_INTENT_DESC overriding", async () => {
+	it("describes the intent field per caller over a shared schema, CONTINUUM_INTENT_DESC overriding", async () => {
 		const tool = makeTool(toolSchema);
 		const described = (intentDescription: string) =>
 			wireProps(normalizeTools([tool], { injectIntent: true, intentDescription })?.[0]?.parameters)[INTENT_FIELD]
 				?.description;
 		// Agents in one process share tool schemas: each must get its own description, not the first one memoized.
-		await withEnv("PI_INTENT_DESC", undefined, () => {
+		await withEnv("CONTINUUM_INTENT_DESC", undefined, () => {
 			expect(described("what you want from the output")).toBe("what you want from the output");
 			expect(described("Reading settings")).toBe("Reading settings");
 		});
-		await withEnv("PI_INTENT_DESC", "from env", () => {
+		await withEnv("CONTINUUM_INTENT_DESC", "from env", () => {
 			expect(described("what you want from the output")).toBe("from env");
 		});
 	});

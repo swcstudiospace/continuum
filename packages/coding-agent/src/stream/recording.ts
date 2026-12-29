@@ -1,14 +1,14 @@
 /**
- * Session recordings (`/record`, `omp play`).
+ * Session recordings (`/record`, `continuum play`).
  *
- * A recording is the single-pane `omp stream` feed persisted to disk: the same
+ * A recording is the single-pane `continuum stream` feed persisted to disk: the same
  * normalized, redacted screen frames {@link StreamPaintEncoder} produces for
  * live viewers, stamped with their offset from the start of the recording.
  *
- * File format (`.ompcast`, JSON Lines, asciicast-like):
+ * File format (`.ompcast`, JSON Lines, asciicast-like): // rename:keep
  *
  * ```text
- * {"ompcast":1,"cols":120,"rows":40,"title":"pi","createdAt":"2026-09-22T10:00:00.000Z"}
+ * {"ompcast":1,"cols":120,"rows":40,"title":"pi","createdAt":"2026-09-22T10:00:00.000Z"} // rename:keep
  * [0,{"t":"viewport","rows":["…","…"]}]
  * [51,{"t":"patch","ops":[[39,"…"]],"rows":40}]
  * [880,{"t":"history","rows":["…"]}]
@@ -21,24 +21,24 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { PresentedFrame } from "@oh-my-pi/pi-tui";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import type { PresentedFrame } from "@swcstudio/continuum-tui";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { STREAM_FLUSH_INTERVAL_MS, type StreamFrameSource, StreamPaintEncoder, seedFrame } from "./paint-encoder";
 import { isDimension, isSessionFrame, type StreamScreenFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export const RECORDING_VERSION = 1;
-export const RECORDING_EXTENSION = ".ompcast";
+export const RECORDING_EXTENSION = ".ompcast"; // rename:keep
 
 /** First line of a recording file. */
 export interface RecordingHeader {
-	ompcast: number;
+	ompcast: number; // rename:keep
 	cols: number;
 	rows: number;
 	title: string;
 	createdAt: string;
-	/** Clip description, set by `omp clip --description`. */
+	/** Clip description, set by `continuum clip --description`. */
 	description?: string;
 	/** Uploading Stencil username, stamped by the clip server. */
 	owner?: string;
@@ -57,10 +57,10 @@ export interface Recording {
 
 /** Directory `/record` writes into (temporary storage for now). */
 export function recordingsDir(): string {
-	return path.join(os.tmpdir(), "omp-recordings");
+	return path.join(os.tmpdir(), "continuum-recordings");
 }
 
-/** Fresh, sortable recording path for one session: `<recordingsDir>/<utc-stamp>-<session>.ompcast`. */
+/** Fresh, sortable recording path for one session: `<recordingsDir>/<utc-stamp>-<session>.ompcast`. */ // rename:keep
 export function newRecordingPath(sessionId: string): string {
 	const stamp = new Date()
 		.toISOString()
@@ -99,8 +99,8 @@ export function parseRecording(text: string): Recording {
 	const { values, error } = Bun.JSONL.parseChunk(text);
 	if (error) throw new Error(`malformed recording: ${error.message}`);
 	const [header, ...lines] = values;
-	if (!isRecordingHeader(header)) throw new Error("not a Continuum recording (missing ompcast header)");
-	if (header.ompcast !== RECORDING_VERSION) throw new Error(`unsupported recording version ${header.ompcast}`);
+	if (!isRecordingHeader(header)) throw new Error("not a Continuum recording (missing ompcast header)"); // rename:keep
+	if (header.ompcast !== RECORDING_VERSION) throw new Error(`unsupported recording version ${header.ompcast}`); // rename:keep
 	const events: RecordingEvent[] = [];
 	each(lines.entries(), ([index, line]) => {
 		if (
@@ -122,7 +122,7 @@ function isRecordingHeader(value: unknown): value is RecordingHeader {
 	if (!value || typeof value !== "object") return false;
 	const header = value as Record<string, unknown>;
 	return (
-		typeof header.ompcast === "number" &&
+		typeof header.ompcast === "number" && // rename:keep
 		isDimension(header.cols) &&
 		isDimension(header.rows) &&
 		typeof header.title === "string" &&
@@ -138,7 +138,7 @@ export interface SessionRecorderOptions {
 	path: string;
 }
 
-/** Records one interactive session's painted screen to an `.ompcast` file. */
+/** Records one interactive session's painted screen to an `.ompcast` file. */ // rename:keep
 export class SessionRecorder {
 	readonly path: string;
 	readonly #encoder: StreamPaintEncoder;
@@ -160,7 +160,7 @@ export class SessionRecorder {
 		this.#encoder = new StreamPaintEncoder(size, options.redactor);
 		this.#writer = Bun.file(options.path).writer();
 		const header: RecordingHeader = {
-			ompcast: RECORDING_VERSION,
+			ompcast: RECORDING_VERSION, // rename:keep
 			cols: size.columns,
 			rows: size.rows,
 			title: options.title,

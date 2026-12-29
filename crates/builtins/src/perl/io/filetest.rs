@@ -4,7 +4,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{BlockingFs, Metadata, ReadDir};
+use continuum_vfs::{BlockingFs, Metadata, ReadDir};
 
 use crate::host::Host;
 
@@ -56,7 +56,7 @@ impl DirHandle {
 			self.pos = pos.min(2);
 		}
 		let iter = self.entries.as_mut().ok_or_else(bad_fd)?;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(self.pos < pos) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -227,7 +227,7 @@ fn text_test(host: &Host, target: FileTestTarget<'_>, op: u8) -> io::Result<Valu
 	}
 }
 
-fn text_file(mut file: omp_vfs::File, classify: impl FnOnce(&[u8]) -> Value) -> io::Result<Value> {
+fn text_file(mut file: continuum_vfs::File, classify: impl FnOnce(&[u8]) -> Value) -> io::Result<Value> {
 	let mut bytes = [0; TEXT_SAMPLE];
 	let len = file.read(&mut bytes)?;
 	Ok(classify(&bytes[..len]))

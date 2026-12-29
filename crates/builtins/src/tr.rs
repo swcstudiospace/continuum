@@ -99,7 +99,7 @@ where
 	let mut buf = [0; BUFFER_SIZE];
 	let mut output_buf = Vec::with_capacity(BUFFER_SIZE);
 
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		let length = match input.read(&mut buf[..]) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(len) => len,
@@ -808,7 +808,7 @@ where
 	let mut buf = [0; BUFFER_SIZE];
 	let mut output_buf = Vec::with_capacity(BUFFER_SIZE);
 
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		let length = match input.read(&mut buf[..]) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))), // EOF reached
 			Ok(len) => len,

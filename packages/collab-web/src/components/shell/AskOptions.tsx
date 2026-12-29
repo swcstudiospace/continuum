@@ -1,4 +1,4 @@
-import type { CollabUiRequest } from "@oh-my-pi/pi-wire";
+import type { CollabUiRequest } from "@swcstudio/continuum-wire";
 import type { ReactNode } from "react";
 
 /** A select ask's options as answer buttons; shared by the collab composer and the browser-relay panel. */

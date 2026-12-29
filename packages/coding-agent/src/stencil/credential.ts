@@ -1,4 +1,4 @@
-import { STREAM_AUTH_ENV, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
+import { STREAM_AUTH_ENV, STREAM_AUTH_PROVIDER } from "@swcstudio/continuum-wire";
 import { discoverSessionAuthStorage as discoverAuthStorage } from "../session/auth-broker-config";
 import type { AuthStorage } from "../session/auth-storage";
 import { ternStencilToken, ternStencilTokenState } from "./tern";
@@ -34,10 +34,10 @@ export function peekStencilAuth(
 }
 
 /**
- * Bearer credential presented to Stencil services (`omp stream`, `omp clip`,
- * `omp skill`, Spotlight).
+ * Bearer credential presented to Stencil services (`continuum stream`, `continuum clip`,
+ * `continuum skill`, Spotlight).
  *
- * `STENCIL_API_KEY` wins outright (debug and CI: `STENCIL_API_KEY=test omp
+ * `STENCIL_API_KEY` wins outright (debug and CI: `STENCIL_API_KEY=test continuum
  * stream …`); otherwise the stencil.so credential stored by `/login` is used,
  * else, in a Tern pane, the account Tern is signed in to ({@link ternStencilToken}).
  * Re-resolved on every call so a refreshed access token is sent after a

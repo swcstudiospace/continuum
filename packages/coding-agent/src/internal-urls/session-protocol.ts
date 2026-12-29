@@ -11,8 +11,8 @@
  *   and `?turns=-5|1,3` (one turn or an inclusive range).
  */
 import * as fs from "node:fs/promises";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
+import { readerIncludesThinking } from "@swcstudio/continuum-snapcompact";
 import sessionPromptDoc from "../prompts/internal-urls/session.md" with { type: "text" };
 import {
 	listAllSessionsForPicker,
@@ -42,7 +42,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const COMPLETE_DETAIL: TranscriptDetails = {
 	user: "full",

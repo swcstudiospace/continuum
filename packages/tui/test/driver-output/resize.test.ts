@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { FramePlan } from "@oh-my-pi/pi-tui/driver/contract";
+import type { FramePlan } from "@swcstudio/continuum-tui/driver/contract";
 import { resizeLedger, wrapAt } from "../helpers/Utui1";
 import { duplicated, lines, Vt, type VtOptions } from "./vt";
 
@@ -29,10 +29,10 @@ describe("resize", () => {
 	});
 
 	it("keeps a short session's viewport at its row on the borrowed screen, moving up only to fit", () => {
-		const vt = new Vt({ columns: 30, rows: 10, shell: ["$ omp"] });
+		const vt = new Vt({ columns: 30, rows: 10, shell: ["$ continuum"] });
 		const frame = inline;
 		vt.present({ ...frame, history: { id: 1, rows: ["header"] } });
-		expect(vt.screen().slice(0, 4)).toEqual(["$ omp", "header", "live", "> prompt"]);
+		expect(vt.screen().slice(0, 4)).toEqual(["$ continuum", "header", "live", "> prompt"]);
 		vt.resize(24, 10);
 		vt.present(frame);
 		expect(vt.term.isMainScreen).toBe(false);
@@ -180,7 +180,7 @@ describe("a session drawing only fullscreen frames", () => {
 		const vt = new Vt({
 			columns: 30,
 			rows: 8,
-			shell: ["$ one", "$ omp"],
+			shell: ["$ one", "$ continuum"],
 			resizeScrollback: "rebuild",
 			canReplay: () => true,
 		});
@@ -197,11 +197,11 @@ describe("a session drawing only fullscreen frames", () => {
 		vt.writer.stop();
 		expect(vt.writes.join("")).not.toContain(ED3);
 		expect(vt.term.isMainScreen).toBe(true);
-		expect(vt.transcript()).toEqual(["$ one", "$ omp", "t0", "t1", ">"]);
+		expect(vt.transcript()).toEqual(["$ one", "$ continuum", "t0", "t1", ">"]);
 	});
 
 	it("repaints the alternate screen whole on a display reset instead of clearing the normal screen", () => {
-		const vt = new Vt({ columns: 30, rows: 8, shell: ["$ omp"] });
+		const vt = new Vt({ columns: 30, rows: 8, shell: ["$ continuum"] });
 		vt.present(SESSION(8));
 		vt.writer.resetDisplay();
 		expect(vt.invalidations).toEqual(["repaint"]);
@@ -211,7 +211,7 @@ describe("a session drawing only fullscreen frames", () => {
 		expect(vt.since(mark).match(/t\d/g)?.length).toBe(7);
 		vt.present({ viewport: ["> "], cursor: { row: 0, col: 2 } });
 		expect(vt.writes.join("")).not.toContain(ED3);
-		expect(vt.transcript()).toEqual(["$ omp", ">"]);
+		expect(vt.transcript()).toEqual(["$ continuum", ">"]);
 	});
 
 	it("still clears and replays once inline rows of ours are on the normal screen", () => {

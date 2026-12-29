@@ -12,7 +12,7 @@ use crate::bash::pattern::strmatch::patscan;
 pub fn glob_pattern_p(pat: &[u8]) -> bool {
 	let mut open = false;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pat.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pat.get(i) {
 		Some(&c) => {
 			i += 1;
 			match c {
@@ -50,7 +50,7 @@ pub const fn extglob_pattern_p(pat: &[u8]) -> bool {
 pub fn dirscan(pat: &[u8]) -> Option<usize> {
 	let mut dir = None;
 	let mut p = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if p >= pat.len() {
 			return Some(());
 		}
@@ -120,7 +120,7 @@ fn extglob_skipname(pat: &[u8], name: &[u8], opts: SkipOpts) -> bool {
 	let mut pp = 2;
 	let mut skip = true;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match patscan(pat, pp, pe, true) {
+		continuum_kernel::unfold(|| match patscan(pat, pp, pe, true) {
 			Some(t) => {
 				// A nested group keeps the rest of the pattern, as bash does.
 				let sub = if extglob_pattern_p(&pat[pp..]) && pat[t - 1] == b')' {

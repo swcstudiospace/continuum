@@ -11,7 +11,7 @@ import {
 	refreshAgyCredentials,
 } from "../../providers/antigravity-cli/credentials";
 import type { OAuthController, OAuthCredentials } from "./types";
-import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "antigravity-cli";
 const START_TIMEOUT_MS = 60_000;

@@ -1,6 +1,6 @@
 /** Duration-limited loop modes arm and disarm the status-line clock while idle. */
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
+import { statusLineHost } from "@swcstudio/continuum-coding-agent/modes/status-line-host";
 import { disposeStatusLines, statusLine, statusSession } from "./helpers/session-status-line";
 import { bar, useInMemorySettings } from "./helpers/ucodingagen13";
 

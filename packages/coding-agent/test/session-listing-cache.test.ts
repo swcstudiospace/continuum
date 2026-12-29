@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { listSessions, listSessionsForPicker } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { listSessions, listSessionsForPicker } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
 
 const SESSION_DIR = "/sessions/project";
 

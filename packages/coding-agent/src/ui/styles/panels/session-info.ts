@@ -1,6 +1,6 @@
 /** The session-info box: the report text wrapped and scrolled inside a `Session Info` box, then the key hint. */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { padTo, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { padTo, wrap } from "@swcstudio/continuum-tui/text/width";
 import { bindingGlyph, boxRows, selectNavGlyphs, termOf } from "./common";
 
 interface InfoTerm {
@@ -12,7 +12,7 @@ interface InfoTerm {
 /** Rows around the body: top border, rule, hint, bottom border. */
 const CHROME = 4;
 
-defineRolePainter("col", "omp.info", (node, cx): Block => {
+defineRolePainter("col", "continuum.info", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 6) return EMPTY_BLOCK;
 	const term = termOf<InfoTerm>(node);

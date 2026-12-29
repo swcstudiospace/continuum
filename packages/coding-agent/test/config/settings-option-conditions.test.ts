@@ -5,8 +5,8 @@ import {
 	type MultiSelectSettingDef,
 	offeredOptions,
 	type SettingsDisplayEntry,
-} from "@oh-my-pi/pi-coding-agent/config/settings-defs";
-import { COMPACTION_METHOD_CHOICES } from "@oh-my-pi/pi-coding-agent/session/compaction/registry";
+} from "@swcstudio/continuum-coding-agent/config/settings-defs";
+import { COMPACTION_METHOD_CHOICES } from "@swcstudio/continuum-coding-agent/session/compaction/registry";
 
 /** The idle compaction order picker, with Spotlight on or off. */
 function idleOrder(spotlight: boolean): MultiSelectSettingDef {

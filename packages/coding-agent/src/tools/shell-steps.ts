@@ -1,5 +1,5 @@
-import type { PipeStreamInfo, PipeStreams } from "@oh-my-pi/pi-natives";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { PipeStreamInfo, PipeStreams } from "@swcstudio/continuum-natives";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bytes off a stream's end a view reads: screens of text, not the megabyte a stream keeps. */
 const STREAM_TAIL_BYTES = 64 * 1024;

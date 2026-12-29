@@ -213,7 +213,7 @@ pub fn save_and_pop(
 			pop_through = 1;
 		}
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pop_through > 1 && stack[(pop_through - 2) as usize].locallevel > locallevel) {
 			return Some(());
 		}
@@ -225,7 +225,7 @@ pub fn save_and_pop(
 	}
 	let mut fopts = o.clone();
 	let mut set = HistfileRestore::Keep;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		if !nohistsave {
 			let mut l = Locks::default();
 			file::savehistfile(h, steps, &fopts, &mut l, None, true, writeflags, r)?;
@@ -315,7 +315,7 @@ fn fcsubs(s: &mut BString, subs: &[(BString, BString)]) -> bool {
 	let mut subbed = false;
 	IntoIterator::into_iter(subs).for_each(|(old, new)| {
 		let mut from = 0;
-		omp_continuum::unfold(|| match s[from..].find(old.as_slice()) {
+		continuum_kernel::unfold(|| match s[from..].find(old.as_slice()) {
 			Some(p) => {
 				let at = from + p;
 				let mut n = BString::from(&s[..at]);
@@ -500,7 +500,7 @@ pub fn zsh_fc(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	// `old=new` substitutions.
 	let mut subs: Vec<(BString, BString)> = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if let Some((arg, rest)) = args.split_first()
 			&& let Some(eq) = arg.find_byte(b'=')
 		{
@@ -686,7 +686,7 @@ fn fclist(
 	let cs = super::super::zsh_print::charset(ctx)?;
 	let mut done_any = false;
 	let env = CharEnv::DEFAULT;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let flags = h.flags_at(i);
 		if flags & xflags == 0 {
 			let mut s = BString::from(h.text_at(i));
@@ -790,7 +790,7 @@ fn rerun(ctx: &mut Ctx<'_, '_>, h: Hist, text: BString, editor: &[u8]) -> R {
 	let edit = editor != b"-";
 	// The file: created exclusively under the first free name.
 	let made = hz::in_builtin(ctx, |steps| {
-		let tried = omp_continuum::try_each(0..100, |n| -> Result<_, Pending> {
+		let tried = continuum_kernel::try_each(0..100, |n| -> Result<_, Pending> {
 			let path = temp_name(&prefix, pid, n);
 			let how = WriteHow::Excl;
 			match steps.ask(HistOp::Write {

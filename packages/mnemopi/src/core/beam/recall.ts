@@ -1,4 +1,4 @@
-import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@swcstudio/continuum-utils";
 import {
 	importedWeight,
 	inferredWeight,
@@ -23,7 +23,7 @@ import { getSynonyms, STOP_WORDS as QUERY_STOP_WORDS } from "../synonyms";
 import { extractTemporal } from "../temporal-parser";
 import { cosineSimilarity } from "../vector-math";
 import type { BeamMemoryState, RecallEnhancedOptions, RecallOptions, RecallResult } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type DbValue = string | number | null | Uint8Array;
 type Row = Record<string, unknown>;

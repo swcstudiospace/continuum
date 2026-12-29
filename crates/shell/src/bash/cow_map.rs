@@ -309,7 +309,7 @@ impl<K: Hash + Eq, V> CowMap<K, V> {
 		let Some(old) = self.shards.take() else {
 			return;
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(outgrows(self.len, bits)) {
 				return Some(());
 			}

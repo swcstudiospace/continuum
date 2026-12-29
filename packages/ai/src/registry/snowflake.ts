@@ -1,4 +1,4 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import type { ProviderTransport } from "./build";
 

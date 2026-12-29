@@ -1,19 +1,19 @@
 // Ported from NousResearch/hermes-agent (MIT) — tools/tts_tool.py L167-171, L896-959.
 // Speech backends are catalog models selected through the speech role chain.
 
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { MissingApiKeyError, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { MissingApiKeyError, ProviderHttpError } from "@swcstudio/continuum-ai/error";
 import {
 	DEFAULT_XAI_VOICE_ID,
 	isSpeechApi,
 	type SpeechApi,
 	speechModelSupportsFormat,
 	synthesizeSpeech,
-} from "@oh-my-pi/pi-ai/speech";
-import { prompt } from "@oh-my-pi/pi-utils";
-import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
+} from "@swcstudio/continuum-ai/speech";
+import { prompt } from "@swcstudio/continuum-utils";
+import { assertNotHeldOpen } from "@swcstudio/continuum-utils/held-file";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleChain, type RoleChainCandidate } from "../config/model-resolver";
@@ -26,7 +26,7 @@ import { cfgTtsLocalSpeed, cfgTtsLocalVoice } from "../tts/settings";
 import { ttsClient } from "../tts/tts-client";
 import { encodeWav } from "../tts/wav";
 import { formatPathRelativeToCwd, resolveToCwd } from "./path-utils";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // Built-in voices per xAI Tier-1 docs (2026-05-16). xAI also accepts custom voice IDs,
 // so the schema does NOT enum-restrict voice_id; this constant drives the description and

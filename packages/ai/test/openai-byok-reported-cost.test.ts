@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { applyProviderReportedCost } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { Usage } from "@oh-my-pi/pi-ai/types";
+import { applyProviderReportedCost } from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { Usage } from "@swcstudio/continuum-ai/types";
 import { chunk, completionsModel, deltaChunk, runStream, userContext } from "./helpers/tai8";
 
 function usageEstimate(total = 0.125): Usage {

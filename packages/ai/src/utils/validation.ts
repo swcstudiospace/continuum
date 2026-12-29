@@ -11,9 +11,9 @@
  * massage shapes the LLM almost got right.
  */
 
-import { type Type, type } from "@oh-my-pi/omptype";
-import { parseLocalRefPointer } from "@oh-my-pi/omptype";
-import { isRecord, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+import { type Type, type } from "@swcstudio/continuum-schema";
+import { parseLocalRefPointer } from "@swcstudio/continuum-schema";
+import { isRecord, structuredCloneJSON } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { customToolInput } from "../providers/grammar";
 import type { Tool, ToolCall } from "../types";
@@ -37,7 +37,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // ============================================================================
 // Type Coercion Utilities

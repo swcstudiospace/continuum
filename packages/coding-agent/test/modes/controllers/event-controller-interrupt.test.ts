@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { vocalizer } from "@oh-my-pi/pi-coding-agent/tts/vocalizer";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { vocalizer } from "@swcstudio/continuum-coding-agent/tts/vocalizer";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { AGENT_START, toolStart, useControllerEnv } from "../../helpers/ucodingagen14";
 

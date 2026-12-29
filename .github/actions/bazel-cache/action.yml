@@ -1,7 +1,7 @@
 name: "Compose bazel cache config"
 description: >
    Emits a bazelrc fragment wiring the vmon node's Bazel HTTP cache. Every
-   Bazel job runs on a vmon `omp-ci` sandbox (VMON_CI=1), whose template bakes
+   Bazel job runs on a vmon `continuum-ci` sandbox (VMON_CI=1), whose template bakes
    the repository/xwin caches at /opt/bazel-repo-cache, and whose node serves
    a per-repository Bazel cache at $VMON_CACHE_URL/bazel: written by branch
    and tag jobs, read-only for pull requests. Elsewhere the fragment carries
@@ -28,12 +28,12 @@ runs:
              exit 0
            fi
 
-           # Template-baked (infra/vmon/omp_ci_template.py warms both with
+           # Template-baked (infra/vmon/continuum_ci_template.py warms both with
            # these exact values, so repo-contents-cache keys match).
            {
              echo "common --config=ci"
              echo "common --repository_cache=/opt/bazel-repo-cache"
-             echo "common --repo_env=OMP_XWIN_CACHE_DIR=/opt/bazel-repo-cache/xwin"
+             echo "common --repo_env=CONTINUUM_XWIN_CACHE_DIR=/opt/bazel-repo-cache/xwin"
            } > "$rc"
 
            if [ -z "${VMON_CACHE_URL:-}" ]; then

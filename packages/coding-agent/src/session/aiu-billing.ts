@@ -1,5 +1,5 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** nano-AIU per AI credit. */
 export const NANO_AIU_PER_CREDIT = 1e9;

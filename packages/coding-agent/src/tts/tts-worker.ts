@@ -1,4 +1,4 @@
-import { PhononTts } from "@oh-my-pi/pi-natives";
+import { PhononTts } from "@swcstudio/continuum-natives";
 import { errorText, replayCachedReady, sendLog } from "../subprocess/worker-runtime";
 import { ensureTtsCheckpoint } from "./checkpoint";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./models";
 import { runFramedStdioWorker } from "../daemon/modules/speech-frames";
 import type { TtsTransport, TtsWorkerInbound, TtsWorkerOutbound } from "./tts-protocol";
-import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const TTS_TASK = "text-to-speech";
 
@@ -294,7 +294,7 @@ export function startTtsWorker(transport: TtsTransport): void {
 	});
 }
 
-/** Process entry of `__omp_worker_tts`: serve the daemon `speech` module over stdio frames. */
+/** Process entry of `__continuum_worker_tts`: serve the daemon `speech` module over stdio frames. */
 export function runTtsWorker(): Promise<void> {
 	return runFramedStdioWorker<TtsWorkerInbound, TtsWorkerOutbound>(startTtsWorker);
 }

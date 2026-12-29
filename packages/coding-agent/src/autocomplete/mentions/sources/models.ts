@@ -5,12 +5,12 @@
  * `ModelItemRanker`, role assignments, provider marks, and pricing facts so `@`
  * and `^` carry 100% of the model selector's intelligence synchronously on frame 0.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { joinText } from "@oh-my-pi/pi-tui/text/spans";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { joinText } from "@swcstudio/continuum-tui/text/spans";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import type { TspText } from "@swcstudio/continuum-wire";
 import {
 	buildSearchAffinity,
 	buildSessionModelScope,
@@ -43,7 +43,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
-import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_MODEL_ITEMS = 25;
 const MAX_EFFORT_CANDIDATE_MODELS = 3;

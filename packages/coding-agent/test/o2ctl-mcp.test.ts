@@ -4,17 +4,17 @@
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { ShellCommandRequest } from "@oh-my-pi/pi-natives";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { MCPManagerApi, MCPMountOptions, MCPServerSummary } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import * as oauthReauth from "@oh-my-pi/pi-coding-agent/mcp/oauth-reauth";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import * as openUtils from "@oh-my-pi/pi-coding-agent/utils/open";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { runO2ctlCommand } from "@oh-my-pi/pi-coding-agent/o2ctl/index";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import * as ternUserPage from "@oh-my-pi/pi-coding-agent/tools/browser/tern/user-page";
+import type { ShellCommandRequest } from "@swcstudio/continuum-natives";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { MCPManagerApi, MCPMountOptions, MCPServerSummary } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import * as oauthReauth from "@swcstudio/continuum-coding-agent/mcp/oauth-reauth";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import * as openUtils from "@swcstudio/continuum-coding-agent/utils/open";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { runO2ctlCommand } from "@swcstudio/continuum-coding-agent/o2ctl/index";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import * as ternUserPage from "@swcstudio/continuum-coding-agent/tools/browser/tern/user-page";
 
 const SHELL_CWD = path.resolve("/work/project");
 const BOTH = { services: true, mcp: true };
@@ -174,7 +174,7 @@ describe("o2ctl mcp mount", () => {
 	});
 
 	it("authorizes a server that refuses for want of OAuth in the browser, then mounts it", async () => {
-		const authUrl = "https://auth.test/authorize?client_id=omp";
+		const authUrl = "https://auth.test/authorize?client_id=continuum";
 		const reauth = vi.spyOn(oauthReauth, "reauthorizeMcpServer").mockImplementation(async (_name, found, opts) => {
 			opts.onAuth?.({ url: authUrl });
 			return { config: found.config, persisted: false, oauth: {} as never, credentialId: "mcp_oauth:h.test" };

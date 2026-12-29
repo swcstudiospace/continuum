@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, it } from "bun:test";
-import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import { createRoot, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { CORPUS_NOW, corpusEnvironment, describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
+import type { UsageLimit, UsageReport } from "@swcstudio/continuum-ai";
+import { createRoot, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { CORPUS_NOW, corpusEnvironment, describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
 import { UsageDashboard } from "../../../../src/ui/overlays/panels/usage-dashboard";
 import { UsageDashboardModel } from "../../../../src/ui/overlays/panels/usage-dashboard-model";
 

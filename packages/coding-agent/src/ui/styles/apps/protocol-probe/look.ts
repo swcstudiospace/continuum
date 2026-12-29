@@ -1,12 +1,12 @@
-/** `omp.app.probe`: the protocol probe, ruled text rows plus a styling sample showing what TSP spans cannot carry. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { hyperlink } from "@oh-my-pi/pi-tui/text/osc";
-import { padTo, replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { hsvToRgb } from "@oh-my-pi/pi-utils";
-import type { TspSpan, TspTextProps } from "@oh-my-pi/pi-wire";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+/** `continuum.app.probe`: the protocol probe, ruled text rows plus a styling sample showing what TSP spans cannot carry. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { hyperlink } from "@swcstudio/continuum-tui/text/osc";
+import { padTo, replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { hsvToRgb } from "@swcstudio/continuum-utils";
+import type { TspSpan, TspTextProps } from "@swcstudio/continuum-wire";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SWEEP_CELLS = 32;
 /** The styling sample shows the bare SGR attributes behind these span tokens. */
@@ -72,7 +72,7 @@ function paintProbe(node: UiNode, cx: PaintContext): Block {
 }
 
 /** The terminal role of the other debug tools' transcript output, laid out like the probe. */
-export const DEBUG_BLOCK_ROLE = "omp.debug.block";
+export const DEBUG_BLOCK_ROLE = "continuum.debug.block";
 
-defineRolePainter("col", "omp.app.probe", paintProbe);
+defineRolePainter("col", "continuum.app.probe", paintProbe);
 defineRolePainter("col", DEBUG_BLOCK_ROLE, paintProbe);

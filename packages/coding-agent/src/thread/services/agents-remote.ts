@@ -9,7 +9,7 @@
  * dropped once the last local listener unsubscribes; events arrive
  * asynchronously after the main-side change.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AgentAwaitsApi } from "../../registry/agent-awaits";
 import type { AgentLifecycleApi, PersistedSubagentReviverFactory } from "../../registry/agent-lifecycle";
 import type { AgentRegistryApi, RegistryEvent, RegistryListener } from "../../registry/agent-registry";
@@ -17,7 +17,7 @@ import type { IrcBusApi } from "../../irc/bus";
 import type { AgentSessionHandle } from "../../session/agent-session-handle";
 import { type RemoteObject, remoteClass } from "../rpc";
 import type { AgentLifecycleProtocol, AgentRegistryProtocol, IrcBusProtocol } from "./agents-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Local listeners fed by one lazily opened remote subscription. */
 class ForwardedListeners<A extends unknown[]> {

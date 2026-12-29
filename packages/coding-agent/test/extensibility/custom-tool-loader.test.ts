@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 import { loadCustomTools, type ToolPathWithSource } from "../../src/extensibility/custom-tools/loader";
 import type { CustomToolsLoadResult } from "../../src/extensibility/custom-tools/types";
 import { loadLegacyPiModule } from "../../src/extensibility/plugins/legacy-pi-compat";
@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 async function writeTool(name: string, source: string): Promise<string> {
-	tempRoot ??= await fs.mkdtemp(path.join(os.tmpdir(), "omp-custom-tool-loader-"));
+	tempRoot ??= await fs.mkdtemp(path.join(os.tmpdir(), "continuum-custom-tool-loader-"));
 	const filePath = path.join(tempRoot, name);
 	await Bun.write(filePath, source);
 	return filePath;
@@ -45,7 +45,7 @@ const TEST_SOURCE: NonNullable<ToolPathWithSource["source"]> = {
 };
 
 describe("custom tool loader", () => {
-	it("injects callable omptype-backed zod schemas through validation and wire emission", async () => {
+	it("injects callable continuum-schema-backed zod schemas through validation and wire emission", async () => {
 		const toolPath = await writeTool(
 			"zod-wire.js",
 			`export default api => (${toolObject("zod_wire_tool", '"d"', 'api.arktype({ path: api.arktype("string") })')});`,
@@ -165,19 +165,24 @@ describe("custom tool loader", () => {
 });
 
 describe("custom tool host package imports", () => {
-	// Tools live outside any workspace, so `@oh-my-pi/*` and legacy scopes must resolve to the host copy.
-	it.each(["@oh-my-pi/pi-utils", "@mariozechner/pi-utils"])("resolves %s to the host copy", async specifier => {
-		const toolPath = await writeTool(
-			"host_import.ts",
-			esmTool("host_import_tool", '"logger is " + typeof logger.warn', [`import { logger } from "${specifier}";`]),
-		);
-		const result = await load(toolPath);
-		expect(result.errors).toEqual([]);
-		expect(result.tools[0]?.tool.description).toBe("logger is function");
-	});
+	// Tools live outside any workspace, so `@swcstudio/continuum-*` and legacy scopes must resolve to the host copy.
+	it.each(["@swcstudio/continuum-utils", "@mariozechner/pi-utils"])(
+		"resolves %s to the host copy",
+		async specifier => {
+			const toolPath = await writeTool(
+				"host_import.ts",
+				esmTool("host_import_tool", '"logger is " + typeof logger.warn', [
+					`import { logger } from "${specifier}";`,
+				]),
+			);
+			const result = await load(toolPath);
+			expect(result.errors).toEqual([]);
+			expect(result.tools[0]?.tool.description).toBe("logger is function");
+		},
+	);
 
 	it("evaluates a tool's modules once and shares them between tools and loads", async () => {
-		const counterKey = `__ompToolHelperEvaluations_${crypto.randomUUID().replaceAll("-", "")}`;
+		const counterKey = `__continuumToolHelperEvaluations_${crypto.randomUUID().replaceAll("-", "")}`;
 		await writeTool(
 			"shared.ts",
 			`globalThis.${counterKey} = (globalThis.${counterKey} ?? 0) + 1;\nexport const token = {};`,
@@ -213,7 +218,7 @@ describe("custom tool host package imports", () => {
 	it("rewrites an escaped global require in an otherwise standalone entry", async () => {
 		const entry = await writeTool(
 			"escaped.ts",
-			esmTool("escaped", "typeof logger.warn", ['const { logger } = re\\u0071uire("@oh-my-pi/pi-utils");']),
+			esmTool("escaped", "typeof logger.warn", ['const { logger } = re\\u0071uire("@swcstudio/continuum-utils");']),
 		);
 		const result = await load(entry);
 		expect(result.errors).toEqual([]);

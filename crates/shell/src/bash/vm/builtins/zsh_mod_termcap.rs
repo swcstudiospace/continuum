@@ -64,7 +64,7 @@ pub fn echotc(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	// after any `%` is skipped).
 	let mut argct = 0;
 	let mut u = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(u < t.len() && t[u] != 0) {
 			return Some(());
 		}

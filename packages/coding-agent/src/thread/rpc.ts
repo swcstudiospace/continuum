@@ -62,7 +62,7 @@ function getReceiveMessageOnPort(): typeof WorkerThreads.receiveMessageOnPort {
 	if (!workerThreadsCache) workerThreadsCache = require("node:worker_threads") as typeof WorkerThreads;
 	return workerThreadsCache.receiveMessageOnPort;
 }
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	type Break,
 	type Returned,
@@ -72,7 +72,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** One RPC method: argument tuple and result. */
 export interface RpcMethod<A extends unknown[], R> {

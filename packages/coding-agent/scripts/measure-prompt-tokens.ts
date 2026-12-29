@@ -1,9 +1,9 @@
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { estimateToolSchemaTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
-import { buildSystemPrompt } from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { createTools, type Tool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { estimateToolSchemaTokens } from "@swcstudio/continuum-coding-agent/session/context-usage";
+import { buildSystemPrompt } from "@swcstudio/continuum-coding-agent/system-prompt";
+import { createTools, type Tool, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function bytes(s: string): number {
 	return Buffer.byteLength(s, "utf-8");

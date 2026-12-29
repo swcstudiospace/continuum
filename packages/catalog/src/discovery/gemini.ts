@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { revisionAtLeast } from "../compat/revision";
 import { classifyModel } from "../compat/taxonomy";
 import { getBundledModels } from "../models";
@@ -11,7 +11,7 @@ import {
 	STANDARD_SAMPLING_PARAMETERS,
 } from "../types";
 import { discoveryFetch } from "../utils";
-import { type Break, type Returned, BREAK, each, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const GOOGLE_GENERATIVE_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_PAGE_SIZE = 100;

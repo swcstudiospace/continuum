@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { computeUserMessageMetrics, type UserMessageMetrics } from "@oh-my-pi/omp-stats/user-metrics";
+import { computeUserMessageMetrics, type UserMessageMetrics } from "@swcstudio/continuum-stats/user-metrics";
 
 type Signal = keyof Omit<UserMessageMetrics, "chars" | "words">;
 

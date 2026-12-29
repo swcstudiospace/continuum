@@ -7,10 +7,10 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
-} from "@oh-my-pi/pi-agent-core";
-import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { prompt, sanitizeText, untilAborted, toError } from "@oh-my-pi/pi-utils";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@swcstudio/continuum-agent-core";
+import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@swcstudio/continuum-ai";
+import { prompt, sanitizeText, untilAborted, toError } from "@swcstudio/continuum-utils";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { extensionTheme } from "../../ui/extensions/render-output";
 import nativeDelegationTemplate from "../../prompts/tools/native-delegation.md" with { type: "text" };
 import {
@@ -41,10 +41,10 @@ import type { ExtensionRunner } from "./runner";
 import type { ExtensionAgentIdentity, RegisteredTool, ToolCallEventResult } from "./types";
 
 /**
- * Second `renderCall` argument that satisfies both the omp and the upstream-pi
+ * Second `renderCall` argument that satisfies both the continuum and the upstream-pi
  * renderer contracts.
  *
- * omp invokes renderers as `renderCall(args, options, theme)` (see
+ * continuum invokes renderers as `renderCall(args, options, theme)` (see
  * `src/ui/tools/legacy.ts`), while pi-era renderers — including
  * every third-party plugin written against pi's published example — are
  * declared `renderCall(args, theme, context)`. Both shapes take three
@@ -180,7 +180,7 @@ export function wrapRegisteredTools(registeredTools: RegisteredTool[], runner: E
 	return registeredTools.map(rt => wrapRegisteredTool(rt, runner));
 }
 
-const LOOP_DISPATCH_CONTEXT = Symbol("omp.loop-dispatch");
+const LOOP_DISPATCH_CONTEXT = Symbol("continuum.loop-dispatch");
 type LoopAwareToolContext = AgentToolContext & { [LOOP_DISPATCH_CONTEXT]?: true };
 
 function computerSafetyChecks(context: AgentToolContext | undefined): ComputerSafetyCheck[] {
@@ -509,7 +509,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			cancelPreflight();
 			throw denyError(resolved, this.tool.name);
 		}
-		// Wanda judges the arguments that will run. `ask` joins omp's own approval below; it is
+		// Wanda judges the arguments that will run. `ask` joins continuum's own approval below; it is
 		// answered per call, so no approval mode, remembered grant or ACP approval covers it.
 		const verdict = continuum?.judge(this.tool, effectiveParams, resolved.tier);
 		if (verdict?.decision === "deny") {

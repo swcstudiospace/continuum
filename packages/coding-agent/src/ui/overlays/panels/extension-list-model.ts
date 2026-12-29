@@ -4,8 +4,8 @@
  * or a flat list of search hits; the selection, its window, the search
  * field, and the row under the pointer.
  */
-import { signal } from "@oh-my-pi/pi-tui";
-import type { TspPickerGroup, TspPickerItem, TspTone } from "@oh-my-pi/pi-wire";
+import { signal } from "@swcstudio/continuum-tui";
+import type { TspPickerGroup, TspPickerItem, TspTone } from "@swcstudio/continuum-wire";
 import { sanitizeDisplayLine } from "../../../extensibility/inventory/display-text";
 import type {
 	MCPConnectionHealth,
@@ -33,7 +33,7 @@ import {
 	type ToolSnapshot,
 } from "./extensions-data";
 import { selectKeyId } from "../../../config/keybindings/matchers";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ExtensionListCallbacks {
 	getProviders?: () => readonly ExtensionProvider[];

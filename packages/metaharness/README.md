@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-metaharness
+# @swcstudio/continuum-metaharness
 
 One manager for repository benchmarks. Harbor, TypeScript edit, and SnapCompact
 runs use the same experiment → run → trace model, SQLite store, REST/SSE API,
@@ -20,14 +20,14 @@ bun run serve --port 4700
    next trial with no rebuild. A cached linux `node_modules` tree (built once
    per lockfile change inside `oven/bun`, stored in `<jobs-dir>/_bench/_deps/`)
    shadows the host's darwin one, and a linux `bun` binary is mounted at
-   `/opt/omp/bin` — so trial setup needs zero outbound network. Alternatives:
+   `/opt/continuum/bin` — so trial setup needs zero outbound network. Alternatives:
    `--install local` (pack a tarball per run) or `--binary` (prebuilt
    `dist/continuum-linux-*` self-contained binaries).
 2. **Auth never enters containers.** A generated `models.yml` routes provider
    `baseUrl`s at the host pm2 auth-gateway; the gateway resolves credentials
    host-side. The runner asks the gateway which providers it serves (startup
    fails if it is unreachable); providers it does not serve but the host
-   `~/.omp/agent/models.yml` defines go through a per-run loopback forwarder
+   `~/.continuum/agent/models.yml` defines go through a per-run loopback forwarder
    that attaches their configured `headers`/`apiKey` on the host. OAuth
    providers and per-model `headers`/`baseUrl` overrides cannot be forwarded
    and fail at startup.
@@ -149,7 +149,7 @@ on the same URL.
   task VMs.
 - **Host-defined providers.** The gateway ignores the host `models.yml`, so a
   `--model` whose provider the gateway's `/v1/models` does not list but
-  `~/.omp/agent/models.yml` defines goes through a
+  `~/.continuum/agent/models.yml` defines goes through a
   per-run loopback forwarder instead. It resolves that provider's `headers`
   and `apiKey` on the host and proxies to its real `baseUrl`; guests get the
   definition through the same tunnel with `baseUrl` pointed at the forwarder
@@ -282,7 +282,7 @@ bun run bench:scope rescore ../../runs/scope/*/result.json   # after changing ta
 | `--agent-arg <arg>`                       | —                                  | Extra arg forwarded verbatim to the in-container Continuum CLI (repeatable)                                                                                                                                           |
 | `--env <KEY[=VALUE]>`                     | —                                  | Forward env into the Continuum container (repeatable); `KEY` alone forwards the host value. Nothing else from the host env reaches the container                                                                      |
 | `--binary <path>`                         | —                                  | Prebuilt Continuum binary (repeat for arm64+x64)                                                                                                                                                                      |
-| `--install <source\|local\|published>`    | `source`                           | `source` = repo bind-mount, `local` = tarball pack, `published` = upstream Oh My Pi's npm `@oh-my-pi/pi-coding-agent`, not Continuum                                                                                                               |
+| `--install <source\|local\|published>`    | `source`                           | `source` = repo bind-mount, `local` = tarball pack, `published` = npm `@swcstudio/continuum-coding-agent` (nothing published yet)                                                                                                               |
 | `--environment <docker\|apple-container>` | `docker`                           | `apple-container` runs trials via Apple's `container` CLI (no Docker); source/deps mounts go through `harbor --mounts` and the gateway is auto-forwarded from `192.168.64.1:4000` to the loopback-bound gateway |
 | `--isolate-verifier-logs <auto\|on\|off>` | `auto`                             | Keep `/logs/verifier` inside the container so a verifier's permission hardening holds; `auto` turns it on for VM-backed Docker hosts (macOS, OrbStack, Docker Desktop), whose bind mounts ignore permissions    |
 | `--gateway-url <url>`                     | `http://host.docker.internal:4000` | `http://192.168.64.1:4000` under `--environment apple-container`                                                                                                                                                |
@@ -323,7 +323,7 @@ known-correct fix for a failed task), `--concurrency` (default 8).
 - **Network policy.** On Harbor's local Docker backend only **public**
   registries work; task containers reach models via the host gateway.
 - **`--install source` reflects local TS changes** with no rebuild, but Rust
-  natives load from the in-tree `packages/natives/native/pi_natives.linux-*.node`
+  natives load from the in-tree `packages/natives/native/continuum_natives.linux-*.node`
   prebuilds — rebuild those when Rust changes (the loader skips the version
   sentinel for workspace loads, so a stale `.node` runs silently).
 - **Source mode is single-arch.** The deps tree matches the docker daemon's
@@ -340,11 +340,11 @@ known-correct fix for a failed task), `--concurrency` (default 8).
   first (the version sentinel must match).
 - **Agent-started services outlive Continuum.** The verifier runs after Continuum exits,
   in the same container or VM, so both runners set
-  `OMP_DAEMON_IDLE_GRACE_MS` to 24 h for the Continuum process: services the agent
+  `CONTINUUM_DAEMON_IDLE_GRACE_MS` to 24 h for the Continuum process: services the agent
   started with the bash tool's `name` stay up until teardown instead of
   stopping 3 s after Continuum exits. Non-interactive Continuum runs already keep services
   persistent via `launch.persist`; this grace is the backstop for interactive
-  runs. An explicit `--env OMP_DAEMON_IDLE_GRACE_MS=<ms>` wins.
+  runs. An explicit `--env CONTINUUM_DAEMON_IDLE_GRACE_MS=<ms>` wins.
 - **The agent is told its real time limit.** When Harbor enforces an agent
   timeout other than the task's own (`--timeout-multiplier`,
   `-- --agent-timeout-multiplier`), the instruction ends with a note

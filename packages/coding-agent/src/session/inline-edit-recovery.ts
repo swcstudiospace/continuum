@@ -7,13 +7,13 @@
  * normal tool pipeline — validation, approval tiering, execution, rendering,
  * journaling, provider replay — runs it unchanged.
  */
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { AssistantMessageRequest } from "@oh-my-pi/pi-agent-core";
-import { mintToolCallId } from "@oh-my-pi/pi-ai/dialect";
-import { refusedTextToolCallArguments } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
-import { restoreToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { extractInlineSloppyRegions } from "@oh-my-pi/pi-natives";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import type { AssistantMessageRequest } from "@swcstudio/continuum-agent-core";
+import { mintToolCallId } from "@swcstudio/continuum-ai/dialect";
+import { refusedTextToolCallArguments } from "@swcstudio/continuum-ai/utils/stream-markup-healing";
+import { restoreToolMarkup } from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { extractInlineSloppyRegions } from "@swcstudio/continuum-natives";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The first payload {@link recoverInlineSloppyEdit} would recover from `message`, which is left as it is. */
 export function findInlineSloppyEdit(message: AssistantMessage): string | undefined {

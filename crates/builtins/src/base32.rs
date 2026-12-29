@@ -583,7 +583,7 @@ mod fast_encode {
 		let mut encoded_buffer = VecDeque::<u8>::new();
 		let mut leftover_buffer = Vec::<u8>::with_capacity(encode_in_chunks_of_size);
 
-		omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
 			let read_buffer = input
 				.fill_buf()
 				.map_err(|err| BaseError::new(super::format_read_error(&err)))?;
@@ -711,7 +711,7 @@ mod fast_decode {
 	) -> BaseResult<()> {
 		// While at least one full decode block is buffered, keep draining
 		// it and never yield more than block_limit per chunk.
-		omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
 			if !(buffer.len() >= valid_multiple) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -765,7 +765,7 @@ mod fast_decode {
 
 		let supports_partial_decode = supports_fast_decode_and_encode.supports_partial_decode();
 
-		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(&input), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(&input), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
 			if byte == b'\n' || byte == b'\r' {
 				return Ok(std::ops::ControlFlow::Continue(()));
 			}
@@ -860,7 +860,7 @@ mod fast_decode {
 		let mut buffer = Vec::with_capacity(decode_in_chunks_of_size);
 		let mut decoded_buffer = Vec::<u8>::new();
 
-		match omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> BaseResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let read_buffer = input
 				.fill_buf()
 				.map_err(|err| BaseError::new(super::format_read_error(&err)))?;
@@ -869,7 +869,7 @@ mod fast_decode {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 
-			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(read_buffer), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(read_buffer), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
 				if byte == b'\n' || byte == b'\r' {
 					return Ok(std::ops::ControlFlow::Continue(()));
 				}
@@ -889,7 +889,7 @@ mod fast_decode {
 							output,
 						)?;
 					} else {
-						omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
+						continuum_kernel::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
 							if !(buffer.len() >= decode_in_chunks_of_size) {
 								return Ok(std::ops::ControlFlow::Break(()));
 							}

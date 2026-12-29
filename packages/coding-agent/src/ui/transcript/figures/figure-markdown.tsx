@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A reply's Markdown with its figures: ```` ```svg ```` fences drawn as
  * rasters, chartable tables followed by their chart, and HTML `<img>` /
@@ -9,15 +9,15 @@
  * embeds still show as notes. Where a terminal cannot draw a figure, an SVG
  * fence shows its code and a chart nothing (see the terminal look).
  *
- * Terminal look: `src/ui/styles/figures/figure.ts` (`omp.figures`).
+ * Terminal look: `src/ui/styles/figures/figure.ts` (`continuum.figures`).
  */
-import { computed, effect, For, type JSXNode, type Reactive, read, Show, untrack } from "@oh-my-pi/pi-tui";
-import { lexMarkdown, linkDefinitions } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import { computed, effect, For, type JSXNode, type Reactive, read, Show, untrack } from "@swcstudio/continuum-tui";
+import { lexMarkdown, linkDefinitions } from "@swcstudio/continuum-tui/text/markdown/lexer";
 import { type EmbedHost, EmbedFigure, parseEmbed } from "./embed";
 import { fenced, type FigureOptions, RasterImage, SvgRaster } from "./svg-figure";
 import type { FigureTerm } from "./svg-figure";
 import { TableChart, tableChartSvg } from "./table-chart";
-import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { each as eachKernel } from "@swcstudio/continuum-kernel/unfold";
 
 /** One run of a reply: prose, an SVG fence, a table's chart, or an embed. */
 type Segment =
@@ -160,10 +160,10 @@ export function SvgFence(
 	});
 	return () => {
 		const state = raster.state();
-		if (state.status !== "ready") return <md key={props.nodeKey} role="omp.figure.code" text={code} />;
+		if (state.status !== "ready") return <md key={props.nodeKey} role="continuum.figure.code" text={code} />;
 		const term: FigureTerm = { code: code() };
 		return untrack(() => (
-			<RasterImage raster={state.raster} role="omp.figure.svg" nodeKey={props.nodeKey} term={term} />
+			<RasterImage raster={state.raster} role="continuum.figure.svg" nodeKey={props.nodeKey} term={term} />
 		));
 	};
 }
@@ -199,7 +199,7 @@ export function FigureMarkdown(
 		}
 	};
 	return (
-		<col role="omp.figures">
+		<col role="continuum.figures">
 			<Show when={streaming} fallback={<For each={keys}>{key => segment(key)}</For>}>
 				<md stream text={() => read(props.text)} />
 			</Show>

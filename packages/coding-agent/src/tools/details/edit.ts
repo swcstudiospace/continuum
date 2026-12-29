@@ -1,6 +1,6 @@
-import type { ToolFileTargets } from "@oh-my-pi/pi-agent-core";
-import { editInspect } from "@oh-my-pi/pi-natives";
-import { patchInputDialect, patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+import type { ToolFileTargets } from "@swcstudio/continuum-agent-core";
+import { editInspect } from "@swcstudio/continuum-natives";
+import { patchInputDialect, patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
 import type { FileDiagnosticsResult } from "./lsp";
 import type { OutputMeta } from "../output-meta-format";
 import {
@@ -10,7 +10,7 @@ import {
 	HL_MOVE_KEYWORD,
 	HL_REM_KEYWORD,
 } from "../hashline-format";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Edit payload syntax selected by the caller. */
 export type EditMode = "replace" | "patch" | "hashline" | "apply_patch" | "sloppy";

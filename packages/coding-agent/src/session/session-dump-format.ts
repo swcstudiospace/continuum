@@ -7,11 +7,11 @@
  * args), `### Tool Result: <name>`, and the execution/summary sections.
  * `/dump all` renders each persisted subagent as its own `# Subagent: <path>` document.
  */
-import type { AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, ToolExample, TSchema } from "@oh-my-pi/pi-ai";
-import { renderDelimitedThinking, renderToolInventory } from "@oh-my-pi/pi-ai/dialect";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, ToolExample, TSchema } from "@swcstudio/continuum-ai";
+import { renderDelimitedThinking, renderToolInventory } from "@swcstudio/continuum-ai/dialect";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { YAML } from "bun";
 import { canonicalizeMessage } from "./transcript/thinking-display";
 import {
@@ -29,7 +29,7 @@ import { ANONYMIZED_REVIEW_NOTE } from "./session-anonymizer";
 import { compactionLabel, compactionSummaryLabel, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "./compaction/labels";
 import { compactionMarkerLabel } from "./compaction/transcript-label";
 import { portableCompactionSymbols } from "./compaction/portable-symbols";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Minimal tool shape for dump output (matches AgentTool fields used by formatSessionDumpText). */
 export interface SessionDumpToolInfo {

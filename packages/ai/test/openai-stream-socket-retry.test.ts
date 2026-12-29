@@ -1,13 +1,13 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { streamAzureOpenAIResponses } from "@oh-my-pi/pi-ai/providers/azure-openai-responses";
-import { streamOpenAICodexResponses } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
+import { streamAzureOpenAIResponses } from "@swcstudio/continuum-ai/providers/azure-openai-responses";
+import { streamOpenAICodexResponses } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-ai/types";
 import { sseResponse, deltaChunk, chunk } from "./helpers/tai8";
 import { mockFetch } from "./helpers/fetch-mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 
 const SOCKET_CLOSE_MESSAGE =
 	"The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";

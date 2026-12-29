@@ -210,7 +210,7 @@ impl Interp<'_> {
 			}
 		});
 		self.programs.push(program.clone());
-		let _: ControlFlow<()> = omp_continuum::each_async(checks.into_iter().rev(), async |check| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(checks.into_iter().rev(), async |check| -> PResult<ControlFlow<()>> {
 			self.run_phase_block(check).await?;
 			Ok(ControlFlow::Continue(()))
 		})
@@ -258,7 +258,7 @@ impl Interp<'_> {
 		// stops here: no END block, destructor or exit hook runs, and nothing
 		// more is flushed.
 		self.phase = "END";
-		omp_continuum::unfold_async(async || -> ControlFlow<()> {
+		continuum_kernel::unfold_async(async || -> ControlFlow<()> {
 			if self.vanished { return ControlFlow::Break(()); }
 			let Some(end) = self.ends.pop() else { return ControlFlow::Break(()) };
 			if let Err(flow) = self.run_phase_block(end).await {
@@ -273,7 +273,7 @@ impl Interp<'_> {
 			let status = self.flow_status(flow);
 			self.sv("main::?").replace(Value::Int(i64::from(status)));
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!self.vanished && !self.exit_hooks.is_empty()) {
 				return Some(());
 			}
@@ -376,7 +376,7 @@ impl Interp<'_> {
 	}
 
 	pub(super) fn run_quiet(&mut self, cursor: &mut Statements<'_>) -> PResult<Step> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match cursor.block.stmts.get(cursor.ix) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match cursor.block.stmts.get(cursor.ix) {
 			Some(stmt) => {
 			self.statement_location(&stmt.location);
 			if self.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
@@ -392,7 +392,7 @@ impl Interp<'_> {
 	}
 
 	pub(super) async fn resume_statements(&mut self, mut cursor: Statements<'_>, mut step: Step) -> PResult<Ret> {
-		omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> PResult<ControlFlow<()>> {
 			let result = match step {
 				Step::Done => return Ok(ControlFlow::Break(())),
 				Step::Deferred => self.deferred_statement(&cursor.block.stmts[cursor.ix], cursor.context()).await,
@@ -421,7 +421,7 @@ impl Interp<'_> {
 
 	async fn resume_label(&mut self, block: &Block, label: Rc<str>, cx: Cx) -> PResult<(usize, Option<Ret>)> {
 		let mut target = label;
-		omp_continuum::unfold_async(async || -> PResult<ControlFlow<(usize, Option<Ret>)>> {
+		continuum_kernel::unfold_async(async || -> PResult<ControlFlow<(usize, Option<Ret>)>> {
 			self.poll()?;
 			if let Some(position) = block.stmts.iter().position(|s| s.label.as_deref() == Some(target.as_ref())) {
 				return Ok(ControlFlow::Break((position, None)));
@@ -476,7 +476,7 @@ impl Interp<'_> {
 					},
 					_ => Ret::no_value(cx),
 				};
-				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
 					if !self.condition(cond, *until, true).await? { return Ok(ControlFlow::Break(())); }
 					self.commit_declarations();
@@ -497,7 +497,7 @@ impl Interp<'_> {
 				} else { return Err(Flow::Goto(GotoTarget::Label(label.clone()))); };
 				if matches!(first, Loop::Last) { return Ok(Ret::no_value(cx)); }
 				let mut last = match first { Loop::Value(v) => v, _ => Ret::no_value(cx) };
-				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
 					if let Some(step) = step { self.eval_async(step, Cx::Void).await?; self.commit_declarations(); }
 					if let Some(cond) = cond {
@@ -593,7 +593,7 @@ impl Interp<'_> {
 			 }).await,
 			StmtKind::If(branches, otherwise) => self.scoped_async(async move |this| { 
 				let mut last = Value::Undef;
-				let taken = omp_continuum::each_async(branches, async |(condition, negate, body)| -> PResult<ControlFlow<_>> {
+				let taken = continuum_kernel::each_async(branches, async |(condition, negate, body)| -> PResult<ControlFlow<_>> {
 					let v = this.eval_scalar_async(condition).await?;
 					let succeeds = this.truthy(&v)? != *negate;
 					this.commit_declarations();
@@ -609,7 +609,7 @@ impl Interp<'_> {
 				else { Ok(Ret::One(last)) }
 			 }).await,
 			StmtKind::While(cond, until, body, cont) => self.scoped_async(async move |this| { 
-				omp_continuum::unfold_async(async || -> PResult<ControlFlow<Ret>> {
+				continuum_kernel::unfold_async(async || -> PResult<ControlFlow<Ret>> {
 					let step = this.scope_slots_async(async move |this| { 
 						this.poll()?;
 						let (succeeds, value) = if cx == Cx::Void { (this.condition(cond, *until, true).await?, Value::Undef) }
@@ -629,7 +629,7 @@ impl Interp<'_> {
 			 }).await,
 			StmtKind::For(init, cond, step, body, cont) => self.scoped_async(async move |this| { 
 				if let Some(init) = init { this.eval_async(init, Cx::Void).await?; this.commit_declarations(); }
-				omp_continuum::unfold_async(async || -> PResult<ControlFlow<Ret>> {
+				continuum_kernel::unfold_async(async || -> PResult<ControlFlow<Ret>> {
 					this.poll()?;
 					if let Some(cond) = cond {
 						let (succeeds, value) = this.condition_value(cond, false, false).await?;
@@ -667,7 +667,7 @@ impl Interp<'_> {
 				if let (Some((_, name)), Some((e, loc)), ForeachItems::Range(range, _)) = (lexical, simple, &mut aliases) {
 					this.accumulate_range(range, name, e, loc)?;
 				}
-				let walk = omp_continuum::each_async(aliases, async |alias| -> PResult<ControlFlow<()>> {
+				let walk = continuum_kernel::each_async(aliases, async |alias| -> PResult<ControlFlow<()>> {
 					let step = if let Some((id, _)) = lexical {
 						// The ordinary polls bracket entry to the iteration and its first statement.
 						// With no Perl work pending there, a successful numeric update needs neither a
@@ -808,7 +808,7 @@ impl Interp<'_> {
 
 	async fn run_iteration(&mut self, body: &Block, cont: Option<&Block>, label: Option<&str>, cx: Cx) -> PResult<Loop<Ret>> {
 		// Continuing is `redo`: the body runs again.
-		omp_continuum::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
+		continuum_kernel::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
 			self.poll()?;
 			let mark = cont.map(|_| self.locals_mark());
 			let result = self.run_statements_async(body, cx).await;
@@ -882,7 +882,7 @@ impl Interp<'_> {
 		let cell = cell.clone();
 		let mut changed = false;
 		let mut cancelled = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!range.is_empty()) {
 				return Some(());
 			}
@@ -916,9 +916,9 @@ impl Interp<'_> {
 			Modifier::For => {
 				let mut result = Ret::no_value(cx);
 				let items = self.foreach_items(e).await?;
-				let _: ControlFlow<()> = omp_continuum::each_async(items, async |alias| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(items, async |alias| -> PResult<ControlFlow<()>> {
 					let out = self.with_topic_async(alias, async move |this| { 
-						omp_continuum::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
+						continuum_kernel::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
 							this.poll()?;
 							// Keep the last value in its final place; normal iterations only return
 							// a tag, not another Result<Loop<Ret>> containing the same scalar.
@@ -944,13 +944,13 @@ impl Interp<'_> {
 				let neg = modifier == Modifier::Until;
 				let mut result = Ret::no_value(cx);
 				let mut first = true;
-				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
 					if !(first && post) && !self.condition(e, neg, true).await? { return Ok(ControlFlow::Break(())); }
 					first = false;
 					// Runs the statement until it stops asking for `redo`, then says whether
 					// the modifier's loop goes on.
-					omp_continuum::unfold_async(async || -> PResult<ControlFlow<ControlFlow<()>>> {
+					continuum_kernel::unfold_async(async || -> PResult<ControlFlow<ControlFlow<()>>> {
 						self.poll()?;
 						Ok(match loop_flow(self.run_statement(stmt, cx).await, label)? {
 							Loop::Value(v) => { result = v; ControlFlow::Break(ControlFlow::Continue(())) }
@@ -1021,9 +1021,9 @@ impl Interp<'_> {
 			Ok(ControlFlow::Continue(()))
 		};
 		let _: ControlFlow<()> = if phase == Phase::Check {
-			omp_continuum::each_async(blocks.into_iter().rev(), run).await?
+			continuum_kernel::each_async(blocks.into_iter().rev(), run).await?
 		} else {
-			omp_continuum::each_async(blocks, run).await?
+			continuum_kernel::each_async(blocks, run).await?
 		};
 		Ok(())
 	}

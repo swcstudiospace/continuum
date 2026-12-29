@@ -10,34 +10,34 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Judge, Model } from "@oh-my-pi/pi-ai";
-import { Mnemopi } from "@oh-my-pi/pi-mnemopi";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { type HindsightConfig, loadHindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import type { ChainJudge } from "@oh-my-pi/pi-coding-agent/judgment";
+import type { Judge, Model } from "@swcstudio/continuum-ai";
+import { Mnemopi } from "@swcstudio/continuum-mnemopi";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { type HindsightConfig, loadHindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import type { ChainJudge } from "@swcstudio/continuum-coding-agent/judgment";
 import {
 	findPersistedRecall,
 	MEMORY_RECALL_CHANGES_MESSAGE_TYPE,
 	persistRecall,
-} from "@oh-my-pi/pi-coding-agent/memory-backend/recall-entry";
-import type { MemoryPromptPreparation } from "@oh-my-pi/pi-coding-agent/memory-backend/types";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import { loadMnemopiConfig } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { loadMnemopi, loadMnemopiCore } from "@oh-my-pi/pi-coding-agent/mnemopi/module";
-import { filterRelevantMemories } from "@oh-my-pi/pi-coding-agent/mnemopi/relevance";
+} from "@swcstudio/continuum-coding-agent/memory-backend/recall-entry";
+import type { MemoryPromptPreparation } from "@swcstudio/continuum-coding-agent/memory-backend/types";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import { loadMnemopiConfig } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import { loadMnemopi, loadMnemopiCore } from "@swcstudio/continuum-coding-agent/mnemopi/module";
+import { filterRelevantMemories } from "@swcstudio/continuum-coding-agent/mnemopi/relevance";
 import {
 	getMnemopiScopedDbPaths,
 	getMnemopiSessionState,
 	MnemopiSessionState,
 	setMnemopiSessionState,
-} from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { clipRecallContent } from "@oh-my-pi/pi-mnemopi";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { clipRecallContent } from "@swcstudio/continuum-mnemopi";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { ZERO_USAGE } from "./helpers/agent-session-9";
 import { judgeChain, memoryRelevanceJudge } from "./helpers/memory-relevance-judge";
@@ -70,7 +70,7 @@ interface ProcessOptions {
 	model?: Model;
 }
 
-/** One omp process: a session over `sessionManager` with its own Mnemopi state on the store in `storeDir`. */
+/** One continuum process: a session over `sessionManager` with its own Mnemopi state on the store in `storeDir`. */
 function startProcess(
 	storeDir: TempDir,
 	sessionManager: SessionManager,

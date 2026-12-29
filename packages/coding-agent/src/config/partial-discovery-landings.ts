@@ -1,8 +1,8 @@
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { logger } from "@swcstudio/continuum-utils";
 import type { DiscoveryProviderConfig } from "./model-discovery";
 import type { BuiltInDiscoveryResult } from "./model-provider-discovery";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long answered providers gather before they land together: every landing recomposes the catalog. */
 const PARTIAL_LANDING_DELAY_MS = 100;

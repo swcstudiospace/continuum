@@ -145,7 +145,7 @@ pub fn speaks_shadowed_program(name: &[u8], args: &[impl AsRef<[u8]>]) -> bool {
 	};
 	let (mut switches, mut operands) = (0usize, 0usize);
 	let mut rest = args.iter().map(AsRef::as_ref);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest.next() {
 		Some(arg) => {
 			match program.switch(arg) {
 				Some(takes_value) => {

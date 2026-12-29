@@ -130,7 +130,7 @@ pub fn is_held(path: &str) -> io::Result<bool> {
 	let mut buffer = vec![0_u64; LISTING_START_BYTES / size_of::<u64>()];
 	let mut context = 0_u32;
 	let mut restart = true;
-	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		let buffer_bytes = u32::try_from(buffer.len() * size_of::<u64>()).expect("buffer size");
 		let mut returned = 0_u32;
 		// SAFETY: `buffer` is writable for `buffer_bytes` and outlives the call;

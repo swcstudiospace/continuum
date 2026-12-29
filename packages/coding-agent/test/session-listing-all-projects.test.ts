@@ -1,11 +1,14 @@
 /** Regression: the all-projects picker scans the given custom sessions root, including its loose transcripts. */
 import { beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { allProjectsRootFor, listAllSessionsForPicker } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { TempDir, getSessionsDir } from "@oh-my-pi/pi-utils";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import {
+	allProjectsRootFor,
+	listAllSessionsForPicker,
+} from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { TempDir, getSessionsDir } from "@swcstudio/continuum-utils";
 import { useTempAgentDir, writeJsonl } from "./helpers/session-dirs-3";
 
 /** The store's transcript filenames pair a timestamp slug with the session id. */
@@ -30,7 +33,7 @@ const session = (id: string, cwd: string, prompt: string): object[] => [
 ];
 
 describe("all-projects listing", () => {
-	const dirs = useTempAgentDir("omp-session-all-projects-");
+	const dirs = useTempAgentDir("continuum-session-all-projects-");
 	let storage: FileSessionStorage;
 
 	beforeEach(() => {
@@ -38,7 +41,7 @@ describe("all-projects listing", () => {
 	});
 
 	it("lists every project under a custom sessions root, buckets and loose transcripts alike", async () => {
-		const root = TempDir.createSync("omp-session-all-projects-root-");
+		const root = TempDir.createSync("continuum-session-all-projects-root-");
 		try {
 			const bucketA = root.join("--alpha----proj-a--");
 			const bucketB = root.join("--beta----proj-b--");
@@ -59,7 +62,7 @@ describe("all-projects listing", () => {
 	});
 
 	it("does not descend into a per-session artifact dir beside its transcript, keeping subagent transcripts out of the listing", async () => {
-		const root = TempDir.createSync("omp-session-artifact-root-");
+		const root = TempDir.createSync("continuum-session-artifact-root-");
 		try {
 			const idMain = "0198aaaa-0000-7000-8000-000000000004";
 			const idSub = "0198aaaa-0000-7000-8000-000000000005";

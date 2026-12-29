@@ -1,11 +1,11 @@
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
 import {
 	discoverGitHubCopilotAccount,
 	parseGitHubCopilotApiKey,
 	rememberCopilotTokenBilling,
 	resolveCopilotTokenBilling,
-} from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { $pickenv, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { $pickenv, logger } from "@swcstudio/continuum-utils";
 import { getEnvApiKey } from "../env-api-key";
 import * as AIError from "../error";
 import type { OAuthCredentials } from "../registry/oauth/types";
@@ -58,7 +58,7 @@ import {
 	usageReportMetadataValue,
 	usageReportScopeAccountId,
 } from "./usage-report";
-import { BREAK, each, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, firstAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Convert an OAuth usage credential into a refreshable stored shape; used by probes and health. */
 export function buildRefreshableOauthCredential(credential: UsageCredential): OAuthCredential | null {

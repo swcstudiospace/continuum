@@ -1,38 +1,45 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { Api, AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { cfgAutolearnEnabled } from "@oh-my-pi/pi-coding-agent/autolearn/settings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
+import type { Api, AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { cfgAutolearnEnabled } from "@swcstudio/continuum-coding-agent/autolearn/settings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	hindsightBackend,
 	memoryBeforeCwdMove,
 	rebindMemoryBackendForCwd,
-} from "@oh-my-pi/pi-coding-agent/hindsight/backend";
-import { cfgHindsightApiUrl, cfgHindsightMentalModelsEnabled } from "@oh-my-pi/pi-coding-agent/hindsight/settings";
-import { cfgMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/settings";
-import { MEMORY_BACKEND_TOOL_NAMES } from "@oh-my-pi/pi-coding-agent/memory-backend/tool-names";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import { computeMnemopiBankScope } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { cfgMnemopiBank, cfgMnemopiRecallLimit, cfgMnemopiScoping } from "@oh-my-pi/pi-coding-agent/mnemopi/settings";
-import { getMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { tinyModelClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
-import { BUILTIN_TOOLS, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { resetMemoryForTests } from "@oh-my-pi/pi-mnemopi";
-import { getProjectAgentDir, getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/hindsight/backend";
+import {
+	cfgHindsightApiUrl,
+	cfgHindsightMentalModelsEnabled,
+} from "@swcstudio/continuum-coding-agent/hindsight/settings";
+import { cfgMemoryBackend } from "@swcstudio/continuum-coding-agent/memory-backend/settings";
+import { MEMORY_BACKEND_TOOL_NAMES } from "@swcstudio/continuum-coding-agent/memory-backend/tool-names";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import { computeMnemopiBankScope } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import {
+	cfgMnemopiBank,
+	cfgMnemopiRecallLimit,
+	cfgMnemopiScoping,
+} from "@swcstudio/continuum-coding-agent/mnemopi/settings";
+import { getMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { tinyModelClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
+import { BUILTIN_TOOLS, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { resetMemoryForTests } from "@swcstudio/continuum-mnemopi";
+import { getProjectAgentDir, getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../src/utils/render-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 

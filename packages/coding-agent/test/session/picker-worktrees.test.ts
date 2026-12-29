@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { sessionDirForCwd } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { createSessionWorktree } from "@oh-my-pi/pi-coding-agent/session/session-worktree";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { sessionDirForCwd } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { createSessionWorktree } from "@swcstudio/continuum-coding-agent/session/session-worktree";
 import { $ } from "bun";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
@@ -17,7 +17,7 @@ import { makeAssistantMessage } from "../session-manager/helpers";
  * and a session whose worktree was removed must resume from the checkout.
  */
 describe.skipIf(process.platform === "win32")("resume picker across git worktrees", () => {
-	const dirs = useTempAgentDir("omp-picker-wt-");
+	const dirs = useTempAgentDir("continuum-picker-wt-");
 	let state: SettingsTestState;
 	let root: string;
 	let repo: string;
@@ -33,7 +33,7 @@ describe.skipIf(process.platform === "win32")("resume picker across git worktree
 			GIT_AUTHOR_EMAIL: "test@example.com",
 			GIT_COMMITTER_NAME: "Test",
 			GIT_COMMITTER_EMAIL: "test@example.com",
-			OMP_WORKTREE_DIR: path.join(root, "wt-base"),
+			CONTINUUM_WORKTREE_DIR: path.join(root, "wt-base"),
 		});
 		repo = path.join(root, "repo");
 		fs.mkdirSync(path.join(repo, "pkg"), { recursive: true });
@@ -90,7 +90,7 @@ describe.skipIf(process.platform === "win32")("resume picker across git worktree
 			name: "a removed worktree's session listed and relocates it into the checkout",
 			arrange: async () => {
 				const moved = await sessionMovedByWt("wt/gone");
-				// `omp worktree clear` removes and prunes: git no longer knows the worktree.
+				// `continuum worktree clear` removes and prunes: git no longer knows the worktree.
 				await $`git worktree remove --force ${moved.worktree} && git worktree prune`.cwd(repo).quiet();
 				return { id: moved.id, recorded: moved.worktree, target: repo, keepsPath: false };
 			},

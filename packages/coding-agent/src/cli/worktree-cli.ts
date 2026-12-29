@@ -1,15 +1,15 @@
 /** CLI presentation and explicit-path Git worktree creation. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { isEnoent } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { isEnoent } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { Settings } from "../config/settings";
 import { cfgIsolationBackend, cfgWorktreeClone } from "../task/settings";
 import { formatIsolationBackend, parseIsolationBackend } from "../task/worktree";
 import type { ManagedWorktree } from "../worktree/backend";
 import { managedWorktrees } from "../worktree/worktrees";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface AddWorktreeOptions {
 	cwd?: string;

@@ -1,15 +1,15 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { escapeXmlAttribute, escapeXmlText } from "@oh-my-pi/pi-utils";
-import { parseHtmlFragment, type TurndownNode } from "@oh-my-pi/pi-utils/turndown";
-import { flattenRichText, type RichText, type RichTextNode, type RichTextPart } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { escapeXmlAttribute, escapeXmlText } from "@swcstudio/continuum-utils";
+import { parseHtmlFragment, type TurndownNode } from "@swcstudio/continuum-utils/turndown";
+import { flattenRichText, type RichText, type RichTextNode, type RichTextPart } from "@swcstudio/continuum-wire";
 import { richTextToPlainCopy } from "./format";
 import { stripAtomRefs } from "./transform";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-export const OMP_RICHTEXT_MIME = "application/x-omp-richtext";
-export const OMP_RICHTEXT_UTI = "sh.omp.richtext";
-const DATA_ATOM = "data-omp-atom";
-const DATA_IMAGE = "data-omp-image";
+export const CONTINUUM_RICHTEXT_MIME = "application/x-continuum-richtext";
+export const CONTINUUM_RICHTEXT_UTI = "sh.continuum.richtext";
+const DATA_ATOM = "data-continuum-atom";
+const DATA_IMAGE = "data-continuum-image";
 const MAX_NESTING = 64;
 const MAX_IMAGE_SLOTS = 65535;
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -238,7 +238,7 @@ export interface DecodedRichTextClipboard {
 }
 
 export function decodeRichTextClipboardHtml(html: string): DecodedRichTextClipboard | undefined {
-	if (!/\bdata-omp-atom\b/i.test(html)) return undefined;
+	if (!/\bdata-continuum-atom\b/i.test(html)) return undefined;
 	const root = parseHtmlFragment(html);
 	const parts: RichTextPart[] = [];
 	const embedded = new Map<number, ImageContent>();

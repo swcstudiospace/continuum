@@ -1,5 +1,5 @@
 import { expect, it, mock } from "bun:test";
-import { DEFAULT_MAX_BYTES, enforceInlineByteCap } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
+import { DEFAULT_MAX_BYTES, enforceInlineByteCap } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
 
 const marker = /\[…\d+B elided…\]/;
 const budget = 4096;

@@ -3,7 +3,7 @@ import {
 	CLOSED_TAB_MEMORY_MS,
 	DOWNLOAD_ARM_GRACE_MS,
 	DownloadAttributor,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/download-attribution";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/download-attribution";
 
 const download = (referrer: string, url = "https://files.example/export.csv") => ({ url, finalUrl: url, referrer });
 const drivesAll = () => true;
@@ -15,7 +15,7 @@ it("gives a reported download to its tab, or to the driven tab that opened it, a
 	owners.tabChanged("a:3", "https://mail.example/", undefined);
 	const driven = (tabKey: string) => tabKey === "a:1";
 	expect(owners.attribute(download(""), "a:1", driven)).toEqual({ kind: "tab", tabKey: "a:1" });
-	// A popup omp does not drive reports its own download: it is its opener's.
+	// A popup continuum does not drive reports its own download: it is its opener's.
 	expect(owners.attribute(download(""), "a:2", driven)).toEqual({ kind: "tab", tabKey: "a:1" });
 	expect(owners.attribute(download(""), "a:3", driven)).toMatchObject({ kind: "none" });
 });
@@ -66,7 +66,7 @@ it("gives a download that fits several armed tabs to none of them", () => {
 		kind: "ambiguous",
 		tabKeys: ["a:1", "a:2"],
 	});
-	// A tab omp stopped driving is no candidate.
+	// A tab continuum stopped driving is no candidate.
 	expect(owners.attribute(download("https://bank.example/a"), undefined, tabKey => tabKey === "a:2")).toEqual({
 		kind: "tab",
 		tabKey: "a:2",

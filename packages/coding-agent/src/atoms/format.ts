@@ -1,5 +1,5 @@
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	flattenRichText,
 	type RichText,
@@ -8,14 +8,14 @@ import {
 	type TspPropNode,
 	type TspSpan,
 	type TspTrayStatus,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { mentionStyle } from "../autocomplete/mentions/style";
 import { mentionedPrelude } from "../eval/mentionable-preludes";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { isMintedPlaceholderShape, PLACEHOLDER_RE } from "../secrets/placeholder";
 import { splitCardTitle } from "../utils/title-card";
 import { formatWireXmlTag, modelAgentRefNumber, type WireReferenceKind } from "./wire-reference";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type AtomSymbols = (key: string) => string;
 type FileLink = { readonly path: string; readonly line?: number };

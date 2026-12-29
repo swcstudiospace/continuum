@@ -1,4 +1,4 @@
-import { getProjectDir } from "@oh-my-pi/pi-utils";
+import { getProjectDir } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../utils/render-utils";
 import { type CleanseAgentHooks, type CleanseAgentRuntime, createCleanseAgentRuntime } from "./agent";
 import { groupDiagnosticsByFile } from "./balance";
@@ -15,12 +15,12 @@ import type { CleanseStatusBoard } from "../modes/view-model/apps/cleanse-board"
 import type { CleanseTargetChoice } from "../modes/view-model/apps/cleanse-picker";
 import { createCleanseStatusBoard } from "./cli-board";
 import { pickCleanseTarget, promptCleanseRequest } from "./picker";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_MODEL = "@smol";
 const DISPLAY_FILE_LIMIT = 50;
 
-/** User-facing options for `omp cleanse`. */
+/** User-facing options for `continuum cleanse`. */
 export interface CleanseCommandOptions {
 	maxAgents?: number;
 	model?: string;

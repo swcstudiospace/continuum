@@ -7,12 +7,12 @@
  * to open the gate, then sends a burst of two more.
  */
 import { MessagePort, parentPort } from "node:worker_threads";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, TextContent } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, TextContent } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import { ExtensionRuntime } from "../../src/extensibility/extensions/loader";

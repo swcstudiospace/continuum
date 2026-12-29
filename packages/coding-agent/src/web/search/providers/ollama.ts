@@ -5,7 +5,7 @@
  * SearchResponse shape used by the web search tool.
  * Endpoint: POST https://ollama.com/api/web_search
  */
-import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
+import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@swcstudio/continuum-ai";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../types";
 import { formatQuery, parseSearchQuery } from "../query";
@@ -13,7 +13,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, normalizeSearchText, readLimitedText, withHardTimeout } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type SearchParamsWithFetch = SearchParams & { fetch?: FetchImpl };
 

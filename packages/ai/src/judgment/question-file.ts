@@ -19,7 +19,7 @@
  * renderQuestion(QUESTIONS.order, { column: "latency" });
  * ```
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import {
 	type ChoiceQuestion,
 	idMap,
@@ -28,7 +28,7 @@ import {
 	type Questions,
 	type ScoreQuestion,
 } from "./types";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** One question as a JSON question file writes it; {@link QuestionFor} gives its kind. */
 export interface QuestionSpec {

@@ -1,5 +1,5 @@
 /**
- * List-continuation grammar of `@oh-my-pi/pi-utils/marked`, for streaming
+ * List-continuation grammar of `@swcstudio/continuum-utils/marked`, for streaming
  * renderers that freeze a lexed prefix at blank-line boundaries (TUI and
  * collab web).
  *
@@ -13,7 +13,7 @@
  */
 
 /** A list's marker, read from the start of its raw: bullet in group 1, ordered delimiter in group 2. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const LIST_MARKER_RE = /^ {0,3}(?:([*+-])|\d{1,9}([.)]))/;
 

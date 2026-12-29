@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { fileToolSession } from "./helpers/Ucodingagen24";
 

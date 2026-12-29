@@ -1,16 +1,16 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("restores RPC todo edits and explicit clears after reloading the session", async () => {
-	using dir = TempDir.createSync("omp-rpc-todos-");
+	using dir = TempDir.createSync("continuum-rpc-todos-");
 	const directory = dir.path();
 	const client = new RpcClient({
 		command: [process.execPath, path.join(import.meta.dir, "..", "fixtures", "fork-rpc-agent.ts"), directory],
 		cwd: directory,
-		env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+		env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 	});
 	try {
 		await client.start();

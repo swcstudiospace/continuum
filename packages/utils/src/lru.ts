@@ -1,8 +1,8 @@
 /** Behavior-compatible reimplementation of lru-cache's used surface. */
 
 /** Why an entry left the cache. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 export type DisposeReason = "evict" | "set" | "delete" | "expire";
 

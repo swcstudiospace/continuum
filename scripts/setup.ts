@@ -3,7 +3,7 @@
  * `bun setup` entrypoint. Chains the four setup steps (install → native
  * addon build → coding-agent link → continuum link). The native host build uses
  * the local Cargo/N-API backend by default; set
- * `OMP_NATIVE_BUILD_BACKEND=bazel` to opt into bazel. Flags after `--` are
+ * `CONTINUUM_NATIVE_BUILD_BACKEND=bazel` to opt into bazel. Flags after `--` are
  * appended to the native build invocation.
  *
  * On Windows the final `link continuum` step runs natively in this file instead of
@@ -50,7 +50,7 @@ interface Step {
  * resolve Bun's global bin dir (`bun pm -g bin`, then
  * `${BUN_INSTALL:-$HOME/.bun}/bin`), link `continuum` to it — symlink first,
  * plain copy as a fallback when links need privileges the user lacks — and
- * remove the `omp` link earlier setups made to this checkout.
+ * remove the `omp` link earlier setups made to this checkout. rename:keep
  * Returns a process-like exit code for the shared runner below.
  */
 function linkContinuumWindows(repoRoot: string): number {
@@ -70,9 +70,10 @@ function linkContinuumWindows(repoRoot: string): number {
 		// fall through to the default below
 	}
 	if (!globalBin) globalBin = path.join(process.env.BUN_INSTALL ?? path.join(os.homedir(), ".bun"), "bin");
-	const oldLink = path.join(globalBin, "omp");
+	const oldLink = path.join(globalBin, "omp"); // rename:keep
 	try {
 		if (fs.readlinkSync(oldLink) === path.join(scriptsDir, "omp")) {
+			// rename:keep
 			fs.unlinkSync(oldLink);
 			console.log(`link-continuum: removed the old ${oldLink} link`);
 		}

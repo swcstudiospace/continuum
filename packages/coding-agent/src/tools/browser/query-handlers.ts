@@ -1,4 +1,4 @@
-import { sleepLong, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { sleepLong, untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import type {
 	CustomQueryHandler,
 	ElementHandle,
@@ -9,7 +9,7 @@ import type {
 } from "puppeteer-core";
 import { puppeteerTimeoutError } from "./launch";
 import { isNavigatedContextError } from "./navigation";
-import { BREAK, each, eachAsync, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, forInKeys, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Root node Puppeteer passes to a custom query handler (the document for page-level queries). */
 type QueryNode = Parameters<NonNullable<CustomQueryHandler["queryAll"]>>[0];

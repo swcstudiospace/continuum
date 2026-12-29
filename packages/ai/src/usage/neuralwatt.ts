@@ -1,9 +1,9 @@
-import { getDefaultModelDiscoveryBaseUrl } from "@oh-my-pi/pi-catalog/provider-models/cache-provider-id";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
+import { getDefaultModelDiscoveryBaseUrl } from "@swcstudio/continuum-catalog/provider-models/cache-provider-id";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
 import type { UsageAmount, UsageFetchContext, UsageLimit, UsageProvider, UsageWindow } from "../usage";
 import { isRecord } from "../utils";
 import { buildUsageAmount, DAY_MS, parseIsoTimestamp, throwOnUsageAuthFailure, usageStatus } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const provider = "neuralwatt";
 

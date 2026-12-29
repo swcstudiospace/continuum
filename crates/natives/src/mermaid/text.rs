@@ -108,7 +108,7 @@ pub fn wrap_label(label: &str, width: usize) -> String {
 				out.push('\n');
 			}
 			let mut rest = word;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut end = 0;
 				let mut columns = 0;
 				let mut boundary = None;
@@ -163,7 +163,7 @@ pub fn normalize_label(label: &str) -> String {
 	let text = strip_single_star_emphasis(&text);
 	let text = strip_paired_marker(&text, "~~");
 	let text = mermaid_codes_to_html(&text);
-	let text = remap_c1_controls(omp_web::entities::decode_html_entities(&text));
+	let text = remap_c1_controls(continuum_web::entities::decode_html_entities(&text));
 	let text = if text.contains(['\t', '\r', '\u{c}']) {
 		text.replace(['\t', '\r', '\u{c}'], " ")
 	} else {
@@ -259,7 +259,7 @@ fn mermaid_codes_to_html(text: &str) -> Cow<'_, str> {
 	let mut out = String::with_capacity(text.len());
 	let mut reference = String::new();
 	let mut rest = text;
-	omp_continuum::unfold(|| match rest.find('#') {
+	continuum_kernel::unfold(|| match rest.find('#') {
 		Some(hash) => {
 			out.push_str(&rest[..hash]);
 			let after = &rest[hash + 1..];
@@ -275,7 +275,7 @@ fn mermaid_codes_to_html(text: &str) -> Cow<'_, str> {
 				}
 				reference.push_str(name);
 				reference.push(';');
-				if matches!(omp_web::entities::decode_html_entities(&reference), Cow::Owned(_)) {
+				if matches!(continuum_web::entities::decode_html_entities(&reference), Cow::Owned(_)) {
 					out.push_str(&reference);
 					rest = &after[name_len + 1..];
 					return None;
@@ -297,7 +297,7 @@ fn mermaid_codes_to_html(text: &str) -> Cow<'_, str> {
 fn replace_tags(text: &str, names: &[&str], self_closing: bool, replacement: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
-	omp_continuum::unfold(|| match rest.find('<') {
+	continuum_kernel::unfold(|| match rest.find('<') {
 		Some(lt) => {
 			out.push_str(&rest[..lt]);
 			let tag = &rest[lt + 1..];
@@ -347,7 +347,7 @@ const fn is_line_terminator(c: char) -> bool {
 fn strip_paired_marker(text: &str, marker: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
-	omp_continuum::unfold(|| match rest.find(marker) {
+	continuum_kernel::unfold(|| match rest.find(marker) {
 		Some(open) => {
 			let after = &rest[open + marker.len()..];
 			// The inner text is non-empty, so the closer is searched from the
@@ -386,7 +386,7 @@ fn strip_single_star_emphasis(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut copied = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(());
 		}

@@ -7,12 +7,12 @@ import {
 	resolveProfileAliasCommandFromProcess,
 } from "../src/cli/profile-alias";
 
-/** Install the `omp-work` alias for profile `work` against an in-memory filesystem. */
+/** Install the `continuum-work` alias for profile `work` against an in-memory filesystem. */
 async function install(options: Partial<ProfileAliasInstallOptions>, initial: Record<string, string> = {}) {
 	const files = new Map(Object.entries(initial));
 	const result = await installProfileAlias({
 		profile: "work",
-		aliasName: "omp-work",
+		aliasName: "continuum-work",
 		homeDir: "/home/me",
 		env: {},
 		readFile: async filePath => files.get(filePath) ?? "",
@@ -39,19 +39,19 @@ describe("profile alias installer", () => {
 			label: "a bash function that forwards subcommands through continuum",
 			options: { shellPath: "/bin/bash", platform: "linux" },
 			configPath: "/home/me/.bashrc",
-			lines: ["omp-work() {", 'command continuum --profile=work "$@"'],
+			lines: ["continuum-work() {", 'command continuum --profile=work "$@"'],
 		},
 		{
 			label: "a zsh alias under ZDOTDIR",
 			options: { shellPath: "/bin/zsh", platform: "darwin", env: { ZDOTDIR: "/home/me/.config/zsh" } },
 			configPath: "/home/me/.config/zsh/.zshrc",
-			lines: ["omp-work() {"],
+			lines: ["continuum-work() {"],
 		},
 		{
 			label: "a fish function that forwards argv",
 			options: { shellPath: "/opt/homebrew/bin/fish", platform: "darwin" },
-			configPath: "/home/me/.config/fish/conf.d/omp-profiles.fish",
-			lines: ["function omp-work --wraps continuum", "command continuum --profile=work $argv"],
+			configPath: "/home/me/.config/fish/conf.d/continuum-profiles.fish",
+			lines: ["function continuum-work --wraps continuum", "command continuum --profile=work $argv"],
 		},
 		{
 			label: "a fish function under XDG_CONFIG_HOME",
@@ -60,15 +60,15 @@ describe("profile alias installer", () => {
 				platform: "linux",
 				env: { XDG_CONFIG_HOME: "/home/me/.dotfiles/config" },
 			},
-			configPath: "/home/me/.dotfiles/config/fish/conf.d/omp-profiles.fish",
-			lines: ["function omp-work --wraps continuum"],
+			configPath: "/home/me/.dotfiles/config/fish/conf.d/continuum-profiles.fish",
+			lines: ["function continuum-work --wraps continuum"],
 		},
 		// PowerShell aliases cannot carry arguments.
 		{
 			label: "a PowerShell function",
 			options: { shellPath: "pwsh.exe", platform: "win32", homeDir: WIN_HOME },
 			configPath: pwshProfile,
-			lines: ["function omp-work", "& continuum --profile=work @args"],
+			lines: ["function continuum-work", "& continuum --profile=work @args"],
 		},
 	] as Array<{ label: string; options: Partial<ProfileAliasInstallOptions>; configPath: string; lines: string[] }>)(
 		"writes $label",
@@ -143,7 +143,7 @@ describe("profile alias installer", () => {
 			shellPath: "/bin/fish",
 			homeDir: WIN_HOME,
 			env: { XDG_CONFIG_HOME: "D:\\xdg" },
-			configPath: "D:/xdg/fish/conf.d/omp-profiles.fish",
+			configPath: "D:/xdg/fish/conf.d/continuum-profiles.fish",
 			reload: "source",
 		},
 		// A UNC root must not collapse to /server/share/me.
@@ -163,9 +163,9 @@ describe("profile alias installer", () => {
 	it("replaces a previous block for the same alias", async () => {
 		const previous = [
 			"before",
-			"# >>> omp profile alias: omp-work >>>",
-			"alias omp-work='command omp --profile=old'",
-			"# <<< omp profile alias: omp-work <<<",
+			"# >>> continuum profile alias: continuum-work >>>",
+			"alias continuum-work='command continuum --profile=old'",
+			"# <<< continuum profile alias: continuum-work <<<",
 			"after",
 		].join("\n");
 		const { content } = await install({ shellPath: "/bin/zsh", platform: "darwin" }, { "/home/me/.zshrc": previous });
@@ -178,12 +178,16 @@ describe("profile alias installer", () => {
 	it("refuses to rewrite a malformed managed block missing its end marker", async () => {
 		// An unmatched start marker (interrupted or hand-edited install) would let the next
 		// install splice from the stale start through a new end, deleting user config.
-		const original = ["# >>> omp profile alias: omp-work >>>", "omp-work() {", "export SECRET=keepme"].join("\n");
+		const original = [
+			"# >>> continuum profile alias: continuum-work >>>",
+			"continuum-work() {",
+			"export SECRET=keepme",
+		].join("\n");
 		let wrote = false;
 		await expect(
 			installProfileAlias({
 				profile: "work",
-				aliasName: "omp-work",
+				aliasName: "continuum-work",
 				shellPath: "/bin/zsh",
 				platform: "darwin",
 				homeDir: "/home/me",
@@ -216,7 +220,7 @@ describe("profile alias installer", () => {
 			await expect(
 				installProfileAlias({
 					profile: "work",
-					aliasName: "omp-work",
+					aliasName: "continuum-work",
 					homeDir: "/home/me",
 					writeFile: async (filePath, content) => {
 						files.set(filePath, content);

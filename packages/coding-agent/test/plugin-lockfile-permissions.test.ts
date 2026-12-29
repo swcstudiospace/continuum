@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
-import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace/manager";
-import * as utils from "@oh-my-pi/pi-utils";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
+import { MarketplaceManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace/manager";
+import * as utils from "@swcstudio/continuum-utils";
 
 let dir: utils.TempDir;
 let lockfile: string;
 const secret = "fixture-private-token";
-const name = "omp-commit";
+const name = "continuum-commit";
 
 beforeEach(() => {
-	dir = utils.TempDir.createSync("omp-plugin-lock-");
-	lockfile = dir.join("omp-plugins.lock.json");
+	dir = utils.TempDir.createSync("continuum-plugin-lock-");
+	lockfile = dir.join("omp-plugins.lock.json"); // rename:keep
 	spyOn(utils, "getPluginsDir").mockReturnValue(dir.path());
 	spyOn(utils, "getPluginsLockfile").mockReturnValue(lockfile);
 	spyOn(utils, "getProjectDir").mockReturnValue(dir.path());

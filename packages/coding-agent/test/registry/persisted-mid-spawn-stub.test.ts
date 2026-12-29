@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const T = "2026-08-13T17:14:48.125Z";
 const header = (id: string) => ({ type: "session", version: CURRENT_SESSION_VERSION, id, timestamp: T, cwd: "/tmp" });
@@ -40,7 +40,7 @@ describe("registerPersistedSubagents mid-spawn stubs", () => {
 		{ name: "a finished child that recorded session_init", records: [header("worker"), INIT], parked: true },
 		{ name: "a legacy child with messages but no session_init", records: [header("worker"), MESSAGE], parked: true },
 	])("parks only complete transcripts: $name", async ({ records, parked }) => {
-		using tempDir = TempDir.createSync("omp-mid-spawn-");
+		using tempDir = TempDir.createSync("continuum-mid-spawn-");
 		const childFile = await writeChild(tempDir.path(), records);
 
 		const registry = new AgentRegistry();
@@ -51,7 +51,7 @@ describe("registerPersistedSubagents mid-spawn stubs", () => {
 	});
 
 	it("does not replace a live generation claimed while metadata is being read", async () => {
-		using tempDir = TempDir.createSync("omp-mid-spawn-claim-");
+		using tempDir = TempDir.createSync("continuum-mid-spawn-claim-");
 		const childFile = await writeChild(tempDir.path(), [header("worker"), INIT]);
 		const registry = new AgentRegistry();
 		const liveSession = {} as AgentSession;

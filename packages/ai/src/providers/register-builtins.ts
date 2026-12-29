@@ -2,7 +2,7 @@
  * First-use provider loading with shared stream error, cancellation, and timeout handling.
  */
 
-import type { CompatOf } from "@oh-my-pi/pi-catalog/types";
+import type { CompatOf } from "@swcstudio/continuum-catalog/types";
 import * as AIError from "../error";
 import type { Api, AssistantMessage, AssistantMessageEvent, Context, Model, OptionsForApi } from "../types";
 import { type AbortSourceTracker, createAbortSourceTracker } from "../utils/abort";
@@ -16,7 +16,7 @@ import {
 } from "../utils/idle-iterator";
 import type * as BedrockProvider from "./amazon-bedrock";
 import type * as CursorProvider from "./cursor";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 type ProviderStream<TApi extends Api> = (
 	model: Model<TApi>,
@@ -52,9 +52,9 @@ function hasFinalResult(
 
 /**
  * floor used when neither caller option nor env var pins a value. Generic env
- * vars (`PI_STREAM_FIRST_EVENT_TIMEOUT_MS`, `PI_STREAM_IDLE_TIMEOUT_MS`) still
+ * vars (`CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS`, `CONTINUUM_STREAM_IDLE_TIMEOUT_MS`) still
  * take precedence unless a provider opts into OpenAI-family idle flooring for
- * local backends that users historically tuned with `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS`.
+ * local backends that users historically tuned with `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS`.
  */
 interface StreamLimits {
 	defaultFirstEventTimeoutMs?: number;
@@ -67,7 +67,7 @@ interface StreamLimits {
 	/**
 	 * Apply OpenAI-family idle timeout precedence in the shared wrapper. Used by
 	 * local backends whose users historically tune slow prompt-processing gaps
-	 * with `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS`.
+	 * with `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS`.
 	 */
 	openAIIdleEnvFloorsFirstEvent?: boolean;
 }

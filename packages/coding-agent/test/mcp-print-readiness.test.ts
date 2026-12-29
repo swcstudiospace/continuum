@@ -1,14 +1,14 @@
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { callTool } from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { resolveMCPStartupTimeoutMs } from "@oh-my-pi/pi-coding-agent/mcp/timeout";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { callTool } from "@swcstudio/continuum-coding-agent/mcp/client";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { resolveMCPStartupTimeoutMs } from "@swcstudio/continuum-coding-agent/mcp/timeout";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const FIXTURE = path.join(import.meta.dir, "fixtures", "readiness-mcp.ts");
 // Every launch of slowstart lags this long, and an unknown server is launched
@@ -16,7 +16,11 @@ const FIXTURE = path.join(import.meta.dir, "fixtures", "readiness-mcp.ts");
 const SLOW_START_MS = 600;
 const expectedTools = ["mcp__instant_marker", "mcp__slowcall_marker", "mcp__slowstart_marker"];
 const managers: MCPManager[] = [];
-const envKeys = ["OMP_MCP_TIMEOUT_MS", "OMP_MCP_STARTUP_TIMEOUT_MS", "OMP_MCP_REQUIRE_READY"] as const;
+const envKeys = [
+	"CONTINUUM_MCP_TIMEOUT_MS",
+	"CONTINUUM_MCP_STARTUP_TIMEOUT_MS",
+	"CONTINUUM_MCP_REQUIRE_READY",
+] as const;
 const originalEnv = envKeys.map(key => Bun.env[key]);
 
 beforeEach(disposeLocalMcpHost);
@@ -148,8 +152,8 @@ describe("headless MCP readiness", () => {
 		const refreshStarted = Promise.withResolvers<void>();
 		const refreshGate = Promise.withResolvers<void>();
 		const capture = printSession(manager, refreshGate.promise, refreshStarted.resolve);
-		Bun.env.OMP_MCP_TIMEOUT_MS = "2500";
-		delete Bun.env.OMP_MCP_REQUIRE_READY;
+		Bun.env.CONTINUUM_MCP_TIMEOUT_MS = "2500";
+		delete Bun.env.CONTINUUM_MCP_REQUIRE_READY;
 		const run = runPrintMode(capture.session, { mode: "text", initialMessage: "use tools", mcpManager: manager });
 		await refreshStarted.promise;
 		expect(capture.prompted()).toBeUndefined();
@@ -165,9 +169,9 @@ describe("headless MCP readiness", () => {
 		"reports pending servers and skips the prompt only in strict mode (%s)",
 		async strict => {
 			const { manager } = await startServers();
-			Bun.env.OMP_MCP_TIMEOUT_MS = "100";
-			if (strict) Bun.env.OMP_MCP_REQUIRE_READY = "1";
-			else delete Bun.env.OMP_MCP_REQUIRE_READY;
+			Bun.env.CONTINUUM_MCP_TIMEOUT_MS = "100";
+			if (strict) Bun.env.CONTINUUM_MCP_REQUIRE_READY = "1";
+			else delete Bun.env.CONTINUUM_MCP_REQUIRE_READY;
 			const run = await capturePrint(manager, { mode: strict ? "json" : "text" });
 			expect(run.code).toBe(strict ? 1 : 0);
 			expect(run.prompted).toEqual(strict ? undefined : expectedTools.slice(0, 2));
@@ -181,7 +185,7 @@ describe("headless MCP readiness", () => {
 	it("reports a failed configured server under strict print startup", async () => {
 		const manager = makeManager();
 		await manager.connectServers({ broken: { type: "stdio", command: "" } }, {});
-		Bun.env.OMP_MCP_REQUIRE_READY = "1";
+		Bun.env.CONTINUUM_MCP_REQUIRE_READY = "1";
 		const run = await capturePrint(manager);
 		expect(run.code).toBe(1);
 		expect(run.prompted).toBeUndefined();
@@ -198,11 +202,11 @@ describe("headless MCP readiness", () => {
 	}, 3_000);
 
 	it("waits through a timed-out handshake's reconnect before reporting readiness", async () => {
-		using tempDir = TempDir.createSync("omp-mcp-reconnect-readiness-");
+		using tempDir = TempDir.createSync("continuum-mcp-reconnect-readiness-");
 		const manager = makeManager(tempDir.path());
 		// The first launch never answers; the reconnect's handshake, process start included, must fit this
 		// timeout even on a CPU-starved runner.
-		Bun.env.OMP_MCP_TIMEOUT_MS = "1000";
+		Bun.env.CONTINUUM_MCP_TIMEOUT_MS = "1000";
 		await manager.connectServers(
 			{
 				recover: {
@@ -224,7 +228,7 @@ describe("headless MCP readiness", () => {
 
 	it("lets the environment startup window override a shorter setting during discovery", async () => {
 		// Far above the 50 ms setting, and above slowstart's 600 ms plus a loaded runner's process start.
-		Bun.env.OMP_MCP_STARTUP_TIMEOUT_MS = "4000";
+		Bun.env.CONTINUUM_MCP_STARTUP_TIMEOUT_MS = "4000";
 		const manager = makeManager();
 		const result = await manager.connectServers({ slowstart: server("slowstart", 600) }, {}, undefined, 50);
 		expect(result.connectedServers).toEqual(["slowstart"]);
@@ -232,15 +236,15 @@ describe("headless MCP readiness", () => {
 	}, 6_000);
 
 	it("honors environment precedence over the startup setting, including disabled timeout", () => {
-		Bun.env.OMP_MCP_STARTUP_TIMEOUT_MS = "0";
+		Bun.env.CONTINUUM_MCP_STARTUP_TIMEOUT_MS = "0";
 		expect(resolveMCPStartupTimeoutMs(600)).toBe(0);
-		Bun.env.OMP_MCP_STARTUP_TIMEOUT_MS = "bad";
+		Bun.env.CONTINUUM_MCP_STARTUP_TIMEOUT_MS = "bad";
 		expect(resolveMCPStartupTimeoutMs(600)).toBe(600);
 	}, 1_000);
 
 	it("dispatches a recovery builtin before the strict gate so reauth can attempt the failed server", async () => {
 		// Regression: the strict readiness gate used to skip every
-		// `promptTextFor` call, so `omp -p '/mcp reauth <name>'` exited before
+		// `promptTextFor` call, so `continuum -p '/mcp reauth <name>'` exited before
 		// dispatching — the one command that could repair the failed server
 		// never ran. The initial input now dispatches first, and a strict
 		// failure re-evaluates readiness after a local builtin ran.
@@ -250,13 +254,13 @@ describe("headless MCP readiness", () => {
 		// A source is required — the manager tail fallback in
 		// `findMcpServerForAuth` reports a server only with both.
 		await manager.connectServers(
-			{ broken: { type: "stdio", command: "/nonexistent-omp-readiness-fixture" } },
+			{ broken: { type: "stdio", command: "/nonexistent-continuum-readiness-fixture" } },
 			{
 				broken: { provider: "mcp-json", providerName: "MCP JSON", path: import.meta.path, level: "project" },
 			},
 		);
-		Bun.env.OMP_MCP_TIMEOUT_MS = "100";
-		Bun.env.OMP_MCP_REQUIRE_READY = "1";
+		Bun.env.CONTINUUM_MCP_TIMEOUT_MS = "100";
+		Bun.env.CONTINUUM_MCP_REQUIRE_READY = "1";
 		const run = await capturePrint(manager, { initialMessage: undefined, messages: ["/mcp reauth broken"] });
 		expect(run.code).toBe(1);
 		expect(run.stderr).toContain("stdio servers manage their own credentials");

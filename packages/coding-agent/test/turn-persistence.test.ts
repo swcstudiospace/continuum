@@ -4,9 +4,12 @@
  * structural, and the planner reports the first out-of-order violation in one pass.
  */
 import { describe, expect, test } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { planTurnPersistence, sessionMessagePersistenceKey } from "@oh-my-pi/pi-coding-agent/session/turn-persistence";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import {
+	planTurnPersistence,
+	sessionMessagePersistenceKey,
+} from "@swcstudio/continuum-coding-agent/session/turn-persistence";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const TS = 1_700_000_000_000;

@@ -1,8 +1,8 @@
 /**
  * Shell process: the bash tool's shell run as a process of its own.
  *
- * `omp __omp_worker_shell_process [options] -- <command>` runs one command in
- * the embedded engine with the tool profile (omp's utilities and tools resolve
+ * `continuum __continuum_worker_shell_process [options] -- <command>` runs one command in
+ * the embedded engine with the tool profile (continuum's utilities and tools resolve
  * ahead of `PATH`) over this process's own stdin, stdout and stderr, then
  * exits with its status. Externals stay in this process's session and group,
  * so a process started on a pseudo-terminal is that terminal's shell: its
@@ -14,10 +14,10 @@
  * defines the functions and aliases of the session it was started from.
  */
 import * as fs from "node:fs";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { isPidAlive } from "@oh-my-pi/pi-utils";
+import { Shell } from "@swcstudio/continuum-natives";
+import { isPidAlive } from "@swcstudio/continuum-utils";
 import { parseShellProcessArgs } from "./shell-process-protocol";
-import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * How long the externals alive at a terminal interrupt have to exit for the

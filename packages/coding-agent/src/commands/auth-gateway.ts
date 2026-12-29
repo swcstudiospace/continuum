@@ -1,9 +1,9 @@
 /**
- * `omp auth-gateway` — run a forward proxy that injects auth from the broker.
+ * `continuum auth-gateway` — run a forward proxy that injects auth from the broker.
  */
 
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
-import { Args, Command, Flags, renderCommandHelp } from "@oh-my-pi/pi-utils/cli";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
+import { Args, Command, Flags, renderCommandHelp } from "@swcstudio/continuum-utils/cli";
 import {
 	AUTH_GATEWAY_ACTIONS,
 	type AuthGatewayAction,
@@ -61,7 +61,7 @@ export default class AuthGateway extends Command {
 		"# Print the gateway bearer token (creates one on first run)\n  continuum auth-gateway token",
 		"# Rotate the gateway bearer token\n  continuum auth-gateway token --regenerate",
 		"# Run on loopback without any bearer (anyone on this host can call)\n  continuum auth-gateway serve --no-auth",
-		"# Also admit scoped client tokens listed in a file\n  continuum auth-gateway serve --clients=/etc/omp/gateway-clients.json",
+		"# Also admit scoped client tokens listed in a file\n  continuum auth-gateway serve --clients=/etc/continuum/gateway-clients.json",
 		"# Serve without loading installed or project extensions\n  continuum auth-gateway serve --no-extensions",
 		"# Show local gateway + broker config status\n  continuum auth-gateway status",
 		"# Probe each broker credential to see which one is producing 401s\n  continuum auth-gateway check",

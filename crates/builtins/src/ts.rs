@@ -146,7 +146,7 @@ fn timestamp_lines(matches: &ArgMatches, host: &mut Host) -> io::Result<i32> {
 	let mut last_mono = start_mono;
 	let mut buf = Vec::new();
 
-	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(130))));
 		}
@@ -220,7 +220,7 @@ fn expand_subseconds(format: &str) -> String {
 	let mut out = String::with_capacity(format.len());
 	let bytes = format.as_bytes();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < bytes.len()) {
 			return Some(());
 		}

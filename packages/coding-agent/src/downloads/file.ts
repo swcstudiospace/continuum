@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import { fetchWithRetry, ptree } from "@oh-my-pi/pi-utils";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { fetchWithRetry, ptree } from "@swcstudio/continuum-utils";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const TOOL_DOWNLOAD_TIMEOUT_MS = 120_000;
 

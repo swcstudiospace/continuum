@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { postmortem } from "@swcstudio/continuum-utils";
 
 const hang = () => Promise.withResolvers<void>().promise;
 const pipeError = (message: string, props: { code?: string; syscall?: string; errno?: number }) =>
@@ -70,7 +70,7 @@ if (childIndex !== -1) {
 } else {
 	describe("postmortem broken-pipe handling", () => {
 		async function runChild(mode: string) {
-			const marker = path.join(os.tmpdir(), `omp-postmortem-${mode}-${process.pid}-${Date.now()}`);
+			const marker = path.join(os.tmpdir(), `continuum-postmortem-${mode}-${process.pid}-${Date.now()}`);
 			const child = Bun.spawn([process.execPath, "run", import.meta.path, "--child", mode, marker], {
 				stdin: "ignore",
 				stdout: "pipe",
@@ -132,7 +132,7 @@ if (childIndex !== -1) {
 		it.skipIf(process.platform === "win32")(
 			"runs cleanup and exits 0 when a registered stdout consumer closes early",
 			async () => {
-				const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-postmortem-stdout-"));
+				const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-postmortem-stdout-"));
 				const marker = path.join(tmpDir, "cleanup");
 				const errPath = path.join(tmpDir, "child.err");
 				try {

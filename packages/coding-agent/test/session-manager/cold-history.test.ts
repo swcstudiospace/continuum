@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import { setImmediate } from "node:timers/promises";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { isRecord, TempDir } from "@swcstudio/continuum-utils";
 import { COLLECT_DEADLINE_MS, collected } from "../helpers/gc";
 import { makeAssistantMessage } from "./helpers";
 
@@ -59,7 +59,7 @@ function messageJson(manager: SessionManager, id: string): string {
 it(
 	"releases a compacted-away tool result from memory while it reads and persists unchanged",
 	async () => {
-		using dir = TempDir.createSync("omp-cold-history-");
+		using dir = TempDir.createSync("continuum-cold-history-");
 		const original = JSON.stringify(toolResult("old", "x".repeat(20_000)));
 		const { manager, oldId, contentRef, detailsRef } = compactedSession(dir);
 
@@ -76,7 +76,7 @@ it(
 );
 
 it("services an append between cold reads without publishing the replacement early", async () => {
-	using dir = TempDir.createSync("omp-cold-rewrite-");
+	using dir = TempDir.createSync("continuum-cold-rewrite-");
 	const manager = SessionManager.create(dir.path(), dir.path());
 	managers.push(manager);
 	const older = "first history ".repeat(512);
@@ -153,7 +153,7 @@ it("services an append between cold reads without publishing the replacement ear
 });
 
 it("persists an in-place edit of a compacted-away tool result", async () => {
-	using dir = TempDir.createSync("omp-cold-history-");
+	using dir = TempDir.createSync("continuum-cold-history-");
 	const { manager, oldId } = compactedSession(dir);
 
 	detailsOf(manager, oldId).note = "edited";

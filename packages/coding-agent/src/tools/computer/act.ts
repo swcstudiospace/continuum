@@ -18,7 +18,7 @@ import {
 } from "../act/decide";
 import { ToolError } from "../tool-errors";
 import type { ComputerCallStep } from "./call";
-import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Roles the native AX layer treats as interactable on every platform, plus the ones whose own action is a press. */
 const AX_CONTROL_ROLES: Readonly<Record<string, true>> = {

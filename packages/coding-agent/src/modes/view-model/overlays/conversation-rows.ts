@@ -1,7 +1,7 @@
-import { flattenLine, sanitizeText } from "@oh-my-pi/pi-utils";
+import { flattenLine, sanitizeText } from "@swcstudio/continuum-utils";
 import type { ConversationLeaf, ConversationNode, ConversationSplit } from "../../../session/conversation-tree";
 import { layoutForkTree, type SessionFamilyShape } from "./session-families";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A row of a conversation tree drawn as a lane graph: a split (where branches part) or a leaf (where one ends). */
 export interface ConversationRow {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { buildCoordinationAdvisory, composeSpawnAdvisory } from "@oh-my-pi/pi-coding-agent/task";
-import type { TaskItem } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import { buildCoordinationAdvisory, composeSpawnAdvisory } from "@swcstudio/continuum-coding-agent/task";
+import type { TaskItem } from "@swcstudio/continuum-coding-agent/task/task-details";
 
 const item: TaskItem = { task: "do the thing" };
 

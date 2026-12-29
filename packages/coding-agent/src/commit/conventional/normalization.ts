@@ -1,7 +1,7 @@
 import type { ConventionalCommit } from "../types";
 import type { ConventionalGenerationConfig } from "./config";
 import { isPastTenseVerb, presentToPast, splitVerbToken, verbStem } from "./validation";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PRE_NFKD_REPLACEMENTS: Record<string, string> = {
 	"≠": "!=",

@@ -129,7 +129,7 @@ fn locale_names() -> Vec<String> {
 fn unescape(value: &str) -> CoreResult<String> {
 	let mut output = String::with_capacity(value.len());
 	let mut chars = value.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(character) => {
 			if character != '\\' {
 				output.push(character);
@@ -292,7 +292,7 @@ fn exec_argv(raw: &str, name: &str, icon: Option<&str>, path: &Path) -> CoreResu
 	let mut quoted = false;
 	let mut started = false;
 	let mut chars = value.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match chars.next() {
 				Some(character) => {
@@ -374,14 +374,14 @@ fn exec_argv(raw: &str, name: &str, icon: Option<&str>, path: &Path) -> CoreResu
 	}
 	let mut argv = Vec::with_capacity(words.len());
 	let mut file_codes = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		words.into_iter().enumerate(),
 		|(index, word)| -> CoreResult<std::ops::ControlFlow<_>> {
 			let mut expanded = String::with_capacity(word.len());
 			let mut chars = word.chars();
 			let mut removed = false;
 			let mut icon_arguments = false;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					match chars.next() {
 						Some(character) => {
@@ -848,7 +848,7 @@ impl Activation {
 		terminal: bool,
 	) -> CoreResult<()> {
 		let deadline = Instant::now() + Duration::from_secs(5);
-		let window = match omp_continuum::try_unfold(
+		let window = match continuum_kernel::try_unfold(
 			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				let mut application_pids = Vec::new();
 				if let Some(pid) = known_pid {
@@ -938,7 +938,7 @@ impl Activation {
 			.map_err(x11_error)?;
 		self.connection.flush().map_err(x11_error)?;
 		let deadline = Instant::now() + Duration::from_secs(1);
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			if self
 				.property(self.root, self.active, AtomEnum::WINDOW)?
 				.first()

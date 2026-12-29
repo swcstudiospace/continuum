@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The tool-approval prompt: the call (its first prompt line as title, the
  * rest as scrolling details, command segments tinted by whether a rule
@@ -28,11 +28,11 @@ import {
 	type ScrollRequest,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { APPROVE_ARM_MS } from "../../../modes/view-model/overlays/approval-dialog";
 import "../../styles/panels/approval-dialog";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
@@ -48,7 +48,7 @@ import { keyTitle } from "../../styles/panels/common";
 import { defaultShellVizPreferences } from "../../../tools/shell-viz";
 import { presentShellScript } from "../../tools/shell-viz";
 import { ActionButton } from "./common";
-import { type Break, BREAK, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A scope a grant choice approves (this session, or always once remembered). */
 export interface ApprovalGrant {
@@ -281,7 +281,7 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 	}
 	return (
 		<col
-			role="omp.approval"
+			role="continuum.approval"
 			gap="md"
 			term={() => ({
 				title: `${title}${options.timeout !== undefined ? ` (${Math.round(options.timeout / 1000)}s)` : ""}`,
@@ -390,18 +390,18 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 		>
 			{() =>
 				native() ? (
-					<col key="term" role="omp.approval.term">
-						<row key="bar" role="omp.approval.bar" align="center" gap="sm">
+					<col key="term" role="continuum.approval.term">
+						<row key="bar" role="continuum.approval.bar" align="center" gap="sm">
 							{tool !== undefined && (
 								<icon
 									key="icon"
-									role="omp.approval.icon"
+									role="continuum.approval.icon"
 									name={`tool.${tool.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())}`}
 								/>
 							)}
-							<text key="title" role="omp.approval.title" grow={1} truncate="end" text={tool ?? title} />
+							<text key="title" role="continuum.approval.title" grow={1} truncate="end" text={tool ?? title} />
 							{options.timeout !== undefined && (
-								<row key="timer" role="omp.approval.timer">
+								<row key="timer" role="continuum.approval.timer">
 									<elapsed format="short" age={-options.timeout} />
 								</row>
 							)}
@@ -419,7 +419,7 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 						{notes.length > 0 && (
 							<text
 								key="notes"
-								role="omp.approval.notes"
+								role="continuum.approval.notes"
 								text={notes.map(note => `# ${note}`).join("\n")}
 								wrap="word"
 							/>
@@ -427,14 +427,14 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 						{nativeBody()}
 					</col>
 				) : (
-					<text key="title" role="omp.approval.title" tone="accent" text={title} />
+					<text key="title" role="continuum.approval.title" tone="accent" text={title} />
 				)
 			}
 			{() =>
 				!native() &&
 				details().length > 0 && (
 					<list key="details-scroll" max={{ lines: DETAIL_ROWS }}>
-						<col key="details" role="omp.approval.details" scroll={scroll}>
+						<col key="details" role="continuum.approval.details" scroll={scroll}>
 							{() => {
 								const cut = !(expanded() && full);
 								return details().map((line, i) => {
@@ -455,22 +455,28 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 					extras.length > 0 && (
 						<list
 							key="choices"
-							role="omp.approval.choices"
+							role="continuum.approval.choices"
 							selected={() => (extras.includes(current()) ? current() : null)}
 							onSelect={choose}
 							onActivate={choose}
 						>
 							{extras.map(id => (
-								<item key={id} role="omp.approval.choice" label={() => rowLabel(id)} />
+								<item key={id} role="continuum.approval.choice" label={() => rowLabel(id)} />
 							))}
 						</list>
 					)
 				) : (
-					<list key="choices" role="omp.approval.choices" selected={current} onSelect={choose} onActivate={choose}>
+					<list
+						key="choices"
+						role="continuum.approval.choices"
+						selected={current}
+						onSelect={choose}
+						onActivate={choose}
+					>
 						{ids.map(id => (
 							<item
 								key={id}
-								role="omp.approval.choice"
+								role="continuum.approval.choice"
 								tone={id === "deny" ? "error" : "accent"}
 								label={() => labelOf(id)}
 							/>
@@ -485,10 +491,10 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 	/** The native action bar: Details aside, then Deny and Approve, the highlighted one emphasized. */
 	function nativeActions(): JSXNode {
 		return (
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<text
 					key="hint"
-					role="omp.approval.hint"
+					role="continuum.approval.hint"
 					truncate="end"
 					text={() => (drafting() && !navigated() && !strict ? "Enter denies and sends your message" : "")}
 				/>
@@ -518,18 +524,29 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 				? presentShellScript(shellCommand, defaultShellVizPreferences(), false)
 				: undefined;
 			return (
-				<list key="details-scroll" role="omp.approval.code" max={{ lines: DETAIL_ROWS }}>
-					<col key="details" role="omp.approval.details" scroll={scroll}>
-						<row key="cmd" role="omp.approval.cmd" align="start" gap="sm">
-							<text key="ps1" role="omp.approval.ps1" text="$" />
+				<list key="details-scroll" role="continuum.approval.code" max={{ lines: DETAIL_ROWS }}>
+					<col key="details" role="continuum.approval.details" scroll={scroll}>
+						<row key="cmd" role="continuum.approval.cmd" align="start" gap="sm">
+							<text key="ps1" role="continuum.approval.ps1" text="$" />
 							{presentation ? (
-								<shell key="shell" role="omp.approval.shell" presentation={presentation} lang="bash" grow={1} />
+								<shell
+									key="shell"
+									role="continuum.approval.shell"
+									presentation={presentation}
+									lang="bash"
+									grow={1}
+								/>
 							) : (
-								<text key="shell" role="omp.approval.shell" text={shellCommand} wrap="word" grow={1} />
+								<text key="shell" role="continuum.approval.shell" text={shellCommand} wrap="word" grow={1} />
 							)}
 						</row>
 						{segments.map((line, i) => (
-							<text key={`segment${i}`} role="omp.approval.segment" spans={segmentSpans(line)} wrap="word" />
+							<text
+								key={`segment${i}`}
+								role="continuum.approval.segment"
+								spans={segmentSpans(line)}
+								wrap="word"
+							/>
 						))}
 					</col>
 				</list>
@@ -539,8 +556,8 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 			const body = details().slice(notes.length);
 			return (
 				body.length > 0 && (
-					<list key="details-scroll" role="omp.approval.code" max={{ lines: DETAIL_ROWS }}>
-						<col key="details" role="omp.approval.details" scroll={scroll}>
+					<list key="details-scroll" role="continuum.approval.code" max={{ lines: DETAIL_ROWS }}>
+						<col key="details" role="continuum.approval.details" scroll={scroll}>
 							{body.map((line, i) => (
 								<text key={String(i)} spans={codeSpans(line)} wrap="word" />
 							))}
@@ -553,7 +570,7 @@ export function ApprovalDialog(props: ApprovalDialogProps): JSXNode {
 
 	function termActions(): JSXNode {
 		return (
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				{options.timeout !== undefined && <elapsed format="short" age={-options.timeout} />}
 				<spacer grow={1} />
 				{full && (

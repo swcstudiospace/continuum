@@ -12,8 +12,8 @@
  * (`spotlight.experiment.scoreFree`) is shaped without Spotlight by the no-score rules (`scoreFree: true`). Every
  * trace sizes the plain result (`plainChars`, `plainTokens`); savings count against it.
  */
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { UserContentBlock } from "@swcstudio/continuum-ai";
 import {
 	encodeHeat,
 	keptRanges,
@@ -23,7 +23,7 @@ import {
 	type SpotlightWindow,
 } from "../tools/details/spotlight";
 import { formatOutputNotice, type OutputMeta } from "../tools/output-meta-format";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../tools";
 import { buildCallContext, callCommand, callSummary } from "./context";
 import { RecordingScorer, SCORE_FREE_SCORER, type ScorerUsage } from "./scorer";
@@ -38,7 +38,7 @@ import {
 	SPOTLIGHT_FULL_OUTPUT_MAX_BYTES,
 	shapesItself,
 } from "./types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One tool result to shape, and the command/code/`read <path>` that produced it. */
 export interface ShapeRequest extends Omit<ShapeInput, "cwd"> {

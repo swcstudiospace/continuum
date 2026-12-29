@@ -250,7 +250,7 @@ fn next_array(
 	keys: bool,
 ) -> X<Vec<BString>> {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if *ni >= names.len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -480,7 +480,7 @@ fn addmatches_body(
 	if !dat.dpar.is_empty() {
 		let mut darr = 0;
 		let mut dparlen = dat.dpar.len();
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if darr >= dparlen {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -767,7 +767,7 @@ fn addmatches_body(
 	// Read them lazily: ignored candidates and literal matches need no
 	// character-class environment.
 	let mut pattern_env: Option<zpattern::CharEnvBuf> = None;
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if li >= list.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -932,7 +932,7 @@ fn addmatches_body(
 		addmatch(c, b"<all>", dat.flags | cmf::ALL, &mut disp, true);
 		c.core.hasallmatch = 1;
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if dat.dummies <= 0 {
 			return Some(());
 		}
@@ -976,7 +976,7 @@ fn quote_invalid(str: &[u8]) -> Option<Vec<u8>> {
 	}
 	let mut out = Vec::with_capacity(raw.len() * 2);
 	metafy_into(valid.as_bytes(), &mut out);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if bytes.is_empty() {
 			return Some(());
 		}
@@ -1007,7 +1007,7 @@ fn quote_invalid(str: &[u8]) -> Option<Vec<u8>> {
 
 /// The last node of the cline list at `l`.
 fn last(c: &Comp, mut l: Cl) -> Cl {
-	omp_continuum::unfold(|| match c.clines.get(l).next {
+	continuum_kernel::unfold(|| match c.clines.get(l).next {
 		Some(n) => {
 			l = n;
 			None
@@ -1074,7 +1074,7 @@ pub fn add_match_data(
 	if salen > 0 {
 		let mut pp: Option<Cl> = None;
 		let mut p = line;
-		omp_continuum::unfold(|| match c.clines.get(p).next {
+		continuum_kernel::unfold(|| match c.clines.get(p).next {
 			Some(n) => {
 				pp = Some(p);
 				p = n;
@@ -1170,7 +1170,7 @@ pub fn add_match_data(
 			free_cline(c, Some(lp));
 			if p != lp {
 				let mut q = p;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(c.clines.get(q).next != Some(lp)) {
 						return Some(());
 					}

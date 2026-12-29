@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModelReferenceIndex, resolveModelReference } from "@swcstudio/continuum-catalog/identity";
 import {
 	type FetchLiteLLMRichModelsOptions,
 	fetchLiteLLMRichModels,
 	litellmModelManagerOptions,
 	resolveLiteLLMApi,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { Api, FetchImpl, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { resolveOpenAICompatPolicy } from "@oh-my-pi/pi-ai/providers/openai-shared";
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { Api, FetchImpl, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { resolveOpenAICompatPolicy } from "@swcstudio/continuum-ai/providers/openai-shared";
 import { fixtureModel } from "./helpers/ucatalog1";
 
 const ORIGINAL_LITELLM_BASE_URL = Bun.env.LITELLM_BASE_URL;

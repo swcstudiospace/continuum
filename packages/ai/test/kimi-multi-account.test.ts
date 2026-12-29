@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import * as kimiOauth from "@oh-my-pi/pi-ai/registry/oauth/kimi";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai/usage";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import * as kimiOauth from "@swcstudio/continuum-ai/registry/oauth/kimi";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { UsageLimit, UsageReport } from "@swcstudio/continuum-ai/usage";
 import { diskAuthFixture, oauthCredential } from "./helpers/uai1";
 
 const provider = "kimi-code";

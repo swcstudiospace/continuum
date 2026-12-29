@@ -2,21 +2,28 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { SPACE_HOLD_RELEASE_MS, type SpaceHoldHandler } from "@oh-my-pi/pi-coding-agent/config/keybindings/space-hold";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BtwController } from "@oh-my-pi/pi-coding-agent/modes/controllers/btw-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { type BtwHistoryRecord, BtwHistoryStore, getBtwTurns } from "@oh-my-pi/pi-coding-agent/session/btw-history";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { DictationTarget } from "@oh-my-pi/pi-coding-agent/stt";
-import { BtwHistoryModel } from "@oh-my-pi/pi-coding-agent/ui/overlays/panels/btw-history-panel-model";
-import { printRows } from "@oh-my-pi/pi-coding-agent/ui/print-rows";
-import { Shell } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
-import * as atomicFile from "@oh-my-pi/pi-coding-agent/utils/atomic-file";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { TRUNCATE_LENGTHS } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+import type { AssistantMessage, ImageContent, Message } from "@swcstudio/continuum-ai";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import {
+	SPACE_HOLD_RELEASE_MS,
+	type SpaceHoldHandler,
+} from "@swcstudio/continuum-coding-agent/config/keybindings/space-hold";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BtwController } from "@swcstudio/continuum-coding-agent/modes/controllers/btw-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import {
+	type BtwHistoryRecord,
+	BtwHistoryStore,
+	getBtwTurns,
+} from "@swcstudio/continuum-coding-agent/session/btw-history";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { DictationTarget } from "@swcstudio/continuum-coding-agent/stt";
+import { BtwHistoryModel } from "@swcstudio/continuum-coding-agent/ui/overlays/panels/btw-history-panel-model";
+import { printRows } from "@swcstudio/continuum-coding-agent/ui/print-rows";
+import { Shell } from "@swcstudio/continuum-coding-agent/ui/shell/index";
+import * as atomicFile from "@swcstudio/continuum-coding-agent/utils/atomic-file";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import { TRUNCATE_LENGTHS } from "@swcstudio/continuum-coding-agent/utils/render-utils";
 import { BtwHistoryPanel } from "../src/ui/overlays/panels/btw-history-panel";
 import { btwShellMembers, historySheet, inlineText } from "./helpers/btw-ui";
 import { keyEvent } from "./helpers/input-harness";
@@ -87,7 +94,7 @@ async function records(manager: SessionManager): Promise<readonly BtwHistoryReco
 }
 
 async function harness() {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-btw-follow-up-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-btw-follow-up-"));
 	const manager = SessionManager.create(directory, directory);
 	const managers = [manager];
 	const requests: PendingTurn[] = [];

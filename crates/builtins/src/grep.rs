@@ -1,7 +1,7 @@
 //! `grep` builtin implemented on top of the ripgrep libraries.
 //!
 //! Matching uses `grep-regex`/`grep-searcher`; recursive searches walk
-//! through `omp-xfs` and search the files inline, moving to parallel
+//! through `continuum-xfs` and search the files inline, moving to parallel
 //! workers once the search runs long, printing files in path order. Also hosts
 //! the plumbing `rg` shares with it: exit status, record layout, and the
 //! line-length bound.
@@ -21,10 +21,10 @@ use std::{
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use globset::{Glob, GlobMatcher};
 use grep_matcher::{LineTerminator, Matcher};
-use omp_xfs::grep::pcre::RegexMatcherBuilder as PcreMatcherBuilder;
+use continuum_xfs::grep::pcre::RegexMatcherBuilder as PcreMatcherBuilder;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch};
-use omp_xfs::{
+use continuum_xfs::{
 	FileType,
 	exec,
 	fs::FileOpener,
@@ -79,7 +79,7 @@ impl RecordFormat {
 			return out.write_all(path);
 		};
 		let mut rest = path;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match rest
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match rest
 			.iter()
 			.position(|&byte| byte == b'/' || (cfg!(windows) && byte == b'\\')) {
 			Some(pos) => {
@@ -165,7 +165,7 @@ pub(crate) fn for_each_nonempty_match<M: Matcher>(
 	mut visit: impl FnMut(grep_matcher::Match, u64) -> io::Result<()>,
 ) -> io::Result<()> {
 	let mut at = 0usize;
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if !(at <= line.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -574,7 +574,7 @@ impl PathRules {
 
 fn path_suffix_matches(matcher: &GlobMatcher, path: &Path) -> bool {
 	let mut components = path.components();
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let suffix = components.as_path();
 		if suffix.is_empty() {
 			return Some(false);
@@ -814,7 +814,7 @@ fn build_default_matcher<P: AsRef<str>, F: AsRef<str>>(
 /// Whether a translated pattern holds a `\1`-`\9` back-reference.
 fn has_backreference(pattern: &str) -> bool {
 	let mut chars = pattern.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		if c == '\\' && chars.next().is_some_and(|next| matches!(next, '1'..='9')) {
 			return Some(std::ops::ControlFlow::Break(true));
@@ -947,7 +947,7 @@ fn build_matcher(
 			.utf(utf8)
 			.ucp(utf8)
 			.ascii_bsd(true)
-			.jit_if_available(pcre2_jit_enabled(host.var("OMP_PCRE2_JIT")));
+			.jit_if_available(pcre2_jit_enabled(host.var("CONTINUUM_PCRE2_JIT")));
 		return builder
 			.build_many(patterns)
 			.map(Engine::Pcre)
@@ -1105,7 +1105,7 @@ impl<W: Write> RecordDelivery<'_, W> {
 		let mut records = std::mem::take(&mut *self.pending.lock());
 		let bytes = &records.bytes;
 		let draining = (records.ends.drain(..), &mut *self.out, host, 0);
-		omp_continuum::drive(draining, |(mut ends, out, host, start)| async move {
+		continuum_kernel::drive(draining, |(mut ends, out, host, start)| async move {
 			let Some(end) = ends.next() else {
 				return std::ops::ControlFlow::Break(Ok(()));
 			};
@@ -1436,14 +1436,14 @@ struct Worker {
 /// A file being searched.
 enum Input {
 	/// A regular file a native walk listed, opened relative to its directory.
-	Listed(omp_xfs::fs::File),
+	Listed(continuum_xfs::fs::File),
 	Source(stdio::Source),
 }
 
 impl Input {
 	/// The identity of the file that was opened, read from the handle rather
 	/// than from the path it was opened by.
-	async fn metadata(&self) -> Option<omp_vfs::Metadata> {
+	async fn metadata(&self) -> Option<continuum_vfs::Metadata> {
 		match self {
 			Self::Listed(file) => file.metadata().ok(),
 			Self::Source(source) => source.handle_metadata().await,
@@ -1480,7 +1480,7 @@ impl ScanInput<'_> {
 			Self::Stdin(host) => host.read_stdin(buf).await,
 			Self::File { input, halt, .. } => {
 				if halt.raised() {
-					return Err(omp_vfs::cancelled());
+					return Err(continuum_vfs::cancelled());
 				}
 				input.read(buf).await
 			},
@@ -1567,7 +1567,7 @@ async fn scan_into<M: Matcher, W: Write, D: Write>(
 	let mut search = searcher.search_push(sink.matcher, &mut *sink);
 	let run = 0;
 	let reading = (&mut *input, &mut search, buf, &mut delivery, run);
-	omp_continuum::drive(reading, |(input, search, buf, delivery, mut run)| async move {
+	continuum_kernel::drive(reading, |(input, search, buf, delivery, mut run)| async move {
 		let step = async {
 			let read = input.read(&mut *buf).await?;
 			if read == 0 {
@@ -1630,13 +1630,13 @@ impl Worker {
 
 /// The walked files of a directory operand, searched by index.
 struct Listed {
-	layer: omp_xfs::Fs,
+	layer: continuum_xfs::Fs,
 	files: walk::Collection,
 }
 
 /// Everything the concurrent per-file searches of one directory operand share.
 struct DirSearch<M> {
-	fs:       omp_vfs::Fs,
+	fs:       continuum_vfs::Fs,
 	/// The directory operand's files; a native tree's open through each
 	/// worker's [`FileOpener`]. `None` for a file operand.
 	listed:   Option<Listed>,
@@ -1828,7 +1828,7 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 ) -> io::Result<bool> {
 	let vfs = host.vfs();
 	let (_guard, scope) = HaltGuard::new();
-	let layer = omp_xfs::Fs::new(&vfs, resolved);
+	let layer = continuum_xfs::Fs::new(&vfs, resolved);
 	let walk_opts = walk::Options { hidden: true, follow_links, ..walk::Options::default() };
 	let filter_rules = Arc::new(rules.clone());
 	let collected = walk::collect(&layer, resolved, &walk_opts, true, move |_, entry| {
@@ -1878,7 +1878,7 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 		let mut worker = shared.worker();
 		let shared = &shared;
 		let listed = (0..count, &mut worker, host, out, had_error, grouped, any);
-		return omp_continuum::drive(listed, |(mut indices, worker, host, out, had_error, grouped, mut any)| async move {
+		return continuum_kernel::drive(listed, |(mut indices, worker, host, out, had_error, grouped, mut any)| async move {
 			let Some(index) = indices.next() else {
 				return std::ops::ControlFlow::Break(Ok(any));
 			};
@@ -1910,7 +1910,7 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 		}
 	});
 	let publishing = (&mut results, &mut *host, &mut *out, &mut *had_error, &mut *grouped, &mut any, &mut pace);
-	let failed = omp_continuum::drive(publishing, |(results, host, out, had_error, grouped, any, pace)| async move {
+	let failed = continuum_kernel::drive(publishing, |(results, host, out, had_error, grouped, any, pace)| async move {
 		let Some(found) = results.next().await else {
 			return std::ops::ControlFlow::Break(None);
 		};
@@ -1976,7 +1976,7 @@ async fn resolve_patterns(host: &mut Host, cli: &GrepArgs) -> Result<(Vec<String
 			patterns.extend(pattern.split('\n').map(str::to_owned));
 		});
 		let reading = (cli.pattern_files.iter(), &mut patterns, &mut *host);
-		omp_continuum::drive(reading, |(mut paths, patterns, host)| async move {
+		continuum_kernel::drive(reading, |(mut paths, patterns, host)| async move {
 			let Some(path) = paths.next() else {
 				return std::ops::ControlFlow::Break(Ok(()));
 			};
@@ -2018,7 +2018,7 @@ async fn collect_rule_specs(
 	}
 	if let Some(indices) = matches.indices_of("exclude_from") {
 		let excluding = (indices.zip(&cli.exclude_from), &mut files, &mut *host);
-		omp_continuum::drive(excluding, |(mut pending, files, host)| async move {
+		continuum_kernel::drive(excluding, |(mut pending, files, host)| async move {
 			let Some((index, path)) = pending.next() else {
 				return std::ops::ControlFlow::Break(Ok(()));
 			};
@@ -2139,7 +2139,7 @@ pub(crate) fn describe_search_error(error: &io::Error) -> String {
 
 /// Reads a pattern file (`-f`, FIFOs and `<(…)` included) without blocking,
 /// refusing one larger than [`MAX_LINE_BYTES`].
-pub(crate) async fn read_pattern_file(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) async fn read_pattern_file(fs: &continuum_vfs::Fs, path: &Path) -> io::Result<Vec<u8>> {
 	let mut bytes = Vec::new();
 	let mut source = stdio::Source::open(fs, path).await?;
 	match source.read_to_end(&mut bytes, MAX_LINE_BYTES).await {
@@ -2233,7 +2233,7 @@ async fn execute_search<M: Matcher + Clone + Send + Sync + 'static>(
 		let directory_action = &directory_action;
 		let (fs, builder, outer) = (&fs, &builder, &outer);
 		let searching = (files.iter(), &mut *host, &mut out, &mut any_match, &mut grouped, &mut had_error);
-		omp_continuum::drive(searching, |(mut operands, host, out, any_match, grouped, had_error)| async move {
+		continuum_kernel::drive(searching, |(mut operands, host, out, any_match, grouped, had_error)| async move {
 			let Some(operand) = operands.next() else {
 				return std::ops::ControlFlow::Break(None);
 			};
@@ -4086,7 +4086,7 @@ mod tests {
 
 	#[cfg(unix)]
 	#[async_trait::async_trait]
-	impl omp_vfs::FileHandle for FailsAfterALine {
+	impl continuum_vfs::FileHandle for FailsAfterALine {
 		async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 			if std::mem::replace(&mut *self.0.lock(), true) {
 				return Err(io::Error::from_raw_os_error(libc::EIO));
@@ -4103,9 +4103,9 @@ mod tests {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
-			let kind = omp_vfs::FileType::from_kind(omp_vfs::FileKind::File);
-			Ok(omp_vfs::Metadata::new(kind, 2, omp_vfs::Permissions::from_mode(0o644)))
+		async fn metadata(&self) -> io::Result<continuum_vfs::Metadata> {
+			let kind = continuum_vfs::FileType::from_kind(continuum_vfs::FileKind::File);
+			Ok(continuum_vfs::Metadata::new(kind, 2, continuum_vfs::Permissions::from_mode(0o644)))
 		}
 	}
 
@@ -4152,7 +4152,7 @@ mod tests {
 			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 			std::fs::write(path, text).unwrap();
 		}
-		let failing = || omp_vfs::File::from_handle(FailsAfterALine::default());
+		let failing = || continuum_vfs::File::from_handle(FailsAfterALine::default());
 		for (args, want, failed) in [
 			(&["-A0", "b", "bad", "abc"][..], "bad:b\n--\nabc:b\n", "bad"),
 			(&["--line-buffered", "-A0", "b", "bad", "abc"], "bad:b\n--\nabc:b\n", "bad"),
@@ -4161,7 +4161,7 @@ mod tests {
 			(&["--line-buffered", "-r", "-A0", "b", "e"], "e/1:b\n--\ne/2:b\n", "e/1"),
 			(&["-A0", "b", "-", "abc"], "(standard input):b\n--\nabc:b\n", "(standard input)"),
 		] {
-			let fs = omp_vfs::Fs::native().mount_file(root.join(failed), failing());
+			let fs = continuum_vfs::Fs::native().mount_file(root.join(failed), failing());
 			let argv = std::iter::once("grep").chain(args.iter().copied()).map(OsString::from);
 			let mut invocation = Invocation::new(argv.collect(), root.clone(), fs);
 			let (mut out, mut err) = (tempfile::tempfile().unwrap(), tempfile::tempfile().unwrap());

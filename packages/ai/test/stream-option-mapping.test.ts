@@ -1,23 +1,23 @@
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "bun:test";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import {
 	clearGitLabDuoDirectAccessCache,
 	getGitLabDuoModels,
 	streamGitLabDuo,
-} from "@oh-my-pi/pi-ai/providers/gitlab-duo";
-import type { Api, Context, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+} from "@swcstudio/continuum-ai/providers/gitlab-duo";
+import type { Api, Context, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	type GetChatMessageRequest,
 	GetChatMessageRequestSchema,
 	GetChatMessageResponseSchema,
 	GetUserJwtResponseSchema,
 	StopReason,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { responsesSse } from "./helpers/tai12";
 import { captureFetch, userContext } from "./helpers/uai9";
 

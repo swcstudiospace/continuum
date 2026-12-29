@@ -13,7 +13,7 @@ import {
 	type WorkerToPanel,
 } from "../messages";
 import type { PanelWorker } from "./session";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Requests that wait on the user (pickers) or a process start get no deadline or a long one. */
 const TIMEOUT_MS: Partial<Record<PanelRequestOp, number>> = {

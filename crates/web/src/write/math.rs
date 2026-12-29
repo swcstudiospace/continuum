@@ -17,7 +17,7 @@ pub(super) fn delimited(text: &str) -> Option<(usize, &str, usize, bool)> {
 	let mut offset = 0;
 	let mut unfinished = 0_u8;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match memchr::memchr2(b'\\', b'$', &bytes[offset..]) {
+		continuum_kernel::unfold(|| match memchr::memchr2(b'\\', b'$', &bytes[offset..]) {
 			Some(at) => {
 				let start = offset + at;
 				let (opener, closer, display, kind) = match bytes.get(start..start + 2) {
@@ -224,7 +224,7 @@ fn decode_query(query: &str) -> Option<Cow<'_, str>> {
 	let hex = |byte: u8| char::from(byte).to_digit(16).map(|digit| digit as u8);
 	let mut decoded = Vec::with_capacity(query.len());
 	let mut rest = query.as_bytes();
-	omp_continuum::unfold(|| match rest.split_first() {
+	continuum_kernel::unfold(|| match rest.split_first() {
 		Some((&ch, tail)) => {
 			rest = tail;
 			if ch == b'%'

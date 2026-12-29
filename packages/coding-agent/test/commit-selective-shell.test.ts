@@ -3,18 +3,18 @@ import * as fs from "node:fs/promises";
 import { createConnection } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createDraft } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
+import { createDraft } from "@swcstudio/continuum-coding-agent/commit/selective/draft";
 import {
 	ChangeJournal,
 	type ChangeRecord,
 	shellChangeSnapshots,
-} from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { quotePosixArgv } from "@oh-my-pi/pi-coding-agent/utils/shell-quote";
-import { hasSeccompTracking } from "@oh-my-pi/pi-natives";
-import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { executeBash } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { quotePosixArgv } from "@swcstudio/continuum-coding-agent/utils/shell-quote";
+import { hasSeccompTracking } from "@swcstudio/continuum-natives";
+import { isRecord, TempDir } from "@swcstudio/continuum-utils";
 import { initWorktreeFixture } from "./helpers/git-worktree";
 import { cleanupTempDirs, commitFiles, initRepo, tempDir } from "./helpers/tcodingagen38";
 import { trackedFilesPrefix } from "./helpers/tracked-files";
@@ -22,7 +22,7 @@ import { touchFrame } from "./fixtures/touch-wire";
 
 /** A repository with `files` committed; real path, as the shell reports paths as the kernel resolves them. */
 async function repoWith(files: Record<string, string>): Promise<string> {
-	const root = await tempDir(trackedFilesPrefix("omp-shell-journal-repo-"));
+	const root = await tempDir(trackedFilesPrefix("continuum-shell-journal-repo-"));
 	await initRepo(root);
 	await commitFiles(root, files);
 	return root;
@@ -70,8 +70,8 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 			"dir/x.ts": "x\n",
 			".gitignore": "*.log\n",
 		});
-		const outside = await tempDir("omp-shell-journal-outside-");
-		const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+		const outside = await tempDir("continuum-shell-journal-outside-");
+		const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 
 		await runJournaled(
 			[
@@ -132,7 +132,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		const root = await repoWith({ "notes.txt": "first\nmiddle\nlast\n" });
 		const file = path.join(root, "notes.txt");
 		await Bun.write(file, "user\nmiddle\nlast\n");
-		const journal = new ChangeJournal(await tempDir("omp-shell-daemon-journal-"));
+		const journal = new ChangeJournal(await tempDir("continuum-shell-daemon-journal-"));
 		const daemon = Bun.serve({
 			port: 0,
 			hostname: "127.0.0.1",
@@ -159,7 +159,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		try {
 			const code = [
 				'await Bun.write("notes.txt", "user\\nlocal\\nlast\\n");',
-				"const body = JSON.stringify({ sock: process.env.PI_TOUCH_SOCK, id: process.env.PI_TOUCH_ID });",
+				"const body = JSON.stringify({ sock: process.env.CONTINUUM_TOUCH_SOCK, id: process.env.CONTINUUM_TOUCH_ID });",
 				`const reply = await fetch(${JSON.stringify(daemon.url.href)}, { method: "POST", body });`,
 				"if (!reply.ok) process.exit(1);",
 			].join("\n");
@@ -194,8 +194,8 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 				"pkg/m.py": "m\n",
 				".gitignore": "out/\n",
 			});
-			const outside = await tempDir(trackedFilesPrefix("omp-shell-journal-outside-"));
-			const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+			const outside = await tempDir(trackedFilesPrefix("continuum-shell-journal-outside-"));
+			const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 			const script = [
 				"import os, pathlib, subprocess, sys",
 				// An atomic rewrite: a temporary file replaced over the target.
@@ -256,7 +256,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		"attributes what the Bun and Node programs a command launches wrote, and their Python children",
 		async () => {
 			const root = await repoWith({ "a.txt": "one\n", "old/x.ts": "x\n", "gone.txt": "gone\n" });
-			const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+			const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 			const bunScript = [
 				'import * as fs from "node:fs";',
 				'import { appendFileSync } from "node:fs";',
@@ -309,7 +309,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 
 	it("keeps a later edit of the same file apart from what the shell wrote before it", async () => {
 		const root = await repoWith({ "notes.md": "one\ntwo\nthree\n" });
-		const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+		const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 
 		await runJournaled("sed -i 's/two/2/' notes.md\necho end > zz.end", root, journal, "zz.end");
 		// The user edits another line afterwards, outside any tool.
@@ -324,7 +324,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		"attributes an edit a program made after writing more ignored files than one run logs",
 		async () => {
 			const root = await repoWith({ "tracked.txt": "one\n", ".gitignore": "dist/\n" });
-			const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+			const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 			const script = [
 				"import os",
 				"os.mkdir('dist')",
@@ -344,7 +344,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		async () => {
 			const first = await repoWith({ "a.txt": "a\n" });
 			const second = await repoWith({ "seed.txt": "seed\n" });
-			const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+			const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 			await runJournaled(
 				`cd '${second}' && python3 -c "open('b.txt', 'w').write('from-b\\n')" && echo end > zz.end`,
 				first,
@@ -360,7 +360,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 	);
 
 	it("uses the destination worktree's ignore rules for writes from the main checkout", async () => {
-		await using temp = await TempDir.create(trackedFilesPrefix("omp-shell-linked-"));
+		await using temp = await TempDir.create(trackedFilesPrefix("continuum-shell-linked-"));
 		const fixture = await initWorktreeFixture(temp, [{ name: "sibling", branch: "topic" }], {
 			files: { ".gitignore": "result.csv\n" },
 		});
@@ -388,7 +388,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 
 	it.skipIf(!Bun.which("python3"))("attributes what both programs of a pipeline wrote", async () => {
 		const root = await repoWith({ "seed.txt": "seed\n" });
-		const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+		const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 		await runJournaled(
 			[
 				`python3 -c "open('p1.txt', 'w').write('1\\n'); print('ok')" | python3 -c "import sys; sys.stdin.read(); open('p2.txt', 'w').write('2\\n')"`,
@@ -409,11 +409,11 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 		const root = await repoWith({ "f1.txt": "one\n", "f2.txt": "two\n" });
 		await commitFiles(root, { "f1.txt": "one\nchanged\n", "f3.txt": "three\n" });
 		await Bun.write(path.join(root, "draft.txt"), "uncommitted\n");
-		const parent = await tempDir(trackedFilesPrefix("omp-shell-journal-wt-"));
+		const parent = await tempDir(trackedFilesPrefix("continuum-shell-journal-wt-"));
 		const added = path.join(parent, "added");
 		const moved = path.join(parent, "moved");
 		await Bun.$`git -C ${root} worktree add -q --detach ${moved} HEAD`.quiet();
-		const journal = new ChangeJournal(await tempDir("omp-shell-journal-artifacts-"));
+		const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 		await runJournaled(
 			[
 				`git worktree add -q --detach '${added}' HEAD`,

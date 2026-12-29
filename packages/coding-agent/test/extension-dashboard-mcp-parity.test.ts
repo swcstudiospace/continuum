@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings, reset as resetDiscoveryCache } from "@oh-my-pi/pi-coding-agent/discovery";
-import { readMCPConfigFile, setMcpServerEnabled, setServerDisabled } from "@oh-my-pi/pi-coding-agent/mcp/config-writer";
-import { loadAllExtensions } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/state-manager";
-import { __resetDirsFromEnvForTests, getMCPConfigPath, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings, reset as resetDiscoveryCache } from "@swcstudio/continuum-coding-agent/discovery";
+import {
+	readMCPConfigFile,
+	setMcpServerEnabled,
+	setServerDisabled,
+} from "@swcstudio/continuum-coding-agent/mcp/config-writer";
+import { loadAllExtensions } from "@swcstudio/continuum-coding-agent/modes/components/extensions/state-manager";
+import { __resetDirsFromEnvForTests, getMCPConfigPath, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 // #3827: the dashboard must honor the same disabled inputs as the MCP runtime.
 describe("MCP dashboard state", () => {
@@ -17,7 +21,7 @@ describe("MCP dashboard state", () => {
 
 	beforeEach(async () => {
 		resetSettingsForTest();
-		fixture = TempDir.createSync("omp-mcp-dashboard-");
+		fixture = TempDir.createSync("continuum-mcp-dashboard-");
 		cwd = fixture.join("project");
 		setAgentDir(fixture.join("agent"));
 		await Bun.write(
@@ -41,7 +45,7 @@ describe("MCP dashboard state", () => {
 	});
 
 	async function row(name: string, dropped = false) {
-		const source = { provider: "native", providerName: "OMP", path: cwd, level: "project" } as const;
+		const source = { provider: "native", providerName: "CONTINUUM", path: cwd, level: "project" } as const;
 		const drops = dropped
 			? new Map([[name, { kind: "builtin" as const, reason: "replaced by a built-in", source }]])
 			: undefined;
@@ -67,7 +71,7 @@ describe("MCP dashboard state", () => {
 
 	test.each(["primary", "also denylisted", "alternate"])("updates the writable %s source (PR #3829)", async kind => {
 		const name = kind === "alternate" ? "alternate" : "flagged";
-		const sourcePath = kind === "alternate" ? path.join(cwd, ".omp", ".mcp.json") : undefined;
+		const sourcePath = kind === "alternate" ? path.join(cwd, ".continuum", ".mcp.json") : undefined;
 		if (sourcePath)
 			await Bun.write(sourcePath, JSON.stringify({ mcpServers: { [name]: { ...server(name), enabled: false } } }));
 		if (kind === "also denylisted") await setServerDisabled(userPath(), name, true);

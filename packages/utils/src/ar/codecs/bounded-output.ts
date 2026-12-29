@@ -1,5 +1,5 @@
 import { ArchiveError } from "../error";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Growable decoder output that refuses to pass `limit` bytes, so a decompression bomb fails with an

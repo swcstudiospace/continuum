@@ -120,7 +120,7 @@ impl Default for Options {
 			site_credentials: Vec::new(),
 			site_settings:    Vec::new(),
 			now_ms:           0,
-			api_user_agent:   "omp".to_owned(),
+			api_user_agent:   "continuum".to_owned(),
 			remote:           Vec::new(),
 			prefer_remote:    false,
 		}
@@ -1208,7 +1208,7 @@ impl Reader {
 	/// Ask the next remote reader that can serve `url`; the fallback once none
 	/// is left.
 	fn remote(&mut self, url: Url, fallback: Output, reason: String, tried: bool) -> Step {
-		let next = omp_continuum::unfold(|| {
+		let next = continuum_kernel::unfold(|| {
 			let Some(backend) = self.options.remote.get(self.remote) else {
 				return Some(None);
 			};
@@ -1586,7 +1586,8 @@ mod tests {
 
 	#[test]
 	fn a_callers_agent_is_final_on_refusal_but_retried_after_transport_errors() {
-		let options = || Options { user_agents: vec!["omp/test".to_owned()], ..Options::default() };
+		let options =
+			|| Options { user_agents: vec!["continuum/test".to_owned()], ..Options::default() };
 		let refused = pump(
 			options(),
 			"https://x.test/api",
@@ -1611,7 +1612,12 @@ mod tests {
 			no_browser,
 		);
 		assert_eq!(recovered.page().content, "recovered");
-		assert!(recovered.requests.iter().all(|(.., ua)| ua == "omp/test"));
+		assert!(
+			recovered
+				.requests
+				.iter()
+				.all(|(.., ua)| ua == "continuum/test")
+		);
 		assert_eq!(recovered.requests.len(), 2);
 	}
 
@@ -2338,11 +2344,11 @@ mod tests {
 			"versions": []
 		});
 		let run = pump(
-			Options { api_user_agent: "omp/test".to_owned(), ..Options::default() },
+			Options { api_user_agent: "continuum/test".to_owned(), ..Options::default() },
 			"https://crates.io/crates/serde",
 			|request| {
 				assert_eq!(request.purpose, Purpose::Site);
-				assert_eq!(agent(request), "omp/test");
+				assert_eq!(agent(request), "continuum/test");
 				if request.url.contains("/api/") {
 					response(200, "application/json", &api.to_string())
 				} else {

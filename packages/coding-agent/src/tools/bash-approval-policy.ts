@@ -1,5 +1,5 @@
-import type { ApprovalAndClause, ApprovalSimpleCommand, BashApprovalAnalysis } from "@oh-my-pi/pi-natives";
-import { isPosixShell } from "@oh-my-pi/pi-utils/procmgr";
+import type { ApprovalAndClause, ApprovalSimpleCommand, BashApprovalAnalysis } from "@swcstudio/continuum-natives";
+import { isPosixShell } from "@swcstudio/continuum-utils/procmgr";
 import { isShellEnvironmentAssignment } from "./shell-tokenize";
 import {
 	type Break,
@@ -8,7 +8,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // Builtins that can mutate shell state (cwd, env, functions, options, traps,
 // BASH_CMDS, etc.) when invoked as a simple command. Parser-level keywords

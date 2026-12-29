@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	RpcExtensionUserMessageTracker,
 	RpcPromptResults,
 	type RpcPromptTicket,
 	reportPromptResult,
 	watchAndReportPromptResult,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import { RpcSessionSettleWatcher } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-settle";
-import type { RpcCommand, RpcPromptStatus } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { isRecord, readJsonl, TempDir, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-prompt-results";
+import { RpcSessionSettleWatcher } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-session-settle";
+import type { RpcCommand, RpcPromptStatus } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import * as imageLoading from "@swcstudio/continuum-coding-agent/utils/image-loading";
+import { isRecord, readJsonl, TempDir, withTimeout } from "@swcstudio/continuum-utils";
 import type { ExtensionActions } from "../src/extensibility/extensions/types";
 import { type InitializeExtensionsOptions, initializeExtensions } from "../src/modes/runtime-init";
 import { type AgentSession, type AgentSessionEvent, PromptDroppedError } from "../src/session/agent-session";
@@ -107,7 +107,7 @@ type RawRpc = {
 };
 
 async function withRawRpc(run: (rpc: RawRpc) => Promise<void>, { holdFirstSetup = false } = {}): Promise<void> {
-	await using dir = await TempDir.create("omp-rpc-prompt-drop-");
+	await using dir = await TempDir.create("continuum-rpc-prompt-drop-");
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -116,7 +116,7 @@ async function withRawRpc(run: (rpc: RawRpc) => Promise<void>, { holdFirstSetup 
 		],
 		{
 			cwd: dir.path(),
-			env: { ...Bun.env, PI_CODING_AGENT_DIR: dir.path(), PI_NO_TITLE: "1" },
+			env: { ...Bun.env, CONTINUUM_CODING_AGENT_DIR: dir.path(), CONTINUUM_NO_TITLE: "1" },
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "inherit",
@@ -601,7 +601,7 @@ describe("RpcPromptResults", () => {
 	});
 
 	test.each([
-		[400, "400 invalid_request_error: bad block", "\nraw-http-request=/home/u/.omp/logs/x.json", false],
+		[400, "400 invalid_request_error: bad block", "\nraw-http-request=/home/u/.continuum/logs/x.json", false],
 		[529, "529 overloaded_error: Overloaded", "", true],
 	] as const)(
 		"reports provider HTTP %d without local diagnostics",

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawnManagedChild } from "@oh-my-pi/pi-coding-agent/daemon/children";
-import { MCPTransportError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import type { McpStdioSpec } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { resolveStdioSpawnCommand, StdioUpstream } from "@oh-my-pi/pi-coding-agent/mcp/host/stdio-upstream";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { spawnManagedChild } from "@swcstudio/continuum-coding-agent/daemon/children";
+import { MCPTransportError } from "@swcstudio/continuum-coding-agent/mcp/errors";
+import type { McpStdioSpec } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { resolveStdioSpawnCommand, StdioUpstream } from "@swcstudio/continuum-coding-agent/mcp/host/stdio-upstream";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { rejectionOf, trackUnhandled } from "../helpers/rejection";
 import { FIXTURES, isAlive, realDeps, stdioSpec } from "./upstream-support";
 
@@ -35,8 +35,8 @@ const BATCH_ERROR = new Error("Windows batch MCP command and arguments cannot co
 describe("resolveStdioSpawnCommand", () => {
 	/** A project dir and a PATH dir holding `files`; `resolve` runs a Windows lookup with `.cmd` as the only PATHEXT. */
 	async function windows(files: Files = {}) {
-		const cwd = await tempDir("omp-mcp-stdio-cwd-");
-		const bin = await tempDir("omp-mcp-stdio-path-");
+		const cwd = await tempDir("continuum-mcp-stdio-cwd-");
+		const bin = await tempDir("continuum-mcp-stdio-path-");
 		for (const [dir, entries] of [
 			[cwd, files.cwd],
 			[bin, files.bin],
@@ -129,7 +129,7 @@ describe("resolveStdioSpawnCommand", () => {
 	});
 
 	it("leaves the command alone on other platforms, where the OS resolves it", async () => {
-		const dir = await tempDir("omp-mcp-stdio-posix-");
+		const dir = await tempDir("continuum-mcp-stdio-posix-");
 		await Bun.write(path.join(dir, "codegraph.cmd"), CMD);
 
 		const argv = await resolveStdioSpawnCommand("codegraph", ["serve"], {
@@ -325,7 +325,7 @@ describe("StdioUpstream", () => {
 	it.skipIf(process.platform === "win32")(
 		"escalates to SIGKILL when the child ignores both end-of-input and SIGTERM",
 		async () => {
-			const ready = path.join(await tempDir("omp-mcp-stdio-escalate-"), "ready");
+			const ready = path.join(await tempDir("continuum-mcp-stdio-escalate-"), "ready");
 			const deps = realDeps();
 			const upstream = await inline(
 				`process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(ready)}, '1'); setInterval(() => {}, 60_000);`,
@@ -348,7 +348,7 @@ describe("StdioUpstream", () => {
 		let logPath: string;
 
 		beforeEach(async () => {
-			logPath = path.join(await tempDir("omp-mcp-stdio-cancel-"), "frames.jsonl");
+			logPath = path.join(await tempDir("continuum-mcp-stdio-cancel-"), "frames.jsonl");
 			await Bun.write(logPath, "");
 		});
 

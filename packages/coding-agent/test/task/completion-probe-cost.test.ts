@@ -1,15 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, Usage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type CompletionProbeOptions, startCompletionProbe } from "@oh-my-pi/pi-coding-agent/task/completion-probe";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, Usage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	type CompletionProbeOptions,
+	startCompletionProbe,
+} from "@swcstudio/continuum-coding-agent/task/completion-probe";
+import { TempDir } from "@swcstudio/continuum-utils";
 import * as path from "node:path";
 import { mkdir } from "node:fs/promises";
 
@@ -86,7 +89,7 @@ describe("completion probe cost persistence", () => {
 	afterAll(() => authStorage.close());
 
 	it("keeps late successful probe billing in live and cold lifetime totals across branch changes", async () => {
-		using tempDir = TempDir.createSync("omp-completion-probe-cost-");
+		using tempDir = TempDir.createSync("continuum-completion-probe-cost-");
 		const rootSessionFile = path.join(tempDir.path(), "main.jsonl");
 		const agentDir = path.join(tempDir.path(), "main");
 		await Bun.write(rootSessionFile, "");
@@ -241,7 +244,7 @@ describe("completion probe cost persistence", () => {
 	});
 
 	it("continues on the restored leaf after flushing and reopening before close", async () => {
-		using tempDir = TempDir.createSync("omp-late-usage-reopen-");
+		using tempDir = TempDir.createSync("continuum-late-usage-reopen-");
 		const original = SessionManager.create(tempDir.path(), tempDir.path());
 		let originalClosed = false;
 		let reopened: SessionManager | undefined;
@@ -315,7 +318,7 @@ describe("completion probe cost persistence", () => {
 	});
 
 	it("replays an explicit cleared leaf after late usage is flushed", async () => {
-		using tempDir = TempDir.createSync("omp-cleared-usage-leaf-");
+		using tempDir = TempDir.createSync("continuum-cleared-usage-leaf-");
 		const original = SessionManager.create(tempDir.path(), tempDir.path());
 		let reopened: SessionManager | undefined;
 		try {

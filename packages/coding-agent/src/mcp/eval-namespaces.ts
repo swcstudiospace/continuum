@@ -18,11 +18,11 @@
  * of the presented tools, the SDK appends {@link MCPEvalNamespaceCatalog.preludes}
  * to the session's eval preludes, and the eval tool bridge serves the calls.
  */
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { jsonSchemaToTypeScript, toolWireSchema } from "@oh-my-pi/pi-ai";
+import type { AgentTool, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { jsonSchemaToTypeScript, toolWireSchema } from "@swcstudio/continuum-ai";
 import { blobExtensionForImageMimeType, normalizeBlobExtension } from "../utils/image-format";
 import { ToolError } from "../tools/tool-errors";
-import { isRecord, logger, prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt, Snowflake } from "@swcstudio/continuum-utils";
 import type { EvalPreludeDefinition } from "../eval/preludes";
 import { resolveLocalUrlToPath } from "../internal-urls/local-protocol";
 import type { LocalProtocolOptions } from "../internal-urls/local-root";
@@ -39,7 +39,7 @@ import namespaceJavascript from "./eval-namespace.js" with { type: "text" };
 import namespacePython from "./eval-namespace.py" with { type: "text" };
 import type { MCPManagerApi } from "./manager";
 import { buildMCPServerTrees, type MCPTreeMember, mcpToolRoute, PYTHON_KEYWORDS } from "./namespaces";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Eval bridge op a namespace method calls with an {@link MCPNamespaceCall}. */
 export const EVAL_MCP_BRIDGE_NAME = "__mcp__";
@@ -303,7 +303,7 @@ function namespacePrelude(
 		summary,
 		javascript: `${namespaceJavascript.trim()}(${JSON.stringify({ name: namespace.name, methods, groups })});\n`,
 		// Names and methods are `[a-z0-9_]` identifiers and registry keys, so the JSON is a valid Python literal.
-		python: `${namespacePython.trim()}\n\n${namespace.name} = _omp_mcp_namespace(${JSON.stringify(namespace.name)}, ${JSON.stringify(methods)}, ${JSON.stringify(groups)})\ndel _omp_mcp_namespace\n`,
+		python: `${namespacePython.trim()}\n\n${namespace.name} = _continuum_mcp_namespace(${JSON.stringify(namespace.name)}, ${JSON.stringify(methods)}, ${JSON.stringify(groups)})\ndel _continuum_mcp_namespace\n`,
 		exports: [namespace.name],
 	};
 	if (namespace.groups.length > 0) {

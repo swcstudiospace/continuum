@@ -77,7 +77,7 @@ fn shift_defused_headers(row: &str, restore: bool) -> Cow<'_, str> {
 	}
 	let mut out = String::with_capacity(row.len() + 3);
 	let mut rest = row;
-	omp_continuum::unfold(|| match rest.find(DEFUSED_HEADER) {
+	continuum_kernel::unfold(|| match rest.find(DEFUSED_HEADER) {
 		Some(at) => {
 			let after = &rest[at + DEFUSED_HEADER.len()..];
 			out.push_str(&rest[..at + 2]);
@@ -210,7 +210,7 @@ impl<'a> Cursor<'a> {
 	fn take(&mut self, mut accepts: impl FnMut(&str) -> bool) -> &'a str {
 		let start = *self;
 		let mut next = *self;
-		omp_continuum::unfold(|| match next.pop() {
+		continuum_kernel::unfold(|| match next.pop() {
 			Some(line) => {
 				if !accepts(line) {
 					return Some(());
@@ -332,7 +332,7 @@ fn operations<'a>(
 	let start = *rows;
 	let mut complete = start;
 	let mut number = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rows.peek() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rows.peek() {
 		Some(line) => {
 			let kind = header(line);
 			if matches!(kind, Some(Header::File(_))) || (kind.is_none() && pass == Pass::Inline) {
@@ -400,7 +400,7 @@ fn operations<'a>(
 /// row is still arriving and may yet become a header.
 fn stray_row(body: &str, open_tail: bool) -> Option<&str> {
 	let mut rows = body.lines().peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rows.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rows.next() {
 		Some(row) => {
 			if stray_directive(row) && !(open_tail && rows.peek().is_none()) {
 				return Some(std::ops::ControlFlow::Break(Some(row)));
@@ -432,7 +432,7 @@ fn sections<'a>(
 	pass: Pass,
 	mut visit: impl FnMut(Cow<'a, str>, &'a str),
 ) -> Result<(), EditError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, EditError> {
 			match rows.peek().and_then(header) {
 				Some(Header::File(raw)) => {
@@ -541,7 +541,7 @@ pub fn extract_inline_sloppy_regions(text: &str) -> Vec<InlineSloppyRegion> {
 	let mut rows = Cursor(text);
 	let mut position = 0;
 	let mut fenced = false;
-	omp_continuum::unfold(|| match rows.peek() {
+	continuum_kernel::unfold(|| match rows.peek() {
 		Some(line) => {
 			let start = rows;
 			if fence(line) {

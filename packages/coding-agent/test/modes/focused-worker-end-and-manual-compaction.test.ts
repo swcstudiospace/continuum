@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { SessionFocusController } from "@oh-my-pi/pi-coding-agent/modes/controllers/session-focus-controller";
-import { cfgTerminalShowProgress } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { InteractiveModeContext, WorkingKind } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import { isSettled } from "@oh-my-pi/pi-tui";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { SessionFocusController } from "@swcstudio/continuum-coding-agent/modes/controllers/session-focus-controller";
+import { cfgTerminalShowProgress } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { InteractiveModeContext, WorkingKind } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as runStatus from "@swcstudio/continuum-coding-agent/utils/run-status";
+import { isSettled } from "@swcstudio/continuum-tui";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import type { WorkingSpec } from "../../src/ui/dock";
 import {
 	createInteractiveModeContext,

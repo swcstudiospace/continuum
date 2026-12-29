@@ -1199,7 +1199,7 @@ pub fn typeset(
 			}
 		}
 		if let std::ops::ControlFlow::Break(out) =
-			omp_continuum::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
+			continuum_kernel::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
 				let Some(pat) = pattern_arg(ctx, &asg.name)? else {
 					returnval = 1;
 					return Ok(std::ops::ControlFlow::Continue(()));
@@ -1219,15 +1219,18 @@ pub fn typeset(
 				let matching = all
 					.into_iter()
 					.filter(|p| p.flags.bits() & PM_UNSET == 0 && pat.matches(&p.name));
-				if omp_continuum::try_each(matching, |p| -> Result<std::ops::ControlFlow<()>, Need> {
-					let pname = p.name.clone();
-					match typeset_single(ctx, &ts, &pname, Some(p), asg, ts.on, ts.off)? {
-						Single::Ok => {},
-						Single::Fail => returnval = 1,
-						Single::Abort => return Ok(std::ops::ControlFlow::Break(())),
-					}
-					Ok(std::ops::ControlFlow::Continue(()))
-				})?
+				if continuum_kernel::try_each(
+					matching,
+					|p| -> Result<std::ops::ControlFlow<()>, Need> {
+						let pname = p.name.clone();
+						match typeset_single(ctx, &ts, &pname, Some(p), asg, ts.on, ts.off)? {
+							Single::Ok => {},
+							Single::Fail => returnval = 1,
+							Single::Abort => return Ok(std::ops::ControlFlow::Break(())),
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?
 				.is_break()
 				{
 					return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
@@ -1242,7 +1245,7 @@ pub fn typeset(
 		return done(returnval);
 	}
 	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
+		continuum_kernel::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
 			let Some(pm) = px(ctx, |ex| params::getparam(ex, &asg.name))? else {
 				return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
 					status:  1,

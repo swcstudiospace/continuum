@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
-import { cfgTtsrDisabledRules, cfgTtsrEnabled } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
+import { cfgTtsrDisabledRules, cfgTtsrEnabled } from "@swcstudio/continuum-coding-agent/export/ttsr-settings";
 
 const guard: Rule = {
 	name: "live-guard",
@@ -22,7 +22,7 @@ async function settleSettingWatchers(session: AgentSession): Promise<void> {
 }
 
 async function withGuardedSession(run: (session: AgentSession, settings: Settings) => Promise<void>): Promise<void> {
-	await using kit = new LeanSessionKit("omp-ttsr-live-", { keys: ["openai"] });
+	await using kit = new LeanSessionKit("continuum-ttsr-live-", { keys: ["openai"] });
 	const settings = Settings.isolated({ "compaction.enabled": false });
 	const session = await kit.start({
 		settings,

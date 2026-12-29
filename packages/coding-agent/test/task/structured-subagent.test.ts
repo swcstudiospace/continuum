@@ -2,52 +2,52 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	disableProvider,
 	enableProvider,
 	getDisabledProviders,
 	isProviderEnabled,
 	setDisabledProviders,
-} from "@oh-my-pi/pi-coding-agent/capability";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { BeforeSubagentSpawnEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+} from "@swcstudio/continuum-coding-agent/capability";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { parseModelPattern } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { BeforeSubagentSpawnEvent } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
 import {
 	artifactsDirsFromRegistry,
 	resetRegisteredArtifactDirsForTests,
-} from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import * as planHandoff from "@oh-my-pi/pi-coding-agent/plan-mode/plan-handoff";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
+} from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import * as planHandoff from "@swcstudio/continuum-coding-agent/plan-mode/plan-handoff";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
 
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { createEvalCustomTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as isolationRunner from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import { createEvalCustomTools } from "@swcstudio/continuum-coding-agent/task/eval-tools";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import * as isolationRunner from "@swcstudio/continuum-coding-agent/task/isolation-runner";
 import {
 	buildStructuredSubagentRecoveryHint,
 	resolveEffectiveSubagentPolicy,
 	runStructuredSubagent,
 	StructuredSubagentError,
 	type StructuredSubagentRequest,
-} from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { liveAfterGc } from "../helpers/gc";
 
-import { cfgRetryModelFallback } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgEvalToolsEnabled } from "@oh-my-pi/pi-coding-agent/eval/settings";
-import { cfgTaskEnableEffort } from "@oh-my-pi/pi-coding-agent/task/settings";
+import { cfgRetryModelFallback } from "@swcstudio/continuum-coding-agent/session/settings";
+import { cfgEvalToolsEnabled } from "@swcstudio/continuum-coding-agent/eval/settings";
+import { cfgTaskEnableEffort } from "@swcstudio/continuum-coding-agent/task/settings";
 
 type Request = Partial<StructuredSubagentRequest>;
 type Config = Record<string, unknown>;
@@ -165,7 +165,7 @@ function mockIsolatedRun(patch: Partial<SingleResult>): () => string | undefined
 
 /** Settings loaded from a temp agent dir (initial `config.yml` = `agentConfig`) for a temp project. */
 async function liveSettings(agentConfig = "{}\n") {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-structured-live-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-structured-live-"));
 	const projectDir = path.join(root, "project");
 	const agentDir = path.join(root, "agent");
 	const configPath = path.join(agentDir, "config.yml");
@@ -306,12 +306,12 @@ describe("structured subagent policy", () => {
 
 	it("rescans agents when a plugin provider is disabled while an earlier discovery is in flight", async () => {
 		const previouslyDisabled = getDisabledProviders();
-		enableProvider("omp-plugins");
+		enableProvider("omp-plugins"); // rename:keep
 		const firstEntered = Promise.withResolvers<void>();
 		const releaseFirst = Promise.withResolvers<void>();
 		let scans = 0;
 		vi.spyOn(discoveryModule, "discoverAgents").mockImplementation(async () => {
-			const pluginsEnabled = isProviderEnabled("omp-plugins");
+			const pluginsEnabled = isProviderEnabled("omp-plugins"); // rename:keep
 			if (++scans === 1) {
 				firstEntered.resolve();
 				await releaseFirst.promise;
@@ -322,7 +322,7 @@ describe("structured subagent policy", () => {
 		try {
 			const first = resolveEffectiveSubagentPolicy(request({ agent: "plugin-worker" }));
 			await firstEntered.promise;
-			disableProvider("omp-plugins");
+			disableProvider("omp-plugins"); // rename:keep
 			const second = resolveEffectiveSubagentPolicy(request({ agent: "plugin-worker" }));
 			releaseFirst.resolve();
 
@@ -335,8 +335,8 @@ describe("structured subagent policy", () => {
 
 	it("rejects recursion, plan-mode isolation controls, and plan-mode eval tools before discovery", async () => {
 		const discover = vi.spyOn(discoveryModule, "discoverAgents");
-		const previous = Bun.env.PI_BLOCKED_AGENT;
-		Bun.env.PI_BLOCKED_AGENT = "worker";
+		const previous = Bun.env.CONTINUUM_BLOCKED_AGENT;
+		Bun.env.CONTINUUM_BLOCKED_AGENT = "worker";
 		try {
 			for (const invocationKind of ["task", "eval"] as const) {
 				const error = await resolveEffectiveSubagentPolicy(request({ invocationKind })).catch((e: unknown) => e);
@@ -346,8 +346,8 @@ describe("structured subagent policy", () => {
 				);
 			}
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_BLOCKED_AGENT;
-			else Bun.env.PI_BLOCKED_AGENT = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_BLOCKED_AGENT;
+			else Bun.env.CONTINUUM_BLOCKED_AGENT = previous;
 		}
 
 		const planSession = session({ planMode: true });
@@ -367,11 +367,11 @@ describe("structured subagent policy", () => {
 	it("reloads project task, retry, and service-tier policy before each launch", async () => {
 		await using live = await liveSettings("task:\n  enableEffort: true\nretry:\n  modelFallback: true\n");
 		await Bun.write(
-			path.join(live.projectDir, ".omp", "config.yml"),
+			path.join(live.projectDir, ".continuum", "config.yml"),
 			"task:\n  agentModelOverrides:\n    hot-worker: xai-oauth/grok-4.6:medium\n  enableEffort: false\nretry:\n  modelFallback: false\n",
 		);
 		await Bun.write(
-			path.join(live.projectDir, ".omp", "agents", "hot-worker.md"),
+			path.join(live.projectDir, ".continuum", "agents", "hot-worker.md"),
 			"---\nname: hot-worker\ndescription: Newly added worker.\nmodel: openai/gpt-4o\n---\n\nInspect the assignment.\n",
 		);
 		const liveSession = session({ cwd: live.projectDir, settings: live.settings });
@@ -680,7 +680,7 @@ describe("structured subagent artifacts and results", () => {
 
 		expect(existedDuringRun).toBe(true);
 		expect(settled).toMatchObject({ artifactsDir, temporaryArtifacts: true });
-		expect(path.basename(artifactsDir)).toMatch(/^omp-(task|eval-agent)-/);
+		expect(path.basename(artifactsDir)).toMatch(/^continuum-(task|eval-agent)-/);
 		expect(settled.result.structuredOutput).toMatchObject({ source: "agent", mode: "permissive" });
 		if (retained) {
 			expect(artifactsDirsFromRegistry()).toContain(artifactsDir);
@@ -782,12 +782,12 @@ describe("structured subagent artifacts and results", () => {
 	});
 
 	it("persists nested patch text in the recovery hint, or names why it could not", async () => {
-		using dir = TempDir.createSync("omp-structured-subagent-");
+		using dir = TempDir.createSync("continuum-structured-subagent-");
 		const nestedPatches = [{ relativePath: "sub/nested", patch: "diff --git a/file b/file\n" }];
 		const completed = {
 			...result(),
 			patchPath: "/recovery/Worker.patch",
-			branchName: "omp/task/Worker",
+			branchName: "continuum/task/Worker",
 			nestedPatches,
 		};
 
@@ -796,7 +796,7 @@ describe("structured subagent artifacts and results", () => {
 
 		expect(hint).toContain("Captured patch preserved at /recovery/Worker.patch.");
 		expect(hint).toContain(`Captured nested patch preserved at ${nestedPath}.`);
-		expect(hint).toContain("Captured branch preserved as omp/task/Worker.");
+		expect(hint).toContain("Captured branch preserved as continuum/task/Worker.");
 		expect(await Bun.file(nestedPath).text()).toBe("diff --git a/file b/file\n");
 
 		// `Bun.write` creates missing parents; a regular file in place of the directory makes it fail.
@@ -818,12 +818,12 @@ describe("structured subagent artifacts and results", () => {
 	it("names the preserved branch when nested persistence fails after a branch commit", async () => {
 		mockDiscovery();
 		mockIsolatedRun({
-			branchName: "omp/task/Worker",
+			branchName: "continuum/task/Worker",
 			branchBaseSha: "base",
 			nestedPatches: [{ relativePath: "inner", patch: "diff --git a/b.txt b/b.txt\n" }],
 			error: "Nested patch capture failed: ENOSPC. Isolation workspace retained at /wt/abc.",
 		});
-		expect((await settle(isolated())).mergeSummary).toContain("omp/task/Worker");
+		expect((await settle(isolated())).mergeSummary).toContain("continuum/task/Worker");
 	});
 
 	it.each<[string, Partial<SingleResult>, Config, RegExp]>([
@@ -989,7 +989,7 @@ describe("session upstream routing inheritance", () => {
 		const ROUTED = "openrouter/z-ai/glm-4.7@cerebras";
 		const routedModel = parseModelPattern(ROUTED, [getBundledModel("openrouter", "z-ai/glm-4.7")!]).model;
 
-		using dir = TempDir.createSync("omp-subagent-upstream-");
+		using dir = TempDir.createSync("continuum-subagent-upstream-");
 		const authStorage = await AuthStorage.create(dir.join("auth.db"));
 		authStorage.keys.setRuntime("openrouter", "test-key");
 		const { session: parentSession } = await sdkModule.createAgentSession({

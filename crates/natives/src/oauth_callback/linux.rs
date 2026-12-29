@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::context::{Context, atomic_write};
 
 const SNAPSHOT_VERSION: u32 = 1;
-const DESKTOP_ID_PREFIX: &str = "dev.omp.oauth-callback.";
+const DESKTOP_ID_PREFIX: &str = "dev.continuum.oauth-callback.";
+/// Journals left by pre-rename builds carry this prefix and the old entry name.
+const LEGACY_DESKTOP_ID_PREFIX: &str = "dev.omp.oauth-callback."; // rename:keep
 const DESKTOP_SOURCE_NAME: &str = "linux-callback.desktop";
 const DEFAULT_APPLICATIONS_SECTION: &str = "Default Applications";
 const DEFAULT_APPLICATIONS_HEADER: &str = "[Default Applications]";
@@ -363,7 +365,7 @@ fn remove_generated_empty_section(
 			return std::ops::ControlFlow::Continue(());
 		}
 		let mut end = index + 1;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if end >= lines.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -431,7 +433,12 @@ fn desktop_file(snapshot: &Snapshot) -> anyhow::Result<String> {
 	Ok([
 		"[Desktop Entry]".to_owned(),
 		"Type=Application".to_owned(),
-		"Name=omp OAuth Callback".to_owned(),
+		if snapshot.desktop_id.starts_with(LEGACY_DESKTOP_ID_PREFIX) {
+			"Name=omp OAuth Callback" // rename:keep
+		} else {
+			"Name=continuum OAuth Callback"
+		}
+		.to_owned(),
 		"NoDisplay=true".to_owned(),
 		"Terminal=false".to_owned(),
 		format!(
@@ -451,7 +458,11 @@ fn validate_entry(entry: &DefaultEntry) -> bool {
 }
 
 fn validate_snapshot(context: &Context, snapshot: &Snapshot) -> anyhow::Result<()> {
-	let expected = expected_paths(context)?;
+	let mut expected = expected_paths(context)?;
+	if snapshot.desktop_id.starts_with(LEGACY_DESKTOP_ID_PREFIX) {
+		expected.desktop_id = format!("{LEGACY_DESKTOP_ID_PREFIX}{}.desktop", context.id);
+		expected.desktop_path = expected.applications_directory.join(&expected.desktop_id);
+	}
 	if snapshot.version != SNAPSHOT_VERSION
 		|| snapshot.id != context.id
 		|| snapshot.scheme != context.scheme
@@ -732,7 +743,7 @@ mod tests {
 		let mut context = Context::new(
 			home,
 			directory,
-			"omp-auth".to_owned(),
+			"continuum-auth".to_owned(),
 			"0123456789abcdef0123456789abcdef".to_owned(),
 			env,
 			CancelToken::default(),
@@ -750,9 +761,9 @@ mod tests {
 			assert_eq!(args.len(), 3);
 			assert_eq!(args[0], "query");
 			assert_eq!(args[1], "default");
-			assert_eq!(args[2], "x-scheme-handler/omp-auth");
+			assert_eq!(args[2], "x-scheme-handler/continuum-auth");
 			let current = fs::read_to_string(&preference).unwrap_or_default();
-			let (_, entry) = parse_default_entry(&current, "x-scheme-handler/omp-auth")?;
+			let (_, entry) = parse_default_entry(&current, "x-scheme-handler/continuum-auth")?;
 			Ok(if entry.present {
 				entry.value.split(';').next().unwrap_or_default().to_owned()
 			} else {
@@ -858,7 +869,7 @@ mod tests {
 		let context = context(&root, "KDE", "inherited.desktop");
 		let preference = read_preference(
 			&expected_paths(&context).unwrap().preference_path,
-			"x-scheme-handler/omp-auth",
+			"x-scheme-handler/continuum-auth",
 		)
 		.unwrap();
 		let mut snapshot = prepare(&context).unwrap();
@@ -886,8 +897,8 @@ mod tests {
 		fs::create_dir_all(preference_path.parent().unwrap()).unwrap();
 		fs::write(
 			&preference_path,
-			"[Default Applications]\nx-scheme-handler/omp-auth=previous.desktop;\ntext/html=browser.\
-			 desktop;\n",
+			"[Default Applications]\nx-scheme-handler/continuum-auth=previous.desktop;\ntext/\
+			 html=browser.desktop;\n",
 		)
 		.unwrap();
 		let snapshot = prepare(&context).unwrap();
@@ -898,7 +909,7 @@ mod tests {
 		restore(&context, &snapshot).unwrap();
 
 		let restored = fs::read_to_string(&snapshot.preference_path).unwrap();
-		assert!(restored.contains("x-scheme-handler/omp-auth=previous.desktop;"));
+		assert!(restored.contains("x-scheme-handler/continuum-auth=previous.desktop;"));
 		assert!(restored.contains("text/html=browser.desktop;"));
 		assert!(restored.contains("text/plain=external-editor.desktop;"));
 		assert!(!restored.contains(&snapshot.desktop_id));
@@ -953,7 +964,7 @@ mod tests {
 		restore(&context, &snapshot).unwrap();
 
 		let restored = fs::read_to_string(&snapshot.preference_path).unwrap();
-		assert!(restored.contains("x-scheme-handler/omp-auth=external.desktop;"));
+		assert!(restored.contains("x-scheme-handler/continuum-auth=external.desktop;"));
 		assert!(!snapshot.desktop_path.exists());
 	}
 

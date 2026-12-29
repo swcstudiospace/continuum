@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { clearCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { loadFilesFromDir } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { parseFrontmatter, TempDir } from "@oh-my-pi/pi-utils";
+import { clearCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { loadFilesFromDir } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { parseFrontmatter, TempDir } from "@swcstudio/continuum-utils";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 describe("parseFrontmatter", () => {

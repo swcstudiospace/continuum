@@ -5,7 +5,7 @@
  * glyph it most plausibly means ({@link closest}) and counts only then.
  */
 import catalog from "./nerd-font-glyphs.txt" with { type: "text" };
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Classes searched for a name the model put in the wrong class, after the class it named. */
 const CLASS_ORDER = ["md", "cod", "oct", "dev", "fa", "seti"];

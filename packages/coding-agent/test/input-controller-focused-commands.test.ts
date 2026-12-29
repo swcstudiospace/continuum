@@ -11,13 +11,13 @@
  * `/usage reset`, `/jobs kill`, `/session delete`) still require returning to main.
  */
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { buildTuiBuiltinSlashCommands } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { buildTuiBuiltinSlashCommands } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
 import { printRows } from "../src/ui/print-rows";
 import { beginSettingsTest, restoreSettingsTestState } from "./helpers/settings-test-state";
 import { createInputContext } from "./helpers/tcodingagen16";
@@ -137,7 +137,7 @@ describe("focused subagent view slash commands", () => {
 			description: "",
 			content,
 			side: true,
-			source: "via OMP User",
+			source: "via CONTINUUM User",
 		});
 		const t = createFocused(
 			{},

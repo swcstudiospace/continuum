@@ -17,7 +17,7 @@ import { assignedHandoffSession, assignedSideTurnCache } from "../compat/side-tu
 import { toModelSpec } from "../provider-models/bundled-references";
 import type { Api, FetchImpl, Model, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One routable model on the `/v1/pi/models` wire. */
 export type PiNativeModelSpec = Pick<

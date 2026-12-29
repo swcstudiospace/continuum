@@ -17,7 +17,7 @@ import type {
 	ArchiveSource,
 	FormatReadOptions,
 } from "./types";
-import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ENCODER = new TextEncoder();
 

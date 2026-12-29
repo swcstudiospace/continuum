@@ -756,7 +756,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
 	fn push_bow(&mut self) {
 		let out = &mut self.out;
 		let mut case_at = out.len();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(case_at >= 1 && matches!(out[case_at - 1], SHIFT | CAPS)) {
 				return Some(());
 			}
@@ -809,7 +809,7 @@ impl<F: FnMut(&[u8])> Stream<F> {
 			CaseForm::ShiftKeepDotted => true,
 		};
 		let mut rest = span;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if rest.is_empty() {
 				return Some(());
 			}
@@ -920,7 +920,7 @@ pub fn stream_norm(norm: &str, p: &FrameParams, raw_head_space: bool, sink: impl
 		stream.out.push(if head_quote { b' ' } else { BOW });
 	}
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let r = &cur;
 		let body = &s[r.start..r.end];
 		match r.cls {

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type AuthStorage, type FetchImpl, type Model } from "@oh-my-pi/pi-ai";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { serializeCloudflareCredential } from "@oh-my-pi/pi-catalog/wire/cloudflare";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { GeminiProvider, searchGemini } from "@oh-my-pi/pi-coding-agent/web/search/providers/gemini";
+import { type AuthStorage, type FetchImpl, type Model } from "@swcstudio/continuum-ai";
+import { PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { serializeCloudflareCredential } from "@swcstudio/continuum-catalog/wire/cloudflare";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { GeminiProvider, searchGemini } from "@swcstudio/continuum-coding-agent/web/search/providers/gemini";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const devBase = "https://generativelanguage.googleapis.com/v1beta";
@@ -376,7 +376,7 @@ describe("searchGemini on the Google AI Ultra plan", () => {
 
 		expect(url).toBe(`${devBase}/interactions:createPerUserQuota`);
 		expect(headers.get("authorization")).toBe("Bearer plan-token");
-		expect(headers.get("user-agent")).toBe(USER_AGENT);
+		expect(headers.get("user-agent")).toBe(PARTNER_USER_AGENT);
 		expect(body).toMatchObject({ model: "gemini-3.5-flash-lite", tools: [{ type: "google_search" }] });
 		expect(response).toMatchObject({
 			answer: "Größte Städte: Wien, Graz.",

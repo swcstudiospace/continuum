@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError, isRecord } from "@oh-my-pi/pi-utils";
+import { extractHttpStatusFromError, isRecord } from "@swcstudio/continuum-utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { isOpenAIRequestValidationError, OpenAIResponsesRequestRejection } from "./openai-request-error";
 import {
@@ -10,7 +10,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Fallback marker: the server rejected the `chat_template_kwargs.reasoning_effort`

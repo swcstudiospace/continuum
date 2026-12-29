@@ -14,12 +14,12 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { instrumentedCompleteSimple, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
-import { type Api, type AssistantMessage, Effort, type Model, type Tool } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
+import { type } from "@swcstudio/continuum-schema";
+import { instrumentedCompleteSimple, resolveTelemetry } from "@swcstudio/continuum-agent-core";
+import { type Api, type AssistantMessage, Effort, type Model, type Tool } from "@swcstudio/continuum-ai";
+import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@swcstudio/continuum-catalog/model-thinking";
 import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
-import { logger, Snowflake } from "@oh-my-pi/pi-utils";
+import { logger, Snowflake } from "@swcstudio/continuum-utils";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../commit/utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
@@ -55,7 +55,7 @@ import type { JsStatusEvent } from "./js/shared/types";
 import { cfgDisabledProviders } from "../config/model-settings";
 import { journalCompletion } from "../session/model-usage-journal";
 import { cfgRetry } from "../session/settings";
-import { type Returned, BREAK, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Synthetic bridge name reserved for the `completion()` helper across both runtimes. */
 export const EVAL_COMPLETION_BRIDGE_NAME = "__completion__";

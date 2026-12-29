@@ -9,8 +9,8 @@ import {
 	type RawHttpRequestDump,
 	rewriteClinePassError,
 	shouldDumpRejectedRequest,
-} from "@oh-my-pi/pi-ai/utils/http-inspector";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+} from "@swcstudio/continuum-ai/utils/http-inspector";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 
 class HttpError extends Error {
 	constructor(
@@ -215,7 +215,7 @@ describe("pruneHttpRequestDumps", () => {
 	}
 
 	it("deletes dumps past the age limit and the oldest dumps beyond the size cap", async () => {
-		await using temp = await TempDir.create("omp-http-dumps-");
+		await using temp = await TempDir.create("continuum-http-dumps-");
 		const dir = temp.path();
 		await writeDump(dir, "newest.json", 400, 1_000);
 		await writeDump(dir, "recent.json", 400, DAY_MS);
@@ -229,7 +229,7 @@ describe("pruneHttpRequestDumps", () => {
 	});
 
 	it("never deletes the dump it was asked to keep, even past the caps", async () => {
-		await using temp = await TempDir.create("omp-http-dumps-keep-");
+		await using temp = await TempDir.create("continuum-http-dumps-keep-");
 		const dir = temp.path();
 		await writeDump(dir, "just-written.json", 2_000, 0);
 		await writeDump(dir, "previous.json", 10, DAY_MS);

@@ -7,7 +7,7 @@
  * caller has one path on every host.
  */
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionUISelectOption } from "./types";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One option of a {@link ExtensionUISearchSource}: what it shows, and the value picking it resolves. */
 export interface ExtensionUISearchItem<T> extends ExtensionUISelectOption {

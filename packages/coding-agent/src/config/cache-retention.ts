@@ -1,5 +1,5 @@
 /** Values of `providers.cacheRetention` and of each `task.agentCacheRetentionOverrides` entry. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const CACHE_RETENTION_SETTING_VALUES = ["auto", "short", "long", "none"] as const;
 

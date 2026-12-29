@@ -2,12 +2,12 @@ import { afterEach, beforeEach } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { closeTranscriptIndex } from "@oh-my-pi/pi-coding-agent/session/transcript-index";
-import { __saveDirsForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { closeTranscriptIndex } from "@swcstudio/continuum-coding-agent/session/transcript-index";
+import { __saveDirsForTests, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { ZERO_USAGE } from "./agent-session-setup";
 import { bareSessionOptions as baseBareSessionOptions } from "./sdk-bare-session";
 

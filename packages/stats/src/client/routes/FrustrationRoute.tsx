@@ -1,4 +1,4 @@
-import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
+import { errorMessage } from "@swcstudio/continuum-utils/type-guards";
 import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -37,7 +37,7 @@ import {
 	TableSkeleton,
 } from "../ui";
 import "./frustration.css";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface FrustrationRouteProps {
 	active: boolean;

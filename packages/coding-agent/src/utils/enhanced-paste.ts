@@ -1,6 +1,6 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { OMP_RICHTEXT_MIME } from "../atoms/clipboard";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { CONTINUUM_RICHTEXT_MIME } from "../atoms/clipboard";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const OSC5522_PREFIX = "\x1b]5522;";
 const OSC_TERMINATOR_ST = "\x1b\\";
@@ -101,10 +101,10 @@ function choosePasteMime(
 	html: boolean,
 	richText: boolean,
 ): { kind: PasteReadKind; mimeType: string } | undefined {
-	if (richText && mimes.includes(OMP_RICHTEXT_MIME)) {
+	if (richText && mimes.includes(CONTINUUM_RICHTEXT_MIME)) {
 		return html && mimes.includes(HTML_MIME_TYPE)
 			? { kind: "html", mimeType: HTML_MIME_TYPE }
-			: { kind: "richText", mimeType: OMP_RICHTEXT_MIME };
+			: { kind: "richText", mimeType: CONTINUUM_RICHTEXT_MIME };
 	}
 	{
 		const walked = first(

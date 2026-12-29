@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { clearAwsCredentialCache } from "@oh-my-pi/pi-ai/providers/aws-credentials";
-import type { BedrockMantleOptions } from "@oh-my-pi/pi-ai/providers/bedrock-mantle";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { clearAwsCredentialCache } from "@swcstudio/continuum-ai/providers/aws-credentials";
+import type { BedrockMantleOptions } from "@swcstudio/continuum-ai/providers/bedrock-mantle";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { withEnv } from "./helpers";
 import { captureRequests, testModel, userMessage } from "./helpers/uai7";
 

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { applyAnthropicUsageExtras } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { parseChunkUsage } from "@oh-my-pi/pi-ai/providers/openai-completions";
+import { applyAnthropicUsageExtras } from "@swcstudio/continuum-ai/providers/anthropic";
+import { parseChunkUsage } from "@swcstudio/continuum-ai/providers/openai-completions";
 import {
 	calculateOpenAIUsageAccounting,
 	populateResponsesUsageFromResponse,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { assistant, emptyUsage } from "./helpers/uai5";
 
 const OPENAI_MODEL: Model<"openai-completions"> = buildModel({

@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import type { KeybindingsConfig } from "@oh-my-pi/pi-coding-agent/config/keybindings/config-file";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { ComposerOwner, InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import { imageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import type { KeyEvent, UiNode } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import type { KeybindingsConfig } from "@swcstudio/continuum-coding-agent/config/keybindings/config-file";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { ComposerOwner, InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import { imageAttachmentSource } from "@swcstudio/continuum-coding-agent/utils/image-source";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import type { KeyEvent, UiNode } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { HtmlFormData, HtmlFormResult } from "../src/tools/html-form/data";
 import { parseHtmlForm } from "../src/tools/html-form/parse";
 import type { Composer } from "../src/ui/composer/composer";
@@ -611,7 +611,7 @@ describe("InputController image paste into an image-accepting prompt", () => {
 	beforeEach(async () => {
 		settingsState = beginSettingsTest();
 		await Settings.init({ inMemory: true });
-		tempDir = await TempDir.create("omp-prompt-image-");
+		tempDir = await TempDir.create("continuum-prompt-image-");
 	});
 
 	afterEach(async () => {

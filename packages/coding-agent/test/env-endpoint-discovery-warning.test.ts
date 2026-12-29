@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
@@ -10,7 +10,7 @@ test("surfaces a failed env-provider discovery after background startup", async 
 	restoreEnvValue("OLLAMA_BASE_URL", url);
 	restoreEnvValue("OLLAMA_HOST", undefined);
 	try {
-		await using kit = new LeanSessionKit("omp-endpoint-warning-", {
+		await using kit = new LeanSessionKit("continuum-endpoint-warning-", {
 			keys: ["openai"],
 			registry: (auth, modelsPath) =>
 				new ModelRegistry(auth, modelsPath, {

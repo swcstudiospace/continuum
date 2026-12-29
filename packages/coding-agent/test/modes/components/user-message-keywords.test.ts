@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgMagicKeywordsEnabled } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { imageLinksForMessage } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { cellGrid } from "@oh-my-pi/pi-tui/testing/cells";
-import { terminalIdentity } from "@oh-my-pi/pi-tui/driver/session";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgMagicKeywordsEnabled } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { imageLinksForMessage } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { cellGrid } from "@swcstudio/continuum-tui/testing/cells";
+import { terminalIdentity } from "@swcstudio/continuum-tui/driver/session";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
 import { formatAtomChip, legacyTextToRichText } from "../../../src/atoms";
 import { fileUriForTerminal } from "../../../src/utils/file-links";
 import { enabledMagicKeywords } from "../../../src/ui/composer/magic-keywords";
@@ -77,7 +77,7 @@ describe("user message bubble", () => {
 	describe("with a truecolor theme, so chip and prose colors are distinct cells", () => {
 		useTruecolorTheme();
 		it("links a mid-prompt skill chip without lexing its SKILL.md path", () => {
-			const skillPath = "/home/user@host.example/.omp/agent/skills/typescript/SKILL.md";
+			const skillPath = "/home/user@host.example/.continuum/agent/skills/typescript/SKILL.md";
 			const rows = printRows(
 				() =>
 					UserMessage({

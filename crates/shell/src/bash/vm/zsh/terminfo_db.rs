@@ -450,7 +450,7 @@ impl TermInfo {
 /// C `atoi`: optional blanks and sign, then digits.
 fn atoi(s: &[u8]) -> i32 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(at(s, i), b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')) {
 			return Some(());
 		}
@@ -462,7 +462,7 @@ fn atoi(s: &[u8]) -> i32 {
 		i += 1;
 	}
 	let mut n: i32 = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(s, i).is_ascii_digit()) {
 			return Some(());
 		}
@@ -896,7 +896,7 @@ fn skip_zero(s: &[u8], i: usize) -> usize {
 fn skip_delay(s: &[u8], mut i: usize) -> usize {
 	if at(s, i) == b'$' && at(s, i + 1) == b'<' {
 		i += 2;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(s, i).is_ascii_digit() || at(s, i) == b'/') {
 				return Some(());
 			}
@@ -953,7 +953,7 @@ fn compare_part(part: &[u8], full: &[u8]) -> usize {
 	let (mut p, mut f) = (0, 0);
 	let mut used_full = 0;
 	let mut used_delay = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(part, p) == 0 {
 			return Some(());
 		}
@@ -1138,7 +1138,7 @@ fn parse_format(s: &[u8], mut cp: usize) -> (usize, Vec<u8>) {
 	let mut f = vec![b'%'];
 	let (mut done, mut allowminus, mut dot, mut err) = (false, false, false, false);
 	let mut value: i32 = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(s, cp) == 0 || done {
 			return Some(());
 		}
@@ -1208,7 +1208,7 @@ struct Spec {
 fn spec(fmt: &[u8]) -> Spec {
 	let mut sp = Spec::default();
 	let mut i = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match at(fmt, i) {
 			b'-' => sp.minus = true,
 			b'+' => sp.plus = true,
@@ -1220,7 +1220,7 @@ fn spec(fmt: &[u8]) -> Spec {
 		i += 1;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(fmt, i).is_ascii_digit()) {
 			return Some(());
 		}
@@ -1231,7 +1231,7 @@ fn spec(fmt: &[u8]) -> Spec {
 	if at(fmt, i) == b'.' {
 		i += 1;
 		let mut p = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(fmt, i).is_ascii_digit()) {
 				return Some(());
 			}
@@ -1322,7 +1322,7 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 	let mut number = 0;
 	let mut lastpop: i32 = -1;
 	let mut cp = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if cp >= s.len() {
 			return Some(());
 		}
@@ -1360,7 +1360,7 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 				},
 				b'{' => {
 					cp += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(s, cp).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1393,7 +1393,7 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 fn skip_branch(s: &[u8], mut cp: usize, stop_at_else: bool) -> usize {
 	cp += 1;
 	let mut level = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(s, cp) == 0 {
 			return Some(());
 		}
@@ -1456,7 +1456,7 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 	let save_char = |out: &mut Vec<u8>, c: i32| out.push(if c == 0 { 0o200 } else { c as u8 });
 	let mut incremented_two = false;
 	let mut cp = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if cp >= s.len() {
 			return Some(());
 		}
@@ -1518,7 +1518,7 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 				b'{' => {
 					let mut n: i32 = 0;
 					cp += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(s, cp).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1641,7 +1641,7 @@ fn is_termcap(s: &[u8]) -> bool {
 		return false;
 	}
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1684,7 +1684,7 @@ pub fn tgoto_bc(cap: &[u8], col: i32, row: i32, bc: Option<&[u8]>) -> Vec<u8> {
 	let mut need_bc = false;
 	let mut out = Vec::with_capacity(s.len() + 10);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -1772,7 +1772,7 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 	let s = cstr(cap);
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -1786,7 +1786,7 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 					out.push(b'<');
 					return None;
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at(s, i).is_ascii_digit()) {
 						return Some(());
 					}
@@ -1795,7 +1795,7 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 				});
 				if at(s, i) == b'.' {
 					i += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(s, i).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1803,7 +1803,7 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 						None
 					});
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(matches!(at(s, i), b'*' | b'/')) {
 						return Some(());
 					}

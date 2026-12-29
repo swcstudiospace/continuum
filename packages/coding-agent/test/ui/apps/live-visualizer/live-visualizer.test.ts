@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { createLiveCallModel, LiveVisualizer } from "../../../../src/ui/apps/live-visualizer";
 import { nativeShell } from "../../../helpers/native-shell";
 import { paintAppRows } from "../harness";

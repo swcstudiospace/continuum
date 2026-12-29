@@ -1,17 +1,17 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
-import { managedInstallName } from "@oh-my-pi/pi-coding-agent/cli/managed-install";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { managedInstallName } from "@swcstudio/continuum-coding-agent/cli/managed-install";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 async function managed(dir: TempDir): Promise<string> {
-	const launcher = dir.join("managed", "bin", "omp.exe");
-	await Bun.write(launcher, "omp");
+	const launcher = dir.join("managed", "bin", "continuum.exe");
+	await Bun.write(launcher, "continuum");
 	await Bun.write(dir.join("managed", "manager.json"), JSON.stringify({ manager: "tern", name: "Tern" }));
 	return launcher;
 }
 
 it("recognizes a copied launcher only with a readable manager manifest", async () => {
-	using dir = TempDir.createSync("omp-managed-install-");
+	using dir = TempDir.createSync("continuum-managed-install-");
 	const copy = await managed(dir);
 	expect(await managedInstallName(copy)).toBe("Tern");
 	await Bun.write(dir.join("managed", "manager.json"), "{not json");
@@ -22,12 +22,12 @@ it("recognizes a copied launcher only with a readable manager manifest", async (
 });
 
 it.skipIf(process.platform === "win32")("follows launcher and engine links from outside the managed root", async () => {
-	using dir = TempDir.createSync("omp-managed-links-");
+	using dir = TempDir.createSync("continuum-managed-links-");
 	await managed(dir);
-	const launcher = dir.join("managed", "bin", "omp");
-	await Bun.write(dir.join("managed", "versions", "1.0.0"), "omp");
+	const launcher = dir.join("managed", "bin", "continuum");
+	await Bun.write(dir.join("managed", "versions", "1.0.0"), "continuum");
 	await fs.symlink("../versions/1.0.0", launcher);
-	const outside = dir.join("omp");
+	const outside = dir.join("continuum");
 	await fs.symlink(launcher, outside);
 	expect(await managedInstallName(launcher)).toBe("Tern");
 	expect(await managedInstallName(outside)).toBe("Tern");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { mmrRerank } from "@oh-my-pi/pi-mnemopi/core/mmr";
-import { adjustWeights, classifyIntent } from "@oh-my-pi/pi-mnemopi/core/query-intent";
+import { mmrRerank } from "@swcstudio/continuum-mnemopi/core/mmr";
+import { adjustWeights, classifyIntent } from "@swcstudio/continuum-mnemopi/core/query-intent";
 
 describe("Query intent", () => {
 	it("classifies temporal queries", () => {

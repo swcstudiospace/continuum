@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveJudgmentImageInput } from "@oh-my-pi/pi-catalog/compat/judgment-images";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveJudgmentImageInput } from "@swcstudio/continuum-catalog/compat/judgment-images";
 import { spec } from "./helpers/ucatalog2";
 
 const JEV_IMAGE_INPUT = {

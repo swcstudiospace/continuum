@@ -2,7 +2,7 @@
  * Convert JSON Type Definition (JTD, RFC 8927) schemas to JSON Schema for model APIs.
  * @see https://datatracker.ietf.org/doc/html/rfc8927
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { JTDPrimitive } from "./jtd-utils.js";
 import {
 	isJTDDiscriminator,
@@ -13,7 +13,7 @@ import {
 	isJTDType,
 	isJTDValues,
 } from "./jtd-utils.js";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const primitiveMap: Record<JTDPrimitive, string> = {
 	boolean: "boolean",

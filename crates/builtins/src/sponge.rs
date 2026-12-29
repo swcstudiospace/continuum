@@ -1,7 +1,7 @@
 //! `sponge` builtin: soak up all of standard input before writing it to a file
 //! or standard output.
 //!
-//! Ported from omp-shell's in-process implementation of the moreutils tool. The
+//! Ported from continuum-shell's in-process implementation of the moreutils tool. The
 //! delayed open makes `command < file | sponge file` safe: the destination is
 //! not opened or truncated until its former contents have reached EOF.
 
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{BlockingFs, OpenOptions};
+use continuum_vfs::{BlockingFs, OpenOptions};
 
 use crate::{
 	atomic_write,
@@ -107,7 +107,7 @@ enum SoakError {
 fn soak_stdin(host: &mut Host) -> Result<Vec<u8>, SoakError> {
 	let mut buffer = Vec::new();
 	let mut chunk = vec![0u8; CHUNK_SIZE].into_boxed_slice();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if host.is_cancelled() {
 			return Some(Err(SoakError::Cancelled));
 		}

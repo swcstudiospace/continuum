@@ -2,18 +2,18 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { statusLineHost } from "@swcstudio/continuum-coding-agent/modes/status-line-host";
 import {
 	resolveActiveRepoContext,
 	resolveActiveRepoContextSync,
-} from "@oh-my-pi/pi-coding-agent/utils/active-repo-context";
+} from "@swcstudio/continuum-coding-agent/utils/active-repo-context";
 
 let tempRoot: string;
 let cwd: string;
 
 beforeEach(() => {
-	tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omp-active-repo-context-"));
+	tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-active-repo-context-"));
 	cwd = path.join(tempRoot, "workspace");
 	fs.mkdirSync(cwd, { recursive: true });
 });

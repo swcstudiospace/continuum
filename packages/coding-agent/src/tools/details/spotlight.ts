@@ -1,5 +1,5 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Original lines a result's heat and the sheet cover; later lines are shown in neither. */
 export const SPOTLIGHT_VIEW_LINES = 5_000;

@@ -1,7 +1,7 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The attachment band: one card per chip in the draft (`row` with role
- * `omp.composer.chips`, hidden while there is none). A card is titled with
+ * `continuum.composer.chips`, hidden while there is none). A card is titled with
  * the chip's token (`📄 #1`); a text attachment shows its first lines and a
  * `+N lines` / `N chars` caption, an image or video its picture (a video's
  * preview frame) and the pixel size its marker states; while its image still
@@ -13,9 +13,9 @@
  * In Tern, clicking a card opens a popover above it (clicking it again closes it) with the whole
  * attachment in its type's viewer: a paste in an editable doc, a picture, a playable audio or video file.
  */
-import { computed, effect, For, type JSXNode, onCleanup, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { computed, effect, For, type JSXNode, onCleanup, signal, type UiNode, untrack } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
 import { chipColor, richTextToSpans } from "../../atoms";
 import { FALLBACK_AUDIO_WAVEFORM, formatAudioDuration } from "../../utils/audio";
 import type { ChipCardTerm } from "../styles/composer/chips";
@@ -23,7 +23,7 @@ import type { OverlayHandle, Overlays } from "../shell/overlays";
 import type { PositionedAttachment } from "./atom-doc";
 import { type DraftImage, draftImageBlob, type PixelSize, pictureDraftImage } from "./attachments";
 import type { Composer } from "./composer";
-import { type Break, BREAK, each as eachKernel, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each as eachKernel, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Lines of a text chip's preview. */
 const PREVIEW_LINES = 4;
@@ -127,7 +127,7 @@ function pasteText(atom: PositionedAttachment): string {
 
 /**
  * `text` as a doc's Markdown source: JSON one fenced `json` block, anything else as it is (plain text reads
- * as prose, every line ending a break in omp's dialect, without a code block's empty head bar).
+ * as prose, every line ending a break in continuum's dialect, without a code block's empty head bar).
  */
 function docSource(text: string, format: PasteFormat): string {
 	if (format !== "json") return text;
@@ -202,7 +202,7 @@ function chipPreview(atom: PositionedAttachment, chip: () => UiNode | undefined,
 	return (
 		<overlay
 			key="preview"
-			role="omp.composer.chipPreview"
+			role="continuum.composer.chipPreview"
 			anchor={() => {
 				const node = chip();
 				return node && { node, side: "above" };
@@ -322,7 +322,7 @@ function card(atom: PositionedAttachment, attachment?: CardAttachment, popover?:
 	return (
 		<card
 			key={String(atom.id)}
-			role="omp.composer.chip"
+			role="continuum.composer.chip"
 			tone="accent"
 			kind={data.type}
 			ref={popover?.ref}
@@ -507,7 +507,7 @@ export function ComposerChips(props: {
 		onCleanup(dismiss);
 	}
 	return (
-		<row role="omp.composer.chips" gap="sm" wrap={true} hidden={() => chips().length === 0}>
+		<row role="continuum.composer.chips" gap="sm" wrap={true} hidden={() => chips().length === 0}>
 			<For each={chips}>
 				{atom =>
 					atom.data.type === "paste"

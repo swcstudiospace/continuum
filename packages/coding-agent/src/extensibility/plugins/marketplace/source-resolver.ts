@@ -13,8 +13,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { directoryExists, directoryIsMissing, pathIsWithin } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { directoryExists, directoryIsMissing, pathIsWithin } from "@swcstudio/continuum-utils";
 
 import {
 	isBarePluginSourceName,
@@ -68,7 +68,7 @@ export async function validatePluginSource(
 		case "github":
 			return undefined;
 		case "git-subdir": {
-			const syntheticRoot = path.join(path.parse(process.cwd()).root, "omp-marketplace-validation");
+			const syntheticRoot = path.join(path.parse(process.cwd()).root, "continuum-marketplace-validation");
 			const resolved = path.resolve(syntheticRoot, source.path);
 			if (!pathIsWithin(syntheticRoot, resolved)) {
 				throw new Error(`git-subdir path "${source.path}" escapes the cloned repository`);
@@ -137,7 +137,7 @@ async function resolveRelativeSourceDir(
 ): Promise<string> {
 	const resolved = resolveRelativeSourcePath(source, context);
 	if (await directoryExists(resolved, { strict: true })) return resolved;
-	// Catalogs written for omp's earlier rule (`./foo` meaning `<pluginRoot>/foo`) keep installing.
+	// Catalogs written for continuum's earlier rule (`./foo` meaning `<pluginRoot>/foo`) keep installing.
 	const pluginRoot = context.catalogMetadata?.pluginRoot;
 	if (pluginRoot && source.startsWith("./")) {
 		const legacy = resolveInsideMarketplace(path.join(pluginRoot, source), source, context);

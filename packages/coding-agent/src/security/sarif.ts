@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import type { SecurityFinding, SecurityScanBundle } from "./contracts";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function sarifLevel(finding: SecurityFinding): "error" | "warning" | "note" | "none" {
 	switch (finding.severity.level) {

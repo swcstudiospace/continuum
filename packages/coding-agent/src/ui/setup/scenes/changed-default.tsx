@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Changed default: after an update, keep your own value of a setting or try its new default. Two
  * cards side by side say what each does; arrows, a digit or a click pick one, Enter confirms.
  *
- * Terminal look: `omp.setup.changed-default` (`src/ui/styles/setup/changed-default.ts`), where the
+ * Terminal look: `continuum.setup.changed-default` (`src/ui/styles/setup/changed-default.ts`), where the
  * wizard frame already shows the title and key hints; Tern: `changed-default.css`.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { installNativeStylesheet } from "@oh-my-pi/pi-tui/native/stylesheets";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { installNativeStylesheet } from "@swcstudio/continuum-tui/native/stylesheets";
 import "../../styles/setup";
 import type { AnySetting } from "../../../config/registry";
 import type { SubmenuOption } from "../../../config/settings-defs";
@@ -20,7 +20,7 @@ import { ChoiceModel, keyLabel } from "./choice";
 
 export type { ChangedDefaultCopy };
 
-installNativeStylesheet("omp-setup-changed-default", css);
+installNativeStylesheet("continuum-setup-changed-default", css);
 
 type Answer = "new" | "keep";
 
@@ -91,28 +91,32 @@ export function changedDefaultScene(options: {
 			return {
 				body: (
 					<col
-						role="omp.setup.changed-default"
+						role="continuum.setup.changed-default"
 						term={() => ({ maxLines: context.maxLines() })}
 						onKey={onKey}
 						onAction={act => {
 							if (act === "confirm") void model.commit();
 						}}
 					>
-						<col key="intro" role="omp.setup.changed-default.intro" gap="xs">
-							<text key="title" role="omp.setup.changed-default.title" spans={[{ s: "strong", t: title }]} />
+						<col key="intro" role="continuum.setup.changed-default.intro" gap="xs">
+							<text
+								key="title"
+								role="continuum.setup.changed-default.title"
+								spans={[{ s: "strong", t: title }]}
+							/>
 							<text key="about" wrap="word" spans={[{ s: "muted", t: copy.about }]} />
 						</col>
 						<text
 							key="why"
-							role="omp.setup.changed-default.why"
+							role="continuum.setup.changed-default.why"
 							wrap="word"
 							spans={[{ s: "strong", t: "Why try it? " }, { t: copy.why }]}
 						/>
-						<row key="cards" role="omp.setup.changed-default.cards">
+						<row key="cards" role="continuum.setup.changed-default.cards">
 							{cards.map(card => (
 								<col
 									key={card.answer}
-									role="omp.setup.changed-default.card"
+									role="continuum.setup.changed-default.card"
 									tone={() => (model.selected() === card.answer ? "accent" : undefined)}
 									actions={{ click: "pick", dblclick: "confirm" }}
 									onAction={act => {
@@ -124,13 +128,13 @@ export function changedDefaultScene(options: {
 								>
 									<text
 										key="tag"
-										role="omp.setup.changed-default.tag"
+										role="continuum.setup.changed-default.tag"
 										wrap="none"
 										spans={[{ s: "muted", t: card.tag }]}
 									/>
 									<text
 										key="value"
-										role="omp.setup.changed-default.value"
+										role="continuum.setup.changed-default.value"
 										wrap="none"
 										truncate="end"
 										spans={[{ s: "strong", t: card.value }]}
@@ -139,7 +143,7 @@ export function changedDefaultScene(options: {
 								</col>
 							))}
 						</row>
-						<row key="foot" role="omp.setup.changed-default.foot" align="center">
+						<row key="foot" role="continuum.setup.changed-default.foot" align="center">
 							<text key="later" spans={[{ s: "muted", t: "You can change this any time in /settings." }]} />
 							<ActionButton id="confirm" label={confirmLabel} tone="accent" keys={["enter"]} />
 						</row>

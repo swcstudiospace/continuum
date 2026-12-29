@@ -1,5 +1,5 @@
 import { closesFence, openingFence } from "../../../utils/render-utils";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Markdown structure awareness for the magic-keyword affordances (see

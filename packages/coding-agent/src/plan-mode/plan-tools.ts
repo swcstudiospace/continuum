@@ -2,7 +2,7 @@
  * The tool half of plan mode, shared by the hosts that swap tools for it (TUI, RPC, plan-yolo): publish the
  * plan state, swap in the plan tool set, and later restore the selection plan mode replaced.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { isMCPToolName } from "../tools/builtin-names";
 import type { PlanModeState } from "./state";
 

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { buildSessionOptions } from "@oh-my-pi/pi-coding-agent/main";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { buildSessionOptions } from "@swcstudio/continuum-coding-agent/main";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 describe("--service-tier", () => {
 	async function fixture() {
@@ -81,7 +81,7 @@ describe("--service-tier", () => {
 	});
 
 	it("persists the OpenAI override on resume without changing other families", async () => {
-		await using dir = await TempDir.create("omp-service-tier-resume-");
+		await using dir = await TempDir.create("continuum-service-tier-resume-");
 		const { auth, registry } = await fixture();
 		const open = () => SessionManager.open(dir.join("session.jsonl"), dir.path());
 		try {

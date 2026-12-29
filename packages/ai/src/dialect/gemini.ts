@@ -30,7 +30,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const CODE_OPEN = "```tool_code";
 const OUTPUT_OPEN = "```tool_outputs";

@@ -1,12 +1,15 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { calculateCost, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { type StepfunProviderId, stepfunModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { calculateCost, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import {
+	type StepfunProviderId,
+	stepfunModelManagerOptions,
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { jsonFetch, listFetch, restoreEnvAfterEach, withTempDir } from "./helpers/ucatalog2";
 
 restoreEnvAfterEach("STEPFUN_API_KEY", "STEPFUN_CN_API_KEY", "STEPFUN_PLAN_API_KEY", "STEPFUN_PLAN_CN_API_KEY");

@@ -1,5 +1,5 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bind parameters per statement; SQLite builds older than 3.32 cap a statement at 999. */
 const MAX_BINDS = 999;

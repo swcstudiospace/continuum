@@ -18,7 +18,7 @@ import {
 	requireCredential,
 	requireOption,
 } from "./uploader-runtime";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 /** Default bound on one FTP/FTPS curl upload; a stalled server must not block publication forever. */

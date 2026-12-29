@@ -1,5 +1,5 @@
-import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
-import { $flag } from "@oh-my-pi/pi-utils";
+import { classifyModel } from "@swcstudio/continuum-catalog/identity";
+import { $flag } from "@swcstudio/continuum-utils";
 
 import type { EditMode } from "../tools/details/edit";
 import type { Settings } from "../config/settings";
@@ -27,9 +27,9 @@ export function resolveEditMode(session: EditModeSessionLike): EditModeSetting {
 	const activeModel = session.getActiveModelString?.();
 	const modelVariant = editVariantForModel(session.settings, activeModel);
 	if (modelVariant) return modelVariant;
-	// `PI_EDIT_VARIANT` pins the mode exactly; only settings-derived hashline adapts to the model.
+	// `CONTINUUM_EDIT_VARIANT` pins the mode exactly; only settings-derived hashline adapts to the model.
 	if (cfgEditMode.provenance(session.settings) === "env") return mode;
-	if (mode === "hashline" && !$flag("PI_STRICT_EDIT_MODE") && activeModel) {
+	if (mode === "hashline" && !$flag("CONTINUUM_STRICT_EDIT_MODE") && activeModel) {
 		const identity = classifyModel("", activeModel, { lenient: true });
 		if (
 			identity.class === "kimi" ||

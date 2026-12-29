@@ -2,7 +2,7 @@ import { encodeRankPart, type SpotlightRank, type SpotlightReason } from "../../
 import type { CallContext, Scorer, ShapeInput, ShapeSink } from "../types";
 import { alignLines, lineIndex } from "./align";
 import type { Seen, ShapeState } from "./state";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One shaping call: its input, the agent's context, the scorer and sink, the session state and the call's counters. */
 export interface Run {

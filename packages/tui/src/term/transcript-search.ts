@@ -1,4 +1,4 @@
-import { flattenLine } from "@oh-my-pi/pi-utils";
+import { flattenLine } from "@swcstudio/continuum-utils";
 import type { InputEvent } from "../driver/contract";
 import type { TextEdit } from "../events";
 import { UiNode } from "../node";
@@ -9,7 +9,7 @@ import { widgetKeyMatches, widgetKeys } from "./keymap";
 import { type PaintEnvironment, paintNode } from "./paint";
 import { plainTranscriptText, styleTranscriptCells, transcriptLine } from "./transcript-cells";
 import { type WidgetContext, widgetFor } from "./widgets";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface Anchor {
 	readonly node: UiNode;

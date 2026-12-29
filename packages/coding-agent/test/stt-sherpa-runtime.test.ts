@@ -1,11 +1,11 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { loadSherpaRuntime, SHERPA_PACKAGE } from "@oh-my-pi/pi-coding-agent/stt/sherpa-runtime";
-import * as utils from "@oh-my-pi/pi-utils";
+import { loadSherpaRuntime, SHERPA_PACKAGE } from "@swcstudio/continuum-coding-agent/stt/sherpa-runtime";
+import * as utils from "@swcstudio/continuum-utils";
 
 afterEach(() => mock.restore());
 
 it("propagates Sherpa initialization errors without retrying installation", async () => {
-	using dir = utils.TempDir.createSync("omp-sherpa-");
+	using dir = utils.TempDir.createSync("continuum-sherpa-");
 	await Bun.write(
 		dir.join("node_modules", SHERPA_PACKAGE, "package.json"),
 		JSON.stringify({ name: SHERPA_PACKAGE, main: "index.js" }),

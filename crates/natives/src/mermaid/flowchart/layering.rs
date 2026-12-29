@@ -37,7 +37,7 @@ fn edge_weight(graph: &AsciiGraph, from: NodeId, to: NodeId) -> usize {
 fn subgraph_chain(graph: &AsciiGraph, node: NodeId) -> Vec<SubgraphId> {
 	let mut chain = Vec::new();
 	let mut current = grid::get_node_subgraph(graph, node);
-	omp_continuum::unfold(|| match current {
+	continuum_kernel::unfold(|| match current {
 		Some(id) => {
 			chain.push(id);
 			current = graph.subgraphs[id].parent;
@@ -75,7 +75,7 @@ pub fn layer(graph: &AsciiGraph) -> Layering {
 		}
 		let mut stack: Vec<(NodeId, usize)> = vec![(start, 0)];
 		color[start] = 1;
-		omp_continuum::unfold(|| match stack.last_mut() {
+		continuum_kernel::unfold(|| match stack.last_mut() {
 			Some(frame) => {
 				let u = frame.0;
 				if let Some(&(v, w)) = children[u].get(frame.1) {

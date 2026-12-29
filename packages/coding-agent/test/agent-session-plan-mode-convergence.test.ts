@@ -4,13 +4,13 @@
  * it drops its read-only rules from model context, live and on restore.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, ToolApproval, ToolLoadMode } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockCall, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { convertToLlm, PLAN_MODE_CONTEXT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, ToolApproval, ToolLoadMode } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockCall, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import type { CustomTool } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { convertToLlm, PLAN_MODE_CONTEXT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
 import planModeReminderPrompt from "../src/prompts/system/plan-mode-tool-decision-reminder.md" with { type: "text" };
 import { createTestSession, disposeTestSessions, sonnet, type TestSession } from "./helpers/t-agent-session-7";
 

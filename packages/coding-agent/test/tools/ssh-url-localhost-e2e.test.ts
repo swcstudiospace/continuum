@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
-import * as capability from "@oh-my-pi/pi-coding-agent/capability";
-import type { SSHHost } from "@oh-my-pi/pi-coding-agent/capability/ssh";
-import type { CapabilityResult } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import { SshProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/ssh-protocol";
-import { closeConnection, ensureConnection } from "@oh-my-pi/pi-coding-agent/ssh/connection-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { ptree, readLines, TempDir } from "@oh-my-pi/pi-utils";
+import * as capability from "@swcstudio/continuum-coding-agent/capability";
+import type { SSHHost } from "@swcstudio/continuum-coding-agent/capability/ssh";
+import type { CapabilityResult } from "@swcstudio/continuum-coding-agent/capability/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import { SshProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/ssh-protocol";
+import { closeConnection, ensureConnection } from "@swcstudio/continuum-coding-agent/ssh/connection-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { ptree, readLines, TempDir } from "@swcstudio/continuum-utils";
 
 // Live integration against `ssh localhost`. Skips automatically where key-based
 // localhost SSH is unavailable (CI without sshd). Capability lookup is mocked
@@ -48,7 +48,7 @@ it.skipIf(!SSH_OK || process.platform === "win32")(
 	async () => {
 		await using dir = await TempDir.create("mux-");
 		const socket = dir.join("s");
-		const host = { name: `omp-mux-${process.pid}`, host: `omp-mux-${process.pid}` };
+		const host = { name: `continuum-mux-${process.pid}`, host: `continuum-mux-${process.pid}` };
 		const exec = ptree.exec;
 		// Use real localhost SSH, but keep discovery and all master operations
 		// off the user's sockets and out of the localhost ownership cache
@@ -83,7 +83,7 @@ it.skipIf(!SSH_OK || process.platform === "win32")(
 
 describe.skipIf(!SSH_OK)("ssh:// handler against a real localhost ssh", () => {
 	const handler = new SshProtocolHandler();
-	const TMP = `/tmp/omp-ssh-e2e-${process.pid}`;
+	const TMP = `/tmp/continuum-ssh-e2e-${process.pid}`;
 	const url = (file: string) => parseInternalUrl(`ssh://localhost${TMP}/${file}`);
 	const read = async (file: string) => (await handler.resolve(url(file))).content;
 
@@ -117,7 +117,7 @@ describe.skipIf(!SSH_OK)("ssh:// handler against a real localhost ssh", () => {
 		await handler.write(url("write.txt"), "hi\n\t!\n");
 		expect(await read("write.txt")).toBe("hi\n\t!\n");
 		// The uniquely-named temp must have been renamed away (no leftovers).
-		expect(await remote(`ls ${TMP} | grep -c omp-tmp || true`)).toBe("0");
+		expect(await remote(`ls ${TMP} | grep -c continuum-tmp || true`)).toBe("0");
 		await handler.write(url("new/sub/notes.txt"), "nested\n");
 		expect(await read("new/sub/notes.txt")).toBe("nested\n");
 	});
@@ -150,7 +150,7 @@ describe.skipIf(!SSH_OK)("ssh:// handler against a real localhost ssh", () => {
 		await expect(handler.write(url("wdir"), "x")).rejects.toThrow();
 		// The directory stays intact, and the dir-error path removes the temp it created beside the destination.
 		expect(await remote(`test -d ${TMP}/wdir && echo dir || echo notdir`)).toBe("dir");
-		expect(await remote(`ls -A ${TMP} | grep -c "wdir.omp-tmp" || true`)).toBe("0");
+		expect(await remote(`ls -A ${TMP} | grep -c "wdir.continuum-tmp" || true`)).toBe("0");
 	});
 
 	// GNU `stat -c` is Linux-only; `ssh localhost` targets this same machine, so gate on the local platform.
@@ -170,7 +170,7 @@ describe.skipIf(!SSH_OK)("ssh:// handler against a real localhost ssh", () => {
 });
 
 describe.skipIf(!SSH_OK)("ssh:// through the real read/grep/write tools (localhost)", () => {
-	const TMP = `/tmp/omp-ssh-tools-e2e-${process.pid}`;
+	const TMP = `/tmp/continuum-ssh-tools-e2e-${process.pid}`;
 	const session: ToolSession = {
 		cwd: os.tmpdir(),
 		hasUI: false,
@@ -211,8 +211,8 @@ describe.skipIf(!SSH_OK)("ssh:// through the real read/grep/write tools (localho
 		// The resource is reported under its ssh:// URL, not a local scratch path.
 		expect(result.details?.files).toContain(`ssh://localhost${TMP}/read.txt`);
 		// The pure-virtual RE2 probe's scratch dir must never leak into text or metadata.
-		expect(out).not.toContain("omp-search-probe");
-		expect(JSON.stringify(result.details ?? {})).not.toContain("omp-search-probe");
+		expect(out).not.toContain("continuum-search-probe");
+		expect(JSON.stringify(result.details ?? {})).not.toContain("continuum-search-probe");
 	});
 
 	it("WriteTool round-trips a remote file byte-exact, and refuses to overwrite a special file (FIFO)", async () => {

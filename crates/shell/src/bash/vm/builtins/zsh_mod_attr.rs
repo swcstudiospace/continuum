@@ -72,7 +72,7 @@ pub fn run(ctx: &mut Ctx<'_, '_>, id: IntrinsicId, ops: &Ops, args: &[BString]) 
 		},
 		// zsh `bin_delattr`: stops at the first failure.
 		I::Zdelattr => {
-			if let std::ops::ControlFlow::Break(out) = omp_continuum::try_each(
+			if let std::ops::ControlFlow::Break(out) = continuum_kernel::try_each(
 				&args[1..],
 				|name| -> Result<std::ops::ControlFlow<R>, super::Need> {
 					let req = FsReq::RemoveXattr { path: path.clone(), name: name.clone(), follow };

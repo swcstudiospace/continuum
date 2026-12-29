@@ -9,7 +9,7 @@
 // slot limit do not apply to metered traffic.
 provider "coralbricks-subscription" {
 	default-model "deepseek-v4.1-flash-value"
-	// OMP gives the subscription lane its own variables: reusing the metered
+	// CONTINUUM gives the subscription lane its own variables: reusing the metered
 	// `CORAL_API_KEY` names would make this provider look configured whenever
 	// only a metered key is present.
 	env "CORAL_SUBSCRIPTION_KEY" "CORALBRICKS_SUBSCRIPTION_KEY"

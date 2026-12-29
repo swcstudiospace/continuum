@@ -2,22 +2,22 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $ } from "bun";
-import { createDraft } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
-import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { createCommitPrelude } from "@oh-my-pi/pi-coding-agent/commit/selective/prelude-definition";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { quotePosixArgv } from "@oh-my-pi/pi-coding-agent/utils/shell-quote";
+import { createDraft } from "@swcstudio/continuum-coding-agent/commit/selective/draft";
+import { ChangeJournal } from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { createCommitPrelude } from "@swcstudio/continuum-coding-agent/commit/selective/prelude-definition";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { quotePosixArgv } from "@swcstudio/continuum-coding-agent/utils/shell-quote";
 import { evalToolSandbox } from "../helpers/codingagen-11";
 import { commitFiles, git, initRepo } from "../helpers/tcodingagen38";
 
 // Needs a built ovnfs and permission to mount a private checkout filesystem.
-const binary = Bun.env.PI_TEST_OVNFS;
+const binary = Bun.env.CONTINUUM_TEST_OVNFS;
 
 describe.skipIf(!binary)("ovnfs daemon change tracking", () => {
 	const sandbox = evalToolSandbox("ovt", { trackFileChanges: true });
 
 	it("journals sh() apply and preselects only the direct pull's edits in a mid-cell draft", async () => {
-		if (!binary) throw new Error("PI_TEST_OVNFS is required");
+		if (!binary) throw new Error("CONTINUUM_TEST_OVNFS is required");
 		const base = await fs.realpath(sandbox.dir());
 		const root = path.join(base, "repo");
 		const mount = path.join(base, "mnt");

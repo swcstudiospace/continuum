@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { agentLoop } from "@oh-my-pi/pi-agent-core/agent-loop";
-import type { AgentEvent, AgentTool } from "@oh-my-pi/pi-agent-core/types";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { type } from "@swcstudio/continuum-schema";
+import { agentLoop } from "@swcstudio/continuum-agent-core/agent-loop";
+import type { AgentEvent, AgentTool } from "@swcstudio/continuum-agent-core/types";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { createAssistantMessage, createUserMessage } from "./helpers";
 import { toLlm } from "./helpers/uagent2";
 

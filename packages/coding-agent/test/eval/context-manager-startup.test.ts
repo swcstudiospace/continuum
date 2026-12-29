@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	disposeAllVmContexts,
 	executeInVmContext,
 	type JsEvalWorkerFactories,
 	type JsEvalWorkerHandle,
 	setJsEvalWorkerFactoriesForTests,
-} from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import type { WorkerOutbound } from "@oh-my-pi/pi-coding-agent/eval/js/worker-protocol";
+} from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import type { WorkerOutbound } from "@swcstudio/continuum-coding-agent/eval/js/worker-protocol";
 
 setDefaultTimeout(2_000);
 
-const EXECUTION_MARKER = `OMP_EVAL_HOST_EXECUTION_${crypto.randomUUID().replaceAll("-", "_")}`;
+const EXECUTION_MARKER = `CONTINUUM_EVAL_HOST_EXECUTION_${crypto.randomUUID().replaceAll("-", "_")}`;
 
 function initFailingHandle(
 	mode: JsEvalWorkerHandle["mode"],

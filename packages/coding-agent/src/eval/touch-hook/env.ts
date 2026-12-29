@@ -2,8 +2,8 @@
  * The touch hook's environment contract: what a process needs so that it, and every Python, Node or
  * Bun process it starts, reports what it is about to change to the host's touch channel.
  *
- * The hook directory (`stage.ts`) holds a `sitecustomize` for Python (`_omp_pyhook.py`) and a preload
- * for Node and Bun (`_omp_preload.cjs` → `_omp_touch.cjs`); {@link touchHookEnv} puts them on
+ * The hook directory (`stage.ts`) holds a `sitecustomize` for Python (`_continuum_pyhook.py`) and a preload
+ * for Node and Bun (`_continuum_preload.cjs` → `_continuum_touch.cjs`); {@link touchHookEnv} puts them on
  * `PYTHONPATH`, `NODE_OPTIONS` and `BUN_OPTIONS`. Each client reads {@link TOUCH_SOCK_ENV},
  * {@link TOUCH_ID_ENV} and {@link TOUCH_SYNC_ENV} at every change. The embedded shell applies the
  * same contract to the programs it launches
@@ -12,23 +12,23 @@
  * No host-only imports: the JS eval worker uses this too.
  */
 import * as path from "node:path";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** `"1"` in eval cells: the host may flush mid-run, so clients must not dedupe repeated paths. */
-export const TOUCH_SYNC_ENV = "PI_TOUCH_SYNC";
+export const TOUCH_SYNC_ENV = "CONTINUUM_TOUCH_SYNC";
 /** The daemon's shared touch channel: a Unix socket (POSIX) or named pipe (Windows). */
-export const TOUCH_SOCK_ENV = "PI_TOUCH_SOCK";
+export const TOUCH_SOCK_ENV = "CONTINUUM_TOUCH_SOCK";
 /** The current step's capability to request pre-write snapshots over the shared touch channel. */
-export const TOUCH_ID_ENV = "PI_TOUCH_ID";
+export const TOUCH_ID_ENV = "CONTINUUM_TOUCH_ID";
 /** The Node and Bun preload in the hook directory. */
-export const TOUCH_PRELOAD = "_omp_preload.cjs";
+export const TOUCH_PRELOAD = "_continuum_preload.cjs";
 /** The tracker the preload loads, which the JS eval worker loads itself. */
-export const TOUCH_TRACKER = "_omp_touch.cjs";
-/** The worker thread `_omp_touch.cjs` talks to the touch channel through. */
-export const TOUCH_WORKER = "_omp_touch_worker.cjs";
+export const TOUCH_TRACKER = "_continuum_touch.cjs";
+/** The worker thread `_continuum_touch.cjs` talks to the touch channel through. */
+export const TOUCH_WORKER = "_continuum_touch_worker.cjs";
 
 // Both staging layouts end in the base36 content hash. Never remove an unrelated user's preload.
-const STAGED_HOOK = /(?:^|[\\/])(?:cache[\\/]touch-hook|omp-touch-hook(?:-\d+(?:-[\w-]+)?)?)[\\/][a-z0-9]+$/;
+const STAGED_HOOK = /(?:^|[\\/])(?:cache[\\/]touch-hook|continuum-touch-hook(?:-\d+(?:-[\w-]+)?)?)[\\/][a-z0-9]+$/;
 
 function ownedPreload(file: string, current: string): boolean {
 	return file === current || (path.basename(file) === TOUCH_PRELOAD && STAGED_HOOK.test(path.dirname(file)));

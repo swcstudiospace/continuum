@@ -317,7 +317,7 @@ impl OutLevels {
 			}
 			let mut len = item.len();
 			if !item[0].is_ascii_digit() {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(len > 0 && item[len - 1].is_ascii_digit()) {
 						return Some(());
 					}

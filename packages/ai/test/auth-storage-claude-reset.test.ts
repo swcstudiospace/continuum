@@ -4,9 +4,9 @@ import {
 	type ListResetCreditsOptions,
 	type ResetCreditTarget,
 	SqliteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import { claudeUsageProvider } from "@oh-my-pi/pi-ai/usage/claude";
-import { isRecord } from "@oh-my-pi/pi-ai/utils";
+} from "@swcstudio/continuum-ai/auth-storage";
+import { claudeUsageProvider } from "@swcstudio/continuum-ai/usage/claude";
+import { isRecord } from "@swcstudio/continuum-ai/utils";
 import { oauthCredential } from "./helpers/uai1";
 
 interface ResetPost {

@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { visitEntriesFromFileStream } from "../session/session-loader";
 import {
 	ADVISOR_TRANSCRIPT_FILENAME,
@@ -8,7 +8,7 @@ import {
 	isAdvisorTranscriptName,
 	JSONL_SUFFIX,
 } from "./transcript-names";
-import { BREAK, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, firstAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Controls resume-time advisor transcript cost restoration. */
 export interface LoadAdvisorTranscriptCostsOptions {

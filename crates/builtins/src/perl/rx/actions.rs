@@ -67,7 +67,7 @@ pub(super) fn interpolate(interp: &mut Interp<'_>, parts: &[QuotePart]) -> PResu
 /// its trusted code blocks (`overload` "qr"), anything else as its string.
 fn append_value(interp: &mut Interp<'_>, result: &mut PStr, actions: &mut Vec<Action>, mut value: Value, expr: Option<&crate::perl::ast::Expr>) -> PResult<()> {
 	let mut conversions = 0;
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		if conversions < 100
 		&& let Value::Ref(reference) = &value
 		&& !matches!(reference, Ref::Regexp(_))

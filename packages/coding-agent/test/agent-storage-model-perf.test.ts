@@ -2,11 +2,11 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentStorageApi, ModelPerfSample } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentStorageApi, ModelPerfSample } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createTestSession, disposeTestSessions, harnessDir } from "./helpers/t-agent-session-7";
 
 const MODEL_PERF_FLUSH_DELAY_MS = 60_000;
@@ -16,7 +16,7 @@ const MARKER_V2 = "SELECT value FROM meta WHERE key = 'model_perf_backfill_v2'";
 /** Reopen the default agent DB and read perf, which runs the once-per-process stats backfill check. */
 const REOPEN = "(await AgentStorage.open()).getModelPerf();\nawait Promise.resolve();\nAgentStorage.close();";
 
-/** One `omp stats` messages row; an eighth value fills the `service_tier` column. */
+/** One `continuum stats` messages row; an eighth value fills the `service_tier` column. */
 type StatsRow = Array<string | number | null>;
 
 /** Runs `script` in a fresh Bun process with `AgentStorage` imported. */
@@ -33,15 +33,14 @@ function isolatedProfile() {
 	const agentDir = harnessDir().join("agent");
 	return {
 		agentDb: path.join(agentDir, "agent.db"),
-		statsDb: path.join(home, ".omp", "stats.db"),
+		statsDb: path.join(home, ".continuum", "stats.db"),
 		env: {
 			...Bun.env,
 			HOME: home,
 			USERPROFILE: home,
-			OMP_PROFILE: "",
-			PI_PROFILE: "",
-			PI_CODING_AGENT_DIR: agentDir,
-			PI_CONFIG_DIR: ".omp",
+			CONTINUUM_PROFILE: "",
+			CONTINUUM_CODING_AGENT_DIR: agentDir,
+			CONTINUUM_CONFIG_DIR: ".continuum",
 		},
 	};
 }
@@ -174,7 +173,7 @@ describe("AgentStorage model perf aggregates", () => {
 		expect([...storage.getModelPerf().keys()]).toEqual(["openai/gpt-5"]);
 	});
 
-	it("backfills from an omp stats database, excluding errored and stale turns and splitting served tiers", async () => {
+	it("backfills from an continuum stats database, excluding errored and stale turns and splitting served tiers", async () => {
 		const storage = await openStorage();
 		const now = Date.now();
 		const statsDb = writeStatsDb([

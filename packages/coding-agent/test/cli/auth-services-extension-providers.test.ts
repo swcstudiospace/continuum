@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { registerOAuthProvider, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { AuthBrokerClient, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { registerOAuthProvider, unregisterOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createBrokerAuthStorage } from "../../src/cli/auth-broker-cli";
 
 const PROVIDER = "acme-login";
@@ -12,7 +12,7 @@ const BEARER = "broker-ext-token";
 afterEach(() => unregisterOAuthProviders(SOURCE_ID));
 
 test("the broker refreshes an extension provider's login with the refresh reason", async () => {
-	using dir = TempDir.createSync("omp-broker-ext-refresh-");
+	using dir = TempDir.createSync("continuum-broker-ext-refresh-");
 	const refreshes: Array<{ refresh: string; reason: string | undefined }> = [];
 	// The login an extension provider registers in the broker process.
 	registerOAuthProvider({

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { logger } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Api, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { logger } from "@swcstudio/continuum-utils";
 import { type Gateway, startGateway } from "./helpers/tai7";
 
 const embeddingModel = (provider: string, id: string, api: Api = "openai-embeddings"): Model<Api> =>

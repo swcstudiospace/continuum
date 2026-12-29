@@ -2,8 +2,8 @@
  * The panel's reading of a session snapshot: user cards, replies, and Claude-style step groups. Tool calls between
  * two pieces of prose form one group (“4 steps”) instead of a stack of cards.
  */
-import type { ActiveTool } from "@oh-my-pi/collab-web/src/lib/client";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import type { ActiveTool } from "@swcstudio/continuum-collab-web/src/lib/client";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import {
 	type AssistantMessage,
 	COLLAB_PROMPT_MESSAGE_TYPE,
@@ -11,14 +11,14 @@ import {
 	type SessionEntry,
 	type TextContent,
 	type ToolResultMessage,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../../coding-agent/src/session/compaction/labels";
 import { portableCompactionSymbols } from "../../../coding-agent/src/session/compaction/portable-symbols";
 import { compactionEntryLabel, compactionMarkerLabel } from "../../../coding-agent/src/session/compaction/transcript-label";
 import { describeStep, type StepDescription } from "./describe";
 import type { PanelSnapshot } from "./session";
 import { parsePrompt, type TabRef } from "./tab-context";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One tool call in a step group. */
 export interface Step {

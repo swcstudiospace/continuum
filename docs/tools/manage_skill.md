@@ -54,7 +54,7 @@
 
 ## Side Effects
 
-- Filesystem: writes or deletes `<agent-dir>/managed-skills/<name>/SKILL.md`; the default agent directory is `~/.omp/agent`.
+- Filesystem: writes or deletes `<agent-dir>/managed-skills/<name>/SKILL.md`; the default agent directory is `~/.continuum/agent`.
 - Network: none.
 - Session state: reads `autolearn.enabled` during tool creation and refreshes the active skill list after a successful mutation when `refreshSkills` is available.
 - Background work: none.
@@ -64,7 +64,7 @@
 - Availability requires `autolearn.enabled = true`.
 - Names are trimmed and lowercased, then must match `[a-z0-9][a-z0-9-]{0,63}`.
 - Descriptions are sanitized to one line and stripped of control/format characters, angle brackets, backticks, and repeated tildes.
-- Bodies are trimmed and must remain non-empty; generated frontmatter contains normalized `name`, sanitized `description`, and the `x-omp-provenance` block.
+- Bodies are trimmed and must remain non-empty; generated frontmatter contains normalized `name`, sanitized `description`, and the `x-continuum-provenance` block.
 - Provenance keeps the 20 most recent contributing session ids and project directories.
 - Final managed `SKILL.md` content is capped at `64_000` UTF-8 bytes, including frontmatter and description.
 - The managed-skills root, skill directory, and file are checked to prevent symlink escapes; update also rejects non-regular or multiply hard-linked files.
@@ -84,6 +84,6 @@
 
 - Managed skills are generated under `<agent-dir>/managed-skills` and never edit authored skills.
 - Do not include YAML frontmatter in `body`; `writeManagedSkill(...)` generates normalized `name` and sanitized `description` frontmatter plus provenance.
-- Provenance frontmatter (`x-omp-provenance`, never rendered into the system prompt): `generator` (`manage_skill` or `learn`, the last writer), `created` (absent for skills written before provenance existed), `updated`, and `sessions` / `projects` — the contributing session ids and working directories, oldest first; a repeat contributor moves to the end. `update` carries the stored block forward.
+- Provenance frontmatter (`x-continuum-provenance`, never rendered into the system prompt): `generator` (`manage_skill` or `learn`, the last writer), `created` (absent for skills written before provenance existed), `updated`, and `sessions` / `projects` — the contributing session ids and working directories, oldest first; a repeat contributor moves to the end. `update` carries the stored block forward.
 - Users review managed skills and their provenance with `/skills learned` and delete one with `/skills forget <name>`.
 - `update` does not bypass authored-skill precedence: if an authored skill has the same name, the managed skill remains shadowed in discovery.

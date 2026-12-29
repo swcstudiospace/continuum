@@ -1,6 +1,6 @@
 import { renderJobsSection, renderFailedJobLogs, renderRunSection } from "./details/github";
 import { scheduler } from "node:timers/promises";
-import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult, AgentToolUpdateCallback } from "@swcstudio/continuum-agent-core";
 import { github } from "../utils/github";
 import type { ToolSession } from ".";
 import type {
@@ -42,7 +42,7 @@ import type { GhFailedJobLog, GhRunJobSnapshot, GhRunSnapshot, GhRunStepSnapshot
 import { truncateLineBytes } from "./streaming-output";
 import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
-import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export const RUN_WATCH_INTERVAL_DEFAULT = 3;
 export const RUN_WATCH_INTERVAL_SLOW = 15;

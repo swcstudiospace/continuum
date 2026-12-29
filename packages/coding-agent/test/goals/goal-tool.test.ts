@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { GoalRuntime } from "@oh-my-pi/pi-coding-agent/goals/runtime";
-import type { GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
-import { GoalTool, type GoalToolInput } from "@oh-my-pi/pi-coding-agent/goals/tools/goal-tool";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
-import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
+import { GoalRuntime } from "@swcstudio/continuum-coding-agent/goals/runtime";
+import type { GoalModeState } from "@swcstudio/continuum-coding-agent/goals/state";
+import { GoalTool, type GoalToolInput } from "@swcstudio/continuum-coding-agent/goals/tools/goal-tool";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { resolveApproval } from "@swcstudio/continuum-coding-agent/tools/approval";
+import type { Goal } from "@swcstudio/continuum-coding-agent/tools/details/goal";
 
 function goalState(goal: Partial<Goal> = {}, enabled = goal.status !== "paused"): GoalModeState {
 	return {

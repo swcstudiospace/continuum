@@ -9,15 +9,15 @@
  * HTML that is all preformatted and carries no image (code copied from an editor, a lone
  * code block) is pasted as that text alone, as its plain text would be.
  *
- * Copies from omp and Tern may carry exact RichText atoms alongside the external HTML fallback.
+ * Copies from continuum and Tern may carry exact RichText atoms alongside the external HTML fallback.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import TurndownService, { gfm, parseHtmlFragment, type TurndownNode } from "@oh-my-pi/pi-utils/turndown";
-import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import TurndownService, { gfm, parseHtmlFragment, type TurndownNode } from "@swcstudio/continuum-utils/turndown";
+import { flattenRichText, type RichText } from "@swcstudio/continuum-wire";
 import { decodeClipboardImage, decodeRichTextClipboardHtml } from "../atoms/clipboard";
 import { richTextToPlainCopy } from "../atoms/format";
 import { isBlankImage } from "./image-resize";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One piece of a paste into a destination that only handles text and media. */
 export type HtmlPastePart = string | ImageContent;

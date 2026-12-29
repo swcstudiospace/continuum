@@ -2,27 +2,27 @@
  * Managed-skills primitives for the experimental auto-learn feature.
  *
  * Managed skills are auto-generated/enhanced `SKILL.md` files kept in an
- * isolated directory (`~/.omp/agent/managed-skills`) separate from
- * user-authored skills (`~/.omp/agent/skills`). They are discovered and
+ * isolated directory (`~/.continuum/agent/managed-skills`) separate from
+ * user-authored skills (`~/.continuum/agent/skills`). They are discovered and
  * surfaced like normal skills, but every write here is confined to
  * `getManagedSkillsDir()` — auto-management can never touch authored skills.
  */
 import { constants as fsConstants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { getAgentDir, isEnoent, parseFrontmatter } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Provider id stamped on discovered managed skills (distinguishes them from authored). */
-export const MANAGED_SKILLS_PROVIDER_ID = "omp-managed";
+export const MANAGED_SKILLS_PROVIDER_ID = "continuum-managed";
 
 /** Hard cap on a managed SKILL.md body to keep generated skills bounded. */
 export const MAX_MANAGED_SKILL_BYTES = 64_000;
 
 const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** Resolve the isolated managed-skills directory (`~/.omp/agent/managed-skills`). */
+/** Resolve the isolated managed-skills directory (`~/.continuum/agent/managed-skills`). */
 export function getManagedSkillsDir(agentDir: string = getAgentDir()): string {
 	return path.join(agentDir, "managed-skills");
 }
@@ -72,10 +72,12 @@ export function sanitizeManagedDescription(raw: string): string {
 /**
  * Frontmatter key holding a managed skill's provenance. Namespaced (`x-omp-`)
  * so it never collides with Agent Skills fields; read with `rawKeys` because the
- * default frontmatter parse camel-cases it to `xOmpProvenance`. Provenance is
+ * default frontmatter parse camel-cases it to `xContinuumProvenance`. Provenance is
  * never rendered into the system prompt — only `name`/`description` are.
  */
-export const MANAGED_SKILL_PROVENANCE_KEY = "x-omp-provenance";
+export const MANAGED_SKILL_PROVENANCE_KEY = "x-continuum-provenance";
+/** The key of skills written by earlier releases; read so their provenance survives the next update. */
+const LEGACY_PROVENANCE_KEY = "x-omp-provenance"; // rename:keep
 
 /** Most recent contributing sessions/projects kept per managed skill. */
 export const MAX_PROVENANCE_ENTRIES = 20;
@@ -125,7 +127,7 @@ function provenanceList(value: unknown): string[] {
  * absent or unusable (hand-placed or pre-provenance skills).
  */
 export function readManagedSkillProvenance(frontmatter: Record<string, unknown>): ManagedSkillProvenance | undefined {
-	const raw = frontmatter[MANAGED_SKILL_PROVENANCE_KEY];
+	const raw = frontmatter[MANAGED_SKILL_PROVENANCE_KEY] ?? frontmatter[LEGACY_PROVENANCE_KEY];
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const record = raw as Record<string, unknown>;
 	const updated = provenanceString(record.updated);
@@ -215,8 +217,8 @@ function serializeSkillMutation<T>(name: string, op: () => Promise<T>): Promise<
 /**
  * Validate the managed-skills root before composing any child path. A symlinked
  * root is allowed when it resolves to an existing directory: the operator may
- * point the store at the shared skills tree (`~/.omp/agent/managed-skills` ->
- * `~/meta/notes/omp-skills`). Child paths stay inside that target because a
+ * point the store at the shared skills tree (`~/.continuum/agent/managed-skills` ->
+ * `~/meta/notes/continuum-skills`). Child paths stay inside that target because a
  * skill name is one safe path segment and a child directory symlink is rejected
  * at the mutation itself. A broken link or a link to a non-directory has no
  * defined write target, so it is refused.

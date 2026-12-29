@@ -1,7 +1,7 @@
 import { jsonSchemaToTypeScript, toolWireSchema } from "../utils/schema";
 import { renderToolExamplesJsdoc } from "./examples";
 import type { InbandTool } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Tool catalog in the OpenAI-Harmony `namespace functions { … }` shape: each

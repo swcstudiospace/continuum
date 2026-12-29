@@ -1,11 +1,11 @@
 import { afterEach, expect, it, spyOn, vi } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import * as audioModule from "@oh-my-pi/pi-coding-agent/utils/audio";
-import * as videoModule from "@oh-my-pi/pi-coding-agent/utils/video";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import * as audioModule from "@swcstudio/continuum-coding-agent/utils/audio";
+import * as videoModule from "@swcstudio/continuum-coding-agent/utils/video";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Composer } from "../src/ui/composer/composer";
 
 afterEach(() => {
@@ -61,7 +61,7 @@ async function listAttachedAudio(artifactsDir: string): Promise<string[]> {
 }
 
 it("does not copy or attach a pasted recording into the next session after /new", async () => {
-	using dir = TempDir.createSync("omp-audio-paste-");
+	using dir = TempDir.createSync("continuum-audio-paste-");
 	const h = createHarness(dir);
 	await fsp.mkdir(h.oldArtifactsDir, { recursive: true });
 	await fsp.mkdir(h.newArtifactsDir, { recursive: true });
@@ -90,7 +90,7 @@ it("does not copy or attach a pasted recording into the next session after /new"
 });
 
 it("drops a stale AudioError after a session switch instead of writing into the new composer", async () => {
-	using dir = TempDir.createSync("omp-audio-paste-err-");
+	using dir = TempDir.createSync("continuum-audio-paste-err-");
 	const h = createHarness(dir);
 	const wavPath = dir.join("note.wav");
 	await Bun.write(wavPath, "RIFFtest");
@@ -114,7 +114,7 @@ it("drops a stale AudioError after a session switch instead of writing into the 
 });
 
 it("skips preparing an audio-only WebM paste if the session changed while probing", async () => {
-	using dir = TempDir.createSync("omp-audio-paste-webm-");
+	using dir = TempDir.createSync("continuum-audio-paste-webm-");
 	const h = createHarness(dir);
 	await fsp.mkdir(h.oldArtifactsDir, { recursive: true });
 	await fsp.mkdir(h.newArtifactsDir, { recursive: true });

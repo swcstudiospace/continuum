@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { observeSubagentRun } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { observeSubagentRun } from "@swcstudio/continuum-coding-agent/task/executor";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 import { createTestSession, disposeTestSessions, harnessDir } from "../helpers/t-agent-session-7";
 
 afterEach(async () => {

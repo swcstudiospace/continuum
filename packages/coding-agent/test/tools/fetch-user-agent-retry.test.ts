@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { loadPage } from "@oh-my-pi/pi-coding-agent/web/scrapers/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { loadPage } from "@swcstudio/continuum-coding-agent/web/scrapers/types";
 
 function makeSession(): ToolSession {
 	const cwd = process.cwd();
@@ -129,12 +129,12 @@ describe("read URL refused for one user agent", () => {
 			return new Response("Access denied by bot detection", { status: 403 });
 		});
 		for (const name of ["User-Agent", "user-agent"]) {
-			expect(await loadPage(`${base}/api`, { headers: { [name]: "omp/test" } })).toMatchObject({
+			expect(await loadPage(`${base}/api`, { headers: { [name]: "continuum/test" } })).toMatchObject({
 				ok: false,
 				status: 403,
 			});
 		}
-		expect(agents).toEqual(["omp/test", "omp/test"]);
+		expect(agents).toEqual(["continuum/test", "continuum/test"]);
 	});
 
 	it("still retries a caller's own User-Agent after a transport error", async () => {
@@ -146,8 +146,8 @@ describe("read URL refused for one user agent", () => {
 				? unreachable()
 				: new Response("recovered", { headers: { "content-type": "text/plain" } });
 		});
-		const result = await loadPage(`${base}/api`, { headers: { "User-Agent": "omp/test" }, timeout: 0.2 });
+		const result = await loadPage(`${base}/api`, { headers: { "User-Agent": "continuum/test" }, timeout: 0.2 });
 		expect(result).toMatchObject({ ok: true, content: "recovered" });
-		expect(agents).toEqual(["omp/test", "omp/test"]);
+		expect(agents).toEqual(["continuum/test", "continuum/test"]);
 	});
 });

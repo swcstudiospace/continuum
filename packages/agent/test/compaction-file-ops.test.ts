@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { extractFileOpsFromMessage } from "../src/compaction/utils";
 import { createAssistantMessage } from "./helpers";
 

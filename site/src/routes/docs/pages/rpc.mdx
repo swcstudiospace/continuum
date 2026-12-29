@@ -292,15 +292,15 @@ You do not have to write the transport yourself. These clients start the process
 
 | Language | Package | Where |
 | --- | --- | --- |
-| TypeScript on Bun | `RpcClient` in `@oh-my-pi/pi-coding-agent` | `bun link @oh-my-pi/pi-coding-agent` after `bun setup` (see [SDK](/docs/sdk#install)) |
-| Python | `omp-rpc`, imported as `omp_rpc` | `sdk/python/omp-rpc` in the [Continuum repository](https://github.com/swcstudiospace/continuum) |
-| Rust | `omp-rpc` crate | `sdk/rust/omp-rpc` in the repository |
-| Go | `github.com/can1357/oh-my-pi/sdk/go/omp-rpc` | `sdk/go/omp-rpc` in the repository; point a `replace` directive at your checkout |
+| TypeScript on Bun | `RpcClient` in `@swcstudio/continuum-coding-agent` | `bun link @swcstudio/continuum-coding-agent` after `bun setup` (see [SDK](/docs/sdk#install)) |
+| Python | `continuum-rpc`, imported as `continuum_rpc` | `sdk/python/continuum-rpc` in the [Continuum repository](https://github.com/swcstudiospace/continuum) |
+| Rust | `continuum-rpc` crate | `sdk/rust/continuum-rpc` in the repository |
+| Go | `github.com/swcstudiospace/continuum/sdk/go/continuum-rpc` | `sdk/go/continuum-rpc` in the repository; point a `replace` directive at your checkout |
 
 In TypeScript, tell the client which command to start:
 
 ```ts
-import { RpcClient } from "@oh-my-pi/pi-coding-agent";
+import { RpcClient } from "@swcstudio/continuum-coding-agent";
 
 const client = new RpcClient({ command: ["continuum"], args: ["--no-session"] });
 await client.start();
@@ -315,7 +315,7 @@ try {
 In Python:
 
 ```python
-from omp_rpc import RpcClient
+from continuum_rpc import RpcClient
 
 with RpcClient(provider="anthropic", model="claude-sonnet-4-5") as client:
     turn = client.prompt_and_wait("Reply with just the word hello")

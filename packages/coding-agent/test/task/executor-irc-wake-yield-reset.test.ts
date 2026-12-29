@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { YieldTool } from "@oh-my-pi/pi-coding-agent/tools/yield";
-import { attachIrcWakeTurnMonitor } from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { YieldTool } from "@swcstudio/continuum-coding-agent/tools/yield";
+import { attachIrcWakeTurnMonitor } from "@swcstudio/continuum-coding-agent/task/executor";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
 import { createSessionDefaults } from "../helpers/session-defaults";
 
 const wakeAgent: AgentDefinition = { name: "task", description: "test", systemPrompt: "test", source: "bundled" };

@@ -193,7 +193,7 @@ impl MicPipeline {
 			self.levels = LevelWindow::default();
 		}
 		let mut offset = 0;
-		omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
 			if offset >= self.processed.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -272,7 +272,7 @@ impl<S: MicSink> MicWorker<S> {
 		let stop = Arc::new(AtomicBool::new(false));
 		let stopped = Arc::clone(&stop);
 		std::thread::Builder::new()
-			.name("omp-live-mic".to_owned())
+			.name("continuum-live-mic".to_owned())
 			.spawn(move || self.run(&stopped))
 			.map(|thread| MicThread { stop, thread })
 			.map_err(|error| format!("Failed to start the live microphone thread: {error}"))
@@ -281,7 +281,7 @@ impl<S: MicSink> MicWorker<S> {
 	fn run(mut self, stop: &AtomicBool) {
 		let mut last_capture: Option<Instant> = None;
 		let mut seen_dropped = self.capture_dropped.load(Ordering::Relaxed);
-		let _ = omp_continuum::unfold(|| {
+		let _ = continuum_kernel::unfold(|| {
 			if stop.load(Ordering::Acquire) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

@@ -36,7 +36,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MATCHER_KINDS: Record<string, CompiledMatcher["kind"]> = {
 	exact: "exact",

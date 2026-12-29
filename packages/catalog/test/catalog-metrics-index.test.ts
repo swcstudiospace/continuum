@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { applyCatalogMetrics, CatalogMetricsIndex } from "@oh-my-pi/pi-catalog/identity/metrics";
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { applyCatalogMetrics, CatalogMetricsIndex } from "@swcstudio/continuum-catalog/identity/metrics";
+import type { Api, Model } from "@swcstudio/continuum-catalog/types";
 import { spec } from "./helpers/ucatalog2";
 
 const model = (provider: string, id: string, metrics?: { int?: number; tps?: number }): Model<Api> =>

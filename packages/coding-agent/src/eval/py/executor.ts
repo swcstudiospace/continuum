@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { getProjectDir, isRecord, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import { getProjectDir, isRecord, logger, Snowflake } from "@swcstudio/continuum-utils";
 import type { ArtifactAllocator } from "../../tools/streaming-output";
 import type { Settings } from "../../config/settings";
 import type { ToolSession } from "../../tools";
@@ -45,7 +45,7 @@ import { type CellTouchLog, openCellTouchLog } from "../touch-log";
 import type { FileChange } from "../../tools/file-changes";
 import { envPassthroughKey, resolveExplicitPythonRuntime } from "./runtime";
 import { ensurePyToolBridge, registerPyToolBridge } from "./tool-bridge";
-import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type PythonKernelMode = "session" | "per-call";
 
@@ -104,8 +104,8 @@ export interface PythonExecutorOptions {
 	/**
 	 * Effective artifacts directory for the current session. Subagents share
 	 * the parent's directory, so this can differ from `sessionFile`'s sibling
-	 * dir. When present, exported to the kernel as `PI_ARTIFACTS_DIR` and
-	 * preferred over `PI_SESSION_FILE`-derived paths.
+	 * dir. When present, exported to the kernel as `CONTINUUM_ARTIFACTS_DIR` and
+	 * preferred over `CONTINUUM_SESSION_FILE`-derived paths.
 	 */
 	artifactsDir?: string;
 	/** Claims the spill file for output that overflows the inline view. */
@@ -113,7 +113,7 @@ export interface PythonExecutorOptions {
 	/**
 	 * On-disk roots the prelude helpers (`read`/`write`) substitute for
 	 * internal-URL schemes (e.g. `{ local: "/…/artifacts/local" }`). Exported to
-	 * the kernel as `PI_EVAL_LOCAL_ROOTS` (JSON) so `write("local://x")` lands
+	 * the kernel as `CONTINUUM_EVAL_LOCAL_ROOTS` (JSON) so `write("local://x")` lands
 	 * where `read local://x` resolves instead of a literal `local:/` directory.
 	 */
 	localRoots?: Record<string, string>;

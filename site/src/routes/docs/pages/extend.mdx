@@ -84,18 +84,18 @@ Use a theme to change how Continuum looks. Themes are JSON files that set colors
 
 ## Where the files go
 
-Most customizations are files in one of two places: your user directory, which applies everywhere, or a project's `.omp` directory, which applies in that project and can be committed.
+Most customizations are files in one of two places: your user directory, which applies everywhere, or a project's `.continuum` directory, which applies in that project and can be committed.
 
 | Mechanism | Project | User |
 |---|---|---|
-| Context file | `AGENTS.md` in the repository | `~/.omp/agent/AGENTS.md` |
-| Skill | `.omp/skills/<name>/SKILL.md` | `~/.omp/agent/skills/<name>/SKILL.md` |
-| Prompt template | `.omp/prompts/<name>.md` | `~/.omp/agent/prompts/<name>.md` |
-| Stream rule | `.omp/rules/<name>.md` | `~/.omp/agent/rules/<name>.md` |
-| MCP server | `.omp/mcp.json` | `~/.omp/agent/mcp.json` |
-| Subagent | `.omp/agents/<name>.md` | `~/.omp/agent/agents/<name>.md` |
-| Extension | `.omp/extensions/` | `~/.omp/agent/extensions/` |
-| Theme | none | `~/.omp/agent/themes/<name>.json` |
+| Context file | `AGENTS.md` in the repository | `~/.continuum/agent/AGENTS.md` |
+| Skill | `.continuum/skills/<name>/SKILL.md` | `~/.continuum/agent/skills/<name>/SKILL.md` |
+| Prompt template | `.continuum/prompts/<name>.md` | `~/.continuum/agent/prompts/<name>.md` |
+| Stream rule | `.continuum/rules/<name>.md` | `~/.continuum/agent/rules/<name>.md` |
+| MCP server | `.continuum/mcp.json` | `~/.continuum/agent/mcp.json` |
+| Subagent | `.continuum/agents/<name>.md` | `~/.continuum/agent/agents/<name>.md` |
+| Extension | `.continuum/extensions/` | `~/.continuum/agent/extensions/` |
+| Theme | none | `~/.continuum/agent/themes/<name>.json` |
 
 Continuum also reads some project files written for other agents, such as `CLAUDE.md` and `.claude/skills/`. It never reads another agent's files from your home directory. See [Coming from other agents](/docs/coming-from).
 

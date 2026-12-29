@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
 import {
 	__collectLegacyPiExtensionSourcesForTests,
 	loadLegacyPiModule,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { BunFile } from "bun";
 
 describe("Extension Loader Graph Read Dedup", () => {

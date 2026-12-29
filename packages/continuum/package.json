@@ -1,8 +1,8 @@
 {
 	"type": "module",
-	"name": "@oh-my-pi/pi-continuum",
+	"name": "@swcstudio/continuum-kernel",
 	"version": "19.8.15",
-	"description": "Graph Phase Continuum: loop-free control flow, the Wanda tool gate and the Cosmo graph for omp",
+	"description": "Graph Phase Continuum: loop-free control flow, the Wanda tool gate and the Cosmo graph for continuum",
 	"homepage": "https://github.com/swcstudiospace/continuum",
 	"license": "AGPL-3.0-only",
 	"repository": {

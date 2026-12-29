@@ -3,7 +3,7 @@ import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { isOpenAIRequestValidationError } from "./openai-request-error";
 import type { OpenAIStrictToolsScope } from "./openai-shared";
 import { declaredToolDefinitions, planToolChanges, type ToolTurn } from "../utils/tool-changes";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Session-latch key for a model scope whose endpoint rejected `additional_tools` items. */
 export function additionalToolsScopeKey(scope: OpenAIStrictToolsScope): string {

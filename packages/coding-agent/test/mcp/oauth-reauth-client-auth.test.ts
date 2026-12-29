@@ -5,11 +5,14 @@
  * definition before reconnecting (`reconnectMcpManagerServer`).
  */
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import * as mcpClient from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { clearMcpClientAuthSurface, reconnectMcpManagerServer } from "@oh-my-pi/pi-coding-agent/mcp/oauth-reauth";
-import type { MCPAuthConfig, MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as mcpClient from "@swcstudio/continuum-coding-agent/mcp/client";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import {
+	clearMcpClientAuthSurface,
+	reconnectMcpManagerServer,
+} from "@swcstudio/continuum-coding-agent/mcp/oauth-reauth";
+import type { MCPAuthConfig, MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const staleAuth: MCPAuthConfig = {
 	type: "oauth",
@@ -144,7 +147,7 @@ describe("MCPManager.updateServerConfig", () => {
 	});
 
 	test("returns the in-flight reconnection so a fresh attempt can supersede it", async () => {
-		using cwd = TempDir.createSync("omp-manager-update-");
+		using cwd = TempDir.createSync("continuum-manager-update-");
 		// The connect hangs until released, then fails; the attempt aborts on the
 		// identity check once the definition is replaced.
 		const connectUrls: Array<string | undefined> = [];

@@ -1,18 +1,18 @@
 /**
- * Centralized logger for omp.
+ * Centralized logger for continuum.
  *
- * Default: rotating `~/.omp/logs/omp.<DATE>.<PID>.log`, no console output (writing
+ * Default: rotating `~/.continuum/logs/continuum.<DATE>.<PID>.log`, no console output (writing
  * to stdout/stderr would corrupt the TUI). Long-running headless services
  * (the auth broker, etc.) call {@link setTransports} to swap in a console
  * transport so a process supervisor (pm2, journald, k8s) captures the logs.
  *
- * Each entry includes `process.pid` so concurrent omp instances stay
+ * Each entry includes `process.pid` so concurrent continuum instances stay
  * traceable, and the fields of the enclosing {@link withContext} (a session's
  * `sessionId`) so sessions sharing one process stay apart. The file is created
  * on the first record written. Records are batched — one write per second or
  * per 64 KiB — while `warn`/`error` records are written at once together with
  * everything buffered before them; exit, fatal, and signal paths flush the
- * rest. `OMP_LOG_LEVEL` optionally limits the levels written to the file and
+ * rest. `CONTINUUM_LOG_LEVEL` optionally limits the levels written to the file and
  * the console (default: all).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -37,7 +37,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 /** Severity names accepted by the centralized logger. */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
@@ -184,11 +184,11 @@ function dispatchToSinks(event: LogEvent): void {
 	});
 }
 
-const PROCESS_LOG_PATTERN = /^omp\.(\d{4}-\d{2}-\d{2})\.(\d+)\.log(?:\.(\d+))?$/;
+const PROCESS_LOG_PATTERN = /^continuum\.(\d{4}-\d{2}-\d{2})\.(\d+)\.log(?:\.(\d+))?$/;
 /** Per-process audit files written by earlier releases; current sinks track rotations in memory. */
-const PROCESS_AUDIT_PATTERN = /^\.omp\.(\d+)-audit\.json$/;
+const PROCESS_AUDIT_PATTERN = /^\.continuum\.(\d+)-audit\.json$/;
 /** Shared daily logs (plain, size-rolled, or gzipped) written by the winston-era logger. */
-const LEGACY_LOG_PATTERN = /^omp\.(\d{4}-\d{2}-\d{2})\.log(?:\.\d+)?(?:\.gz)?$/;
+const LEGACY_LOG_PATTERN = /^continuum\.(\d{4}-\d{2}-\d{2})\.log(?:\.\d+)?(?:\.gz)?$/;
 /** Hash-named audit files written by winston-daily-rotate-file. */
 const LEGACY_AUDIT_PATTERN = /^\.[0-9a-f]{8,}-audit\.json$/;
 const RETAINED_STALE_LOGS_PER_PROCESS_DAY = 1;
@@ -479,7 +479,7 @@ function makeFileTransport(dir?: string): RotatingFileSink {
 	// The sink opens (and creates) its file on the first batch written.
 	return new RotatingFileSink({
 		directory: logsDir,
-		filenamePrefix: "omp",
+		filenamePrefix: "continuum",
 		filenameSuffix: String(process.pid),
 		maxBytes: 10 * 1024 * 1024,
 		maxFiles: 5,
@@ -495,11 +495,11 @@ const IMMEDIATE_FLUSH_RANK = LOG_LEVEL_RANK.warn;
 
 /**
  * Rank of the most verbose level the local transports (file and console)
- * write: `OMP_LOG_LEVEL` (error|warn|info|debug, case-insensitive), default
+ * write: `CONTINUUM_LOG_LEVEL` (error|warn|info|debug, case-insensitive), default
  * `debug` (everything).
  */
 function resolveLevelRank(): number {
-	const requested = process.env.OMP_LOG_LEVEL?.trim().toLowerCase();
+	const requested = process.env.CONTINUUM_LOG_LEVEL?.trim().toLowerCase();
 	return requested && Object.hasOwn(LOG_LEVEL_RANK, requested)
 		? LOG_LEVEL_RANK[requested as LogLevel]
 		: LOG_LEVEL_RANK.debug;
@@ -581,7 +581,7 @@ function emitLocally(
  * long-running services (the auth broker, etc.) that want their structured
  * logs piped into a process supervisor instead of the rotating file.
  * The previous file transport writes its buffered records before closing, and
- * the level (`OMP_LOG_LEVEL`) is re-read on each reconfiguration.
+ * the level (`CONTINUUM_LOG_LEVEL`) is re-read on each reconfiguration.
  */
 export function setTransports(opts: { console?: boolean; file?: boolean | string }): void {
 	transportOpts = opts;
@@ -653,15 +653,15 @@ export function debug(message: string, context?: Record<string, unknown>): void 
 }
 
 /**
- * Streaming startup markers, enabled by `PI_DEBUG_STARTUP`. Unlike the
- * PI_TIMING tree (printed only after startup completes), these write one
+ * Streaming startup markers, enabled by `CONTINUUM_DEBUG_STARTUP`. Unlike the
+ * CONTINUUM_TIMING tree (printed only after startup completes), these write one
  * synchronous stderr line as each phase begins/ends, so a hard hang still
  * shows the last phase that started. `fs.writeSync(2)` is used deliberately:
  * it cannot be reordered or buffered past a synchronous block of the event
  * loop (dlopen, sync fs on a dead mount, spawnSync).
  */
 export function startupMarker(text: string): void {
-	if (!process.env.PI_DEBUG_STARTUP) return;
+	if (!process.env.CONTINUUM_DEBUG_STARTUP) return;
 	try {
 		fs.writeSync(2, `[startup] ${text}\n`);
 	} catch {
@@ -897,7 +897,7 @@ function printModuleTimings(events: readonly ModuleLoadEvent[], lines: string[])
 		};
 		unfold(() => spin4(cursor2, 64));
 	}
-	if (limit < ranked.length) lines.push(`  … ${ranked.length - limit} more (PI_TIMING=full to show all)`);
+	if (limit < ranked.length) lines.push(`  … ${ranked.length - limit} more (CONTINUUM_TIMING=full to show all)`);
 }
 
 /** Only other application spans at the same level can mark this row as overlapping. */
@@ -937,7 +937,7 @@ export function time<T, A extends unknown[]>(op: string, fn?: (...args: A) => T,
 		return undefined as T;
 	}
 
-	if (!recording && !process.env.PI_DEBUG_STARTUP) {
+	if (!recording && !process.env.CONTINUUM_DEBUG_STARTUP) {
 		return fn(...args);
 	}
 

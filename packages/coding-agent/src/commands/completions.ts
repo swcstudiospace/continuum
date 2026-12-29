@@ -1,17 +1,17 @@
 /**
- * `omp completions <bash|zsh|fish>` — print a shell completion script.
+ * `continuum completions <bash|zsh|fish>` — print a shell completion script.
  *
  * The script is derived entirely from the declarative command/flag metadata
  * (see `cli/completion-gen.ts`), so it never drifts from the actual CLI surface.
  */
 
 import * as fs from "node:fs";
-import { CLI_NAME, postmortem, VERSION } from "@oh-my-pi/pi-utils";
-import { Args, type CliConfig, Command, type CommandCtor } from "@oh-my-pi/pi-utils/cli";
+import { CLI_NAME, postmortem, VERSION } from "@swcstudio/continuum-utils";
+import { Args, type CliConfig, Command, type CommandCtor } from "@swcstudio/continuum-utils/cli";
 import { completionsHelp as commandHelp } from "../cli/command-help";
 import { buildSpec, generateCompletion, type Shell } from "../cli/completion-gen";
 import { commands } from "../cli-commands";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Entry name of the default command whose flags become top-level completions. */
 const ROOT_COMMAND = "launch";
@@ -64,7 +64,7 @@ export default class Completions extends Command {
 /**
  * Write all of `text` to fd 1, tracking the written offset across partial
  * writes and `EAGAIN`. `Bun.write(Bun.stdout, …)` can replay the first chunk
- * when fd 1 is a non-blocking pipe, corrupting `eval "$(omp completions zsh)"`.
+ * when fd 1 is a non-blocking pipe, corrupting `eval "$(continuum completions zsh)"`.
  */
 function writeStdoutFully(text: string): void {
 	const buf = Buffer.from(text, "utf8");

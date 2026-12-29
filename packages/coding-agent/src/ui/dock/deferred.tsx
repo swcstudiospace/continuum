@@ -1,18 +1,18 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Command output queued while the agent streams (`deferredCommand` slot):
  * `/usage` and friends answer at once from the dock, and the real panels
  * enter the transcript when the agent pauses. The interrupt key (Esc) hides
  * the preview; the panels still enter the transcript.
  *
- * - Natively (role `omp.hud.deferred`): the panels in a column capped at
+ * - Natively (role `continuum.hud.deferred`): the panels in a column capped at
  *   `maxRows` lines, then a dim note.
  * - In a text terminal (`src/ui/styles/dock/deferred.ts`): a blank row, the
  *   panels' rows, then the dim note; past `maxRows` the panels are cut and the
  *   note counts the rows left out.
  */
-import { For, type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { For, type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { keyLabel } from "../keys/hints";
 import "../styles/dock";
 
@@ -48,7 +48,7 @@ export function DeferredCommand(props: { readonly model: DeferredCommandModel })
 	return () => {
 		if (model.panels().length === 0) return undefined;
 		return (
-			<col role="omp.hud.deferred" term={{ deferred: model }}>
+			<col role="continuum.hud.deferred" term={{ deferred: model }}>
 				<col max={{ h: `${model.maxRows()}lines` }}>
 					<For each={model.panels}>{panel => panel()}</For>
 				</col>

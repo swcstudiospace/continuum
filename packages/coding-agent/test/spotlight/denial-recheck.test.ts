@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/client";
-import { StencilCredential } from "@oh-my-pi/pi-coding-agent/stencil/credential";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SpotlightClient } from "@swcstudio/continuum-coding-agent/spotlight/client";
+import { StencilCredential } from "@swcstudio/continuum-coding-agent/stencil/credential";
 import { assistantMessage, useSessionHarness, userMessage } from "../helpers/agent-session-8";
 
 const harness = useSessionHarness();

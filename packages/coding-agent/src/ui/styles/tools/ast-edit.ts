@@ -7,9 +7,9 @@
  * bottom edge. No replacements: a warning head line, or a card listing the
  * parse issues. Reads {@link AstEditTerm}.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
 import { AST_EDIT_PREVIEW_ROWS, type AstEditTerm } from "../../tools/ast-edit";
 import {
 	classifyGroupedLines,
@@ -30,7 +30,7 @@ import {
 	scopedHead,
 } from "./grouped-output";
 import { defineToolLook, isExpanded, toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function head(cx: PaintContext, term: AstEditTerm, glyph: HeadGlyph, meta?: readonly string[]): string {
 	return scopedHead(cx, {

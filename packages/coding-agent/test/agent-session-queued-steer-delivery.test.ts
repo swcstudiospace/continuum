@@ -6,19 +6,19 @@
  * another turn, and one landing while the prompt unwinds must drain on settle.
  */
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { MockHandler, MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import type { PromptTemplate } from "@oh-my-pi/pi-coding-agent/config/prompt-templates";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import { tryRunRpcSkillCommand } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type CustomMessage, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage, AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { MockHandler, MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import type { PromptTemplate } from "@swcstudio/continuum-coding-agent/config/prompt-templates";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import { tryRunRpcSkillCommand } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { type CustomMessage, USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import type { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { tagImageAttachmentSource } from "@swcstudio/continuum-coding-agent/utils/image-source";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import manualContinuePrompt from "../src/prompts/system/manual-continue.md" with { type: "text" };
 import { useSessionHarness } from "./helpers/agent-session-9";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";

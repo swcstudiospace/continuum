@@ -8,13 +8,13 @@ import {
 	IndexedSessionStorage,
 	type SessionStorageBackend,
 	type SessionStorageIndexEntry,
-} from "@oh-my-pi/pi-coding-agent/session/indexed-session-storage";
+} from "@swcstudio/continuum-coding-agent/session/indexed-session-storage";
 import {
 	FileSessionStorage,
 	SessionWriteConflictError,
 	type WriteTextAtomicOptions,
-} from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { serializeTitleSlot } from "@oh-my-pi/pi-coding-agent/session/session-title-slot";
+} from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { serializeTitleSlot } from "@swcstudio/continuum-coding-agent/session/session-title-slot";
 
 /** A backend whose every operation is a no-op unless overridden. */
 function stubBackend(overrides: Partial<SessionStorageBackend> = {}): SessionStorageBackend {
@@ -60,7 +60,7 @@ let storage: FileSessionStorage;
 let sessionPath: string;
 
 beforeEach(async () => {
-	tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-session-storage-"));
+	tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-session-storage-"));
 	storage = new FileSessionStorage();
 	sessionPath = path.join(tempDir, "session.jsonl");
 });

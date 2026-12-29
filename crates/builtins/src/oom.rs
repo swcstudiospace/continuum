@@ -5,7 +5,7 @@
 //! kernel kills the single process of highest badness: its resident memory,
 //! swap and page tables plus `oom_score_adj` thousandths of the memory
 //! available (`memory.oom.group` is off unless a container manager turns it
-//! on). A host that holds a whole session (omp: a JS runtime) can outweigh
+//! on). A host that holds a whole session (continuum: a JS runtime) can outweigh
 //! the child that ran the memory out, and the host dies with the work.
 //!
 //! Once [`enable`] is called, every spawn of the shell and of the utilities

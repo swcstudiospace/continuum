@@ -3,10 +3,10 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { readTerminalBreadcrumbEntry } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { getTerminalId } from "@oh-my-pi/pi-coding-agent/utils/ttyid";
-import { getConfigRootDir, getTerminalSessionsDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { readTerminalBreadcrumbEntry } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { getTerminalId } from "@swcstudio/continuum-coding-agent/utils/ttyid";
+import { getConfigRootDir, getTerminalSessionsDir, setAgentDir } from "@swcstudio/continuum-utils";
 
 import { makeAssistantMessage } from "./helpers";
 
@@ -29,13 +29,13 @@ describe("SessionManager subagent breadcrumb isolation", () => {
 	let cwd: string;
 	let mainFile: string;
 	let subFile: string;
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 	const originalTmuxPane = process.env.TMUX_PANE;
 
 	beforeEach(async () => {
 		// Deterministic, non-TTY terminal id so breadcrumb read/write is stable.
 		process.env.TMUX_PANE = "%subagent-breadcrumb-test";
-		testAgentDir = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-subagent-crumb-"));
+		testAgentDir = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-subagent-crumb-"));
 		setAgentDir(testAgentDir);
 		cwd = path.join(testAgentDir, "project");
 		fs.mkdirSync(cwd, { recursive: true });
@@ -60,7 +60,7 @@ describe("SessionManager subagent breadcrumb isolation", () => {
 		if (originalTmuxPane === undefined) delete process.env.TMUX_PANE;
 		else process.env.TMUX_PANE = originalTmuxPane;
 		setAgentDir(originalAgentDir || path.join(getConfigRootDir(), "agent"));
-		if (!originalAgentDir) delete process.env.PI_CODING_AGENT_DIR;
+		if (!originalAgentDir) delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		await fsp.rm(testAgentDir, { recursive: true, force: true });
 	});
 

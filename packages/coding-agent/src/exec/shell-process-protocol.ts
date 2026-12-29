@@ -1,5 +1,5 @@
 /**
- * What a shell process and the omp process that started it agree on: the
+ * What a shell process and the continuum process that started it agree on: the
  * worker's command line.
  *
  * A shell process (`exec/shell-process-worker.ts`) is the bash tool's shell
@@ -10,7 +10,7 @@
  */
 
 /** What one shell process runs. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ShellProcessSpec {
 	command: string;

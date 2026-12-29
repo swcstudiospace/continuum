@@ -8,24 +8,24 @@ import type {
 	AssistantMessageEvent,
 	Model,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	type BenchCommandArgs,
 	type BenchDependencies,
 	runBenchCommand,
-} from "@oh-my-pi/pi-coding-agent/cli/bench-cli";
+} from "@swcstudio/continuum-coding-agent/cli/bench-cli";
 import {
 	type BenchModelRegistry,
 	type BenchRuntime,
 	resolveBenchTargets,
-} from "@oh-my-pi/pi-coding-agent/cli/bench-runtime";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getModelDbPath, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/cli/bench-runtime";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getModelDbPath, TempDir } from "@swcstudio/continuum-utils";
 import { endpoint as responsesEndpoint } from "../../ai/test/fixtures/openai-responses-server";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
@@ -160,7 +160,7 @@ describe("bench discovery fallback", () => {
 
 describe("default bench runtime", () => {
 	it("hydrates credential-scoped model caches before selector resolution", async () => {
-		const tempDir = TempDir.createSync("omp-bench-runtime-");
+		const tempDir = TempDir.createSync("continuum-bench-runtime-");
 		const apiKey = "bench-cache-test-key";
 		const modelId = "cached-bench-model";
 		const cacheDbPath = getModelDbPath(tempDir.path());
@@ -195,7 +195,7 @@ describe("default bench runtime", () => {
 					...process.env,
 					NO_COLOR: "1",
 					OPENCODE_API_KEY: apiKey,
-					PI_CODING_AGENT_DIR: tempDir.path(),
+					CONTINUUM_CODING_AGENT_DIR: tempDir.path(),
 				},
 				stdout: "pipe",
 				stderr: "pipe",

@@ -1,5 +1,5 @@
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
-import { type } from "@oh-my-pi/omptype";
+import type { Api, Model } from "@swcstudio/continuum-catalog/types";
+import { type } from "@swcstudio/continuum-schema";
 import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import {
@@ -8,7 +8,7 @@ import {
 	transcriptionResponseError,
 } from "./openai-transcriptions";
 import type { TranscriptionRequest, TranscriptionResult, TranscriptionWord } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const xaiWordSchema = type({
 	text: "string",

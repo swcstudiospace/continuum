@@ -5,13 +5,18 @@
  * providers with provider-specific parameters exposed conditionally.
  */
 
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { type Api, type AssistantMessage, type AuthStorage, type Model, tokenUsage } from "@oh-my-pi/pi-ai";
+import { type } from "@swcstudio/continuum-schema";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+} from "@swcstudio/continuum-agent-core";
+import { type Api, type AssistantMessage, type AuthStorage, type Model, tokenUsage } from "@swcstudio/continuum-ai";
 import type { FileTouchingTool } from "../../tools/earlier-calls";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
-import { formatAge, formatCount, prompt, truncate } from "@oh-my-pi/pi-utils";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { modelKind } from "@swcstudio/continuum-catalog/types";
+import { formatAge, formatCount, prompt, truncate } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../../config/auxiliary-model-policy";
 import { ModelRegistry } from "../../config/model-registry";
 import { type RoleChainCandidate, resolveModelRoleValue, resolveRoleChain } from "../../config/model-resolver";
@@ -55,7 +60,7 @@ import {
 	cfgProvidersWebSearchProviderChoice,
 	cfgProvidersWebSearchTimeoutSeconds,
 } from "../../session/settings";
-import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Web search tool parameters schema */
 export const webSearchSchema = type({
@@ -239,7 +244,7 @@ interface ExecuteSearchOptions {
 	settings?: Settings;
 	signal?: AbortSignal;
 	/**
-	 * One-shot CLI catalog selector (`omp q --model`); wins over `params.provider`. Kept out of the
+	 * One-shot CLI catalog selector (`continuum q --model`); wins over `params.provider`. Kept out of the
 	 * tool arguments so a model-issued call cannot smuggle it in through an undeclared field.
 	 */
 	model?: string;
@@ -672,7 +677,7 @@ export interface RunSearchQueryOptions {
  * Execute a web search query for CLI/testing workflows.
  *
  * `authStorage` may be omitted; in that case we discover one via the standard
- * factory (`discoverAuthStorage`), which honours `OMP_AUTH_BROKER_URL` and
+ * factory (`discoverAuthStorage`), which honours `CONTINUUM_AUTH_BROKER_URL` and
  * otherwise opens the local SQLite credential store.
  */
 export async function runSearchQuery(

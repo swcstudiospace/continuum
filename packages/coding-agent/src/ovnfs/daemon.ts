@@ -10,7 +10,7 @@
  * const daemon = await startDaemon("ovnfs");
  * await callSocket(daemon.socket, "ls", {});
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { PROTOCOL_VERSION } from "./client";
 
 /** A running ovnfs daemon. */
@@ -26,7 +26,7 @@ const daemons = new Map<string, Promise<Daemon>>();
 async function start(command: string): Promise<Daemon> {
 	let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
 	try {
-		// windowsHide: a console-less omp host (background, IDE) would otherwise
+		// windowsHide: a console-less continuum host (background, IDE) would otherwise
 		// flash a fresh conhost window.
 		child = Bun.spawn([command, "--json", "start"], {
 			stdin: "ignore",

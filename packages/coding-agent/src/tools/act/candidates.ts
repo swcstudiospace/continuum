@@ -9,7 +9,7 @@
  */
 
 /** One node of an accessibility tree rendered as indented `- role "name" [ref=eN]` lines. */
-import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ActNode {
 	/** Lowercased role (`button`, `textfield`), or a `/`-prefixed property (`/url`, `/placeholder`). */

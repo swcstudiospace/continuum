@@ -9,7 +9,7 @@
  *   bun scripts/continuum/fix-narrowing.ts <base-dir> errors.txt
  */
 import * as path from "node:path";
-import { each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { each, unfold } from "@swcstudio/continuum-kernel/unfold";
 import { ts } from "ts-morph";
 
 const ROOT = path.resolve(import.meta.dir, "../..");

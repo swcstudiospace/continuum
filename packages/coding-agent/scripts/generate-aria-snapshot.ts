@@ -20,7 +20,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const PLAYWRIGHT_TAG = "v1.61.0";
 const RAW_BASE = `https://raw.githubusercontent.com/microsoft/playwright/${PLAYWRIGHT_TAG}/packages`;
@@ -47,7 +47,7 @@ const REF_IDENTITY_EDITS: Array<[string, number, string]> = [
 	[
 		"(++lastRef)",
 		1,
-		`(document[Symbol.for("omp.ariaLastRef")] = (document[Symbol.for("omp.ariaLastRef")] ?? 0) + 1), document`,
+		`(document[Symbol.for("continuum.ariaLastRef")] = (document[Symbol.for("continuum.ariaLastRef")] ?? 0) + 1), document`,
 	],
 	// Playwright skips elements that take no pointer events before it compares role and name, which
 	// would leave a renamed one its old ref.
@@ -61,11 +61,11 @@ const REF_IDENTITY_EDITS: Array<[string, number, string]> = [
 	],
 	// A form or control with a matching `name` shadows a string key on the document or its form. Two of the matches
 	// come from the edit above.
-	["._ariaRef", 4, `[Symbol.for("omp.ariaRef")]`],
+	["._ariaRef", 4, `[Symbol.for("continuum.ariaRef")]`],
 ];
 
 // Entry wrapping the upstream modules. Always runs Playwright's `ai` mode so every
-// node carries a `[ref=eN]` id; matched nodes get an `omp.ariaRef` symbol expando, kept while
+// node carries a `[ref=eN]` id; matched nodes get an `continuum.ariaRef` symbol expando, kept while
 // snapshots show the element with the same role and name. Installs nothing on `window`.
 const ENTRY_SOURCE = `
 import { generateAriaTree, renderAriaTree } from "./injected/ariaSnapshot";
@@ -87,7 +87,7 @@ function walkElements(fn: (el: Element) => void): void {
 	};
 	walk(document as unknown as { querySelectorAll(s: string): ArrayLike<Element> });
 }
-const ARIA_REF = Symbol.for("omp.ariaRef");
+const ARIA_REF = Symbol.for("continuum.ariaRef");
 type RefElement = Element & { [ARIA_REF]?: { role: string; name: string; ref: string; document: Document } };
 
 // Masks every [text, bullets] pair in every name, prop and text child of the tree. Matches are found
@@ -195,7 +195,7 @@ export function resolveAriaRef(ref: string): Element | null {
 `;
 
 async function main(): Promise<void> {
-	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-aria-"));
+	const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-aria-"));
 	try {
 		// Fetch pinned upstream sources into the temp dir.
 		await eachAsync(VENDOR_FILES, async ([src, dst]) => {

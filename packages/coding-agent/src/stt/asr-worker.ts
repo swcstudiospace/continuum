@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { errorMessage, getTinyModelsCacheDir } from "@oh-my-pi/pi-utils";
+import { errorMessage, getTinyModelsCacheDir } from "@swcstudio/continuum-utils";
 import type {
 	AutomaticSpeechRecognitionOutput,
 	AutomaticSpeechRecognitionPipeline,
@@ -51,7 +51,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ASR_TASK = "automatic-speech-recognition";
 // Whisper long-form decoding: split into 30s windows with 5s overlap so audio of
@@ -908,7 +908,7 @@ export function startSttWorker(transport: SttTransport): void {
 	});
 }
 
-/** Process entry of `__omp_worker_stt`: serve the daemon `speech` module over stdio frames. */
+/** Process entry of `__continuum_worker_stt`: serve the daemon `speech` module over stdio frames. */
 export function runSttWorker(): Promise<void> {
 	return runFramedStdioWorker<SttWorkerInbound, SttWorkerOutbound>(startSttWorker);
 }

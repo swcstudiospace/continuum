@@ -25,8 +25,8 @@
  * the root of the key and event paths of what it holds, so handlers on it
  * keep working.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import type { TspFrame } from "@oh-my-pi/pi-wire";
+import { logger } from "@swcstudio/continuum-utils";
+import type { TspFrame } from "@swcstudio/continuum-wire";
 import type { InputEvent } from "../driver/contract";
 import type { KeyEvent } from "../events";
 import type { UiNode } from "../node";
@@ -35,7 +35,7 @@ import type { Surface } from "../surface";
 import type { PageProps } from "../types";
 import { NativeBackend, type NativeBackendOptions } from "./backend";
 import type { TspConnection } from "./connection";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options of {@link NativeSurfaces}. */
 export interface NativeSurfacesOptions {

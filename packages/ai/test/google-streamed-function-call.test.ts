@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { consumeGoogleStream } from "@oh-my-pi/pi-ai/providers/google-shared";
-import type { GenerateContentResponse, Part } from "@oh-my-pi/pi-ai/providers/google-types";
-import type { AssistantMessage, AssistantMessageEvent, ToolCall } from "@oh-my-pi/pi-ai/types";
-import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { consumeGoogleStream } from "@swcstudio/continuum-ai/providers/google-shared";
+import type { GenerateContentResponse, Part } from "@swcstudio/continuum-ai/providers/google-types";
+import type { AssistantMessage, AssistantMessageEvent, ToolCall } from "@swcstudio/continuum-ai/types";
+import { getStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { assistantMessage } from "./helpers/tai8";
 import { geminiModel } from "./helpers/uai7";
 

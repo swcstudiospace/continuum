@@ -1,11 +1,11 @@
-import { claudeBillingHeaderPrefix } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
+import { claudeBillingHeaderPrefix } from "@swcstudio/continuum-ai/providers/claude-code-fingerprint";
 import {
 	extractOpenAIWireCacheRoot,
 	type OpenAICursorRole,
 	type OpenAIWireApi,
-} from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
-import { logger } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-ai/providers/openai-wire-prefix";
+import { logger } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type GuardedWireApi = OpenAIWireApi | "anthropic-messages";
 

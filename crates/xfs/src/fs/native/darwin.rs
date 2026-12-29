@@ -96,7 +96,7 @@ fn list_dirents(
 	out: &mut Listing,
 ) -> io::Result<()> {
 	let mut base: libc::off_t = 0;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: `buf` is writable for its whole length and `base` is a valid
 		// out-pointer.
 		let n = unsafe { __getdirentries64(dir, buf.as_mut_ptr().cast(), buf.len(), &raw mut base) };
@@ -112,7 +112,7 @@ fn list_dirents(
 			return Some(Ok(()));
 		}
 		let mut off = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(off + DIRENT_NAME <= n) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -165,7 +165,7 @@ fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::R
 		forkattr:    0,
 	};
 	let mut seen = 0u32;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: `attrs` and `buf` are valid for the call; the kernel writes at
 		// most `buf.len()` bytes.
 		let n = unsafe {
@@ -271,7 +271,7 @@ fn stat_type(dir: RawFd, cname: &mut Vec<u8>, name: &[u8]) -> Option<FileType> {
 pub(super) fn stat_path(path: *const c_char, follow: bool) -> io::Result<FileInfo> {
 	let flags = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(libc::AT_FDCWD, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.

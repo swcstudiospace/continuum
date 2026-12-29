@@ -1,5 +1,5 @@
 import type { SessionContext } from "../session-context";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The already-rendered part of a display projection, independent of its mutable arrays. */
 export class TranscriptReplayPrefix {

@@ -13,8 +13,16 @@
  * objects (unknown keys ignored); payloads are raw bytes.
  */
 import * as zlib from "node:zlib";
-import { STENCIL_SPEED_HEADER } from "@oh-my-pi/pi-wire";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { STENCIL_SPEED_HEADER } from "@swcstudio/continuum-wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** WebSocket subprotocol both ends must agree on. */
 export const TUNNEL_SUBPROTOCOL = "omp-tunnel.v1";

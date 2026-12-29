@@ -11,10 +11,10 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { sharpshooterQueueDir } from "./paths";
 import type { SharpshooterDelta } from "./types";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One queued delta plus the file backing it (consume token). */
 export interface QueuedSharpshooterDelta {

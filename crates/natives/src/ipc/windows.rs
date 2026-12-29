@@ -142,7 +142,7 @@ impl PipeSecurity {
 		// SAFETY: `sid_text` is a NUL-terminated wide string from LocalAlloc.
 		let sid = unsafe {
 			let mut len = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(*sid_text.add(len) != 0) {
 					return Some(());
 				}
@@ -256,7 +256,7 @@ pub async fn listen(endpoint: &str) -> Result<(Listener, Bound), IpcError> {
 /// verify the server process runs as our user.
 pub async fn connect(endpoint: &str, timeout: Duration) -> Result<Stream, IpcError> {
 	let deadline = Instant::now() + timeout;
-	let client = omp_continuum::drive((), move |()| async move {
+	let client = continuum_kernel::drive((), move |()| async move {
 		match ClientOptions::new().open(endpoint) {
 			Ok(client) => return std::ops::ControlFlow::Break(Ok(client)),
 			Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {

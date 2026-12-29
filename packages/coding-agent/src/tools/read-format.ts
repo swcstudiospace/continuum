@@ -1,8 +1,8 @@
 import { type ElidedRange, formatSingleLine, kReadRows } from "./details/read";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import { countNewlines } from "@swcstudio/continuum-utils";
 import { getEditStore, type OutputRows, recordUnseenSnapshot } from "../edit/store";
 import { formatHashlineHeader, formatNumberedLines, splitAddressableFileLines } from "./hashline-format";
 import { normalizeToLF } from "../edit/normalize";
@@ -28,14 +28,14 @@ import { formatPathRelativeToCwd } from "./path-utils";
 import { type LineRange } from "./line-ranges";
 import type { ReadToolDetails, ReadTruncationStats } from "./details/read";
 import { isRawSelector, type ParsedSelector, resolveTailSelector, selToOffsetLimit } from "./read-selector";
-import { formatBytes } from "@oh-my-pi/pi-utils";
+import { formatBytes } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "./tool-errors";
 import { resolveArtifactSpillThreshold, resolveInlineByteCapBudget, type TruncationMetaInput } from "./output-meta";
 import { toolResult } from "./tool-result";
 
 import { cfgReadRenderMarkdown } from "./settings";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function toReadTruncationStats(result: TruncationResult): ReadTruncationStats {
 	const { content: _content, ...stats } = result;

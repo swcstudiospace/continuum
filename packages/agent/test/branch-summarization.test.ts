@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	type GenerateBranchSummaryOptions,
 	generateBranchSummary,
 	prepareBranchEntries,
 	type SessionEntry,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Model, OptionsForApi, StreamFunction } from "@oh-my-pi/pi-ai";
-import * as builtins from "@oh-my-pi/pi-ai/providers/register-builtins";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Model, OptionsForApi, StreamFunction } from "@swcstudio/continuum-ai";
+import * as builtins from "@swcstudio/continuum-ai/providers/register-builtins";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { createAssistantMessage } from "./helpers";
 
 afterEach(() => {

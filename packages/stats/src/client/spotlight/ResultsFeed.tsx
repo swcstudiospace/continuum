@@ -13,7 +13,7 @@ import type { SpotlightRecoveryKind, SpotlightResultRow } from "../types";
 import { Badge, Card, type Column, Drawer, KeyValues, Table } from "../ui";
 import { KindBadge } from "./chips";
 import { formatSignedCompact, RECOVERY_KIND, RECOVERY_KINDS, toolIcon } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function rowKey(row: SpotlightResultRow): string {
 	return `${row.sessionFile}\u0000${row.toolCallId}`;

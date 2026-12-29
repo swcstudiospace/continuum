@@ -22,7 +22,7 @@ pub fn hasbraces(s: &mut [u8], braceccl: bool) -> bool {
 	if braceccl {
 		let mut bc = 0;
 		let mut i = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -55,7 +55,7 @@ pub fn hasbraces(s: &mut [u8], braceccl: bool) -> bool {
 	let (mut lbr, mut mbr, mut comma): (Option<usize>, Option<usize>, Option<usize>) =
 		(None, None, None);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let c = s.get(i).copied().unwrap_or(0);
 		i += 1;
 		match c {
@@ -94,7 +94,7 @@ pub fn hasbraces(s: &mut [u8], braceccl: bool) -> bool {
 					if s.get(j).is_some_and(|&c| is_dash(c)) {
 						j += 1;
 					}
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(s.get(j).is_some_and(u8::is_ascii_digit)) {
 							return Some(());
 						}
@@ -106,7 +106,7 @@ pub fn hasbraces(s: &mut [u8], braceccl: bool) -> bool {
 						if s.get(j).is_some_and(|&c| is_dash(c)) {
 							j += 1;
 						}
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(s.get(j).is_some_and(u8::is_ascii_digit)) {
 								return Some(());
 							}
@@ -121,7 +121,7 @@ pub fn hasbraces(s: &mut [u8], braceccl: bool) -> bool {
 							if s.get(j).is_some_and(|&c| is_dash(c)) {
 								j += 1;
 							}
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(s.get(j).is_some_and(u8::is_ascii_digit)) {
 									return Some(());
 								}
@@ -223,7 +223,7 @@ fn strtol(s: &[u8], at: usize) -> (i64, usize) {
 	}
 	let ds = i;
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
 			i += 1;
@@ -248,7 +248,7 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 	let mut comma = 0;
 	let mut dotdot = 0;
 	let mut str2 = str_at;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if str2 >= word.len() {
 			return Some(());
 		}
@@ -290,7 +290,7 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 			};
 			let mut out = Vec::new();
 			let mut c = cend;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut mid = Vec::new();
 				if let Ok(b) = u8::try_from(c) {
 					nicechar_into(b, &mut mid);
@@ -364,7 +364,7 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 				rend -= (rend - rstart) % rincr;
 			}
 			let mut out = Vec::new();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if rend < rstart {
 					return Some(());
 				}
@@ -387,7 +387,7 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 		let mut ccl = [false; 256];
 		let mut lastch: i32 = -1;
 		let mut p = str_at + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= str2 {
 				return Some(());
 			}
@@ -408,7 +408,7 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 				c2 = word.get(p + 1).copied().unwrap_or(0) ^ 32;
 			}
 			if is_dash(c1) && lastch >= 0 && p < str2 && lastch <= i32::from(c2) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if lastch >= i32::from(c2) {
 						return Some(());
 					}
@@ -441,10 +441,10 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 	}
 	let mut out = Vec::new();
 	let mut s = str_at + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let start = s;
 		let mut cnt = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(s < str2 && (cnt > 0 || (at(word, s) != COMMA && at(word, s) != OUTBRACE))) {
 				return Some(());
 			}

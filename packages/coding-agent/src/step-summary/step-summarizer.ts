@@ -10,9 +10,9 @@
  * as a `model_usage` entry attached to the step, and a rebuilt transcript reads
  * its captions from those entries.
  */
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { prompt } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { withCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { prompt } from "@swcstudio/continuum-utils";
 import { extractTextContent } from "../commit/utils";
 import stepSummaryPrompt from "../prompts/system/step-summary.md" with { type: "text" };
 import type { SecretObfuscator } from "../secrets/obfuscator";
@@ -24,7 +24,7 @@ import { formatSessionHistoryMarkdown } from "../session/session-history-format"
 import type { SessionEntry } from "../session/session-entries";
 import { normalizeCaption, safeHead, STEP_CAPTION_MAX_WIDTH } from "../utils/caption";
 import { completeSideRequest } from "../session/side-request";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SYSTEM_PROMPT = prompt.render(stepSummaryPrompt);
 

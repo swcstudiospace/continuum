@@ -1,5 +1,5 @@
-import { RunTrace, ShellVisualization, type ShellVizOptions } from "@oh-my-pi/pi-natives";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { RunTrace, ShellVisualization, type ShellVizOptions } from "@swcstudio/continuum-natives";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type {
 	ShellTrace,
 	ShellTraceHistoryEvent,
@@ -7,8 +7,8 @@ import type {
 	ShellTraceUnit,
 	ShellVizPreferences,
 	ShellVizPresentation,
-} from "@oh-my-pi/pi-wire";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-wire";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Native live-run or restored-trace owner; the UI never holds shell syntax. */
 export type ShellVisualizationSource = RunTrace | ShellVisualization;

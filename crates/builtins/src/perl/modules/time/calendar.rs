@@ -78,7 +78,7 @@ pub(super) fn local_epoch_for_naive(zone: &TimeZone, naive: i64, dst: i64) -> Op
 	let dt = compatible.as_second();
 	// An explicit tm_isdst chooses its corresponding offset, even on the opposite
 	// side of a spring gap or on a day outside that half of the DST season.
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter([-3600, 3600, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY]), |delta| -> Option<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter([-3600, 3600, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY]), |delta| -> Option<std::ops::ControlFlow<_>> {
 		let Ok(other) = Timestamp::from_second(dt.checked_add(delta)?) else { return Some(std::ops::ControlFlow::Continue(())); };
 		let info = zone.to_offset_info(other);
 		if info.dst().is_dst() == target {
@@ -161,14 +161,14 @@ pub(super) fn strftime(fmt: &PStr, t: &Fields, epoch: i64, abbr: &str, offset: O
 fn format_bytes(fmt: &[u8], t: &Fields, epoch: i64, abbr: &str, offset: Option<i32>, out: &mut Vec<u8>) {
 	let mut i = 0;
 	let mut num = String::new();
-	omp_continuum::unfold(|| match fmt.get(i) {
+	continuum_kernel::unfold(|| match fmt.get(i) {
 		Some(&byte) => {
 		i += 1;
 		if byte == 0 { return Some(()); }
 		if byte != b'%' { out.push(byte); return None; }
 		let mut flag = 0;
 		let mut case = 0;
-		omp_continuum::unfold(|| match fmt.get(i) {
+		continuum_kernel::unfold(|| match fmt.get(i) {
 			Some(&b) => {
 			match b {
 				b'-' | b'_' | b'0' => flag = b,
@@ -181,7 +181,7 @@ fn format_bytes(fmt: &[u8], t: &Fields, epoch: i64, abbr: &str, offset: Option<i
 			_ => Some(()),
 		});
 		let mut width = None;
-		omp_continuum::unfold(|| match fmt.get(i).copied().filter(u8::is_ascii_digit) {
+		continuum_kernel::unfold(|| match fmt.get(i).copied().filter(u8::is_ascii_digit) {
 			Some(b) => {
 			width = Some(usize::min(1024, width.unwrap_or(0) * 10 + usize::from(b - b'0')));
 			i += 1;

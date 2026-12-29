@@ -11,7 +11,7 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 	Tokenizer,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	AGGRESSIVE_SHAKE_CONFIG,
 	AUTO_HANDOFF_THRESHOLD_FOCUS,
@@ -50,13 +50,13 @@ import {
 	shouldUseAnthropicNativeCompaction,
 	shouldUseProviderNativeCompaction,
 	stripThinking,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core/compaction";
 import {
 	DEFAULT_PRUNE_CONFIG,
 	planSupersededToolResults,
 	readToolSupersedeKey,
-} from "@oh-my-pi/pi-agent-core/compaction/pruning";
-import type { ProtectedToolMatcher } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
+} from "@swcstudio/continuum-agent-core/compaction/pruning";
+import type { ProtectedToolMatcher } from "@swcstudio/continuum-agent-core/compaction/tool-protection";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -64,30 +64,30 @@ import type {
 	Message,
 	Model,
 	ProviderSessionState,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { providerManagesServerContext } from "@oh-my-pi/pi-ai/provider-session-state";
-import { antigravityCliReplayedDigests } from "@oh-my-pi/pi-ai/providers/antigravity-cli";
-import { transcriptDigest } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import { replaysNativeResponsesHistory } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { resolveCacheAffinitySessionId } from "@oh-my-pi/pi-ai/utils";
-import { cascadeRulesRevision } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { resolvePromptCacheLookback } from "@oh-my-pi/pi-catalog/compat/prompt-cache-lookback";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { providerManagesServerContext } from "@swcstudio/continuum-ai/provider-session-state";
+import { antigravityCliReplayedDigests } from "@swcstudio/continuum-ai/providers/antigravity-cli";
+import { transcriptDigest } from "@swcstudio/continuum-ai/providers/antigravity-cli/reconcile";
+import { replaysNativeResponsesHistory } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { openAIResponsesReplaysNativeHistory } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { resolveCacheAffinitySessionId } from "@swcstudio/continuum-ai/utils";
+import { cascadeRulesRevision } from "@swcstudio/continuum-catalog/compat/cascade";
+import { resolvePromptCacheLookback } from "@swcstudio/continuum-catalog/compat/prompt-cache-lookback";
 import {
 	canCacheMidTurnSideTurn,
 	canCacheTurnEndHandoff,
 	canCacheTurnEndSideTurn,
-} from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { isRecord, logger, prompt, toError, withLoopPhase } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { modelsAreEqual, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import type { CatalogPolicyInputs } from "@swcstudio/continuum-catalog/types";
+import { isRecord, logger, prompt, toError, withLoopPhase } from "@swcstudio/continuum-utils";
 import { createSpotlightClient, forgetSpotlightDenial } from "../spotlight/access";
 import type { SpotlightClient } from "../spotlight/client";
 import { cfgSpotlightThinking } from "../spotlight/settings";
 import { StencilCredential } from "../stencil/credential";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import * as fs from "node:fs/promises";
 import { writeArtifact } from "./artifacts";
 import { cfgOffline } from "../config/auxiliary-model-policy";
@@ -207,7 +207,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type CompactionCheckResult = Readonly<{
 	continuationScheduled: boolean;

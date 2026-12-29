@@ -19,9 +19,9 @@ use std::{
 use anyhow::{Error, Result};
 use bstr::{BStr, BString, ByteSlice};
 use bytes::Bytes;
+use continuum_builtins::extras::SpeechHost;
+use continuum_vfs::Fs;
 use flume::Sender;
-use omp_builtins::extras::SpeechHost;
-use omp_vfs::Fs;
 #[cfg(not(unix))]
 use tokio::io::AsyncReadExt as _;
 use tokio::{sync::Mutex as TokioMutex, time};
@@ -122,7 +122,7 @@ fn path_bytes(path: &Path) -> BString {
 /// Whether the shell, now in `current`, is already in `requested`.
 fn working_dir_matches(current: &[u8], requested: &str) -> bool {
 	let path = Path::new(requested);
-	if omp_vfs::is_virtual_path(path) {
+	if continuum_vfs::is_virtual_path(path) {
 		return current == requested.as_bytes();
 	}
 	if !path.is_absolute() {
@@ -147,7 +147,7 @@ fn working_dir_matches(current: &[u8], requested: &str) -> bool {
 /// path verbatim.
 async fn requested_cwd(
 	core: &ShellSessionCore,
-	filesystem: &omp_vfs::Fs,
+	filesystem: &continuum_vfs::Fs,
 	cwd: Option<&str>,
 ) -> Result<Option<BString>> {
 	let Some(cwd) = cwd else {
@@ -157,7 +157,7 @@ async fn requested_cwd(
 		return Ok(None);
 	}
 	let path = Path::new(cwd);
-	let target = if omp_vfs::is_virtual_path(path) {
+	let target = if continuum_vfs::is_virtual_path(path) {
 		path.to_path_buf()
 	} else if path.is_absolute() {
 		#[cfg(windows)]
@@ -1147,7 +1147,7 @@ async fn create_session_as(
 		.map(|(key, value)| (BString::from(key), BString::from(value)))
 		.collect();
 	let cwd = config.seed.as_ref().map_or_else(initial_cwd, Image::cwd);
-	// The pi utilities (and their `PI_DISABLE_*` gates), the process
+	// The pi utilities (and their `CONTINUUM_DISABLE_*` gates), the process
 	// builtins, `nohup`, `timeout` and the `git` layers are the session's
 	// commands (`crate::tools`), configured from this environment; `exec`
 	// and `suspend` never act on this process.
@@ -1388,7 +1388,7 @@ struct CommandScope<'a> {
 	cancel:     CancellationToken,
 	/// The command's filesystem ([`run_filesystem`]); its session runs and
 	/// the jobs they leave run on it.
-	filesystem: omp_vfs::Fs,
+	filesystem: continuum_vfs::Fs,
 	/// One publication/admission group across a minimizer's internal scripts.
 	group:      Option<SegmentGroup>,
 	/// No run of the command has started yet: the first turns `errexit`
@@ -1413,7 +1413,11 @@ impl Drop for SegmentGroup {
 }
 
 impl<'a> CommandScope<'a> {
-	fn new(options: &'a ShellRunConfig, cancel: CancellationToken, filesystem: omp_vfs::Fs) -> Self {
+	fn new(
+		options: &'a ShellRunConfig,
+		cancel: CancellationToken,
+		filesystem: continuum_vfs::Fs,
+	) -> Self {
 		Self {
 			options,
 			env: command_env(options.env.as_ref()),
@@ -1523,7 +1527,7 @@ fn run_filesystem(
 	session: &ShellSessionCore,
 	options: &ShellRunConfig,
 	cancel_token: &CancellationToken,
-) -> omp_vfs::Fs {
+) -> continuum_vfs::Fs {
 	options
 		.filesystem
 		.as_ref()
@@ -1535,7 +1539,7 @@ fn run_filesystem(
 /// have settled before the run reports. Cancellation ends the wait, never the
 /// closes themselves.
 async fn drain_dropped_files(
-	filesystem: &omp_vfs::Fs,
+	filesystem: &continuum_vfs::Fs,
 	cancel_token: &CancellationToken,
 ) -> io::Result<()> {
 	tokio::select! {
@@ -1552,7 +1556,7 @@ fn report_close_failure(
 	result: &mut std::result::Result<RunOutcome, SessionError>,
 ) {
 	use std::io::Write as _;
-	let _ = writeln!(stderr, "omp-shell: closing a file failed: {err}");
+	let _ = writeln!(stderr, "continuum-shell: closing a file failed: {err}");
 	if let Ok(outcome) = result
 		&& outcome.status == 0
 	{
@@ -1667,9 +1671,9 @@ async fn run_shell_command_single(
 			};
 			// Surface telemetry only when the filter actually rewrote the output
 			// and kept the original buffer — same contract as
-			// `apply_shell_minimizer` in `omp-natives`. A supported filter that
-			// runs but leaves the output unchanged reports `changed: false` with
-			// no `original_text` and must NOT set `minimized`.
+			// `apply_shell_minimizer` in `continuum-natives`. A supported filter
+			// that runs but leaves the output unchanged reports `changed: false`
+			// with no `original_text` and must NOT set `minimized`.
 			if minimized.changed
 				&& let Some(original_text) = minimized.original_text
 			{
@@ -1726,7 +1730,7 @@ async fn run_shell_command_segmented_chain(
 	// `exit` ended it.
 	let state = (segments.into_iter(), session, cwd, Some(ChainCapture::new()), true, None, false);
 	let on_chunk = &on_chunk;
-	let (aggregate, last_status, ended_early) = omp_continuum::drive(state, |state| async move {
+	let (aggregate, last_status, ended_early) = continuum_kernel::drive(state, |state| async move {
 		let (
 			mut segments,
 			session,
@@ -1982,7 +1986,7 @@ async fn run_shell_command_once(
 	let activity = &activity_rx;
 	let state = (&mut reader_handle, &mut reader_output, &mut idle_timer, &mut max_timer);
 	// Whether the reader ended, rather than the wait for it.
-	let reader_finished = omp_continuum::drive(state, |state| async move {
+	let reader_finished = continuum_kernel::drive(state, |state| async move {
 		let (reader_handle, reader_output, idle_timer, max_timer) = state;
 		tokio::select! {
 			res = &mut *reader_handle => {
@@ -2109,7 +2113,7 @@ async fn run_shell_command_streams(
 	let activity = &activity_rx;
 	let state =
 		(&mut stdout_handle, &mut stderr_handle, &mut idle_timer, &mut max_timer, false, false);
-	let (stdout_finished, stderr_finished) = omp_continuum::drive(state, |state| async move {
+	let (stdout_finished, stderr_finished) = continuum_kernel::drive(state, |state| async move {
 		let (stdout, stderr, idle_timer, max_timer, mut stdout_finished, mut stderr_finished) = state;
 		if stdout_finished && stderr_finished {
 			return std::ops::ControlFlow::Break((stdout_finished, stderr_finished));
@@ -2194,7 +2198,7 @@ async fn read_output_bytes(
 	// The bytes still to take after a cancel (Unix).
 	let drain: Option<usize> = None;
 	let (sink, cancel_token, activity) = (&sink, &cancel_token, &activity);
-	omp_continuum::drive((reader, drain), |(reader, drain)| async move {
+	continuum_kernel::drive((reader, drain), |(reader, drain)| async move {
 		#[cfg(unix)]
 		let mut drain = drain;
 		#[cfg(not(unix))]
@@ -2297,7 +2301,7 @@ async fn read_output(
 	let (chunks, cancel_token, activity) = (on_chunk.as_ref(), &cancel_token, &activity);
 	let state = (reader, buf, decoder, drain);
 	let mut decoder =
-		omp_continuum::drive(state, |(reader, mut buf, mut decoder, drain)| async move {
+		continuum_kernel::drive(state, |(reader, mut buf, mut decoder, drain)| async move {
 			#[cfg(unix)]
 			let mut drain = drain;
 			#[cfg(not(unix))]
@@ -2312,7 +2316,7 @@ async fn read_output(
 					let read_future = reader.read(&mut buf);
 					tokio::pin!(read_future);
 					let state = (read_future, &mut decoder);
-					omp_continuum::drive(state, |(mut read_future, decoder)| async move {
+					continuum_kernel::drive(state, |(mut read_future, decoder)| async move {
 						tokio::select! {
 							res = &mut read_future => return std::ops::ControlFlow::Break(Some(res)),
 							() = cancel_token.cancelled() => return std::ops::ControlFlow::Break(None),
@@ -2383,7 +2387,7 @@ async fn read_output_buffered(
 	let drain: Option<usize> = None;
 	let (chunks, cancel_token, activity) = (on_chunk.as_ref(), &cancel_token, &activity);
 	let state = (reader, buf, decoder, captured, input_bytes, captured_bytes, exceeded, drain);
-	let done = omp_continuum::drive(state, |state| async move {
+	let done = continuum_kernel::drive(state, |state| async move {
 		let (
 			reader,
 			mut buf,
@@ -2408,7 +2412,7 @@ async fn read_output_buffered(
 				let read_future = reader.read(&mut buf);
 				tokio::pin!(read_future);
 				let state = (read_future, &mut decoder, &mut captured);
-				omp_continuum::drive(state, |(mut read_future, decoder, captured)| async move {
+				continuum_kernel::drive(state, |(mut read_future, decoder, captured)| async move {
 					tokio::select! {
 						res = &mut read_future => return std::ops::ControlFlow::Break(Some(res)),
 						() = cancel_token.cancelled() => return std::ops::ControlFlow::Break(None),
@@ -2550,7 +2554,7 @@ async fn next_read(
 	cancel_token: &CancellationToken,
 	drain: &mut Option<usize>,
 ) -> Option<usize> {
-	omp_continuum::drive((buf, drain), |(buf, drain)| async move {
+	continuum_kernel::drive((buf, drain), |(buf, drain)| async move {
 		if let Some(left) = drain {
 			let want = (*left).min(buf.len());
 			if want == 0 {
@@ -2610,9 +2614,9 @@ fn queued_bytes<T: std::os::fd::AsRawFd>(file: &T) -> usize {
 }
 
 /// Forward one decoded chunk to the streaming callback, honouring channel
-/// backpressure: on a bounded channel (the omp-natives JS bridge) the send
-/// parks until the consumer frees a slot — which parks the pipe reader and,
-/// transitively, the child on its stdout/stderr pipe — so a fast producer
+/// backpressure: on a bounded channel (the continuum-natives JS bridge) the
+/// send parks until the consumer frees a slot — which parks the pipe reader
+/// and, transitively, the child on its stdout/stderr pipe — so a fast producer
 /// can never buffer unbounded output in memory (#4078). A disconnected
 /// receiver (consumer gone) fails immediately, so the pipe keeps draining
 /// and the child never wedges on a full pipe.

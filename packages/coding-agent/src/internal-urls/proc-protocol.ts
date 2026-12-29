@@ -1,5 +1,5 @@
-import { type PipeStreams, type ShellFsDirEntry, ShellFsFileType } from "@oh-my-pi/pi-natives";
-import { formatBytes, formatDuration, logger, sanitizeText, spillUrl, truncate } from "@oh-my-pi/pi-utils";
+import { type PipeStreams, type ShellFsDirEntry, ShellFsFileType } from "@swcstudio/continuum-natives";
+import { formatBytes, formatDuration, logger, sanitizeText, spillUrl, truncate } from "@swcstudio/continuum-utils";
 import type { AsyncJob } from "../async";
 import { jobOutputSources, type JobOutputSource, jobStreamUri } from "../async/job-output";
 import { resolveTailSelector } from "../tools/read-selector";
@@ -46,7 +46,7 @@ import type {
 } from "./types";
 
 import { cfgLaunchEnabled } from "../tools/settings";
-import { BREAK, each, first, firstAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, firstAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type ProcTarget =
 	| { id: string; action: "stdin" | "mode" | "kill" }

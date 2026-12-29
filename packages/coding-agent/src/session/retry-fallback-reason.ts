@@ -1,9 +1,9 @@
-import type { AssistantMessage, ModelUsageHealth } from "@oh-my-pi/pi-ai";
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, ModelUsageHealth } from "@swcstudio/continuum-ai";
+import { formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
 import { PREVIEW_LIMITS, previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import type { PreferredModel } from "./retry-fallback-chains";
 import type { ModelFallbackCause } from "./session-entries";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A fallback cause before the switch adds the model it leaves. */
 export type RetryFallbackCause = Omit<ModelFallbackCause, "from">;

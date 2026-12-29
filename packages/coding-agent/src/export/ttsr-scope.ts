@@ -1,10 +1,10 @@
 /**
  * Path-glob and tool-scope matching shared by the live TTSR manager and the
- * `omp ttsr scan` CLI, so a rule's `globs` and `scope` tokens mean the same
+ * `continuum ttsr scan` CLI, so a rule's `globs` and `scope` tokens mean the same
  * thing in both.
  */
 import type { Rule } from "../capability/rule";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A parsed `tool[:name][(path-glob)]` or bare `name[(path-glob)]` scope token. */
 export interface TtsrToolScope {

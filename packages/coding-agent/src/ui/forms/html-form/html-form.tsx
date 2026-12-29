@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The HTML form dialog: an agent-written form asked as a card of questions
- * (the ask card's vocabulary, `omp.ask.*`). The open field's group shows its
+ * (the ask card's vocabulary, `continuum.ask.*`). The open field's group shows its
  * legend, text and controls; the other fields fold to their answers. The
  * terminal draws the card from the model (`../../styles/forms/html-form.ts`).
  */
-import { computed, effect, type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { computed, effect, type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { richTextToSpans } from "../../../atoms";
 import { nativeAtomDecoration } from "../../composer/atom-decor";
 import type { AtomDocument } from "../../composer/atom-doc";
@@ -33,7 +33,7 @@ import { keyTitle } from "../../styles/panels/common";
 import { FoldSummaryNode } from "../../overlays/panels/ask-dialog";
 import { ActionButton } from "../../overlays/panels/common";
 import { fenced } from "../../transcript/figures/svg-figure";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface HtmlFormProps {
 	readonly model: HtmlFormModel;
@@ -117,17 +117,17 @@ export function Block(props: {
 				<text
 					key={key}
 					motionKey={key}
-					role={block.heading ? "omp.ask.heading" : "omp.ask.text"}
+					role={block.heading ? "continuum.ask.heading" : "continuum.ask.text"}
 					wrap="word"
 					spans={tspSpans(block.spans)}
 				/>
 			);
 		case "list":
 			return (
-				<col key={key} motionKey={key} role="omp.ask.bullets" gap="xs">
+				<col key={key} motionKey={key} role="continuum.ask.bullets" gap="xs">
 					{block.items.map((item, index) => (
 						<text
-							role="omp.ask.text"
+							role="continuum.ask.text"
 							wrap="word"
 							spans={[{ s: "muted", t: block.ordered ? `${index + 1}.` : "•" }, { t: " " }, ...tspSpans(item)]}
 						/>
@@ -135,9 +135,11 @@ export function Block(props: {
 				</col>
 			);
 		case "pre":
-			return <code key={key} motionKey={key} role="omp.ask.pre" text={block.text.replaceAll("\t", "   ")} wrap />;
+			return (
+				<code key={key} motionKey={key} role="continuum.ask.pre" text={block.text.replaceAll("\t", "   ")} wrap />
+			);
 		case "mermaid":
-			return <md key={key} motionKey={key} role="omp.ask.figure" text={fenced("mermaid", block.source)} />;
+			return <md key={key} motionKey={key} role="continuum.ask.figure" text={fenced("mermaid", block.source)} />;
 		case "table": {
 			const width = Math.max(0, ...block.rows.map(row => row.length));
 			const heads = block.rows.slice(0, block.headerRows)[0];
@@ -146,7 +148,7 @@ export function Block(props: {
 				<table
 					key={key}
 					motionKey={key}
-					role="omp.ask.table"
+					role="continuum.ask.table"
 					cols={Array.from({ length: width }, (_, j) => ({ id: `c${j}`, head: tspSpans(heads?.[j] ?? []) }))}
 					rows={body.map((row, r) => ({
 						id: `r${r}`,
@@ -173,7 +175,13 @@ export function Block(props: {
 			const label =
 				media?.kind === "failed" ? `▣ ${block.alt} — couldn't load: ${media.message}` : `▣ ${block.alt} — loading…`;
 			return (
-				<text key={key} motionKey={key} role="omp.ask.text" truncate="end" spans={[{ s: "muted", t: label }]} />
+				<text
+					key={key}
+					motionKey={key}
+					role="continuum.ask.text"
+					truncate="end"
+					spans={[{ s: "muted", t: label }]}
+				/>
 			);
 		}
 		default:
@@ -195,12 +203,12 @@ function OpenField(props: {
 	if (field.label.length > 0) {
 		const spans = tspSpans(field.label);
 		if (field.required) spans.push({ s: "error", t: " *" });
-		children.push(<text role="omp.ask.label" wrap="word" spans={spans} />);
+		children.push(<text role="continuum.ask.label" wrap="word" spans={spans} />);
 	}
 	if (field.kind === "choice") children.push(choiceControls(model, index, field));
 	else if (field.multiline) {
 		children.push(
-			<col role="omp.field">
+			<col role="continuum.field">
 				<editor
 					key="input"
 					sendable={false}
@@ -228,9 +236,9 @@ function OpenField(props: {
 			/>,
 		);
 	}
-	if (error) children.push(<text role="omp.ask.error" spans={[{ s: "error", t: error }]} />);
+	if (error) children.push(<text role="continuum.ask.error" spans={[{ s: "error", t: error }]} />);
 	return (
-		<col key={props.nodeKey} motionKey={props.nodeKey} role="omp.ask.field" gap="xs">
+		<col key={props.nodeKey} motionKey={props.nodeKey} role="continuum.ask.field" gap="xs">
 			{children}
 		</col>
 	);
@@ -240,7 +248,7 @@ function choiceControls(model: HtmlFormModel, index: number, field: ChoiceField)
 	const answer = model.answer(index);
 	const row = model.row();
 	const dropdown = isDropdown(field);
-	const role = field.multi ? "omp.ask.check" : "omp.ask.option";
+	const role = field.multi ? "continuum.ask.check" : "continuum.ask.option";
 	// The highlight: the row the keys are on; a dropdown's is its current option, when it has one.
 	const chosen = dropdown ? [...answer.checked][0] : row;
 	const note = model.note();
@@ -266,10 +274,10 @@ function choiceControls(model: HtmlFormModel, index: number, field: ChoiceField)
 		);
 		if (editing) {
 			items.push(
-				<col key={`note${i}`} role="omp.field">
+				<col key={`note${i}`} role="continuum.field">
 					<editor
 						key="input"
-						role="omp.ask.note.editor"
+						role="continuum.ask.note.editor"
 						title={`Note for ${flattenLine(spansText(option.label))}`}
 						actions={{ outside: "save-note" }}
 						sendable={false}
@@ -325,7 +333,7 @@ function choiceControls(model: HtmlFormModel, index: number, field: ChoiceField)
 	return (
 		<list
 			key={`f${index}`}
-			role="omp.ask.options"
+			role="continuum.ask.options"
 			selected={chosen === undefined ? undefined : chosen === OTHER_ROW ? "other" : `o${chosen}`}
 			onSelect={item => model.select(index, item, false)}
 			onActivate={item => model.select(index, item, true)}
@@ -349,17 +357,17 @@ function Fold(props: { readonly model: HtmlFormModel; readonly index: number; re
 		<col
 			key={nodeKey}
 			motionKey={nodeKey}
-			role="omp.ask.fold"
+			role="continuum.ask.fold"
 			gap="xs"
 			actions={{ click: `open:${index}` }}
 			title="Answer this question"
 		>
-			<row role="omp.ask.fold.head" align="baseline" gap="sm">
-				<text role="omp.ask.fold.mark" spans={[mark]} />
-				<text role="omp.ask.fold.question" wrap="word" spans={[{ t: model.question(index) }]} />
+			<row role="continuum.ask.fold.head" align="baseline" gap="sm">
+				<text role="continuum.ask.fold.mark" spans={[mark]} />
+				<text role="continuum.ask.fold.question" wrap="word" spans={[{ t: model.question(index) }]} />
 			</row>
 			{foldSummary(model, index, field, `${nodeKey}.summary`)}
-			{error ? <text role="omp.ask.error" spans={[{ s: "error", t: error }]} /> : null}
+			{error ? <text role="continuum.ask.error" spans={[{ s: "error", t: error }]} /> : null}
 		</col>
 	);
 }
@@ -373,7 +381,7 @@ function foldSummary(model: HtmlFormModel, index: number, field: FormField, key:
 				<text
 					key={key}
 					motionKey={key}
-					role="omp.ask.fold.well"
+					role="continuum.ask.fold.well"
 					lines={1}
 					truncate="end"
 					spans={[{ s: "dim", t: field.placeholder || "type your answer" }]}
@@ -423,7 +431,7 @@ function Parts(props: PartsProps & { readonly parts: readonly FormPart[] }): JSX
 				<text
 					key={`l${s}`}
 					motionKey={`l${s}`}
-					role="omp.ask.legend"
+					role="continuum.ask.legend"
 					wrap="word"
 					spans={tspSpans(section.title)}
 				/>,
@@ -472,13 +480,13 @@ function Group(
 	if (!open) {
 		if (group.fields.length === 1) return Fold({ model, index: group.fields[0]!, nodeKey: key });
 		return (
-			<col key={key} motionKey={key} role="omp.ask.group" gap="md">
+			<col key={key} motionKey={key} role="continuum.ask.group" gap="md">
 				{group.fields.map(index => Fold({ model, index, nodeKey: `q${index}` }))}
 			</col>
 		);
 	}
 	return (
-		<col key={key} motionKey={key} role="omp.ask.open" gap="sm" reveal={{ at: "start", n: props.reveal }}>
+		<col key={key} motionKey={key} role="continuum.ask.open" gap="sm" reveal={{ at: "start", n: props.reveal }}>
 			{Parts({ ...props, parts: group.parts })}
 		</col>
 	);
@@ -505,10 +513,10 @@ function Actions(props: { readonly model: HtmlFormModel; readonly remaining?: nu
 		);
 	};
 	return (
-		<row key="actions" motionKey="actions" role="omp.actions" align="center" gap="sm">
+		<row key="actions" motionKey="actions" role="continuum.actions" align="center" gap="sm">
 			{props.remaining !== undefined ? (
 				<text
-					role="omp.ask.summary"
+					role="continuum.ask.summary"
 					truncate="end"
 					spans={[{ s: "muted", t: `Submits these answers in ${Math.ceil(props.remaining / 1000)}s` }]}
 				/>
@@ -547,7 +555,7 @@ export function HtmlFormDialog(props: HtmlFormProps): JSXNode {
 	// The countdown restarts on every key; when it runs out the draft is sent as it is.
 	const { remaining, restart } = idleCountdown(props.timeout, props.now ?? Date.now, () => model.timeout());
 	const look = (): HtmlFormLook => ({
-		look: "omp.html-form",
+		look: "continuum.html-form",
 		model,
 		...(props.title ? { title: props.title } : {}),
 		terminalRows: props.terminalRows?.() ?? 40,
@@ -558,7 +566,7 @@ export function HtmlFormDialog(props: HtmlFormProps): JSXNode {
 	});
 	return (
 		<col
-			role="omp.ask.card"
+			role="continuum.ask.card"
 			gap="md"
 			transition="layout"
 			reveal="start"
@@ -576,19 +584,26 @@ export function HtmlFormDialog(props: HtmlFormProps): JSXNode {
 				model.action(act, event.key);
 			}}
 		>
-			<row key="head" motionKey="head" role="omp.ask.card.head" align="baseline" gap="sm" justify="between">
-				<text role="omp.ask.card.tag" spans={[{ s: "accent", t: "ask" }]} />
+			<row key="head" motionKey="head" role="continuum.ask.card.head" align="baseline" gap="sm" justify="between">
+				<text role="continuum.ask.card.tag" spans={[{ s: "accent", t: "ask" }]} />
 				{() => {
 					const progress = model.progress();
-					return progress ? <text role="omp.ask.card.progress" spans={[{ s: "muted", t: progress }]} /> : null;
+					return progress ? (
+						<text role="continuum.ask.card.progress" spans={[{ s: "muted", t: progress }]} />
+					) : null;
 				}}
 			</row>
-			<col key="body" role="omp.ask.card.body" gap="lg" mark={() => (props.skipNotice?.() ? "drop" : undefined)}>
+			<col
+				key="body"
+				role="continuum.ask.card.body"
+				gap="lg"
+				mark={() => (props.skipNotice?.() ? "drop" : undefined)}
+			>
 				{() => {
 					const parts = { model, media: props.media?.(), pictureRows: pictureRows() };
 					return [
 						intro.length > 0 ? (
-							<col key="intro" motionKey="intro" role="omp.ask.intro" gap="md">
+							<col key="intro" motionKey="intro" role="continuum.ask.intro" gap="md">
 								{Parts({ ...parts, parts: intro })}
 							</col>
 						) : null,
@@ -602,7 +617,7 @@ export function HtmlFormDialog(props: HtmlFormProps): JSXNode {
 					<text
 						key="skip"
 						motionKey="skip"
-						role="omp.ask.skip"
+						role="continuum.ask.skip"
 						wrap="word"
 						spans={[{ s: "warning", t: `${currentTheme().symbols.symbol("status.warning")} ${notice}` }]}
 					/>

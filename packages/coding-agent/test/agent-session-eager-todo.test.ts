@@ -1,20 +1,20 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentMessage, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession, type AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as titleDriftClassifier from "@oh-my-pi/pi-coding-agent/session/title-drift-classifier";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
-import { logger, setInteractiveHost, TempDir } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentMessage, type AgentTool } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { createMockModel, type MockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession, type AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as titleDriftClassifier from "@swcstudio/continuum-coding-agent/session/title-drift-classifier";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
+import { logger, setInteractiveHost, TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
@@ -22,9 +22,9 @@ const sharedDir = TempDir.createSync("pi-agent-session-eager-todo-shared-");
 const authStorage = await AuthStorage.create(path.join(sharedDir.path(), "auth.db"));
 authStorage.keys.setRuntime("anthropic", "test-key");
 const modelRegistry = new ModelRegistry(authStorage, path.join(sharedDir.path(), "models.yml"));
-const previousNoTitle = Bun.env.PI_NO_TITLE;
+const previousNoTitle = Bun.env.CONTINUUM_NO_TITLE;
 afterAll(() => {
-	if (previousNoTitle !== undefined) Bun.env.PI_NO_TITLE = previousNoTitle;
+	if (previousNoTitle !== undefined) Bun.env.CONTINUUM_NO_TITLE = previousNoTitle;
 	authStorage.close();
 	sharedDir.removeSync();
 });
@@ -129,7 +129,7 @@ describe("AgentSession eager todo enforcement", () => {
 	}
 
 	beforeEach(() => {
-		delete Bun.env.PI_NO_TITLE;
+		delete Bun.env.CONTINUUM_NO_TITLE;
 	});
 
 	afterEach(async () => {
@@ -273,7 +273,7 @@ describe("AgentSession eager todo enforcement", () => {
 		["title refresh on replan is disabled", {}, {}, "auto", false],
 		["automatic titles are disabled", { "title.refreshOnReplan": true }, {}, "auto", true],
 	] as const)("does not refresh todo-init titles when %s", async (_, settings, config, source, noTitle) => {
-		if (noTitle) Bun.env.PI_NO_TITLE = "1";
+		if (noTitle) Bun.env.CONTINUUM_NO_TITLE = "1";
 		await createSession(settings, config);
 		await session.setSessionName("Old title", source);
 		const titleModel = mockTitles("Replanned title");

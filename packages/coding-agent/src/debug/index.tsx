@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `/debug`: the debug tools menu (profiling, report bundles, log and raw SSE
  * viewers, system/terminal state, the terminal protocol probe, the JS remote
@@ -12,13 +12,13 @@
  */
 import * as fs from "node:fs/promises";
 import * as url from "node:url";
-import { getWorkProfile } from "@oh-my-pi/pi-natives";
-import { type JSXNode, nativeRendering, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
-import { isNotificationSuppressed, type TerminalNotification } from "@oh-my-pi/pi-tui/driver/notify";
-import { padTo } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { formatBytes, getSessionsDir } from "@oh-my-pi/pi-utils";
+import { getWorkProfile } from "@swcstudio/continuum-natives";
+import { type JSXNode, nativeRendering, onCleanup, signal, untrack } from "@swcstudio/continuum-tui";
+import { isNotificationSuppressed, type TerminalNotification } from "@swcstudio/continuum-tui/driver/notify";
+import { padTo } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { formatBytes, getSessionsDir } from "@swcstudio/continuum-utils";
 import { getKeybindings } from "../config/keybindings/keybindings";
 import type { Settings } from "../config/settings";
 import { buildSampleImage } from "../modes/view-model/apps/debug/protocol-probe";
@@ -143,7 +143,7 @@ export function AgentRequests(props: {
 	timer.unref?.();
 	onCleanup(() => clearInterval(timer));
 	return (
-		<col role="omp.debug.request">
+		<col role="continuum.debug.request">
 			{() => {
 				tick();
 				const now = Date.now();

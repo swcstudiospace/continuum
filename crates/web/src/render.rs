@@ -165,7 +165,7 @@ fn noscript(nodes: &[dom::Node], base: Option<&Url>) -> Option<String> {
 	let mask = select::full(nodes, Hidden::All).dropped;
 	let mut best: Option<(usize, Range<usize>)> = None;
 	let mut i = range.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= range.end {
 			return Some(());
 		}
@@ -266,7 +266,7 @@ fn is_faq_heading(text: &str) -> bool {
 /// and code marks or escapes, whitespace-collapsed.
 fn plain_line(line: &str) -> String {
 	let mut text = line.trim_start().trim_start_matches('#').trim_start();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let rest = text
 			.strip_prefix("> ")
 			.or_else(|| {
@@ -291,7 +291,7 @@ fn plain_line(line: &str) -> String {
 	});
 	let mut out = String::with_capacity(text.len());
 	let mut chars = text.chars().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 			match c {
 				'\\' => out.extend(chars.next()),
@@ -458,7 +458,7 @@ fn visible_in(nodes: &[dom::Node], root: Range<usize>, dropped: &[bool]) -> Stri
 	};
 	let end = root.end.min(nodes.len());
 	let mut i = root.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= end {
 			return Some(());
 		}

@@ -1202,7 +1202,7 @@ fn parse_bsd_adjustment(spec: &str) -> Option<BsdAdjustment> {
 
 /// Apply BSD `-v` adjustments to `date` in command-line order.
 fn apply_bsd_adjustments(mut date: Zoned, adjustments: &[BsdAdjustment]) -> Result<Zoned, String> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(adjustments), |adjustment| -> Result<std::ops::ControlFlow<_>, String> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(adjustments), |adjustment| -> Result<std::ops::ControlFlow<_>, String> {
 		date = match *adjustment {
 			BsdAdjustment::Offset(value, unit) => {
 				let span = Span::new();
@@ -1736,7 +1736,7 @@ fn date_main(host: &mut Host, matches: &ArgMatches) -> Result<(), DateError> {
 
 	// Format all the dates
 	let config = Config::new().custom(PosixCustom::new()).lenient(true);
-	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(dates), |date| -> Result<std::ops::ControlFlow<_>, DateError> {
+	if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(IntoIterator::into_iter(dates), |date| -> Result<std::ops::ControlFlow<_>, DateError> {
 		// host cancellation between lines.
 		if cancel.load(std::sync::atomic::Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(None));

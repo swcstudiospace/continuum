@@ -1,5 +1,5 @@
 /** One ordered piece of split output: printed text, or a view shown in place of the text it matched. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type ViewSplitPart<V> = { kind: "text"; text: string } | { kind: "view"; view: V };
 

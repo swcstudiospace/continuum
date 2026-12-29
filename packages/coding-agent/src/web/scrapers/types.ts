@@ -1,6 +1,6 @@
 import { readUrl } from "../read";
 import { decodeBody } from "../response-body";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RenderResult {
 	url: string;

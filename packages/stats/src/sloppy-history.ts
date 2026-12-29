@@ -1,5 +1,5 @@
-import { sloppyOpenPath } from "@oh-my-pi/pi-utils/edit-input-paths";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { sloppyOpenPath } from "@swcstudio/continuum-utils/edit-input-paths";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Case and column zero are significant, even in source code that resembles a patch.
 const ESCAPED_CONTROL = /^\\+@@:(?:begin|end|find|repn?|before|after|open(?: [^\n]*)?)$/;

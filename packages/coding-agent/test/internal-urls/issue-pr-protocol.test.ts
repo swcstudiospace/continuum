@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { parsePrUnifiedDiff, retainPrDiffGeneration } from "@oh-my-pi/pi-coding-agent/tools/gh-pr-diff";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { parsePrUnifiedDiff, retainPrDiffGeneration } from "@swcstudio/continuum-coding-agent/tools/gh-pr-diff";
 import {
 	getCached,
 	getCachedGeneration,
 	resetForTests as resetCacheForTests,
 	resolveGithubCacheAuthKey,
-} from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { resourceText } from "../helpers/resource-text";
 
 let tempDir: string;
@@ -21,8 +21,8 @@ let originalEnv: string | undefined;
 let originalGhToken: string | undefined;
 beforeEach(async () => {
 	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "issue-pr-protocol-"));
-	originalEnv = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
+	originalEnv = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
 	originalGhToken = process.env.GH_TOKEN;
 	process.env.GH_TOKEN = "test-token";
 	resetCacheForTests();
@@ -33,9 +33,9 @@ afterEach(async () => {
 	resetCacheForTests();
 	InternalUrlRouter.resetForTests();
 	if (originalEnv === undefined) {
-		delete process.env.OMP_GITHUB_CACHE_DB;
+		delete process.env.CONTINUUM_GITHUB_CACHE_DB;
 	} else {
-		process.env.OMP_GITHUB_CACHE_DB = originalEnv;
+		process.env.CONTINUUM_GITHUB_CACHE_DB = originalEnv;
 	}
 	if (originalGhToken === undefined) {
 		delete process.env.GH_TOKEN;

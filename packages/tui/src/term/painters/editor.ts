@@ -15,8 +15,8 @@
  * holds the focus. Chrome around the field (frames, gutters, status) belongs
  * to the screen's role painter, which paints the field through `cx.paint`.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import type { TspEditorDecoration, TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import type { TspEditorDecoration, TspSpan, TspText } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import { fgSgr } from "../../theme/color";
 import type { Theme } from "../../theme/contract";
@@ -25,7 +25,7 @@ import { hyperlink } from "../../text/osc";
 import { TAB_WIDTH, truncate, visibleWidth, widthEpoch } from "../../text/width";
 import { widgetState } from "../widgets";
 import { type Block, type Cell, definePainter, type PaintContext } from "../paint";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // ─── Graphemes ──────────────────────────────────────────────────────────────
 

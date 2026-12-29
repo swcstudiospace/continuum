@@ -268,7 +268,7 @@ impl<'a> Writer<'a> {
 						},
 					}
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if self.out.len() - start >= *width {
 						return Some(());
 					}
@@ -462,7 +462,7 @@ impl<'a> Writer<'a> {
 	}
 
 	fn text(&mut self, mut text: &str) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !self.plain
 				&& let Some((start, tex, end, display)) = math::delimited(text)
 			{
@@ -506,7 +506,7 @@ impl<'a> Writer<'a> {
 
 	fn prose(&mut self, text: &str) {
 		let mut chars = text.char_indices().peekable();
-		omp_continuum::unfold(|| match chars.next() {
+		continuum_kernel::unfold(|| match chars.next() {
 			Some((at, ch)) => {
 				if is_ws(ch) {
 					self.space();
@@ -587,7 +587,7 @@ impl<'a> Writer<'a> {
 	fn children_in(&mut self, range: Range<usize>, layout: bool) {
 		let mut siblings = self.siblings(range);
 		let mut previous: Option<&'a Node> = None;
-		omp_continuum::unfold(|| match siblings.next() {
+		continuum_kernel::unfold(|| match siblings.next() {
 			Some(node) => {
 				if let Node::Tag(el) = node
 					&& (is_skipped(el) || self.skip == Some(el.index()))
@@ -1070,7 +1070,7 @@ impl<'a> Writer<'a> {
 	fn stands_alone(&self, el: &Element) -> bool {
 		let mut index = el.children.end;
 		let mut steps = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(index < self.root_end.min(self.nodes.len()) && steps < LOOKAHEAD_NODES) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1396,7 +1396,7 @@ impl<'a> Writer<'a> {
 					// other source lines.
 					let mut index = row.children.start;
 					let mut dropped_cell = false;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if index >= row.children.end {
 							return Some(());
 						}
@@ -2096,7 +2096,7 @@ fn repeats_next_text(
 	let mut seen = String::new();
 	let mut index = el.children.end;
 	let mut steps = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(index < root_end.min(nodes.len()) && seen.len() <= want.len() && steps < LOOKAHEAD_NODES)
 		{
 			return Some(());
@@ -2426,7 +2426,7 @@ impl<'a> Iterator for Siblings<'a> {
 	type Item = &'a Node;
 
 	fn next(&mut self) -> Option<&'a Node> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if self.next >= self.end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -2459,7 +2459,7 @@ impl<'a> Iterator for Descendants<'a> {
 	type Item = &'a Node;
 
 	fn next(&mut self) -> Option<&'a Node> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if self.next >= self.end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -2658,7 +2658,7 @@ fn is_code_like(el: &Element, nodes: &[Node]) -> bool {
 		return false;
 	}
 	let mut index = el.children.start;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= el.children.end {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -3032,7 +3032,7 @@ fn has_scheme(href: &str, scheme: &str) -> bool {
 }
 
 fn push_html_prose(out: &mut String, mut text: &str) {
-	omp_continuum::unfold(|| match math::delimited(text) {
+	continuum_kernel::unfold(|| match math::delimited(text) {
 		Some((start, tex, end, display)) => {
 			push_html(out, &text[..start], false, false);
 			push_html_formula(out, tex, display);

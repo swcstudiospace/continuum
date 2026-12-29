@@ -1,9 +1,9 @@
 import type { ModelIdentity } from "./compat/types";
 import type { Effort } from "./effort";
 
-// Re-exported from @oh-my-pi/pi-utils so the whole workspace shares one
+// Re-exported from @swcstudio/continuum-utils so the whole workspace shares one
 // `fetch`-compatible signature (tls-fetch's wrappers produce/accept it).
-export type { FetchImpl } from "@oh-my-pi/pi-utils";
+export type { FetchImpl } from "@swcstudio/continuum-utils";
 
 export type KnownApi =
 	| "openai-completions"
@@ -766,8 +766,8 @@ export interface AnthropicCompat {
 	 * Set to 0 to disable the inter-event idle watchdog entirely, matching
 	 * `OpenAICompat.streamIdleTimeoutMs`.
 	 *
-	 * When unset, direct Anthropic streams use `PI_STREAM_IDLE_TIMEOUT_MS`,
-	 * then the legacy `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then 300s.
+	 * When unset, direct Anthropic streams use `CONTINUUM_STREAM_IDLE_TIMEOUT_MS`,
+	 * then the legacy `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then 300s.
 	 */
 	streamIdleTimeoutMs?: number;
 	/**
@@ -1010,8 +1010,8 @@ export interface BedrockCompat {
 	promptCacheMaximumCheckpoints?: number;
 	/**
 	 * Stream-watchdog idle-timeout fallback in ms; 0 disables the idle watchdog.
-	 * Undefined defers to `PI_STREAM_IDLE_TIMEOUT_MS`, then the legacy
-	 * `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then the 300s default.
+	 * Undefined defers to `CONTINUUM_STREAM_IDLE_TIMEOUT_MS`, then the legacy
+	 * `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then the 300s default.
 	 */
 	streamIdleTimeoutMs?: number;
 	/**
@@ -1063,8 +1063,8 @@ export interface ResolvedBedrockCompat {
 	/**
 	 * Stream-watchdog idle-timeout fallback in ms for hosts with no keepalive
 	 * events; 0 disables the idle watchdog. Undefined defers to
-	 * `PI_STREAM_IDLE_TIMEOUT_MS`, then the legacy
-	 * `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then the 300s default.
+	 * `CONTINUUM_STREAM_IDLE_TIMEOUT_MS`, then the legacy
+	 * `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then the 300s default.
 	 */
 	streamIdleTimeoutMs?: number;
 }
@@ -1363,7 +1363,7 @@ export interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompa
 	 * Rule-owned: hosts that keep generating after a client disconnect so a
 	 * dropped stream can resume via `GET /responses/{id}`. Storage is opt-in
 	 * per request (`storeResponses` stream option, else
-	 * `PI_MUSE_STORE_RESPONSES`); stored runs retain prompts and outputs on the provider.
+	 * `CONTINUUM_MUSE_STORE_RESPONSES`); stored runs retain prompts and outputs on the provider.
 	 */
 	storeResponses: boolean;
 	/**
@@ -1409,7 +1409,7 @@ export interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompa
 
 /**
  * OpenRouter is a pseudo API: runtime dispatch can use either Responses
- * (default) or Chat Completions (`PI_OPENROUTER_RESPONSES=0`) with the same
+ * (default) or Chat Completions (`CONTINUUM_OPENROUTER_RESPONSES=0`) with the same
  * model object, so its resolved compat must satisfy both handlers.
  */
 export type ResolvedOpenRouterCompat = ResolvedOpenAICompat & ResolvedOpenAIResponsesCompat;
@@ -1461,8 +1461,8 @@ export type ResolvedAnthropicCompat = Required<
 	bedrockMessagesApi?: boolean;
 	/**
 	 * Stream-watchdog idle-timeout fallback in ms for slow reasoning hosts; 0 disables the idle watchdog.
-	 * Undefined defers to `PI_STREAM_IDLE_TIMEOUT_MS`, then the legacy
-	 * `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then 300s.
+	 * Undefined defers to `CONTINUUM_STREAM_IDLE_TIMEOUT_MS`, then the legacy
+	 * `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS` alias, then 300s.
 	 */
 	streamIdleTimeoutMs?: number;
 	/**
@@ -1906,7 +1906,7 @@ export interface Model<TApi extends Api = Api> {
 	input: InputModality[];
 	/**
 	 * Decoder family used for image inputs when it has narrower format support
-	 * than OMP's general image pipeline. `stb` local backends reject WebP.
+	 * than CONTINUUM's general image pipeline. `stb` local backends reject WebP.
 	 */
 	imageInputDecoder?: "stb";
 	/**
@@ -2014,7 +2014,7 @@ export interface Model<TApi extends Api = Api> {
 	 * the wire field is suppressed.
 	 *
 	 * Use this for proxies (notably Ollama) that forward to a backend whose true
-	 * output limit OMP cannot discover — sending the wrong value triggers 400s
+	 * output limit CONTINUUM cannot discover — sending the wrong value triggers 400s
 	 * from the upstream provider.
 	 */
 	omitMaxOutputTokens?: boolean;
@@ -2036,11 +2036,11 @@ export interface Model<TApi extends Api = Api> {
 	 * Streaming transport override. When `"pi-native"`, `streamSimple` routes
 	 * the request to the model's `baseUrl` via the auth-gateway's
 	 * `POST /v1/pi/stream` endpoint instead of dispatching the per-API
-	 * provider client. The `baseUrl` must point at an `omp auth-gateway`
+	 * provider client. The `baseUrl` must point at an `continuum auth-gateway`
 	 * (or compatible) host; `headers.Authorization` (or `apiKey` resolved by
 	 * the registry) carries the gateway bearer.
 	 *
-	 * Used by containerized omp installs (e.g. robomp slots) to route every
+	 * Used by containerized continuum installs (e.g. robomp slots) to route every
 	 * LLM call through a sidecar gateway that holds the real provider
 	 * credentials. The provider's roster and model metadata (pricing, context
 	 * window, thinking config, …) come from the gateway's `GET /v1/pi/models`
@@ -2052,7 +2052,7 @@ export interface Model<TApi extends Api = Api> {
 	preferWebsockets?: boolean;
 	/**
 	 * Codex discovery's `use_responses_lite` (codex-rs sends Responses Lite for these models).
-	 * Informational: omp's turns and compaction both use full Responses unless `PI_CODEX_RESPONSES_LITE` opts in.
+	 * Informational: continuum's turns and compaction both use full Responses unless `CONTINUUM_CODEX_RESPONSES_LITE` opts in.
 	 */
 	useResponsesLite?: boolean;
 	/** Explicit Codex `supported_reasoning_levels` evidence. Absent lists defer to the bundled policy. */

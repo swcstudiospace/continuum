@@ -1,5 +1,5 @@
 /**
- * `disasm` daemon module: one unit per open disassembler database, shared by every omp process.
+ * `disasm` daemon module: one unit per open disassembler database, shared by every continuum process.
  *
  * A unit (global scope, key `<backend>:<db id>`) holds the database file lock, one detached
  * Python worker (`disasm/supervisor.ts`), the tunnel-owned retain references, and the dirty/save
@@ -12,8 +12,14 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ipcEndpoint } from "@oh-my-pi/pi-natives";
-import { acquireFileLock, errorMessage, type FileLockHandle, logger, tryAcquireFileLock } from "@oh-my-pi/pi-utils";
+import { ipcEndpoint } from "@swcstudio/continuum-natives";
+import {
+	acquireFileLock,
+	errorMessage,
+	type FileLockHandle,
+	logger,
+	tryAcquireFileLock,
+} from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tools/tool-errors";
 import { DISASM_BACKENDS, type DisasmBackend } from "../../disasm/backend";
 import {
@@ -33,7 +39,7 @@ import { lineReader } from "../../utils/line-reader";
 import type { DaemonModule, ModuleContext, ModuleTunnel, ModuleUnit } from "../module";
 import { unitLogDir } from "../paths";
 import type { UnitPolicy } from "../protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a unit whose open failed keeps answering with the failure before it exits. */
 const OPEN_FAILED_LINGER_MS = 10_000;

@@ -9,10 +9,10 @@
  * open field's group lists its legend, text and fields (the others folded
  * to their answers); other groups show only their folded fields.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { batch, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@oh-my-pi/pi-tui";
-import { columnOf, layoutText, offsetAt, rowOf } from "@oh-my-pi/pi-tui/term/painters/editor";
-import { flattenLine } from "@oh-my-pi/pi-utils";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { batch, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@swcstudio/continuum-tui";
+import { columnOf, layoutText, offsetAt, rowOf } from "@swcstudio/continuum-tui/term/painters/editor";
+import { flattenLine } from "@swcstudio/continuum-utils";
 import { applyEdit, applyMaskedEdit } from "../../overlays/panels/common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { formatVisionMarker } from "../../../modes/view-model/prompt/composer-attachments";
@@ -38,7 +38,7 @@ import { editLine, type LineState } from "../../overlays/settings/line-edit";
 import type { AskPill } from "../../overlays/panels/ask-dialog";
 import { type FormLayout, formLayout } from "./layout";
 import { listKeyId, matchesSelectCancel } from "../../../config/keybindings/matchers";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The free-text answer row of a choice field. */
 export const OTHER_ROW = -1;

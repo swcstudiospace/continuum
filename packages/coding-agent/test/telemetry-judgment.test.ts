@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { recordJudgmentTelemetry, recordManualChatTelemetry, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
-import type { Usage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { recordJudgmentTelemetry, recordManualChatTelemetry, resolveTelemetry } from "@swcstudio/continuum-agent-core";
+import type { Usage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { JudgmentAttr, withJudgmentAttributes } from "../src/telemetry-judgment";
 
@@ -47,7 +47,7 @@ describe("withJudgmentAttributes", () => {
 		});
 	});
 
-	it("leaves the cost to Judgment when omp priced the call at zero", async () => {
+	it("leaves the cost to Judgment when continuum priced the call at zero", async () => {
 		const telemetry = resolveTelemetry(withJudgmentAttributes({ tracer }), "conversation");
 		await recordJudgmentTelemetry(telemetry, {
 			provider: "mock-provider",

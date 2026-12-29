@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The job lines (`jobs` slot): the main session's live background jobs (a
  * bash or eval call that went on in the background; a job that runs an agent
@@ -7,11 +7,11 @@
  * it has run. At most {@link JOB_LINES_SHOWN} lines show, then a `+N more`
  * count ({@link jobLinesLayout}).
  *
- * - Natively (role `omp.hud.jobs`): an `omp.hud.job` row per job — an empty
- *   `omp.hud.job.hook` while a working row stands above (the host draws the
- *   tree's branch in it), an empty state dot (`omp.hud.job.dot`, or
- *   `omp.hud.job.dot.queued`; the host draws it), the name, the dim tail, an
- *   elapsed clock — then the `omp.hud.job.more` count, the tree's last row.
+ * - Natively (role `continuum.hud.jobs`): an `continuum.hud.job` row per job — an empty
+ *   `continuum.hud.job.hook` while a working row stands above (the host draws the
+ *   tree's branch in it), an empty state dot (`continuum.hud.job.dot`, or
+ *   `continuum.hud.job.dot.queued`; the host draws it), the name, the dim tail, an
+ *   elapsed clock — then the `continuum.hud.job.more` count, the tree's last row.
  * - In a text terminal (`src/ui/styles/dock/jobs.ts`): the same rows one cell
  *   in as a tree (`├─`, `└─`), the clock docked right.
  *
@@ -23,8 +23,8 @@
  * command, its state and its clock. A click shows the console again
  * (`console.show=<id>`); its context menu shows it or force-kills the program.
  */
-import { type Accessor, actionRef, type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type Accessor, actionRef, type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { type AsyncJob, holdsOwnerRun } from "../../async/job-manager";
 import { jobDisplayLabel } from "../../async/job-label";
 import type { JobWidgetView } from "../../tools/details/job-widget";
@@ -34,7 +34,7 @@ import "../styles/dock";
 import { type ConsoleLine, minimizedConsoles } from "../../tools/minimized-consoles";
 import { jobWidgetGlance } from "../tools/jobs/widget";
 import { trayKey } from "./tray";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { type ConsoleLine, minimizedConsoles };
 
@@ -214,14 +214,14 @@ export function JobLines(props: { readonly model: JobLinesModel; readonly now?: 
 		const hangs = model.above() === "working";
 		const now = untrack(clock);
 		return (
-			<col role="omp.hud.jobs" term={{ jobs: model }} onAction={(act, event) => onAction(act, event.value)}>
+			<col role="continuum.hud.jobs" term={{ jobs: model }} onAction={(act, event) => onAction(act, event.value)}>
 				{consoles.map(entry => (
 					<ConsoleJobLine entry={entry} hangs={hangs} age={Math.max(0, now - entry.start)} />
 				))}
 				{shown.map(line => (
 					<row
 						key={trayKey(line.id)}
-						role="omp.hud.job"
+						role="continuum.hud.job"
 						propRef={line.id}
 						status={line.queued ? "queued" : "running"}
 						gap="xs"
@@ -236,11 +236,15 @@ export function JobLines(props: { readonly model: JobLinesModel; readonly now?: 
 						}}
 					>
 						{/* The host draws both: the tree's branch to this line, and the job's state dot. */}
-						{hangs && <text key="hook" role="omp.hud.job.hook" spans={[]} />}
-						<text key="dot" role={line.queued ? "omp.hud.job.dot.queued" : "omp.hud.job.dot"} spans={[]} />
+						{hangs && <text key="hook" role="continuum.hud.job.hook" spans={[]} />}
+						<text
+							key="dot"
+							role={line.queued ? "continuum.hud.job.dot.queued" : "continuum.hud.job.dot"}
+							spans={[]}
+						/>
 						<text
 							key="name"
-							role="omp.hud.job.name"
+							role="continuum.hud.job.name"
 							text={line.name}
 							title={line.label}
 							wrap="none"
@@ -249,19 +253,24 @@ export function JobLines(props: { readonly model: JobLinesModel; readonly now?: 
 						/>
 						<text
 							key="tail"
-							role="omp.hud.job.tail"
+							role="continuum.hud.job.tail"
 							spans={line.tail === "" ? [] : [{ t: line.tail, s: "dim" }]}
 							wrap="none"
 							truncate="end"
 							grow={1}
 							shrink={1}
 						/>
-						<elapsed key="time" role="omp.hud.job.time" age={Math.max(0, now - line.start)} format="short" />
+						<elapsed
+							key="time"
+							role="continuum.hud.job.time"
+							age={Math.max(0, now - line.start)}
+							format="short"
+						/>
 					</row>
 				))}
 				{more > 0 && (
-					<row key="more" role="omp.hud.job.more" gap="xs" align="center" actions={{ click: "jobs.open" }}>
-						{hangs && <text key="hook" role="omp.hud.job.hook" spans={[]} />}
+					<row key="more" role="continuum.hud.job.more" gap="xs" align="center" actions={{ click: "jobs.open" }}>
+						{hangs && <text key="hook" role="continuum.hud.job.hook" spans={[]} />}
 						<text spans={[{ t: `+${more} more`, s: "dim" }]} wrap="none" />
 					</row>
 				)}
@@ -281,7 +290,7 @@ function ConsoleJobLine(props: {
 	return (
 		<row
 			key={`console:${entry.id}`}
-			role="omp.hud.job"
+			role="continuum.hud.job"
 			status="running"
 			gap="xs"
 			align="center"
@@ -296,11 +305,11 @@ function ConsoleJobLine(props: {
 				],
 			}}
 		>
-			{hangs && <text key="hook" role="omp.hud.job.hook" spans={[]} />}
-			<icon key="icon" role="omp.hud.job.icon" name="bash" />
+			{hangs && <text key="hook" role="continuum.hud.job.hook" spans={[]} />}
+			<icon key="icon" role="continuum.hud.job.icon" name="bash" />
 			<text
 				key="name"
-				role="omp.hud.job.name"
+				role="continuum.hud.job.name"
 				text={name}
 				title={replaceTabs(sanitizeText(entry.command))}
 				wrap="none"
@@ -309,14 +318,14 @@ function ConsoleJobLine(props: {
 			/>
 			<text
 				key="tail"
-				role="omp.hud.job.tail"
+				role="continuum.hud.job.tail"
 				spans={() => [{ t: entry.state().text, s: "dim" }]}
 				wrap="none"
 				truncate="end"
 				grow={1}
 				shrink={1}
 			/>
-			<elapsed key="time" role="omp.hud.job.time" age={props.age} format="short" />
+			<elapsed key="time" role="continuum.hud.job.time" age={props.age} format="short" />
 		</row>
 	);
 }

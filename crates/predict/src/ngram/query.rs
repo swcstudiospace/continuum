@@ -312,7 +312,7 @@ impl QueryState {
 				model.web.lower_row(ctx.web_slot, whi as u32),
 			)
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(a < a_end || b < b_end) {
 				return Some(());
 			}
@@ -460,7 +460,7 @@ impl QueryState {
 		let n = window.len();
 		let mut mass = 0.0f64;
 		let mut limit = n;
-		omp_continuum::unfold(|| match window[..limit].rfind(key) {
+		continuum_kernel::unfold(|| match window[..limit].rfind(key) {
 			Some(idx) => {
 				let boundary = window[..idx]
 					.chars()
@@ -474,7 +474,7 @@ impl QueryState {
 						.map_or((n, ' '), |(at, c)| (idx + key.len() + at, c));
 					// Skip identifiers (`foo_bar`, `v2`).
 					let identifier = next == '_' || next.is_ascii_digit();
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(end > idx + key.len() && window.as_bytes()[end - 1] == b'\'') {
 							return Some(());
 						}

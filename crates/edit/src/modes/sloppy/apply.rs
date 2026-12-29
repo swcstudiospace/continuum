@@ -157,7 +157,7 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 		}
 	};
 	let mut index = 0;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if index >= pattern.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -198,7 +198,7 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 	flush(&mut tokens, &mut literal);
 
 	let mut stripped_leading = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(tokens.first(), Some(PatternToken::Gap { .. }))) {
 			return Some(());
 		}
@@ -207,7 +207,7 @@ fn parse_pattern(pattern: &str, operation_number: usize) -> Result<ParsedPattern
 		None
 	});
 	let mut stripped_trailing = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(tokens.last(), Some(PatternToken::Gap { .. }))) {
 			return Some(());
 		}
@@ -263,7 +263,7 @@ fn exact_occurrences(content: &str, pattern: &str) -> Vec<Occurrence> {
 	}
 	let mut result = Vec::new();
 	let mut from = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if from > content.len().saturating_sub(pattern.len()) {
 			return Some(());
 		}
@@ -361,7 +361,7 @@ fn fuzzy_occurrences(
 		}
 		let seed = &pattern[offset..offset + seed_length];
 		let mut from = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if from > content.len().saturating_sub(seed.len()) {
 				return Some(());
 			}
@@ -1471,7 +1471,7 @@ fn render_rewrite(
 	let mut rendered = String::new();
 	let mut marker = 0;
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= rewrite.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -2180,7 +2180,7 @@ fn apply_operations(
 	// Spans of `text` the passes so far wrote, which withheld operations
 	// must not match.
 	let mut written = Vec::<Range<usize>>::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if pending.is_empty() {
 			return Some(());
 		}
@@ -2192,7 +2192,7 @@ fn apply_operations(
 		last_match.get_or_insert(plan.last_match);
 		plan.edits.sort_by_key(|edit| (edit.start, edit.end));
 		let mut deferred = BTreeMap::new();
-		let merged = omp_continuum::unfold(|| {
+		let merged = continuum_kernel::unfold(|| {
 			match merge_edits(&text, &plan.edits, &deferred) {
 				Ok(merged) => return Some(merged),
 				Err((earlier, later)) => {

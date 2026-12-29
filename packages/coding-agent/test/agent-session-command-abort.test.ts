@@ -3,10 +3,13 @@
  * ends without an error report, while an unrelated error it throws after the abort is still reported.
  */
 import { expect, it } from "bun:test";
-import type { CustomCommand, LoadedCustomCommand } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/types";
-import type { ExtensionError } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import type {
+	CustomCommand,
+	LoadedCustomCommand,
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/types";
+import type { ExtensionError } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import { useSessionHarness } from "./helpers/agent-session-9";
 
 const h = useSessionHarness();

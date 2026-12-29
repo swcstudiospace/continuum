@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { OAuthError } from "@oh-my-pi/pi-ai/error";
-import type { OAuthController } from "@oh-my-pi/pi-ai/registry/oauth/types";
+import { OAuthError } from "@swcstudio/continuum-ai/error";
+import type { OAuthController } from "@swcstudio/continuum-ai/registry/oauth/types";
 import { ProbeCallbackFlow } from "./helpers/uai2";
 
 class FixedStateFlow extends ProbeCallbackFlow {

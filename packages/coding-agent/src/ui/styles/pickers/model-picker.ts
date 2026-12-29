@@ -1,16 +1,16 @@
-/** The model switcher (`omp.model-picker`): a framed sheet over a status row, the model list and key hints. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, type PickerTerm, sheetHit } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+/** The model switcher (`continuum.model-picker`): a framed sheet over a status row, the model list and key hints. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, type PickerTerm, sheetHit } from "@swcstudio/continuum-tui/term/painters/picker";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { ModelBrowserState } from "../../overlays/pickers/model-browser-state";
 import { MODEL_LIST_TOP, modelBrowserRows } from "./model-browser";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The switcher's term facts. */
 export type ModelPickerLookTerm = PickerTerm & {
-	readonly look: "omp.model-picker";
+	readonly look: "continuum.model-picker";
 	readonly browser: ModelBrowserState;
 	readonly heading: string;
 	/** Frame and title color (task mode: `error`); absent: the border and accent colors. */
@@ -72,4 +72,4 @@ function paintModelPicker(node: UiNode, cx: PaintContext) {
 	return { rows, hits };
 }
 
-definePickerLook("omp.model-picker", paintModelPicker);
+definePickerLook("continuum.model-picker", paintModelPicker);

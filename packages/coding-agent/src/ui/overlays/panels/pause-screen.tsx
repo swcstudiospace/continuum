@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The pause screen: the session is held until the user resumes. Shows the pause clock, whether outstanding work
  * settled, what pausing means, and Resume. Both the native tree and the terminal update settlement status from live
  * state while the native clock counts on its own.
  */
-import { type Accessor, type JSXNode, Show } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type Accessor, type JSXNode, Show } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { PauseWorkStatus } from "../../../modes/view-model/overlays/pause-screen";
 import "../../styles/panels/pause-screen";
 import { appInterruptKeys, matchesAppInterrupt } from "../../../config/keybindings/matchers";
@@ -15,7 +15,12 @@ import { ActionButton } from "./common";
 import { rowsRole, type SheetAttributes } from "../sheet";
 
 /** Tern's sheet: a centered medium one titled Paused (the transcript stays visible, frozen, behind it). */
-export const PAUSE_SHEET: SheetAttributes = { role: "omp.overlay.pause", size: "md", anchor: "center", head: "Paused" };
+export const PAUSE_SHEET: SheetAttributes = {
+	role: "continuum.overlay.pause",
+	size: "md",
+	anchor: "center",
+	head: "Paused",
+};
 
 export interface PauseScreenProps {
 	/** The session's name, if it has one. */
@@ -49,7 +54,7 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
 	const interruptKey = appInterruptKeys()[0] ?? "escape";
 	return (
 		<col
-			role={rowsRole("omp.pause")}
+			role={rowsRole("continuum.pause")}
 			gap="md"
 			term={() => ({ since: props.since(), session: props.sessionName, work: props.work() })}
 			onKey={key => {
@@ -61,41 +66,41 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
 				if (act === "resume") props.onResume();
 			}}
 		>
-			<row key="hero" role="omp.pause.hero" align="center" gap="md">
-				<icon key="glyph" role="omp.pause.glyph" name="pause" />
+			<row key="hero" role="continuum.pause.hero" align="center" gap="md">
+				<icon key="glyph" role="continuum.pause.glyph" name="pause" />
 				<col gap="none" grow={1} shrink={1}>
-					<elapsed key="clock" role="omp.pause.clock" age={0} format="clock" title="Paused for" />
+					<elapsed key="clock" role="continuum.pause.clock" age={0} format="clock" title="Paused for" />
 					<text
 						key="session"
-						role="omp.pause.session"
+						role="continuum.pause.session"
 						wrap="none"
 						truncate="end"
 						spans={[{ s: "muted", t: props.sessionName ?? "Every agent in this session" }]}
 					/>
 				</col>
 			</row>
-			<col key="settlement-status" role="omp.pause.settlement-status" gap="sm">
+			<col key="settlement-status" role="continuum.pause.settlement-status" gap="sm">
 				<text
 					key="settlement"
-					role="omp.pause.settlement"
+					role="continuum.pause.settlement"
 					spans={() => (isSettled(props.work()) ? SETTLED_SPANS : UNSETTLED_SPANS)}
 				/>
 				<Show when={() => !isSettled(props.work())}>
 					<text
 						key="unsettled-turns"
-						role="omp.pause.unsettled-turn-count"
+						role="continuum.pause.unsettled-turn-count"
 						spans={() => [{ s: "muted", t: `Unsettled turns: ${props.work().unsettledTurns}` }]}
 					/>
 					<text
 						key="unfinished-jobs"
-						role="omp.pause.unfinished-job-count"
+						role="continuum.pause.unfinished-job-count"
 						spans={() => [{ s: "muted", t: `Unfinished jobs: ${props.work().unfinishedJobs}` }]}
 					/>
 				</Show>
 			</col>
-			<col key="facts" role="omp.pause.facts" gap="md">
+			<col key="facts" role="continuum.pause.facts" gap="md">
 				{FACTS.map(([icon, head, body], index) => (
-					<row key={`fact-${index}`} role="omp.pause.fact" align="start" gap="md">
+					<row key={`fact-${index}`} role="continuum.pause.fact" align="start" gap="md">
 						<icon name={icon} />
 						<col gap="none" grow={1} shrink={1}>
 							<text spans={[{ s: "strong", t: head }]} />
@@ -104,7 +109,7 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
 					</row>
 				))}
 			</col>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<ActionButton
 					id="resume"

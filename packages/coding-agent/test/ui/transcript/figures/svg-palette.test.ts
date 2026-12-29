@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { builtinThemes, loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import type { ForegroundKey } from "@oh-my-pi/pi-tui/theme/schema";
-import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { builtinThemes, loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import type { ForegroundKey } from "@swcstudio/continuum-tui/theme/schema";
+import { createTheme } from "@swcstudio/continuum-tui/theme/theme";
 import { figurePalette } from "../../../../src/ui/transcript/figures/svg";
 
 function series(theme: Theme): string[] {

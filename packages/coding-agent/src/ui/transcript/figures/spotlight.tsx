@@ -1,17 +1,17 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The Spotlight notice under a shaped tool result: one native line (role
- * `omp.tool.spotlight`, key `spotlight:<toolCallId>`) saying what shaping
+ * `continuum.tool.spotlight`, key `spotlight:<toolCallId>`) saying what shaping
  * saved, with a hover card charting the original's heat. Muted for a cut
  * that was held back (held out, or kept whole for editing) or carries no
  * original, accent with a pulsing star for an applied one. The terminal
  * shows nothing.
  */
-import { formatNumber } from "@oh-my-pi/pi-utils";
-import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import type { TspPropNode, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import { formatNumber } from "@swcstudio/continuum-utils";
+import { type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import type { TspPropNode, TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import type { SpotlightDetails, SpotlightOriginal, SpotlightReason } from "../../../tools/details/spotlight";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The notice's action: open the result's Spotlight sheet. */
 const SPOTLIGHT_ACT = "spotlight";
@@ -155,7 +155,7 @@ export function SpotlightNotice(props: {
 		spotlight.plainTokens === undefined ? spotlight.savedTokens : spotlight.plainTokens - spotlight.outTokens;
 	return (
 		<text
-			role="omp.tool.spotlight"
+			role="continuum.tool.spotlight"
 			propKey={`spotlight:${props.toolCallId}`}
 			tone={spotlight.original && !heldBack ? "accent" : "muted"}
 			spans={noticeSpans(spotlight, saving)}

@@ -1,5 +1,5 @@
 /**
- * Emits `sdk/rust/omp-rpc/src/wire.rs`: serde types and command descriptors for the
+ * Emits `sdk/rust/continuum-rpc/src/wire.rs`: serde types and command descriptors for the
  * RPC wire bundle.
  *
  * Mapping:
@@ -30,7 +30,7 @@ import {
 	type WireModel,
 	type WireType,
 } from "./model";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type ObjectDef = Extract<WireDef, { kind: "object" }>;
 

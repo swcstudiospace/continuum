@@ -7,13 +7,16 @@ import {
 	mapWaitUntil,
 	resolveCmuxKind,
 	serializeEval,
-} from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
-import { serializeEvalWithEnvelope, unwrapEvalEnvelope } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/rpc";
-import { RunOutput } from "@oh-my-pi/pi-coding-agent/tools/browser/run-output";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
+import {
+	serializeEvalWithEnvelope,
+	unwrapEvalEnvelope,
+} from "@swcstudio/continuum-coding-agent/tools/browser/cmux/rpc";
+import { RunOutput } from "@swcstudio/continuum-coding-agent/tools/browser/run-output";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "../helpers/rejection";
 
 const SOCKET = "/tmp/cmux.sock";
@@ -30,14 +33,14 @@ function cmuxTab(): { tab: CmuxTab; calls: unknown[][] } {
 	return { tab: new CmuxTab({ client: { request } as never, surfaceId: "s" }), calls };
 }
 
-it("resolveCmuxKind reads the socket env and the surface, with PI_BROWSER_CMUX overriding the setting", () => {
+it("resolveCmuxKind reads the socket env and the surface, with CONTINUUM_BROWSER_CMUX overriding the setting", () => {
 	const env = { CMUX_SOCKET_PATH: SOCKET };
 	const cmux = { kind: "cmux" as const, socketPath: SOCKET, password: undefined, surface: undefined };
 	expect(resolveCmuxKind(null, { ...env, CMUX_SOCKET_PASSWORD: "pw" })).toEqual({ ...cmux, password: "pw" });
 	expect(resolveCmuxKind({ surface: "uuid" }, env)).toEqual({ ...cmux, surface: "uuid" });
-	expect(resolveCmuxKind({ settingEnabled: false }, { ...env, PI_BROWSER_CMUX: "1" })).toEqual(cmux);
+	expect(resolveCmuxKind({ settingEnabled: false }, { ...env, CONTINUUM_BROWSER_CMUX: "1" })).toEqual(cmux);
 	expect(resolveCmuxKind(null, {})).toBeNull();
-	expect(resolveCmuxKind(null, { ...env, PI_BROWSER_CMUX: "0" })).toBeNull();
+	expect(resolveCmuxKind(null, { ...env, CONTINUUM_BROWSER_CMUX: "0" })).toBeNull();
 	expect(resolveCmuxKind({ settingEnabled: false }, env)).toBeNull();
 });
 
@@ -122,7 +125,7 @@ describe("cmux page screenshots", () => {
 	it.each(["binary", "base64"] as const)(
 		"writes a page.screenshot() capture and returns the same bytes as %s",
 		async encoding => {
-			using temp = TempDir.createSync("omp-cmux-page-shot-");
+			using temp = TempDir.createSync("continuum-cmux-page-shot-");
 			const { tab } = screenshotTab(temp.path());
 			const dest = temp.join("view.png");
 			const result = await tab.page.screenshot({
@@ -141,7 +144,7 @@ describe("cmux page screenshots", () => {
 		["without a path", undefined],
 		["with a path", "view.png"],
 	] as const)("scrolls to the selector before capturing the viewport %s", async (_, filename) => {
-		using temp = TempDir.createSync("omp-cmux-page-shot-");
+		using temp = TempDir.createSync("continuum-cmux-page-shot-");
 		const { tab, calls } = screenshotTab(temp.path());
 		const result = await tab.page.screenshot({ selector: "#below-fold", path: filename, encoding: "base64" });
 		expect(calls.map(([method, params]) => [method, params])).toEqual([
@@ -156,7 +159,7 @@ describe("cmux page screenshots", () => {
 	});
 
 	it("rejects JPEG inferred from a decoded file URL but honors an explicit PNG type", async () => {
-		using temp = TempDir.createSync("omp-cmux-page-shot-");
+		using temp = TempDir.createSync("continuum-cmux-page-shot-");
 		const { tab } = screenshotTab(temp.path());
 		const dest = temp.join("view.jpg");
 		const fileUrl = pathToFileURL(dest).href.replace(/\.jpg$/, "%2Ejpg");
@@ -167,7 +170,7 @@ describe("cmux page screenshots", () => {
 	});
 
 	it("rejects page.screenshot() to a missing directory without creating it", async () => {
-		using temp = TempDir.createSync("omp-cmux-page-shot-");
+		using temp = TempDir.createSync("continuum-cmux-page-shot-");
 		const { tab } = screenshotTab(temp.path());
 		await expect(tab.page.screenshot({ path: "missing/view.png" })).rejects.toThrow(/ENOENT/);
 		await expect(fs.stat(temp.join("missing"))).rejects.toThrow(/ENOENT/);
@@ -179,7 +182,7 @@ describe("cmux page screenshots", () => {
 		["type inferred from path", { path: "view.jpg" }],
 		["quality", { quality: 80 }],
 	] as const)("refuses unsupported page.screenshot() option %s", async (option, opts) => {
-		using temp = TempDir.createSync("omp-cmux-page-shot-");
+		using temp = TempDir.createSync("continuum-cmux-page-shot-");
 		const { tab } = screenshotTab(temp.path());
 		const result = tab.page.screenshot({ encoding: "binary", ...opts });
 		await expect(result).rejects.toBeInstanceOf(ToolError);
@@ -228,10 +231,10 @@ describe("CmuxTab", () => {
 		];
 		const probe = `
 import { spyOn } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { acquireBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { acquireBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { acquireTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 
 const cwd = process.cwd();
 spyOn(CmuxSocketClient.prototype, "connect").mockResolvedValue(undefined);

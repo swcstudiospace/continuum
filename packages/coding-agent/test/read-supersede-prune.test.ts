@@ -1,21 +1,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { type AgentMessage, type AgentToolResult, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, type AgentToolResult, Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	prepareBranchEntries,
 	pruneSupersededToolResults,
 	readToolSupersedeKey,
 	SUPERSEDED_NOTICE,
 	type SessionMessageEntry,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { localHandoff } from "@oh-my-pi/pi-coding-agent/session/compaction/local-handoff";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { isCompleteReadResult } from "@oh-my-pi/pi-coding-agent/tools/read-supersede";
-import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { localHandoff } from "@swcstudio/continuum-coding-agent/session/compaction/local-handoff";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { isCompleteReadResult } from "@swcstudio/continuum-coding-agent/tools/read-supersede";
+import type { ReadToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/read";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 // Real `ReadTool` results through the supersede pass, exercising each completeness signal end to end.

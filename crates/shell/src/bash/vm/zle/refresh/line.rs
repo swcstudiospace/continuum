@@ -23,7 +23,7 @@ fn mb_metacharlenconv(s: &[u8], i: usize) -> (usize, Option<char>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if p >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -90,7 +90,7 @@ impl R<'_, '_> {
 	/// and the written line from `ni`.
 	fn wpfxlen(&self, ol: Option<usize>, oi: i32, tmp: Option<&Line>, ln: i32, ni: i32) -> i32 {
 		let mut k = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let o = self.olat(ol, oi + k);
 			if o.chr == 0 || !self.eq(o, self.nlat(tmp, ln, ni + k)) {
 				return Some(k);
@@ -208,7 +208,7 @@ impl R<'_, '_> {
 			col_cleareol = -1;
 			if term.tccan(Cap::ClearEol) && (nllen == winw || self.d.put_rpmpt != self.d.oput_rpmpt) {
 				let mut i = nllen;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i > 0 && self.eq(ZR_SP, self.nlat(tmp, ln, i - 1))) {
 						return Some(());
 					}
@@ -216,7 +216,7 @@ impl R<'_, '_> {
 					None
 				});
 				let mut j = ollen;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j > 0 && self.eq(self.olat(ol, j - 1), ZR_SP)) {
 						return Some(());
 					}
@@ -269,7 +269,7 @@ impl R<'_, '_> {
 		}
 
 		// Realign to a real character.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.nlat(tmp, ln, ni).chr != WEOF {
 				return Some(());
 			}
@@ -283,7 +283,7 @@ impl R<'_, '_> {
 		});
 
 		// 3: the main display loop.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let (n0, o0) = (self.nlat(tmp, ln, ni), self.olat(ol, oi));
 			if n0.chr != WEOF && o0.chr != WEOF {
 				if n0.chr != 0
@@ -293,7 +293,7 @@ impl R<'_, '_> {
 					// Skip past all matching characters (only if the second
 					// ones match).
 					let ccs_was = ccs;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(self.nlat(tmp, ln, ni).chr != 0
 							&& self.eq(self.olat(ol, oi), self.nlat(tmp, ln, ni)))
 						{
@@ -305,7 +305,7 @@ impl R<'_, '_> {
 						None
 					});
 					// Point at real characters.
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !((self.nlat(tmp, ln, ni).chr == WEOF || self.olat(ol, oi).chr == WEOF)
 							&& ccs > ccs_was)
 						{
@@ -356,7 +356,7 @@ impl R<'_, '_> {
 						self.tcmultout(Cap::Del, Cap::MultDel, i);
 					} else {
 						self.d.vcs += i;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if i <= 0 {
 								return Some(());
 							}
@@ -403,7 +403,7 @@ impl R<'_, '_> {
 					if term.tccan(Cap::Del) {
 						let mut done = false;
 						let mut i = 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if self.olat(ol, oi + i).chr == 0 {
 								return Some(());
 							}
@@ -414,7 +414,7 @@ impl R<'_, '_> {
 								self.tcmultout(Cap::Del, Cap::MultDel, i);
 								oi += i;
 								char_ins -= i;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if self.olat(ol, oi).chr != WEOF {
 										return Some(());
 									}
@@ -437,7 +437,7 @@ impl R<'_, '_> {
 					if term.tccan(Cap::Ins) && self.d.vln != self.i.lines - 1 {
 						let mut done = false;
 						let mut i = 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if self.nlat(tmp, ln, ni + i).chr == 0 {
 								return Some(());
 							}
@@ -445,7 +445,7 @@ impl R<'_, '_> {
 								self.tcmultout(Cap::Ins, Cap::MultIns, i);
 								self.zwrite_from(tmp, ln, ni, i);
 								ni += i;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if self.nlat(tmp, ln, ni).chr != WEOF {
 										return Some(());
 									}
@@ -458,14 +458,14 @@ impl R<'_, '_> {
 								ccs = self.d.vcs;
 								// Pushed off the right: truncate the old line.
 								let mut k = 0;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(self.olat(ol, oi + k).chr != 0 && k < winw - ccs) {
 										return Some(());
 									}
 									k += 1;
 									None
 								});
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if self.olat(ol, oi + k).chr != WEOF {
 										return Some(());
 									}
@@ -475,7 +475,7 @@ impl R<'_, '_> {
 								if k >= winw - ccs {
 									// At a real character, not a WEOF filling
 									// the width.
-									omp_continuum::unfold(|| {
+									continuum_kernel::unfold(|| {
 										if self.olat(ol, oi + k - 1).chr != WEOF {
 											return Some(());
 										}
@@ -502,7 +502,7 @@ impl R<'_, '_> {
 			if self.nlat(tmp, ln, ni).chr == 0 {
 				return Some(());
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let (n, o) = (self.nlat(tmp, ln, ni), self.olat(ol, oi));
 				// An attribute on here before but not now: turn it off.
 				let now_off = o.atr & !n.atr & TXT_ATTR_ON_MASK;
@@ -588,7 +588,7 @@ impl R<'_, '_> {
 			self.d.vln = ln;
 		}
 		// Down; newlines where we might go off the end of the screen.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ln <= self.d.vln {
 				return Some(());
 			}
@@ -609,7 +609,7 @@ impl R<'_, '_> {
 			// Safety precaution.
 			self.zputc(ZR_CR);
 			self.d.vcs = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if ln <= self.d.vln {
 					return Some(());
 				}
@@ -664,7 +664,7 @@ impl R<'_, '_> {
 		if t.tccan(Cap::NextTab) && (self.d.vcs | 7) < cl {
 			i = (self.d.vcs | 7) + 1;
 			self.tcout(Cap::NextTab);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i + 8 > cl {
 					return Some(());
 				}
@@ -708,7 +708,7 @@ impl R<'_, '_> {
 		if self.nhas(self.d.vln) {
 			let vln = self.d.vln;
 			let mut j = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.nget(vln, j).chr != 0 && j < i) {
 					return Some(());
 				}
@@ -716,7 +716,7 @@ impl R<'_, '_> {
 				None
 			});
 			if j == i {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if ct <= 0 {
 						return Some(());
 					}
@@ -732,7 +732,7 @@ impl R<'_, '_> {
 			}
 		}
 		// Not my fault your terminal can't go right.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ct <= 0 {
 				return Some(());
 			}
@@ -796,7 +796,7 @@ impl R<'_, '_> {
 		// The size of the new line buffer.
 		let mut vsiz = 1 + lpw;
 		let mut t0 = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if t0 >= tmpll {
 				return Some(());
 			}
@@ -806,7 +806,7 @@ impl R<'_, '_> {
 			} else if wcwidth(c) > 0 {
 				vsiz += wcwidth(c);
 				if self.i.combiningchars && is_basechar(c) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(t0 + 1 < tmpll && is_combining(tmpline[t0 + 1])) {
 							return Some(());
 						}
@@ -832,7 +832,7 @@ impl R<'_, '_> {
 		put(&mut vbuf, vp, ZR_ZR);
 
 		let mut t0 = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if t0 >= tmpll {
 				return Some(());
 			}
@@ -843,7 +843,7 @@ impl R<'_, '_> {
 			if c == '\t' {
 				put(&mut vbuf, vp, ZR_SP);
 				vp += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if vp & 7 == 0 {
 						return Some(());
 					}
@@ -861,7 +861,7 @@ impl R<'_, '_> {
 				let mut width = wcwidth(c);
 				let mut ichars = 1;
 				if self.i.combiningchars && is_basechar(c) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(t0 + ichars < tmpll && is_combining(tmpline[t0 + ichars])) {
 							return Some(());
 						}
@@ -879,7 +879,7 @@ impl R<'_, '_> {
 				put(&mut vbuf, vp, e);
 				vp += 1;
 				width -= 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if width <= 0 {
 						return Some(());
 					}
@@ -944,7 +944,7 @@ impl R<'_, '_> {
 		}
 		self.d.winpos = winpos;
 		let mut k = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let e = at(&vbuf, winpos + k);
 			self.nset(0, k, e);
 			if e.chr == 0 {
@@ -969,7 +969,7 @@ impl R<'_, '_> {
 			let lp = &ed.lprompt;
 			let (mut skipping, mut skipchars) = (false, winpos);
 			let mut p = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= lp.len() {
 					return Some(());
 				}
@@ -984,7 +984,7 @@ impl R<'_, '_> {
 					// zsh loops forever on a lone token here; step over it.
 					let mut len = len.max(1);
 					if skipping || skipchars == 0 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if len == 0 {
 								return Some(());
 							}
@@ -1015,10 +1015,10 @@ impl R<'_, '_> {
 		let mut t0 = self.d.winprompt;
 		let mut vp = self.d.winprompt;
 		let mut rop = self.d.winprompt;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			// Skip matching characters, carefully where a prompt was.
 			if vp >= owinprompt {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.nget(0, vp).chr != 0 && self.eq(self.olat(Some(0), rop), self.nget(0, vp)))
 					{
 						return Some(());
@@ -1045,7 +1045,7 @@ impl R<'_, '_> {
 				if self.i.term.tccan(Cap::ClearEol) {
 					self.tcoutclear(Cap::ClearEol);
 				} else {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if self.olat(Some(0), rop).chr == 0 {
 							return Some(());
 						}

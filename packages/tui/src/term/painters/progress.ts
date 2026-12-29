@@ -3,11 +3,11 @@
  * Indeterminate progress (`value: null`) slides a block along the track on
  * the terminal clock.
  */
-import type { TspProgressProps, TspTone } from "@oh-my-pi/pi-wire";
+import type { TspProgressProps, TspTone } from "@swcstudio/continuum-wire";
 import { definePainter, type PaintContext } from "../paint";
 import { lineBlock } from "./badge";
 import { styledText } from "./layout";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Widest track a bar takes. */
 export const MAX_TRACK = 24;

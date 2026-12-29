@@ -1,21 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
 
-import { cfgAdvisorEnabled } from "@oh-my-pi/pi-coding-agent/advisor/settings";
+import { cfgAdvisorEnabled } from "@swcstudio/continuum-coding-agent/advisor/settings";
 import {
 	cfgTaskAgentAdvisor,
 	cfgTaskAgentPrewalk,
 	cfgTaskAgentPrewalkAuto,
-} from "@oh-my-pi/pi-coding-agent/task/settings";
+} from "@swcstudio/continuum-coding-agent/task/settings";
 
 describe("per-agent settings migrations", () => {
 	async function load(config: string): Promise<Settings> {
-		await using dir = await TempDir.create("omp-advisor-migration-");
+		await using dir = await TempDir.create("continuum-advisor-migration-");
 		await Bun.write(dir.join("config.yml"), config);
 		const settings = await Settings.loadReadOnly({ agentDir: dir.path(), cwd: dir.path() });
 		return settings;
@@ -79,7 +79,7 @@ function sessionFixtureJsonl(id: string): string {
 }
 
 it("registers nested advisor transcripts under the parent that owns them", async () => {
-	await using dir = await TempDir.create("omp-subagent-advisor-");
+	await using dir = await TempDir.create("continuum-subagent-advisor-");
 	for (const [file, id] of [
 		["main.jsonl", "main"],
 		["main/__advisor.jsonl", "main-advisor"],

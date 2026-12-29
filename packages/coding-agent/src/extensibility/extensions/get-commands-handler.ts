@@ -20,7 +20,7 @@ import type { CustomCommandSource, LoadedCustomCommand } from "../custom-command
 import { getSkillSlashCommandName, type Skill } from "../skills";
 import type { SlashCommandInfo, SlashCommandLocation } from "../slash-commands";
 import type { ExtensionRunner } from "./runner";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface CommandsCapableSession {
 	readonly extensionRunner?: ExtensionRunner;

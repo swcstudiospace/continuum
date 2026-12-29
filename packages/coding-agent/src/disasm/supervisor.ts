@@ -10,15 +10,15 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { IpcConnection, Process, reapChild } from "@oh-my-pi/pi-natives";
-import { errorMessage, type FileLockHandle, logger, TempDir, untilAborted } from "@oh-my-pi/pi-utils";
+import { IpcConnection, Process, reapChild } from "@swcstudio/continuum-natives";
+import { errorMessage, type FileLockHandle, logger, TempDir, untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tools/tool-errors";
 import { hostHasInheritableConsole, shouldHideKernelWindow } from "../eval/py/spawn-options";
 import { stageRunnerScript } from "../eval/runner-cache";
 import type { DisasmBackend, WorkerRuntime } from "./backend";
 import type { WorkerState } from "./protocol";
 import { type DatabaseLocation, databaseRef, type FatSelection } from "./store";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a worker gets to answer after an interrupt before it is killed. */
 const INTERRUPT_GRACE_MS = 5_000;
@@ -36,7 +36,7 @@ const CONNECT_RETRY_MS = 100;
 const LOG_TAIL_BYTES = 64 * 1024;
 const LOG_TAIL_LINES = 20;
 /** Environment key carrying the token the worker requires as the first line of every connection. */
-const WORKER_TOKEN_ENV = "OMP_DISASM_WORKER_TOKEN";
+const WORKER_TOKEN_ENV = "CONTINUUM_DISASM_WORKER_TOKEN";
 
 /** RPC methods shared by disassembler workers. */
 export type WorkerMethod =
@@ -232,7 +232,7 @@ export class DisasmWorker {
 		const script = await stageRunnerScript(backend.workerStageDir, "py", backend.workerScript);
 		const token = crypto.randomUUID();
 		await fs.promises.mkdir(path.dirname(files.logPath), { recursive: true });
-		// `ipcEndpoint` may fall back to `/tmp/omp-<euid>/` when the state dir is too long for `sun_path`.
+		// `ipcEndpoint` may fall back to `/tmp/omp-<euid>/` when the state dir is too long for `sun_path`. // rename:keep
 		await fs.promises.mkdir(path.dirname(files.endpoint), { recursive: true, mode: 0o700 });
 		await fs.promises.rm(files.endpoint, { force: true });
 		let pid: number;
@@ -240,7 +240,7 @@ export class DisasmWorker {
 		const log = fs.openSync(files.logPath, "a");
 		let alias: TempDir | undefined;
 		try {
-			alias = backend.projectAlias ? await TempDir.create(`omp-${backend.id}-project-`) : undefined;
+			alias = backend.projectAlias ? await TempDir.create(`continuum-${backend.id}-project-`) : undefined;
 			if (alias) {
 				await fs.promises.symlink(
 					loc.dir,

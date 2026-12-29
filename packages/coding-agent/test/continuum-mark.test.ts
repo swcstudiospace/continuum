@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { keyStyleOf } from "@swcstudio/continuum-tui/theme/keys";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { splashRows } from "../src/ui/styles/setup/splash";
 import { INTRO_MS, introMark, markRows } from "../src/ui/welcome/logo";
 import { Welcome } from "../src/ui/welcome/welcome";

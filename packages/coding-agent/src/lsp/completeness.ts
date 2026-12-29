@@ -5,13 +5,13 @@
  * location without saying so; these checks name what looks missing or off.
  */
 import * as path from "node:path";
-import { grep, type GrepMatch } from "@oh-my-pi/pi-natives";
+import { grep, type GrepMatch } from "@swcstudio/continuum-natives";
 import { formatPathRelativeToCwd } from "../tools/path-utils";
 import { foreignCheckout, realPathOf } from "./client";
 import type { Location, LspClient } from "./types";
 import { uriToFile } from "./uri";
 import { readLocationContext } from "./utils";
-import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const TEXT_CHECK_MAX_MATCHES = 2_000;
 const TEXT_CHECK_TIMEOUT_MS = 3_000;

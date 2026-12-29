@@ -251,7 +251,7 @@ fn open_with<T>(
 	let mut left_open = false;
 	let mut asked = false;
 	let mut stop = None;
-	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 		IntoIterator::into_iter(["AXPress", "AXShowMenu"]),
 		|action| -> CoreResult<std::ops::ControlFlow<_>> {
 			if !actions.iter().any(|name| name == action) {
@@ -419,7 +419,7 @@ fn close_menu(popup: &AXUIElement, windows: Option<(libc::pid_t, &[u32])>, press
 /// elapsed; the last probe runs at or after the deadline.
 pub(super) fn poll<T>(wait: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
 	let deadline = Instant::now() + wait;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if let Some(value) = probe() {
 			return Some(Some(value));
 		}

@@ -1,14 +1,14 @@
 /**
  * Remote live audio: in a Tern pane, a remote viewer can host `/live`'s microphone, speaker and
- * WebRTC peer while omp keeps signaling and the conversation (`live-audio` in both TSP `hello`s).
- * omp asks the viewer for its peer's SDP offer (`live-offer`), signals Codex with it, and hands the
+ * WebRTC peer while continuum keeps signaling and the conversation (`live-audio` in both TSP `hello`s).
+ * continuum asks the viewer for its peer's SDP offer (`live-offer`), signals Codex with it, and hands the
  * answer back (`live-answer`); `live-mute` / `live-close` drive the viewer's peer, which reports
- * levels (`live-levels`) and its end (`live-ended`). Each media connection is an omp-generated
+ * levels (`live-levels`) and its end (`live-ended`). Each media connection is an continuum-generated
  * `call` token; every reply is matched to its query by verb and `call`.
  */
-import { nativeTspConnection } from "@oh-my-pi/pi-tui";
-import type { TspAudioEndpoint, TspEvent, TspQuery, TspReply } from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { nativeTspConnection } from "@swcstudio/continuum-tui";
+import type { TspAudioEndpoint, TspEvent, TspQuery, TspReply } from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** TSP feature both sides list for remote live audio. */
 export const LIVE_AUDIO_FEATURE = "live-audio";

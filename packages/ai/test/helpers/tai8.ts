@@ -1,5 +1,8 @@
 import { expect } from "bun:test";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
 import type {
 	AssistantMessage,
 	Context,
@@ -9,9 +12,9 @@ import type {
 	ModelSpec,
 	ToolResultMessage,
 	Usage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { emptyUsage as makeEmptyUsage, sseResponse as makeSseResponse } from "./uai5";
 
 /** Bundled `openai/gpt-4o-mini` forced onto the Chat Completions API. */

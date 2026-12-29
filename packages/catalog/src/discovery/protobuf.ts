@@ -1,9 +1,17 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { isArrayBufferBacked } from "@oh-my-pi/pi-utils/bytes";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { isArrayBufferBacked } from "@swcstudio/continuum-utils/bytes";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * High-performance, zero-builder protobuf wire codecs for @oh-my-pi/pi-catalog.
+ * High-performance, zero-builder protobuf wire codecs for @swcstudio/continuum-catalog.
  *
  * Schemas are declared as static IR descriptors with near-zero module load overhead
  * and lazy compilation on first encode/decode/create invocation.

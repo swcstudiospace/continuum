@@ -1,6 +1,6 @@
 /** `/continuum`: the session's Cosmo graph, one line per tool call. */
-import { type GraphNode, projectGraph } from "@oh-my-pi/pi-continuum/cosmo/projection";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type GraphNode, projectGraph } from "@swcstudio/continuum-kernel/cosmo/projection";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { SlashCommandSpec } from "../slash-commands/types";
 import { transitionRecords } from "./journal";
 import { cfgContinuumRecord } from "./settings";

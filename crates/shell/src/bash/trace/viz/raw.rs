@@ -190,57 +190,60 @@ fn slice(prepared: &Static, [lo, hi]: [u32; 2]) -> Option<Vec<Segment>> {
 	let mut result = Vec::new();
 	// `Break(None)` passed the range; `Break(Some(_))` is the finished slice.
 	let rows = prepared.rows.iter().enumerate().skip(first);
-	let ended = omp_continuum::try_each(rows, |(index, row)| -> Option<std::ops::ControlFlow<_>> {
-		let [row_lo, row_hi] = row.range?;
-		if row_lo > hi {
-			return Some(std::ops::ControlFlow::Break(None));
-		}
-		let segments =
-			omp_continuum::try_each(&row.segments, |segment| -> Option<std::ops::ControlFlow<_>> {
-				let [segment_lo, segment_hi] = segment.range?;
-				if lo == hi && segment_lo <= lo && lo <= segment_hi {
-					byte_at(&segment.text, lo - segment_lo)?;
-					return Some(std::ops::ControlFlow::Break(std::mem::take(&mut result)));
-				}
-				let start = lo.max(segment_lo);
-				let stop = hi.min(segment_hi);
-				if start >= stop {
-					return Some(std::ops::ControlFlow::Continue(()));
-				}
-				if start != cursor {
+	let ended =
+		continuum_kernel::try_each(rows, |(index, row)| -> Option<std::ops::ControlFlow<_>> {
+			let [row_lo, row_hi] = row.range?;
+			if row_lo > hi {
+				return Some(std::ops::ControlFlow::Break(None));
+			}
+			let segments = continuum_kernel::try_each(
+				&row.segments,
+				|segment| -> Option<std::ops::ControlFlow<_>> {
+					let [segment_lo, segment_hi] = segment.range?;
+					if lo == hi && segment_lo <= lo && lo <= segment_hi {
+						byte_at(&segment.text, lo - segment_lo)?;
+						return Some(std::ops::ControlFlow::Break(std::mem::take(&mut result)));
+					}
+					let start = lo.max(segment_lo);
+					let stop = hi.min(segment_hi);
+					if start >= stop {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
+					if start != cursor {
+						return None;
+					}
+					let a = byte_at(&segment.text, start - segment_lo)?;
+					let b = byte_at(&segment.text, stop - segment_lo)?;
+					result.push(Segment {
+						text: segment.text[a..b].to_owned(),
+						style: segment.style.clone(),
+						node: segment.node,
+						range: Some([start, stop]),
+						..Segment::default()
+					});
+					cursor = stop;
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
+			if let std::ops::ControlFlow::Break(done) = segments {
+				return Some(std::ops::ControlFlow::Break(Some(done)));
+			}
+			if lo <= row_hi && row_hi < hi && index + 1 < prepared.rows.len() {
+				if cursor != row_hi {
 					return None;
 				}
-				let a = byte_at(&segment.text, start - segment_lo)?;
-				let b = byte_at(&segment.text, stop - segment_lo)?;
 				result.push(Segment {
-					text: segment.text[a..b].to_owned(),
-					style: segment.style.clone(),
-					node: segment.node,
-					range: Some([start, stop]),
+					text: "\n".into(),
+					range: Some([row_hi, row_hi + 1]),
 					..Segment::default()
 				});
-				cursor = stop;
-				Some(std::ops::ControlFlow::Continue(()))
-			})?;
-		if let std::ops::ControlFlow::Break(done) = segments {
-			return Some(std::ops::ControlFlow::Break(Some(done)));
-		}
-		if lo <= row_hi && row_hi < hi && index + 1 < prepared.rows.len() {
-			if cursor != row_hi {
-				return None;
+				cursor = row_hi + 1;
 			}
-			result.push(Segment {
-				text: "\n".into(),
-				range: Some([row_hi, row_hi + 1]),
-				..Segment::default()
-			});
-			cursor = row_hi + 1;
-		}
-		if cursor == hi {
-			return Some(std::ops::ControlFlow::Break(Some(std::mem::take(&mut result))));
-		}
-		Some(std::ops::ControlFlow::Continue(()))
-	})?;
+			if cursor == hi {
+				return Some(std::ops::ControlFlow::Break(Some(std::mem::take(&mut result))));
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 	match ended {
 		std::ops::ControlFlow::Break(Some(done)) => Some(done),
 		_ => (cursor == hi).then_some(result),
@@ -263,7 +266,7 @@ fn trivia(script: &str, owners: &[Located], colors: &mut Vec<Located>) {
 				Some((byte, ch, start))
 			})
 			.peekable();
-		omp_continuum::unfold(|| match iter.next() {
+		continuum_kernel::unfold(|| match iter.next() {
 			Some((byte, ch, start)) => {
 				if protected
 					.iter()
@@ -280,7 +283,7 @@ fn trivia(script: &str, owners: &[Located], colors: &mut Vec<Located>) {
 						return None;
 					}
 					end = offset + line.encode_utf16().count() as u32;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if iter.next().is_none() {
 							return Some(());
 						}
@@ -298,7 +301,7 @@ fn trivia(script: &str, owners: &[Located], colors: &mut Vec<Located>) {
 					"op"
 				} else if ch.is_ascii_alphabetic() {
 					let mut byte_end = byte + 1;
-					omp_continuum::unfold(|| match iter.peek() {
+					continuum_kernel::unfold(|| match iter.peek() {
 						Some(&(next_byte, next, _)) => {
 							if next.is_ascii_alphanumeric() || next == '_' {
 								iter.next();

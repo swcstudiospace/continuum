@@ -5,9 +5,9 @@
  * layout; the terminal truncates it again), and a cell budget for terminal
  * rows, which shrinks long values first so later keys still show.
  */
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Arg keys that are call metadata, never shown. */
 const HIDDEN_KEYS: ReadonlySet<string> = new Set([INTENT_FIELD, "__partialJson"]);

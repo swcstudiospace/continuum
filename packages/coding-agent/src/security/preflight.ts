@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import type {
 	SecurityAccountRef,
 	SecurityAuthRef,
@@ -11,7 +11,7 @@ import type {
 	SecurityTarget,
 } from "./contracts";
 import { canonicalSecurityJson, createSecurityPlanId, parseSecurityScanPlan } from "./contracts";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type SecurityTargetRequest =
 	| { kind: "repository"; includePaths?: string[]; excludePaths?: string[] }

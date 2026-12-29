@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { cfgComposerShape } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as sessionPins from "@oh-my-pi/pi-coding-agent/session/session-pins";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { cfgComposerShape } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as sessionPins from "@swcstudio/continuum-coding-agent/session/session-pins";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { createModeTerminal } from "./helpers/mode-terminal";
@@ -25,7 +25,7 @@ describe("InteractiveMode session pin indicator", () => {
 	async function pinnedMode(band: boolean) {
 		initTheme();
 		resetSettingsForTest();
-		const dir = TempDir.createSync("omp-session-pin-");
+		const dir = TempDir.createSync("continuum-session-pin-");
 		cleanups.push(() => dir.removeSync());
 		await Settings.init({ inMemory: true, cwd: dir.path() });
 		if (band) cfgComposerShape.set(settings, "band");

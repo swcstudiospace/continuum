@@ -2,9 +2,9 @@
  * Timestamped transcripts of recordings for `read <file>:transcript`, from a chat model that takes
  * audio input, so a session on a model that takes none still gets what is said.
  */
-import type { completeSimple } from "@oh-my-pi/pi-ai";
-import { sendsAudioInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { prompt } from "@oh-my-pi/pi-utils";
+import type { completeSimple } from "@swcstudio/continuum-ai";
+import { sendsAudioInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { prompt } from "@swcstudio/continuum-utils";
 import { extractTextContent } from "../commit/utils";
 import transcribeInstruction from "../prompts/tools/media-transcript.md" with { type: "text" };
 import transcribeSystemPrompt from "../prompts/tools/media-transcript-system.md" with { type: "text" };

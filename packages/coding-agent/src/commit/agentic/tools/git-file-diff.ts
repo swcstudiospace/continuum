@@ -1,8 +1,8 @@
-import { type } from "@oh-my-pi/omptype";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type } from "@swcstudio/continuum-schema";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import type { CommitAgentState } from "../../../commit/agentic/state";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const TARGET_TOKENS = 30000;
 const CHARS_PER_TOKEN = 4;

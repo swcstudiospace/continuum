@@ -7,13 +7,13 @@
  * of the run.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TurnRecovery, type TurnRecoveryHost } from "@oh-my-pi/pi-coding-agent/session/turn-recovery";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TurnRecovery, type TurnRecoveryHost } from "@swcstudio/continuum-coding-agent/session/turn-recovery";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
 import {
 	assistantStop,
 	childSessionDefaults,
@@ -46,7 +46,7 @@ describe("subagent context window after a model swap", () => {
 	});
 
 	it("follows the serving model's window", async () => {
-		const primary = model("sub-omp", "k3-256k", 256_000);
+		const primary = model("sub-continuum", "k3-256k", 256_000);
 		const fallback = model("openai-codex", "gpt-6-sol", 500_000);
 		const snapshots: AgentProgress[] = [];
 		const { emit, subscribe } = sessionEvents();
@@ -82,10 +82,10 @@ describe("subagent context window after a model swap", () => {
 		mockCreateAgentSession(session as unknown as AgentSession);
 
 		const settings = Settings.isolated({});
-		settings.setModelRole("default", "sub-omp/k3-256k");
+		settings.setModelRole("default", "sub-continuum/k3-256k");
 		const result = await runSubprocess(
 			executorOptions("context-window-swap", {
-				modelOverride: ["sub-omp/k3-256k", "openai-codex/gpt-6-sol"],
+				modelOverride: ["sub-continuum/k3-256k", "openai-codex/gpt-6-sol"],
 				settings,
 				modelRegistry: {
 					refresh: async () => {},

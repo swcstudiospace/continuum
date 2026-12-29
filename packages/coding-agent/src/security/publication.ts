@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type { ToolDefinition } from "../extensibility/extensions";
 import securityPublishDescription from "../prompts/tools/security-publish.md" with { type: "text" };
 import type {
@@ -22,7 +22,7 @@ import { pathMatchesSecurityScope } from "./preflight";
 import { createNativeSecurityProducer, createNativeSecurityProvenance } from "./provenance";
 import { exportSecurityBundleToSarif } from "./sarif";
 import { type SecurityStore, writeSecurityBundleToDirectory } from "./store";
-import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const publishLocationSchema = type({
 	path: type("string > 0").describe("repository-relative source path"),

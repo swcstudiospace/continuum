@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Shared transcript picker used by `/copy` and annotation session sources: a
  * `timeline` picker of the branch's turns.
@@ -17,10 +17,10 @@
  * blocks (`./transcript-turns`; ^O expands them), the outlined turn boxed, or
  * the turn's blocks in its place once descended.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type Accessor, batch, computed, type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import { lexMarkdown } from "@oh-my-pi/pi-tui/text/markdown/lexer";
-import type { TspPickerAction, TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type Accessor, batch, computed, type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import { lexMarkdown } from "@swcstudio/continuum-tui/text/markdown/lexer";
+import type { TspPickerAction, TspPickerItem } from "@swcstudio/continuum-wire";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import { cancelKbd } from "../../keys/hints";
 import { previewLine, TRUNCATE_LENGTHS } from "../../../utils/render-utils";
@@ -47,7 +47,7 @@ import {
 	matchesSelectCancel,
 	selectKeyId,
 } from "../../../config/keybindings/matchers";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CopySelectorProps {
 	readonly entries: readonly TranscriptEntryLike[];
@@ -93,7 +93,7 @@ interface MarkdownToken {
 /**
  * The turns of `entries`, tool results folded into their call's turn. An assistant message with
  * neither prose nor tool calls (e.g. a cancelled reply, or one with only thinking) has nothing to
- * copy, and a hidden message (context omp adds for the model) never showed, so neither is a target.
+ * copy, and a hidden message (context continuum adds for the model) never showed, so neither is a target.
  */
 function targetsOf(entries: readonly TranscriptEntryLike[]): Target[] {
 	const targets: Target[] = [];
@@ -315,11 +315,11 @@ function timelineItem(target: Target): TspPickerItem {
 			id,
 			label: calls.map(call => toolCallLabel(call.name, call.arguments)).join(" · "),
 			node: "tool",
-			role: `omp.tool.${calls[0]!.name}`,
+			role: `continuum.tool.${calls[0]!.name}`,
 		};
 	}
 	if (message?.role === "toolResult")
-		return { id, label: `${message.toolName} result`, node: "tool", role: `omp.tool.${message.toolName}` };
+		return { id, label: `${message.toolName} result`, node: "tool", role: `continuum.tool.${message.toolName}` };
 	return { id, label: id, node: "marker" };
 }
 
@@ -385,7 +385,7 @@ function previewSection(
 		<section
 			key={key}
 			head={head}
-			role={focused ? "omp.picker.block.focused" : "omp.picker.block"}
+			role={focused ? "continuum.picker.block.focused" : "continuum.picker.block"}
 			tone={focused ? "accent" : undefined}
 			href={href}
 			actions={{ click: "pick", ...(href ? { menu: ["copy", "open"] } : {}) }}
@@ -707,8 +707,8 @@ export function CopySelector(props: CopySelectorProps): JSXNode {
 		const line = at === undefined ? filter() : undefined;
 		const shown = matches();
 		return {
-			look: "omp.copy",
-			role: "omp.copy",
+			look: "continuum.copy",
+			role: "continuum.copy",
 			heading: props.title,
 			turns: shown.map(index => {
 				const t = targets()[index]!;

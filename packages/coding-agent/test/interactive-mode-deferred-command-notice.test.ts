@@ -1,8 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { UsageReport } from "@oh-my-pi/pi-ai";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { type JSXNode, jsx } from "@oh-my-pi/pi-tui";
+import type { UsageReport } from "@swcstudio/continuum-ai";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { type JSXNode, jsx } from "@swcstudio/continuum-tui";
 import { showCommandMessage } from "../src/modes/controllers/command-controller-shared";
 import { DeferredCommand } from "../src/ui/dock/deferred";
 import { renderRows, transcriptText } from "./helpers/mode-terminal";

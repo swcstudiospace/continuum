@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { complete, completeSimple, generateImage } from "@oh-my-pi/pi-ai";
-import { fastModeBeta } from "@oh-my-pi/pi-ai/providers/anthropic-headers";
-import type { Api, Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { CLIENT_IDENTITY } from "@oh-my-pi/pi-utils";
+import { complete, completeSimple, generateImage } from "@swcstudio/continuum-ai";
+import { fastModeBeta } from "@swcstudio/continuum-ai/providers/anthropic-headers";
+import type { Api, Context, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { CLIENT_IDENTITY } from "@swcstudio/continuum-utils";
 import { startGateway } from "./helpers/tai7";
 import { textEvents } from "./helpers/tai10-anthropic";
 import { responsesSse } from "./helpers/tai12";

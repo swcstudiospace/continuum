@@ -1,11 +1,11 @@
-import { isOfficialAnthropicApiUrl } from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { isCatalogEndpointUrl } from "@oh-my-pi/pi-catalog/compat/catalog-endpoint";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { $env } from "@oh-my-pi/pi-utils";
+import { isOfficialAnthropicApiUrl } from "@swcstudio/continuum-catalog/compat/anthropic";
+import { isCatalogEndpointUrl } from "@swcstudio/continuum-catalog/compat/catalog-endpoint";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { $env } from "@swcstudio/continuum-utils";
 import type { Api, Model, ProviderSessionState } from "../types";
 import { isAnthropicMessagesModel } from "./transform-messages";
 import { isFoundryEnabled } from "../utils/foundry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Root key for Anthropic's per-session provider state. */
 export const ANTHROPIC_PROVIDER_SESSION_STATE_KEY = "anthropic-messages";

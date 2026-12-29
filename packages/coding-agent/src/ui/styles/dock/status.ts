@@ -1,7 +1,13 @@
-/** Activity line (`row` `omp.hud.activity`): the status rows, the trailer docked right, the todo folded in on short terminals. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext, roleOf } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+/** Activity line (`row` `continuum.hud.activity`): the status rows, the trailer docked right, the todo folded in on short terminals. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type PaintContext,
+	roleOf,
+} from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import type { StatusHudModel } from "../../dock/status";
 import { termOf } from "../messages/fill";
 import { todoCompactLine } from "./todo";
@@ -29,7 +35,7 @@ function dockRight(left: string, right: string, width: number): string {
 function paintActivity(node: UiNode, cx: PaintContext): Block {
 	const model = termOf<{ status: StatusHudModel }>(node).status;
 	if (!model) return EMPTY_BLOCK;
-	const status = node.children().find(child => roleOf(child) === "omp.hud.status");
+	const status = node.children().find(child => roleOf(child) === "continuum.hud.status");
 	const block = status ? cx.paint(status, cx.width) : EMPTY_BLOCK;
 	const todo = model.todo;
 	const view = todo?.compact() ? todo.window() : undefined;
@@ -47,4 +53,4 @@ function paintActivity(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("row", "omp.hud.activity", paintActivity);
+defineRolePainter("row", "continuum.hud.activity", paintActivity);

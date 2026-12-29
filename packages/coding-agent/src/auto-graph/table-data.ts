@@ -20,7 +20,7 @@ import {
 	iterate,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type Dimension = "count" | "percent" | "duration" | "bytes" | "currency" | "ratio" | "fraction" | "rate";
 
@@ -1206,7 +1206,7 @@ const LOOSE_QUOTIENT = 0.05;
 
 /**
  * `ratio = a ÷ b` in every row holding all three, `a` and `b` in one unit
- * (`Python (ms)` ÷ `old C++ (ms)` = `0.997`; `Go` ÷ `omp-xfs` = `4.1×`),
+ * (`Python (ms)` ÷ `old C++ (ms)` = `0.997`; `Go` ÷ `continuum-xfs` = `4.1×`),
  * within the precision each figure is written to, over three or more rows
  * pinned to {@link LOOSE_QUOTIENT}. Percent columns are left alone: a part's
  * share of a whole (`Share` = `Tokens` ÷ `Total`) is a measure the table states.

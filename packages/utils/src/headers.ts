@@ -1,7 +1,7 @@
 /** Behavior-compatible reimplementation of header-generator's used surface. */
 
 /** Content codings advertised by Chrome and Firefox, in wire order. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const BROWSER_ACCEPT_ENCODING = "gzip, deflate, br, zstd";
 

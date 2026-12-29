@@ -1,18 +1,18 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The marketplace plugin selector: every plugin the configured marketplaces offer (version, install state and
  * scope as badges); picking one installs it. Typing filters the list by name, marketplace and description. The
  * terminal draws the `plugins` look.
  */
-import { computed, type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import { computed, type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { fuzzyFilter } from "../../../utils/fuzzy";
 import "../../styles/settings/plugin-selector";
 import { SelectSheet } from "../pickers/select-sheet";
 import { editSearchLine, type LineState } from "../settings/line-edit";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A plugin a marketplace offers. */
 export interface PluginItem {

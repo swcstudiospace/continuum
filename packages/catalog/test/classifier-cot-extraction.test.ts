@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
-import type { Api } from "@oh-my-pi/pi-catalog/types";
+import { resolveModelPolicy } from "@swcstudio/continuum-catalog/compat/resolve";
+import type { Api } from "@swcstudio/continuum-catalog/types";
 import { spec } from "./helpers/ucatalog2";
 
 it.each<[string, Api, string, true | undefined]>([

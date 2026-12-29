@@ -7,7 +7,7 @@ This document explains how MCP server definitions become callable `mcp__*` tools
 ## Architecture at a glance
 
 ```text
-Config sources (.omp/.claude/.codex/opencode.json, mcp.json, etc.)
+Config sources (.continuum/.claude/.codex/opencode.json, mcp.json, etc.)
   -> discovery providers normalize to canonical MCPServer
   -> loadAllMCPConfigs supplies scope filters and user enablement suppression
   -> capability loader dedupes by server name and equivalent connection (higher priority wins)
@@ -28,7 +28,7 @@ Config sources (.omp/.claude/.codex/opencode.json, mcp.json, etc.)
 - shared fields: `enabled`, `timeout`, `requestIdFormat` (`"number"` or `"string"`), `instructions` (`boolean`, default `true`), `auth`, `oauth`
 
 `timeout` is in milliseconds, defaults to 30,000, and accepts `0` to disable
-client-side timeouts. A valid `OMP_MCP_TIMEOUT_MS` environment value overrides
+client-side timeouts. A valid `CONTINUUM_MCP_TIMEOUT_MS` environment value overrides
 the per-server timeout. `requestIdFormat` and `instructions` are Continuum-specific;
 native configs, standalone MCP JSON, and Continuum plugins parse them, while foreign
 tool-format providers generally do not.
@@ -85,9 +85,9 @@ drops project entries before deduplication.
 
 The dedicated fallback provider in `src/discovery/mcp-json.ts` reads project-root `mcp.json` and `.mcp.json` (low priority).
 
-In practice MCP servers also come from higher-priority providers (for example native `.omp/...` and tool-specific config dirs). Authoring guidance:
+In practice MCP servers also come from higher-priority providers (for example native `.continuum/...` and tool-specific config dirs). Authoring guidance:
 
-- Prefer `.omp/mcp.json` (project) or `<getAgentDir()>/mcp.json` (user, default `~/.omp/agent/mcp.json`) for explicit control. Native user MCP config follows the active profile.
+- Prefer `.continuum/mcp.json` (project) or `<getAgentDir()>/mcp.json` (user, default `~/.continuum/agent/mcp.json`) for explicit control. Native user MCP config follows the active profile.
 - Use root `mcp.json` / `.mcp.json` when you need fallback compatibility.
 - Reusing the same server name in multiple sources causes precedence shadowing, not merge.
 
@@ -104,7 +104,7 @@ Key behavior:
 
 ### Environment expansion during discovery
 
-Continuum-native MCP config (`.omp/mcp.json`, `~/.omp/agent/mcp.json`, plus their `.mcp.json` variants) expands `${VAR}` and `${VAR:-default}` placeholders recursively before converting to runtime config. It also accepts boolean/string forms for `enabled` (`true`, `false`, `1`, `0`) and numeric strings for `timeout`. `requestIdFormat` accepts only `"number"` or `"string"`; other values warn and fall back to numeric IDs.
+Continuum-native MCP config (`.continuum/mcp.json`, `~/.continuum/agent/mcp.json`, plus their `.mcp.json` variants) expands `${VAR}` and `${VAR:-default}` placeholders recursively before converting to runtime config. It also accepts boolean/string forms for `enabled` (`true`, `false`, `1`, `0`) and numeric strings for `timeout`. `requestIdFormat` accepts only `"number"` or `"string"`; other values warn and fall back to numeric IDs.
 
 The standalone fallback provider in `src/discovery/mcp-json.ts` reads project-root `mcp.json` and `.mcp.json`, expands the same `${...}` placeholders in endpoint/auth fields, and type-checks `enabled`/`timeout` without coercing string values. Both providers require a finite, non-negative timeout and validate `requestIdFormat` and boolean `instructions`.
 

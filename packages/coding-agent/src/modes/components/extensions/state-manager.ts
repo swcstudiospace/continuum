@@ -4,7 +4,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getMCPConfigPath, logger } from "@oh-my-pi/pi-utils";
+import { getMCPConfigPath, logger } from "@swcstudio/continuum-utils";
 import type { ContextFile } from "../../../capability/context-file";
 import type { ExtensionModule } from "../../../capability/extension-module";
 import type { Hook } from "../../../capability/hook";
@@ -37,7 +37,7 @@ import {
 	makeExtensionId,
 	sourceFromMeta,
 } from "../../../extensibility/inventory/types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * State of one discovered item: item-level disable and shadowing first, then the
@@ -55,7 +55,7 @@ function resolveState(
 }
 
 /** Provider that labels installed-plugin and configured-package modules; it owns their sibling skills/tools. */
-const PACKAGE_MODULE_PROVIDER = "omp-plugins";
+const PACKAGE_MODULE_PROVIDER = "omp-plugins"; // rename:keep
 
 /**
  * Extension modules the loader appends after native discovery — installed

@@ -288,7 +288,7 @@ impl FdRef {
 	/// place ends first.
 	pub fn read_ahead(&self, host: Arc<dyn ReadAhead>) {
 		let mut host = Some(host);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let old = {
 				let mut state = self.0.state.lock();
 				if let FdState::Ahead(a) = &*state {

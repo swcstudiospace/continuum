@@ -1,6 +1,6 @@
-import { instrumentedCompleteSimple, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
-import { resolvedApiKeyBearer, seedApiKeyResolver } from "@oh-my-pi/pi-ai/auth-retry";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+import { instrumentedCompleteSimple, resolveTelemetry } from "@swcstudio/continuum-agent-core";
+import { resolvedApiKeyBearer, seedApiKeyResolver } from "@swcstudio/continuum-ai/auth-retry";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
 import {
 	type Api,
 	type AssistantMessage,
@@ -9,8 +9,8 @@ import {
 	type ImageContent,
 	type Model,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { prompt } from "@swcstudio/continuum-utils";
 import { extractTextContent } from "../commit/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import {
@@ -29,7 +29,7 @@ import type { LoadedImageInput } from "./image-loading";
 
 import { cfgImagesBlockImages } from "../modes/settings";
 import { cfgImagesQuestionRouting, cfgImagesQuestionTimeoutMs } from "../tools/settings";
-import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Model selected to read media for the session. */
 export interface ResolvedMediaModel {

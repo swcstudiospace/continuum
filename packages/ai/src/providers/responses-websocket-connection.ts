@@ -1,4 +1,4 @@
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import type { IncomingMessage } from "node:http";
 import type { RawSseEvent } from "../types";
 import { createRequestDebugSession, isRequestDebugEnabled, type RequestDebugResponseLog } from "../utils/request-debug";
@@ -8,7 +8,7 @@ import {
 	isOpenAIResponsesProgressEvent,
 	toWebSocketHeaders,
 } from "../utils/websocket";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type ResponsesWebSocketTransportErrorReason =
 	| "closed"

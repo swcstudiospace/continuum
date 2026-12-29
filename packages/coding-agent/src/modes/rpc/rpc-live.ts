@@ -3,14 +3,14 @@
  * RPC AgentSession (so delegated work runs with the host's tools) and forwards its
  * callbacks as unsolicited `live_*` frames.
  */
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { toError } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { toError } from "@swcstudio/continuum-utils";
 import { LiveSessionController, type LiveSessionControllerOptions } from "../../live/controller";
 import { resolveLiveVoice } from "../../live/settings";
 import type { AgentSession } from "../../session/agent-session";
 import { RPC_LEVELS_INTERVAL_MS, RpcLevelsThrottle } from "./rpc-levels-throttle";
 import type { RpcLiveFrame } from "./rpc-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The controller surface the RPC bridge drives. */
 export type RpcLiveSession = Pick<LiveSessionController, "start" | "stop" | "toggleMute" | "muted" | "sdpAnswer">;

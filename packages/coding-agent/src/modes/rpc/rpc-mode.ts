@@ -13,13 +13,13 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { OAuthError } from "@oh-my-pi/pi-ai/error";
-import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@oh-my-pi/pi-utils";
+import { type AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, Model } from "@swcstudio/continuum-ai";
+import { OAuthError } from "@swcstudio/continuum-ai/error";
+import { getOAuthProviders, isLoginListed } from "@swcstudio/continuum-ai/oauth";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { $env, isRecord, logger, Snowflake, stringifyJsonLine, toError } from "@swcstudio/continuum-utils";
 import { COMPUTER_PRELUDE } from "../../eval/mentionable-preludes";
 import {
 	type ExtensionAskDialogQuestion,
@@ -145,8 +145,8 @@ import type {
 	RpcSessionState,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { ExtensionTheme } from "../../extensibility/extensions/render-types";
 import { extensionTheme } from "../../ui/extensions/render-output";
 import {
@@ -158,7 +158,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const INVALID_TEXT_CURSOR_ERROR = "cursor must be an integer UTF-16 offset within text";
 
@@ -1249,7 +1249,7 @@ function parseValueDialogResponse(
 }
 
 function shouldEmitRpcTitles(): boolean {
-	const raw = $env.PI_RPC_EMIT_TITLE;
+	const raw = $env.CONTINUUM_RPC_EMIT_TITLE;
 	if (!raw) return false;
 	const normalized = raw.trim().toLowerCase();
 	return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
@@ -1686,7 +1686,7 @@ export function requestRpcDialog<T>(
 		opts?.signal?.removeEventListener("abort", onAbort);
 		pendingRequests.delete(id);
 	};
-	// Tells the host to close a dialog omp has already settled, so a late answer
+	// Tells the host to close a dialog continuum has already settled, so a late answer
 	// cannot look actionable after abort or timeout.
 	const cancelHostDialog = () =>
 		output({
@@ -1812,7 +1812,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// process.stdout with no newline, which the reader merges with the next JSON line and
 	// breaks JSON.parse. In RPC mode stdout is the JSON protocol channel — nothing else
 	// may write there.
-	process.env.PI_NOTIFICATIONS = "off";
+	process.env.CONTINUUM_NOTIFICATIONS = "off";
 
 	const frameEncoder = new RpcFrameEncoder();
 	// Bun on Windows writes a piped process.stdout with a blocking WriteFile on the
@@ -2111,7 +2111,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		}
 
 		setTitle(title: string): void {
-			// Title updates are low-value noise for most RPC hosts; opt in via PI_RPC_EMIT_TITLE=1.
+			// Title updates are low-value noise for most RPC hosts; opt in via CONTINUUM_RPC_EMIT_TITLE=1.
 			if (!emitRpcTitles) return;
 			this.output({
 				type: "extension_ui_request",
@@ -3212,8 +3212,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			case "get_available_thinking_levels": {
 				// Pi-compatible discovery: the selectable levels for the live model,
 				// including `off` where the model can stop thinking (the
-				// effort-only helper excludes it). OMP-only `auto`/`inherit` are
-				// intentionally omitted — that selector stays an OMP dialect.
+				// effort-only helper excludes it). CONTINUUM-only `auto`/`inherit` are
+				// intentionally omitted — that selector stays an CONTINUUM dialect.
 				return success(id, "get_available_thinking_levels", {
 					levels: canTurnThinkingOff(session.model)
 						? [ThinkingLevel.Off, ...session.getAvailableThinkingLevels()]
@@ -3576,7 +3576,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			// reaper (releaseTabsForOwner) and other bounded teardown run before
 			// the process exits. dispose() also emits `session_shutdown`, so we
 			// must NOT emit it separately here or the event fires twice. Skipping
-			// dispose left OMP-owned Chromium alive after RPC shutdown (#5643).
+			// dispose left CONTINUUM-owned Chromium alive after RPC shutdown (#5643).
 			await disposeAndExit();
 		},
 	});

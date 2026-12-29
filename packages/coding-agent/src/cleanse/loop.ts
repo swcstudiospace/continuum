@@ -8,7 +8,7 @@ import type {
 	CleanseFileIssues,
 	CleanseLoopResult,
 } from "./types";
-import { type Break, BREAK, each, first, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Runtime seams for one streaming diagnose-while-dispatching pass plus verification. */
 export interface CleanseLoopDependencies {

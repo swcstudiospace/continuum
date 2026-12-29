@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { Context } from "@oh-my-pi/pi-ai/types";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { Context } from "@swcstudio/continuum-ai/types";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 // Captured v4 format; its header deliberately has no serving-model field.

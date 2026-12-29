@@ -3,7 +3,7 @@
  * the report, so one unpaired for longer never got an item (Chrome refused the download) and must not take a later
  * download's.
  */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const DOWNLOAD_PAIRING_MS = 5_000;
 
@@ -11,7 +11,7 @@ export const DOWNLOAD_PAIRING_MS = 5_000;
  * Pairs a driven page's download reports (`Page.downloadWillBegin`, named by guid, heard on the tab's debugger) with
  * Chrome's download items (`chrome.downloads.onCreated`), so the relay learns which tab started each item. Neither
  * names the other, but Chrome reports a download to the page's debugger right before it announces the item, so an item
- * pairs with the oldest recent report of its URL. A download in a tab omp does not drive has no report and pairs with
+ * pairs with the oldest recent report of its URL. A download in a tab continuum does not drive has no report and pairs with
  * nothing; the relay then attributes it by what else it knows, or not at all.
  */
 export class DownloadPairing {

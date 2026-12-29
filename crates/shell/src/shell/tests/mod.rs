@@ -311,11 +311,13 @@ async fn execute_captured(command: String) -> (ShellExecuteResult, String) {
 async fn wait_for_process_name(pid: i32, expected: &str) {
 	time::timeout(Duration::from_secs(20), async {
 		loop {
-			if omp_builtins::ProcInfo::all().into_iter().any(|process| {
-				process.pid() == pid
-					&& process.match_name() == expected
-					&& process.status() == omp_builtins::ProcessStatus::Running
-			}) {
+			if continuum_builtins::ProcInfo::all()
+				.into_iter()
+				.any(|process| {
+					process.pid() == pid
+						&& process.match_name() == expected
+						&& process.status() == continuum_builtins::ProcessStatus::Running
+				}) {
 				return;
 			}
 			time::sleep(Duration::from_millis(10)).await;
@@ -358,7 +360,7 @@ fn process_test_child(command: &std::path::Path, duration: Duration) -> Command 
 	let mut child = Command::new(command);
 	child
 		.args(["--ignored", "--exact", "shell::tests::process_test_sleeper"])
-		.env("PI_SHELL_PROCESS_TEST_SLEEP_MS", duration_ms.to_string())
+		.env("CONTINUUM_SHELL_PROCESS_TEST_SLEEP_MS", duration_ms.to_string())
 		.stdout(std::process::Stdio::null())
 		.stderr(std::process::Stdio::null());
 	child
@@ -573,7 +575,7 @@ async fn collect_output(rx: &flume::Receiver<String>) -> String {
 #[test]
 #[ignore = "spawned by process-control tests"]
 fn process_test_sleeper() {
-	let Ok(duration_ms) = std::env::var("PI_SHELL_PROCESS_TEST_SLEEP_MS") else {
+	let Ok(duration_ms) = std::env::var("CONTINUUM_SHELL_PROCESS_TEST_SLEEP_MS") else {
 		return;
 	};
 	let duration_ms = duration_ms

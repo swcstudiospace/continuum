@@ -1,12 +1,12 @@
 import { afterEach, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveMaxContextWindow } from "@oh-my-pi/pi-catalog/compat/context-window";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as bundledReferences from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { githubCopilotModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveMaxContextWindow } from "@swcstudio/continuum-catalog/compat/context-window";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as bundledReferences from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import { githubCopilotModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { withTempDir } from "./helpers/ucatalog1";
 
 const opus = "claude-opus-5";

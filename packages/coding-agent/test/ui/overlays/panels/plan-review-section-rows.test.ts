@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { setMarkdownLook } from "@oh-my-pi/pi-tui/text/markdown/look";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { setMarkdownLook } from "@swcstudio/continuum-tui/text/markdown/look";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { sectionRows } from "../../../../src/ui/overlays/panels/plan-review-frame";
 import { ensureTheme } from "../../../../src/ui/theme/service";
 

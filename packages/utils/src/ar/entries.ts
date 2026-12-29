@@ -1,7 +1,7 @@
 import { ArchiveError } from "./error";
 import { type ArchiveLimits, assertEntryCount } from "./limits";
 import type { ArchiveIndexEntry } from "./types";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Insert `entry` into the index map with archive append/update semantics:

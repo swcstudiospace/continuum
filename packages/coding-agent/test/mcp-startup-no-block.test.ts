@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { MCPManager } from "../src/mcp/manager";
 import type { MCPStdioServerConfig } from "../src/mcp/types";
 
@@ -9,7 +9,7 @@ const BUN_EXEC = process.execPath;
 
 // #2100: stalled MCP initialization must not gate startup.
 it("returns promptly when a configured MCP server stalls on initialize", async () => {
-	using tmp = TempDir.createSync("omp-mcp-startup-");
+	using tmp = TempDir.createSync("continuum-mcp-startup-");
 	const manager = new MCPManager(tmp.path());
 	const config: MCPStdioServerConfig = {
 		type: "stdio",

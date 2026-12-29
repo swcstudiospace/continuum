@@ -1,5 +1,5 @@
 import { type Args, parseArgs } from "./args";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Minimal extension-runner surface needed to resolve CLI flag values. The real

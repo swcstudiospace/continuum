@@ -6,11 +6,11 @@ import {
 	formatContext,
 	recall,
 	recallEnhanced,
-} from "@oh-my-pi/pi-mnemopi/core/beam/recall";
-import { currentEmbeddingModel } from "@oh-my-pi/pi-mnemopi/core/embeddings";
-import { invalidate } from "@oh-my-pi/pi-mnemopi/core/beam/store";
-import type { BeamMemoryState } from "@oh-my-pi/pi-mnemopi/core/beam/types";
-import { currentLoopPhase } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-mnemopi/core/beam/recall";
+import { currentEmbeddingModel } from "@swcstudio/continuum-mnemopi/core/embeddings";
+import { invalidate } from "@swcstudio/continuum-mnemopi/core/beam/store";
+import type { BeamMemoryState } from "@swcstudio/continuum-mnemopi/core/beam/types";
+import { currentLoopPhase } from "@swcstudio/continuum-utils";
 
 function makeBeam() {
 	const beam = beamState("s1");
@@ -382,7 +382,7 @@ describe("beam recall free functions", () => {
 		insertWorking(
 			beam,
 			"wm-quasar",
-			"MNEMOPI FULL PIPELINE TEST 20260613: The user Verge prefers OMP memory to run at full power. Unique entity QuasarOtter owns SignalPineapple and uses RecallEngine-Seven.",
+			"MNEMOPI FULL PIPELINE TEST 20260613: The user Verge prefers CONTINUUM memory to run at full power. Unique entity QuasarOtter owns SignalPineapple and uses RecallEngine-Seven.",
 		);
 		insertFact(
 			beam,

@@ -2,27 +2,27 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setSy
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as discoveryHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { getActiveSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { SkillProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/skill-protocol";
-import { dispatchRpcSkillPrompt } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as discoveryHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { getActiveSkills } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { SkillProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/skill-protocol";
+import { dispatchRpcSkillPrompt } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
 import {
 	RpcExtensionUserMessageTracker,
 	RpcPromptResults,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-prompt-results";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 const SKILL = "upgrade-skill";
@@ -54,12 +54,12 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 		clearFsCache();
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skill-upgrade-project-"));
 		originalHome = process.env.HOME;
-		originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+		originalAgentDirEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
 		tempHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skill-upgrade-home-"));
 		process.env.HOME = tempHomeDir;
 		// Discovery reads `os.homedir()` and the agent dir; left alone they scan the real user's plugins and skills.
 		vi.spyOn(os, "homedir").mockReturnValue(tempHomeDir);
-		setAgentDir(path.join(tempHomeDir, ".omp", "agent"));
+		setAgentDir(path.join(tempHomeDir, ".continuum", "agent"));
 		installPluginVersion("1.0.0");
 	});
 
@@ -68,23 +68,30 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 		discoveryHelpers.clearClaudePluginRootsCache();
 		clearFsCache();
 		vi.restoreAllMocks();
-		if (originalAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+		if (originalAgentDirEnv === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
+		else process.env.CONTINUUM_CODING_AGENT_DIR = originalAgentDirEnv;
 		cleanupTempHome(() => ({ tempDir, tempHomeDir, originalHome }))();
 		for (const dir of extraDirs.splice(0)) removeSyncWithRetries(dir);
 		__resetDirsFromEnvForTests();
 	});
 
 	function pluginDir(version: string): string {
-		return path.join(tempHomeDir, ".omp", "plugins", "cache", "plugins", `market___upgrade-plugin___${version}`);
+		return path.join(
+			tempHomeDir,
+			".continuum",
+			"plugins",
+			"cache",
+			"plugins",
+			`market___upgrade-plugin___${version}`,
+		);
 	}
 
 	function userRegistryPath(): string {
-		return path.join(tempHomeDir, ".omp", "plugins", "installed_plugins.json");
+		return path.join(tempHomeDir, ".continuum", "plugins", "installed_plugins.json");
 	}
 
 	function projectRegistryPath(): string {
-		return path.join(tempDir, ".omp", "plugins", "installed_plugins.json");
+		return path.join(tempDir, ".continuum", "plugins", "installed_plugins.json");
 	}
 
 	function writeSkill(dir: string, name: string, body: string): void {
@@ -118,7 +125,7 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 	}
 
 	function otherPluginDir(): string {
-		return path.join(tempHomeDir, ".omp", "plugins", "cache", "plugins", "market___other-plugin___1.0.0");
+		return path.join(tempHomeDir, ".continuum", "plugins", "cache", "plugins", "market___other-plugin___1.0.0");
 	}
 
 	// The plugin registered first keeps the bare name; upgrades move their entry to the end.
@@ -131,7 +138,7 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 	}
 
 	function writeProjectSkill(cwd: string, name: string, body: string): void {
-		writeSkill(path.join(cwd, ".omp", "skills", name), name, body);
+		writeSkill(path.join(cwd, ".continuum", "skills", name), name, body);
 	}
 
 	/** Another directory to run a session in, removed after the test. */
@@ -141,7 +148,7 @@ describe("a plugin upgrade that replaces the plugin's version directory under a 
 		return dir;
 	}
 
-	/** What `omp plugin uninstall` leaves on disk: the plugin unregistered and its directory deleted. */
+	/** What `continuum plugin uninstall` leaves on disk: the plugin unregistered and its directory deleted. */
 	function uninstallPlugin(version: string): void {
 		writePlugins(userRegistryPath(), {});
 		removeSyncWithRetries(pluginDir(version));

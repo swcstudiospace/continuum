@@ -20,11 +20,11 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import { resolveAgentModelPatterns } from "../config/model-resolver";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import { fuzzyFilter } from "../utils/fuzzy";
-import { formatDuration, isEnoent, prompt } from "@oh-my-pi/pi-utils";
+import { formatDuration, isEnoent, prompt } from "@swcstudio/continuum-utils";
 import { AgentRegistry, type AgentRegistryApi, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { ensurePersistedRoster, sessionFileBelongsToRoot } from "../registry/persisted-agents";
 import { IrcBus } from "../irc/bus";
@@ -74,10 +74,10 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * A `agent://<pid>[/<id>[/<json-path>]]` URL: an agent of the omp instance
+ * A `agent://<pid>[/<id>[/<json-path>]]` URL: an agent of the continuum instance
  * with that pid. This process's own pid reads as a local address.
  */
 interface PidTarget {
@@ -162,7 +162,7 @@ interface ProgressSource {
 	status: string;
 	session: AgentSessionHandle | null;
 	sessionFile: string | null;
-	/** Another omp instance's agent, which `history://` cannot address. */
+	/** Another continuum instance's agent, which `history://` cannot address. */
 	remote?: true;
 }
 
@@ -540,7 +540,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 	}
 
 	/**
-	 * Roster of the other omp instances: this project's, or every project's with
+	 * Roster of the other continuum instances: this project's, or every project's with
 	 * `?all`. `?json` lists them as a JSON array of {@link peerJson} instead.
 	 */
 	#resolvePeers(url: InternalUrl): InternalResource {
@@ -579,7 +579,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		};
 	}
 
-	/** An agent of another omp instance, read from that instance's session files. */
+	/** An agent of another continuum instance, read from that instance's session files. */
 	async #resolvePeer(url: InternalUrl, target: PidTarget): Promise<InternalResource> {
 		const { pid, id } = target.address;
 		const peer = agentMesh()?.peer(pid);

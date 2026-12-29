@@ -1,5 +1,5 @@
-import { type AwsCredentials, type SignedHeaders, signRequest } from "@oh-my-pi/pi-ai/providers/aws-sigv4";
-import { asStrictBytes } from "@oh-my-pi/pi-utils";
+import { type AwsCredentials, type SignedHeaders, signRequest } from "@swcstudio/continuum-ai/providers/aws-sigv4";
+import { asStrictBytes } from "@swcstudio/continuum-utils";
 import type { BlobDestinationId } from "./destinations";
 import type { BlobUploader, RemoteDeleteAction } from "./publication";
 import {
@@ -14,7 +14,7 @@ import {
 	requireCredential,
 	requireOption,
 } from "./uploader-runtime";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const EMPTY_BYTES = new Uint8Array();
 
@@ -283,7 +283,7 @@ function createGcsUploader(config: DestinationRuntimeConfig): BlobUploader {
 		destination,
 		async upload(uploadRequest) {
 			const key = objectKey(prefix, fileNameFor(uploadRequest));
-			const boundary = `omp-${crypto.randomUUID()}`;
+			const boundary = `continuum-${crypto.randomUUID()}`;
 			const metadata: Record<string, string> = { name: key, contentType: uploadRequest.mimeType };
 			if (cacheControl) metadata.cacheControl = cacheControl;
 			const opening = encoder.encode(

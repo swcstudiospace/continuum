@@ -1,29 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { Effort, type Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as autoThinkingClassifier from "@oh-my-pi/pi-coding-agent/auto-thinking/classifier";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { defaultSessionModelPreset } from "@oh-my-pi/pi-coding-agent/config/model-presets";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { formatModelStringWithRouting, parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { cfgModelRoleStorage } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { type RawSettings, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { Effort, type Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as autoThinkingClassifier from "@swcstudio/continuum-coding-agent/auto-thinking/classifier";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { defaultSessionModelPreset } from "@swcstudio/continuum-coding-agent/config/model-presets";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import {
+	formatModelStringWithRouting,
+	parseModelPattern,
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { cfgModelRoleStorage } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { type RawSettings, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { signal, type UiNode } from "@swcstudio/continuum-tui";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
 import * as modelHubModule from "../../../src/ui/overlays/pickers/model-hub";
 import type { ModelHubState } from "../../../src/ui/overlays/pickers/model-hub-state";
 import * as modelPickerModule from "../../../src/ui/overlays/pickers/model-picker";
@@ -142,7 +145,7 @@ describe("SelectorController model selector writes", () => {
 
 	/** The global settings instance (the hub's status text reads it) over a project config of `project`. */
 	async function projectSettings(project?: Record<string, unknown>, configFiles?: string[]): Promise<Settings> {
-		if (project) await Bun.write(tempDir.join(".omp", "config.yml"), YAML.stringify(project));
+		if (project) await Bun.write(tempDir.join(".continuum", "config.yml"), YAML.stringify(project));
 		return Settings.init({ agentDir: tempDir.join("agent"), cwd: tempDir.path(), configFiles });
 	}
 

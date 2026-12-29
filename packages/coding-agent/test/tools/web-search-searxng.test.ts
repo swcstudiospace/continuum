@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { searchSearXNG } from "@oh-my-pi/pi-coding-agent/web/search/providers/searxng";
-import { SearchProviderError } from "@oh-my-pi/pi-coding-agent/web/search/types";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { searchSearXNG } from "@swcstudio/continuum-coding-agent/web/search/providers/searxng";
+import { SearchProviderError } from "@swcstudio/continuum-coding-agent/web/search/types";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { recordingFetch } from "../helpers/Ucodingagen4";
 
 const ENV_KEYS = ["SEARXNG_ENDPOINT", "SEARXNG_TOKEN", "SEARXNG_BASIC_USERNAME", "SEARXNG_BASIC_PASSWORD"] as const;
@@ -77,8 +77,8 @@ describe("SearXNG web search provider", () => {
 	it.each([
 		// Engine-hostile operators are demoted; bare-domain site: filters stay.
 		[
-			"site:github.com/can1357/oh-my-pi inurl:releases site:github.com 17.1.1 release",
-			"17.1.1 release github.com/can1357/oh-my-pi releases site:github.com",
+			"site:github.com/swcstudiospace/continuum inurl:releases site:github.com 17.1.1 release",
+			"17.1.1 release github.com/swcstudiospace/continuum releases site:github.com",
 			null,
 		],
 		["docs lang:de site:searxng.org", "docs site:searxng.org", "de"],

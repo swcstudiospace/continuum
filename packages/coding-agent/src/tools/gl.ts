@@ -4,11 +4,11 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import { pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { formatBytes, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { formatBytes, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import gitlabDescription from "../prompts/tools/gitlab.md" with { type: "text" };
 import { gitlab } from "../utils/gitlab";
 import { forgeFileContentResult } from "./forge-file-result";
@@ -27,7 +27,7 @@ import * as search from "./gl-search";
 import { type GitlabInput, gitlabSchema, type GlFileApi, type GlTreeEntryApi } from "./gl-types";
 import { executeIssueView, executeRepoView } from "./gl-view";
 import type { ToolSession } from ".";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export {
 	defaultGitlabHost,

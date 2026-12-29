@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getSecurityProjectDir, isEnoent } from "@oh-my-pi/pi-utils";
-import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getSecurityProjectDir, isEnoent } from "@swcstudio/continuum-utils";
+import { withFileLock } from "@swcstudio/continuum-utils/file-lock";
 import { compareSecurityLineage } from "./comparison";
 import type {
 	SecurityComparisonReport,
@@ -23,7 +23,7 @@ import {
 } from "./contracts";
 import { createPublicSecurityScan, redactPrivateSecurityMetadata } from "./provenance";
 import { exportSecurityBundleToSarif } from "./sarif";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const STORE_SCHEMA_VERSION = 1;
 const PRIVATE_DIRECTORY_MODE = 0o700;

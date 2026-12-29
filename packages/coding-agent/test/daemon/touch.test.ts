@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { IpcConnection, ipcEndpoint, TouchBroker, TouchOwner, TouchSession } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { IpcConnection, ipcEndpoint, TouchBroker, TouchOwner, TouchSession } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { DAEMON_IDLE_EXIT_GRACE_ENV } from "../../src/daemon/protocol";
 import { type DaemonTouchRoute, openDaemonTouch } from "../../src/daemon/touch-client";
 import { daemonLockHeld, IsolatedDaemon, waitFor } from "../fixtures/daemon-harness";
@@ -78,7 +78,7 @@ async function writer(sock: string) {
 }
 
 it("routes same-step owners independently and rejects deliveries after revoke, disconnect and restart", async () => {
-	using temp = TempDir.createSync("omp-touch-");
+	using temp = TempDir.createSync("continuum-touch-");
 	const sock = ipcEndpoint(temp.path(), "touch");
 	const token = crypto.randomUUID();
 	const file = Buffer.from(temp.join("same.txt"));
@@ -160,7 +160,7 @@ it("routes same-step owners independently and rejects deliveries after revoke, d
 });
 
 it("snapshots while the host JS thread is blocked and pins the daemon only while a route is held", async () => {
-	using temp = TempDir.createSync("omp-touch-git-");
+	using temp = TempDir.createSync("continuum-touch-git-");
 	const { cwd } = await initWorktreeFixture(temp, [], {
 		files: { ".gitignore": "outputs/\n*.scratch\n", "lesson.txt": "before\n" },
 	});

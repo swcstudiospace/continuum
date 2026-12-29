@@ -1,10 +1,10 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { MCPDroppedServer } from "@oh-my-pi/pi-coding-agent/mcp/transforms";
-import type { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/mcp-command-controller";
-import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import type { MCPDroppedServer } from "@swcstudio/continuum-coding-agent/mcp/transforms";
+import type { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { MCPCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/mcp-command-controller";
+import { getMCPConfigPath } from "@swcstudio/continuum-utils";
 import { readMcpConfig, useMcpTestEnv, userConfigPath, writeMcpConfig } from "./helpers/halve-mcp-command";
 import { createInteractiveModeContext, createMcpManagerStub } from "./helpers/interactive-mode-context";
 
@@ -72,7 +72,7 @@ describe("/mcp enable and disable", () => {
 		await writeProject({ windbg: { type: "stdio", command: "windbg-mcp", platforms: [otherPlatform] } });
 		const source = {
 			provider: "native",
-			providerName: "OMP",
+			providerName: "CONTINUUM",
 			path: getMCPConfigPath("project", env.projectDir),
 			level: "project" as const,
 		};

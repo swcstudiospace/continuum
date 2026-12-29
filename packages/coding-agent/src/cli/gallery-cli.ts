@@ -1,5 +1,5 @@
 /**
- * `omp gallery` — render every built-in tool presenter across its lifecycle
+ * `continuum gallery` — render every built-in tool presenter across its lifecycle
  * (streaming arguments, in progress, success, failure), plus composer shapes and
  * status-line segments, for visual QA without provoking each state live.
  */
@@ -25,9 +25,9 @@ import { captureGalleryScreenshots } from "./gallery-screenshot";
 
 import { themePreferences } from "../modes/settings";
 import { initTheme } from "../ui/theme/service";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { bold } from "@oh-my-pi/pi-tui/theme/theme";
-import { each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { bold } from "@swcstudio/continuum-tui/theme/theme";
+import { each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Lifecycle states the gallery renders, in display order. */
 export const GALLERY_STATES = ["streaming", "progress", "success", "error"] as const;

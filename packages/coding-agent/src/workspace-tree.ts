@@ -1,11 +1,11 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FileType, type GlobMatch, listWorkspace } from "@oh-my-pi/pi-natives";
+import { FileType, type GlobMatch, listWorkspace } from "@swcstudio/continuum-natives";
 import { sanitizeDisplayWarning, TRUNCATE_LENGTHS } from "./utils/render-utils";
 import { truncateToWidth } from "./utils/text-width";
-import { formatAge, formatBytes } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { formatAge, formatBytes } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Defaults for the workspace tree shown in the system prompt. */
 const WORKSPACE_DEFAULTS = {

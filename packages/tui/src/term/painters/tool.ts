@@ -4,13 +4,13 @@
  * body, boxed like a card for `frame:"card"`, indented under the head for
  * `frame:"inline"`; collapsed, the body keeps its `preview` rows.
  */
-import type { TspCardStatus, TspPreview, TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
+import type { TspCardStatus, TspPreview, TspTone, TspToolProps } from "@swcstudio/continuum-wire";
 import { truncate } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../paint";
 import { bodyRows, borderOf, boxRows, disclosed } from "./card";
 import { styledText } from "./layout";
 import { spinnerIndex } from "./spinner";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The status glyph of a tool head: the spinner while it works (still at a 0 spinner interval). */
 function statusGlyph(cx: PaintContext, status: TspCardStatus, tone: TspTone | undefined): string {

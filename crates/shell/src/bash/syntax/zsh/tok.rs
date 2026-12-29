@@ -175,7 +175,7 @@ pub(crate) fn metafy_into(raw: &[u8], out: &mut Vec<u8>) {
 pub fn unmetafy(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -197,7 +197,7 @@ pub fn unmetafy(s: &[u8]) -> Vec<u8> {
 pub fn untokenize(s: &mut Vec<u8>) {
 	let mut w = 0;
 	let mut r = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if r >= s.len() {
 			return Some(());
 		}

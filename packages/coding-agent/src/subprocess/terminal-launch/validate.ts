@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import type { MultiplexerId } from "@oh-my-pi/pi-tui/driver/mux/detect";
+import type { MultiplexerId } from "@swcstudio/continuum-tui/driver/mux/detect";
 import { terminalLaunchCapabilities } from "./providers";
 import { launchError } from "./shared";
 import {
@@ -8,7 +8,7 @@ import {
 	type TerminalLaunchMultiplexer,
 	type TerminalLaunchRequest,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const terminalControlBytes = /[\u0000-\u001f\u007f-\u009f]/u;
 

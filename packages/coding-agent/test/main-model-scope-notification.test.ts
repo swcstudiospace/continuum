@@ -1,26 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import type { AgentState } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import type { ScopedModel } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pluginHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { buildModelScopeNotification, runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { beginStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-composer";
-import { stopPendingStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-frame";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { isInteractiveHost, setAgentDir, setInteractiveHost, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentState } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import type { ScopedModel } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pluginHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { buildModelScopeNotification, runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { beginStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-composer";
+import { stopPendingStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-frame";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { isInteractiveHost, setAgentDir, setInteractiveHost, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { disableStartupChrome } from "./helpers/Ucodingagen27";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
 import { createTestSession, type TestSessionContext } from "./utilities";
 import { initTheme } from "../src/ui/theme/service";
 
@@ -57,7 +57,7 @@ describe("startup model fallback notice after first-run setup", () => {
 	beforeEach(async () => {
 		original = beginSettingsTest();
 		savedInteractiveHost = isInteractiveHost();
-		tmp = TempDir.createSync("omp-startup-warning-");
+		tmp = TempDir.createSync("continuum-startup-warning-");
 		setAgentDir(tmp.join("agent"));
 		setProjectDir(tmp.path());
 		initTheme();
@@ -73,7 +73,7 @@ describe("startup model fallback notice after first-run setup", () => {
 		mode = undefined;
 		stopPendingStartupComposer();
 		await testSession.cleanup();
-		clearOmpExtensionCliRoots();
+		clearContinuumExtensionCliRoots();
 		restoreSettingsTestState(original);
 		setInteractiveHost(savedInteractiveHost);
 		// The startup opened process-wide agent, history, session-index and model databases under tmp.

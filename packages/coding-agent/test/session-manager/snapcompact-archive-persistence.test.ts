@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { Message } from "@swcstudio/continuum-ai";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "./helpers";
 
@@ -21,7 +21,7 @@ function compact(messages: Message[], previousPreserveData?: Record<string, unkn
 	});
 }
 
-const dirs = useTempAgentDir("omp-archive-persist-");
+const dirs = useTempAgentDir("continuum-archive-persist-");
 
 it("re-compacts a resumed session from the archive's full source text", async () => {
 	const turns = Array.from({ length: 130 }, (_unused, index) =>

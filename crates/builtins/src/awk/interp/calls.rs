@@ -244,7 +244,7 @@ impl<'a> Interp<'a> {
 	}
 
 	async fn run_calls(&mut self, index: usize, args: &[Expr], base: usize) -> R<Value> {
-		omp_continuum::each_async(args, async |arg| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
+		continuum_kernel::each_async(args, async |arg| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
 			if !matches!(arg, Expr::ArrayArg(_)) {
 				let value = match self.eval_fast(arg) {
 					Some(value) => value?,
@@ -256,7 +256,7 @@ impl<'a> Interp<'a> {
 		})
 		.await?;
 		let mut pc = self.enter(index, args, base, ROOT)?;
-		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<Value>> {
+		continuum_kernel::unfold_async(async || -> R<std::ops::ControlFlow<Value>> {
 			match self.drive(pc)? {
 				Pause::Value(value) => return Ok(std::ops::ControlFlow::Break(value)),
 				Pause::Expr(expr, resume) => {
@@ -292,7 +292,7 @@ impl<'a> Interp<'a> {
 	}
 
 	fn drive(&mut self, mut pc: usize) -> R<Pause<'a>> {
-		omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Pause<'a>>> {
+		continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<Pause<'a>>> {
 			let op = self.calls.ops[pc];
 			pc += 1;
 			let result = match op {

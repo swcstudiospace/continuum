@@ -1,9 +1,9 @@
 // Google AI Ultra plan: Gemini on the user's own plan quota. Sign-in is a
-// loopback PKCE flow with omp's Desktop OAuth client and an OS-assigned port;
+// loopback PKCE flow with continuum's Desktop OAuth client and an OS-assigned port;
 // Google binds the refresh token to a device-held DPoP key (RFC 9449), so the
 // token exchange and every refresh are a custom hook. Grants last 7 days.
-// Kill switch: Google can turn omp's OAuth client off server-side at any time
-// (requests then fail with 403); omp turns the provider off in a release with
+// Kill switch: Google can turn continuum's OAuth client off server-side at any time
+// (requests then fail with 403); continuum turns the provider off in a release with
 // `disabled "<reason>"` here, which hides the login and stops every request.
 auth "google-ai-ultra" {
 	name "Sign in with Google (AI Ultra)"
@@ -14,7 +14,7 @@ auth "google-ai-ultra" {
 	active-notice "Using your Google AI Ultra plan"
 	// Partner terms: the sign-in instructions (the hook's) and a one-time notice after
 	// sign-in say what the Unpaid Services Terms let Google do with requests, and a
-	// setting links out to Google's permissions page, where the user turns the plan off for omp.
+	// setting links out to Google's permissions page, where the user turns the plan off for continuum.
 	login-notice "Google AI Ultra requests follow the Gemini API Unpaid Services Terms: Google may use your prompts, code, and responses to improve its products, and human reviewers may read them. Don't use it for confidential code: https://ai.google.dev/gemini-api/terms#unpaid-services"
 	manage-url "https://myaccount.google.com/connections" label="Google Account Connections"
 	// A grant without the plan scope (declined, or turned off at Google) stays signed in, shown as off.

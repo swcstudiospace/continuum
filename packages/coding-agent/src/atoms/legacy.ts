@@ -1,10 +1,10 @@
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@swcstudio/continuum-wire";
 import { SKILL_TOKEN_RE } from "../extensibility/skill-tokens";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { MODEL_MENTION_TAG_RE } from "../session/model-mention-syntax";
 import { richTextFromProviderText } from "./format";
 import { type MentionChipHost, mentionAtomRanges, type RichTextAtomRange, richTextFromRanges } from "./parse";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const VISION_MARKER = /\[(Image|Video|Audio) #([1-9]\d*)(?:,([^\]\n]*))?\](?: attachment:\/\/\2)?/g;
 const XML_VISION_TAG = /<(IMG|VID|AUD)\s+id="([1-9]\d*)"([^>]*)\/>/g;

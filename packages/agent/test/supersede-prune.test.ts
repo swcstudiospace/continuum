@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	type BranchSummaryEntry,
 	type CacheLookbackConfig,
@@ -18,11 +18,11 @@ import {
 	type SupersedeCompleteFn,
 	type SupersedePruneConfig,
 	USELESS_NOTICE,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { ProtectedToolContext } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
-import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { convertAnthropicMessages } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { ProtectedToolContext } from "@swcstudio/continuum-agent-core/compaction/tool-protection";
+import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { convertAnthropicMessages } from "@swcstudio/continuum-ai/providers/anthropic";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { createAssistantMessage } from "./helpers";
 
 const tokenizer = new Tokenizer();

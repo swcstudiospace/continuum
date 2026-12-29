@@ -7,7 +7,7 @@ import { truncateForPrompt } from "./approval";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey, approvalTreeSearchKey, isApprovalPublicUrl } from "./approval-targets";
 import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** List delimiters the execution-side path parser splits a root on. */
 export const APPROVAL_ROOT_DELIMITERS = /[;,\s]+/;

@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
-import { TernTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/tern-tab";
-import { TernSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/wire";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
+import { TernTab } from "@swcstudio/continuum-coding-agent/tools/browser/tern/tern-tab";
+import { TernSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/tern/wire";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "../helpers/rejection";
 import { browserHarness, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
 import { chromiumAvailable } from "./chromium-probe";
@@ -147,7 +147,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser semantic selectors and queries", (
 		const value = browserValue<[string, number][]>(
 			await names.run(`await tab.evaluate(${JSON.stringify(`(function () {\n${TERN_KIT_SOURCE}\n})()`)});
 			return await tab.evaluate(() => {
-				const kit = globalThis.__ompTernKit;
+				const kit = globalThis.__continuumTernKit;
 				return kit.observe({}).elements
 					.filter(entry => entry.name && ["button", "textbox", "treeitem"].includes(entry.role))
 					.map(entry => [entry.name, kit.count({ engine: "role", query: entry.role + '[name="' + entry.name + '" exact]' })]);
@@ -349,7 +349,10 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser semantic selectors and queries", (
 
 	it("waits for a RegExp, or for a string in any case unless exact", async () => {
 		// A cell's RegExp crosses the bridge in the prelude's encoding.
-		await call("waitForText", [{ __omp_re: { source: "^hello\\s+WORLD$", flags: "i" } }, { selector: "#copy" }]);
+		await call("waitForText", [
+			{ __continuum_re: { source: "^hello\\s+WORLD$", flags: "i" } },
+			{ selector: "#copy" },
+		]);
 		await call("waitForText", ["hello WORLD", { timeout: 10_000 }]);
 		const exact = call("waitForText", ["hello WORLD", { selector: "#copy", exact: true, timeout: 150 }]);
 		expect(await rejectionOf(exact)).toMatchObject({ message: expect.stringContaining("timed out") });
@@ -374,7 +377,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser semantic selectors and queries", (
 		const client = new TernSocketClient({ socketPath: daemon.socketPath });
 		try {
 			await main.run(`await tab.evaluate(() => {
-				delete globalThis.__ompTernKit;
+				delete globalThis.__continuumTernKit;
 				const heading = document.createElement("div");
 				heading.id = "tern-heading-upper";
 				heading.textContent = "EXAMPLE HEADING";
@@ -417,7 +420,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser semantic selectors and queries", (
 				document.querySelector("#tern-greek")?.remove();
 				document.querySelector("#tern-micro")?.remove();
 				document.querySelector("#tern-meta")?.remove();
-				delete globalThis.__ompTernKit;
+				delete globalThis.__continuumTernKit;
 			});`);
 		}
 	});

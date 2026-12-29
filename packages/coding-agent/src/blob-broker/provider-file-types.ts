@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { OmpErrors, type } from "@oh-my-pi/omptype";
-import type { ProviderFileReference } from "@oh-my-pi/pi-ai";
-import { errorMessage, isEnoent } from "@oh-my-pi/pi-utils";
+import { ContinuumErrors, type } from "@swcstudio/continuum-schema";
+import type { ProviderFileReference } from "@swcstudio/continuum-ai";
+import { errorMessage, isEnoent } from "@swcstudio/continuum-utils";
 import type { RemoteDeleteAction } from "./publication";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Model providers whose official APIs support reusable uploaded-file references. */
 export type ProviderFileProvider = "openai" | "anthropic" | "google";
@@ -146,7 +146,7 @@ function isConsistentEntry(entry: ProviderFileCacheEntry): boolean {
 /** Validate one entry of a persisted provider file cache index; `undefined` when malformed. */
 export function parsePersistedProviderFileEntry(value: unknown): ProviderFileCacheEntry | undefined {
 	const entry = PersistedEntrySchema(value);
-	return entry instanceof OmpErrors || !isConsistentEntry(entry) ? undefined : entry;
+	return entry instanceof ContinuumErrors || !isConsistentEntry(entry) ? undefined : entry;
 }
 
 /** Return a lowercase SHA-256 digest without retaining the supplied credential. */
@@ -397,7 +397,7 @@ export class ProviderFileCache {
 			return 0;
 		}
 		const checked = PersistedIndexSchema(parsed);
-		if (checked instanceof OmpErrors) {
+		if (checked instanceof ContinuumErrors) {
 			this.#lastError = "Unsupported or malformed provider file cache index";
 			return 0;
 		}

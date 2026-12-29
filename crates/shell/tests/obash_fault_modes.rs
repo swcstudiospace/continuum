@@ -8,7 +8,7 @@ mod obash_support;
 
 use std::{collections::HashMap, fs, path::Path, process::Output};
 
-use omp_shell::testkit::golden;
+use continuum_shell::testkit::golden;
 
 use crate::obash_support::open_fds;
 
@@ -61,7 +61,7 @@ fn same_as_plain(
 	let mode = format!("--fault-mode={mode}");
 	let mut env = env.to_vec();
 	let stats_text = stats_path.to_str().unwrap();
-	env.push(("PI_SHELL_FAULT_STATS", stats_text));
+	env.push(("CONTINUUM_SHELL_FAULT_STATS", stats_text));
 	let (hit, pid) = obash(&[&fault, &mode, "-c", script], &env);
 	assert_eq!(
 		(
@@ -127,9 +127,9 @@ fn fd_report(script: &str) -> String {
 	let dir = tempfile::tempdir().unwrap();
 	let log = dir.path().join("lost.log");
 	obash(&["-c", script], &[
-		("PI_SHELL_FAULT", "3:1"),
-		("PI_SHELL_FAULT_LOST", "restore"),
-		("PI_SHELL_LOST_LOG", log.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT", "3:1"),
+		("CONTINUUM_SHELL_FAULT_LOST", "restore"),
+		("CONTINUUM_SHELL_LOST_LOG", log.to_str().unwrap()),
 	]);
 	let lost = fs::read_to_string(&log).unwrap_or_default();
 	let first: Vec<&str> = lost.lines().take(8).collect();
@@ -152,8 +152,8 @@ fn a_shell_started_with_only_stdio_restores_every_snapshot() {
 	let dir = tempfile::tempdir().unwrap();
 	let stats_path = dir.path().join("stats");
 	let (out, _) = obash(&["-c", LOOPS], &[
-		("PI_SHELL_FAULT", "3:1"),
-		("PI_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT", "3:1"),
+		("CONTINUUM_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
 	]);
 	assert!(String::from_utf8_lossy(&out.stdout).ends_with("same-pid\nend 30\n"));
 	let lines = stats(&stats_path);
@@ -173,8 +173,8 @@ fn an_inherited_fd_skips_every_snapshot() {
 	let stats_path = dir.path().join("stats");
 	let wrap = "exec \"$0\" -c \"$1\" 7</dev/null";
 	let (out, _) = bounded("/bin/sh", &["-c", wrap, obash_support::obash_path(), LOOPS], &[
-		("PI_SHELL_FAULT", "3:1"),
-		("PI_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT", "3:1"),
+		("CONTINUUM_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
 	]);
 	assert!(String::from_utf8_lossy(&out.stdout).ends_with("same-pid\nend 30\n"));
 	let lines = stats(&stats_path);
@@ -198,8 +198,8 @@ fn step_mode_is_the_default_and_restores_in_process() {
 	let stats_path = dir.path().join("stats");
 	let (plain, _) = obash(&["-c", LOOPS], &[]);
 	let (hit, _) = obash(&["-c", LOOPS], &[
-		("PI_SHELL_FAULT", "3:1"),
-		("PI_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT", "3:1"),
+		("CONTINUUM_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
 	]);
 	assert_eq!(
 		(hit.stdout, hit.stderr, hit.status.code()),
@@ -338,15 +338,18 @@ fn snapshots_losing_an_external_are_skipped_by_default() {
 	assert_eq!(num(&line, "lost"), 0, "{line:?}");
 }
 
-/// `PI_SHELL_FAULT_LOST=defer` keeps the shell while the external runs and
-/// retries at every following safepoint: the snapshot is restored as soon
+/// `CONTINUUM_SHELL_FAULT_LOST=defer` keeps the shell while the external runs
+/// and retries at every following safepoint: the snapshot is restored as soon
 /// as the external is gone (here: after `wait`), and nothing is logged lost.
 #[test]
 fn the_defer_policy_restores_once_the_external_is_gone() {
 	let script = format!("{EXTERNAL_IN_FLIGHT}; echo after; echo end");
 	let dir = tempfile::tempdir().unwrap();
 	let log = dir.path().join("lost.log");
-	let env = [("PI_SHELL_FAULT_LOST", "defer"), ("PI_SHELL_LOST_LOG", log.to_str().unwrap())];
+	let env = [
+		("CONTINUUM_SHELL_FAULT_LOST", "defer"),
+		("CONTINUUM_SHELL_LOST_LOG", log.to_str().unwrap()),
+	];
 	let (plain, line) = same_as_plain(&script, "1:7", "exec", &env);
 	assert_eq!(plain.stdout, b"done 100\nafter\nend\n");
 	assert!(num(&line, "deferred") > 0, "{line:?}");
@@ -358,17 +361,17 @@ fn the_defer_policy_restores_once_the_external_is_gone() {
 	assert!(!log.exists(), "defer never restores a loss");
 }
 
-/// `PI_SHELL_FAULT_LOST=restore` restores anyway and logs the loss, which
-/// makes the kit exclude the run.
+/// `CONTINUUM_SHELL_FAULT_LOST=restore` restores anyway and logs the loss,
+/// which makes the kit exclude the run.
 #[test]
 fn the_restore_policy_restores_and_logs_the_loss() {
 	let dir = tempfile::tempdir().unwrap();
 	let log = dir.path().join("lost.log");
 	let stats_path = dir.path().join("stats");
 	let (out, _) = obash(&["--fault=1:7", "--fault-mode=exec", "-c", EXTERNAL_IN_FLIGHT], &[
-		("PI_SHELL_FAULT_LOST", "restore"),
-		("PI_SHELL_LOST_LOG", log.to_str().unwrap()),
-		("PI_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT_LOST", "restore"),
+		("CONTINUUM_SHELL_LOST_LOG", log.to_str().unwrap()),
+		("CONTINUUM_SHELL_FAULT_STATS", stats_path.to_str().unwrap()),
 	]);
 	assert_eq!(out.stdout, b"done 100\n", "{}", String::from_utf8_lossy(&out.stderr));
 	let logged = fs::read_to_string(&log).unwrap();
@@ -380,12 +383,15 @@ fn the_restore_policy_restores_and_logs_the_loss() {
 
 #[test]
 fn an_unknown_fault_mode_fails_loudly() {
-	let (out, _) =
-		obash(&["-c", "echo hi"], &[("PI_SHELL_FAULT", "1:3"), ("PI_SHELL_FAULT_MODE", "bogus")]);
+	let (out, _) = obash(&["-c", "echo hi"], &[
+		("CONTINUUM_SHELL_FAULT", "1:3"),
+		("CONTINUUM_SHELL_FAULT_MODE", "bogus"),
+	]);
 	assert_eq!(out.status.code(), Some(2));
 	assert!(out.stdout.is_empty());
 	assert!(
-		String::from_utf8_lossy(&out.stderr).contains("PI_SHELL_FAULT_MODE: invalid value `bogus'"),
+		String::from_utf8_lossy(&out.stderr)
+			.contains("CONTINUUM_SHELL_FAULT_MODE: invalid value `bogus'"),
 		"{}",
 		String::from_utf8_lossy(&out.stderr)
 	);

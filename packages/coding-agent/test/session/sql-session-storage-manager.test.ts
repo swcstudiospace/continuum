@@ -1,19 +1,19 @@
 /**
  * Integration: `SessionManager` driven by `SqlSessionStorage` (SQLite) instead of the file-backed store.
  * The second block holds the session's own full rewrite at the store while an entry is recorded, on SQLite
- * always and on PostgreSQL when `OMP_TEST_SQL_POSTGRES_URL` names a database.
+ * always and on PostgreSQL when `CONTINUUM_TEST_SQL_POSTGRES_URL` names a database.
  */
 
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionWriteConflictError } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionWriteConflictError } from "@swcstudio/continuum-coding-agent/session/session-storage";
 import {
 	type SqlSessionStorageAdapter,
 	SqlSessionStorage,
 	type SqlSessionStorageClient,
 	type SqlSessionStorageTransaction,
-} from "@oh-my-pi/pi-coding-agent/session/sql-session-storage";
+} from "@swcstudio/continuum-coding-agent/session/sql-session-storage";
 import { SQL } from "bun";
 import { createAssistantMessage as assistant } from "../helpers/agent-session-setup";
 
@@ -162,10 +162,10 @@ describe("SessionManager + SqlSessionStorage (SQLite)", () => {
 	});
 });
 
-/** SQLite always; PostgreSQL when `OMP_TEST_SQL_POSTGRES_URL` names a database. Each case uses a table of its own. */
+/** SQLite always; PostgreSQL when `CONTINUUM_TEST_SQL_POSTGRES_URL` names a database. Each case uses a table of its own. */
 const BACKENDS: ReadonlyArray<{ adapter: SqlSessionStorageAdapter; url: string | undefined }> = [
 	{ adapter: "sqlite", url: "sqlite::memory:" },
-	{ adapter: "postgres", url: process.env.OMP_TEST_SQL_POSTGRES_URL || undefined },
+	{ adapter: "postgres", url: process.env.CONTINUUM_TEST_SQL_POSTGRES_URL || undefined },
 ];
 
 const WAITING_ENTRY = "entry recorded during the rewrite";
@@ -173,7 +173,7 @@ const WAITING_ENTRY = "entry recorded during the rewrite";
 /** A session of two stored turns whose SQL statements go through a {@link HeldSqlClient}. */
 async function openHeldSession(adapter: SqlSessionStorageAdapter, url: string) {
 	const raw = new SQL(url);
-	const table = `omp_rewrite_${Bun.randomUUIDv7().replaceAll("-", "").slice(-12)}`;
+	const table = `continuum_rewrite_${Bun.randomUUIDv7().replaceAll("-", "").slice(-12)}`;
 	const client = new HeldSqlClient(raw);
 	client.holdQueryPrefix = `UPDATE ${table} SET content`;
 	const close = async (): Promise<void> => {

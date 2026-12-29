@@ -63,8 +63,8 @@ export const VcsJjWorkspace = nativeBindings.VcsJjWorkspace ?? missingNativeClas
 export const VcsRepo = nativeBindings.VcsRepo ?? missingNativeClass("VcsRepo");
 
 // functions
-export const __ompInstallTokioRuntime = nativeBindings.__ompInstallTokioRuntime ?? missingNativeExport("__ompInstallTokioRuntime");
-export const __ompSetGrammarDir = nativeBindings.__ompSetGrammarDir ?? missingNativeExport("__ompSetGrammarDir");
+export const __continuumInstallTokioRuntime = nativeBindings.__continuumInstallTokioRuntime ?? missingNativeExport("__continuumInstallTokioRuntime");
+export const __continuumSetGrammarDir = nativeBindings.__continuumSetGrammarDir ?? missingNativeExport("__continuumSetGrammarDir");
 export const __piNativesBuildVersion = nativeBindings.__piNativesBuildVersion;
 export const agentCursorArt = nativeBindings.agentCursorArt ?? missingNativeExport("agentCursorArt");
 export const analyzeBashApproval = nativeBindings.analyzeBashApproval ?? missingNativeExport("analyzeBashApproval");

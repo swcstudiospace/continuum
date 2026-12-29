@@ -2,22 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CfgProtocolHandler, setCfgApprovalHost } from "@oh-my-pi/pi-coding-agent/internal-urls/cfg-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { type MCPAuthHandler, MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/mcp-command-controller";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { resolveAutoQaConsent, setAutoQaConsentHandler } from "@oh-my-pi/pi-coding-agent/tools/report-tool-issue";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CfgProtocolHandler, setCfgApprovalHost } from "@swcstudio/continuum-coding-agent/internal-urls/cfg-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { type MCPAuthHandler, MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { ExtensionUiController } from "@swcstudio/continuum-coding-agent/modes/controllers/extension-ui-controller";
+import { MCPCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/mcp-command-controller";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import {
+	resolveAutoQaConsent,
+	setAutoQaConsentHandler,
+} from "@swcstudio/continuum-coding-agent/tools/report-tool-issue";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
 import { disableStartupChrome, toolSession } from "./helpers/Ucodingagen27";
 import { initTheme } from "../src/ui/theme/service";
-import { getProjectDir, setProjectDir, Snowflake } from "@oh-my-pi/pi-utils";
-import * as utils from "@oh-my-pi/pi-utils";
+import { getProjectDir, setProjectDir, Snowflake } from "@swcstudio/continuum-utils";
+import * as utils from "@swcstudio/continuum-utils";
 import { createModeTerminal } from "./helpers/mode-terminal";
 import { createTestSession, type TestSessionContext } from "./utilities";
 
@@ -30,7 +33,7 @@ describe("cfg:// approval prompt wiring", () => {
 	let hangSelector = false;
 
 	beforeEach(async () => {
-		tmp = path.join(os.tmpdir(), `omp-cfg-timeout-${Snowflake.next()}`);
+		tmp = path.join(os.tmpdir(), `continuum-cfg-timeout-${Snowflake.next()}`);
 		await fs.mkdir(tmp, { recursive: true });
 		originalProject = getProjectDir();
 		setProjectDir(tmp);

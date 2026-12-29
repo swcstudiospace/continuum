@@ -243,7 +243,7 @@ async fn transmit(
 	stream: &platform::Stream,
 	commands: mpsc::Receiver<Command>,
 ) -> io::Result<()> {
-	omp_continuum::drive(commands, move |mut commands| async move {
+	continuum_kernel::drive(commands, move |mut commands| async move {
 		let Some(command) = commands.recv().await else {
 			return std::ops::ControlFlow::Break(Ok(()));
 		};
@@ -287,7 +287,7 @@ async fn receive(shared: &Arc<Shared>, stream: &platform::Stream) -> io::Result<
 	// snapshot on one route cannot hold up an unrelated writer's pre-write ACK.
 	let slots = Arc::new(Semaphore::new(OWNER_DELIVERIES));
 	let (budget, slots) = (&budget, &slots);
-	omp_continuum::drive((), move |()| async move {
+	continuum_kernel::drive((), move |()| async move {
 		match receive_frame(shared, stream, budget, slots).await {
 			Ok(()) => std::ops::ControlFlow::Continue(()),
 			Err(err) => std::ops::ControlFlow::Break(Err(err)),
@@ -351,7 +351,7 @@ async fn receive_frame(
 }
 
 async fn snapshot(shared: &Arc<Shared>, jobs: mpsc::Receiver<Delivery>) -> io::Result<()> {
-	omp_continuum::drive(jobs, move |mut jobs| async move {
+	continuum_kernel::drive(jobs, move |mut jobs| async move {
 		let Some(job) = jobs.recv().await else {
 			return std::ops::ControlFlow::Break(Ok(()));
 		};
@@ -376,15 +376,20 @@ async fn snapshot_delivery(shared: &Arc<Shared>, job: Delivery) -> io::Result<()
 		}
 		let body = &job.frame[job.body_at..];
 		let ack = match job.kind {
-			TOUCH => u8::from(omp_vfs::report_touch(&job.id, omp_vfs::decode_touch_path(body)?)),
+			TOUCH => {
+				u8::from(continuum_vfs::report_touch(&job.id, continuum_vfs::decode_touch_path(body)?))
+			},
 			FILTERED_TOUCH => {
-				match omp_vfs::report_filtered_touch(&job.id, omp_vfs::decode_touch_path(body)?) {
-					omp_vfs::TouchDisposition::Refused => 0,
-					omp_vfs::TouchDisposition::Handled => 1,
-					omp_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
+				match continuum_vfs::report_filtered_touch(
+					&job.id,
+					continuum_vfs::decode_touch_path(body)?,
+				) {
+					continuum_vfs::TouchDisposition::Refused => 0,
+					continuum_vfs::TouchDisposition::Handled => 1,
+					continuum_vfs::TouchDisposition::SkipParent => SKIP_PARENT,
 				}
 			},
-			CHANGES => u8::from(omp_vfs::report_touch_changes(&job.id, body)),
+			CHANGES => u8::from(continuum_vfs::report_touch_changes(&job.id, body)),
 			_ => unreachable!("validated delivery kind"),
 		};
 		(ack != 0).then_some((job.id, ack))
@@ -402,7 +407,7 @@ mod tests {
 		sync::mpsc as sync_channel,
 	};
 
-	use omp_vfs::{ChangeSink, Fs, TouchRoute};
+	use continuum_vfs::{ChangeSink, Fs, TouchRoute};
 
 	use super::*;
 

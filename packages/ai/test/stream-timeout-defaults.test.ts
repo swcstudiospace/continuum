@@ -6,13 +6,13 @@ import {
 	getStreamIdleTimeoutMs,
 	iterateWithIdleTimeout,
 	iterateWithTerminalGrace,
-} from "@oh-my-pi/pi-ai/utils/idle-iterator";
+} from "@swcstudio/continuum-ai/utils/idle-iterator";
 
 const ENV_KEYS = [
-	"PI_STREAM_IDLE_TIMEOUT_MS",
-	"PI_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-	"PI_STREAM_FIRST_EVENT_TIMEOUT_MS",
-	"PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS",
+	"CONTINUUM_STREAM_IDLE_TIMEOUT_MS",
+	"CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS",
+	"CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS",
+	"CONTINUUM_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS",
 ] as const;
 
 const originalEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};

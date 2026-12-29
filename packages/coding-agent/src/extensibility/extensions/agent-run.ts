@@ -13,7 +13,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AsyncJobManagerApi, AsyncJobRun } from "../../async/job-manager";
 import type { IrcBusApi, IrcReceiver } from "../../irc/bus";
 import { OPERATOR_SENDER_ID } from "../../irc/irc-types";
@@ -46,7 +46,7 @@ import type {
 	ExtensionAgentSpec,
 	ExtensionAgentStarted,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Session services `ctx.startAgent` needs beyond the job manager. */
 export interface ExtensionAgentAccess {

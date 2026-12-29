@@ -1,37 +1,40 @@
 import { afterEach, beforeAll, describe, expect, it, type Mock, vi } from "bun:test";
-import { type AssistantMessage, Effort, type ImageContent, type Message } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type AssistantMessage, Effort, type ImageContent, type Message } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BTW_INJECT_MESSAGE_TYPE, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BTW_INJECT_MESSAGE_TYPE, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import {
 	ASIDE_STALE_MS,
 	ASIDE_STALE_TURNS,
 	BtwController,
 	type BtwSpanMessage,
-} from "@oh-my-pi/pi-coding-agent/modes/controllers/btw-controller";
-import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
-import { cfgBtwInject, cfgSteeringTarget } from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/modes/controllers/btw-controller";
+import { flattenRichText, type RichText } from "@swcstudio/continuum-wire";
+import { cfgBtwInject, cfgSteeringTarget } from "@swcstudio/continuum-coding-agent/modes/settings";
 import { Composer } from "../../../src/ui/composer/composer";
 import { actionKey } from "../../../src/ui/keys/hints";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { BTW_INJECT_LABEL, BTW_INJECTED_LABEL } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/btw-inject";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import { BtwHistoryStore } from "@oh-my-pi/pi-coding-agent/session/btw-history";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { Shell, type TranscriptBlock } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { replaceTabs } from "@oh-my-pi/pi-coding-agent/utils/text-width";
-import { isSettled, isUiNode, jsx, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { KITTY_PLACEHOLDER } from "@oh-my-pi/pi-tui/driver/images/kitty";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import "@oh-my-pi/pi-coding-agent/ui/styles/messages/index";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import {
+	BTW_INJECT_LABEL,
+	BTW_INJECTED_LABEL,
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/btw-inject";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import { BtwHistoryStore } from "@swcstudio/continuum-coding-agent/session/btw-history";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { Shell, type TranscriptBlock } from "@swcstudio/continuum-coding-agent/ui/shell/index";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import { replaceTabs } from "@swcstudio/continuum-coding-agent/utils/text-width";
+import { isSettled, isUiNode, jsx, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { KITTY_PLACEHOLDER } from "@swcstudio/continuum-tui/driver/images/kitty";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import "@swcstudio/continuum-coding-agent/ui/styles/messages/index";
 import { DEFAULT_FIGURE_CELL, figureWorkSettled } from "../../../src/ui/transcript/figures";
 import { KITTY } from "../../ui/transcript/messages/harness";
 import {
@@ -236,7 +239,7 @@ async function ask(options: AskOptions = {}) {
 
 /** Runs `body` with a disk-backed session manager in a temp directory, cleaned up afterwards. */
 async function withManager(body: (manager: SessionManager) => Promise<void>): Promise<void> {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-btw-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-btw-"));
 	const manager = SessionManager.create(directory, directory);
 	try {
 		await body(manager);
@@ -282,7 +285,7 @@ describe("BtwController under Tern", () => {
 		expect(overlay.parent).toBe("layer");
 		// Nothing to list yet: the palette-sized sheet.
 		expect(overlay.p).toEqual({
-			role: "omp.overlay.btwHistory",
+			role: "continuum.overlay.btwHistory",
 			anchor: "center",
 			size: "md",
 			head: "BTW history",
@@ -303,7 +306,7 @@ describe("BtwController", () => {
 		const turn = answering();
 		const ctx = makeCtx(fakeSession(turn));
 		const mountAsk = (): UiNode => {
-			ctx.shell.dock.slot("ask").set(() => jsx("col", { role: "omp.overlay.approval" }));
+			ctx.shell.dock.slot("ask").set(() => jsx("col", { role: "continuum.overlay.approval" }));
 			return ctx.shell.dock.slot("ask").view() as UiNode;
 		};
 		const controller = track(new BtwController(ctx));
@@ -407,20 +410,20 @@ describe("BtwController", () => {
 			const opening = ui.node("col", "turn-0");
 			const followUp = ui.node("col", "turn-1");
 			expect(followUp.p.role).toBe(role);
-			expect(ui.children(opening).some(child => child.p.role === "omp.user.images")).toBe(false);
+			expect(ui.children(opening).some(child => child.p.role === "continuum.user.images")).toBe(false);
 			const [question, previews] = ui.children(followUp);
 			const spans = question?.p.spans as readonly { t: string }[] | undefined;
 			expect(spans?.map(span => span.t).join("") ?? question?.p.text).toMatch(/^Compare .*#1$/);
 			expect(previews?.c).toContain(ui.node("image").id);
 		};
-		checkTurns("omp.btw.aside.turn");
+		checkTurns("continuum.btw.aside.turn");
 		note.press("btw-fold");
 		note.press("btw-history");
-		checkTurns("omp.btw.turn");
+		checkTurns("continuum.btw.turn");
 		ctx.setShowImages(false);
 		expect(() => ui.node("image")).toThrow("No image");
 		ctx.setShowImages(true);
-		checkTurns("omp.btw.turn");
+		checkTurns("continuum.btw.turn");
 	});
 
 	it("shows the answer's image in the Tern note and history reader", async () => {
@@ -534,11 +537,11 @@ describe("BtwController", () => {
 
 		expect(controller.hasActiveRequest()).toBe(false);
 		// Only the head takes the click: one in the answer (reading, selecting) leaves the composer alone.
-		expect(note.clicks("btw-focus")).toEqual(["omp.btw.aside.head"]);
+		expect(note.clicks("btw-focus")).toEqual(["continuum.btw.aside.head"]);
 		note.press("btw-focus");
 		expect(controller.isFocused()).toBe(true);
 		expect(note.outside).toBe("btw-blur");
-		expect(note.clicks("btw-focus")).toEqual(["omp.btw.aside.head"]);
+		expect(note.clicks("btw-focus")).toEqual(["continuum.btw.aside.head"]);
 		expect(controller.hasActiveRequest()).toBe(true);
 		expect(controller.handleEscape()).toBe(true);
 		expect(controller.isFocused()).toBe(false);
@@ -596,7 +599,7 @@ describe("BtwController", () => {
 		const session = fakeSession(answering("Because."), { prompt });
 		const { ctx, controller } = await ask({ native: true, session, question: "Why?" });
 		const note = noteIn(ctx.shell);
-		expect(note.clicks("btw-steer")).toEqual(["omp.btw.aside.tool"]);
+		expect(note.clicks("btw-steer")).toEqual(["continuum.btw.aside.tool"]);
 		expect(note.menu).toContain("btw-steer");
 		note.press("btw-steer");
 		note.press("btw-steer");
@@ -1115,7 +1118,7 @@ describe("BtwController while working", () => {
 	/** The tone (rail color) of the card holding `needle`: `success` once its request reached main. */
 	const cardTone = (ctx: InteractiveModeContext, needle: string): string | undefined => {
 		const find = (node: UiNode): UiNode | undefined =>
-			(node.props() as { role?: string }).role === "omp.btw.aside"
+			(node.props() as { role?: string }).role === "continuum.btw.aside"
 				? node
 				: node.children().reduce<UiNode | undefined>((hit, child) => hit ?? find(child), undefined);
 		const nodes = ctx.shell.transcript.blocks().map(block => block.node);
@@ -2586,7 +2589,7 @@ describe("BtwController inject", () => {
 		const note = noteIn(ctx.shell);
 		expect(note.text()).toContain(BTW_INJECT_LABEL);
 		expect(note.menu).toContain("btw-inject");
-		expect(note.clicks("btw-inject")).toContain("omp.btw.inject.action");
+		expect(note.clicks("btw-inject")).toContain("continuum.btw.inject.action");
 		note.press("btw-inject");
 		note.press("btw-inject");
 		expect(session.prompt).toHaveBeenCalledTimes(1);

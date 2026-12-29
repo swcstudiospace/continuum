@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, expect, test } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { isSettled, type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { isSettled, type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";
 import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "../../../../src/session/messages";
 import { LIVE_DELEGATION_MESSAGE_TYPE } from "../../../../src/session/transcript/messages";
@@ -249,15 +249,15 @@ test.each(["answer", "tool call", "finalization"] as const)(
 				model={{ message, transient: true, finalized, hideThinking, thinkingRate: 12.5, now: () => now }}
 			/>
 		));
-		const reply = ui.surface().main.find(node => node.p.role === "omp.assistant")!;
+		const reply = ui.surface().main.find(node => node.p.role === "continuum.assistant")!;
 		const parts = () => ui.children(ui.get(reply.id));
-		expect(parts()).toMatchObject([{ k: "row", p: { role: "omp.thinking.live" } }]);
+		expect(parts()).toMatchObject([{ k: "row", p: { role: "continuum.thinking.live" } }]);
 		now = 1500;
 		const codeOnly = "```ts\nconst privateReasoning = true;\n```";
 		const reasoning: Content[] = [thought, { type: "thinking", thinking: codeOnly }];
 		message.set(assistant(reasoning, 20));
 		const progress = parts();
-		expect(progress).toMatchObject([{ k: "row", p: { role: "omp.thinking.live" } }]);
+		expect(progress).toMatchObject([{ k: "row", p: { role: "continuum.thinking.live" } }]);
 		expect(ui.children(progress[0]!)).toMatchObject([
 			{ k: "spinner" },
 			{ k: "text", p: { spans: [{ t: "Thinking…" }] } },
@@ -272,7 +272,7 @@ test.each(["answer", "tool call", "finalization"] as const)(
 			hideThinking.set(false);
 			expect(ui.node("md", "body").p.text).toContain(thought.thinking);
 			hideThinking.set(true);
-			expect(parts()).toMatchObject([{ k: "row", p: { role: "omp.thinking.live" } }]);
+			expect(parts()).toMatchObject([{ k: "row", p: { role: "continuum.thinking.live" } }]);
 			message.set(assistant([...reasoning, { type: "text", text: "Visible answer" }], 25));
 			expect(parts().map(node => node.p.text)).toEqual(["Visible answer"]);
 		} else {
@@ -304,10 +304,10 @@ test("Tern appends consecutive reasoning summaries to one live timeline and sett
 		{ type: "thinking", thinking: "<!-- -->" },
 	];
 	message.set(assistant(prefix, 15));
-	expect(sections().map(node => node.p.role)).toEqual(["omp.thinking.live"]);
+	expect(sections().map(node => node.p.role)).toEqual(["continuum.thinking.live"]);
 	message.set(assistant([...prefix, second], 22));
 	expect(sections().map(node => node.id)).toEqual([section.id]);
-	expect(ui.get(section.id).p).toMatchObject({ role: "omp.thinking.live", collapsed: false });
+	expect(ui.get(section.id).p).toMatchObject({ role: "continuum.thinking.live", collapsed: false });
 	expect(ui.get(body.id).p).toMatchObject({ text: "**Designing the server**\n\n**Choosing storage**", stream: true });
 
 	ui.send({ ev: "toggle", sf: ui.sf, id: section.id, collapsed: true });
@@ -315,7 +315,7 @@ test("Tern appends consecutive reasoning summaries to one live timeline and sett
 	expect(ui.get(section.id).p.collapsed).toBe(true);
 	finalized.set(true);
 	expect(sections().map(node => node.id)).toEqual([section.id]);
-	expect(ui.get(section.id).p).toMatchObject({ role: "omp.thinking", collapsed: true, took: 2050 });
+	expect(ui.get(section.id).p).toMatchObject({ role: "continuum.thinking", collapsed: true, took: 2050 });
 	expect(ui.get(body.id).p.stream).toBeFalsy();
 });
 
@@ -366,7 +366,7 @@ test("in Tern a streaming reply lifts its pictures as their tags close, side by 
 		<AssistantMessageBlock model={{ message, transient: true, finalized, renderEmbeds: true, now: () => 0 }} />
 	));
 	const gallery = ui.node("col", "embeds:t0.1");
-	expect(gallery.p.role).toBe("omp.embeds");
+	expect(gallery.p.role).toBe("continuum.embeds");
 	expect(ui.children(gallery).map(n => n.p.alt)).toEqual(["a"]);
 	// The tag still arriving shows nothing yet, not its source.
 	const shown = ui.children(ui.get(gallery.parent!)).map(n => n.id.slice(n.id.lastIndexOf("/") + 1));
@@ -378,8 +378,8 @@ test("in Tern a streaming reply lifts its pictures as their tags close, side by 
 	const grown = ui.node("col", "embeds:t0.1");
 	expect(grown.id).toBe(gallery.id);
 	expect(ui.children(grown).map(n => [n.k, n.p.role, n.p.alt])).toEqual([
-		["image", "omp.embed", "a"],
-		["image", "omp.embed", "b"],
+		["image", "continuum.embed", "a"],
+		["image", "continuum.embed", "b"],
 	]);
 	const streamed = [...grown.c];
 	finalized.set(true);

@@ -112,7 +112,7 @@ impl Units {
 		token: JobToken,
 	) -> Result<Option<Admission>, BString> {
 		match records.get(&token) {
-			Some(r) if r.cancelled => Err("omp: background job cancelled".into()),
+			Some(r) if r.cancelled => Err("continuum: background job cancelled".into()),
 			Some(r) if r.streams.is_some() => Ok(Some(r.origin)),
 			_ => Ok(None),
 		}
@@ -137,8 +137,10 @@ impl Units {
 				>= limit as usize
 		{
 			return Err(
-				format!("omp: background job limit reached ({limit}); wait for a job or cancel one")
-					.into(),
+				format!(
+					"continuum: background job limit reached ({limit}); wait for a job or cancel one"
+				)
+				.into(),
 			);
 		}
 		Ok(origin)
@@ -332,7 +334,7 @@ impl Units {
 		};
 		let mut targets = vec![root.info.token];
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at >= targets.len() {
 				return Some(());
 			}
@@ -361,7 +363,7 @@ impl Units {
 		}
 		// Still-live unpublished children have no observer of their own.
 		let mut retiring = vec![token];
-		omp_continuum::unfold(|| match retiring.pop() {
+		continuum_kernel::unfold(|| match retiring.pop() {
 			Some(parent) => {
 				if let Some(r) = records.get_mut(&parent) {
 					r.streams = None;
@@ -412,7 +414,7 @@ impl Units {
 		let family = self.family.clone();
 		runtime.spawn(async move {
 			let state = (streams, stop, family, BTreeMap::new(), None);
-			omp_continuum::drive(state, |(streams, stop, family, mut seen, mut last)| async move {
+			continuum_kernel::drive(state, |(streams, stop, family, mut seen, mut last)| async move {
 				// File indexing reads at most a bounded extent and never holds
 				// the unit registry lock or occupies the shell driver thread.
 				let taps = streams.clone();

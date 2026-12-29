@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, prompt } from "@oh-my-pi/pi-utils";
+import { getProjectAgentDir, prompt } from "@swcstudio/continuum-utils";
 import { invalidate as invalidateCapabilityCache } from "../../capability";
 import type { Rule } from "../../capability/rule";
 import omfgUserPrompt from "../../prompts/system/omfg-user.md" with { type: "text" };
@@ -16,7 +16,7 @@ import {
 	parseGeneratedRule,
 	validateParsedRuleAgainstAssistantHistory,
 } from "./omfg-rule";
-import { type Returned, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, iterateAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface OmfgRequest {
 	panel: OmfgPanelState;
@@ -36,8 +36,8 @@ interface GenerateCandidateOptions {
 type SaveCandidateResult = { kind: "saved" | "aborted" | "rejected" } | { kind: "amend"; feedback: string };
 
 const MAX_ATTEMPTS = 3;
-const PROJECT_OPTION = "This project (.omp/rules)";
-const GLOBAL_OPTION = "Global — all projects (~/.omp/agent/rules)";
+const PROJECT_OPTION = "This project (.continuum/rules)";
+const GLOBAL_OPTION = "Global — all projects (~/.continuum/agent/rules)";
 const AMEND_OPTION = "Amend with feedback…";
 /** Keep /omfg prompts in the composer slot: a picker sheet would cover the candidate rule above it. */
 const OMFG_DIALOG = { inline: true } as const;
@@ -284,7 +284,7 @@ export class OmfgController {
 					// a stale listing that would make `replaceTtsrRules` evict the live rule
 					// registered below (issue #10940 review). Invalidating the file clears its
 					// parent (rules dir); invalidating that dir clears its parent (the config dir)
-					// so a first-ever rule in a freshly created `.omp/rules` is still discovered.
+					// so a first-ever rule in a freshly created `.continuum/rules` is still discovered.
 					invalidateCapabilityCache(target.filePath);
 					invalidateCapabilityCache(path.dirname(target.filePath));
 					if (!this.#isActiveRequest(request)) return returning({ kind: "aborted" });
@@ -313,7 +313,7 @@ export class OmfgController {
 			};
 		}
 		return {
-			filePath: path.join(this.ctx.sessionManager.getCwd(), CONFIG_DIR_NAME, "rules", `${ruleName}.md`),
+			filePath: path.join(getProjectAgentDir(this.ctx.sessionManager.getCwd()), "rules", `${ruleName}.md`),
 			level: "project",
 		};
 	}

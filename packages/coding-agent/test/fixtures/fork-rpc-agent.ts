@@ -1,19 +1,19 @@
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { cfgAdvisorEnabled } from "@oh-my-pi/pi-coding-agent/advisor/settings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { cfgOffline } from "@oh-my-pi/pi-coding-agent/config/auxiliary-model-policy";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { runRpcMode } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { cfgExtendedContext } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgSttEnabled } from "@oh-my-pi/pi-coding-agent/stt/settings";
-import { cfgComputerEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { cfgAdvisorEnabled } from "@swcstudio/continuum-coding-agent/advisor/settings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { cfgOffline } from "@swcstudio/continuum-coding-agent/config/auxiliary-model-policy";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { EvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { runRpcMode } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { cfgExtendedContext } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgSttEnabled } from "@swcstudio/continuum-coding-agent/stt/settings";
+import { cfgComputerEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
 
 // Real RPC dispatch over a session persisted under the test's temp root; only model replies are scripted.
 // The root arrives as argv so storage can never land in an inherited cwd such as the repo checkout.

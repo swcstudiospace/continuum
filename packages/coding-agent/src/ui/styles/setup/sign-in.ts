@@ -1,6 +1,6 @@
-/** Setup sign-in scene (`omp.setup.sign-in`): the provider sheet with intro and outcome, or the login dialog. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+/** Setup sign-in scene (`continuum.setup.sign-in`): the provider sheet with intro and outcome, or the login dialog. */
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import { propsOf, roleOf } from "../panels/common";
 
 /** One status line under the sheet. */
@@ -11,7 +11,7 @@ export interface SignInLine {
 
 /** Terminal facts of the sign-in scene body. */
 export type SignInTerm = {
-	readonly role: "omp.setup.sign-in";
+	readonly role: "continuum.setup.sign-in";
 	readonly maxLines?: number;
 	/** Show the intro over the sheet. */
 	readonly intro: boolean;
@@ -23,12 +23,12 @@ const LIST_LEAD = "Pick a provider to sign in — you can connect more than one.
 /** Header rows of a standalone picker kept above a cut. */
 const PICKER_HEAD_ROWS = 3;
 
-defineRolePainter("col", "omp.setup.sign-in", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.sign-in", (node, cx): Block => {
 	const { term } = propsOf<{ term?: SignInTerm }>(node);
 	const child = node.children()[0];
 	if (!term || !child) return { rows: [] };
 	const max = term.maxLines;
-	if (roleOf(child) === "omp.login") return cx.paint(child, cx.width, max);
+	if (roleOf(child) === "continuum.login") return cx.paint(child, cx.width, max);
 	const content = cx.paint(child, cx.width).rows;
 	if (child.kind !== "col") {
 		if (max === undefined || content.length <= max) return { rows: content };

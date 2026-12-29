@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/capability";
-import { cfgDisabledProviders } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { refreshAgentDiscovery, TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { initializeWithSettings } from "@swcstudio/continuum-coding-agent/capability";
+import { cfgDisabledProviders } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgExtensions } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { refreshAgentDiscovery, TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { testAgent } from "../helpers/Ucodingagen10";
 
 const initial = discoveryResult("General-purpose task agent");
@@ -43,7 +43,7 @@ describe("TaskTool.create discovery memo", () => {
 
 	it.each([
 		["/tmp", [], 1, "General-purpose task agent"],
-		["/tmp/omp-memo-other", [], 2, "Refreshed task agent"],
+		["/tmp/continuum-memo-other", [], 2, "Refreshed task agent"],
 		["/tmp", ["/extensions/other"], 2, "Refreshed task agent"],
 	] as const)("keys discovery by cwd %s and extensions %j", async (cwd, extensions, scans, description) => {
 		const spy = discoverySequence();
@@ -69,7 +69,7 @@ describe("TaskTool.create discovery memo", () => {
 
 	it("reflects a runtime settings override through the live provider (no stale snapshot)", async () => {
 		const spy = discoverySequence();
-		const session = createSession("/tmp/omp-memo-live");
+		const session = createSession("/tmp/continuum-memo-live");
 
 		const before = await TaskTool.create(session);
 		expect(before.description).toContain("General-purpose task agent");
@@ -81,7 +81,7 @@ describe("TaskTool.create discovery memo", () => {
 	});
 
 	it("does not advertise a pending scan's agents after the discovery provider settings change", async () => {
-		const session = createSession("/tmp/omp-memo-provider-switch");
+		const session = createSession("/tmp/continuum-memo-provider-switch");
 		const release = initializeWithSettings(session.settings);
 		try {
 			const earlier = Promise.withResolvers<discoveryModule.DiscoveryResult>();
@@ -94,7 +94,7 @@ describe("TaskTool.create discovery memo", () => {
 				cwd: session.cwd,
 				effectiveExtensionRoots: session.effectiveExtensionRoots,
 			});
-			cfgDisabledProviders.override(session.settings, ["omp-plugins"]);
+			cfgDisabledProviders.override(session.settings, ["omp-plugins"]); // rename:keep
 			const current = TaskTool.create(session);
 			earlier.resolve(initial);
 			const [, tool] = await Promise.all([startup, current]);
@@ -109,7 +109,7 @@ describe("TaskTool.create discovery memo", () => {
 
 	it("publishes refreshed definitions to existing and future tools", async () => {
 		const spy = discoverySequence();
-		const session = createSession("/tmp/omp-memo-refresh");
+		const session = createSession("/tmp/continuum-memo-refresh");
 		const existing = await TaskTool.create(session);
 
 		expect(existing.description).toContain("General-purpose task agent");

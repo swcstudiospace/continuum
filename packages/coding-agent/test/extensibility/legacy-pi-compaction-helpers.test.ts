@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	calculateContextTokens,
 	estimateTokens,
@@ -7,7 +7,7 @@ import {
 	type SessionEntry,
 	sessionEntryToContextMessages,
 	serializeConversation,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-coding-agent-shim";
+} from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-coding-agent-shim";
 
 // Legacy package-root compaction exports pi extensions import: estimateTokens (#6583),
 // serializeConversation (#7403), calculateContextTokens (#10278), findCutPoint and
@@ -28,7 +28,7 @@ describe("legacy shim compaction helpers", () => {
 		);
 	});
 
-	// omp's findCutPoint takes a Tokenizer; a raw re-export would misread `startIndex` as it and throw.
+	// continuum's findCutPoint takes a Tokenizer; a raw re-export would misread `startIndex` as it and throw.
 	it("findCutPoint accepts the upstream tokenizer-less 4-arg call shape", () => {
 		const entries: SessionEntry[] = ["alpha", "beta"].map((content, i) => ({
 			type: "message",

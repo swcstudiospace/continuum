@@ -1,24 +1,24 @@
-import type { Api, Model, ModelSpec, RemoteCompactionConfig, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { isVertexExpressOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
-import { isRosterManagedModel, providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models";
-import { openrouterDecisionsBaseUrl } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
+import type { Api, Model, ModelSpec, RemoteCompactionConfig, ThinkingConfig } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { isVertexExpressOpenAIUrl } from "@swcstudio/continuum-catalog/hosts";
+import { isRosterManagedModel, providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { PROVIDER_DESCRIPTORS } from "@swcstudio/continuum-catalog/provider-models";
+import { openrouterDecisionsBaseUrl } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
 import {
 	apiServesKind,
 	type InputModality,
 	modelKind,
 	type ModelKind,
 	runnerApiKind,
-} from "@oh-my-pi/pi-catalog/types";
-import { STENCIL_PROVIDER, stencilModelBaseUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/types";
+import { STENCIL_PROVIDER, stencilModelBaseUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { createConfigHeaderResolver } from "./resolve-config-value";
 import { SPECIAL_MODEL_MANAGER_PROVIDER_IDS } from "./model-provider-discovery";
 import type { ModelOverride } from "./models-config-schema";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 /** Provider override config (baseUrl, headers, apiKey, compat, transport). */
 export interface ProviderOverride {
 	baseUrl?: string;

@@ -42,7 +42,7 @@ import { compileRequiredProbe, type RequiredProbe, scanPrefix } from "./scanner-
 import type { RegexStream } from "./stream";
 import { compileWideBlock } from "./wide-block";
 import { compileWideRun } from "./wide-run";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * A positive lookaround the whole pattern starts with, as an automaton marking

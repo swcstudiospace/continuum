@@ -1,5 +1,5 @@
 import type { SecurityLocation } from "./types";
-import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function canonicalize(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonicalize);

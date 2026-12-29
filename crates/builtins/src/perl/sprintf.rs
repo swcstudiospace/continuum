@@ -52,7 +52,7 @@ enum Parse {
 fn digits(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
 	let start = *i;
 	let mut n = 0usize;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match bytes.get(*i) {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match bytes.get(*i) {
 		Some(digit @ b'0'..=b'9') => {
 		n = n.checked_mul(10)
 			.and_then(|n| n.checked_add(usize::from(digit - b'0')))
@@ -79,7 +79,7 @@ fn parse(bytes: &[u8], mut i: usize) -> Result<Parse, String> {
 		None
 	};
 	let mut flags = Flags::default();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match bytes.get(i) {
 			Some(b'+') => flags.plus = true,
 			Some(b' ') => flags.space = true,
@@ -111,7 +111,7 @@ fn parse(bytes: &[u8], mut i: usize) -> Result<Parse, String> {
 	}
 	if width.is_none() {
 		if separator.is_some() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bytes.get(i) == Some(&b'0')) {
 					return Some(());
 				}
@@ -431,7 +431,7 @@ impl Output<'_> {
 		let mut scratch = [0; 64];
 		let mut start = scratch.len();
 		if number != 0 || self.precision != Some(0) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				start -= 1;
 				scratch[start] = alphabet[(number % base) as usize];
 				number /= base;
@@ -628,7 +628,7 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 	let (mut counted, mut char_count, mut was_utf8) = (0, 0, fmt_utf8);
 	let mut args = Arguments { values: args, current: 0, explicit: false, missing: false };
 	let mut literal = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match fmt.bytes[literal..].iter().position(|&b| b == b'%') {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match fmt.bytes[literal..].iter().position(|&b| b == b'%') {
 		Some(offset) => {
 		let percent = literal + offset;
 		append(&mut out, &fmt.bytes[literal..percent], fmt_utf8);
@@ -679,7 +679,7 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 		if conversion.separator.is_some() {
 			let s = value.as_deref().and_then(|v| cx.vector(v)).unwrap_or_else(|| string(value, cx, bytes));
 			let mut at = 0;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 				if !(at < s.bytes.len()) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}

@@ -2,8 +2,8 @@
 // serves files under that marker instead of reporting "no language server".
 import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { describeMissingServers, getServersForFile, loadConfig } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { describeMissingServers, getServersForFile, loadConfig } from "@swcstudio/continuum-coding-agent/lsp/config";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const SERVER = {
 	command: process.execPath,
@@ -19,9 +19,9 @@ describe("nested project roots", () => {
 	});
 
 	async function project(): Promise<string> {
-		tempDir = TempDir.createSync("omp-lsp-nested-root-");
+		tempDir = TempDir.createSync("continuum-lsp-nested-root-");
 		const root = tempDir.path();
-		await Bun.write(path.join(root, ".omp", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
+		await Bun.write(path.join(root, ".continuum", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
 		await Bun.write(path.join(root, "apps", "web", "xyz.project"), "");
 		await Bun.write(path.join(root, "apps", "web", "src", "main.xyz"), "");
 		await Bun.write(path.join(root, "scripts", "loose.xyz"), "");
@@ -61,18 +61,18 @@ describe("nested project roots", () => {
 		const root = await project();
 		await Bun.write(path.join(root, "xyz.project"), "");
 		const cwd = path.join(root, "scripts");
-		await Bun.write(path.join(cwd, ".omp", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
+		await Bun.write(path.join(cwd, ".continuum", "lsp.json"), JSON.stringify({ servers: { "xyz-ls": SERVER } }));
 		const config = loadConfig(cwd);
 
 		expect(getServersForFile(config, path.join(cwd, "loose.xyz")).map(([name]) => name)).toEqual(["xyz-ls"]);
 	});
 
 	test("serves a file outside the cwd once its project gains the server's marker", async () => {
-		tempDir = TempDir.createSync("omp-lsp-external-later-");
+		tempDir = TempDir.createSync("continuum-lsp-external-later-");
 		const root = tempDir.path();
 		const other = { command: process.execPath, fileTypes: [".abc"], rootMarkers: ["abc.project"] };
 		await Bun.write(
-			path.join(root, "session", ".omp", "lsp.json"),
+			path.join(root, "session", ".continuum", "lsp.json"),
 			JSON.stringify({ servers: { "xyz-ls": SERVER, "abc-ls": other } }),
 		);
 		await Bun.write(path.join(root, "checkout", "abc.project"), "");
@@ -86,11 +86,11 @@ describe("nested project roots", () => {
 	});
 
 	test("finds the marker above a file outside the cwd but never runs that project's local binary", async () => {
-		tempDir = TempDir.createSync("omp-lsp-external-root-");
+		tempDir = TempDir.createSync("continuum-lsp-external-root-");
 		const root = tempDir.path();
 		const server = { command: "xyz-ls", fileTypes: [".xyz"], rootMarkers: ["pyproject.toml"] };
 		await Bun.write(
-			path.join(root, "session", ".omp", "lsp.json"),
+			path.join(root, "session", ".continuum", "lsp.json"),
 			JSON.stringify({ servers: { "xyz-ls": server } }),
 		);
 		await Bun.write(path.join(root, "a", "pyproject.toml"), "");

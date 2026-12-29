@@ -1,12 +1,12 @@
 /**
- * Search engine for `omp wm-bench`.
+ * Search engine for `continuum wm-bench`.
  *
  * Each target runs independent fresh requests: first doubling list size until
  * the first non-pass (or `max`), then bisecting up to `refine` steps between
  * the largest passing size and first task failure to tighten the span estimate.
  */
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
+import type { ResolvedThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { errorMessage } from "@swcstudio/continuum-utils/type-guards";
 import {
 	type BenchRuntime,
 	type BenchTarget,
@@ -29,7 +29,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Whether a model achieved its span through direct attention or CoT scratchpad tokens. */
 export type RetrievalMode = "direct" | "cot";
@@ -273,7 +273,7 @@ async function runTarget(
 	const sessionId = options.randomSessionId();
 	const preflight = await options.runtime.modelRegistry.getApiKey(model, sessionId);
 	if (!preflight) {
-		const error = `No credentials for provider "${model.provider}". Run \`omp\` and use /login, or set the provider API key.`;
+		const error = `No credentials for provider "${model.provider}". Run \`continuum\` and use /login, or set the provider API key.`;
 		const failedAttempt: WmBenchAttempt = {
 			size: options.start,
 			phase: "double",

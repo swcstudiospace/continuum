@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { resolveAgentServiceTierOverride } from "@oh-my-pi/pi-coding-agent/config/service-tier";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { Model } from "@swcstudio/continuum-ai";
+import { resolveAgentServiceTierOverride } from "@swcstudio/continuum-coding-agent/config/service-tier";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	type ExtensionFactory,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir, withTimeout } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -49,7 +49,7 @@ const deferredCodexProviderExtension = providerExtension(
 	"deferred-model",
 );
 
-const originalNoTitle = Bun.env.PI_NO_TITLE;
+const originalNoTitle = Bun.env.CONTINUUM_NO_TITLE;
 const originalWebSocket = globalThis.WebSocket;
 
 class CapturingWebSocket {
@@ -136,8 +136,8 @@ describe.serial("createAgentSession resolveServiceTierByFamily", () => {
 	let tempDir: TempDir;
 
 	beforeEach(() => {
-		Bun.env.PI_NO_TITLE = "1";
-		tempDir = TempDir.createSync("omp-service-tier-");
+		Bun.env.CONTINUUM_NO_TITLE = "1";
+		tempDir = TempDir.createSync("continuum-service-tier-");
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			Object.assign(
 				async () => {
@@ -153,8 +153,8 @@ describe.serial("createAgentSession resolveServiceTierByFamily", () => {
 		vi.restoreAllMocks();
 		for (const authStorage of authStorages.splice(0)) authStorage.close();
 		tempDir.removeSync();
-		if (originalNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-		else Bun.env.PI_NO_TITLE = originalNoTitle;
+		if (originalNoTitle === undefined) delete Bun.env.CONTINUUM_NO_TITLE;
+		else Bun.env.CONTINUUM_NO_TITLE = originalNoTitle;
 	});
 
 	function sessionOptions(

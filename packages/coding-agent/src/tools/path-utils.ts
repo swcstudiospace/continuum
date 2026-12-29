@@ -1,4 +1,4 @@
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolTier } from "@swcstudio/continuum-agent-core";
 import { extractUriScheme } from "../internal-urls/parse";
 import { type LineRange } from "./line-ranges";
 import { isReadableUrlPath } from "./details/read";
@@ -11,8 +11,8 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as url from "node:url";
-import { glob } from "@oh-my-pi/pi-natives";
-import { msysTmpAlias } from "@oh-my-pi/pi-natives/path";
+import { glob } from "@swcstudio/continuum-natives";
+import { msysTmpAlias } from "@swcstudio/continuum-natives/path";
 import {
 	expandTilde,
 	hasFsCode,
@@ -24,7 +24,7 @@ import {
 	splitPathAndSel,
 	stripWindowsExtendedLengthPathPrefix,
 	windowsPathToWslMount,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { InternalUrlRouter } from "../internal-urls";
 import rootSearchRefusedTemplate from "../prompts/tools/root-search-refused.md" with { type: "text" };
 import { type InternalUrlFilesystem, joinUrlPath, UrlFsError } from "../internal-urls/url-filesystem";
@@ -41,7 +41,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -855,7 +855,7 @@ export async function splitDelimitedPathEntry(
 
 /**
  * Split a `;` list that names URLs alongside local paths
- * (`https://x;src/a.ts:1-20`, `omp://;Makefile:1-3`). Engages only when URL
+ * (`https://x;src/a.ts:1-20`, `continuum://;Makefile:1-3`). Engages only when URL
  * detection would otherwise claim the whole entry; everything else keeps the
  * normal image/sqlite/archive/literal ordering. Every part must be a URL (per
  * `isUrl`) or an existing literal path without glob characters, so a URL that

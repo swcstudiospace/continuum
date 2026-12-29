@@ -1,15 +1,15 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { defaultConvertToLlm } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { convertToLlm, LIVE_DELEGATION_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { buildSessionContext, type SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
+import { defaultConvertToLlm } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { convertToLlm, LIVE_DELEGATION_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import { buildSessionContext, type SessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
 import type {
 	CompactionEntry,
 	SessionEntry,
 	SessionMessageEntry,
-} from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-coding-agent/session/session-entries";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 
 const T = "2025-01-01T00:00:00Z";
 const usage = {

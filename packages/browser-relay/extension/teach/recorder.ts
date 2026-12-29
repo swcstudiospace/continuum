@@ -1,12 +1,12 @@
 import { OVERLAY_HOST_TAG, type TeachCommand, type TeachEvent } from "../messages";
 import { nameFor, roleFor, selectorFor } from "./element";
-import { type Returned, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const ACTIONABLE = "button, a[href], input, label, select, textarea, summary, [role], [contenteditable]";
 const TYPING_IDLE_MS = 450;
 
 declare global {
-	var __ompTeachRecorder: true | undefined;
+	var __continuumTeachRecorder: true | undefined;
 }
 
 type Step = TeachEvent["step"];
@@ -110,7 +110,7 @@ function install(): void {
 	const delivery = new Set<Promise<unknown>>();
 
 	function send(step: Step): void {
-		const message: TeachEvent = { omp: "teach-step", step };
+		const message: TeachEvent = { continuum: "teach-step", step };
 		const sent = chrome.runtime.sendMessage(message).catch(() => undefined);
 		delivery.add(sent);
 		void sent.then(() => delivery.delete(sent));
@@ -177,7 +177,7 @@ function install(): void {
 	}
 
 	chrome.runtime.onMessage.addListener((message: TeachCommand, _sender, respond) => {
-		if (message?.omp !== "teach") return false;
+		if (message?.continuum !== "teach") return false;
 		if (message.op === "start") {
 			if (!listeners) {
 				listeners = new AbortController();
@@ -204,7 +204,7 @@ function install(): void {
 	});
 }
 
-if (!globalThis.__ompTeachRecorder) {
-	globalThis.__ompTeachRecorder = true;
+if (!globalThis.__continuumTeachRecorder) {
+	globalThis.__continuumTeachRecorder = true;
 	install();
 }

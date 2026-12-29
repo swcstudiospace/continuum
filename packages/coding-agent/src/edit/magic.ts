@@ -8,7 +8,7 @@
  * file parsed, and committed atomically through the edit tool's `replace`
  * engine with a snapshot guard so concurrent external writes are refused.
  */
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import {
 	type Api,
 	type AssistantMessage,
@@ -20,13 +20,13 @@ import {
 	type Tool,
 	type ToolCall,
 	type ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import { parseCodeStatus } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-ai";
+import { parseCodeStatus } from "@swcstudio/continuum-natives";
 import { concreteThinkingLevel, toReasoningEffort } from "../thinking/levels";
 import type { EditToolDetails, EditToolPerFileResult } from "../tools/details/edit";
 import { splitMagicSections } from "./magic-sections";
 import { ToolError } from "../tools/tool-errors";
-import { isEnoent, logger, prompt, stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, prompt, stableStringifyJson } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { getModelMatchPreferences, resolveModelRoleValue, resolveRoleSelection } from "../config/model-resolver";
 import { journalCompletion } from "../session/model-usage-journal";
@@ -50,7 +50,7 @@ import { normalizeToLF, stripBom } from "./normalize";
 import type { ReplaceBatchParams } from "./schemas";
 import { cfgEditMagicModel } from "./settings";
 import { cfgToolsTextToolCalls } from "../session/context-settings";
-import { each, firstAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, firstAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum model turns for one file's edit session. */
 const MAX_TURNS = 12;

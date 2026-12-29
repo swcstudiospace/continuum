@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { selectRpcEntries } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-compat";
-import { RpcWordPredictor } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import type { TextPrediction } from "@oh-my-pi/pi-coding-agent/predict/client";
-import type { SessionEntry, SessionTreeNode } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { isRecord, readJsonl, TempDir } from "@oh-my-pi/pi-utils";
+import { selectRpcEntries } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-compat";
+import { RpcWordPredictor } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import type { TextPrediction } from "@swcstudio/continuum-coding-agent/predict/client";
+import type { SessionEntry, SessionTreeNode } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { isRecord, readJsonl, TempDir } from "@swcstudio/continuum-utils";
 import { userMessage } from "./helpers/agent-session-8";
 
 const chain = (count: number): SessionEntry[] =>
@@ -142,14 +142,14 @@ async function startRpcServer(sessionArgs: string[] = ["--no-session"]): Promise
 			env: {
 				PATH: Bun.env.PATH,
 				HOME: temp.join("home"),
-				PI_CODING_AGENT_DIR: temp.join("agent"),
+				CONTINUUM_CODING_AGENT_DIR: temp.join("agent"),
 				XDG_CONFIG_HOME: temp.join("config"),
 				XDG_DATA_HOME: temp.join("data"),
 				XDG_CACHE_HOME: temp.join("cache"),
 				CI: "true",
-				PI_NO_TITLE: "1",
+				CONTINUUM_NO_TITLE: "1",
 				// Test runtime: keeps the child off the OS keychain.
-				PI_TEST_RUNTIME: "1",
+				CONTINUUM_TEST_RUNTIME: "1",
 			},
 			stdin: "pipe",
 			stdout: "pipe",
@@ -353,7 +353,7 @@ describe("RPC Pi-compatible primitives (live server)", () => {
 		});
 		expect(await request({ type: "get_state", id: "state-off" })).toMatchObject({ data: { thinkingLevel: "off" } });
 
-		// Command discovery stays an OMP dialect: the Pi-spelled alias is not served (issue #6).
+		// Command discovery stays an CONTINUUM dialect: the Pi-spelled alias is not served (issue #6).
 		expect(await request({ type: "get_available_commands", id: "cmds-a" })).toMatchObject(
 			succeeded("cmds-a", "get_available_commands", { commands: expect.any(Array) }),
 		);

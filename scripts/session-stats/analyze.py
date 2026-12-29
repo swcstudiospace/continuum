@@ -7,7 +7,7 @@ Subcommands:
   edits       — edit-tool reliability audit (port of cmd_edits.rs)
   followups   — five hashline-edit detectors (port of cmd_followups.rs)
 
-Each subcommand reads from ~/.omp/stats.db. Run sync.py first.
+Each subcommand reads from ~/.continuum/stats.db. Run sync.py first.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from pathlib import Path
 
 from sloppy_history import colon_sloppy_verbs, is_colon_sloppy
 
-DB_PATH = Path.home() / ".omp" / "stats.db"
+DB_PATH = Path.home() / ".continuum" / "stats.db"
 
 
 # --------------------------------------------------------------------------- #

@@ -12,7 +12,7 @@ import { Fragment, type ReactNode, useId, useMemo, useState } from "react";
 import { formatCompact } from "../data/formatters";
 import type { ChartKind, ChartSeries, ReferenceLine, SlotMarker } from "./types";
 import { useWidth } from "./useWidth";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ChartProps {
 	/** Number of x positions; every series' `values` has this length. */

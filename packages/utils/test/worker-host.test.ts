@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { consumeWorkerInbox, installWorkerInbox, isWorkerHostSelector } from "../src/worker-host";
 
 it.each([
-	["__omp_worker_stats_sync", true],
+	["__continuum_worker_stats_sync", true],
 	["--version", false],
 	[undefined, false],
 ] as const)("recognizes worker-host selectors: %j", (arg, recognized) => {

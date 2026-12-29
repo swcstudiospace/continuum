@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, ProviderPayload } from "@oh-my-pi/pi-ai";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { getBlobsDir, isRecord, TempDir } from "@oh-my-pi/pi-utils";
-import { PRESERVE_KEY } from "@oh-my-pi/snapcompact";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, ProviderPayload } from "@swcstudio/continuum-ai";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { getBlobsDir, isRecord, TempDir } from "@swcstudio/continuum-utils";
+import { PRESERVE_KEY } from "@swcstudio/continuum-snapcompact";
 
 function assistant(content: AssistantMessage["content"], overrides: Partial<AssistantMessage> = {}): AssistantMessage {
 	return {

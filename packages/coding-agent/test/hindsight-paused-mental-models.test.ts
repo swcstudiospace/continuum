@@ -8,13 +8,13 @@ import {
 	HindsightApi,
 	type MentalModelListResponse,
 	type MentalModelSummary,
-} from "@oh-my-pi/pi-coding-agent/hindsight/client";
+} from "@swcstudio/continuum-coding-agent/hindsight/client";
 import {
 	MENTAL_MODEL_FIRST_TURN_DEADLINE_MS,
 	summarizeMentalModel,
-} from "@oh-my-pi/pi-coding-agent/hindsight/mental-models";
-import { HINDSIGHT_NOTICE_SOURCE, HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+} from "@swcstudio/continuum-coding-agent/hindsight/mental-models";
+import { HINDSIGHT_NOTICE_SOURCE, HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import { useSessionHarness } from "./helpers/agent-session-9";
 import { hindsightConfig } from "./helpers/Ucodingagen27";
 

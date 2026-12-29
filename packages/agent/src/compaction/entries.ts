@@ -1,4 +1,10 @@
-import type { ImageContent, Message, MessageAttribution, ServiceTierByFamily, TextContent } from "@oh-my-pi/pi-ai";
+import type {
+	ImageContent,
+	Message,
+	MessageAttribution,
+	ServiceTierByFamily,
+	TextContent,
+} from "@swcstudio/continuum-ai";
 import type { AgentMessage } from "../types";
 
 export interface SessionEntryBase {

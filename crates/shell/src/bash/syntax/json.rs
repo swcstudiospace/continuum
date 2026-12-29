@@ -902,12 +902,12 @@ mod shfmt {
 
 		/// Skip blanks, newlines, `\newline` and comments from `i`.
 		fn skip_ws(&self, mut i: u32) -> u32 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match self.at(i) {
 					b' ' | b'\t' | b'\n' => i += 1,
 					b'\\' if self.at(i + 1) == b'\n' => i += 2,
 					b'#' => {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !((i as usize) < self.src.len() && self.at(i) != b'\n') {
 								return Some(());
 							}
@@ -925,7 +925,7 @@ mod shfmt {
 		/// separators); `i` when not found.
 		fn find(&self, i: u32, kw: &[u8]) -> u32 {
 			let mut j = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				j = self.skip_ws(j);
 				if self
 					.src
@@ -945,7 +945,7 @@ mod shfmt {
 		/// End of the token text that ends right before `hi`, trimming blanks
 		/// and line continuations.
 		fn trim_back(&self, lo: u32, mut hi: u32) -> u32 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if hi <= lo {
 					return Some(());
 				}
@@ -1074,7 +1074,7 @@ mod shfmt {
 		/// line.
 		fn comment(&self, hash: u32) -> V {
 			let mut end = hash as usize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(end < self.src.len() && self.src[end] != b'\n') {
 					return Some(());
 				}
@@ -1102,7 +1102,7 @@ mod shfmt {
 				return Vec::new();
 			}
 			let mut found = Vec::new();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(start > floor as usize && start > 0) {
 					return Some(());
 				}
@@ -1134,7 +1134,7 @@ mod shfmt {
 		/// A comment after a statement on the same line.
 		fn comment_after(&self, end: u32) -> Option<V> {
 			let mut i = end as usize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < self.src.len() && matches!(self.src[i], b' ' | b'\t')) {
 					return Some(());
 				}
@@ -1322,7 +1322,7 @@ mod shfmt {
 
 		fn find_op(&self, lo: u32, op: &[u8]) -> u32 {
 			let mut i = lo;
-			if omp_continuum::unfold(|| {
+			if continuum_kernel::unfold(|| {
 				if (i as usize) >= self.src.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -1341,7 +1341,7 @@ mod shfmt {
 		/// Start of the line after the one containing `i`.
 		fn line_after(&self, i: u32) -> u32 {
 			let mut j = i as usize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(j < self.src.len() && self.src[j] != b'\n') {
 					return Some(());
 				}
@@ -1355,7 +1355,7 @@ mod shfmt {
 		/// delimiter text and the end of the delimiter line (without newline).
 		fn doc_end(&self, body: u32, delim: &[u8], strip: bool) -> (u32, u32) {
 			let mut i = body as usize;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if i >= self.src.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -1365,7 +1365,7 @@ mod shfmt {
 					.map_or(self.src.len(), |n| i + n);
 				let mut j = i;
 				if strip {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(j < end && self.src[j] == b'\t') {
 							return Some(());
 						}
@@ -1410,7 +1410,7 @@ mod shfmt {
 			};
 			if parts.last().is_some_and(lit_kind) {
 				let mut k = parts.len() - 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(k > 0 && parts.get(k - 1).is_some_and(lit_kind)) {
 						return Some(());
 					}
@@ -1816,7 +1816,7 @@ mod shfmt {
 		fn arith(&self, a: ArithText<'_>) -> Option<V> {
 			let span = a.span();
 			let mut lo = span.lo;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(lo < span.hi && matches!(self.at(lo), b' ' | b'\t' | b'\n')) {
 					return Some(());
 				}
@@ -1907,7 +1907,7 @@ mod shfmt {
 		/// Position of `op` written before `i` (skipping blanks).
 		fn find_back_op(&self, i: u32, op: &[u8]) -> u32 {
 			let mut j = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(j > 0 && matches!(self.at(j - 1), b' ' | b'\t' | b'\n')) {
 					return Some(());
 				}
@@ -2553,7 +2553,7 @@ impl PartScan<'_> {
 	}
 
 	fn skip_cont(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.at(self.i) == b'\\' && self.at(self.i + 1) == b'\n') {
 				return Some(());
 			}
@@ -2602,7 +2602,7 @@ impl PartScan<'_> {
 			Part::Comsub(c) => match c.kind() {
 				ComsubKind::Backtick => {
 					self.i += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(self.i < self.src.len() && self.at(self.i) != b'`') {
 							return Some(());
 						}
@@ -2657,14 +2657,14 @@ impl PartScan<'_> {
 			.last()
 			.map_or(self.i + 2, |it| it.and_or().span().hi as usize);
 		let mut j = start.max(self.i);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if j >= self.src.len() {
 				return Some(());
 			}
 			match self.at(j) {
 				b' ' | b'\t' | b'\n' | b';' | b'&' => j += 1,
 				b'#' => {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(j < self.src.len() && self.at(j) != b'\n') {
 							return Some(());
 						}
@@ -2686,7 +2686,7 @@ impl PartScan<'_> {
 	/// Move to just after the first `close` at or after `from`.
 	fn close_after(&mut self, from: usize, close: u8) {
 		let mut j = from.max(self.i);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(j < self.src.len() && self.at(j) != close) {
 				return Some(());
 			}

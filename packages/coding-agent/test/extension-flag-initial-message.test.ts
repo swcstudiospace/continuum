@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { applyExtensionFlags, type ExtensionFlagSink } from "@oh-my-pi/pi-coding-agent/cli/extension-flags";
-import { buildInitialMessage } from "@oh-my-pi/pi-coding-agent/cli/initial-message";
-import { aggregateExtensionFlags } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/flags";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { normalizeContinueSessionArgs } from "@oh-my-pi/pi-coding-agent/main";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { applyExtensionFlags, type ExtensionFlagSink } from "@swcstudio/continuum-coding-agent/cli/extension-flags";
+import { buildInitialMessage } from "@swcstudio/continuum-coding-agent/cli/initial-message";
+import { aggregateExtensionFlags } from "@swcstudio/continuum-coding-agent/extensibility/extensions/flags";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { normalizeContinueSessionArgs } from "@swcstudio/continuum-coding-agent/main";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 
 type Flags = Record<string, "boolean" | "string">;
 

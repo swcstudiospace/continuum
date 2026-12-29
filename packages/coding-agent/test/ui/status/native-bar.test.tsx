@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * What Tern is sent of the status line outside the composer facts: the settings screen's live
  * preview bar, and the glyphs the model chip embeds (the active preset's, so a Nerd Font run can
  * travel as an `icon` span).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createRoot, isUiNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
+import { createRoot, isUiNode, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
 import { StatusBarPreview } from "../../../src/ui/status/composer-facts";
 import type { StatusFacts } from "../../../src/ui/status/facts";
 import { effectiveStatusSettings, segmentView } from "../../../src/ui/status/segments";
@@ -29,7 +29,7 @@ describe("status bar preview for Tern", () => {
 		const { root, dispose } = preview(corpusStatusFacts());
 		try {
 			expect(root.kind).toBe("status");
-			expect((root.props() as { role?: string }).role).toBe("omp.status");
+			expect((root.props() as { role?: string }).role).toBe("continuum.status");
 			const segs = new Map(root.children().map(seg => [seg.key(), seg.props() as Record<string, unknown>]));
 			const priority = (key: string): number => {
 				const value = segs.get(key)?.priority;
@@ -54,10 +54,10 @@ describe("status bar preview for Tern", () => {
 		const { root, dispose } = preview({ ...corpusStatusFacts(), hooks: ["lint ok"] });
 		try {
 			expect(root.kind).toBe("col");
-			expect((root.props() as { role?: string }).role).toBe("omp.status.panel");
+			expect((root.props() as { role?: string }).role).toBe("continuum.status.panel");
 			const [bar, hook] = root.children();
 			expect(bar?.kind).toBe("status");
-			expect(hook?.props()).toMatchObject({ role: "omp.status.hook", text: "lint ok" });
+			expect(hook?.props()).toMatchObject({ role: "continuum.status.hook", text: "lint ok" });
 		} finally {
 			dispose();
 		}

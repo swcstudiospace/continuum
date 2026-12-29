@@ -4,11 +4,11 @@
  * the first run did: ACP clients only learn about it from those frames.
  */
 import { describe, expect, it, vi } from "bun:test";
-import type { AgentMessage, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { TaskToolDetails } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import type { AgentMessage, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import type { TaskToolDetails } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { mockDiscovery, taskResult, taskSession, testAgent, useJobManagers } from "../helpers/Ucodingagen10";
 import { fakeSession } from "../helpers/ucodingagen9";
 

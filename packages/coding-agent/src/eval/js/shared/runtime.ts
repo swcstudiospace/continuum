@@ -8,9 +8,9 @@ import * as util from "node:util";
 import * as vm from "node:vm";
 
 // Subpath imports only: the computer worker's readiness graph includes this runtime and must not
-// load pi_natives (verified under `--no-addons`); the `@oh-my-pi/pi-utils` barrel loads it eagerly.
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+// load continuum_natives (verified under `--no-addons`); the `@swcstudio/continuum-utils` barrel loads it eagerly.
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 
 import type { EvalTableColumn } from "../../../tools/details/eval";
 import { type EvalDisplayOutput, evalImageMetadata } from "../../types";
@@ -33,11 +33,11 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** The run's print sites (see {@link admitView}), kept on its hooks. */
 const kViewSites: unique symbol = Symbol("eval.viewSites");
-/** Values prelude helpers printed themselves, or were told to keep quiet, this run (see `__omp_skip_echo__`). */
+/** Values prelude helpers printed themselves, or were told to keep quiet, this run (see `__continuum_skip_echo__`). */
 const kEchoSkips: unique symbol = Symbol("eval.echoSkips");
 
 /**
@@ -101,7 +101,7 @@ export interface RuntimeOptions {
 	initialCwd: string;
 	sessionId: string;
 	/**
-	 * Extra globals installed alongside `__omp_helpers__` / prelude. Use for stable, lifetime-
+	 * Extra globals installed alongside `__continuum_helpers__` / prelude. Use for stable, lifetime-
 	 * of-the-worker bindings (e.g. browser's `page`, `browser`). Per-run scope should be set
 	 * via `setRunScope()` instead.
 	 */
@@ -122,7 +122,7 @@ const BASE64_STRICT_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const DECIMAL_CSV_RE = /^\d{1,3}(?:,\d{1,3})*$/;
 
 const PRELUDE_GLOBAL_KEYS = [
-	"__omp_tools__",
+	"__continuum_tools__",
 	"console",
 	"print",
 	"tool",
@@ -585,12 +585,12 @@ export class JsRuntime {
 		// init-failed instead of corrupting the active run.
 		assertCanUseGlobalOwner(this.#globalOwner, "initialize a JS runtime");
 		const injected: Record<string, unknown> = {
-			__omp_session__: this.#session,
+			__continuum_session__: this.#session,
 			// A previous runtime may still own its initialized prelude globals.
 			// This runtime needs its own console bridge, not the restored host console.
-			__omp_js_prelude_loaded__: false,
-			__omp_helpers__: this.helpers,
-			__omp_call_tool__: async (name: string, args: unknown, options?: { signal?: AbortSignal }) => {
+			__continuum_js_prelude_loaded__: false,
+			__continuum_helpers__: this.helpers,
+			__continuum_call_tool__: async (name: string, args: unknown, options?: { signal?: AbortSignal }) => {
 				const hooks = this.#activeHooks("tool");
 				if (!hooks) return undefined;
 				const signal = options?.signal instanceof AbortSignal ? options.signal : undefined;
@@ -598,13 +598,13 @@ export class JsRuntime {
 				signal?.throwIfAborted();
 				return surfaceBridgedToolImages(await hooks.callTool(name, args, signal), hooks);
 			},
-			__omp_prelude__: async (name: string, parameters: unknown) => {
+			__continuum_prelude__: async (name: string, parameters: unknown) => {
 				const hooks = this.#activeHooks("prelude");
 				if (!hooks) return undefined;
 				const payload = { name, parameters };
 				return surfaceBridgedToolImages(await hooks.callTool("__prelude__", payload), hooks);
 			},
-			__omp_import__: async (source: string, options?: ImportCallOptions) => {
+			__continuum_import__: async (source: string, options?: ImportCallOptions) => {
 				const filename = this.#activeFilename();
 				const baseDir = filename ? path.dirname(filename) : this.#activeCwd();
 				const resolved = await this.#moduleLoader.resolveForRun(baseDir, source);
@@ -612,29 +612,29 @@ export class JsRuntime {
 				const target = resolved.target;
 				return trackedBuiltin(target, options !== undefined ? await import(target, options) : await import(target));
 			},
-			__omp_import_from__: async (moduleUrl: string, source: string, options?: ImportCallOptions) => {
+			__continuum_import_from__: async (moduleUrl: string, source: string, options?: ImportCallOptions) => {
 				const resolved = await this.#moduleLoader.resolveForModule(moduleUrl, source, this.#activeCwd());
 				if (resolved.mode === "local") return resolved.value;
 				const target = resolved.target;
 				return trackedBuiltin(target, options !== undefined ? await import(target, options) : await import(target));
 			},
-			__omp_get_require__: (moduleUrl?: string) => this.#activeRequire(moduleUrl),
-			__omp_get_filename__: (moduleUrl?: string) => this.#moduleFilename(moduleUrl),
-			__omp_get_dirname__: (moduleUrl?: string) => this.#moduleDirname(moduleUrl),
-			__omp_emit_status__: (op: string, data: Record<string, unknown> = {}) => {
+			__continuum_get_require__: (moduleUrl?: string) => this.#activeRequire(moduleUrl),
+			__continuum_get_filename__: (moduleUrl?: string) => this.#moduleFilename(moduleUrl),
+			__continuum_get_dirname__: (moduleUrl?: string) => this.#moduleDirname(moduleUrl),
+			__continuum_emit_status__: (op: string, data: Record<string, unknown> = {}) => {
 				const event: JsStatusEvent = { op, ...data };
 				this.#activeHooks("emitStatus")?.onDisplay({ type: "status", event });
 			},
-			__omp_log__: (level: string, ...args: unknown[]) => {
+			__continuum_log__: (level: string, ...args: unknown[]) => {
 				const hooks = this.#activeHooks("log");
 				if (hooks) logConsoleArgs(level, args, hooks, callSite);
 			},
-			__omp_skip_echo__: <T>(value: T): T => {
+			__continuum_skip_echo__: <T>(value: T): T => {
 				const hooks = this.#activeHooks("skipEcho");
 				if (hooks) (hooks[kEchoSkips] ??= new Set()).add(value);
 				return value;
 			},
-			__omp_table__: (...args: unknown[]) => {
+			__continuum_table__: (...args: unknown[]) => {
 				const hooks = this.#activeHooks("table");
 				if (!hooks) return;
 				let buffer = "";
@@ -653,7 +653,7 @@ export class JsRuntime {
 				const table = parseConsoleTable(buffer);
 				if (table) hooks.onDisplay({ type: "view", text: buffer, view: table });
 			},
-			__omp_set_final_expr__: (value: unknown) => {
+			__continuum_set_final_expr__: (value: unknown) => {
 				const context = this.#als.getStore();
 				if (!context) {
 					logger.warn("js runtime final expression set outside an active run");

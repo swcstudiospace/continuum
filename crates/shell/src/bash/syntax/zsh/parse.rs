@@ -86,7 +86,7 @@ const fn is_dash(c: u8) -> bool {
 /// subscript token string.
 fn split_name(s: &[u8]) -> (Vec<u8>, Option<Vec<u8>>, usize) {
 	let mut p = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if p >= s.len() || matches!(at(s, p), INBRACK | b'=' | b'+') {
 			return Some(());
 		}
@@ -113,7 +113,7 @@ fn split_name(s: &[u8]) -> (Vec<u8>, Option<Vec<u8>>, usize) {
 pub(super) fn case_paren_pattern(s: &mut Vec<u8>) -> bool {
 	let mut i = 0;
 	let mut pct = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -125,7 +125,7 @@ pub(super) fn case_paren_pattern(s: &mut Vec<u8>) -> bool {
 		}
 		if pct == 1 {
 			if matches!(at(s, i), BAR | INPAR) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i + 1 < s.len() && iblank(at(s, i + 1))) {
 						return Some(());
 					}
@@ -134,7 +134,7 @@ pub(super) fn case_paren_pattern(s: &mut Vec<u8>) -> bool {
 				});
 			}
 			if matches!(at(s, i), BAR | OUTPAR) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i >= 1 && iblank(at(s, i - 1)) && (i < 2 || at(s, i - 2) != META)) {
 						return Some(());
 					}
@@ -247,7 +247,7 @@ impl Ctx<'_> {
 
 	/// Skips `SEPER` tokens.
 	fn skip_seps(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.lx.tok == T::Seper) {
 				return Some(());
 			}
@@ -310,8 +310,8 @@ impl Ctx<'_> {
 	/// zsh `par_event` (its tail recursion as a loop).
 	fn par_event(&mut self, endtok: T, items: Mark<shape::Item>) -> bool {
 		let mut first = true;
-		omp_continuum::unfold(|| {
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if !(self.lx.tok == T::Seper) {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -384,7 +384,7 @@ impl Ctx<'_> {
 
 	fn par_list_items(&mut self) -> Id<shape::List> {
 		let items = self.t.open();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.skip_seps();
 			let Some(and_or) = self.par_sublist() else {
 				return Some(());
@@ -393,7 +393,7 @@ impl Ctx<'_> {
 				let item = self.t.item(and_or, sep);
 				self.t.kid(items, item);
 				self.ps.incmdpos = true;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					self.zshlex();
 					if self.lx.tok != T::Seper {
 						return Some(());
@@ -429,7 +429,7 @@ impl Ctx<'_> {
 		self.t.kid(pipelines, first);
 		// zsh recurses with each `&&`/`||` on the cmdstack until it returns.
 		let mut pushed = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.lx.tok, T::Dbar | T::Damper)) {
 				return Some(());
 			}
@@ -509,7 +509,7 @@ impl Ctx<'_> {
 		let stages = self.t.open();
 		// zsh recurses with each `|`/`|&` on the cmdstack until it returns.
 		let mut pushed = 0usize;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let Some(c) = self.par_cmd(false) else {
 				if self.t.opened_len(stages) == 0 {
 					return Some(std::ops::ControlFlow::Break(None));
@@ -558,7 +558,7 @@ impl Ctx<'_> {
 
 	/// Redirections following a command.
 	fn trailing_redirs(&mut self, redirs: &mut Vec<Id<shape::Redir>>) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.lx.tok.is_redirop()) {
 				return Some(());
 			}
@@ -732,7 +732,7 @@ impl Ctx<'_> {
 		self.ps.incmdpos = true;
 		let ona = self.noaliases;
 		self.noaliases = true;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			vars.push(plain(&self.lx.buf));
 			self.zshlex();
 			if self.lx.tok != T::String || self.lx.buf == b"in" || sel {
@@ -749,7 +749,7 @@ impl Ctx<'_> {
 		}
 		self.noaliases = ona;
 		let posix_in = self.ps.isnewlin;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.ps.isnewlin == 0 {
 				return Some(());
 			}
@@ -817,7 +817,7 @@ impl Ctx<'_> {
 		self.noaliases = ona;
 		self.zshlex();
 		let arms = self.t.open();
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			self.skip_seps();
 			if self.lx.tok == T::Outbrace {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -843,7 +843,7 @@ impl Ctx<'_> {
 			if !skip_lex {
 				self.zshlex();
 			}
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				if self.lx.tok == T::Outpar {
 					let w = self.t.zword(&core::mem::take(&mut s.0), s.1);
 					self.t.kid(patterns, w);
@@ -921,7 +921,7 @@ impl Ctx<'_> {
 		// Each pass pushes `if`/`elif` (zsh pushes `elif` for `fi` and
 		// `else` too); every break (`Ok`) leaves one entry for the pop after
 		// the repetition, and `Err` is the result of a failed parse.
-		let xtok = match omp_continuum::unfold(|| {
+		let xtok = match continuum_kernel::unfold(|| {
 			let mut xtok = self.lx.tok;
 			self.cmdpush(if xtok == T::If { CS_IF } else { CS_ELIF });
 			if xtok == T::Fi {
@@ -1071,7 +1071,7 @@ impl Ctx<'_> {
 		self.zshlex();
 		if otok == T::Inbrace && self.lx.tok == T::String && self.lx.buf == b"always" {
 			self.ps.incmdpos = true;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				self.zshlex();
 				if self.lx.tok != T::Seper {
 					return Some(());
@@ -1150,7 +1150,7 @@ impl Ctx<'_> {
 			}
 		}
 		let mut names = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.lx.tok == T::String) {
 				return Some(());
 			}
@@ -1170,7 +1170,7 @@ impl Ctx<'_> {
 		let body = self.func_body(names.is_empty(), true)?;
 		if names.is_empty() {
 			let mut args = Vec::new();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.lx.tok == T::String) {
 					return Some(());
 				}
@@ -1268,7 +1268,7 @@ impl Ctx<'_> {
 		let mut argc = 0usize;
 		let mut sr = 0usize;
 		let mut typeset = false;
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			match self.lx.tok {
 				T::Nocorrect => {},
 				T::Envstring => {
@@ -1316,7 +1316,7 @@ impl Ctx<'_> {
 			return self.yyerr();
 		}
 		let mut func = None;
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match self.lx.tok {
 					T::String | T::Typeset => {
@@ -1445,7 +1445,7 @@ impl Ctx<'_> {
 						let body = body?;
 						if anon {
 							let mut args = Vec::new();
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(self.lx.tok == T::String || self.lx.tok.is_redirop()) {
 									return Some(());
 								}
@@ -1554,7 +1554,7 @@ impl Ctx<'_> {
 	/// zsh `par_wordlist`: `{ STRING }`.
 	fn par_wordlist(&mut self) -> Mark<shape::Word> {
 		let words = self.t.open();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.lx.tok == T::String) {
 				return Some(());
 			}
@@ -1569,7 +1569,7 @@ impl Ctx<'_> {
 	/// zsh `par_nl_wordlist`: `{ STRING | SEPER }`.
 	fn par_nl_wordlist(&mut self) -> Mark<shape::Word> {
 		let words = self.t.open();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.lx.tok, T::String | T::Seper)) {
 				return Some(());
 			}
@@ -1586,7 +1586,7 @@ impl Ctx<'_> {
 	/// [`Ctx::par_nl_wordlist`] as token strings with their spans.
 	fn par_nl_wordlist_tw(&mut self) -> Vec<Tw> {
 		let mut words = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.lx.tok, T::String | T::Seper)) {
 				return Some(());
 			}
@@ -1606,7 +1606,7 @@ impl Ctx<'_> {
 
 	/// `do condlex(); while (COND_SEP());`
 	fn cond_next(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.zshlex();
 			if !self.cond_sep() {
 				return Some(());
@@ -1627,7 +1627,7 @@ impl Ctx<'_> {
 	/// zsh `par_cond`: `cond_1 { SEPER } [ DBAR { SEPER } cond ]`.
 	fn par_cond(&mut self) -> Option<Id<shape::Cond>> {
 		let a = self.par_cond_1()?;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.cond_sep()) {
 				return Some(());
 			}
@@ -1636,7 +1636,7 @@ impl Ctx<'_> {
 		});
 		if self.lx.tok == T::Dbar {
 			self.zshlex();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.cond_sep()) {
 					return Some(());
 				}
@@ -1652,7 +1652,7 @@ impl Ctx<'_> {
 	/// zsh `par_cond_1`: `cond_2 { SEPER } [ DAMPER { SEPER } cond_1 ]`.
 	fn par_cond_1(&mut self) -> Option<Id<shape::Cond>> {
 		let a = self.par_cond_2()?;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.cond_sep()) {
 				return Some(());
 			}
@@ -1661,7 +1661,7 @@ impl Ctx<'_> {
 		});
 		if self.lx.tok == T::Damper {
 			self.zshlex();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.cond_sep()) {
 					return Some(());
 				}
@@ -1691,7 +1691,7 @@ impl Ctx<'_> {
 	/// STRING | STRING STRING | STRING ( INANG | OUTANG ) STRING`.
 	#[allow(clippy::cognitive_complexity, reason = "a direct port of zsh's par_cond_2")]
 	fn par_cond_2(&mut self) -> Option<Id<shape::Cond>> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.cond_sep()) {
 				return Some(());
 			}
@@ -1705,7 +1705,7 @@ impl Ctx<'_> {
 		}
 		if self.lx.tok == T::Inpar {
 			self.zshlex();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.cond_sep()) {
 					return Some(());
 				}
@@ -1713,7 +1713,7 @@ impl Ctx<'_> {
 				None
 			});
 			let r = self.nested_cond(Self::par_cond);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.cond_sep()) {
 					return Some(());
 				}
@@ -1742,7 +1742,7 @@ impl Ctx<'_> {
 		}
 		let s1 = s1.unwrap_or_default();
 		self.zshlex();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.cond_sep()) {
 				return Some(());
 			}
@@ -1781,7 +1781,7 @@ impl Ctx<'_> {
 			self.cond_next();
 			if self.lx.tok == T::String {
 				let mut l = vec![s2, s3];
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.lx.tok == T::String) {
 						return Some(());
 					}

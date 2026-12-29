@@ -1,8 +1,8 @@
-/** Covering dock slot (`col` `omp.dock.covering`): children drawn over the live transcript instead of taking room from it. */
-import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
+/** Covering dock slot (`col` `continuum.dock.covering`): children drawn over the live transcript instead of taking room from it. */
+import { defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
 
-defineRolePainter("col", "omp.dock.covering", (node, cx) => {
+defineRolePainter("col", "continuum.dock.covering", (node, cx) => {
 	const block = stack(
 		node.children().map(child => cx.paint(child, cx.width, cx.height)),
 		0,

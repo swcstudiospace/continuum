@@ -42,7 +42,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::{BlockingFs, OpenOptions};
+use continuum_vfs::{BlockingFs, OpenOptions};
 
 #[cfg(unix)]
 use crate::rsync::{consts::MAXPATHLEN, ids::effective_uid, tree::sys};
@@ -121,7 +121,7 @@ fn clean_in_place(buf: &mut Vec<u8>, flags: u32) -> Result<(), ()> {
 	} else if flags & CFN_REFUSE_DOT_DOT_DIRS != 0 && dot_dot_at(buf, 0) {
 		return Err(());
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(f < buf.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -152,7 +152,7 @@ fn clean_in_place(buf: &mut Vec<u8>, flags: u32) -> Result<(), ()> {
 					return None;
 				}
 				let mut s = last;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(s > limit as isize && buf[(s - 1) as usize] != b'/') {
 						return Some(());
 					}
@@ -168,7 +168,7 @@ fn clean_in_place(buf: &mut Vec<u8>, flags: u32) -> Result<(), ()> {
 			}
 		}
 		// Copy one element, through its trailing slash.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(f < buf.len()) {
 				return Some(());
 			}
@@ -256,7 +256,7 @@ pub(crate) fn sanitize_path_flags(
 	}
 	let drop_dot_dirs = !keep_dot_dirs;
 	if drop_dot_dirs {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p.starts_with(b"./")) {
 				return Some(());
 			}
@@ -266,7 +266,7 @@ pub(crate) fn sanitize_path_flags(
 	}
 	let mut start = out.len();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < p.len()) {
 			return Some(());
 		}
@@ -284,7 +284,7 @@ pub(crate) fn sanitize_path_flags(
 				if out.len() > start {
 					// Back up over the previous element (and its slash).
 					let mut s = out.len() - 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(s > start && out[s - 1] != b'/') {
 							return Some(());
 						}
@@ -298,7 +298,7 @@ pub(crate) fn sanitize_path_flags(
 			depth -= 1;
 			start = out.len() + 3;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < p.len()) {
 				return Some(());
 			}
@@ -351,12 +351,12 @@ pub(crate) fn unsafe_symlink(target: &[u8], link_name: &[u8]) -> bool {
 	// Only a leading run of "../" may climb; anything later could become
 	// unsafe once an earlier component is replaced by a symlink.
 	let mut rest = target;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(rest.starts_with(b"../")) {
 			return Some(());
 		}
 		rest = &rest[3..];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(rest.first() == Some(&b'/')) {
 				return Some(());
 			}
@@ -416,14 +416,14 @@ pub(crate) fn unsafe_symlink(target: &[u8], link_name: &[u8]) -> bool {
 /// final element (the text after the last slash).
 fn for_each_dir_element<'a>(path: &'a [u8], mut visit: impl FnMut(&'a [u8]) -> bool) -> &'a [u8] {
 	let mut pos = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'/', &path[pos..]) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memchr(b'/', &path[pos..]) {
 		Some(offset) => {
 		let slash = pos + offset;
 		if !visit(&path[pos..slash]) {
 			return Some(std::ops::ControlFlow::Break(b""));
 		}
 		let mut end = slash;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(path.get(end + 1) == Some(&b'/')) {
 				return Some(());
 			}
@@ -627,7 +627,7 @@ pub(crate) fn loop_error() -> io::Error {
 
 fn trim_root(root: &[u8]) -> &[u8] {
 	let mut root = root;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(root.len() > 1 && root.ends_with(b"/")) {
 			return Some(());
 		}
@@ -818,7 +818,7 @@ pub(crate) fn owner_walk_open(
 	}
 	let mut loops = OPERATOR_MAX_SYMLINKS;
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if !(!remaining.is_empty()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -962,7 +962,7 @@ pub(crate) fn open_operator_file(
 	fs: &BlockingFs,
 	path: &Path,
 	insecure: bool,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	open_operator_file_with(fs, path, &OperatorOpts { insecure, confine: None })
 }
 
@@ -971,7 +971,7 @@ pub(crate) fn open_operator_file_with(
 	fs: &BlockingFs,
 	path: &Path,
 	opts: &OperatorOpts<'_>,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	operator_open(fs, path, OpenKind::Read, opts)
 }
 
@@ -1022,7 +1022,7 @@ pub(crate) fn create_operator_file(
 	path: &Path,
 	append: bool,
 	insecure: bool,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	let mode = if append { 0o644 } else { 0o600 };
 	create_operator_file_with(fs, path, append, mode, &OperatorOpts { insecure, confine: None })
 }
@@ -1035,14 +1035,14 @@ pub(crate) fn create_operator_file_with(
 	append: bool,
 	mode: u32,
 	opts: &OperatorOpts<'_>,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	operator_open(fs, path, OpenKind::Create { append, mode }, opts)
 }
 
 /// Whether an opened `--read-batch` input may feed the protocol: a regular
 /// file or a FIFO (process substitution). Upstream otherwise prints
 /// "Batch file %s is neither a regular file nor a FIFO" and exits RERR_FILEIO.
-pub(crate) fn batch_input_ok(file: &omp_vfs::File) -> io::Result<bool> {
+pub(crate) fn batch_input_ok(file: &continuum_vfs::File) -> io::Result<bool> {
 	let kind = file.metadata()?.file_type();
 	Ok(kind.is_file() || kind.is_fifo())
 }
@@ -1052,7 +1052,7 @@ fn operator_open(
 	path: &Path,
 	kind: OpenKind,
 	opts: &OperatorOpts<'_>,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	if opts.insecure {
 		return fs.open_with(path, &kind.options());
 	}
@@ -1061,11 +1061,11 @@ fn operator_open(
 		let (flags, mode) = kind.flags();
 		let walk = OwnerWalk { confine: opts.confine, trusted: &trusted_owner };
 		let fd = owner_walk_open(path.as_os_str().as_bytes(), flags, mode, &walk)?;
-		return Ok(omp_vfs::File::from(std::fs::File::from(fd)));
+		return Ok(continuum_vfs::File::from(std::fs::File::from(fd)));
 	}
 	// Path-based: provider paths everywhere, and native paths on Windows.
-	// Mounted descriptors (`omp-descriptor://N`) are neither and open as-is.
-	if fs.is_native_local(path) || omp_vfs::is_virtual_path(path) {
+	// Mounted descriptors (`continuum-descriptor://N`) are neither and open as-is.
+	if fs.is_native_local(path) || continuum_vfs::is_virtual_path(path) {
 		virtual_owner_walk(fs, path, &trusted_owner)?;
 		if let Some(confine) = opts.confine {
 			check_confined(fs, path, confine, matches!(kind, OpenKind::Create { .. }))?;
@@ -1080,8 +1080,8 @@ fn check_confined(fs: &BlockingFs, path: &Path, confine: &Path, create: bool) ->
 	let resolved = match fs.canonicalize(path) {
 		Ok(resolved) => resolved,
 		Err(err) if create && err.kind() == io::ErrorKind::NotFound => {
-			let parent = omp_vfs::parent_path(path).ok_or(err)?;
-			let name = omp_vfs::file_name(path).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+			let parent = continuum_vfs::parent_path(path).ok_or(err)?;
+			let name = continuum_vfs::file_name(path).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
 			fs.canonicalize(parent)?.join::<&OsStr>(name.as_ref())
 		},
 		Err(err) => return Err(err),
@@ -1097,10 +1097,10 @@ fn check_confined(fs: &BlockingFs, path: &Path, confine: &Path, create: bool) ->
 pub(crate) fn virtual_owner_walk(fs: &BlockingFs, path: &Path, trusted: &dyn Fn(u32) -> bool) -> io::Result<()> {
 	let mut prefixes: Vec<PathBuf> = Vec::new();
 	let mut current = Some(path);
-	omp_continuum::unfold(|| match current {
+	continuum_kernel::unfold(|| match current {
 		Some(p) => {
 		prefixes.push(p.to_path_buf());
-		current = omp_vfs::parent_path(p).filter(|parent| parent.as_os_str().len() < p.as_os_str().len());
+		current = continuum_vfs::parent_path(p).filter(|parent| parent.as_os_str().len() < p.as_os_str().len());
 		None
 	}
 		_ => Some(()),

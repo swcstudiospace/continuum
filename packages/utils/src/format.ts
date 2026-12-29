@@ -1,4 +1,4 @@
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SEC = 1_000;
 const MIN = 60 * SEC;
@@ -112,7 +112,7 @@ export function flattenLine(text: string): string {
 
 /**
  * Truncate a string to maxLen characters, appending an ellipsis if truncated.
- * For display-width-aware truncation (terminals), use `truncate` from @oh-my-pi/pi-tui/text/width.
+ * For display-width-aware truncation (terminals), use `truncate` from @swcstudio/continuum-tui/text/width.
  */
 export function truncate(str: string, maxLen: number, ellipsis = "…"): string {
 	if (str.length <= maxLen) return str;

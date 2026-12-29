@@ -72,7 +72,7 @@ provider "kimi-code" {
 	// Moonshot list price only when discovery reports $0, so a future priced
 	// envelope keeps its real rates. `kimi-for-coding` is K2.8 Preview — no
 	// public API SKU exists yet, so it uses the K2.7 Code line rate.
-	// K3 bills cache writes at the default 5m TTL rate (omp never requests
+	// K3 bills cache writes at the default 5m TTL rate (continuum never requests
 	// 1h); K2.x SKUs have no cache-write charge.
 	// https://platform.kimi.ai/docs/guide/context-caching
 	models "k3" "k3-256k" {
@@ -99,7 +99,7 @@ provider "kimi-code" {
 			cache-write 4.0
 		}
 	}
-	// Official K3.2 Flash rates (5m cache-write tier, omp's default).
+	// Official K3.2 Flash rates (5m cache-write tier, continuum's default).
 	// https://www.kimi.ai/blog/kimi-k3-2-flash
 	models "k3.2-flash" {
 		cost-fallback {

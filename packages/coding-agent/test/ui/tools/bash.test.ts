@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { createRoot, isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { executeBash } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { createRoot, isUiNode, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import type { FleetView, JobRun } from "../../../src/ui/fleet/types";
 import { type BashArgs, bashPresenter } from "../../../src/ui/tools/bash";
 import { ToolBlock, ToolCall } from "../../../src/ui/transcript/tool-block";

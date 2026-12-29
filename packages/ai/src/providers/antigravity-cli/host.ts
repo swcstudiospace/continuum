@@ -1,10 +1,10 @@
 /**
- * One stateful agy ACP conversation across omp's per-step stream calls.
+ * One stateful agy ACP conversation across continuum's per-step stream calls.
  * MCP tool calls park between steps. A deadline cancels and drains the ACP
  * prompt before releasing its MCP response; the actual late result is sent
  * only in a subsequent prompt. Failed drains kill the process and reseed.
  */
-import { $which, isRecord, logger, stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { $which, isRecord, logger, stableStringifyJson } from "@swcstudio/continuum-utils";
 import type {
 	ContentBlock,
 	ClientSideConnection,
@@ -12,7 +12,7 @@ import type {
 	SessionConfigOption,
 	SessionNotification,
 	Usage as AgyUsage,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import type {
 	AntigravityCliCheckpoint,
 	Context,
@@ -58,7 +58,7 @@ import {
 	transcriptDigest,
 } from "./reconcile";
 import type { StepWriter } from "./step-writer";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const AGENT_NAME = "bridge";
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -169,7 +169,7 @@ interface Conversation {
 	id: string;
 	systemKey: string;
 	loaded: boolean;
-	/** omp model id the conversation was last configured for. */
+	/** continuum model id the conversation was last configured for. */
 	model?: string;
 	/** `model` value last sent to agy; differs from `model` for effort-suffixed rosters. */
 	agyModel?: string;
@@ -203,7 +203,7 @@ interface PendingCall {
 
 interface Turn {
 	conversationId: string;
-	/** omp model id the prompt ran on. */
+	/** continuum model id the prompt ran on. */
 	modelId: string;
 	response: PromiseWithResolvers<PromptResponse>;
 	stopped: PromiseWithResolvers<never>;
@@ -236,7 +236,7 @@ export class AgyHost implements ProviderSessionState {
 	/** Ledger entries already recorded on disk for a conversation. */
 	#recorded: { conversationId: string; entries: number } | undefined;
 	#pending: PendingCall | undefined;
-	/** Sibling calls from the parked call's model response, in agy's order; omp receives each as its own step. */
+	/** Sibling calls from the parked call's model response, in agy's order; continuum receives each as its own step. */
 	readonly #queued: PendingCall[] = [];
 	#step: ActiveStep | undefined;
 	#turn: Turn | undefined;
@@ -727,7 +727,7 @@ export class AgyHost implements ProviderSessionState {
 	}
 
 	/**
-	 * The conversation to load for `id`. A conversation this host created — or resumed for the same omp
+	 * The conversation to load for `id`. A conversation this host created — or resumed for the same continuum
 	 * session — in the current account directory loads in place, preserving its `cascade_id` and prompt
 	 * cache; a rotated account or another session sharing the transcript forks its own copy.
 	 */
@@ -1022,7 +1022,7 @@ export class AgyHost implements ProviderSessionState {
 		return undefined;
 	}
 
-	/** Publish `pending` as the step's tool call and hold its MCP request until omp returns the result. */
+	/** Publish `pending` as the step's tool call and hold its MCP request until continuum returns the result. */
 	#park(pending: PendingCall, step: ActiveStep): void {
 		const conversationId = this.#conversation?.id;
 		if (!conversationId) throw new Error("Antigravity CLI conversation is unavailable");
@@ -1035,7 +1035,7 @@ export class AgyHost implements ProviderSessionState {
 		step.writer.finish("toolUse", { type: "antigravityCli", conversationId, digest });
 		this.#commitLedger(conversationId, transcript, pending.call.id);
 		step.done.resolve();
-		// Its hold limit passed while queued; omp still runs it and agy receives the result in a new turn.
+		// Its hold limit passed while queued; continuum still runs it and agy receives the result in a new turn.
 		if (pending.expired) this.#detach(pending);
 	}
 
@@ -1144,7 +1144,7 @@ export class AgyHost implements ProviderSessionState {
 
 	/**
 	 * agy <1.5.14 retries quota failures itself and only reports each attempt as message text.
-	 * Stop its retry loop and surface a 429 so omp can rotate credentials or fall back.
+	 * Stop its retry loop and surface a 429 so continuum can rotate credentials or fall back.
 	 */
 	#rateLimited(detail: string): void {
 		const error = rateLimitError(detail);
@@ -1282,7 +1282,7 @@ function modelValues(options: SessionConfigOption[] | null | undefined): string[
 }
 
 /**
- * agy's `model` value for an omp model. Depending on sign-in, agy advertises
+ * agy's `model` value for an continuum model. Depending on sign-in, agy advertises
  * either bare ids with a separate `thought_level` or only effort-suffixed ids
  * such as `gemini-4-hydrogen-high` (#19638). The bare id is kept when agy offers
  * it; otherwise the requested effort's suffix, then the model's default level's,

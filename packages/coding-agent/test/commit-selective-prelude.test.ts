@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createContext, runInContext } from "node:vm";
-import { createCommitPrelude } from "@oh-my-pi/pi-coding-agent/commit/selective/prelude-definition";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import { executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
+import { createCommitPrelude } from "@swcstudio/continuum-coding-agent/commit/selective/prelude-definition";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import { executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
 import { evalToolSandbox, PYTHON_INTEGRATION } from "./helpers/codingagen-11";
 import { git, initRepo } from "./helpers/tcodingagen38";
 
@@ -165,11 +165,11 @@ function facade(diff: unknown = "patch") {
 	const calls: unknown[] = [];
 	const printed: unknown[] = [];
 	const context = createContext({
-		__omp_log__: (_level: string, text: unknown) => {
+		__continuum_log__: (_level: string, text: unknown) => {
 			printed.push(text);
 		},
-		__omp_skip_echo__: (value: unknown) => value,
-		__omp_prelude__: async (_name: string, parameters: { action: string }) => {
+		__continuum_skip_echo__: (value: unknown) => value,
+		__continuum_prelude__: async (_name: string, parameters: { action: string }) => {
 			calls.push(parameters);
 			if (parameters.action === "diff") return diff;
 			const text = "summary";

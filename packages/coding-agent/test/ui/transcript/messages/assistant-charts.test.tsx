@@ -1,17 +1,17 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Charts follow chartable tables in Tern and graphics-capable terminals.
  * A table still being written is not charted.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { isSettled, signal } from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { isSettled, signal } from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import {
 	chartFence,
 	lookupTableChart,

@@ -3,52 +3,55 @@
  * behind `ClientBridge.requestPermission`; regular file-editing tools keep their TUI no-approval behavior.
  */
 import { afterAll, afterEach, beforeAll, expect, it, spyOn } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool, type AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockHandler, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { callSessionTool } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { createMCPToolName } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import { createAcpClientBridge } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-client-bridge";
-import { mapAgentSessionEventToAcpSessionUpdates } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-event-mapper";
-import { AgentSideConnection, type AnyMessage, type RequestPermissionRequest } from "@oh-my-pi/pi-utils/acp";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool, type AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockHandler, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CursorExecHandlers } from "@swcstudio/continuum-coding-agent/cursor";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { callSessionTool } from "@swcstudio/continuum-coding-agent/eval/js/tool-bridge";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import { createMCPToolName } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import { createAcpClientBridge } from "@swcstudio/continuum-coding-agent/modes/acp/acp-client-bridge";
+import { mapAgentSessionEventToAcpSessionUpdates } from "@swcstudio/continuum-coding-agent/modes/acp/acp-event-mapper";
+import { AgentSideConnection, type AnyMessage, type RequestPermissionRequest } from "@swcstudio/continuum-utils/acp";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import type {
 	ClientBridge,
 	ClientBridgePermissionOption,
 	ClientBridgePermissionOutcome,
 	ClientBridgePermissionToolCall,
-} from "@oh-my-pi/pi-coding-agent/session/client-bridge";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/session/client-bridge";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	deobfuscateToolArguments,
 	obfuscateToolArguments,
 	obfuscateToolResult,
-} from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ApprovalBroker } from "@oh-my-pi/pi-coding-agent/tools/approval";
-import * as toolInterceptor from "@oh-my-pi/pi-coding-agent/tools/tool-interceptor";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { computerTurnInFlight, registerComputerController } from "@oh-my-pi/pi-coding-agent/tools/computer/supervisor";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
+} from "@swcstudio/continuum-coding-agent/secrets/message-transform";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ApprovalBroker } from "@swcstudio/continuum-coding-agent/tools/approval";
+import * as toolInterceptor from "@swcstudio/continuum-coding-agent/tools/tool-interceptor";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import {
+	computerTurnInFlight,
+	registerComputerController,
+} from "@swcstudio/continuum-coding-agent/tools/computer/supervisor";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
 import {
 	dispatchToolCommand,
 	resolveMountedToolCommandExecutable,
 	type ToolCommandState,
-} from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
-import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/tool-commands";
+import { TempDir, withTimeout } from "@swcstudio/continuum-utils";
 import { fixedAdvisorTools } from "./helpers/agent-session-setup";
 
 let tempDir: TempDir;
@@ -713,7 +716,7 @@ it.each(["loop", "cursor", "side"] as const)(
 			// A side call never reuses a card, so it opens its own and finishes it.
 			expect(bridge.requests).toEqual([
 				expect.objectContaining({
-					toolCallId: expect.stringMatching(/^omp-side:/),
+					toolCallId: expect.stringMatching(/^continuum-side:/),
 					title: canonical,
 					kind: "other",
 				}),
@@ -768,7 +771,7 @@ it("includes title and kind for a coordination write suppressed from the ACP too
 	expect(bridge.requests).toHaveLength(2);
 	expect(bridge.requests[0]!.toolCallId).toBe("ollama:0:write");
 	expect(bridge.requests[1]).toMatchObject({
-		toolCallId: expect.stringMatching(/^omp-side:/),
+		toolCallId: expect.stringMatching(/^continuum-side:/),
 		title: "Write",
 		kind: "other",
 		rawInput: { path: "agent://peer", content: "hello" },
@@ -965,7 +968,7 @@ it.each([
 	}
 	expect(bridge.requests).toHaveLength(1);
 	const wireId = bridge.requests[0]!.toolCallId;
-	expect(wireId).toStartWith("omp-side:");
+	expect(wireId).toStartWith("continuum-side:");
 	expect(bridge.requests[0]).toMatchObject({
 		title: kind === "coordination" ? "Write" : "write",
 		kind: "other",

@@ -4,11 +4,11 @@
  * on every host, and readers without one fall back to the rule for the wire
  * API carrying the request (`rules/providers/image-tokenization.kdl`).
  */
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { classifyModel } from "../identity";
 import { resolveCascade, resolveCascadeCatalogAxis } from "./cascade";
 import type { ModelIdentity } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** OpenAI image `detail` levels; `undefined` means the provider default (`auto`). */
 export type ImageDetail = "auto" | "low" | "high" | "original";

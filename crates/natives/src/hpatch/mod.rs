@@ -158,7 +158,8 @@ mod tests {
 
 	#[test]
 	fn applies_files_and_reports_io_errors() {
-		let dir = std::env::temp_dir().join(format!("pi-natives-hpatch-{}", std::process::id()));
+		let dir =
+			std::env::temp_dir().join(format!("continuum-natives-hpatch-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).expect("temp dir");
 		let old = dir.join("old");
 		let patch = dir.join("patch");

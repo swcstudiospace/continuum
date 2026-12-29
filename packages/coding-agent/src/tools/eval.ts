@@ -1,12 +1,17 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import { type } from "@swcstudio/continuum-schema";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+} from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import { formatBackgroundNotice, formatExitCodeNotice, formatTimeoutClampNotice } from "./details/bash";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
 import { shortenEmbeddedPaths, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
-import { isRecord, prompt, sanitizeText } from "@oh-my-pi/pi-utils";
+import { isRecord, prompt, sanitizeText } from "@swcstudio/continuum-utils";
 import { deriveEvalJobSlug, raceJobSettlement, resolveAutoBackgroundWaitMs } from "../async";
 import { LineJournal, runJobOutputs } from "../async/job-output";
 import { jsBackend, pythonBackend } from "../eval";
@@ -69,7 +74,7 @@ import { cfgTaskMaxRecursionDepth, perCallModelEnabled } from "../task/settings"
 import { getPerCallModelAdvertisement } from "../task/model-approval";
 import { shapeToolResult } from "../spotlight";
 import { cfgToolsMaxTimeout } from "./settings";
-import { BREAK, each, eachAsync, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Language tokens the eval tool accepts, in stable display order. */
 type EvalLanguageToken = "py" | "js";
@@ -196,10 +201,10 @@ async function resolveBackend(
 ): Promise<ExecutorBackend> {
 	const backends = resolveEvalBackends(session);
 	if (language === "js") {
-		if (!backends.js) throw new ToolError("JavaScript backend is disabled (PI_JS=0 or eval.js = false).");
+		if (!backends.js) throw new ToolError("JavaScript backend is disabled (CONTINUUM_JS=0 or eval.js = false).");
 		return jsBackend;
 	}
-	if (!backends.python) throw new ToolError("Python backend is disabled (PI_PY=0 or eval.py = false).");
+	if (!backends.python) throw new ToolError("Python backend is disabled (CONTINUUM_PY=0 or eval.py = false).");
 	const availability = await pythonBackend.checkAvailability(session, probeOpts);
 	throwIfAborted(probeOpts.signal);
 	if (availability.ok) return pythonBackend;

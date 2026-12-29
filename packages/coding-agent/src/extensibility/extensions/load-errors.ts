@@ -1,7 +1,7 @@
 import { replaceTabs, truncateToWidth } from "../../utils/text-width";
 import { shortenPath, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import type { LoadExtensionsResult } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Formats extension load failures for user-visible startup diagnostics. */
 export function formatExtensionLoadNotifications(errors: LoadExtensionsResult["errors"]): string[] {

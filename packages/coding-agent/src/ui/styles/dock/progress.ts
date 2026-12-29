@@ -1,16 +1,16 @@
 /**
- * Terminal look of a progress HUD row (`row` `omp.hud.progress`), docked
+ * Terminal look of a progress HUD row (`row` `continuum.hud.progress`), docked
  * right: the dim label, an 18-cell bar (`━` accent over `─` dim) when the
  * work has a size, then the tail; a tail that cannot fit gives way to its
  * short form. A judgment batch's tail is `12/40` (bold) ` · $0.031` (dim)
  * ` · 2 failed` (warning, ` +2!` when tight); a background compaction's its
  * run time.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { statusText } from "../../dock/progress";
 import { termOf } from "../messages/fill";
 
@@ -93,4 +93,4 @@ function paintProgressRow(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("row", "omp.hud.progress", paintProgressRow);
+defineRolePainter("row", "continuum.hud.progress", paintProgressRow);

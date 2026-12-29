@@ -1,12 +1,12 @@
 // Regression (#17059): Cursor's server builds its `<rules>` entry from
 // `requestContext.rules` only while `rootPromptMessagesJson` has no history. On a
 // history-bearing root it keeps the client's history verbatim, so a root without
-// its own `<rules>` entry lost omp's system prompt from the second turn on.
+// its own `<rules>` entry lost continuum's system prompt from the second turn on.
 import { describe, expect, it } from "bun:test";
-import { buildGrpcRequest } from "@oh-my-pi/pi-ai/providers/cursor";
-import type { AssistantMessage, Context, Message, Model } from "@oh-my-pi/pi-ai/types";
-import * as proto from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+import { buildGrpcRequest } from "@swcstudio/continuum-ai/providers/cursor";
+import type { AssistantMessage, Context, Message, Model } from "@swcstudio/continuum-ai/types";
+import * as proto from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create } from "@swcstudio/continuum-catalog/discovery/protobuf";
 import { modelFixture } from "./helpers/uai9";
 
 const model: Model<"cursor-agent"> = modelFixture({
@@ -19,7 +19,7 @@ const model: Model<"cursor-agent"> = modelFixture({
 	maxTokens: 32_000,
 });
 
-const systemPrompt = ["omp base prompt", "The project codeword is PERIWINKLE-4821."];
+const systemPrompt = ["continuum base prompt", "The project codeword is PERIWINKLE-4821."];
 
 const firstUser: Message = { role: "user", content: "Reply with just: hi", timestamp: 1 };
 const firstAnswer: AssistantMessage = {
@@ -59,9 +59,12 @@ describe("cursor system prompt on history-bearing roots", () => {
 		const root = await rootEntries({ systemPrompt, messages: [firstUser, firstAnswer, secondUser] });
 
 		expect(root).toEqual([
-			{ role: "system", content: "omp base prompt" },
+			{ role: "system", content: "continuum base prompt" },
 			{ role: "system", content: "The project codeword is PERIWINKLE-4821." },
-			{ role: "user", content: "<rules>\nomp base prompt\n\nThe project codeword is PERIWINKLE-4821.\n</rules>" },
+			{
+				role: "user",
+				content: "<rules>\ncontinuum base prompt\n\nThe project codeword is PERIWINKLE-4821.\n</rules>",
+			},
 			{ role: "user", content: [{ type: "text", text: "Reply with just: hi" }] },
 			{ role: "assistant", content: [{ type: "text", text: "hi" }] },
 		]);
@@ -71,7 +74,7 @@ describe("cursor system prompt on history-bearing roots", () => {
 		const root = await rootEntries({ systemPrompt, messages: [firstUser] });
 
 		expect(root).toEqual([
-			{ role: "system", content: "omp base prompt" },
+			{ role: "system", content: "continuum base prompt" },
 			{ role: "system", content: "The project codeword is PERIWINKLE-4821." },
 		]);
 	});

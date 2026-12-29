@@ -1,23 +1,24 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /**
- * OTEL_* values from OMP's own `.env` files stay out of `process.env`; the OpenTelemetry SDK only sees
- * them inside `withOmpOtelEnv` while constructing exporters. The exporter case guards that SDK assumption:
+ * OTEL_* values from CONTINUUM's own `.env` files stay out of `process.env`; the OpenTelemetry SDK only sees
+ * them inside `withContinuumOtelEnv` while constructing exporters. The exporter case guards that SDK assumption:
  * moving env reads to export time would silently export to the default endpoint without auth.
  */
 const probePath = path.join(import.meta.dir, "otel-env-window-probe.ts");
 const tempDirs: TempDir[] = [];
 
 // Every variable `dirs.ts` consults to pick the profile, agent dir or config/state roots. A probe child
-// must not inherit any of them from the developer's shell (e.g. OMP_PROFILE beats PI_PROFILE, and a
-// named profile ignores PI_CODING_AGENT_DIR), or it would read a different agent dir than its fixture.
+// must not inherit any of them from the developer's shell (e.g. CONTINUUM_PROFILE beats CONTINUUM_PROFILE, and a
+// named profile ignores CONTINUUM_CODING_AGENT_DIR), or it would read a different agent dir than its fixture.
 const DIR_RESOLUTION_ENV_RESET = {
-	OMP_PROFILE: undefined,
-	PI_PROFILE: undefined,
-	PI_CONFIG_DIR: undefined,
+	CONTINUUM_PROFILE: undefined,
+	OMP_PROFILE: undefined, // rename:keep
+	PI_PROFILE: undefined, // rename:keep
+	CONTINUUM_CONFIG_DIR: undefined,
 	XDG_DATA_HOME: undefined,
 	XDG_STATE_HOME: undefined,
 	XDG_CACHE_HOME: undefined,
@@ -50,7 +51,7 @@ async function runProbe(mode: ProbeMode, extraAgentEnv: string[] = []) {
 		},
 	});
 	try {
-		const tmp = TempDir.createSync("omp-otel-window-");
+		const tmp = TempDir.createSync("continuum-otel-window-");
 		tempDirs.push(tmp);
 		const home = tmp.path();
 		const agentDir = tmp.join("agent");
@@ -62,13 +63,13 @@ async function runProbe(mode: ProbeMode, extraAgentEnv: string[] = []) {
 				? "PLAIN_PROBE=1"
 				: [
 						`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:${server.port}/agent-file/v1/traces`,
-						"OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-omp-probe=from-agent-file-traces",
+						"OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-continuum-probe=from-agent-file-traces",
 						"OTEL_TRACES_EXPORTER=otlp",
 						`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:${server.port}/agent-file/v1/logs`,
-						"OTEL_EXPORTER_OTLP_LOGS_HEADERS=x-omp-probe=from-agent-file-logs",
+						"OTEL_EXPORTER_OTLP_LOGS_HEADERS=x-continuum-probe=from-agent-file-logs",
 						"OTEL_LOGS_EXPORTER=otlp",
 						`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://127.0.0.1:${server.port}/agent-file/v1/metrics`,
-						"OTEL_EXPORTER_OTLP_METRICS_HEADERS=x-omp-probe=from-agent-file-metrics",
+						"OTEL_EXPORTER_OTLP_METRICS_HEADERS=x-continuum-probe=from-agent-file-metrics",
 						"OTEL_METRICS_EXPORTER=otlp",
 						...extraAgentEnv,
 					].join("\n"),
@@ -83,7 +84,7 @@ async function runProbe(mode: ProbeMode, extraAgentEnv: string[] = []) {
 				),
 				HOME: home,
 				USERPROFILE: home,
-				PI_CODING_AGENT_DIR: agentDir,
+				CONTINUUM_CODING_AGENT_DIR: agentDir,
 				...DIR_RESOLUTION_ENV_RESET,
 			},
 			stdin: "ignore",
@@ -108,19 +109,19 @@ function requestsTo(requests: ReceivedRequest[], signalPath: string): ReceivedRe
 	return requests.filter(request => request.path === `/agent-file/v1/${signalPath}`);
 }
 
-describe("OMP-owned OTEL_* and the OpenTelemetry SDK", () => {
+describe("CONTINUUM-owned OTEL_* and the OpenTelemetry SDK", () => {
 	it("stays disabled when no OTLP endpoint is configured anywhere", async () => {
 		// Runs in a clean HOME/agent dir: the in-process private map is seeded from the developer's real .env files.
 		const { result } = await runProbe("gate");
 		expect(result.enabled).toBe(false);
 	}, 20_000);
 
-	it("an exporter built inside withOmpOtelEnv exports with the agent .env endpoint and headers", async () => {
+	it("an exporter built inside withContinuumOtelEnv exports with the agent .env endpoint and headers", async () => {
 		const { result, requests } = await runProbe("exporter");
 		expect(result.afterWindow).toEqual([]);
 		expect(requests).toHaveLength(1);
 		expect(requests[0].path).toBe("/agent-file/v1/traces");
-		expect(requests[0].headers["x-omp-probe"]).toBe("from-agent-file-traces");
+		expect(requests[0].headers["x-continuum-probe"]).toBe("from-agent-file-traces");
 	}, 20_000);
 
 	it("initTelemetryExport exports traces, logs and metrics from the agent .env without leaving OTEL_* in process.env", async () => {
@@ -135,7 +136,7 @@ describe("OMP-owned OTEL_* and the OpenTelemetry SDK", () => {
 			const signalRequests = requestsTo(requests, signal);
 			expect(signalRequests.length, signal).toBeGreaterThan(0);
 			for (const request of signalRequests) {
-				expect(request.headers["x-omp-probe"], signal).toBe(`from-agent-file-${signal}`);
+				expect(request.headers["x-continuum-probe"], signal).toBe(`from-agent-file-${signal}`);
 				expect(request.body, signal).toContain("user.email");
 				expect(request.body, signal).toContain("probe@example.test");
 				expect(request.body, signal).toContain("otel-env-window-probe");

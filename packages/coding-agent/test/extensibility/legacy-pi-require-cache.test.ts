@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import * as path from "node:path";
 import { useFixtureDirs } from "../helpers/tcodingagen27";
 
-const writeDir = useFixtureDirs("omp-require-cache-clear-");
+const writeDir = useFixtureDirs("continuum-require-cache-clear-");
 
 // #15799: `stealthy-require` deletes and restores every `require.cache` key; under Bun that also
 // unloaded host ES modules, so the next host import evaluated a second, uninitialized settings singleton.
@@ -26,7 +26,7 @@ it("keeps host modules loaded when extension CommonJS clears and restores requir
 		],
 		{
 			cwd: path.resolve(import.meta.dir, "../.."),
-			env: { ...process.env, PI_CODING_AGENT_DIR: path.join(dir, "agent") },
+			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(dir, "agent") },
 			stdout: "pipe",
 			stderr: "pipe",
 		},

@@ -9,7 +9,7 @@ import type {
 	RuntimeStore,
 } from "./types";
 import type { ExperimentResult, ExperimentState, MetricDef, MetricDirection, NumericMetricMap } from "./tool-details";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export function createExperimentState(): ExperimentState {
 	return {

@@ -8,14 +8,14 @@
  * width the pane was last painted at (the terminal look reports it through
  * {@link DiffPaneModel.measure}).
  */
-import { batch, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
-import { Highlighter, type HighlightedLine, prepareHighlighting } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
+import { batch, type ScrollRequest, signal, untrack } from "@swcstudio/continuum-tui";
+import { Highlighter, type HighlightedLine, prepareHighlighting } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
 import type { DiffDocument, HunkBlock } from "../../../cli/git-tui/model/diff-pane";
 import type { FileAssetSide, FileStreamUpdate } from "../../../cli/git-tui/model/state";
 import { type WrapSpan, wrapDiffLine } from "./diff-wrap";
 import { type DiffRow, displayLine } from "./document";
-import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How the pane presents the document. */
 export type ViewMode = "split" | "inline" | "hunk" | "file";

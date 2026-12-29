@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { OpenAICompat } from "@oh-my-pi/pi-catalog/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { searchOpenRouterGrounded } from "@oh-my-pi/pi-coding-agent/web/search/providers/openrouter";
-import { APP_TITLE, APP_URL } from "@oh-my-pi/pi-utils";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { OpenAICompat } from "@swcstudio/continuum-catalog/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { searchOpenRouterGrounded } from "@swcstudio/continuum-coding-agent/web/search/providers/openrouter";
+import { APP_TITLE, APP_URL } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const KEY = "selected-openrouter-key";

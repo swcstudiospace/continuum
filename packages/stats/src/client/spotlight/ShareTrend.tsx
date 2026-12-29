@@ -6,7 +6,7 @@ import { densify } from "../data/series";
 import type { SpotlightDashboardStats, SpotlightSharePoint, TimeRange } from "../types";
 import { Card } from "../ui";
 import { bucketNoun, formatShare } from "./meta";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Trailing buckets in each rolling share. */
 const ROLLING_WINDOW = 7;

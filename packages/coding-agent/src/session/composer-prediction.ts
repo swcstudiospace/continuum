@@ -1,10 +1,10 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { prompt, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { prompt, sanitizeText } from "@swcstudio/continuum-utils";
 import composerPredictionPrompt from "../prompts/system/composer-prediction-user.md" with { type: "text" };
 import { PLACEHOLDER_RE } from "../secrets/placeholder";
 import { shouldDisableReasoning, takesPerMessageEffort } from "../thinking/levels";
-import { type Break, type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Reply the prediction prompt asks for when the model has no confident guess. */
 export const COMPOSER_PREDICTION_SKIP_REPLY = "NO_PREDICTION";

@@ -4,16 +4,20 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout, spyOn } f
 declare const devicePixelRatio: number;
 declare const window: { open(url: string, target: string, features: string): unknown };
 
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	acquireBrowser,
 	type BrowserHandle,
 	holdBrowser,
 	type PuppeteerBrowserHandle,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { waitForDetached } from "@oh-my-pi/pi-coding-agent/tools/browser/selector-wait";
-import type { ReadyInfo, WorkerInbound, WorkerOutbound } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { waitForDetached } from "@swcstudio/continuum-coding-agent/tools/browser/selector-wait";
+import type {
+	ReadyInfo,
+	WorkerInbound,
+	WorkerOutbound,
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
 import {
 	acquireTab,
 	freezeTabsForOwner,
@@ -21,8 +25,8 @@ import {
 	initializeTabWorkerForTest,
 	releaseTab,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import type { CDPSession } from "puppeteer-core";
 import { chromiumAvailable, visibleBrowserAvailable } from "./chromium-probe";
 
@@ -30,8 +34,9 @@ setDefaultTimeout(45_000);
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 // Headful launches additionally need a display, and must never open a desktop window during ordinary runs:
-// the manual viewport smoke test runs only with OMP_TEST_VISIBLE_BROWSER=1.
-const VISIBLE_BROWSER_AVAILABLE = process.env.OMP_TEST_VISIBLE_BROWSER === "1" && (await visibleBrowserAvailable());
+// the manual viewport smoke test runs only with CONTINUUM_TEST_VISIBLE_BROWSER=1.
+const VISIBLE_BROWSER_AVAILABLE =
+	process.env.CONTINUUM_TEST_VISIBLE_BROWSER === "1" && (await visibleBrowserAvailable());
 
 // One headless Chromium for the file: every test opens and closes its own tabs, and none changes the browser in a
 // way another test reads.
@@ -147,8 +152,8 @@ class FakeStartupWorker {
 const initPayload = {
 	mode: "headless" as const,
 	browserWSEndpoint: "ws://127.0.0.1/devtools/browser/test",
-	safeDir: "/tmp/omp-puppeteer",
-	uploadDir: "/tmp/omp-uploads-test",
+	safeDir: "/tmp/continuum-puppeteer",
+	uploadDir: "/tmp/continuum-uploads-test",
 };
 
 describe("browser tab worker startup", () => {
@@ -186,7 +191,7 @@ describe("browser tab worker startup", () => {
 	});
 });
 
-describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
+describe.skipIf(!CHROMIUM_AVAILABLE)("CONTINUUM-owned browser evaluation", () => {
 	it("continues detached polling after a real document context replacement", async () => {
 		const page = await headless().browser.newPage();
 		const queried = Promise.withResolvers<void>();
@@ -304,7 +309,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 			{ url: html('<button id="first">First</button><button id="second">Second</button>') },
 			async name => {
 				const code = `
-				await tab.evaluate("globalThis.__ompPageMarker = 'main-world'");
+				await tab.evaluate("globalThis.__continuumPageMarker = 'main-world'");
 				const first = await tab.waitForSelector("#first");
 				const second = await tab.waitForSelector("#second");
 				const mainElement = await page.evaluateHandle(() => {
@@ -317,7 +322,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 				});
 				const evaluated = await tab.evaluate(
 					(a, b, existingElement, existingObject, plain) => ({
-						marker: globalThis.__ompPageMarker,
+						marker: globalThis.__continuumPageMarker,
 						texts: [a.textContent, b.textContent, existingElement.textContent],
 						mainValue: existingObject.value,
 						plain,
@@ -326,7 +331,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 				);
 				const callbackFailure = await tab.evaluate(() => { throw new Error("expected callback failure"); }, first, second)
 					.then(() => "", error => error.message);
-				const stringMarker = await tab.evaluate("globalThis.__ompPageMarker", first, second);
+				const stringMarker = await tab.evaluate("globalThis.__continuumPageMarker", first, second);
 				const handlesAfterward = [
 					await first.evaluate(element => element.textContent),
 					await second.evaluate(element => element.textContent),
@@ -351,7 +356,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 	});
 
 	const pageContractFixture = `<script>
-		globalThis.__ompPageMarker = 47;
+		globalThis.__continuumPageMarker = 47;
 		customElements.define("x-answer", class extends HTMLElement { get answer() { return 42; } });
 	</script><x-answer id="first"></x-answer><x-answer></x-answer>`;
 
@@ -359,16 +364,16 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 		[
 			"runs page evaluation methods and chained calls in the main world, and reports a missing $eval selector",
 			`const first = await page.$("#first");
-			const marker = await page.evaluateHandle(() => globalThis.__ompPageMarker);
+			const marker = await page.evaluateHandle(() => globalThis.__continuumPageMarker);
 			try {
 				return [
-					await page.evaluate(() => globalThis.__ompPageMarker),
-					await page.evaluate("globalThis.__ompPageMarker"),
+					await page.evaluate(() => globalThis.__continuumPageMarker),
+					await page.evaluate("globalThis.__continuumPageMarker"),
 					await marker.jsonValue(),
 					await page.evaluate(element => element.answer, first),
 					await page.$eval("#first", (element, add) => element.answer + add, 1),
 					await page.$$eval("x-answer", elements => elements.map(element => element.answer)),
-					await page.on("console", () => {}).evaluate(() => globalThis.__ompPageMarker),
+					await page.on("console", () => {}).evaluate(() => globalThis.__continuumPageMarker),
 					await page.evaluate(() => String(customElements)),
 					await page.$eval("#absent", element => element.answer).catch(error => error.message),
 				];
@@ -394,10 +399,10 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 		[
 			"observes a transient DOM mutation without leaking query bindings",
 			`const pending = page.waitForFunction(() => {
-				globalThis.__ompChecks = (globalThis.__ompChecks ?? 0) + 1;
+				globalThis.__continuumChecks = (globalThis.__continuumChecks ?? 0) + 1;
 				return document.querySelector("#flash")?.id;
 			}, { polling: "mutation" });
-			await page.waitForFunction(() => globalThis.__ompChecks >= 1);
+			await page.waitForFunction(() => globalThis.__continuumChecks >= 1);
 			await page.evaluate(() => {
 				const flash = document.createElement("i");
 				flash.id = "flash";
@@ -415,13 +420,13 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 			"runs numeric polling on the page interval",
 			`const clock = await page.createCDPSession();
 			await clock.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
-			const count = () => page.evaluate(() => globalThis.__ompNumericChecks);
+			const count = () => page.evaluate(() => globalThis.__continuumNumericChecks);
 			const pending = page.waitForFunction(() => {
-				globalThis.__ompNumericChecks = (globalThis.__ompNumericChecks ?? 0) + 1;
-				return globalThis.__ompNumericChecks === 3;
+				globalThis.__continuumNumericChecks = (globalThis.__continuumNumericChecks ?? 0) + 1;
+				return globalThis.__continuumNumericChecks === 3;
 			}, { polling: 17, timeout: 0 });
 			try {
-				await (await page.waitForFunction(() => globalThis.__ompNumericChecks >= 1, { polling: "mutation" })).dispose();
+				await (await page.waitForFunction(() => globalThis.__continuumNumericChecks >= 1, { polling: "mutation" })).dispose();
 				const checks = [await count()];
 				for (const budget of [16, 1, 17]) {
 					const elapsed = Promise.withResolvers();
@@ -450,20 +455,20 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 			const outcomes = [await page.waitForFunction(() => false, { signal: preAborted.signal }).then(() => false, error => error === reason)];
 			const frame = () => page.evaluate(() => new Promise(requestAnimationFrame));
 			for (const polling of ["raf", "mutation"]) {
-				await page.evaluate(() => { globalThis.__ompAbortChecks = 0; });
+				await page.evaluate(() => { globalThis.__continuumAbortChecks = 0; });
 				const controller = new AbortController();
 				const pending = page.waitForFunction(() => {
-					globalThis.__ompAbortChecks++;
+					globalThis.__continuumAbortChecks++;
 					return false;
 				}, { polling, timeout: 0, signal: controller.signal }).then(() => false, error => error === reason);
-				await page.waitForFunction(() => globalThis.__ompAbortChecks > 0);
+				await page.waitForFunction(() => globalThis.__continuumAbortChecks > 0);
 				controller.abort(reason);
 				outcomes.push(await pending);
 				await frame();
-				const before = await page.evaluate(() => globalThis.__ompAbortChecks);
+				const before = await page.evaluate(() => globalThis.__continuumAbortChecks);
 				await page.evaluate(() => { document.body.append(document.createElement("b")); });
 				await frame();
-				outcomes.push(before === await page.evaluate(() => globalThis.__ompAbortChecks));
+				outcomes.push(before === await page.evaluate(() => globalThis.__continuumAbortChecks));
 			}
 			return outcomes;`,
 			Array(5).fill(true),
@@ -537,7 +542,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 					if (cancellation === "signal") controller.abort();
 					return originalEvaluate.call(this, held => {
 						const { promise, resolve } = Promise.withResolvers();
-						globalThis.__ompTruthinessRelease = () => resolve(!!held);
+						globalThis.__continuumTruthinessRelease = () => resolve(!!held);
 						return promise;
 					}, ...args);
 				};
@@ -547,7 +552,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 					}).then(async handle => { await handle.dispose(); return "resolved"; }, error => error.name));
 				} finally {
 					realm.evaluate = originalEvaluate;
-					await originalEvaluate.call(realm, () => globalThis.__ompTruthinessRelease?.());
+					await originalEvaluate.call(realm, () => globalThis.__continuumTruthinessRelease?.());
 				}
 			}
 			return outcomes;`,
@@ -556,8 +561,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 		[
 			"accepts concise predicates despite page Promise and Boolean shims",
 			`await page.evaluate(() => {
-				globalThis.__ompOriginalPromise = Promise;
-				globalThis.__ompOriginalBoolean = Boolean;
+				globalThis.__continuumOriginalPromise = Promise;
+				globalThis.__continuumOriginalBoolean = Boolean;
 				class LegacyPromise extends Promise {}
 				Object.defineProperty(LegacyPromise, "withResolvers", { value: undefined });
 				globalThis.Promise = LegacyPromise;
@@ -567,8 +572,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 			try {
 				for (const polling of [100, "raf", "mutation"]) {
 					const method = polling === "raf"
-						? { ready() { return globalThis.__ompPageMarker; } }.ready
-						: new class { async ready() { return globalThis.__ompPageMarker; } }().ready;
+						? { ready() { return globalThis.__continuumPageMarker; } }.ready
+						: new class { async ready() { return globalThis.__continuumPageMarker; } }().ready;
 					const handle = await page.waitForFunction(method, { polling });
 					values.push(await handle.jsonValue());
 					await handle.dispose();
@@ -576,8 +581,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 				return values;
 			} finally {
 				await page.evaluate(() => {
-					globalThis.Promise = globalThis.__ompOriginalPromise;
-					globalThis.Boolean = globalThis.__ompOriginalBoolean;
+					globalThis.Promise = globalThis.__continuumOriginalPromise;
+					globalThis.Boolean = globalThis.__continuumOriginalBoolean;
 				});
 			}`,
 			[47, 47, 47],
@@ -585,9 +590,9 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 		[
 			"reports predicate rejection without a page unhandled rejection",
 			`await page.evaluate(() => {
-				globalThis.__ompUnhandledWaits = 0;
+				globalThis.__continuumUnhandledWaits = 0;
 				addEventListener("unhandledrejection", event => {
-					if (String(event.reason).includes("expected poller rejection")) globalThis.__ompUnhandledWaits++;
+					if (String(event.reason).includes("expected poller rejection")) globalThis.__continuumUnhandledWaits++;
 				});
 			});
 			const outcomes = [];
@@ -595,14 +600,14 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 				outcomes.push(await page.waitForFunction(() => { throw new Error("expected poller rejection"); }, { polling })
 					.then(() => "resolved", error => error.message));
 			}
-			return [...outcomes, await page.evaluate(() => globalThis.__ompUnhandledWaits)];`,
+			return [...outcomes, await page.evaluate(() => globalThis.__continuumUnhandledWaits)];`,
 			["expected poller rejection", "expected poller rejection", 0],
 		],
 		[
 			"retries a navigation context error without waiting for the polling interval",
 			`const handle = await page.waitForFunction(() => {
-				if (globalThis.__ompRetriedContext) return "retried";
-				globalThis.__ompRetriedContext = true;
+				if (globalThis.__continuumRetriedContext) return "retried";
+				globalThis.__continuumRetriedContext = true;
 				throw new Error("Execution context was destroyed, most likely because of a navigation.");
 			}, { polling: 5_000, timeout: 2_000 });
 			try { return await handle.jsonValue(); } finally { await handle.dispose(); }`,
@@ -647,7 +652,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser evaluation", () => {
 	});
 });
 
-describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser input", () => {
+describe.skipIf(!CHROMIUM_AVAILABLE)("CONTINUUM-owned browser input", () => {
 	it("clicks background tabs through selector, observed handle, and raw Puppeteer actions", async () => {
 		const fixture = `<button onclick="document.querySelector('output').textContent++">Increment</button><output>0</output>`;
 		await withTab({ url: html(fixture) }, async name => {
@@ -737,7 +742,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("OMP-owned browser input", () => {
 	});
 });
 
-describe("visible OMP-owned browser tabs", () => {
+describe("visible CONTINUUM-owned browser tabs", () => {
 	it.skipIf(!VISIBLE_BROWSER_AVAILABLE)(
 		"creates independent pages without pinning the resizable window viewport",
 		async () => {
@@ -754,7 +759,7 @@ describe("visible OMP-owned browser tabs", () => {
 				browser = await acquireBrowser({ kind: "headless", headless: false }, { cwd: process.cwd() });
 				if (!("browser" in browser)) throw new Error("Expected a Puppeteer browser");
 				const first = await open("a");
-				// Shared broker launches use --no-startup-window. Mirror that OMP-owned-only target set, but only after
+				// Shared broker launches use --no-startup-window. Mirror that CONTINUUM-owned-only target set, but only after
 				// the owned page exists: a headful Chromium quits when its last window closes.
 				for (const page of await browser.browser.pages()) {
 					if (page.url() !== first.url) await page.close();
@@ -1035,7 +1040,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser tabs whose renderer crashed", () =
 	});
 });
 
-describe.skipIf(!CHROMIUM_AVAILABLE)("closing an OMP-owned page", () => {
+describe.skipIf(!CHROMIUM_AVAILABLE)("closing an CONTINUUM-owned page", () => {
 	it("closes the page by id when its worker reports closed without closing it", async () => {
 		const name = `unconfirmed-close-${crypto.randomUUID()}`;
 		try {

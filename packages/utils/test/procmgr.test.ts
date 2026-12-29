@@ -7,7 +7,7 @@ import { getShellArgs, getShellConfig, isPosixShell, resolveWindowsShell } from 
 
 describe("getShellConfig", () => {
 	it("directs invalid custom shell paths to the canonical config file", () => {
-		const missingShell = path.join(os.tmpdir(), `omp-missing-shell-${process.pid}`, "bash");
+		const missingShell = path.join(os.tmpdir(), `continuum-missing-shell-${process.pid}`, "bash");
 		const configPath = path.join(getAgentDir(), MAIN_CONFIG_FILENAMES[0]);
 		expect(() => getShellConfig(missingShell)).toThrow(
 			`Custom shell path not found: ${missingShell}\nPlease update shellPath in ${configPath}`,
@@ -16,7 +16,7 @@ describe("getShellConfig", () => {
 
 	it("falls back to the default shell once a custom shell path is cleared", () => {
 		const defaultShell = getShellConfig().shell;
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-custom-shell-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-custom-shell-"));
 		try {
 			const customShell = path.join(dir, "bash");
 			fs.writeFileSync(customShell, "");
@@ -40,7 +40,7 @@ describe("refreshShellConfigCache", () => {
 	});
 
 	function tempProject(dotenv: string): string {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-refresh-project-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-refresh-project-"));
 		tempDirs.push(dir);
 		fs.writeFileSync(path.join(dir, ".env"), dotenv);
 		return dir;
@@ -73,21 +73,25 @@ describe("refreshShellConfigCache", () => {
 	it.skipIf(process.platform !== "linux")(
 		"keeps a launcher-exported value the project's dotenv file repeats, and drops dotenv-only values",
 		async () => {
-			const project = tempProject("OMP_REFRESH_SHARED=same\nOMP_REFRESH_DOTENV_ONLY=from-dotenv\n");
-			const result = await probe(project, { OMP_REFRESH_SHARED: "same", OMP_REFRESH_DOTENV_ONLY: undefined }, [
-				"refreshShellConfigCache();",
-				"const env = getShellConfig().env;",
-				"process.stdout.write(JSON.stringify({",
-				"  shared: env.OMP_REFRESH_SHARED ?? null,",
-				"  dotenvOnly: env.OMP_REFRESH_DOTENV_ONLY ?? null,",
-				"  loaded: process.env.OMP_REFRESH_DOTENV_ONLY ?? null,",
-				"}));",
-			]);
+			const project = tempProject("CONTINUUM_REFRESH_SHARED=same\nCONTINUUM_REFRESH_DOTENV_ONLY=from-dotenv\n");
+			const result = await probe(
+				project,
+				{ CONTINUUM_REFRESH_SHARED: "same", CONTINUUM_REFRESH_DOTENV_ONLY: undefined },
+				[
+					"refreshShellConfigCache();",
+					"const env = getShellConfig().env;",
+					"process.stdout.write(JSON.stringify({",
+					"  shared: env.CONTINUUM_REFRESH_SHARED ?? null,",
+					"  dotenvOnly: env.CONTINUUM_REFRESH_DOTENV_ONLY ?? null,",
+					"  loaded: process.env.CONTINUUM_REFRESH_DOTENV_ONLY ?? null,",
+					"}));",
+				],
+			);
 			expect(result).toEqual({ shared: "same", dotenvOnly: null, loaded: "from-dotenv" });
 		},
 	);
 
-	// `omp --cwd B` launched from A (or a move before the first bash command) changes
+	// `continuum --cwd B` launched from A (or a move before the first bash command) changes
 	// the project before any spawn environment is built; the values to filter are
 	// still the launch project's, which is where `process.env` got them from.
 	for (const [name, lines] of [
@@ -95,14 +99,14 @@ describe("refreshShellConfigCache", () => {
 		["a refresh", ["refreshShellConfigCache();", "const child = getShellConfig().env;"]],
 	] as const) {
 		it(`filters the launch project's dotenv values when the project moves before ${name}`, async () => {
-			const launch = tempProject("OMP_MOVE_ONLY_IN_LAUNCH=leak\n");
+			const launch = tempProject("CONTINUUM_MOVE_ONLY_IN_LAUNCH=leak\n");
 			const other = tempProject("");
-			const result = await probe(launch, { OMP_MOVE_ONLY_IN_LAUNCH: undefined }, [
+			const result = await probe(launch, { CONTINUUM_MOVE_ONLY_IN_LAUNCH: undefined }, [
 				`setProjectDir(${JSON.stringify(other)});`,
 				...lines,
 				"process.stdout.write(JSON.stringify({",
-				"  launch: child.OMP_MOVE_ONLY_IN_LAUNCH ?? null,",
-				"  loaded: process.env.OMP_MOVE_ONLY_IN_LAUNCH ?? null,",
+				"  launch: child.CONTINUUM_MOVE_ONLY_IN_LAUNCH ?? null,",
+				"  loaded: process.env.CONTINUUM_MOVE_ONLY_IN_LAUNCH ?? null,",
 				"}));",
 			]);
 			expect(result).toEqual({ launch: null, loaded: "leak" });
@@ -112,16 +116,16 @@ describe("refreshShellConfigCache", () => {
 	// A launch from the home directory pins the project current at the first build or
 	// refresh, as before the launch directory was recorded.
 	it("a launch from home keeps the lazy pin", async () => {
-		const home = tempProject("OMP_HOME_DOTENV=from-home\n");
+		const home = tempProject("CONTINUUM_HOME_DOTENV=from-home\n");
 		const scratch = path.join(home, "tmp");
 		fs.mkdirSync(scratch);
-		const other = tempProject("OMP_HOME_DOTENV=from-home\n");
-		const result = await probe(home, { HOME: home, USERPROFILE: home, OMP_HOME_DOTENV: undefined }, [
+		const other = tempProject("CONTINUUM_HOME_DOTENV=from-home\n");
+		const result = await probe(home, { HOME: home, USERPROFILE: home, CONTINUUM_HOME_DOTENV: undefined }, [
 			`setProjectDir(${JSON.stringify(scratch)});`,
-			"const first = getShellConfig().env.OMP_HOME_DOTENV ?? null;",
+			"const first = getShellConfig().env.CONTINUUM_HOME_DOTENV ?? null;",
 			`setProjectDir(${JSON.stringify(other)});`,
 			"refreshShellConfigCache();",
-			"const afterMove = getShellConfig().env.OMP_HOME_DOTENV ?? null;",
+			"const afterMove = getShellConfig().env.CONTINUUM_HOME_DOTENV ?? null;",
 			"process.stdout.write(JSON.stringify({ first, afterMove }));",
 		]);
 		expect(result).toEqual({ first: "from-home", afterMove: "from-home" });
@@ -144,10 +148,10 @@ it.each([
 it.each([
 	[String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, {}, ["-NoLogo", "-Command"]],
 	["/usr/bin/pwsh", {}, ["-NoLogo", "-Command"]],
-	["pwsh.exe", { PI_BASH_NO_LOGIN: "1" }, ["-NoLogo", "-NoProfile", "-Command"]],
+	["pwsh.exe", { CONTINUUM_BASH_NO_LOGIN: "1" }, ["-NoLogo", "-NoProfile", "-Command"]],
 	[String.raw`C:\Windows\System32\cmd.exe`, {}, ["/c"]],
 	["/bin/bash", {}, ["-l", "-c"]],
-	["/bin/bash", { PI_BASH_NO_LOGIN: "1" }, ["-c"]],
+	["/bin/bash", { CONTINUUM_BASH_NO_LOGIN: "1" }, ["-c"]],
 ] as const)("builds the invocation arguments for %s (%j)", (shell, env, args) => {
 	expect(getShellArgs(shell, env)).toEqual([...args]);
 });
@@ -166,7 +170,7 @@ describe("resolveWindowsShell", () => {
 		["USERPROFILE", "scoop/apps/git/current"],
 		["ProgramFiles", "Git"],
 	] as const)("discovers Git Bash via %s ahead of cmd.exe", (key, relative) => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-git-root-"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-git-root-"));
 		tempDirs.push(root);
 		const bash = path.join(root, relative, "bin", "bash.exe");
 		fs.mkdirSync(path.dirname(bash), { recursive: true });

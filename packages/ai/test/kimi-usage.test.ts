@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { UsageFetchContext, UsageFetchParams } from "@oh-my-pi/pi-ai/usage";
-import { kimiGlobalUsageProvider, kimiUsageProvider } from "@oh-my-pi/pi-ai/usage/kimi";
+import type { UsageFetchContext, UsageFetchParams } from "@swcstudio/continuum-ai/usage";
+import { kimiGlobalUsageProvider, kimiUsageProvider } from "@swcstudio/continuum-ai/usage/kimi";
 
 type Credential = UsageFetchParams["credential"];
 type Request = { url: string; authorization: string | null };

@@ -6,8 +6,8 @@
 import {
 	SessionSearch,
 	type SessionSelectorEntry,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/session-selector";
-import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/session-selector";
+import type { TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import { SessionSelector, type SessionSelectorProps } from "../../src/ui/overlays/pickers/session-selector";
 import { mountOverlay } from "./overlay-terminal";
 

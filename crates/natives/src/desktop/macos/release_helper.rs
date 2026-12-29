@@ -201,8 +201,8 @@ fn end_on_signal() {
 	unsafe { _exit(0) }
 }
 
-/// `omp_continuum::unfold`, restated: `build.rs` compiles this file on its own,
-/// without the workspace's dependencies.
+/// `continuum_kernel::unfold`, restated: `build.rs` compiles this file on its
+/// own, without the workspace's dependencies.
 fn unfold<R>(step: impl FnMut() -> Option<R>) -> R {
 	match std::iter::repeat_with(step).find_map(std::convert::identity) {
 		Some(value) => value,

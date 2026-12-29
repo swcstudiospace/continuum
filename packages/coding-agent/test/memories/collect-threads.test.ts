@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { collectThreads } from "@oh-my-pi/pi-coding-agent/memories";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { collectThreads } from "@swcstudio/continuum-coding-agent/memories";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 
 describe("collectThreads", () => {
 	let tempDir: string;
@@ -19,7 +19,7 @@ describe("collectThreads", () => {
 		(await collect(activeThreadId)).map(t => [t.id, t.cwd, t.sourceKind]).sort();
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-collect-threads-test-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-collect-threads-test-"));
 	});
 
 	afterEach(async () => {

@@ -148,7 +148,7 @@ It's currently 11.4°C in London.
 
 ## Selection
 
-Set `tools.format` to `gemini` to force this owned dialect. The default `auto` uses native tools unless `supportsTools === false`, then selects the model-class dialect (unknown classes fall back to GLM). `preferredDialect` maps the Gemini class to `gemini` and the Gemma class to `gemma`, without a Gemma-version split. `PI_DIALECT=gemini` is a fallback when the agent's configured resolver returns no owned dialect; an explicit owned setting takes precedence.
+Set `tools.format` to `gemini` to force this owned dialect. The default `auto` uses native tools unless `supportsTools === false`, then selects the model-class dialect (unknown classes fall back to GLM). `preferredDialect` maps the Gemini class to `gemini` and the Gemma class to `gemma`, without a Gemma-version split. `CONTINUUM_DIALECT=gemini` is a fallback when the agent's configured resolver returns no owned dialect; an explicit owned setting takes precedence.
 
 With tools present, owned mode appends the catalog/guide to the system prompt, rewrites call/result history, and omits native tools and `tool_choice` from the provider request.
 

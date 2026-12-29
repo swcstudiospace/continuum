@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::File;
+use continuum_vfs::File;
 use uucore::{display::Quotable, i18n::charmap::mb_char_len};
 
 use crate::host::{Host, Stdin, Utility, format_usage, matches_parser, os_bytes, strip_errno};
@@ -149,7 +149,7 @@ fn paste(
 	if serial {
 		IntoIterator::into_iter(&mut sources).try_for_each(|source| -> Result<(), String> {
 			output.clear();
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 				if source.read_until(line_ending, &mut output).map_err(|err| strip_errno(&err))?
 					== 0
 				{
@@ -166,7 +166,7 @@ fn paste(
 		})?;
 	} else {
 		let mut eof = vec![false; source_count];
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 			output.clear();
 			let mut eof_count = 0;
 			sources.iter_mut().enumerate().try_for_each(|(i, source)| -> Result<(), String> {
@@ -206,7 +206,7 @@ fn write_single_input_source(
 	let mut buffer = [0_u8; 8192];
 	let mut has_data = false;
 	let mut last_byte = line_ending;
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		let count = source.read(&mut buffer)?;
 		if count == 0 {
 			return Ok(std::ops::ControlFlow::Break(()));
@@ -231,7 +231,7 @@ fn parse_delimiters(delimiters: &OsString) -> Result<Box<[Box<[u8]>]>, String> {
 	})?;
 	let mut result = Vec::<Box<[u8]>>::with_capacity(bytes.len());
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < bytes.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

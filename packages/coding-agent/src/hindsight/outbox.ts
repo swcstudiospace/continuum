@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger, sanitizeText, tryAcquireFileLock, withFileLock } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, sanitizeText, tryAcquireFileLock, withFileLock } from "@swcstudio/continuum-utils";
 import type { MemoryWriteScope } from "../memory-backend/global-scope";
 import { redactMemorySecrets } from "../memory-backend/redact";
 import { writeFileAtomically } from "../utils/atomic-file";
@@ -14,7 +14,7 @@ import {
 	firstAsync,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const QUARANTINE_DIR = "quarantine";
 /** Undelivered events older than this are quarantined, so a destination no session drains anymore cannot keep them forever. */
@@ -24,7 +24,8 @@ const QUARANTINE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Undelivered events per destination; past it, writes fail instead of evicting. */
 const MAX_EVENTS = 1000;
 const BATCH_SIZE = 16;
-const EVENT_FILE = /^omp-retain-[a-f0-9]{32}\.json$/;
+// Also matches retains queued by earlier releases, so they are still delivered.
+const EVENT_FILE = /^(?:continuum|omp)-retain-[a-f0-9]{32}\.json$/; // rename:keep
 /** The destination's next publication sequence, written under the queue lock before the events it numbers. */
 const SEQUENCE_FILE = "sequence";
 /** Statuses that refuse the request body itself; every other failure is retried. */
@@ -366,7 +367,7 @@ export class HindsightOutbox {
 		const identity = JSON.stringify([call.sessionId, call.toolCallId, index, scope, context, content]);
 		return {
 			version: 1,
-			id: `omp-retain-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 32)}`,
+			id: `continuum-retain-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 32)}`,
 			scope,
 			tags: scope === "global" ? [] : (call.tags ?? []).map(tag => this.#clean(tag)),
 			timestamp: new Date().toISOString(),
@@ -603,7 +604,7 @@ function eventFile(id: string): string {
 
 function transcriptEventId(sessionId: string, documentId: string): string {
 	const identity = JSON.stringify([sessionId, "transcript", documentId]);
-	return `omp-retain-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 32)}`;
+	return `continuum-retain-${new Bun.CryptoHasher("sha256").update(identity).digest("hex").slice(0, 32)}`;
 }
 
 async function eventFiles(dir: string): Promise<string[]> {

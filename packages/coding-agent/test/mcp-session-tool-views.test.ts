@@ -2,30 +2,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CustomTool, CustomToolContext } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { MCPManager, type MCPToolGrant, type MCPToolScope } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { createMCPToolName } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CustomTool, CustomToolContext } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { MCPManager, type MCPToolGrant, type MCPToolScope } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { createMCPToolName } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	createMCPProxyTools,
 	followMCPTools,
 	runSubagentFollowUpTurn,
 	runSubprocess,
-} from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { RemoteAgentSession } from "@oh-my-pi/pi-coding-agent/thread/remote-agent-session";
-import type { RemoteObject } from "@oh-my-pi/pi-coding-agent/thread/rpc";
-import { type McpManagerProtocol, RemoteMCPManager } from "@oh-my-pi/pi-coding-agent/thread/services/mcp-remote";
-import { SubagentWorkerPool, setSubagentWorkerPoolForTests } from "@oh-my-pi/pi-coding-agent/thread/subagent-worker";
-import { __resetDirsFromEnvForTests, removeSyncWithRetries, removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/executor";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { RemoteAgentSession } from "@swcstudio/continuum-coding-agent/thread/remote-agent-session";
+import type { RemoteObject } from "@swcstudio/continuum-coding-agent/thread/rpc";
+import {
+	type McpManagerProtocol,
+	RemoteMCPManager,
+} from "@swcstudio/continuum-coding-agent/thread/services/mcp-remote";
+import {
+	SubagentWorkerPool,
+	setSubagentWorkerPoolForTests,
+} from "@swcstudio/continuum-coding-agent/thread/subagent-worker";
+import { __resetDirsFromEnvForTests, removeSyncWithRetries, removeWithRetries } from "@swcstudio/continuum-utils";
 import { LATE_LOADER_TOOL, LIST_DELAY_ENV, LOADED_TOOL, LOADER_TOOL, UNLOADER_TOOL } from "./fixtures/lazy-loader-mcp";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
@@ -42,7 +48,7 @@ function fixtureServer(name: string, env: Record<string, string> = {}): MCPStdio
 		type: "stdio",
 		command: process.execPath,
 		args: [FIXTURE_PATH],
-		env: { ...env, OMP_TEST_MCP_SERVER: name },
+		env: { ...env, CONTINUUM_TEST_MCP_SERVER: name },
 	};
 }
 
@@ -144,7 +150,7 @@ describe("per-session MCP tool views", () => {
 	let ownerSawLoaded: boolean;
 
 	async function connect(env: Record<string, string> = {}, servers: readonly string[] = ["alpha"]): Promise<void> {
-		const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mcp-scope-"));
+		const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mcp-scope-"));
 		releases.push(() => removeSyncWithRetries(workDir));
 		const created = new MCPManager(workDir);
 		manager = created;
@@ -408,13 +414,13 @@ describe("per-session MCP tool views", () => {
 	});
 });
 
-const ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["HOME", "CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 const MODEL = "fake/fake-model";
 const AGENT_ID = "Scoped";
 /** Sentinels no other prompt text contains: the run's own turns carry the marker, its first task the load. */
 const SCRIPT_ID = Bun.randomUUIDv7("hex");
-const AGENT_MARKER = `omp-test-agent-${SCRIPT_ID}`;
-const LOAD_TASK = `omp-test-scripted-load-${SCRIPT_ID}`;
+const AGENT_MARKER = `continuum-test-agent-${SCRIPT_ID}`;
+const LOAD_TASK = `continuum-test-scripted-load-${SCRIPT_ID}`;
 
 const AGENT: AgentDefinition = {
 	name: "task",
@@ -521,11 +527,11 @@ describe("a parked subagent's MCP tool view", () => {
 	let modelRegistry: ModelRegistry;
 
 	beforeEach(async () => {
-		root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-mcp-scope-record-"));
+		root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-scope-record-"));
 		const created = root;
 		releases.push(() => removeWithRetries(created));
 		const home = path.join(root, "home");
-		const agentDir = path.join(home, ".omp", "agent");
+		const agentDir = path.join(home, ".continuum", "agent");
 		cwd = path.join(root, "work");
 		await fs.promises.mkdir(agentDir, { recursive: true });
 		await fs.promises.mkdir(cwd, { recursive: true });
@@ -536,9 +542,9 @@ describe("a parked subagent's MCP tool view", () => {
 			__resetDirsFromEnvForTests();
 		});
 		setEnv("HOME", home);
-		setEnv("PI_CODING_AGENT_DIR", agentDir);
-		setEnv("OMP_PROFILE", undefined);
-		setEnv("PI_PROFILE", undefined);
+		setEnv("CONTINUUM_CODING_AGENT_DIR", agentDir);
+		setEnv("CONTINUUM_PROFILE", undefined);
+		setEnv("CONTINUUM_PROFILE", undefined);
 		__resetDirsFromEnvForTests();
 		releases.push(() => {
 			AgentLifecycleManager.resetGlobalForTests();

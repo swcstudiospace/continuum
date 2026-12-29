@@ -1,20 +1,20 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { bypassCascadeMemoForTesting, setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { clampsContextOverride, resolveMaxContextWindow } from "@oh-my-pi/pi-catalog/compat/context-window";
-import { hasModelScopedEffortLadder, resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { bypassCascadeMemoForTesting, setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { clampsContextOverride, resolveMaxContextWindow } from "@swcstudio/continuum-catalog/compat/context-window";
+import { hasModelScopedEffortLadder, resolveModelPolicy } from "@swcstudio/continuum-catalog/compat/resolve";
 import {
 	getModelCacheWriteStats,
 	type ModelCacheWriteOutcome,
 	readModelCache,
 	writeModelCache,
 	writeModelCacheAsync,
-} from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/model-cache";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import type { Api, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 const PROVIDER = "refresh-yield-test";

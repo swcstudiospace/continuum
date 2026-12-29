@@ -32,7 +32,7 @@ const REBIND_GRACE: Duration = Duration::from_millis(500);
 /// CARDINAL triples (owner window, keycode, keysym); the owner window lives
 /// as long as the owner's X connection. MPX device maps are their pair's own
 /// and are not marked.
-const MARKS: &[u8] = b"_OMP_TEXT_KEYCODES";
+const MARKS: &[u8] = b"_CONTINUUM_TEXT_KEYCODES";
 /// Marks read at most; any after these are ignored.
 const MAX_MARKS: u32 = 1024;
 
@@ -349,7 +349,7 @@ impl TextMapping {
 	/// can consume old keys; the text is read before the grab.
 	pub(super) fn bind(&mut self, map: &mut Keymap, text: &str) -> CoreResult<()> {
 		let symbols = symbols(text);
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;
 			let conn = Arc::clone(&self.conn);
 			let grab = ServerGrab::new(&conn)?;
@@ -686,8 +686,8 @@ fn refuse_split(map: &Keymap, other: Option<&Keymap>, marks: &[Mark]) -> CoreRes
 		return Ok(());
 	};
 	Err(DesktopError::input_failed(format!(
-		"the core and XTest keymaps disagree on keycode {}, a row another omp session's text uses; \
-		 no input was sent. Retry after the layout settles, or reload it with setxkbmap",
+		"the core and XTest keymaps disagree on keycode {}, a row another continuum session's text \
+		 uses; no input was sent. Retry after the layout settles, or reload it with setxkbmap",
 		mark.code
 	)))
 }
@@ -734,12 +734,12 @@ fn write_rows(
 	buffer: &mut Vec<u32>,
 ) -> CoreResult<()> {
 	let mut start = 0;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if start >= rows.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let mut end = start + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(end < rows.len() && rows[end - 1].0.checked_add(1) == Some(rows[end].0)) {
 				return Some(());
 			}

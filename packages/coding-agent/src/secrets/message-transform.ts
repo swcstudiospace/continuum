@@ -1,5 +1,5 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { registerMessageCacheInvalidator } from "@oh-my-pi/pi-agent-core/compaction/message-cache";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { registerMessageCacheInvalidator } from "@swcstudio/continuum-agent-core/compaction/message-cache";
 import type {
 	AnthropicCompactionPayload,
 	AssistantMessage,
@@ -8,9 +8,12 @@ import type {
 	ProviderPayload,
 	ToolResultMessage,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import { dropReasoningDetailsEnvelopes, isReasoningSourceSignature } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import {
+	dropReasoningDetailsEnvelopes,
+	isReasoningSourceSignature,
+} from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { collectJsonRegexSecretValues, mapJsonStrings } from "./placeholder-scan";
 import { SecretValueSet } from "./placeholder";
@@ -23,7 +26,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Restore keyed placeholders in argument values for the executing tool only.

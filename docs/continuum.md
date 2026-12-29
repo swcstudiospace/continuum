@@ -8,7 +8,7 @@ Continuum ([`swcstudiospace/continuum`](https://github.com/swcstudiospace/contin
 
 A step returns `undefined` to run again and any other value to stop.
 
-TypeScript (`@oh-my-pi/pi-continuum`, `packages/continuum/src/`):
+TypeScript (`@swcstudio/continuum-kernel`, `packages/continuum/src/`):
 
 | Use | For |
 | --- | --- |
@@ -22,7 +22,7 @@ TypeScript (`@oh-my-pi/pi-continuum`, `packages/continuum/src/`):
 
 Stacks stay shallow: `unfold` needs only logarithmically more frames for a longer walk, and the asynchronous forms start each step after the previous one settled.
 
-Rust (`omp-continuum`, `crates/continuum/src/lib.rs`): `unfold` and `try_unfold` for synchronous steps, `drive` and `unfold_async` for asynchronous ones, `try_each`, `each_async` and `for_each_async` for items. A step answers `ControlFlow`, alone or inside the `Result` or `Option` that `?` propagates.
+Rust (`continuum-kernel`, `crates/continuum/src/lib.rs`): `unfold` and `try_unfold` for synchronous steps, `drive` and `unfold_async` for asynchronous ones, `try_each`, `each_async` and `for_each_async` for items. A step answers `ControlFlow`, alone or inside the `Result` or `Option` that `?` propagates.
 
 ## The loop gate
 
@@ -40,7 +40,7 @@ Scanned:
 - `packages/*/src/**` (TS, JS, Rust, Python), `packages/*/scripts/**`, top-level files of each package
 - `packages/browser-relay/extension/**`, `packages/natives/native/**`, `packages/metaharness/{adapters,agent}/**`
 - `scripts/**`, `crates/*/src/**`, `crates/*/{tools,scripts}/**`, `sdk/**/src/**`
-- `site/{src,scripts}/**`, `infra/**`, `bazel/**`, `.omp/{tools,skills}/**`
+- `site/{src,scripts}/**`, `infra/**`, `bazel/**`, `.continuum/{tools,skills}/**`
 
 Skipped: `test`, `tests`, `__tests__`, `fixtures`, `bench`, `benches`, `benchmarks`, `testkit`, `research`, `vendor`, `node_modules`, `dist`, `build`, `target` and `devin-gen` directories; `*.test.*`, `*.spec.*`, `*.bench.*`, `*.d.ts`, generated files, `test.rs`/`tests.rs`; `site/src/gen`, `crates/natives/tools/cache` and the metaharness task repositories. In Rust, everything from the first `#[cfg(test)]` line followed by `mod ` is ignored.
 
@@ -62,7 +62,7 @@ It does not format; run the formatter afterwards. Where narrowing from before a 
 cargo run --release --manifest-path scripts/continuum/rust-codemod/Cargo.toml -- [--dry-run] [--keep=<list>] <dirs...>
 ```
 
-It rewrites `.rs` files under the directories, skipping test code, `build.rs`, `vendor` and `target`, and adds the `omp-continuum` dependency to the `Cargo.toml` and `BUILD.bazel` of crates that need it. Loops it cannot rewrite faithfully (in a `const fn` or a macro, for example) are printed as `MANUAL file:line reason`. Each `--keep` line, `[async ]<file>[#<function>]`, keeps those loops as written, for rewrites that would not compile. Check the result with `cargo check` and format it with `rustfmt`.
+It rewrites `.rs` files under the directories, skipping test code, `build.rs`, `vendor` and `target`, and adds the `continuum-kernel` dependency to the `Cargo.toml` and `BUILD.bazel` of crates that need it. Loops it cannot rewrite faithfully (in a `const fn` or a macro, for example) are printed as `MANUAL file:line reason`. Each `--keep` line, `[async ]<file>[#<function>]`, keeps those loops as written, for rewrites that would not compile. Check the result with `cargo check` and format it with `rustfmt`.
 
 ## Merging upstream
 
@@ -86,7 +86,7 @@ After a merge:
 
 1. Resolve the conflicts and `MANUAL` loops.
 2. Run the loop gate, the type check, `cargo check` and the formatters. A clean textual merge is not proof the result compiles.
-3. When upstream adds the first loop to a package or crate, add its `@oh-my-pi/pi-continuum` or `omp-continuum` dependency; the script does not edit manifests.
+3. When upstream adds the first loop to a package or crate, add its `@swcstudio/continuum-kernel` or `continuum-kernel` dependency; the script does not edit manifests.
 
 The Rust codemod runs here without a `--keep` list, so a loop whose rewrite does not compile shows up at step 2.
 

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core/compaction";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import { CompactionCancelledError } from "@swcstudio/continuum-agent-core/compaction";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
 
 afterEach(() => {
 	vi.restoreAllMocks();

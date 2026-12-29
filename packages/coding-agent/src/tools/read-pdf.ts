@@ -2,15 +2,15 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type PdfPageImage, renderPdfPage } from "@oh-my-pi/pi-natives";
-import { $which, Serial, Snowflake, untilAborted, WhichCachePolicy } from "@oh-my-pi/pi-utils";
+import { type PdfPageImage, renderPdfPage } from "@swcstudio/continuum-natives";
+import { $which, Serial, Snowflake, untilAborted, WhichCachePolicy } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../sdk";
 import { readImageHeaderDimensions } from "../utils/image-resize";
 import { CHROMIUM_INSTALL_HINT, chromiumAvailability, NO_CHROME_FOR_TESTING_BUILD } from "./browser/launch";
 import type { BrowserHandle } from "./browser/registry";
 import type { ScreenshotResult } from "./browser/tab-protocol";
 import { ToolAbortError, ToolError } from "./tool-errors";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PDF_IMAGE_MEMBER_RE = /^(.*\.pdf):(.*)$/i;
 const PDF_PAGE_MEMBER_RE = /^(?:p|page[-_]?)(\d+)(?:[-_].*)?\.png$/i;
@@ -167,7 +167,7 @@ async function renderPdfPageBuiltin(
 		}
 		throw error;
 	}
-	const dest = path.join(os.tmpdir(), `omp-pdf-page-${Snowflake.next()}.png`);
+	const dest = path.join(os.tmpdir(), `continuum-pdf-page-${Snowflake.next()}.png`);
 	await Bun.write(dest, image.png);
 	return { dest, mimeType: "image/png", bytes: image.png.length, width: image.width, height: image.height };
 }
@@ -180,7 +180,7 @@ async function rasterizePdfPage(
 ): Promise<ScreenshotResult> {
 	const timeoutSignal = AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
 	const renderSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-	const stem = path.join(os.tmpdir(), `omp-pdf-page-${Snowflake.next()}`);
+	const stem = path.join(os.tmpdir(), `continuum-pdf-page-${Snowflake.next()}`);
 	const dest = `${stem}.png`;
 	const side = String(PDF_PAGE_LONG_SIDE);
 	const pageArg = String(page);

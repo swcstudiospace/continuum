@@ -2,12 +2,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { extractProfileFlags } from "@oh-my-pi/pi-coding-agent/cli/profile-bootstrap";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { classifyMultiplexer, type MultiplexerId } from "@oh-my-pi/pi-tui/driver/mux/detect";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { extractProfileFlags } from "@swcstudio/continuum-coding-agent/cli/profile-bootstrap";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { classifyMultiplexer, type MultiplexerId } from "@swcstudio/continuum-tui/driver/mux/detect";
 import { Settings } from "../../../src/config/settings";
 import {
 	createTerminalLauncher,
@@ -24,7 +24,7 @@ let tempDirectory: string;
 let sourceSessionFile: string;
 
 beforeEach(async () => {
-	tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-fork-command-"));
+	tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-fork-command-"));
 	sourceSessionFile = path.join(tempDirectory, "current-session.jsonl");
 	await Bun.write(sourceSessionFile, '{"type":"session"}\n');
 });
@@ -103,7 +103,7 @@ function createContext(options: ContextOptions = {}) {
 		classifyMultiplexer: options.classifyMultiplexer ?? classifyMultiplexer,
 		environment: options.environment ?? (() => ({ TMUX: "server,1,0", TMUX_PANE: "%1" })),
 		launchTerminal,
-		resolveCliEntryCmd: () => ["omp-entry"],
+		resolveCliEntryCmd: () => ["continuum-entry"],
 		getActiveProfile: () =>
 			options.activeProfile === null ? undefined : (options.activeProfile ?? "active-profile"),
 		argv: () => options.argv ?? ["--model", "provider/model", "prompt text"],
@@ -111,7 +111,7 @@ function createContext(options: ContextOptions = {}) {
 	/** The launched command split at the CLI entry into env args and app args. */
 	const launched = () => {
 		const command = launchTerminal.mock.calls[0]?.[0].command ?? [];
-		const entry = command.indexOf("omp-entry");
+		const entry = command.indexOf("continuum-entry");
 		return { command, env: command.slice(0, entry), app: command.slice(entry + 1) };
 	};
 	/** Neither flushed nor launched. */
@@ -206,9 +206,9 @@ describe("/fork terminal placement", () => {
 		const { env, app } = launched();
 		expect(env[0]).toBe("env");
 		for (const assignment of [
-			"PI_CODING_AGENT_DIR=/user/agent",
-			"OMP_PROFILE=active-profile",
-			"PI_PROFILE=active-profile",
+			"CONTINUUM_CODING_AGENT_DIR=/user/agent",
+			"CONTINUUM_PROFILE=active-profile",
+			"CONTINUUM_PROFILE=active-profile",
 		]) {
 			expect(env).toContain(assignment);
 		}
@@ -268,15 +268,25 @@ describe("/fork terminal placement", () => {
 		const { controller, launched } = createContext({
 			activeProfile: null,
 			environment: () =>
-				({ TMUX: "server,1,0", TMUX_PANE: "%1", PI_CODING_AGENT_SESSION_DIR: sessionsDir }) as NodeJS.ProcessEnv,
+				({
+					TMUX: "server,1,0",
+					TMUX_PANE: "%1",
+					CONTINUUM_CODING_AGENT_SESSION_DIR: sessionsDir,
+				}) as NodeJS.ProcessEnv,
 		});
 		await controller.handleForkCommand("pane");
 		const { env } = launched();
-		for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OMP_PROFILE", "PI_PROFILE"]) {
+		for (const name of [
+			"XDG_DATA_HOME",
+			"XDG_STATE_HOME",
+			"XDG_CACHE_HOME",
+			"CONTINUUM_PROFILE",
+			"CONTINUUM_PROFILE",
+		]) {
 			expect(env[env.indexOf(name) - 1]).toBe("-u");
 			expect(env.some(arg => arg.startsWith(`${name}=`))).toBe(false);
 		}
-		expect(env).toContain(`PI_CODING_AGENT_SESSION_DIR=${sessionsDir}`);
+		expect(env).toContain(`CONTINUUM_CODING_AGENT_SESSION_DIR=${sessionsDir}`);
 		// `env` rejects `-u` after the first assignment.
 		expect(env.lastIndexOf("-u")).toBeLessThan(env.findIndex(arg => arg.includes("=")));
 	});
@@ -286,7 +296,7 @@ describe("/fork terminal placement", () => {
 		const controller = new CommandController(ctx, {
 			environment: () => ({ ZELLIJ: "session" }),
 			launchTerminal,
-			resolveCliEntryCmd: () => ["omp-entry"],
+			resolveCliEntryCmd: () => ["continuum-entry"],
 			getActiveProfile: () => "active-profile",
 			argv: () => ["--profile", "launch-profile", "--fork", "stale-source", "prompt"],
 		});
@@ -315,10 +325,10 @@ describe("/fork terminal placement", () => {
 				({
 					TMUX: "server,1,0",
 					TMUX_PANE: "%1",
-					OMP_PROFILE: "stale-server-profile",
-					PI_PROFILE: "stale-server-profile",
-					PI_CODING_AGENT_DIR: "/stale/server/agent",
-					PI_CONFIG_FILES: configFiles,
+					CONTINUUM_PROFILE: "stale-server-profile",
+					PI_PROFILE: "stale-server-profile", // rename:keep
+					CONTINUUM_CODING_AGENT_DIR: "/stale/server/agent",
+					CONTINUUM_CONFIG_FILES: configFiles,
 					XDG_DATA_HOME: dirs["xdg data"],
 					XDG_STATE_HOME: dirs["xdg state"],
 					XDG_CACHE_HOME: dirs["xdg cache"],
@@ -339,8 +349,8 @@ describe("/fork terminal placement", () => {
 
 		const { command, app } = launched();
 		for (const assignment of [
-			`PI_CODING_AGENT_DIR=${dirs["custom agent"]}`,
-			`PI_CONFIG_FILES=${configFiles}`,
+			`CONTINUUM_CODING_AGENT_DIR=${dirs["custom agent"]}`,
+			`CONTINUUM_CONFIG_FILES=${configFiles}`,
 			`XDG_DATA_HOME=${dirs["xdg data"]}`,
 			`XDG_STATE_HOME=${dirs["xdg state"]}`,
 			`XDG_CACHE_HOME=${dirs["xdg cache"]}`,
@@ -381,7 +391,7 @@ describe("/fork terminal placement", () => {
 				({
 					TMUX: "server,1,0",
 					TMUX_PANE: "%1",
-					PI_CONFIG_FILES: staleConfigPath,
+					CONTINUUM_CONFIG_FILES: staleConfigPath,
 					OPENAI_API_KEY: secret,
 				}) as NodeJS.ProcessEnv,
 			argv: ["--cwd", oldCwd, "--config", "./stale-startup-overlay.yml", "--thinking", "low", "prompt"],
@@ -390,8 +400,8 @@ describe("/fork terminal placement", () => {
 
 		expect(launchTerminal.mock.calls[0]?.[0].cwd).toBe(newCwd);
 		const { command, app } = launched();
-		const configFilesEnv = command.find(arg => arg.startsWith("PI_CONFIG_FILES="));
-		expect(configFilesEnv?.slice("PI_CONFIG_FILES=".length).split(path.delimiter)).toContain(overlayPath);
+		const configFilesEnv = command.find(arg => arg.startsWith("CONTINUUM_CONFIG_FILES="));
+		expect(configFilesEnv?.slice("CONTINUUM_CONFIG_FILES=".length).split(path.delimiter)).toContain(overlayPath);
 		expect(configFilesEnv).not.toContain(staleConfigPath);
 		expect(command.join("\0")).not.toContain(secret);
 		for (const stale of ["--cwd", oldCwd, "--config", "./stale-startup-overlay.yml", "low"])
@@ -438,7 +448,7 @@ describe("/fork terminal placement", () => {
 		const controller = new CommandController(ctx, {
 			environment,
 			launchTerminal: createTerminalLauncher({ environment }),
-			resolveCliEntryCmd: () => ["omp-entry"],
+			resolveCliEntryCmd: () => ["continuum-entry"],
 			getActiveProfile: () => undefined,
 			argv: () => [],
 		});

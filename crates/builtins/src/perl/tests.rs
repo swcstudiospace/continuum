@@ -135,7 +135,7 @@ async fn run_case(case: &Case) -> Result<String, Box<dyn std::error::Error>> {
 	}
 	// The corpus measures this builtin's own behaviour, never the system perl's.
 	let (status, stdout, stderr) =
-		run_extra_bytes(&argv, &case.stdin, cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+		run_extra_bytes(&argv, &case.stdin, cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 	let mut differences = String::new();
 	if status != case.status {
 		let _ = writeln!(differences, "  status: expected {}, got {status}", case.status);
@@ -171,7 +171,7 @@ async fn signal_default_action_ends_the_program() {
 	let cwd = tempfile::tempdir().unwrap();
 	let run = async |script: &str| {
 		let (status, _, stderr) =
-			run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+			run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 		(status, String::from_utf8_lossy_owned(stderr))
 	};
 	for (death, status) in [
@@ -198,7 +198,7 @@ async fn cancelled_run_skips_end_blocks() {
 		std::thread::sleep(std::time::Duration::from_secs(1));
 		trigger.cancel();
 	});
-	let env = [("OMP_PERL_FALLBACK", "0")];
+	let env = [("CONTINUUM_PERL_FALLBACK", "0")];
 	let (status, ..) = run_extra_cancellable(&["perl", "-e", script], b"", cwd.path(), &env, Some(cancel)).await;
 	assert_eq!(status, 130);
 	assert!(!cwd.path().join("end").exists(), "END ran");
@@ -210,7 +210,7 @@ async fn cancelled_run_skips_end_blocks() {
 async fn env_replacement_preserves_file_bytes() {
 	let cwd = tempfile::tempdir().unwrap();
 	let path = cwd.path().join("u.txt");
-	let env = [("OMP_PERL_FALLBACK", "0"), ("V", "naïve → ok")];
+	let env = [("CONTINUUM_PERL_FALLBACK", "0"), ("V", "naïve → ok")];
 	for flags in [&[][..], &["-CS"][..]] {
 		fs::write(&path, "café X").unwrap();
 		let mut argv = vec!["perl"];
@@ -227,13 +227,13 @@ async fn env_replacement_preserves_file_bytes() {
 #[tokio::test]
 async fn env_keys_and_child_values_keep_native_bytes() {
 	let cwd = tempfile::tempdir().unwrap();
-	let env = [("OMP_PERL_FALLBACK", "0"), ("OMP_PERL_TÉST", "naïve → ok"), ("OMP_PERL_CHILD", "naïve → ok")];
+	let env = [("CONTINUUM_PERL_FALLBACK", "0"), ("CONTINUUM_PERL_TÉST", "naïve → ok"), ("CONTINUUM_PERL_CHILD", "naïve → ok")];
 	let script = r#"
-my ($key) = grep /^OMP_PERL_T.*ST$/, keys %ENV;
-print join(':', length($key), length($ENV{$key}), length($ENV{"OMP_PERL_T\xc3\x89ST"})), "\n";
-my $inherited = qx'printf "%s" "$OMP_PERL_CHILD"';
-$ENV{OMP_PERL_CHILD} = "caf\xc3\xa9";
-my $assigned = qx'printf "%s" "$OMP_PERL_CHILD"';
+my ($key) = grep /^CONTINUUM_PERL_T.*ST$/, keys %ENV;
+print join(':', length($key), length($ENV{$key}), length($ENV{"CONTINUUM_PERL_T\xc3\x89ST"})), "\n";
+my $inherited = qx'printf "%s" "$CONTINUUM_PERL_CHILD"';
+$ENV{CONTINUUM_PERL_CHILD} = "caf\xc3\xa9";
+my $assigned = qx'printf "%s" "$CONTINUUM_PERL_CHILD"';
 print join(':', (map { length($_), unpack("H*", $_) } $inherited, $assigned)), "\n";
 "#;
 	for flags in [&[][..], &["-CS"][..]] {
@@ -242,7 +242,7 @@ print join(':', (map { length($_), unpack("H*", $_) } $inherited, $assigned)), "
 		argv.extend(["-e", script]);
 		let (status, stdout, stderr) = run_extra_bytes(&argv, b"", cwd.path(), &env).await;
 		assert_eq!(status, 0, "{stderr:?}");
-		assert_eq!(stdout, b"14:13:13\n13:6e61c3af766520e28692206f6b:5:636166c3a9\n");
+		assert_eq!(stdout, b"20:13:13\n13:6e61c3af766520e28692206f6b:5:636166c3a9\n");
 		assert!(stderr.is_empty(), "{stderr:?}");
 	}
 }
@@ -261,7 +261,7 @@ print join(':', map { length($_), utf8::is_utf8($_) ? 1 : 0 } @paths), "\n";
 require "./$ENV{PERL5LIB}/Cö.pm";
 print from_env(), "\n";
 "#).unwrap();
-	let env = [("OMP_PERL_FALLBACK", "0"), ("PERL5LIB", "lïb")];
+	let env = [("CONTINUUM_PERL_FALLBACK", "0"), ("PERL5LIB", "lïb")];
 	for flags in [&[][..], &["-CS"][..]] {
 		let mut argv = vec!["perl"];
 		argv.extend(flags);
@@ -337,7 +337,7 @@ my $z = 2; my $hits = 0; sub bump { $hits++; $z+=3; $z }
 sub observe { $_[0]=10; print ':', join(':',@_), ":$z:$hits" } observe($z,bump(),$z+1);
 "#;
 	let (status, stdout, stderr) =
-		run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+		run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 	assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
 	assert_eq!(stdout, b"5:5:ro:9,1:3:11:1:9:7/inner\nouter\n10:7:10:5:6:10:1");
 }
@@ -354,7 +354,7 @@ my $one=remaining(3); my $two=remaining(4); $one->[0]=7; print "$one->[0]:$two->
 sub who { my $n=shift; my $v=$n+1; my @c=caller(0); print "$c[2]:$c[3]:$v\n" }
 who(5);"#;
 	let (status, stdout, stderr) =
-		run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+		run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 	assert_eq!(status, 0, "{}", String::from_utf8_lossy(&stderr));
 	assert_eq!(stdout, b"4:5:gone:7:8:8:main::who:6\n");
 }
@@ -369,14 +369,14 @@ sub odd { my $n = shift; return 0 if $n == 0; even($n - 1) } \
 print(even(1500) ? \"even\" : \"odd\", \"\\n\"); \
 eval { die \"boom\\n\" }; print($@ =~ /boom/ ? \"caught\" : \"missed\", \"\\n\");";
 		let (status, stdout, stderr) =
-			run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+			run_extra_bytes(&["perl", "-e", script], b"", cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 		assert_eq!(status, 0, "stderr: {}", String::from_utf8_lossy(&stderr));
 		assert_eq!(stdout, b"even\ncaught\n");
 
 		// Past the depth limit the failure is the clean Perl diagnostic, not a native overflow.
 		let over = "sub f { my $n = shift; return 0 if $n == 0; f($n - 1) } f(100000);";
 		let (status, _out, stderr) =
-			run_extra_bytes(&["perl", "-e", over], b"", cwd.path(), &[("OMP_PERL_FALLBACK", "0")]).await;
+			run_extra_bytes(&["perl", "-e", over], b"", cwd.path(), &[("CONTINUUM_PERL_FALLBACK", "0")]).await;
 		assert_ne!(status, 0);
 		assert!(
 			String::from_utf8_lossy(&stderr).contains("Deep recursion limit exceeded"),

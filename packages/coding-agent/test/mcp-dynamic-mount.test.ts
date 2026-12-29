@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import "@oh-my-pi/pi-coding-agent/discovery";
-import { type MCPConfigLoader, MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPHttpServerConfig, MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
+import "@swcstudio/continuum-coding-agent/discovery";
+import { type MCPConfigLoader, MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPHttpServerConfig, MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
 import { FakeHost, type FakeTunnel, type Message, settled } from "./mcp-host/link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 const TOOLS = { tools: [{ name: "ping", inputSchema: { type: "object" } }] };
 
 type Reply = { result: unknown } | { error: unknown } | undefined;
@@ -68,7 +68,7 @@ describe("MCPManager runtime mounts", () => {
 	}
 
 	async function writeProjectConfig(servers: Record<string, unknown>): Promise<string> {
-		const file = path.join(dirs.project, ".omp", "mcp.json");
+		const file = path.join(dirs.project, ".continuum", "mcp.json");
 		await fs.mkdir(path.dirname(file), { recursive: true });
 		await fs.writeFile(file, JSON.stringify({ mcpServers: servers }, null, 2));
 		return file;

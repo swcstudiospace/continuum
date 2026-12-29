@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import type { Message, Usage } from "@oh-my-pi/pi-ai";
-import { getDialectDefinition } from "@oh-my-pi/pi-ai/dialect";
+import type { Message, Usage } from "@swcstudio/continuum-ai";
+import { getDialectDefinition } from "@swcstudio/continuum-ai/dialect";
 import { userMessage } from "./helpers/uai7";
 
 function usage(): Usage {

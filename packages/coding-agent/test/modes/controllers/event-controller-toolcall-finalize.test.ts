@@ -4,12 +4,12 @@
  * long streaming tool preview out of native scrollback.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { cfgDisplayUsageItems } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { USAGE_ITEMS } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { blockText } from "../../helpers/transcript-text";
 import { assistantMessage, messageUpdate, useControllerEnv } from "../../helpers/ucodingagen14";

@@ -1,7 +1,7 @@
 /**
  * The composer's model switcher and thinking menu.
  *
- * The switcher is omp's session model picker (alt+p) in a popover: the session orders and ranks its rows
+ * The switcher is continuum's session model picker (alt+p) in a popover: the session orders and ranks its rows
  * (`get_model_picker`), so browsing shows the Recent block (role-held and recently used models) ahead of everything
  * else, a query ranks matches the way the TUI does (`provider/` limits them to a provider), and `@` lists the ctrl+p
  * quick roles. Rows chip the roles a model holds. A thinking slider under the rows follows the highlighted model; picking
@@ -54,7 +54,7 @@ export function useModelList(session: PanelSession | null, wanted: boolean): Mod
 	return loaded?.session === session ? loaded.list : LOADING;
 }
 
-/** Labels of thinking selectors, as omp's picker slider and thinking selector name them. */
+/** Labels of thinking selectors, as continuum's picker slider and thinking selector name them. */
 const LEVEL_LABELS: Readonly<Record<string, string>> = {
 	auto: "Auto",
 	off: "Off",

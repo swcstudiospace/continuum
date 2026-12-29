@@ -352,7 +352,7 @@ fn delete(ctx: &mut Ctx<'_, '_>, i: usize) {
 /// zsh `deleteallptycmds` (`zpty -d` without names, the module's
 /// cleanup).
 pub fn delete_all(ctx: &mut Ctx<'_, '_>) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if table(ctx.vp).is_none_or(|t| t.cmds.is_empty()) {
 			return Some(());
 		}
@@ -668,7 +668,7 @@ fn parse_error(ctx: &mut Ctx<'_, '_>, src: &[u8]) -> Result<Option<ParseError>, 
 	}
 	.with_pos(pos);
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match parser.next_command() {
+		continuum_kernel::unfold(|| match parser.next_command() {
 			Some(r) => {
 				if let Err(e) = r {
 					return Some(std::ops::ControlFlow::Break(Ok(Some(e))));
@@ -822,7 +822,7 @@ fn read_loop(
 	resume_at_read: bool,
 ) -> Result<bool, Park> {
 	let mut skip_checks = resume_at_read;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Park> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Park> {
 		if !std::mem::take(&mut skip_checks) {
 			if noblock && cmd.read.is_none() && !cmd.eof && !ready(ctx, cmd.fd) && alive(ctx, cmd.vpid)
 			{

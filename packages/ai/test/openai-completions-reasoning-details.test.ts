@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { completionsDropsOwnThinking, convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai/types";
+import { completionsDropsOwnThinking, convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { withCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai/types";
 import {
 	assistantMessage,
 	chunk,

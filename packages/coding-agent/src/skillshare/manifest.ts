@@ -1,17 +1,17 @@
 /**
  * Skillshare install manifest (`skills.json`) and lockfile (`skills.lock.json`).
  *
- * Project files live in the active project's `.omp/` directory (the same root
+ * Project files live in the active project's `.continuum/` directory (the same root
  * the plugin registry uses); user-global files live in the agent dir. Unpacked
  * packages live in a shared store: `<config root>/skillshare/@scope/name/<version>/`.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { OmpErrors, type } from "@oh-my-pi/omptype";
-import { getAgentDir, hasFsCode, isEnoent } from "@oh-my-pi/pi-utils";
+import { ContinuumErrors, type } from "@swcstudio/continuum-schema";
+import { getAgentDir, hasFsCode, isEnoent } from "@swcstudio/continuum-utils";
 import { resolveOrDefaultProjectRegistryPath } from "../discovery/helpers";
 import { replaceFileAtomically } from "../utils/atomic-file";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export const SKILLS_MANIFEST_FILE = "skills.json";
 export const SKILLS_LOCK_FILE = "skills.lock.json";
@@ -63,14 +63,14 @@ export function parseSkillId(id: string): { scope: string; name: string } | null
 	return { scope: id.slice(1, slash), name: id.slice(slash + 1) };
 }
 
-/** Manifest + lock paths for the user-global install (`~/.omp/agent/`). */
+/** Manifest + lock paths for the user-global install (`~/.continuum/agent/`). */
 export function getGlobalSkillsInstallPaths(): SkillsInstallPaths {
 	return installPathsIn(getAgentDir());
 }
 
 /**
- * Manifest + lock paths for a project: the nearest `.omp/` walking up from
- * `cwd`, else the git root's `.omp/`, else `<cwd>/.omp/`. Throws when `cwd` is
+ * Manifest + lock paths for a project: the nearest `.continuum/` walking up from
+ * `cwd`, else the git root's `.continuum/`, else `<cwd>/.continuum/`. Throws when `cwd` is
  * a discovery ceiling or a user config root rather than a project root.
  */
 export async function getProjectSkillsInstallPaths(cwd: string): Promise<SkillsInstallPaths> {
@@ -78,7 +78,7 @@ export async function getProjectSkillsInstallPaths(cwd: string): Promise<SkillsI
 	if (!registryPath) {
 		throw new Error("This directory is not a project root; pass --global to install for your user.");
 	}
-	// `<root>/.omp/plugins/installed_plugins.json` → `<root>/.omp`
+	// `<root>/.continuum/plugins/installed_plugins.json` → `<root>/.continuum`
 	return installPathsIn(path.dirname(path.dirname(registryPath)));
 }
 
@@ -136,7 +136,7 @@ function assertSkillIds(ids: Record<string, unknown>, file: string): void {
 /** Parse `skills.json` text; throws with the file path on malformed content. */
 export function parseSkillsManifest(text: string, file: string): SkillsManifest {
 	const checked = ManifestSchema(parseJson(text, file));
-	if (checked instanceof OmpErrors) throw new Error(`${file}: ${checked.summary}`);
+	if (checked instanceof ContinuumErrors) throw new Error(`${file}: ${checked.summary}`);
 	const skills = checked.skills ?? {};
 	assertSkillIds(skills, file);
 	return { skills };
@@ -145,7 +145,7 @@ export function parseSkillsManifest(text: string, file: string): SkillsManifest 
 /** Parse `skills.lock.json` text; throws with the file path on malformed content. */
 export function parseSkillsLock(text: string, file: string): SkillsLock {
 	const checked = LockSchema(parseJson(text, file));
-	if (checked instanceof OmpErrors) throw new Error(`${file}: ${checked.summary}`);
+	if (checked instanceof ContinuumErrors) throw new Error(`${file}: ${checked.summary}`);
 	const skills = checked.skills ?? {};
 	assertSkillIds(skills, file);
 	each(forInKeys(skills), id => {

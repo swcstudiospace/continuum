@@ -2,20 +2,20 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock,
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { mcpCommandName } from "@oh-my-pi/pi-coding-agent/mcp/namespaces";
-import { mcpToolNameParts } from "@oh-my-pi/pi-coding-agent/mcp/tool-names";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { mcpCommandName } from "@swcstudio/continuum-coding-agent/mcp/namespaces";
+import { mcpToolNameParts } from "@swcstudio/continuum-coding-agent/mcp/tool-names";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 import { daemonLockHeld, IsolatedDaemon } from "./fixtures/daemon-harness";
 import {
 	BOUNDED_GUIDANCE_MODE,
@@ -74,7 +74,7 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 
 	beforeAll(async () => {
 		isolatedHome = path.join(os.tmpdir(), `pi-sdk-mcp-instr-home-${Snowflake.next()}`);
-		const isolatedAgentDir = path.join(isolatedHome, ".omp", "agent");
+		const isolatedAgentDir = path.join(isolatedHome, ".continuum", "agent");
 		fs.mkdirSync(isolatedAgentDir, { recursive: true });
 		originalAgentDir = getAgentDir();
 		setAgentDir(isolatedAgentDir);

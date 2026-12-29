@@ -209,7 +209,7 @@ pub fn decode_segment(segment: &OsStr) -> Cow<'_, OsStr> {
 	}
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(());
 		}
@@ -353,7 +353,7 @@ pub fn parent_path(path: &Path) -> Option<&Path> {
 	};
 	let bytes = path.as_os_str().as_encoded_bytes();
 	let mut end = bytes.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > root && bytes[end - 1] == b'/') {
 			return Some(());
 		}
@@ -367,7 +367,7 @@ pub fn parent_path(path: &Path) -> Option<&Path> {
 		return Some(subpath(path, root));
 	};
 	let mut parent_end = root + slash;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(parent_end > root && bytes[parent_end - 1] == b'/') {
 			return Some(());
 		}

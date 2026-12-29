@@ -5,24 +5,24 @@ import * as path from "node:path";
 import {
 	getDefaultPasteImageKeys,
 	type Keybinding,
-} from "@oh-my-pi/pi-coding-agent/config/keybindings/app-keybindings";
-import type { KeybindingsConfig } from "@oh-my-pi/pi-coding-agent/config/keybindings/config-file";
-import { canonicalKeyId, type KeyId } from "@oh-my-pi/pi-coding-agent/config/keybindings/key-id";
+} from "@swcstudio/continuum-coding-agent/config/keybindings/app-keybindings";
+import type { KeybindingsConfig } from "@swcstudio/continuum-coding-agent/config/keybindings/config-file";
+import { canonicalKeyId, type KeyId } from "@swcstudio/continuum-coding-agent/config/keybindings/key-id";
 import {
 	getKeybindings,
 	KeybindingsManager,
 	setKeybindings,
-} from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { appFollowUpKeys, matchesAnyKey } from "@oh-my-pi/pi-coding-agent/config/keybindings/matchers";
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
+} from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { appFollowUpKeys, matchesAnyKey } from "@swcstudio/continuum-coding-agent/config/keybindings/matchers";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { decodeKey } from "@swcstudio/continuum-tui/driver/input/keys";
 import {
 	__resetDirsFromEnvForTests,
 	getAgentDir,
 	getProfileRootDir,
 	removeWithRetries,
 	setProfile,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 
 /** The key event a terminal sends for `raw`, as the pi-tui driver decodes it. */
@@ -159,7 +159,7 @@ describe("KeybindingsManager.create", () => {
 	const ymlExists = (dir: string) => Bun.file(path.join(dir, "keybindings.yml")).exists();
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-keybindings-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-keybindings-"));
 		defaultAgentDir = path.join(tempDir, "default", "agent");
 		profileAgentDir = path.join(tempDir, "profiles", "work", "agent");
 	});
@@ -235,11 +235,14 @@ describe("KeybindingsManager.create", () => {
 	});
 
 	it("merges default user keybindings when create uses the active profile with no arguments (#4867)", async () => {
-		const saved = ["PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"].map(
-			name => [name, process.env[name]] as const,
-		);
+		const saved = [
+			"CONTINUUM_CONFIG_DIR",
+			"CONTINUUM_CODING_AGENT_DIR",
+			"CONTINUUM_PROFILE",
+			"CONTINUUM_PROFILE",
+		].map(name => [name, process.env[name]] as const);
 		try {
-			process.env.PI_CONFIG_DIR = path.relative(os.homedir(), tempDir);
+			process.env.CONTINUUM_CONFIG_DIR = path.relative(os.homedir(), tempDir);
 			__resetDirsFromEnvForTests();
 			const activeProfile = path.join(getProfileRootDir("work"), "agent");
 			await writeKeybindingsYaml(path.join(getProfileRootDir(undefined), "agent"), {

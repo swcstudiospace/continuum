@@ -1,9 +1,9 @@
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type { Frame, Page, WaitForOptions } from "puppeteer-core";
 import { puppeteerTimeoutError } from "./launch";
 import { urlPattern } from "./network";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Whether `requested` is the address `current` already shows (`https://a.test` is `https://a.test/`). */
 export function sameAddress(requested: string, current: string): boolean {

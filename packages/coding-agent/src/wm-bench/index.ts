@@ -1,12 +1,12 @@
 /**
- * `omp wm-bench` — working-memory and selective-retrieval span benchmark.
+ * `continuum wm-bench` — working-memory and selective-retrieval span benchmark.
  *
  * Measures the largest shuffled list of numbered Korean (Hangul) and Chinese
  * (Hanzi) names a model can filter and numerically sort without error, doubling
  * to bracket the cliff and bisecting to narrow the estimate.
  */
-import { streamSimple } from "@oh-my-pi/pi-ai";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { streamSimple } from "@swcstudio/continuum-ai";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import {
 	type BenchOutputDeps,
 	type BenchRuntime,

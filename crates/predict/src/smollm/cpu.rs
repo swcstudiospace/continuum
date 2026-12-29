@@ -232,7 +232,7 @@ fn row_times(
 	let weights = &mut scratch[..cols];
 	w.dequantize_row(j, weights);
 	let mut l = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if l + 4 > n {
 			return Some(());
 		}
@@ -278,7 +278,7 @@ impl Barrier {
 			return;
 		}
 		let mut spins = 0u32;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.generation.load(Ordering::Acquire) != generation {
 				return Some(());
 			}

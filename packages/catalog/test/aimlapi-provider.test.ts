@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	aimlApiModelManagerOptions,
 	isLikelyAimlApiChatModelId,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { listFetch } from "./helpers/ucatalog2";
 
 describe("AIML API built-in provider", () => {

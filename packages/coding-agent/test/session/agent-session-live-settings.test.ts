@@ -1,14 +1,14 @@
 import { expect, it } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgTtsrEnabled } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
-import { cfgInterruptMode, cfgSteeringMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { createAgentSession, discoverAuthStorage } from "@oh-my-pi/pi-coding-agent/sdk";
-import { cfgToolsFormat } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as cfg from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgTtsrEnabled } from "@swcstudio/continuum-coding-agent/export/ttsr-settings";
+import { cfgInterruptMode, cfgSteeringMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { createAgentSession, discoverAuthStorage } from "@swcstudio/continuum-coding-agent/sdk";
+import { cfgToolsFormat } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as cfg from "@swcstudio/continuum-coding-agent/session/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const TREE_MARKER = "live-settings-tree-marker/";
 

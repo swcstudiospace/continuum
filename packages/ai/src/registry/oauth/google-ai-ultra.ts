@@ -2,7 +2,7 @@
  * Sign in with Google (AI Ultra): Gemini on the user's Google AI plan
  * (`login "custom" hook="google-ai-ultra"` in `rules/auth/google-ai-ultra.kdl`).
  *
- * Sign-in is a loopback PKCE flow (RFC 8252, RFC 7636) with omp's allowlisted
+ * Sign-in is a loopback PKCE flow (RFC 8252, RFC 7636) with continuum's allowlisted
  * Desktop OAuth client on an OS-assigned `127.0.0.1` port. Each sign-in
  * generates a DPoP key (RFC 9449) that Google binds the refresh token to, so
  * the code exchange and every refresh carry a signed proof, and refreshes
@@ -15,7 +15,7 @@
  * off auth brokers. The grant ends 7 days after sign-in, when Google refuses the
  * refresh with `invalid_grant`.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { OAuthCallbackFlow } from "./callback-server";
@@ -34,11 +34,11 @@ import {
 } from "./dpop";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "google-ai-ultra";
 // Desktop app client of the `stencil-omp` Google Cloud project, the one Google
-// allowlisted for omp. Google treats a Desktop client secret as public
+// allowlisted for continuum. Google treats a Desktop client secret as public
 // (RFC 8252), so the client-specific parts are encoded to keep literal-pattern
 // secret scanners quiet. Forks must register their own client.
 const CLIENT_ID = `194450317564-${atob("dWc2dmoyMjIxYWd0dDQ5MjAwb2hoNG9lYzJiM2hia2w=")}.apps.googleusercontent.com`;
@@ -442,7 +442,7 @@ export async function refreshGoogleAiUltra(
 }
 
 /**
- * `sign-out hook="google-ai-ultra"`: revoke the grant at Google, signing omp out
+ * `sign-out hook="google-ai-ultra"`: revoke the grant at Google, signing continuum out
  * of that account everywhere. The caller deletes the stored credential (refresh
  * token and DPoP key) even when the revocation fails.
  *

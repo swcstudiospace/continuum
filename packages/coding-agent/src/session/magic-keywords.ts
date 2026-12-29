@@ -1,6 +1,6 @@
 import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
 import { keywordInProse, maskNonProse } from "../modes/view-model/prompt/markdown-prose";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Characters that bind a magic keyword into an identifier or path segment. */
 const LEFT_BOUNDARY = String.raw`(?<![\p{L}\p{N}_./\\-])(?<!::)`;

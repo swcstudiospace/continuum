@@ -4,10 +4,10 @@
  * and overage. Timestamps arrive as epoch seconds; the `…WithPrecision`
  * counters carry the fractional credits the dashboard shows.
  */
-import { KiroManagementHttpError, kiroManagementRequest } from "@oh-my-pi/pi-catalog/discovery/kiro";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { decodeKiroCredential } from "@oh-my-pi/pi-catalog/wire/kiro";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { KiroManagementHttpError, kiroManagementRequest } from "@swcstudio/continuum-catalog/discovery/kiro";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
+import { decodeKiroCredential } from "@swcstudio/continuum-catalog/wire/kiro";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { ProviderHttpError } from "../error";
 import type {
 	CredentialRankingStrategy,
@@ -20,7 +20,7 @@ import type {
 	UsageWindow,
 } from "../usage";
 import { buildUsageAmount, DAY_MS, HOUR_MS, parsePositiveTimestamp, usageStatus } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "kiro";
 const PLAN_LIMIT_ID = "kiro:credits";

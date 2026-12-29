@@ -7,11 +7,11 @@
  */
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import { AudioError, formatAudioDetails, prepareAudioContent } from "./audio";
 import { audioMimeForPath, isAudioPath } from "./audio-preview";
-import type { EditStore } from "@oh-my-pi/pi-natives";
-import { countNewlines, formatAge, formatBytes, isProbablyBinary, readImageMetadata } from "@oh-my-pi/pi-utils";
+import type { EditStore } from "@swcstudio/continuum-natives";
+import { countNewlines, formatAge, formatBytes, isProbablyBinary, readImageMetadata } from "@swcstudio/continuum-utils";
 import { splitMentionNamespace } from "../autocomplete/mentions/parse";
 import { normalizeToLF } from "../edit/normalize";
 import type { FileMentionMessage } from "../session/messages";
@@ -27,7 +27,7 @@ import { formatDimensionNote, resizeImage } from "./image-resize";
 import { CONVERTIBLE_EXTENSIONS, convertFileWithMarkit } from "./markit";
 import { VideoError, buildVideoContactSheetPng, formatVideoDetails, probeVideo, videoMimeForPath } from "./video";
 import { createVideoPreviewImage, isVideoPath } from "./video-preview";
-import { type Returned, BREAK, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Regex to match @filepath patterns in text */
 const FILE_MENTION_REGEX = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g;

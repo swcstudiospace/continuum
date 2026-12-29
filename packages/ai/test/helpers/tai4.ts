@@ -1,5 +1,5 @@
-import { buildParams, type OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+import { buildParams, type OpenAIResponsesOptions } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -12,8 +12,8 @@ import type {
 	SimpleStreamOptions,
 	TextContent,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { sse, textEvents } from "../fixtures/openai-responses-server";
 import { emptyUsage } from "./uai5";
 

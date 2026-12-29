@@ -918,7 +918,7 @@ mod chunks {
 	
 			// fill chunks with all bytes from reader and reuse already instantiated chunks
 			// if possible
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(chunk.fill(reader)?.is_some()) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -1198,7 +1198,7 @@ mod chunks {
 		pub fn fill(&mut self, reader: &mut impl BufRead) -> io::Result<()> {
 			let mut chunk = Box::new(LinesChunk::new(self.delimiter));
 	
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(chunk.fill(reader)?.is_some()) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -1231,7 +1231,7 @@ mod chunks {
 	
 			// skip unnecessary chunks and save the first chunk which may hold some lines we
 			// have to print
-			let chunk = omp_continuum::unfold(|| {
+			let chunk = continuum_kernel::unfold(|| {
 				// it's safe to call unwrap here because there is at least one chunk and sorting
 				// out more chunks than exist shouldn't be possible.
 				let chunk = self.chunks.pop_front().unwrap();
@@ -1359,7 +1359,7 @@ mod follow {
 			path::{Path, PathBuf},
 		};
 		
-		use omp_vfs::{BlockingFs, File, Metadata};
+		use continuum_vfs::{BlockingFs, File, Metadata};
 		
 		use crate::tail::{
 			TailResult,
@@ -1485,7 +1485,7 @@ mod follow {
 					self.header_printer.print(display_name.as_str(), writer);
 				}
 				if let Some(reader) = self.get_mut(path).reader.as_mut() {
-					omp_continuum::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
 						let buf = reader.fill_buf()?;
 						if buf.is_empty() {
 							return Ok(std::ops::ControlFlow::Break(()));
@@ -1540,7 +1540,7 @@ mod follow {
 	#[cfg(not(target_os = "wasi"))]
 	mod watch {
 		//! The follow loop: GNU `tail_forever` checks of every operand once per
-		//! `--sleep-interval`, woken early by [`omp_xfs::watch`] for the native
+		//! `--sleep-interval`, woken early by [`continuum_xfs::watch`] for the native
 		//! operands it reports changed.
 		use std::{
 			io::{self, BufReader, ErrorKind, Seek, SeekFrom, Write},
@@ -1553,8 +1553,8 @@ mod follow {
 			time::{Duration, Instant},
 		};
 
-		use omp_vfs::{BlockingFs, File};
-		use omp_xfs::watch::{Backend, Config, Root, Watcher};
+		use continuum_vfs::{BlockingFs, File};
+		use continuum_xfs::watch::{Backend, Config, Root, Watcher};
 		use uucore::display::Quotable;
 
 		use crate::{
@@ -2007,7 +2007,7 @@ mod follow {
 			// the clock's range). A check that printed something is followed by
 			// another at once, like GNU's.
 			let mut next_check = Some(Instant::now());
-			return omp_continuum::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
+			return continuum_kernel::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
 				if observer.cancel.load(Ordering::Relaxed) {
 					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
@@ -2049,7 +2049,7 @@ mod follow {
 		use std::{io::BufReader, path::Path};
 	
 		use crate::openfile::OpenFile;
-		use omp_vfs::File;
+		use continuum_vfs::File;
 	
 		use crate::tail::{TailError, TailResult, args::Settings};
 	
@@ -2238,7 +2238,7 @@ mod paths {
 	};
 	
 	use crate::openfile::{DescriptorPath, STDIN_FD};
-	use omp_vfs::{BlockingFs, File, Metadata};
+	use continuum_vfs::{BlockingFs, File, Metadata};
 
 	use crate::{host::Host, tail::text};
 	
@@ -2298,7 +2298,7 @@ mod paths {
 			let InputKind::File(path) = &mut self.kind else {
 				return;
 			};
-			let absolute = omp_vfs::absolute_path(host.cwd(), path);
+			let absolute = continuum_vfs::absolute_path(host.cwd(), path);
 			*path = if DescriptorPath::parse(&absolute) == Some(DescriptorPath::Fd(STDIN_FD)) {
 				PathBuf::from(text::DEV_STDIN)
 			} else {
@@ -2637,7 +2637,7 @@ fn consumes_separate_value(token: &str) -> bool {
 		return false;
 	};
 	let mut chars = cluster.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match c {
 			// Value-taking shorts: a trailing `-n`/`-c`/`-s`/`-b` consumes the next
@@ -3004,7 +3004,7 @@ fn tail_file(
 		return Ok(());
 	}
 
-	if md.as_ref().is_ok_and(omp_vfs::Metadata::is_dir) {
+	if md.as_ref().is_ok_and(continuum_vfs::Metadata::is_dir) {
 		host.fail(1);
 
 		header_printer.print_input(input, &mut observer.stdout);
@@ -3096,10 +3096,10 @@ fn tail_file(
 /// filesystem does not declare native open through the provider unchanged.
 #[cfg(unix)]
 fn open_file(
-	fs: &omp_vfs::BlockingFs,
+	fs: &continuum_vfs::BlockingFs,
 	path: &Path,
 	nonblocking_fifo: bool,
-) -> io::Result<omp_vfs::File> {
+) -> io::Result<continuum_vfs::File> {
 	use std::os::fd::AsFd;
 
 	use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -3107,12 +3107,12 @@ fn open_file(
 	if nonblocking_fifo && fs.is_native_local(path) {
 		let file = fs.open_with(
 			path,
-			omp_vfs::OpenOptions::new()
+			continuum_vfs::OpenOptions::new()
 				.read(true)
 				.custom_flags(libc::O_NONBLOCK),
 		)?;
 		let Some(native) = file.native() else {
-			return Err(omp_vfs::unsupported("clearing O_NONBLOCK on a non-native FIFO handle"));
+			return Err(continuum_vfs::unsupported("clearing O_NONBLOCK on a non-native FIFO handle"));
 		};
 
 		// Clear O_NONBLOCK so reads block normally
@@ -3202,7 +3202,7 @@ fn forwards_thru_file(
 	// Iterate through the input, using `count` to record the number of times
 	// `delimiter` is seen. Once we find `num_delimiters` instances, return the
 	// offset of the byte immediately following that delimiter.
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		match reader.read(&mut buf) {
 			// Ok(0) => EoF before we found `num_delimiters` instance of `delimiter`.
 			// Return the total number of bytes read in that case.
@@ -3337,7 +3337,7 @@ fn unbounded_tail<T: Read>(
 		FilterMode::Lines(Signum::Positive(count), sep) => {
 			let mut num_skip = *count - 1;
 			let mut chunk = chunks::LinesChunk::new(*sep);
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(chunk.fill(reader)?.is_some()) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -3370,7 +3370,7 @@ fn unbounded_tail<T: Read>(
 		FilterMode::Bytes(Signum::Positive(count)) => {
 			let mut num_skip = *count - 1;
 			let mut chunk = chunks::BytesChunk::new();
-			match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if let Some(bytes) = chunk.fill(reader)? {
 					let bytes: u64 = bytes as u64;
 					match bytes.cmp(&num_skip) {

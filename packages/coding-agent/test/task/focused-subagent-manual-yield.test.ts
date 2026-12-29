@@ -4,11 +4,11 @@
  */
 import { expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { createMockModel, type MockHandler } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { createMockModel, type MockHandler } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
@@ -16,7 +16,7 @@ import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10"
 const AGENT_ID = "FocusedYield";
 const PARENT_ID = "Main";
 const MOCK_API_SOURCE = "test/focused-subagent-manual-yield";
-const workspace = useMockWorkspace("omp-focused-yield-", MOCK_API_SOURCE, { irc: true, jobs: true });
+const workspace = useMockWorkspace("continuum-focused-yield-", MOCK_API_SOURCE, { irc: true, jobs: true });
 
 /** Result each typed prompt asks for; the spawn task and any non-user turn yield `initial result`. */
 const PROMPT_RESULTS: Record<string, string> = { "go on": "manual result", "finish up": "final result" };

@@ -35,7 +35,7 @@ import { caretCell, caretOf, type EditorProps, graphemes, lastLayout, offsetAt, 
 import { type WidgetAction, widgetActionOf, widgetKeyMatches } from "../keymap";
 import { defineWidget, type Widget, type WidgetContext } from "../widgets";
 import { stripControl } from "../../text/sanitize";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // ─── Text positions ─────────────────────────────────────────────────────────
 

@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { Settings } from "../src/config/settings";
 import type { ToolSession } from "../src/tools";
 import { WriteTool } from "../src/tools/write";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { readArchiveEntries, writeArchive } from "@oh-my-pi/pi-utils/ar";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { readArchiveEntries, writeArchive } from "@swcstudio/continuum-utils/ar";
 
 const workerScript = path.join(import.meta.dir, "fixtures", "archive-write-worker.ts");
 const padding = "x".repeat(8 * 1024 * 1024);
@@ -13,7 +13,7 @@ let tmp: piUtils.TempDir;
 let root: string;
 
 beforeEach(() => {
-	tmp = piUtils.TempDir.createSync("omp-archive-write-race-");
+	tmp = piUtils.TempDir.createSync("continuum-archive-write-race-");
 	root = tmp.path();
 });
 afterEach(async () => {

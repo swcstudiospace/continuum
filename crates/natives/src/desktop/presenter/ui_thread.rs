@@ -45,7 +45,7 @@ impl UiThread {
 					return;
 				}
 				let mut checked = Instant::now();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					match rx.recv_timeout(PERIOD.saturating_sub(checked.elapsed())) {
 						Ok(frame) => {
 							if !apply(&mut ui, frame) {

@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as lspConfig from "@oh-my-pi/pi-coding-agent/lsp/config";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as lspConfig from "@swcstudio/continuum-coding-agent/lsp/config";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** `lsp` settings turn LSP on for the session; without them its writes bypass LSP. */
 function createSession(cwd: string, lsp?: Record<string, unknown>): ToolSession {
@@ -50,7 +50,7 @@ describe("write tool shebang chmod", () => {
 			vi.spyOn(lspConfig, "loadConfig").mockReturnValue({ servers: {}, idleTimeoutMs: undefined });
 			vi.spyOn(lspConfig, "getServersForFile").mockReturnValue([]);
 		}
-		await using dir = await TempDir.create("omp-write-shebang-");
+		await using dir = await TempDir.create("continuum-write-shebang-");
 		const file = dir.join("run.sh");
 		const result = await write(file, dir.path(), script, lsp);
 		if (process.platform === "win32") {
@@ -64,7 +64,7 @@ describe("write tool shebang chmod", () => {
 	});
 
 	it("does not chmod a plain file", async () => {
-		await using dir = await TempDir.create("omp-write-shebang-");
+		await using dir = await TempDir.create("continuum-write-shebang-");
 		const file = dir.join("data.txt");
 		expect((await write(file, dir.path(), "plain text\n")).madeExecutable).toBeUndefined();
 		expect((await fs.stat(file)).mode & 0o111).toBe(0);
@@ -75,7 +75,7 @@ describe("write tool shebang chmod", () => {
 		["Rust inner attribute", "lib.rs", "#![allow(dead_code)]\nfn main() {}\n", 0o644],
 		["already executable script", "run.sh", script, 0o755],
 	] as const)("keeps the existing mode for a %s without a chmod notice", async (_name, basename, content, mode) => {
-		await using dir = await TempDir.create("omp-write-shebang-");
+		await using dir = await TempDir.create("continuum-write-shebang-");
 		const file = dir.join(basename);
 		await Bun.write(file, "old\n");
 		await fs.chmod(file, mode);

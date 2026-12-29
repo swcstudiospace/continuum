@@ -453,7 +453,7 @@ impl<'a> Run<'a> {
 		let buf = self.buf;
 		let mut scan = start_node;
 		let mut fail = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if scan == 0 {
 				return Some(false);
 			}
@@ -597,7 +597,7 @@ impl<'a> Run<'a> {
 		let (mut chrop, chrend) = self.exactpos.take().unwrap_or((0, ex.len()));
 		let mb = self.mb();
 		let mut fail = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(chrop < chrend && self.input < self.inend) {
 				return Some(());
 			}
@@ -706,7 +706,7 @@ impl<'a> Run<'a> {
 		};
 		if op == P_NUMANY {
 			// <->: any set of digits, no comparison.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
 					return Some(());
 				}
@@ -715,7 +715,7 @@ impl<'a> Run<'a> {
 			});
 			let mut save = self.input;
 			let mut no = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if self.input <= start {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -743,7 +743,7 @@ impl<'a> Run<'a> {
 		};
 		let mut compend = start;
 		let mut comp: i64 = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
 				return Some(());
 			}
@@ -759,7 +759,7 @@ impl<'a> Run<'a> {
 			compend += 1;
 			if (out_of_range || comp & (1 << 62) != 0) && op == P_NUMFROM {
 				// Too big to compare: a "from" range takes all the digits.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
 						return Some(());
 					}
@@ -771,7 +771,7 @@ impl<'a> Run<'a> {
 		});
 		let mut save = self.input;
 		let mut no = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if self.input <= start {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -805,7 +805,7 @@ impl<'a> Run<'a> {
 	/// try each branch in turn, including exclusions.
 	fn branch(&mut self, mut scan: usize, mut next: usize) -> bool {
 		let prog = self.prog;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let save = self.input;
 			let savglobflags = self.globflags;
 			let saverrsfound = self.errsfound;
@@ -813,7 +813,7 @@ impl<'a> Run<'a> {
 				if self.exclude(scan, next, save, savglobflags, saverrsfound) {
 					return Some(true);
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					scan = prog.next(scan);
 					if scan == 0 || !is_exclude(prog.op(scan)) {
 						return Some(());
@@ -897,7 +897,7 @@ impl<'a> Run<'a> {
 		let savparsfound = self.parsfound;
 		let mut matchpt = 0;
 		let mut matchederrs = 0;
-		let ret = omp_continuum::unfold(|| {
+		let ret = continuum_kernel::unfold(|| {
 			let mut ret = self.patmatch(scan + 1);
 			if !ret {
 				return Some(ret);
@@ -925,7 +925,7 @@ impl<'a> Run<'a> {
 			}
 			let savpatinstart = self.instart;
 			let mut nx = prog.next(scan);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(nx != 0 && is_exclude(prog.op(nx))) {
 					return Some(());
 				}
@@ -984,7 +984,7 @@ impl<'a> Run<'a> {
 		let buf = self.buf;
 		if prog.op(scan) == P_STAR {
 			// Chains of *'s are one *.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if prog.op(next) != P_STAR {
 					return Some(());
 				}
@@ -999,7 +999,7 @@ impl<'a> Run<'a> {
 		let mut no: usize;
 		if op == P_STAR {
 			no = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.input >= self.inend {
 					return Some(());
 				}
@@ -1056,7 +1056,7 @@ impl<'a> Run<'a> {
 		let mut pos = self.input;
 		Flow::Done(
 			no >= min
-				&& omp_continuum::unfold(|| {
+				&& continuum_kernel::unfold(|| {
 					let try_here = nextch.is_none_or(|nc| {
 						self.input < self.inend
 							&& self.charmatch(charref(buf, self.input, self.inend, mb).0, nc)
@@ -1089,7 +1089,7 @@ impl<'a> Run<'a> {
 			P_EXACTLY => {
 				let ex = prog.exact(p);
 				let tch = charref(ex, 0, ex.len(), mb).0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(scan < self.inend && self.charmatch(charref(buf, scan, self.inend, mb).0, tch))
 					{
 						return Some(());
@@ -1101,7 +1101,7 @@ impl<'a> Run<'a> {
 			},
 			op @ (P_ANYOF | P_ANYBUT) => {
 				let set = prog.set(p);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if scan >= self.inend {
 						return Some(());
 					}

@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 async function runRestart(scenario: "profile" | "deleted-cwd"): Promise<string> {
-	using tempDir = TempDir.createSync("omp-restart-profile-");
+	using tempDir = TempDir.createSync("continuum-restart-profile-");
 	const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixtures/restart-profile.ts"), scenario], {
 		cwd: tempDir.path(),
 		env: {
@@ -11,11 +11,12 @@ async function runRestart(scenario: "profile" | "deleted-cwd"): Promise<string> 
 			// os.homedir() reads USERPROFILE on Windows, HOME elsewhere.
 			HOME: tempDir.path(),
 			USERPROFILE: tempDir.path(),
-			OMP_PROFILE: undefined,
-			PI_PROFILE: undefined,
-			PI_CODING_AGENT_DIR: undefined,
-			PI_CODING_AGENT_SESSION_DIR: undefined,
-			PI_CONFIG_DIR: ".omp",
+			CONTINUUM_PROFILE: undefined,
+			OMP_PROFILE: undefined, // rename:keep
+			PI_PROFILE: undefined, // rename:keep
+			CONTINUUM_CODING_AGENT_DIR: undefined,
+			CONTINUUM_CODING_AGENT_SESSION_DIR: undefined,
+			CONTINUUM_CONFIG_DIR: ".continuum",
 			XDG_DATA_HOME: undefined,
 			XDG_STATE_HOME: undefined,
 			XDG_CACHE_HOME: undefined,

@@ -1,12 +1,12 @@
 /**
- * Contract between omp processes and the daemon's `predict` module
+ * Contract between continuum processes and the daemon's `predict` module
  * (`daemon/modules/predict.ts`).
  *
  * One `predict` unit (global scope) per agent directory serves ghost-text word
- * completion to every omp process through `call("predict", method, params, { unit })`.
+ * completion to every continuum process through `call("predict", method, params, { unit })`.
  */
 import * as path from "node:path";
-import type { PredictedWord } from "@oh-my-pi/pi-natives";
+import type { PredictedWord } from "@swcstudio/continuum-natives";
 
 /** Daemon module kind and `call` module name. */
 export const TEXT_PREDICT_KIND = "predict";

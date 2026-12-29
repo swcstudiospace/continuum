@@ -1,9 +1,9 @@
-import type { TSchema } from "@oh-my-pi/pi-ai";
-import { $env, asRecord, isRecord, logger, tryParseJson } from "@oh-my-pi/pi-utils";
+import type { TSchema } from "@swcstudio/continuum-ai";
+import { $env, asRecord, isRecord, logger, tryParseJson } from "@swcstudio/continuum-utils";
 import type { CustomTool, CustomToolResult } from "../extensibility/custom-tools/types";
 import { type CallMcpOptions, callMCP } from "../mcp/json-rpc";
 import type { ExaSearchResponse, MCPTool, MCPToolWrapperConfig } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type MCPWrappedToolDetails = {
 	response?: ExaSearchResponse;

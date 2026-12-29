@@ -147,7 +147,7 @@ impl WavDump {
 			bytes: Vec::with_capacity(TAP_BUFFER_SAMPLES * 2),
 		};
 		let thread = std::thread::Builder::new()
-			.name("omp-live-audio-dump".to_owned())
+			.name("continuum-live-audio-dump".to_owned())
 			.spawn(move || writer.run())?;
 		Ok((tap, Self { stop, thread: Some(thread) }))
 	}
@@ -181,7 +181,7 @@ struct DumpWriter {
 
 impl DumpWriter {
 	fn run(mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.stop.load(Ordering::Acquire) {
 				return Some(());
 			}

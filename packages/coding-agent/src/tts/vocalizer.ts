@@ -40,10 +40,10 @@
  * questions); the event controller wires the per-session model source and
  * enhancer via {@link Vocalizer.setModelSource} and {@link Vocalizer.setEnhancer}.
  */
-import type { Api, ApiKeyResolver, Model } from "@oh-my-pi/pi-ai";
-import { isSpeechApi, speechModelSupportsFormat } from "@oh-my-pi/pi-ai/speech";
+import type { Api, ApiKeyResolver, Model } from "@swcstudio/continuum-ai";
+import { isSpeechApi, speechModelSupportsFormat } from "@swcstudio/continuum-ai/speech";
 import type { ModelBrowserRegistry } from "../modes/view-model/overlays/model-browser";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { resolveRoleChain } from "../config/model-resolver";
 import { roleCandidatePool } from "../config/model-roles";
@@ -56,7 +56,7 @@ import { createStreamingPlayer, DUCK_GAIN } from "./streaming-player";
 import { type TtsStreamHandle, ttsClient } from "./tts-client";
 
 import { cfgSpeechCloud, cfgSpeechEnabled, cfgSpeechEnhanced, cfgSpeechSpeed, cfgSpeechVoice } from "./settings";
-import { BREAK, each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** Quiet time on the delta stream before the buffered partial is spoken. */
 const IDLE_FLUSH_MS = 1000;

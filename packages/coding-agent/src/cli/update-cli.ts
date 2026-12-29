@@ -1,13 +1,13 @@
 /**
  * Update CLI command handler.
  *
- * Handles `omp update` to check for and install updates.
- * Uses the installer that owns the active omp executable when it can be detected.
+ * Handles `continuum update` to check for and install updates.
+ * Uses the installer that owns the active continuum executable when it can be detected.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { applyBinaryPatch } from "@oh-my-pi/pi-natives";
+import { applyBinaryPatch } from "@swcstudio/continuum-natives";
 import {
 	$which,
 	$whichAll,
@@ -24,9 +24,9 @@ import {
 	ptree,
 	VERSION,
 	WhichCachePolicy,
-} from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { type FileLockHandle, tryAcquireFileLock, withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+} from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { type FileLockHandle, tryAcquireFileLock, withFileLock } from "@swcstudio/continuum-utils/file-lock";
 import { $ } from "bun";
 import { Settings, settings } from "../config/settings";
 import {
@@ -54,7 +54,7 @@ import {
 } from "./npm-registry";
 
 import { cfgUpdateChannel } from "../modes/settings";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	type Returned,
 	BREAK,
@@ -65,16 +65,16 @@ import {
 	forAwait,
 	iterateAsync,
 	returning,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export { isSourceCheckout };
 
-const PACKAGE = "@oh-my-pi/pi-coding-agent";
-/** The command upstream releases install; this updater only installs those. */
-const UPSTREAM_COMMAND = "omp";
-const HOMEBREW_FORMULA = "can1357/tap/omp";
-const MISE_TOOL = "github:can1357/oh-my-pi";
-const MISE_SHORTHAND = "oh-my-pi";
+const PACKAGE = "@swcstudio/continuum-coding-agent";
+/** The command releases install. */
+const UPSTREAM_COMMAND = "continuum";
+const HOMEBREW_FORMULA = "swcstudiospace/tap/continuum";
+const MISE_TOOL = "github:swcstudiospace/continuum";
+const MISE_SHORTHAND = "continuum";
 const NIX_STORE_DIR = "/nix/store";
 const RELEASE_METADATA_TIMEOUT_MS = 30_000;
 const UPDATE_PROBE_TIMEOUT_MS = 10_000;
@@ -85,11 +85,11 @@ const UPDATE_PROBE_TIMEOUT_MS = 10_000;
  * disk; see {@link buildBunInstallArgs} for why this must be installed
  * explicitly rather than inherited as a transitive dependency.
  */
-const NATIVES_PACKAGE = "@oh-my-pi/pi-natives";
+const NATIVES_PACKAGE = "@swcstudio/continuum-natives";
 
 /**
  * Platform tags the release pipeline publishes as
- * `@oh-my-pi/pi-natives-<tag>` leaves. Mirrors `SUPPORTED_PLATFORMS` in
+ * `@swcstudio/continuum-natives-<tag>` leaves. Mirrors `SUPPORTED_PLATFORMS` in
  * `packages/natives/native/loader-state.js` and `LEAF_TARGETS` in
  * `packages/natives/scripts/gen-npm-packages.ts`; kept here as the local
  * source of truth so the update path stays free of cross-package imports.
@@ -128,7 +128,7 @@ export interface ReleasePackages {
 	natives: string;
 }
 
-/** Parsed `omp.rename` pointer: the new agent package name and optional new natives name. */
+/** Parsed `continuum.rename` pointer: the new agent package name and optional new natives name. */
 export interface ReleaseRename {
 	pkg: string;
 	natives?: string;
@@ -139,9 +139,9 @@ const CURRENT_PACKAGES: ReleasePackages = { pkg: PACKAGE, natives: NATIVES_PACKA
 export interface ReleaseInfo {
 	tag: string;
 	version: string;
-	/** Parsed `omp.dist` from the registry manifest; undefined when absent. */
+	/** Parsed `continuum.dist` from the registry manifest; undefined when absent. */
 	dist?: ReleaseDist;
-	/** npm names to install, resolved after following any `omp.rename` pointers. */
+	/** npm names to install, resolved after following any `continuum.rename` pointers. */
 	packages: ReleasePackages;
 	/**
 	 * Registry URL the version was resolved from; bun/npm installs pin to it
@@ -151,28 +151,28 @@ export interface ReleaseInfo {
 }
 
 /**
- * Parse the `omp.dist` field from a published package manifest.
+ * Parse the `continuum.dist` field from a published package manifest.
  *
  * Forward-compatibility contract with future releases: a release that is not
  * installable as an npm package (e.g. a native rewrite) publishes
- * `"omp": { "dist": "binary" }` in its package.json. Any value other than
+ * `"continuum": { "dist": "binary" }` in its package.json. Any value other than
  * "npm" — including values this updater does not know yet — maps to "binary"
  * so already-deployed updaters never run a package-manager install against a
  * release that no longer supports it.
  */
 export function resolveReleaseDist(manifest: unknown): ReleaseDist | undefined {
-	if (!isRecord(manifest) || !isRecord(manifest.omp)) return undefined;
-	const dist = manifest.omp.dist;
+	if (!isRecord(manifest) || !isRecord(manifest.continuum)) return undefined;
+	const dist = manifest.continuum.dist;
 	if (dist === undefined) return undefined;
 	return dist === "npm" ? "npm" : "binary";
 }
 
 /**
- * Parse the `omp.rename` pointer from a published package manifest.
+ * Parse the `continuum.rename` pointer from a published package manifest.
  *
  * Forward-compatibility contract for renaming the npm package: the final
  * version published under an old name is a stub whose manifest carries
- * `"omp": { "rename": { "package": "<new-agent-pkg>", "natives": "<new-natives-pkg>" }, "dist": "binary" }`.
+ * `"continuum": { "rename": { "package": "<new-agent-pkg>", "natives": "<new-natives-pkg>" }, "dist": "binary" }`.
  * Updaters that understand `rename` follow the pointer and resolve the
  * release from the renamed package instead ({@link getLatestRelease});
  * older deployed updaters ignore it and take the `dist: "binary"` escape
@@ -185,8 +185,8 @@ export function resolveReleaseDist(manifest: unknown): ReleaseDist | undefined {
  * "already up to date" against the running build).
  */
 export function resolveReleaseRename(manifest: unknown): ReleaseRename | undefined {
-	if (!isRecord(manifest) || !isRecord(manifest.omp)) return undefined;
-	const rename = manifest.omp.rename;
+	if (!isRecord(manifest) || !isRecord(manifest.continuum)) return undefined;
+	const rename = manifest.continuum.rename;
 	if (!isRecord(rename) || typeof rename.package !== "string" || rename.package.length === 0) return undefined;
 	const natives = rename.natives;
 	return {
@@ -203,10 +203,10 @@ function majorVersion(version: string): number {
 /**
  * Whether the update must bypass bun/npm and install the release binary.
  *
- * An explicit `omp.dist` wins in both directions. Without one, a release with
+ * An explicit `continuum.dist` wins in both directions. Without one, a release with
  * a higher major than the running build is assumed not npm-installable: the
  * runtime may have changed out from under the package layout, and the pinned
- * `@oh-my-pi/pi-natives*` companions ({@link buildBunInstallArgs}) may not
+ * `@swcstudio/continuum-natives*` companions ({@link buildBunInstallArgs}) may not
  * exist at that version, which would strand bun/npm-managed installs behind a
  * hard install failure. Homebrew and mise installs are unaffected — both
  * already install the standalone release binaries.
@@ -298,44 +298,44 @@ function isMiseShim(filePath: string): boolean {
 }
 
 /**
- * The launcher that `ompPath` runs: the active install's when `ompPath` is a
- * mise shim, else `ompPath` itself. A shim mise cannot resolve is returned as is.
+ * The launcher that `continuumPath` runs: the active install's when `continuumPath` is a
+ * mise shim, else `continuumPath` itself. A shim mise cannot resolve is returned as is.
  */
-async function followMiseShim(ompPath: string): Promise<string> {
-	if (!isMiseShim(ompPath) || !$which("mise")) return ompPath;
+async function followMiseShim(continuumPath: string): Promise<string> {
+	if (!isMiseShim(continuumPath) || !$which("mise")) return continuumPath;
 	const which = await $`mise which ${UPSTREAM_COMMAND}`.quiet().nothrow();
-	return (which.exitCode === 0 && which.text().trim()) || ompPath;
+	return (which.exitCode === 0 && which.text().trim()) || continuumPath;
 }
 
 /**
- * Name of the mise tool that owns the `omp` at `ompPath`, or `undefined` when
- * mise does not own it. `launcher` is what `ompPath` runs ({@link followMiseShim}).
- * omp can be configured under any tool name (the `oh-my-pi` registry shorthand,
+ * Name of the mise tool that owns the `continuum` at `continuumPath`, or `undefined` when
+ * mise does not own it. `launcher` is what `continuumPath` runs ({@link followMiseShim}).
+ * continuum can be configured under any tool name (the `continuum` registry shorthand,
  * `github:`, `npm:`, an alias), so the name comes from mise rather than a fixed
  * list. mise also names the runtime (`node`) for a global package installed into
- * it; that omp belongs to the package manager, and upgrading the runtime would
- * drop it. A shim is owned only while a mise tool providing omp is active;
- * otherwise it runs the next `omp` on PATH.
+ * it; that continuum belongs to the package manager, and upgrading the runtime would
+ * drop it. A shim is owned only while a mise tool providing continuum is active;
+ * otherwise it runs the next `continuum` on PATH.
  */
-async function getMiseTool(ompPath: string, launcher: string): Promise<string | undefined> {
+async function getMiseTool(continuumPath: string, launcher: string): Promise<string | undefined> {
 	if (!$which("mise")) return undefined;
-	const isShim = isMiseShim(ompPath);
-	if (!isShim && !isPathInDirectory(ompPath, getMiseInstallsDir(getMiseDataDir()))) return undefined;
-	// Only a runtime's bin dir holds npm or bun next to omp. The shims dir holds
+	const isShim = isMiseShim(continuumPath);
+	if (!isShim && !isPathInDirectory(continuumPath, getMiseInstallsDir(getMiseDataDir()))) return undefined;
+	// Only a runtime's bin dir holds npm or bun next to continuum. The shims dir holds
 	// every tool, so an unresolved shim says nothing about its owner.
 	const binDir = path.dirname(launcher);
 	if (!isMiseShim(launcher) && ($which("npm", { PATH: binDir }) || $which("bun", { PATH: binDir }))) return undefined;
 	const which = await $`mise which ${UPSTREAM_COMMAND} --plugin`.quiet().nothrow();
 	const active = which.exitCode === 0 ? which.text().trim() : "";
 	if (isShim) return active || undefined;
-	// With several tools providing omp, PATH can select a different install than `mise which`.
+	// With several tools providing continuum, PATH can select a different install than `mise which`.
 	{
 		const walked1 = await firstAsync(
 			new Set([active, MISE_SHORTHAND, MISE_TOOL]),
 			async (tool): Promise<Returned<string | undefined> | undefined> => {
 				if (!tool) return;
 				const dirs = await getMiseBinDirs(tool);
-				if (dirs.some(dir => isPathInDirectory(ompPath, dir))) return returning(tool);
+				if (dirs.some(dir => isPathInDirectory(continuumPath, dir))) return returning(tool);
 			},
 		);
 		if (walked1) return walked1.value;
@@ -375,10 +375,10 @@ function tryRealpath(p: string): string | undefined {
 }
 
 /**
- * Whether the running omp may install its own updates: not a source checkout
- * (git updates it), not kept by a managing app (Tern updates its omp itself),
+ * Whether the running continuum may install its own updates: not a source checkout
+ * (git updates it), not kept by a managing app (Tern updates its continuum itself),
  * and not in the Nix store. Judged from the running build alone, without the
- * package-manager probes `omp update` runs.
+ * package-manager probes `continuum update` runs.
  */
 export async function canSelfUpdate(): Promise<boolean> {
 	if (!RELEASES_PUBLISHED || isSourceCheckout()) return false;
@@ -419,10 +419,10 @@ function isPathInDirectory(filePath: string, directoryPath: string): boolean {
 	if (isPathInDirectoryLexical(filePath, directoryPath)) return true;
 	// Layer realpath resolution on top of the lexical guard. On Windows, ~/.bun
 	// is a junction when Bun is installed via Scoop, so `bun pm bin -g` and the
-	// PATH-resolved omp path can refer to the same directory through different
+	// PATH-resolved continuum path can refer to the same directory through different
 	// strings. path.resolve does not traverse junctions/symlinks; realpath does.
 	// Resolve both the file and its parent directory: the file catches manager
-	// links like Homebrew's `bin/omp -> Cellar/.../bin/omp`; the parent fallback
+	// links like Homebrew's `bin/continuum -> Cellar/.../bin/continuum`; the parent fallback
 	// still tolerates fresh install paths where the file does not exist yet.
 	const dirReal = tryRealpath(path.resolve(directoryPath));
 	if (!dirReal) return false;
@@ -463,17 +463,17 @@ export interface UpdateMethodResolutionOptions {
 	/** Bun's configured global package directory, independent of its bin directory. */
 	bunGlobalDir?: string;
 	/**
-	 * Whether the resolved omp path is a plain file (the standalone binary)
+	 * Whether the resolved continuum path is a plain file (the standalone binary)
 	 * rather than a package-manager symlink. Stops a binary install from being
 	 * misrouted to npm/bun when the global bin dir overlaps the installer's
 	 * target directory.
 	 */
-	ompIsRegularFile?: boolean;
+	continuumIsRegularFile?: boolean;
 	/**
 	 * Absolute path named by the bin entry's first symlink hop. This deliberately
 	 * preserves a global package symlink instead of resolving into its checkout.
 	 */
-	ompLinkTarget?: string;
+	continuumLinkTarget?: string;
 	/**
 	 * Whether bun's launcher metadata (`<name>.bunx`) sits beside the resolved
 	 * launcher. Bun writes that sidecar next to every `.exe` shim it installs, so
@@ -500,7 +500,7 @@ type UpdateTarget =
 	| { method: "binary"; path: string; replacesSymlink: boolean; validateExistingTarget: boolean };
 
 function resolveUpdateMethod(
-	ompPath: string,
+	continuumPath: string,
 	bunBinDir: string | undefined,
 	options: UpdateMethodResolutionOptions = {},
 ): UpdateMethod {
@@ -510,13 +510,13 @@ function resolveUpdateMethod(
 		bunShimMarker = false,
 		homebrewPrefix,
 		npmBinDir,
-		ompIsRegularFile = false,
-		ompLinkTarget,
+		continuumIsRegularFile = false,
+		continuumLinkTarget,
 	} = options;
-	const launcherExtension = path.extname(ompPath).toLowerCase();
-	const isWindowsScriptLauncher = isWindowsScriptLauncherPath(ompPath);
-	if (isPathInDirectory(ompPath, NIX_STORE_DIR)) return "nix";
-	if (homebrewPrefix && isPathInDirectory(ompPath, path.join(homebrewPrefix, "bin"))) return "brew";
+	const launcherExtension = path.extname(continuumPath).toLowerCase();
+	const isWindowsScriptLauncher = isWindowsScriptLauncherPath(continuumPath);
+	if (isPathInDirectory(continuumPath, NIX_STORE_DIR)) return "nix";
+	if (homebrewPrefix && isPathInDirectory(continuumPath, path.join(homebrewPrefix, "bin"))) return "brew";
 	// A plain executable file in a package-manager bin dir is the standalone
 	// binary the installer placed there, not an npm/bun-managed install (those
 	// symlink into node_modules on POSIX). When the global bin dir overlaps the
@@ -524,15 +524,15 @@ function resolveUpdateMethod(
 	// a binary install through npm/bun, whose reinstall then collides with the
 	// existing file (npm EEXIST). Fall through to binary replacement instead.
 	// On Windows every launcher is a regular file, so ownership keys off the
-	// manager's own artifacts instead: npm's script shims (`omp`, `omp.cmd`,
-	// `omp.ps1`) and bun's `omp.bunx` sidecar. A bare `.exe` with neither is the
+	// manager's own artifacts instead: npm's script shims (`continuum`, `continuum.cmd`,
+	// `continuum.ps1`) and bun's `continuum.bunx` sidecar. A bare `.exe` with neither is the
 	// standalone binary a binary-only release installed over the launcher —
 	// routing that back through bun reinstalls a package which no longer owns
 	// the launcher, and bun silently tolerates failing to overwrite the running
 	// `.exe` (EBUSY), so the install would stay pinned to the old version.
 	const isWindowsManagedLauncher =
 		process.platform === "win32" && (isWindowsScriptLauncher || launcherExtension === "" || bunShimMarker);
-	const isStandaloneRegularFile = ompIsRegularFile && !isWindowsManagedLauncher;
+	const isStandaloneRegularFile = continuumIsRegularFile && !isWindowsManagedLauncher;
 	const bunNodeModulesDir = resolveBunGlobalNodeModulesDirFromLocations({
 		globalDir: bunGlobalDir,
 		globalBinDir: bunBinDir,
@@ -540,9 +540,9 @@ function resolveUpdateMethod(
 	if (
 		allowPackageManagers &&
 		bunBinDir &&
-		isPathInDirectory(ompPath, bunBinDir) &&
+		isPathInDirectory(continuumPath, bunBinDir) &&
 		!isStandaloneRegularFile &&
-		isManagerOwnedBinEntry(ompLinkTarget, bunNodeModulesDir)
+		isManagerOwnedBinEntry(continuumLinkTarget, bunNodeModulesDir)
 	) {
 		return "bun";
 	}
@@ -550,9 +550,9 @@ function resolveUpdateMethod(
 	if (
 		allowPackageManagers &&
 		npmBinDir &&
-		isPathInDirectory(ompPath, npmBinDir) &&
+		isPathInDirectory(continuumPath, npmBinDir) &&
 		!isStandaloneRegularFile &&
-		isManagerOwnedBinEntry(ompLinkTarget, npmNodeModulesDir)
+		isManagerOwnedBinEntry(continuumLinkTarget, npmNodeModulesDir)
 	) {
 		return "npm";
 	}
@@ -561,46 +561,46 @@ function resolveUpdateMethod(
 }
 
 export function resolveUpdateMethodForTest(
-	ompPath: string,
+	continuumPath: string,
 	bunBinDir: string | undefined,
 	options: UpdateMethodResolutionOptions = {},
 ): UpdateMethod {
-	return resolveUpdateMethod(ompPath, bunBinDir, options);
+	return resolveUpdateMethod(continuumPath, bunBinDir, options);
 }
 
 /** Resolve an update target from the concrete PATH entry selected by the shell. */
 export function resolveUpdateTargetFromPath(
-	ompPath: string,
+	continuumPath: string,
 	bunBinDir: string | undefined,
 	options: UpdateMethodResolutionOptions & {
 		allowPackageManagers: boolean;
-		/** mise tool that owns `ompPath` (see {@link getMiseTool}); mise ownership wins over directory heuristics. */
+		/** mise tool that owns `continuumPath` (see {@link getMiseTool}); mise ownership wins over directory heuristics. */
 		miseTool?: string;
 	},
 ): UpdateTarget {
 	if (options.miseTool) return { method: "mise", tool: options.miseTool };
-	let ompIsRegularFile = false;
-	let ompIsSymlink = false;
-	let ompLinkTarget: string | undefined;
-	let ompRealpath: string | undefined;
-	const bunShimMarker = process.platform === "win32" && fs.existsSync(bunShimMarkerPath(ompPath));
+	let continuumIsRegularFile = false;
+	let continuumIsSymlink = false;
+	let continuumLinkTarget: string | undefined;
+	let continuumRealpath: string | undefined;
+	const bunShimMarker = process.platform === "win32" && fs.existsSync(bunShimMarkerPath(continuumPath));
 	try {
-		const stat = fs.lstatSync(ompPath);
-		ompIsRegularFile = stat.isFile() && !stat.isSymbolicLink();
-		ompIsSymlink = stat.isSymbolicLink();
-		if (ompIsSymlink) {
-			const rawTarget = fs.readlinkSync(ompPath);
-			const linkDir = path.dirname(ompPath);
-			ompLinkTarget = path.resolve(tryRealpath(linkDir) ?? linkDir, rawTarget);
-			ompRealpath = tryRealpath(ompPath);
+		const stat = fs.lstatSync(continuumPath);
+		continuumIsRegularFile = stat.isFile() && !stat.isSymbolicLink();
+		continuumIsSymlink = stat.isSymbolicLink();
+		if (continuumIsSymlink) {
+			const rawTarget = fs.readlinkSync(continuumPath);
+			const linkDir = path.dirname(continuumPath);
+			continuumLinkTarget = path.resolve(tryRealpath(linkDir) ?? linkDir, rawTarget);
+			continuumRealpath = tryRealpath(continuumPath);
 		}
 	} catch {}
 
-	const method = resolveUpdateMethod(ompPath, bunBinDir, {
+	const method = resolveUpdateMethod(continuumPath, bunBinDir, {
 		...options,
 		bunShimMarker,
-		ompIsRegularFile,
-		ompLinkTarget,
+		continuumIsRegularFile,
+		continuumLinkTarget,
 	});
 	if (method === "binary") {
 		// A symlinked launcher created by bun/npm is taken over in place on a
@@ -613,39 +613,39 @@ export function resolveUpdateTargetFromPath(
 		// releases (EACCES on a root-owned link dir, or a stale split-brain copy
 		// of the binary shadowing the shared install).
 		const managerLauncher =
-			ompIsSymlink &&
+			continuumIsSymlink &&
 			!options.allowPackageManagers &&
-			resolveUpdateMethod(ompPath, bunBinDir, {
+			resolveUpdateMethod(continuumPath, bunBinDir, {
 				...options,
 				allowPackageManagers: true,
 				bunShimMarker,
-				ompIsRegularFile,
-				ompLinkTarget,
+				continuumIsRegularFile,
+				continuumLinkTarget,
 			}) !== "binary";
-		const binaryPath = ompIsSymlink && !managerLauncher ? (ompRealpath ?? ompPath) : ompPath;
+		const binaryPath = continuumIsSymlink && !managerLauncher ? (continuumRealpath ?? continuumPath) : continuumPath;
 		return {
 			method,
 			path: binaryPath,
-			replacesSymlink: ompIsSymlink && binaryPath === ompPath,
-			validateExistingTarget: ompIsSymlink && !managerLauncher,
+			replacesSymlink: continuumIsSymlink && binaryPath === continuumPath,
+			validateExistingTarget: continuumIsSymlink && !managerLauncher,
 		};
 	}
-	if (method === "bun" || method === "npm") return { method, path: ompPath };
+	if (method === "bun" || method === "npm") return { method, path: continuumPath };
 	return { method };
 }
-/** The omp an update acts on: what it runs and the mise tool that owns it, if any. */
-interface EffectiveOmp {
+/** The continuum an update acts on: what it runs and the mise tool that owns it, if any. */
+interface EffectiveContinuum {
 	launcher: string;
 	miseTool: string | undefined;
 }
 
-/** Resolve the effective `omp` on PATH, or `undefined` when there is none. */
-async function resolveEffectiveOmp(): Promise<EffectiveOmp | undefined> {
-	const ompPath = resolveOmpPath();
-	if (!ompPath) return undefined;
-	let launcher = await followMiseShim(ompPath);
-	let miseTool = await getMiseTool(ompPath, launcher);
-	// A shim with no active mise tool forwards to the next omp on PATH: update that one.
+/** Resolve the effective `continuum` on PATH, or `undefined` when there is none. */
+async function resolveEffectiveContinuum(): Promise<EffectiveContinuum | undefined> {
+	const continuumPath = resolveContinuumPath();
+	if (!continuumPath) return undefined;
+	let launcher = await followMiseShim(continuumPath);
+	let miseTool = await getMiseTool(continuumPath, launcher);
+	// A shim with no active mise tool forwards to the next continuum on PATH: update that one.
 	// With none, stay on mise; a binary update would overwrite mise through the shim.
 	if (!miseTool && $which("mise") && isMiseShim(launcher)) {
 		const next = $whichAll(UPSTREAM_COMMAND).find(candidate => !isMiseShim(candidate));
@@ -672,10 +672,10 @@ async function resolveEffectiveOmp(): Promise<EffectiveOmp | undefined> {
  */
 async function resolveUpdateTarget(options: {
 	allowPackageManagers: boolean;
-	omp: EffectiveOmp | undefined;
+	continuum: EffectiveContinuum | undefined;
 }): Promise<UpdateTarget> {
 	const homebrewPrefix = await getHomebrewFormulaPrefix();
-	const launcher = options.omp?.launcher;
+	const launcher = options.continuum?.launcher;
 
 	// Binary-only releases skip package-manager routing, but a symlinked
 	// launcher still needs the manager bin dirs to tell a bun/npm launcher
@@ -691,7 +691,7 @@ async function resolveUpdateTarget(options: {
 			allowPackageManagers: options.allowPackageManagers,
 			bunGlobalDir: probeManagers ? process.env.BUN_INSTALL_GLOBAL_DIR : undefined,
 			homebrewPrefix,
-			miseTool: options.omp?.miseTool,
+			miseTool: options.continuum?.miseTool,
 			npmBinDir,
 		});
 	}
@@ -701,7 +701,7 @@ async function resolveUpdateTarget(options: {
 	throw new Error(`Could not resolve ${UPSTREAM_COMMAND} binary path in PATH`);
 }
 
-/** Bound on `omp.rename` hops so a broken pointer chain cannot loop forever. */
+/** Bound on `continuum.rename` hops so a broken pointer chain cannot loop forever. */
 const MAX_RENAME_HOPS = 3;
 
 async function fetchLatestManifest(
@@ -795,7 +795,7 @@ async function fetchLatestManifest(
 }
 
 /**
- * Get the latest release info from the npm registry, following `omp.rename`
+ * Get the latest release info from the npm registry, following `continuum.rename`
  * pointers ({@link resolveReleaseRename}) when the package has moved to a new
  * npm name. Version, dist, and install names all come from the final manifest
  * in the chain. This is the version source of package-manager installs (bun,
@@ -962,7 +962,7 @@ async function removeCacheEntries(paths: string[]): Promise<number> {
  *
  * Bun stores package cache entries as both a package marker directory
  * (`react/19.2.6@@@1`) and a materialized package directory
- * (`react@19.2.6@@@1`). Global `omp` updates can leave one full copy per
+ * (`react@19.2.6@@@1`). Global `continuum` updates can leave one full copy per
  * release. The marker and materialized entries are removed together so the
  * cache stays internally consistent.
  */
@@ -1063,21 +1063,21 @@ async function pruneBunCacheAfterGlobalInstall(): Promise<BunInstallCachePruneRe
 	const packageNames = globalNodeModulesDir
 		? await collectInstalledPackageNames(globalNodeModulesDir)
 		: new Set<string>();
-	if (packageNames.size === 0 && !path.basename(cacheDir).toLowerCase().includes("omp")) return undefined;
+	if (packageNames.size === 0 && !path.basename(cacheDir).toLowerCase().includes("continuum")) return undefined;
 	return await pruneBunInstallCache(cacheDir, packageNames.size === 0 ? undefined : packageNames);
 }
 
 /**
- * Resolve the path that `omp` maps to in the user's PATH.
+ * Resolve the path that `continuum` maps to in the user's PATH.
  */
-function resolveOmpPath(): string | undefined {
+function resolveContinuumPath(): string | undefined {
 	return $which(UPSTREAM_COMMAND) ?? undefined;
 }
 
 /**
  * Parse the version a launcher reports from `--version` output
- * (`continuum/X.Y.Z`, `omp/X.Y.Z` from upstream releases, or a prerelease such
- * as `omp/X.Y.Z-canary.1`).
+ * (`continuum/X.Y.Z`, `continuum/X.Y.Z` from upstream releases, or a prerelease such
+ * as `continuum/X.Y.Z-canary.1`).
  *
  * The prerelease suffix is preserved so a correctly installed canary build
  * verifies as up to date instead of appearing to report a stale `X.Y.Z` and
@@ -1155,16 +1155,16 @@ async function validateExistingUpdateTarget(targetPath: string): Promise<void> {
 }
 
 /**
- * Run the PATH-resolved omp binary and check if it reports the expected version.
+ * Run the PATH-resolved continuum binary and check if it reports the expected version.
  */
 export async function verifyInstalledVersion(expectedVersion: string): Promise<InstalledVersionVerification> {
 	// A fresh lookup: the install may have moved what PATH resolves to (a Windows
-	// shim takeover retires `omp.cmd` for `omp.exe`) since the target was resolved.
-	const ompPath = $which(UPSTREAM_COMMAND, { cache: WhichCachePolicy.Fresh }) ?? undefined;
-	if (!ompPath) return { ok: false };
-	// A mise shim is a symlink to mise itself, which only acts as omp when run by the
+	// shim takeover retires `continuum.cmd` for `continuum.exe`) since the target was resolved.
+	const continuumPath = $which(UPSTREAM_COMMAND, { cache: WhichCachePolicy.Fresh }) ?? undefined;
+	if (!continuumPath) return { ok: false };
+	// A mise shim is a symlink to mise itself, which only acts as continuum when run by the
 	// shim's name: follow it to the install, or run an unresolved shim as is.
-	const launcher = await followMiseShim(ompPath);
+	const launcher = await followMiseShim(continuumPath);
 	const binaryPath = isMiseShim(launcher) ? launcher : (tryRealpath(launcher) ?? launcher);
 	return await verifyBinaryAtPath(binaryPath, expectedVersion);
 }
@@ -1406,7 +1406,7 @@ function buildVersionedPackageInstallArgs(
 }
 
 /**
- * Build the bun argv used to globally install a specific omp version.
+ * Build the bun argv used to globally install a specific continuum version.
  *
  * The version is selected by querying the resolved registry in
  * {@link getLatestRelease} ({@link ReleaseInfo.registry}), so the install
@@ -1420,15 +1420,15 @@ function buildVersionedPackageInstallArgs(
  * - `--no-cache` tells bun to ignore its on-disk manifest snapshot so it
  *   re-fetches metadata from that registry on every invocation.
  *
- * Together these two flags make `omp update` produce exactly the registry
+ * Together these two flags make `continuum update` produce exactly the registry
  * lookup the version check just performed. See #1686.
  *
  * Also pins {@link NATIVES_PACKAGE} and the platform-specific
- * `@oh-my-pi/pi-natives-<tag>` leaf to `expectedVersion`. `bun install -g`
+ * `@swcstudio/continuum-natives-<tag>` leaf to `expectedVersion`. `bun install -g`
  * does not reliably refresh transitive `optionalDependencies` when the
  * top-level package is the only one bumped, so the native addon and its
  * version sentinel can drift out of sync with the freshly installed
- * `@oh-my-pi/pi-coding-agent` and the loader aborts at
+ * `@swcstudio/continuum-coding-agent` and the loader aborts at
  * `validateLoadedBindings` on the next launch
  * (`The .node file on disk is from a different release than this loader`).
  * Listing the natives explicitly forces bun to replace them in lock-step.
@@ -1465,10 +1465,10 @@ export function buildBunInstallArgs(
  * Pins `--registry` to the checked registry for the same reason as
  * {@link buildBunInstallArgs}.
  *
- * `force` is set only for rename migrations: npm refuses to write the `omp`
+ * `force` is set only for rename migrations: npm refuses to write the `continuum`
  * bin while the old package still owns it (`EEXIST`), and the migration
  * installs the new package BEFORE removing the old one so a failed install
- * never leaves the user without a working `omp`.
+ * never leaves the user without a working `continuum`.
  */
 export function buildNpmInstallArgs(
 	expectedVersion: string,
@@ -1708,11 +1708,11 @@ export function buildRenameCleanupPackages(
 
 /** Injectable shell steps for {@link migrateRenamedInstall}; commands return process exit codes. */
 export interface RenameMigrationSteps {
-	/** Globally install the new package names. MUST be idempotent: re-running re-links the `omp` bin. */
+	/** Globally install the new package names. MUST be idempotent: re-running re-links the `continuum` bin. */
 	install(): Promise<number>;
 	/** Remove the old-name globals. */
 	removeOld(): Promise<number>;
-	/** Check the PATH-resolved `omp` against the expected version. */
+	/** Check the PATH-resolved `continuum` against the expected version. */
 	verify(): Promise<InstalledVersionVerification>;
 }
 
@@ -1756,14 +1756,14 @@ function packageManagerMigrationSteps(manager: "bun" | "npm", release: ReleaseIn
 }
 
 /**
- * Migrate a package-manager install across an `omp.rename` hop without a
- * window where no working `omp` exists:
+ * Migrate a package-manager install across an `continuum.rename` hop without a
+ * window where no working `continuum` exists:
  *
  * 1. Install the new package FIRST. Nothing has been removed yet, so a
  *    failure here leaves the old install fully functional.
  * 2. Remove the old-name globals. Failure is non-fatal: a stale package
  *    wastes disk, but the bin already points at the new install.
- * 3. Verify the PATH-resolved `omp`. If the removal deleted the shared bin
+ * 3. Verify the PATH-resolved `continuum`. If the removal deleted the shared bin
  *    link (manager-dependent), re-run the idempotent install to restore it
  *    and verify again; only a repeated failure aborts, with a recovery hint.
  */
@@ -2022,7 +2022,7 @@ let updateAttemptSeq = 0;
 /**
  * Applies an HDiffPatch single-stream patch to `oldPath`, writing `outPath`,
  * refusing a patch whose result is not `expectedSize` bytes before writing any;
- * `applyBinaryPatch` from omp-natives in production.
+ * `applyBinaryPatch` from continuum-natives in production.
  */
 export type BinaryPatchApplier = (
 	oldPath: string,
@@ -2139,13 +2139,13 @@ export async function updateViaBinaryAt(
 	targetPath: string,
 	build: BuildAnswer,
 	options: BuildDownloadOptions & {
-		/** Refuse replacement unless the existing path is a non-script OMP executable. */
+		/** Refuse replacement unless the existing path is a non-script CONTINUUM executable. */
 		validateExistingTarget?: boolean;
 		verifyInstalledVersion?: typeof verifyInstalledVersion;
 	} = {},
 ): Promise<void> {
 	if (options.validateExistingTarget) await validateExistingUpdateTarget(targetPath);
-	// Unique per attempt so two overlapping `omp update` runs never share a temp
+	// Unique per attempt so two overlapping `continuum update` runs never share a temp
 	// or backup path. A fixed temp name (`<binary>.new`) let the second run's
 	// pre-download unlink delete the first run's still-downloading temp file; the
 	// first kept writing to its open fd (size + digest still passed), then chmod
@@ -2161,7 +2161,7 @@ export async function updateViaBinaryAt(
 	options.onProgress?.({ phase: "installing", version: build.version });
 
 	// Serialize the target swap and stale-artifact sweep per target so two
-	// overlapping `omp update` runs never replace the same binary concurrently
+	// overlapping `continuum update` runs never replace the same binary concurrently
 	// or reclaim each other's live backup/temp files. The download above writes
 	// to a unique temp path and is safe to overlap; only the swap is shared.
 	const verification = await withFileLock(targetPath, async () => {
@@ -2194,7 +2194,7 @@ export async function updateViaBinaryAt(
 /**
  * In-place forwarder bodies, by shim extension, for launchers that cannot be
  * renamed aside during a script-shim takeover; each execs the sibling
- * `omp.exe`. Rewriting matters for the shims that outrank `.exe` at command
+ * `continuum.exe`. Rewriting matters for the shims that outrank `.exe` at command
  * resolution: PowerShell prefers `.ps1` and Git Bash resolves the
  * extensionless sh shim first, so leaving the old body behind would keep
  * launching the replaced install.
@@ -2210,8 +2210,8 @@ const SHIM_FORWARDERS: Record<string, string> = {
  * Take over a Windows script-launcher install for a binary-only release.
  *
  * npm-managed Windows installs are launched through script shims
- * (`omp`/`omp.cmd`/`omp.ps1`) that cannot be overwritten with a native
- * executable. The release binary is installed as `omp.exe` beside them and
+ * (`continuum`/`continuum.cmd`/`continuum.ps1`) that cannot be overwritten with a native
+ * executable. The release binary is installed as `continuum.exe` beside them and
  * the shims are then renamed aside: cmd.exe would already prefer `.exe` via
  * PATHEXT, but PowerShell resolves `.ps1` first, so the takeover only sticks
  * once the shims are out of the way. A working launcher exists at every
@@ -2309,10 +2309,7 @@ export async function updateViaShimTakeover(
 	console.log(chalk.dim(`Restart Continuum to use the new version`));
 }
 
-/**
- * Continuum source install for recovery instructions: upstream installers
- * would install Oh My Pi instead.
- */
+/** Continuum source install, for recovery instructions. */
 function installerHint(): string {
 	return "git clone https://github.com/swcstudiospace/continuum && cd continuum && bun setup";
 }
@@ -2338,7 +2335,7 @@ function persistChannel(channel: UpdateChannel): void {
 type BinaryUpdateTarget = Extract<UpdateTarget, { method: "binary" }>;
 type ManagedUpdateTarget = Exclude<UpdateTarget, { method: "binary" }>;
 
-/** What `omp update` was asked to do, after resolving the channel. */
+/** What `continuum update` was asked to do, after resolving the channel. */
 interface UpdateRequest {
 	force: boolean;
 	check: boolean;
@@ -2350,7 +2347,7 @@ interface UpdateRequest {
 	onProgress?: UpdateProgressListener;
 }
 
-/** Options for {@link runUpdateCommand}: the `omp update` flags, plus a progress listener for background runs. */
+/** Options for {@link runUpdateCommand}: the `continuum update` flags, plus a progress listener for background runs. */
 export interface UpdateOptions {
 	force: boolean;
 	check: boolean;
@@ -2376,7 +2373,7 @@ function updateError(what: string, err: unknown): Error {
 }
 
 /**
- * Lock held while an update installs, so `omp update` and the background
+ * Lock held while an update installs, so `continuum update` and the background
  * auto-update never run two installers (two `bun install -g`, or a package
  * manager racing a binary swap) against the same install.
  */
@@ -2458,7 +2455,7 @@ async function runBinaryUpdate(
  * release is binary-only ({@link shouldForceBinaryUpdate}).
  *
  * The launcher is resolved again without package-manager routing: a manager
- * symlink is taken over in place, a Windows script launcher gets `omp.exe`
+ * symlink is taken over in place, a Windows script launcher gets `continuum.exe`
  * beside it. The binary is the build service's newest on the channel. A build
  * older than npm's release that would not move the install forward means the
  * release is still uploading, so the update stops instead of reinstalling or
@@ -2470,7 +2467,10 @@ async function updateToStandaloneBinary(
 	channel: UpdateChannel,
 	onProgress?: UpdateProgressListener,
 ): Promise<string> {
-	const target = await resolveUpdateTarget({ allowPackageManagers: false, omp: await resolveEffectiveOmp() });
+	const target = await resolveUpdateTarget({
+		allowPackageManagers: false,
+		continuum: await resolveEffectiveContinuum(),
+	});
 	const fromVersion = target.method === "binary" ? await installedBuildVersion(target.path) : VERSION;
 	const build = await fetchBuild({ channel }, { fromVersion });
 	if (compareVersions(build.version, release.version) < 0 && compareVersions(build.version, VERSION) <= 0) {
@@ -2568,7 +2568,7 @@ async function runManagedUpdate(
 /**
  * Run the update command.
  *
- * The installer that owns the PATH `omp` decides where the version comes
+ * The installer that owns the PATH `continuum` decides where the version comes
  * from: a standalone binary asks the build service, a package-manager install
  * asks npm. When no target resolves, the running build's kind decides, so
  * `--check` still answers; installing then fails on the unresolved target.
@@ -2577,10 +2577,10 @@ async function runManagedUpdate(
  * fails, or when another update holds the install lock.
  */
 export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutcome> {
-	const omp = await resolveEffectiveOmp();
-	const manager = omp ? await managedInstallName(omp.launcher) : undefined;
-	if (omp && manager) {
-		const reason = `${omp.launcher} is installed and kept up to date by ${manager}; update it from ${manager}.`;
+	const continuum = await resolveEffectiveContinuum();
+	const manager = continuum ? await managedInstallName(continuum.launcher) : undefined;
+	if (continuum && manager) {
+		const reason = `${continuum.launcher} is installed and kept up to date by ${manager}; update it from ${manager}.`;
 		console.log(chalk.yellow(reason));
 		return { kind: "unsupported", reason };
 	}
@@ -2604,7 +2604,7 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
 		let target: UpdateTarget | undefined;
 		let targetError: unknown;
 		try {
-			target = await resolveUpdateTarget({ allowPackageManagers: true, omp });
+			target = await resolveUpdateTarget({ allowPackageManagers: true, continuum });
 		} catch (err) {
 			targetError = err;
 		}

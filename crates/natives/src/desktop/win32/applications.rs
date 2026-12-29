@@ -218,7 +218,7 @@ fn programs_folder(id: &GUID) -> CoreResult<Option<PathBuf>> {
 	// SAFETY: success returns a NUL-terminated COM allocation, freed below.
 	let path = unsafe {
 		let mut length = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(*pointer.add(length) != 0) {
 				return Some(());
 			}
@@ -318,7 +318,7 @@ fn shortcuts(
 	processes: &HashMap<String, u32>,
 ) -> CoreResult<()> {
 	let mut pending = vec![root];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match pending.pop() {
 				Some(directory) => {
@@ -336,7 +336,7 @@ fn shortcuts(
 							))));
 						},
 					};
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 						IntoIterator::into_iter(entries),
 						|entry| -> CoreResult<std::ops::ControlFlow<_>> {
 							let entry =
@@ -419,11 +419,11 @@ fn expand_environment(value: &str) -> CoreResult<String> {
 }
 
 fn registered_applications(apps: &mut Vec<Application>) -> CoreResult<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter([(HKEY_CURRENT_USER, "HKCU"), (HKEY_LOCAL_MACHINE, "HKLM")]),
 		|(hive, hive_name)| -> CoreResult<std::ops::ControlFlow<_>> {
 			let root = RegKey::predef(hive);
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 				IntoIterator::into_iter([(KEY_WOW64_64KEY, "64"), (KEY_WOW64_32KEY, "32")]),
 				|(view, view_name)| -> CoreResult<std::ops::ControlFlow<_>> {
 					let key = match root.open_subkey_with_flags(APP_PATHS, KEY_READ | view) {
@@ -438,7 +438,7 @@ fn registered_applications(apps: &mut Vec<Application>) -> CoreResult<()> {
 							))));
 						},
 					};
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 						IntoIterator::into_iter(key.enum_keys()),
 						|entry| -> CoreResult<std::ops::ControlFlow<_>> {
 							let entry =
@@ -547,7 +547,7 @@ fn packaged_applications(
 		unsafe { folder.BindToHandler(None, &BHID_EnumItems) }.map_err(|error| {
 			hresult_error("enumerate registered Windows applications", error.code().0)
 		})?;
-	match omp_continuum::try_unfold(
+	match continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let mut batch = [None];
 			let mut fetched = 0;
@@ -697,7 +697,7 @@ fn running_processes() -> HashMap<String, u32> {
 	let mut identity = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize + 1];
 	// SAFETY: entry has the required size and the snapshot remains owned here.
 	let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(more) {
 			return Some(());
 		}

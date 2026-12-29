@@ -7,9 +7,9 @@ import {
 	type Model,
 	retryTransientCompletion,
 	withAuth,
-} from "@oh-my-pi/pi-ai";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { fetchWithRetry } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { fetchWithRetry } from "@swcstudio/continuum-utils";
 import { callHostLlm, getHostLlmBackend } from "./llm-backends";
 import { envFlag, envInt, envString } from "../util/env";
 import {
@@ -18,7 +18,7 @@ import {
 	type MnemopiLlmCompleteOptions,
 	type MnemopiLlmCompletion,
 } from "./runtime-options";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RemoteLlmOptions {
 	fetch?: FetchImpl;

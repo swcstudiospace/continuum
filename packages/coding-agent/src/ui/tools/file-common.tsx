@@ -1,18 +1,18 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Pieces the file-changing tools (write, edit) share: display paths and file
  * links, LSP diagnostics (section and head chip) and line counts.
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { shortenHome } from "@oh-my-pi/pi-tui/text/sanitize";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { shortenHome } from "@swcstudio/continuum-tui/text/sanitize";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { parseArchivePathCandidates } from "@swcstudio/continuum-utils/ar";
 import { tryFileUri } from "../../utils/file-links";
 import { cleanText } from "./agent-common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** LSP diagnostics a write or edit reports for one file. */
 export interface FileDiagnostics {
@@ -142,7 +142,7 @@ export function fileNames(paths: readonly string[]): string {
 	return [...names.slice(0, LISTED_FILES), `${names.length - LISTED_FILES} more files`].join(", ");
 }
 
-/** The native link (`href`) of an absolute path: a `file:` URI, or the configured `PI_LINK_SCHEME` handler's. */
+/** The native link (`href`) of an absolute path: a `file:` URI, or the configured `CONTINUUM_LINK_SCHEME` handler's. */
 export function fileHref(filePath: string | undefined): string | undefined {
 	return filePath && path.isAbsolute(filePath) ? tryFileUri(filePath) : undefined;
 }
@@ -179,7 +179,7 @@ export function FileSection(props: {
 		<section
 			key={props.path}
 			head={head}
-			role="omp.tool.edit.file"
+			role="continuum.tool.edit.file"
 			tone={props.error ? "error" : undefined}
 			term={props.term}
 		>
@@ -226,7 +226,7 @@ export function DiagnosticsSection(props: {
 			const source = [d.source, d.code].filter(Boolean).join(" ");
 			if (source) message.push({ s: "muted", t: ` ${source}` });
 			return (
-				<row propKey={`d${i}`} role="omp.tool.diagnostic">
+				<row propKey={`d${i}`} role="continuum.tool.diagnostic">
 					<icon name={SEVERITY_ICON[d.severity] ?? "warn"} tone={SEVERITY_TONE[d.severity]} aria={d.severity} />
 					<text
 						spans={[
@@ -242,19 +242,19 @@ export function DiagnosticsSection(props: {
 			);
 		}),
 		...unparsed.map((message, i) => (
-			<text propKey={`u${i}`} role="omp.tool.diagnostic" spans={[{ t: message }]} wrap="word" />
+			<text propKey={`u${i}`} role="continuum.tool.diagnostic" spans={[{ t: message }]} wrap="word" />
 		)),
 	];
 	const shown = rows.slice(0, DIAGNOSTIC_ROWS);
 	const hidden = rows.length - shown.length;
 	if (hidden > 0)
-		shown.push(<text propKey="more" role="omp.tool.stats" spans={[{ s: "muted", t: `+${hidden} more` }]} />);
+		shown.push(<text propKey="more" role="continuum.tool.stats" spans={[{ s: "muted", t: `+${hidden} more` }]} />);
 	return (
 		<section
 			key="diagnostics"
 			head={[{ t: "Diagnostics" }]}
 			tone={diagnostics.errored ? "error" : "warning"}
-			role="omp.tool.diagnostics"
+			role="continuum.tool.diagnostics"
 			term={{ diagnostics }}
 		>
 			{shown}

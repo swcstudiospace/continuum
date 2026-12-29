@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as tls from "node:tls";
-import { ExtraCaError, type FetchImpl, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils/tls-fetch";
+import { ExtraCaError, type FetchImpl, wrapFetchForExtraCa } from "@swcstudio/continuum-utils/tls-fetch";
 
 const SAMPLE_PEM =
 	"-----BEGIN CERTIFICATE-----\nMIIBkTCCATegAwIBAgIUF/sample/extra/ca/for/tests/1234567=\n-----END CERTIFICATE-----\n";
@@ -19,7 +19,7 @@ describe("wrapFetchForExtraCa", () => {
 
 	beforeEach(async () => {
 		originalEnv = Bun.env.NODE_EXTRA_CA_CERTS;
-		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-extra-ca-"));
+		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-extra-ca-"));
 	});
 
 	afterEach(async () => {

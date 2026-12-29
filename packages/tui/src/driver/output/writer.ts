@@ -30,7 +30,7 @@
  * in place and their history joins the queue's end. A resize drops the fill
  * and its settle replays again; a stop writes the rest at once.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { widthEpoch } from "../../text/width";
 import type { FramePlan, HistoryBatch } from "../contract";
 import { dropCutImages, RESERVED_ROW } from "../images/anchor";
@@ -76,7 +76,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Where frames go: the terminal's output stream. */
 export interface OutputSink {

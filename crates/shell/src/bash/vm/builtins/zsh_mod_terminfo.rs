@@ -57,7 +57,7 @@ fn scalar(
 /// (decimal, `0` octal, `0x` hex), -1 when it is not one.
 fn env_num(s: &[u8]) -> i32 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))) {
 			return Some(());
 		}
@@ -248,7 +248,7 @@ fn setup(
 /// C `atoi` of a builtin argument.
 pub(super) fn atoi(s: &[u8]) -> i32 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))) {
 			return Some(());
 		}
@@ -260,7 +260,7 @@ pub(super) fn atoi(s: &[u8]) -> i32 {
 		i += 1;
 	}
 	let mut n: i32 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			n = n.wrapping_mul(10).wrapping_add(i32::from(c - b'0'));
 			i += 1;

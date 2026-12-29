@@ -8,7 +8,7 @@
  * snapshot, which neither edit reaches; pass `env: Bun.env` there.
  */
 import { ffi } from "./bun/builtin";
-import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Delete `names` from `process.env` and from the OS environment.

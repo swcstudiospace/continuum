@@ -5,9 +5,9 @@ import {
 	AuthStorage,
 	REMOTE_REFRESH_SENTINEL,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import type { UsageReport } from "@oh-my-pi/pi-ai/usage";
-import * as claudeUsage from "@oh-my-pi/pi-ai/usage/claude";
+} from "@swcstudio/continuum-ai/auth-storage";
+import type { UsageReport } from "@swcstudio/continuum-ai/usage";
+import * as claudeUsage from "@swcstudio/continuum-ai/usage/claude";
 import { diskAuthFixture, oauthCredential, seededAuthStore } from "./helpers/uai1";
 
 const EMAIL = "shared@example.com";

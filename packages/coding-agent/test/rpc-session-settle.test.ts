@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { RpcSessionSettleWatcher } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-settle";
-import type { RpcPromptResultFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { RpcSessionSettleWatcher } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-session-settle";
+import type { RpcPromptResultFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { removeWithRetries, withTimeout } from "@swcstudio/continuum-utils";
 import { fakeSettleSession } from "./helpers/settle-session";
 import { createExtensionSession, disposeTestSessions } from "./helpers/t-agent-session-7";
 
@@ -309,11 +309,11 @@ describe("RPC session settlement over RpcClient", () => {
 	let directory: string;
 
 	beforeEach(async () => {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-settle-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-settle-"));
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "settle-hold-rpc-agent.ts")],
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 		});
 	});
 
@@ -549,8 +549,8 @@ describe("RPC session settlement over RpcClient", () => {
 				command: [process.execPath, path.join(import.meta.dir, "fixtures", "settle-hold-rpc-agent.ts")],
 				cwd: directory,
 				env: {
-					PI_CODING_AGENT_DIR: directory,
-					PI_NO_TITLE: "1",
+					CONTINUUM_CODING_AGENT_DIR: directory,
+					CONTINUUM_NO_TITLE: "1",
 					SETTLE_HOLD_PERSIST: "1",
 					SETTLE_HOLD_PAUSED_JOB: "1",
 					...pinEnv,
@@ -634,8 +634,8 @@ describe("RPC session settlement over RpcClient", () => {
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "settle-hold-rpc-agent.ts")],
 			cwd: directory,
 			env: {
-				PI_CODING_AGENT_DIR: directory,
-				PI_NO_TITLE: "1",
+				CONTINUUM_CODING_AGENT_DIR: directory,
+				CONTINUUM_NO_TITLE: "1",
 				SETTLE_HOLD_PERSIST: "1",
 				SETTLE_HOLD_SLOW_LOAD_MS: "300",
 			},
@@ -714,7 +714,7 @@ describe("RPC session settlement over RpcClient", () => {
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "settle-hold-rpc-agent.ts")],
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1", SETTLE_HOLD_PERSIST: "1" },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1", SETTLE_HOLD_PERSIST: "1" },
 		});
 		await client.start();
 		const turnStarted = Promise.withResolvers<void>();
@@ -772,7 +772,7 @@ describe("RPC session changes over RpcClient", () => {
 	let directory: string;
 
 	beforeEach(async () => {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-session-change-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-session-change-"));
 	});
 
 	afterEach(async () => {
@@ -785,7 +785,7 @@ describe("RPC session changes over RpcClient", () => {
 		const started = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "session-change-rpc-agent.ts")],
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1", ...env },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1", ...env },
 		});
 		client = started;
 		await started.start();

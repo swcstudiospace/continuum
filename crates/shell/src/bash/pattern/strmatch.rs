@@ -225,7 +225,7 @@ impl<C: Unit> Matcher<'_, C> {
 	) -> bool {
 		let nul = C::of(0);
 		let (mut p, mut n) = (pattern, string);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= pe {
 				return Some(n == se);
 			}
@@ -278,7 +278,7 @@ impl<C: Unit> Matcher<'_, C> {
 					// Collapse a run of `*` and `?`, consuming one unit per `?`.
 					let mut c = self.pc(p);
 					p += 1;
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 						if !(Self::is(c, b'?') || Self::is(c, b'*')) {
 							return Some(std::ops::ControlFlow::Continue(()));
 						}
@@ -335,7 +335,7 @@ impl<C: Unit> Matcher<'_, C> {
 						return Some(r != Self::is(c, b'!'));
 					}
 					if Self::is(c, b'/') && flags & PATHNAME != 0 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if n >= se || Self::is(self.sc(n), b'/') {
 								return Some(());
 							}
@@ -362,7 +362,7 @@ impl<C: Unit> Matcher<'_, C> {
 					p -= 1;
 					let ext_head =
 						Self::is(self.pc(p + 1), b'(') || self.pc(p).ascii().is_some_and(is_ext_op);
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 						if n >= endp {
 							return Some(std::ops::ControlFlow::Continue(()));
 						}
@@ -418,7 +418,7 @@ impl<C: Unit> Matcher<'_, C> {
 	/// may contain `]`.
 	fn subbracket(&self, mut p: usize, flags: u32) -> Option<usize> {
 		let kind = self.pc(p);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			p += 1;
 			let c = self.pc(p);
 			if Self::is(c, 0)
@@ -452,7 +452,7 @@ impl<C: Unit> Matcher<'_, C> {
 	fn in_class(&self, c: C, start: usize, end: usize) -> bool {
 		let mut name = Vec::with_capacity(end - start);
 		let mut i = start;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i >= end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -490,7 +490,7 @@ impl<C: Unit> Matcher<'_, C> {
 		p += 1;
 		// Ranges compare code points: bash's `rangecmp` in the C locale (and
 		// for ASCII under `globasciiranges`, the default).
-		let matched = match omp_continuum::unfold(|| {
+		let matched = match continuum_kernel::unfold(|| {
 			let mut cstart = c;
 			let mut cend;
 			// `[=c=]` and `[:class:]` cannot start a range.
@@ -592,7 +592,7 @@ impl<C: Unit> Matcher<'_, C> {
 		// Skip the rest of the matched expression.
 		p -= 1;
 		let mut c = self.pc(p);
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if stop(c) {
 				return Some(std::ops::ControlFlow::Break(()));
 			}
@@ -632,7 +632,7 @@ impl<C: Unit> Matcher<'_, C> {
 		let mut skip = false;
 		let mut bfirst: Option<usize> = None;
 		let mut s = start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = self.pc(s);
 			if Self::is(c, 0) {
 				return Some(None);
@@ -709,7 +709,7 @@ impl<C: Unit> Matcher<'_, C> {
 					return true;
 				}
 				let mut psub = p + 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let pnext = subs(psub);
 					if let std::ops::ControlFlow::Break(value) = (s..=se).try_for_each(|srest| {
 						if self.gmatch(s, srest, psub, pnext - 1, None, flags) {
@@ -736,7 +736,7 @@ impl<C: Unit> Matcher<'_, C> {
 					return true;
 				}
 				let mut psub = p + 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let pnext = subs(psub);
 					let first = if prest == pe { se } else { s };
 					if let std::ops::ControlFlow::Break(value) = (first..=se).try_for_each(|srest| {
@@ -759,7 +759,7 @@ impl<C: Unit> Matcher<'_, C> {
 			Some(b'!') => {
 				if let std::ops::ControlFlow::Break(value) = (s..=se).try_for_each(|srest| {
 					let mut psub = p + 1;
-					let m1 = omp_continuum::unfold(|| {
+					let m1 = continuum_kernel::unfold(|| {
 						let pnext = subs(psub);
 						if self.gmatch(s, srest, psub, pnext - 1, None, flags) {
 							return Some(true);

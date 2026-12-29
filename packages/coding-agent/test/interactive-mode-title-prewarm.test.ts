@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { tinyTitleClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
+import { tinyTitleClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 // Issue #6462: the first submit used to spawn the local tiny-title worker synchronously ahead of
 // the first frame. Startup now prewarms an idle worker for a local tiny role.
 describe("InteractiveMode tiny-title prewarm", () => {
 	const h = useModeHarness({ setToolUIContext: () => {} });
-	// The test env exports PI_NO_TITLE, which disables titling and thus the prewarm gate.
+	// The test env exports CONTINUUM_NO_TITLE, which disables titling and thus the prewarm gate.
 	let previousNoTitle: string | undefined;
 	beforeEach(() => {
-		previousNoTitle = Bun.env.PI_NO_TITLE;
-		delete Bun.env.PI_NO_TITLE;
+		previousNoTitle = Bun.env.CONTINUUM_NO_TITLE;
+		delete Bun.env.CONTINUUM_NO_TITLE;
 	});
 	afterEach(() => {
-		if (previousNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-		else Bun.env.PI_NO_TITLE = previousNoTitle;
+		if (previousNoTitle === undefined) delete Bun.env.CONTINUUM_NO_TITLE;
+		else Bun.env.CONTINUUM_NO_TITLE = previousNoTitle;
 	});
 
 	it.each([

@@ -4,13 +4,13 @@ import * as path from "node:path";
 describe("playRecording", () => {
 	it.skipIf(process.platform === "win32")("restores autowrap and cursor on SIGTERM during playback", async () => {
 		const script = `
-import { playRecording } from "@oh-my-pi/pi-coding-agent/stream/player";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { playRecording } from "@swcstudio/continuum-coding-agent/stream/player";
+import { postmortem } from "@swcstudio/continuum-utils";
 
 postmortem.installProcessHandlers();
 const recording = {
 	header: {
-		ompcast: 1,
+		ompcast: 1, // rename:keep
 		cols: 80,
 		rows: 24,
 		title: "test",
@@ -62,13 +62,13 @@ void playRecording(recording, { speed: 1 });
 
 	it("cleans up without throwing when invoked during an active postmortem.cleanup() pass", async () => {
 		const script = `
-import { playRecording } from "@oh-my-pi/pi-coding-agent/stream/player";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { playRecording } from "@swcstudio/continuum-coding-agent/stream/player";
+import { postmortem } from "@swcstudio/continuum-utils";
 
 const beforeListeners = process.stdout.rawListeners("resize").length;
 const recording = {
 	header: {
-		ompcast: 1,
+		ompcast: 1, // rename:keep
 		cols: 80,
 		rows: 24,
 		title: "cleanup-overlap",
@@ -113,8 +113,8 @@ if (process.stdout.rawListeners("resize").length !== beforeListeners) {
 	it("ignores stream EIO errors emitted after write callback during postmortem cleanup", async () => {
 		const script = `
 import { Writable } from "node:stream";
-import { playRecording } from "@oh-my-pi/pi-coding-agent/stream/player";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { playRecording } from "@swcstudio/continuum-coding-agent/stream/player";
+import { postmortem } from "@swcstudio/continuum-utils";
 
 const stdoutDescriptor = Object.getOwnPropertyDescriptor(process, "stdout");
 const failures = [];
@@ -127,7 +127,7 @@ const target = new Writable({
 Object.defineProperty(process, "stdout", { configurable: true, value: target });
 const recording = {
 	header: {
-		ompcast: 1,
+		ompcast: 1, // rename:keep
 		cols: 80,
 		rows: 24,
 		title: "eio-cleanup",

@@ -1,22 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
 import { usePluginEnv, writeLock, writeManifest, writePackage } from "./helpers/tcodingagen39-plugin-install";
 
 const NAME = "legacy-plugin";
 const okSource = "export default function() {}\n";
 const piTuiSource = 'import { Text } from "@earendil-works/pi-tui";\nexport default function() { new Text(""); }\n';
 
-// #23995: an omp upgrade can break an extension that loaded when it was installed.
+// #23995: an continuum upgrade can break an extension that loaded when it was installed.
 describe("PluginManager.doctor extension loading", () => {
 	const env = usePluginEnv();
 
 	async function extensionChecks(
-		omp: Record<string, unknown>,
+		continuum: Record<string, unknown>,
 		options: { enabled: boolean; loadExtensions?: boolean },
 	) {
 		await writeManifest(env, { [NAME]: "1.0.0" });
 		await writeLock(env, NAME, "1.0.0", options.enabled);
-		await writePackage(env, NAME, { version: "1.0.0", omp }, { "ok.ts": okSource, "broken.ts": piTuiSource });
+		await writePackage(env, NAME, { version: "1.0.0", continuum }, { "ok.ts": okSource, "broken.ts": piTuiSource });
 		const checks = await new PluginManager(env.root).doctor({ loadExtensions: options.loadExtensions });
 		return checks.filter(check => check.name.startsWith(`plugin:${NAME}:extension:`));
 	}

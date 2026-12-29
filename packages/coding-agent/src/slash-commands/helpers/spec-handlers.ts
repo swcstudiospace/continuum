@@ -5,7 +5,7 @@ import type { AgentSession } from "../../session/agent-session";
 import type { ParsedSlashCommand, SlashCommandSpec, SubcommandDef, TuiSlashCommandRuntime } from "../types";
 import { clearSubmittedText } from "./draft";
 import { usage } from "./parse";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 type TuiHandler = NonNullable<SlashCommandSpec["handleTui"]>;
 type TuiAction = (ctx: InteractiveModeContext, command: ParsedSlashCommand, runtime: TuiSlashCommandRuntime) => unknown;

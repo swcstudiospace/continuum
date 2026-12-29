@@ -1,7 +1,7 @@
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { toolWireSchema } from "@oh-my-pi/pi-ai";
-import type { ShellCommandRequest, ShellCommandResult } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { toolWireSchema } from "@swcstudio/continuum-ai";
+import type { ShellCommandRequest, ShellCommandResult } from "@swcstudio/continuum-natives";
+import { isRecord } from "@swcstudio/continuum-utils";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { InternalUrlRouter } from "../internal-urls";
@@ -19,7 +19,7 @@ import {
 import { throwIfAborted } from "../tools/tool-errors";
 import { encodeTerminalImage } from "../utils/terminal-graphics";
 import { requestsToolHelp, runToolCli, type ToolCliHost } from "./tool-cli";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Argument names whose values are filesystem paths (`path`, `paths`, `file_path`, `filePath`, `cwd`, …). */
 const PATH_ARGUMENT = /(?:^|_)(?:paths?|files?|dirs?|directory|cwd)$|[a-z](?:Paths?|Files?|Dirs?|Directory|Cwd)$/;

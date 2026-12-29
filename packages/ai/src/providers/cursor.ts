@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import http2 from "node:http2";
-import { cursorModelParameters } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { isCursorMaxModeWireId } from "@oh-my-pi/pi-catalog/compat/collapse";
-import { classifyModel, collapseVariantId } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import * as proto from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
+import { cursorModelParameters } from "@swcstudio/continuum-catalog/compat/behavior";
+import { isCursorMaxModeWireId } from "@swcstudio/continuum-catalog/compat/collapse";
+import { classifyModel, collapseVariantId } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import * as proto from "@swcstudio/continuum-catalog/discovery/cursor-proto";
 import {
 	CURSOR_BIDI_APPEND_PATH,
 	CURSOR_CLIENT_VERSION,
@@ -11,7 +11,7 @@ import {
 	CURSOR_RUN_PATH,
 	CURSOR_RUN_SSE_PATH,
 	cursorClientHeaders,
-} from "@oh-my-pi/pi-catalog/wire/cursor";
+} from "@swcstudio/continuum-catalog/wire/cursor";
 import {
 	create,
 	decodeJsonValue,
@@ -20,9 +20,9 @@ import {
 	type JsonValue,
 	toBinary,
 	toJson,
-} from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { STANDARD_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
 import {
 	$env,
 	asRecord,
@@ -33,9 +33,9 @@ import {
 	parseStreamingJsonThrottled,
 	prompt,
 	sanitizeText,
-} from "@oh-my-pi/pi-utils";
-import { classifyJsonPrefix } from "@oh-my-pi/pi-utils/json-parse";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-utils";
+import { classifyJsonPrefix } from "@swcstudio/continuum-utils/json-parse";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import * as AIError from "../error";
 import { jsonSchemaToTypeScript } from "../utils/schema/typescript";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
@@ -139,7 +139,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export const CURSOR_API_URL = CURSOR_DEFAULT_BASE_URL;
 export { CURSOR_CLIENT_VERSION };
@@ -191,14 +191,14 @@ const CURSOR_ALLOWED_TOOLS_HEADER = "x-cursor-agent-allowed-tools";
 const CURSOR_EXTERNAL_EXECUTOR_ALLOWED_TOOLS = "mcp_tool_call,get_mcp_tools_tool_call";
 
 interface CursorBridgedToolSpec {
-	/** Cursor `ToolCall` oneof field names (`x-cursor-agent-allowed-tools`) bridged for this OMP tool. */
+	/** Cursor `ToolCall` oneof field names (`x-cursor-agent-allowed-tools`) bridged for this CONTINUUM tool. */
 	readonly nativeTools: readonly string[];
-	/** True when Cursor's native channel covers this OMP tool completely, so advertising it over MCP duplicates it. */
+	/** True when Cursor's native channel covers this CONTINUUM tool completely, so advertising it over MCP duplicates it. */
 	readonly suppressMcp: boolean;
 }
 
 /**
- * Single source of truth for OMP tools bridged onto Cursor's native exec/hosted channel:
+ * Single source of truth for CONTINUUM tools bridged onto Cursor's native exec/hosted channel:
  * drives both `x-cursor-agent-allowed-tools` in direct mode and MCP suppression in `selectAdvertisedMcpTools`.
  */
 const CURSOR_BRIDGED_TOOLS: Readonly<Record<string, CursorBridgedToolSpec>> = {
@@ -219,7 +219,7 @@ const CURSOR_BRIDGED_TOOLS: Readonly<Record<string, CursorBridgedToolSpec>> = {
 	ls: { nativeTools: ["ls_tool_call", "pi_ls_tool_call"], suppressMcp: true },
 	grep: { nativeTools: ["grep_tool_call", "pi_grep_tool_call"], suppressMcp: true },
 	todo: { nativeTools: ["update_todos_tool_call", "read_todos_tool_call"], suppressMcp: true },
-	// Bridged when Cursor emits its native/Pi variant, while still advertised over MCP for full OMP semantics
+	// Bridged when Cursor emits its native/Pi variant, while still advertised over MCP for full CONTINUUM semantics
 	// (hashline `edit`, glob syntax `glob`, full `lsp` actions beyond diagnostics, hosted `web_fetch` SDK callers).
 	edit: { nativeTools: ["edit_tool_call", "delete_tool_call", "pi_edit_tool_call"], suppressMcp: false },
 	glob: { nativeTools: ["pi_find_tool_call"], suppressMcp: false },
@@ -233,7 +233,7 @@ function getCursorBridgedTool(name: string): CursorBridgedToolSpec | undefined {
 
 /**
  * Value for `x-cursor-agent-allowed-tools`, or `undefined` when the caller supplied no tool list in direct mode.
- * Restricts Cursor's server-owned native tools to those the session actually granted and OMP bridges (preventing
+ * Restricts Cursor's server-owned native tools to those the session actually granted and CONTINUUM bridges (preventing
  * read-only agents from seeing `Shell`/`StrReplace`/`Write`, stripping unhandled Cursor IDE tools, and stripping all
  * tools when `tools` is empty).
  */
@@ -4789,7 +4789,7 @@ export function buildCursorRequestContextRules(
 	);
 	return entries.map((content, index) =>
 		create(proto.CursorRuleSchema, {
-			fullPath: `/omp/system-prompt/${index}.mdc`,
+			fullPath: `/continuum/system-prompt/${index}.mdc`,
 			content,
 			source: proto.CursorRuleSource.USER,
 			type: create(proto.CursorRuleTypeSchema, {

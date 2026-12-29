@@ -3,9 +3,9 @@
  * summary, the AI staging prompt) and the multi-line commit description,
  * each a `{ text, cursor }` value (UTF-16 caret) the sidebar owns.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
-import { type Returned, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** An empty field. */
 export const EMPTY_LINE: LineState = { text: "", cursor: 0 };

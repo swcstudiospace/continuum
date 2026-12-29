@@ -1,5 +1,5 @@
 /** Count Unicode scalar values, matching Python string length semantics. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function codePointLength(text: string): number {
 	let length = 0;

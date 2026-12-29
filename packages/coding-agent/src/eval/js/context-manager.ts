@@ -12,7 +12,7 @@ function workerThreads(): typeof WorkerThreads {
 	if (!workerThreadsCache) workerThreadsCache = require("node:worker_threads") as typeof WorkerThreads;
 	return workerThreadsCache;
 }
-import { isRecord, logger, raiseOomScore, Snowflake, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, raiseOomScore, Snowflake, workerHostEntry } from "@swcstudio/continuum-utils";
 import {
 	createWorkerHandle,
 	createWorkerSubprocess,
@@ -73,7 +73,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export { rewriteImports, wrapCode } from "./shared/rewrite-imports";
 
@@ -200,7 +200,7 @@ const lostSessions = new Map<string, Set<string>>();
 // SIGILL/SIGSEGV. Callers that pass a larger per-cell budget still dominate.
 const WORKER_INIT_TIMEOUT_MS = 15_000;
 const WORKER_CLOSE_TIMEOUT_MS = 1_000;
-const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+const JS_EVAL_PROCESS_ARG = "__continuum_worker_js_eval_process";
 const productionWorkerFactories: JsEvalWorkerFactories = {
 	spawnProcess: spawnJsProcess,
 	spawnWorker: spawnBunWorker,
@@ -440,7 +440,7 @@ export async function disposeVmContextsByOwner(ownerId: string, options?: Dispos
  * fallback). Catches silent process-load and init-message regressions
  * that otherwise strand every cell on the init timeout in a distribution build —
  * the failure mode that motivated `installWorkerInbox`. Wired into
- * `omp --smoke-test` so binary / source / tarball installs all exercise it.
+ * `continuum --smoke-test` so binary / source / tarball installs all exercise it.
  */
 export async function smokeTestJsEvalWorker(): Promise<void> {
 	const worker = spawnJsWorker();
@@ -462,9 +462,9 @@ export async function smokeTestJsEvalWorker(): Promise<void> {
 			throw new Error("JS eval worker smoke fell back from the isolated subprocess");
 		}
 		// `bun` in the kernel must be a real bun or the stub that says bun is missing, never
-		// this executable: in a compiled omp with no bun on PATH, Bun's shell would otherwise
-		// resolve `bun` to omp (kernel-env.ts). `--version` is the only word that ever follows
-		// `bun` here, so a regression prints omp's version, never starts an agent.
+		// this executable: in a compiled continuum with no bun on PATH, Bun's shell would otherwise
+		// resolve `bun` to continuum (kernel-env.ts). `--version` is the only word that ever follows
+		// `bun` here, so a regression prints continuum's version, never starts an agent.
 		const output = await smokeRun(session, {
 			runId: "smoke-bun",
 			code: "const r = await Bun.$`bun --version`.nothrow().quiet(); console.log(JSON.stringify({ exitCode: r.exitCode, stdout: r.stdout.toString().trim(), stderr: r.stderr.toString().trim() }));",
@@ -496,10 +496,10 @@ export async function smokeTestJsEvalWorker(): Promise<void> {
  * An executable whose built-in prototypes are read-only breaks the touch hook there.
  */
 async function smokeTrackedWrite(session: JsSession): Promise<void> {
-	const root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-touch-smoke-")));
+	const root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-touch-smoke-")));
 	const target = path.join(root, "tracked.txt");
 	const sock =
-		process.platform === "win32" ? `\\\\.\\pipe\\omp-touch-smoke-${crypto.randomUUID()}` : path.join(root, "s");
+		process.platform === "win32" ? `\\\\.\\pipe\\continuum-touch-smoke-${crypto.randomUUID()}` : path.join(root, "s");
 	const reported: string[] = [];
 	const server = net.createServer(conn => {
 		let pending: Buffer = Buffer.alloc(0);
@@ -1112,7 +1112,7 @@ function spawnBunWorker(): JsEvalWorkerHandle {
 		// Both variants run model code under `jsKernelEnv`: the compiled binary's `bun` stub (kernel-env.ts).
 		const env = jsKernelEnv(workerEnvFromParent());
 		const worker = hostEntry
-			? new Worker(hostEntry, { type: "module", argv: ["__omp_worker_js_eval"], env })
+			? new Worker(hostEntry, { type: "module", argv: ["__continuum_worker_js_eval"], env })
 			: new Worker(SOURCE_WORKER_ENTRY.href, { type: "module", env });
 		const { MessageChannel } = workerThreads();
 		const channel = new MessageChannel();

@@ -7,7 +7,7 @@
  */
 import * as fs from "node:fs";
 
-/** The `oom_score_adj` of the processes omp spawns for model work. */
+/** The `oom_score_adj` of the processes continuum spawns for model work. */
 export const CHILD_OOM_SCORE_ADJ = 1000;
 
 /**

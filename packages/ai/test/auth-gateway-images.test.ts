@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
-import { generateImage } from "@oh-my-pi/pi-ai/images";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Api, FetchImpl, Model } from "@oh-my-pi/pi-catalog/types";
+import { generateImage } from "@swcstudio/continuum-ai/images";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Api, FetchImpl, Model } from "@swcstudio/continuum-catalog/types";
 import { toDataUrl } from "../src/images/shared";
 import { GW_TOKEN, type GatewayOptions, startGateway } from "./helpers/tai7";
 

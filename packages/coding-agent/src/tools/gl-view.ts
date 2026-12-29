@@ -1,8 +1,8 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import { pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { normalizeOptionalString, normalizeText, parsePositiveDecimalInt, requireNonEmpty } from "./gh-common";
 import type { ViewLookupResult } from "./gh-view";
@@ -33,7 +33,7 @@ import type {
 } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const README_MAX_CHARS = 4000;
 

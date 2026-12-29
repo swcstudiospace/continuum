@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The thinking level selector: the configured levels the model offers, each
  * with a depth meter (off empty to max full; non-depth modes have none).
  */
-import { Effort, STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import { Effort, STANDARD_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata } from "../../../thinking/levels";
 import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { SelectSheet } from "./select-sheet";

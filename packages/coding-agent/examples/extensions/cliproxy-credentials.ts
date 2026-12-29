@@ -1,21 +1,21 @@
 /**
  * CLIProxyAPI Credentials
  *
- * Lends the Claude and Codex logins a CLIProxyAPI server holds to omp's
- * `anthropic` and `openai-codex` pools, beside the logins omp stores or its
+ * Lends the Claude and Codex logins a CLIProxyAPI server holds to continuum's
+ * `anthropic` and `openai-codex` pools, beside the logins continuum stores or its
  * auth broker serves. Requests go straight to the provider; CLIProxyAPI only
- * hands out tokens through its management API. omp never refreshes these
- * logins: CLIProxyAPI keeps their refresh tokens, and omp downloads a login
+ * hands out tokens through its management API. continuum never refreshes these
+ * logins: CLIProxyAPI keeps their refresh tokens, and continuum downloads a login
  * again when its access token nears expiry or the provider rejects it.
  *
- * Environment (omp also reads these from `~/.env`):
- * - `OMP_CLIPROXY_URL`: server root, e.g. `http://127.0.0.1:8317` (a trailing `/v1` is ignored).
- * - `OMP_CLIPROXY_MANAGEMENT_KEY`: the management key, not the `/v1` API key. A
+ * Environment (continuum also reads these from `~/.env`):
+ * - `CONTINUUM_CLIPROXY_URL`: server root, e.g. `http://127.0.0.1:8317` (a trailing `/v1` is ignored).
+ * - `CONTINUUM_CLIPROXY_MANAGEMENT_KEY`: the management key, not the `/v1` API key. A
  *   remote server needs `management.allow-remote: true`. Five wrong keys in a
  *   row ban the client IP for about 30 minutes.
  */
-import type { CredentialSource, SourcedCredential, SourcedOAuthCredential } from "@oh-my-pi/pi-ai";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { CredentialSource, SourcedCredential, SourcedOAuthCredential } from "@swcstudio/continuum-ai";
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Both providers' sources list in the same poll; one listing serves them. */
@@ -23,7 +23,7 @@ const LISTING_REUSE_MS = 5_000;
 
 type Json = Record<string, unknown>;
 
-/** A CLIProxyAPI credential `type`, the omp provider it lends to, and its account fields as that provider's `/login` stores them. */
+/** A CLIProxyAPI credential `type`, the continuum provider it lends to, and its account fields as that provider's `/login` stores them. */
 interface Lending {
 	type: string;
 	provider: string;
@@ -66,10 +66,12 @@ function toCredential(lending: Lending, file: Json): SourcedOAuthCredential | nu
 }
 
 export default function cliproxyCredentials(pi: ExtensionAPI) {
-	const root = process.env.OMP_CLIPROXY_URL?.replace(/\/+$/, "").replace(/\/v1$/, "");
-	const key = process.env.OMP_CLIPROXY_MANAGEMENT_KEY;
+	const root = process.env.CONTINUUM_CLIPROXY_URL?.replace(/\/+$/, "").replace(/\/v1$/, "");
+	const key = process.env.CONTINUUM_CLIPROXY_MANAGEMENT_KEY;
 	if (!root || !key) {
-		pi.logger.debug("cliproxy-credentials: OMP_CLIPROXY_URL or OMP_CLIPROXY_MANAGEMENT_KEY unset; lending nothing");
+		pi.logger.debug(
+			"cliproxy-credentials: CONTINUUM_CLIPROXY_URL or CONTINUUM_CLIPROXY_MANAGEMENT_KEY unset; lending nothing",
+		);
 		return;
 	}
 

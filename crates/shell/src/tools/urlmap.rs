@@ -59,40 +59,41 @@ enum Parsed {
 fn parse(argv: &[BString]) -> Parsed {
 	let (mut read_only, mut exact, mut delete) = (false, false, false);
 	let mut operands = argv.get(1..).unwrap_or_default();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match operands.first() {
-		Some(arg) => {
-			match arg.as_slice() {
-				b"--help" => return Some(std::ops::ControlFlow::Break(Parsed::Help)),
-				b"--" => {
-					operands = &operands[1..];
-					return Some(std::ops::ControlFlow::Continue(()));
-				},
-				[b'-', flags @ ..] if !flags.is_empty() => {
-					if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(flags)
-						.try_for_each(|&flag| {
-							match flag {
-								b'r' => read_only = true,
-								b'e' => exact = true,
-								b'd' => delete = true,
-								_ => {
-									return std::ops::ControlFlow::Break(Parsed::Usage(format!(
-										"-{}: invalid option",
-										char::from(flag)
-									)));
-								},
-							}
-							std::ops::ControlFlow::Continue(())
-						}) {
-						return Some(std::ops::ControlFlow::Break(value));
-					}
-					operands = &operands[1..];
-				},
-				_ => return Some(std::ops::ControlFlow::Continue(())),
-			}
-			None
-		},
-		_ => Some(std::ops::ControlFlow::Continue(())),
-	}) {
+	if let std::ops::ControlFlow::Break(value) =
+		continuum_kernel::unfold(|| match operands.first() {
+			Some(arg) => {
+				match arg.as_slice() {
+					b"--help" => return Some(std::ops::ControlFlow::Break(Parsed::Help)),
+					b"--" => {
+						operands = &operands[1..];
+						return Some(std::ops::ControlFlow::Continue(()));
+					},
+					[b'-', flags @ ..] if !flags.is_empty() => {
+						if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(flags)
+							.try_for_each(|&flag| {
+								match flag {
+									b'r' => read_only = true,
+									b'e' => exact = true,
+									b'd' => delete = true,
+									_ => {
+										return std::ops::ControlFlow::Break(Parsed::Usage(format!(
+											"-{}: invalid option",
+											char::from(flag)
+										)));
+									},
+								}
+								std::ops::ControlFlow::Continue(())
+							}) {
+							return Some(std::ops::ControlFlow::Break(value));
+						}
+						operands = &operands[1..];
+					},
+					_ => return Some(std::ops::ControlFlow::Continue(())),
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
 		return value;
 	}
 	match (delete, operands) {
@@ -130,14 +131,14 @@ fn quote(text: &[u8], out: &mut Vec<u8>) {
 /// when either is a URL path or cannot be a host path.
 fn host_path(operand: &BString, cwd: &BString) -> Option<PathBuf> {
 	let path = operand.to_path().ok()?;
-	if operand.is_empty() || omp_vfs::is_virtual_path(path) {
+	if operand.is_empty() || continuum_vfs::is_virtual_path(path) {
 		return None;
 	}
 	if path.is_absolute() {
 		return Some(path.to_path_buf());
 	}
 	let cwd = cwd.to_path().ok()?;
-	(!omp_vfs::is_virtual_path(cwd)).then(|| cwd.join(path))
+	(!continuum_vfs::is_virtual_path(cwd)).then(|| cwd.join(path))
 }
 
 const fn describe(err: &MountError) -> &'static str {

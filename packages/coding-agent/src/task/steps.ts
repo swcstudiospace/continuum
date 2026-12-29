@@ -7,20 +7,20 @@
  * planning against the whole list. What the child delivers for each earlier prompt reaches the agent
  * that spawned it as a step report ({@link sendStepReport}); the last prompt's result is the run's result.
  *
- * A run records the prompts it sent as {@link TASK_STEPS_ENTRY} entries, so `omp --restore` goes on
+ * A run records the prompts it sent as {@link TASK_STEPS_ENTRY} entries, so `continuum --restore` goes on
  * with the prompts an interrupted run had left ({@link readStepProgress}).
  *
  * @example
  * renderStepPrompts(["a", "b", "c", "d", "e"], true).length; // 4: steps 1–2, then 3, 4, 5
  */
-import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt } from "@swcstudio/continuum-utils";
 import { IrcBus } from "../irc/bus";
 import stepTemplate from "../prompts/system/subagent-step.md" with { type: "text" };
 import stepReportTemplate from "../prompts/system/subagent-step-report.md" with { type: "text" };
 import stepsBriefTemplate from "../prompts/system/subagent-steps-brief.md" with { type: "text" };
 import type { FileEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Most prompts one stepped spawn sends; more steps share prompts, earlier prompts taking the extra. */
 export const MAX_STEPS = 4;

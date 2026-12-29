@@ -1,8 +1,8 @@
-//! `obash`: the omp-shell bash engine as a standalone shell, for differential
-//! testing against bash 5.3 and for benchmarks. As in pi's own shell, pi's
-//! extras (`awk`, `perl`, `sed`, `cat`, …) come before `PATH`; differential
-//! runs pass `--no-extras`, so every command bash does not build in is
-//! `PATH`'s.
+//! `obash`: the continuum-shell bash engine as a standalone shell, for
+//! differential testing against bash 5.3 and for benchmarks. As in pi's own
+//! shell, pi's extras (`awk`, `perl`, `sed`, `cat`, …) come before `PATH`;
+//! differential runs pass `--no-extras`, so every command bash does not build
+//! in is `PATH`'s.
 //!
 //! ```text
 //! obash [OBASH OPTIONS] [BASH OPTIONS] -c COMMAND [NAME [ARGS]]
@@ -18,7 +18,7 @@
 //!                       tool's live view draws) to PATH at exit
 //! --fault=SEED:K        inject faults (see --fault-mode); a snapshot that
 //!                       would lose externals in flight or open OS handles is
-//!                       not restored unless PI_SHELL_FAULT_LOST=restore
+//!                       not restored unless CONTINUUM_SHELL_FAULT_LOST=restore
 //! --fault-mode=MODE     step: every K ops a coin seeded with SEED picks
 //!                       pause/resume or an in-process snapshot (default);
 //!                       pause: pause/resume after each op with p = 1/K;
@@ -32,8 +32,8 @@
 //! ```
 //!
 //! Everything else is bash's own command line (`bash [GNU long option]
-//! [option] ...`), parsed by [`omp_shell::bash::invocation::ShellArgs`] with
-//! bash's messages: `--login`, `--posix`, `--norc`, `--rcfile`,
+//! [option] ...`), parsed by [`continuum_shell::bash::invocation::ShellArgs`]
+//! with bash's messages: `--login`, `--posix`, `--norc`, `--rcfile`,
 //! `--pretty-print`, `--help`, `--version`, `-c`, `-s`, `-i`, `-l`, set flags,
 //! `-o`/`-O`. Invoked as `sh`, the shell starts in posix mode.
 //!
@@ -62,7 +62,7 @@ use std::{
 
 use bstr::BString;
 use clap::Parser;
-use omp_shell::{
+use continuum_shell::{
 	bash::{
 		Cx, Engine, EngineConfig, EventMask, EventSink, MemStore, ModeId, Origin, RestoreOpts,
 		Script, Shell, ir, syntax::Features, trace::RunTrace,
@@ -78,7 +78,7 @@ static GLOBAL: alloc_stats::Counting = alloc_stats::Counting(std::alloc::System)
 #[derive(clap::Parser, Debug, Default)]
 #[command(
 	name = "obash",
-	about = "The omp-shell bash engine as a standalone shell (tests and benchmarks)"
+	about = "The continuum-shell bash engine as a standalone shell (tests and benchmarks)"
 )]
 struct Cli {
 	/// Event output format.
@@ -140,7 +140,7 @@ fn split_args(args: Vec<OsString>) -> (Vec<OsString>, Vec<BString>) {
 	let argv0 = it.next().unwrap_or_else(|| OsString::from("obash"));
 	let mut clap_args = vec![argv0.clone()];
 	let mut argv = vec![bytes(&argv0)];
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(arg) => {
 			let b = arg.as_encoded_bytes();
 			let name = b.split(|&c| c == b'=').next().unwrap_or(b);
@@ -355,7 +355,7 @@ fn run(cli: &Cli, launch: Launch, modes: EnvModes) -> Result<i32, Box<dyn std::e
 			&mut Cx { host: &mut host, store: &mut store },
 			RestoreOpts::default(),
 		)?;
-		host.bind_signals(shell.control(), omp_shell::bash::Vpid(cfg.vpid_base));
+		host.bind_signals(shell.control(), continuum_shell::bash::Vpid(cfg.vpid_base));
 		let mask = resume.mask();
 		shell.set_event_mask(mask);
 		injector.resumed(resume, &report.lost)?;
@@ -386,7 +386,7 @@ fn run(cli: &Cli, launch: Launch, modes: EnvModes) -> Result<i32, Box<dyn std::e
 		host.set_event_sink(Some(Arc::clone(trace) as Arc<dyn EventSink>));
 	}
 	let mut shell = Shell::create(&engine, &mut Cx { host: &mut host, store: &mut store }, init)?;
-	host.bind_signals(shell.control(), omp_shell::bash::Vpid(cfg.vpid_base));
+	host.bind_signals(shell.control(), continuum_shell::bash::Vpid(cfg.vpid_base));
 	shell.set_event_mask(mask);
 	let run = shell.submit(Script { origin, ..Script::command(source) });
 	let status = injector.drive(fault::Parts { cfg, host, store, shell, run, mask });
@@ -418,7 +418,7 @@ fn own_args(cli: &Cli) -> Vec<OsString> {
 /// Test modes a conformance harness sets through the environment, so nested
 /// `${THIS_SH}` invocations inherit them.
 struct EnvModes {
-	/// `PI_SHELL_FS=pending`: every fs op answers `Pending` first.
+	/// `CONTINUUM_SHELL_FS=pending`: every fs op answers `Pending` first.
 	pending_fs: bool,
 	/// The fault injector's variables ([`fault::Env`]).
 	fault:      fault::Env,
@@ -427,7 +427,7 @@ struct EnvModes {
 impl EnvModes {
 	fn from_env() -> Result<Self, fault::FaultError> {
 		Ok(Self {
-			pending_fs: std::env::var_os("PI_SHELL_FS").is_some_and(|v| v == "pending"),
+			pending_fs: std::env::var_os("CONTINUUM_SHELL_FS").is_some_and(|v| v == "pending"),
 			fault:      fault::Env::from_env()?,
 		})
 	}

@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { AdvisorToolFactory } from "@oh-my-pi/pi-coding-agent/session/session-advisors";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { AdvisorToolFactory } from "@swcstudio/continuum-coding-agent/session/session-advisors";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 
 export const ZERO_USAGE = {
 	input: 0,

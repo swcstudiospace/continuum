@@ -45,7 +45,8 @@ pub(super) struct Atoms {
 	pub time_probe:          Atom,
 	/// `_NET_WM_WINDOW_TYPE`s of override-redirect windows that hold no grab.
 	pub passive_popup_types: [Atom; 3],
-	/// `_OMP_MPX_HOLDER`, the master pointer property naming the pair's holder.
+	/// `_CONTINUUM_MPX_HOLDER`, the master pointer property naming the pair's
+	/// holder.
 	pub mpx_holder:          Atom,
 }
 
@@ -58,11 +59,11 @@ impl Atoms {
 			"_NET_WM_WINDOW_TYPE",
 			"UTF8_STRING",
 			"WM_STATE",
-			"_OMP_TIME_PROBE",
+			"_CONTINUUM_TIME_PROBE",
 			"_NET_WM_WINDOW_TYPE_TOOLTIP",
 			"_NET_WM_WINDOW_TYPE_NOTIFICATION",
 			"_NET_WM_WINDOW_TYPE_DND",
-			"_OMP_MPX_HOLDER",
+			"_CONTINUUM_MPX_HOLDER",
 		];
 		let cookies = NAMES
 			.iter()
@@ -193,7 +194,7 @@ impl Wm<'_> {
 	/// when unmanaged.
 	fn root_child_of(&self, window: Window) -> Option<Window> {
 		let mut current = window;
-		if omp_continuum::try_each(0..TREE_WALK_LIMIT, |_| -> Option<std::ops::ControlFlow<_>> {
+		if continuum_kernel::try_each(0..TREE_WALK_LIMIT, |_| -> Option<std::ops::ControlFlow<_>> {
 			let parent = self.parent(current)?;
 			if parent == self.root {
 				return Some(std::ops::ControlFlow::Break(()));
@@ -329,7 +330,7 @@ impl Wm<'_> {
 		let _ = self.conn.flush();
 		let deadline = Instant::now() + Duration::from_millis(300);
 		let mut time = x11rb::CURRENT_TIME;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if Instant::now() >= deadline {
 				return Some(());
 			}
@@ -436,7 +437,7 @@ impl Wm<'_> {
 	/// cancel does not end it: the caller's hand-back needs to see the move.
 	pub(super) fn await_activation(&self, window: Window) {
 		let deadline = Instant::now() + QUEUED_ACTIVATION_WAIT;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if Instant::now() >= deadline || self.is_focused(window, false) {
 				return Some(());
 			}
@@ -657,7 +658,7 @@ impl FocusSnapshot {
 	/// action's input, so a cancel does not cut it short.
 	pub(super) fn check(&self, wm: Wm<'_>, target: Window) -> CoreResult<()> {
 		let watch_until = Instant::now() + FOCUS_SETTLE_WATCH;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.changed(wm) {
 				let moved_to_target = (self.active != Some(target)
 					&& wm.active_window() == Some(target))

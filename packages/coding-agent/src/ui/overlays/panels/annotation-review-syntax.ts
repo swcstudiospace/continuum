@@ -1,13 +1,13 @@
-import { type HighlightedLine, highlightSpans, supportsLanguage } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type HighlightedLine, highlightSpans, supportsLanguage } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type {
 	ReviewDiffFile,
 	ReviewSourceRow,
 	TextReviewSource,
 } from "../../../extensibility/custom-commands/bundled/annotate/annotation-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One span row per logical source line; an absent row keeps its plain rendering. */
 type ReviewSyntax = readonly (HighlightedLine | undefined)[];

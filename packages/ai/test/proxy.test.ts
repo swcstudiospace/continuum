@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 import {
 	__resetGlobalProxyFetch,
 	__resetProxyCache,
@@ -15,9 +15,9 @@ import {
 	isLocalOrMetadataHost,
 	shouldBypassProxy,
 	wrapFetchForProxy,
-} from "@oh-my-pi/pi-ai/utils/proxy";
-import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/utils/proxy";
+import { transportFetch } from "@swcstudio/continuum-ai/utils/transport-fetch";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 
 const PROXY = "http://127.0.0.1:24560";
 
@@ -80,7 +80,7 @@ const HIDDEN_PROXY_KEYS = ["HTTP", "HTTPS", "ALL", "NO"].flatMap(prefix => [
 function proxyEnvKeys(): Set<string> {
 	const keys = new Set(HIDDEN_PROXY_KEYS);
 	for (const key in Bun.env) {
-		if (key.startsWith("PI_PROXY")) keys.add(key);
+		if (key.startsWith("CONTINUUM_PROXY")) keys.add(key);
 	}
 	return keys;
 }
@@ -113,10 +113,10 @@ afterEach(() => {
 
 describe("getProxyForProvider", () => {
 	it.each([
-		["sakana", { PI_PROXY_SAKANA: PROXY }, PROXY],
-		["github-copilot", { PI_PROXY_GITHUB_COPILOT: PROXY }, PROXY],
-		["fallback", { PI_PROXY: PROXY }, PROXY],
-		["specific", { PI_PROXY: "http://fallback:1", PI_PROXY_SPECIFIC: PROXY }, PROXY],
+		["sakana", { CONTINUUM_PROXY_SAKANA: PROXY }, PROXY],
+		["github-copilot", { CONTINUUM_PROXY_GITHUB_COPILOT: PROXY }, PROXY],
+		["fallback", { CONTINUUM_PROXY: PROXY }, PROXY],
+		["specific", { CONTINUUM_PROXY: "http://fallback:1", CONTINUUM_PROXY_SPECIFIC: PROXY }, PROXY],
 		["unset", {}, undefined],
 	] as const)("resolves the proxy for %s", (provider, env, expected) => {
 		Object.assign(Bun.env, env);
@@ -144,7 +144,7 @@ describe("getProxyForUrl", () => {
 	});
 
 	it("bypasses configured proxies for NO_PROXY targets", () => {
-		Bun.env.PI_PROXY_NO_PROXY_TEST = PROXY;
+		Bun.env.CONTINUUM_PROXY_NO_PROXY_TEST = PROXY;
 		Bun.env.NO_PROXY = "api.openai.com";
 
 		expect(getProxyForUrl("no-proxy-test", new URL("wss://api.openai.com/v1/live"))).toBeUndefined();
@@ -251,7 +251,7 @@ describe("wrapFetchForProxy", () => {
 		["https://api.openai.com/v1", "openai", undefined],
 		["not a url", "sakana", undefined],
 	] as const)("forwards %s for %s", async (url, provider, proxy) => {
-		Bun.env.PI_PROXY_SAKANA = PROXY;
+		Bun.env.CONTINUUM_PROXY_SAKANA = PROXY;
 		const calls: FetchCall[] = [];
 		await wrapFetchForProxy(captureFetch(calls), provider)(url);
 		expect(calls).toEqual([{ url, proxy }]);
@@ -269,8 +269,8 @@ describe("usage provider proxies", () => {
 		["only Codex proxied", CODEX_PROXY, undefined, undefined, CODEX_PROXY],
 		["Codex in NO_PROXY", CODEX_PROXY, ANTHROPIC_PROXY, "chatgpt.com", undefined],
 	] as const)("routes usage with %s", async (_label, codexProxy, anthropicProxy, noProxy, expectedCodex) => {
-		Bun.env.PI_PROXY_OPENAI_CODEX = codexProxy;
-		if (anthropicProxy) Bun.env.PI_PROXY_ANTHROPIC = anthropicProxy;
+		Bun.env.CONTINUUM_PROXY_OPENAI_CODEX = codexProxy;
+		if (anthropicProxy) Bun.env.CONTINUUM_PROXY_ANTHROPIC = anthropicProxy;
 		if (noProxy) Bun.env.NO_PROXY = noProxy;
 		const calls: FetchCall[] = [];
 		const usageFetch = Object.assign(
@@ -319,14 +319,14 @@ describe("installGlobalProxyFetch", () => {
 		__resetGlobalProxyFetch();
 	});
 
-	it("routes bare global fetch through PI_PROXY", async () => {
-		Bun.env.PI_PROXY = PROXY;
+	it("routes bare global fetch through CONTINUUM_PROXY", async () => {
+		Bun.env.CONTINUUM_PROXY = PROXY;
 		installGlobalProxyFetch();
 		await fetch("https://api.anthropic.com/v1/oauth/token", { method: "POST" });
 		expect(calls[0].proxy).toBe(PROXY);
 	});
 
-	it("leaves global fetch untouched when PI_PROXY is unset", async () => {
+	it("leaves global fetch untouched when CONTINUUM_PROXY is unset", async () => {
 		const before = globalThis.fetch;
 		installGlobalProxyFetch();
 		expect(globalThis.fetch).toBe(before);
@@ -334,25 +334,25 @@ describe("installGlobalProxyFetch", () => {
 		expect(calls[0].proxy).toBeUndefined();
 	});
 
-	it("keeps a caller-supplied proxy so PI_PROXY_<PROVIDER> still wins", async () => {
-		Bun.env.PI_PROXY = PROXY;
-		Bun.env.PI_PROXY_GLOBAL_PREC = "http://127.0.0.1:24561";
+	it("keeps a caller-supplied proxy so CONTINUUM_PROXY_<PROVIDER> still wins", async () => {
+		Bun.env.CONTINUUM_PROXY = PROXY;
+		Bun.env.CONTINUUM_PROXY_GLOBAL_PREC = "http://127.0.0.1:24561";
 		installGlobalProxyFetch();
 		await wrapFetchForProxy(globalThis.fetch, "global-prec")("https://api.anthropic.com/v1/messages");
 		expect(calls[0].proxy).toBe("http://127.0.0.1:24561");
 	});
 
 	it("bypasses loopback targets so local model servers stay direct", async () => {
-		Bun.env.PI_PROXY = PROXY;
+		Bun.env.CONTINUUM_PROXY = PROXY;
 		installGlobalProxyFetch();
 		await fetch("http://127.0.0.1:11434/api/chat");
 		expect(calls[0].proxy).toBeUndefined();
 	});
 
 	it.skipIf(process.platform === "win32")(
-		"reaches a Unix-socket service instead of sending it to PI_PROXY",
+		"reaches a Unix-socket service instead of sending it to CONTINUUM_PROXY",
 		async () => {
-			const socket = path.join(os.tmpdir(), `omp-proxy-${process.pid}.sock`);
+			const socket = path.join(os.tmpdir(), `continuum-proxy-${process.pid}.sock`);
 			const connections = new Set<net.Socket>();
 			const server = net.createServer(connection => {
 				connections.add(connection);
@@ -365,7 +365,7 @@ describe("installGlobalProxyFetch", () => {
 			await listening.promise;
 
 			try {
-				Bun.env.PI_PROXY = PROXY;
+				Bun.env.CONTINUUM_PROXY = PROXY;
 				globalThis.fetch = nativeFetch;
 				installGlobalProxyFetch();
 				const response = await fetch("http://blob-broker.local/info", {
@@ -386,7 +386,7 @@ describe("installGlobalProxyFetch", () => {
 	);
 
 	it("installs once", async () => {
-		Bun.env.PI_PROXY = PROXY;
+		Bun.env.CONTINUUM_PROXY = PROXY;
 		installGlobalProxyFetch();
 		const wrapped = globalThis.fetch;
 		installGlobalProxyFetch();

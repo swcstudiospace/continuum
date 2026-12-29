@@ -7,9 +7,9 @@
  * baked in; model and session flags call back into `<bin> __complete <kind>` (`commands/complete.ts`).
  * {@link NAMED_SOURCES} is the only manual knob, keyed by flag name.
  */
-import type { ArgDescriptor, CliConfig, CommandMetadata, FlagDescriptor } from "@oh-my-pi/pi-utils/cli";
+import type { ArgDescriptor, CliConfig, CommandMetadata, FlagDescriptor } from "@swcstudio/continuum-utils/cli";
 import { BUILTIN_TOOL_NAMES } from "../tools/builtin-names";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type Shell = "bash" | "zsh" | "fish";
 

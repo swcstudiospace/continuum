@@ -15,7 +15,7 @@ const CASES: Record<string, string> = {
 	cjk: "东京は日本の首都であり、世界で最も人口の多い都市圏の一つです。深度求索发布了新一代基座模型。".repeat(500),
 };
 
-console.log("omp-natives countTokens (JS string → UTF-16 → native)");
+console.log("continuum-natives countTokens (JS string → UTF-16 → native)");
 each(
 	[
 		Encoding.O200kBase,

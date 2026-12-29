@@ -2,7 +2,7 @@
 
 # TUI integration for extensions and custom tools
 
-This document covers the **current** UI contract used by `packages/coding-agent` and `packages/tui` (`@oh-my-pi/pi-tui`) for extension UI, custom tool UI, and custom renderers.
+This document covers the **current** UI contract used by `packages/coding-agent` and `packages/tui` (`@swcstudio/continuum-tui`) for extension UI, custom tool UI, and custom renderers.
 
 ## What this subsystem is
 
@@ -23,7 +23,7 @@ If your extension/tool can run headless, guard with `ctx.hasUI` / `pi.hasUI`. RP
 
 ## Project-local TUI debug tool
 
-`.omp/tools/tui.ts` provides the repository's `tui` debug tool. `start` accepts
+`.continuum/tools/tui.ts` provides the repository's `tui` debug tool. `start` accepts
 either a TypeScript/JavaScript `file` (run with Bun; under the compiled `continuum`
 binary, the `bun` on `PATH`) or an executable `bin` with separate `args`.
 Windows uses native ConPTY without requiring a POSIX shell; macOS/Linux use
@@ -34,9 +34,9 @@ helper, which returns integer dimensions clamped to 20–400 columns and 5–200
 The PTY, emulated screen, and reported size use the same effective dimensions.
 
 `screen`, `send`, `resize`, and `stop` also work for programs without an
-`OMP_TUI_DEBUG` server. Renderer queries (`info`, `tree`, `values`, and `frame`)
-require an omp/pi-ui host: `startHost` (`packages/tui/src/host.ts`) lazily loads
-the server in `packages/tui/src/debug/server.ts` when `OMP_TUI_DEBUG` is set.
+`CONTINUUM_TUI_DEBUG` server. Renderer queries (`info`, `tree`, `values`, and `frame`)
+require an continuum/pi-ui host: `startHost` (`packages/tui/src/host.ts`) lazily loads
+the server in `packages/tui/src/debug/server.ts` when `CONTINUUM_TUI_DEBUG` is set.
 `packages/tui/examples/debug-demo.tsx` is a minimal host to try them on.
 
 The server answers one JSON object per line:
@@ -65,16 +65,16 @@ sequences are rejected before any input is written. Arbitrary non-UTF-8 bytes
 (such as `\x9b` 8-bit CSI) are not supported by the Windows PTY string API.
 Use the UTF-8-compatible `\e[` CSI sequence instead. macOS/Linux preserve raw bytes.
 
-Install the tool's dependencies with `bun install --cwd .omp/tools`.
+Install the tool's dependencies with `bun install --cwd .continuum/tools`.
 Native PTY API changes require rebuilding the addon with
 `bun --cwd=packages/natives run build` before running the tool.
-Run its real-PTY regressions with `bun test ./.omp/tests/tui.test.ts`. CI runs
+Run its real-PTY regressions with `bun test ./.continuum/tests/tui.test.ts`. CI runs
 them on Linux only; the Windows-specific cases run only on a local Windows host.
 
-## Component model (`@oh-my-pi/pi-tui`)
+## Component model (`@swcstudio/continuum-tui`)
 
 - **Signals** (`packages/tui/src/reactive.ts`): `signal`, `computed`, `effect`, `batch`, `untrack`, `onCleanup`, contexts. Synchronous and glitch-free.
-- **JSX without a compiler** (`jsx-runtime.ts`, `element.ts`): start a `.tsx` file with `/** @jsxImportSource @oh-my-pi/pi-tui */`. Function components run once; a function passed as a prop or child is reactive. Control flow: `Show`, `For`, `Index`, `Switch`/`Match`, `Dynamic` (`flow.ts`).
+- **JSX without a compiler** (`jsx-runtime.ts`, `element.ts`): start a `.tsx` file with `/** @jsxImportSource @swcstudio/continuum-tui */`. Function components run once; a function passed as a prop or child is reactive. Control flow: `Show`, `For`, `Index`, `Switch`/`Match`, `Dynamic` (`flow.ts`).
 - **Nodes** (`node.ts`): lowercase tags create retained `UiNode`s. Their kinds are the TSP wire kinds (`col`, `row`, `text`, `md`, `code`, `card`, `spinner`, `list`, `picker`, `editor`, …) plus the terminal-only `canvas`. A node has reactive props, children, a `key`, and handlers (`onSelect`, `onActivate`, `onRange`, `onAction`, `onChange`, `onEdit`, `onSend`, `onKey`, `onPaste`, …).
 - **Surface** (`surface.ts`): `createSurface(template)` builds three regions: `main` (the transcript flow; `settle(node)` marks a block final so the terminal backend writes it to scrollback once), `dock` (live chrome such as the composer), and `layer` (overlays; fullscreen layers use the alternate screen). The surface owns keyboard focus.
 - **Host** (`host.ts`): `startHost({ surface, theme, onKey, intercept, … })` renders the surface natively when the terminal speaks TSP (Tern), and with the terminal backend everywhere else.
@@ -96,10 +96,10 @@ Nodes are laid out and painted by pi-tui; you only manage width yourself in a ro
 3. **Truncate/wrap ANSI-aware text** with `truncate()` / `wrap()`.
 4. **Sanitize tabs** from external content with `replaceTabs()`.
 
-All four come from `@oh-my-pi/pi-tui/text/width`.
+All four come from `@swcstudio/continuum-tui/text/width`.
 
 ```ts
-import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
+import { replaceTabs, truncate } from "@swcstudio/continuum-tui/text/width";
 
 const rows = { render: (width: number) => lines.map(line => truncate(replaceTabs(line), width)) };
 ```
@@ -120,7 +120,7 @@ Extension UI factories receive a `KeybindingsManager` (interactive mode; an in-m
 
 ### Built-in widgets follow the keymap
 
-pi-tui's terminal widgets (`picker`, `prefs`, `menu`, `button`/`buttons`, `editor`/`input`) read their keys from a widget keymap instead of fixed key ids: `select.up`/`down`/`pageUp`/`pageDown`/`confirm`/`cancel` and the `editor.*` motions and edits (`@oh-my-pi/pi-tui/term/keymap`). Continuum fills it from the user's `tui.select.*`, `tui.editor.*` and `tui.input.newLine` bindings when the keymap loads or reloads (`setWidgetKeymap`), so a list or text field in your UI honours remaps without matching keys itself. A picker action keyed `esc` (or `enter`) also runs on the other `select.cancel` (`select.confirm`) keys.
+pi-tui's terminal widgets (`picker`, `prefs`, `menu`, `button`/`buttons`, `editor`/`input`) read their keys from a widget keymap instead of fixed key ids: `select.up`/`down`/`pageUp`/`pageDown`/`confirm`/`cancel` and the `editor.*` motions and edits (`@swcstudio/continuum-tui/term/keymap`). Continuum fills it from the user's `tui.select.*`, `tui.editor.*` and `tui.input.newLine` bindings when the keymap loads or reloads (`setWidgetKeymap`), so a list or text field in your UI honours remaps without matching keys itself. A picker action keyed `esc` (or `enter`) also runs on the other `select.cancel` (`select.confirm`) keys.
 
 ### Mouse
 
@@ -197,9 +197,9 @@ The `/pause` screen shows the same local turn-and-job state in ANSI and TSP: dra
 ## Realistic custom view example (extension command)
 
 ```tsx
-/** @jsxImportSource @oh-my-pi/pi-tui */
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { signal } from "@oh-my-pi/pi-tui";
+/** @jsxImportSource @swcstudio/continuum-tui */
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent";
+import { signal } from "@swcstudio/continuum-tui";
 
 export default function extension(pi: ExtensionAPI): void {
 	pi.registerCommand("pick-model", {

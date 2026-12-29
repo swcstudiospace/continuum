@@ -48,7 +48,7 @@ import {
 	type TspOverlayAnchor,
 	type TspOverlayProps,
 	type TspPickerProps,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import type { CanvasProps, UiNode } from "../node";
 import type { NodeAnchor } from "../types";
 import { type Accessor, computed, createRoot, effect, untrack } from "../reactive";
@@ -68,7 +68,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Props = Readonly<Record<string, unknown>>;
 /** An anchor naming a node by keypath: an overlay's, or a picker's caret anchor with its `query` range. */

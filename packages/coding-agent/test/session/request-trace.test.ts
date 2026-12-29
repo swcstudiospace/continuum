@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import type { AssistantMessage, ProviderRetry, RawSseEvent } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import type { AssistantMessage, ProviderRetry, RawSseEvent } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { RequestMonitor } from "../../src/session/request-trace";
 
 const T = 1_800_000_000_000;

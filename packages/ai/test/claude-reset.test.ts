@@ -4,9 +4,9 @@ import {
 	consumeClaudeResetCredit,
 	listClaudeResetCredits,
 	type UsageResetCredit,
-} from "@oh-my-pi/pi-ai";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { claudeUsageProvider } from "@oh-my-pi/pi-ai/usage/claude";
+} from "@swcstudio/continuum-ai";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { claudeUsageProvider } from "@swcstudio/continuum-ai/usage/claude";
 
 interface CapturedCall {
 	url: string;

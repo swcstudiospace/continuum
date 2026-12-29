@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { buildDirectoryArgumentCompletions } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-completions";
-import { getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import { buildDirectoryArgumentCompletions } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-completions";
+import { getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 
 describe("/move directory autocomplete", () => {
 	let dir: TempDir;
@@ -11,7 +11,7 @@ describe("/move directory autocomplete", () => {
 
 	beforeEach(async () => {
 		originalProjectDir = getProjectDir();
-		dir = TempDir.createSync("omp-move-autocomplete-");
+		dir = TempDir.createSync("continuum-move-autocomplete-");
 		await fs.mkdir(dir.join("project", "alpha"), { recursive: true });
 		await fs.mkdir(dir.join("project", "beta"));
 		await fs.mkdir(dir.join("sibling"));

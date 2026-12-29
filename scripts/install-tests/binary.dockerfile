@@ -27,4 +27,4 @@ RUN mkdir -p /root/.local/bin && \
 ENV PATH="/root/.local/bin:$PATH"
 
 # Verify
-RUN HOME=/tmp/omp-home XDG_DATA_HOME=/tmp/omp-xdg continuum --version
+RUN HOME=/tmp/continuum-home XDG_DATA_HOME=/tmp/continuum-xdg continuum --version

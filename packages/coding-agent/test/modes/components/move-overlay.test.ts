@@ -3,8 +3,8 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { MoveOverlayResult } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/move-overlay";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { MoveOverlayResult } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/move-overlay";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { Settings } from "../../../src/config/settings";
 import { extensionOverlay } from "../../../src/modes/controllers/extension-ui-blocks";
 import {
@@ -34,7 +34,7 @@ beforeAll(async () => {
 	await Settings.init({ inMemory: true });
 });
 beforeEach(async () => {
-	tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-move-overlay-"));
+	tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-move-overlay-"));
 	for (const dir of ["alpha", "beta", ".hidden"]) fs.mkdirSync(path.join(tmp, dir));
 	fs.writeFileSync(path.join(tmp, "file.txt"), "x");
 });

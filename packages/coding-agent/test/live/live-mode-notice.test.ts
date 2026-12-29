@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Message, UserMessage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import type { LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { LiveTransportOptions } from "@oh-my-pi/pi-coding-agent/live/transport";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { Message, UserMessage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
+import type { LiveServerEvent } from "@swcstudio/continuum-coding-agent/live/protocol";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
+import type { LiveTransportOptions } from "@swcstudio/continuum-coding-agent/live/transport";
 import {
 	convertMessagesForContextView,
 	convertToLlm,
@@ -13,8 +16,8 @@ import {
 	LIVE_ENDED_MESSAGE_TYPE,
 	markDuringLiveCall,
 	wrapSteeringForModel,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import { prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import { prompt } from "@swcstudio/continuum-utils";
 import liveEndedTemplate from "../../src/live/prompts/live-ended.md" with { type: "text" };
 import voiceRequestTemplate from "../../src/live/prompts/voice-request.md" with { type: "text" };
 

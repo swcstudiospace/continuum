@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as url from "node:url";
-import { removeWithRetries, TempDir } from "@oh-my-pi/pi-utils";
+import { removeWithRetries, TempDir } from "@swcstudio/continuum-utils";
 import {
 	__resetProfileSnapshotForTests,
 	CLI_NAME,
@@ -12,8 +12,8 @@ import {
 	setAgentDir,
 	setProfile,
 	VERSION,
-} from "@oh-my-pi/pi-utils/dirs";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
+} from "@swcstudio/continuum-utils/dirs";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
 import { runCli } from "../src/cli";
 import * as profileAliasCli from "../src/cli/profile-alias";
 
@@ -39,20 +39,25 @@ async function runProbe(args: string[], marker: string, env: Record<string, stri
 			...process.env,
 			HOME: home,
 			USERPROFILE: home,
-			PI_CONFIG_DIR: ".test-config",
-			PI_NO_TITLE: "1",
+			CONTINUUM_CONFIG_DIR: ".test-config",
+			CONTINUUM_NO_TITLE: "1",
 			NO_COLOR: "1",
-			OMP_PROFILE: undefined,
-			PI_PROFILE: undefined,
-			PI_CODING_AGENT_DIR: undefined,
-			OMP_PROFILE_BOOTSTRAP_SENTINEL: undefined,
+			CONTINUUM_PROFILE: undefined,
+			PI_PROFILE: undefined, // rename:keep
+			CONTINUUM_CODING_AGENT_DIR: undefined,
+			CONTINUUM_PROFILE_BOOTSTRAP_SENTINEL: undefined,
 			...env,
 		},
 	});
 	return Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
 }
 
-const ENV_KEYS = ["PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR"] as const;
+const ENV_KEYS = [
+	"CONTINUUM_CONFIG_DIR",
+	"CONTINUUM_PROFILE",
+	"PI_PROFILE", // rename:keep
+	"CONTINUUM_CODING_AGENT_DIR",
+] as const;
 
 describe("global --profile flag", () => {
 	let configDir = "";
@@ -64,8 +69,8 @@ describe("global --profile flag", () => {
 		originalProfile = getActiveProfile();
 		originalAgentDir = getAgentDir();
 		originalEnv = ENV_KEYS.map(key => process.env[key]);
-		configDir = `.omp-profile-cli-test-${Snowflake.next()}`;
-		process.env.PI_CONFIG_DIR = configDir;
+		configDir = `.continuum-profile-cli-test-${Snowflake.next()}`;
+		process.env.CONTINUUM_CONFIG_DIR = configDir;
 		process.exitCode = 0;
 	});
 
@@ -73,8 +78,8 @@ describe("global --profile flag", () => {
 		vi.restoreAllMocks();
 		setProfile(undefined);
 		const oldConfig = originalEnv[0];
-		if (oldConfig === undefined) delete process.env.PI_CONFIG_DIR;
-		else process.env.PI_CONFIG_DIR = oldConfig;
+		if (oldConfig === undefined) delete process.env.CONTINUUM_CONFIG_DIR;
+		else process.env.CONTINUUM_CONFIG_DIR = oldConfig;
 		if (originalProfile) setProfile(originalProfile);
 		else if (originalEnv[3] !== undefined) setAgentDir(originalAgentDir);
 		for (const [index, key] of ENV_KEYS.entries()) {
@@ -93,8 +98,8 @@ describe("global --profile flag", () => {
 		if (source === "flag") argv.unshift("--profile=work");
 		else {
 			setProfile(undefined);
-			process.env.OMP_PROFILE = "work";
-			delete process.env.PI_PROFILE;
+			process.env.CONTINUUM_PROFILE = "work";
+			delete process.env.PI_PROFILE; // rename:keep
 		}
 		await runCli(argv);
 		expect(process.exitCode).toBe(0);
@@ -107,28 +112,28 @@ describe("global --profile flag", () => {
 
 	it.each([
 		["no profile given", {}],
-		["another profile inherited from the environment", { OMP_PROFILE: "home" }],
+		["another profile inherited from the environment", { CONTINUUM_PROFILE: "home" }],
 	] as const)(
 		"resumes a session file in the profile that owns it with %s (#22120)",
 		async (_case, env) => {
-			using root = TempDir.createSync("omp-profile-cli-resume-");
+			using root = TempDir.createSync("continuum-profile-cli-resume-");
 			const file = root.join("home", ".test-config", "profiles", "work", "agent", "sessions", "s.jsonl");
 			const [stdout, stderr, exit] = await runProbe(
 				["--resume", file, "--help"],
-				'"\\nPROFILE=" + process.env.OMP_PROFILE',
+				'"\\nPROFILE=" + process.env.CONTINUUM_PROFILE',
 				env,
 				root.path(),
 			);
 			expect(exit, stderr).toBe(0);
 			expect(stdout).toContain("PROFILE=work");
-			if ("OMP_PROFILE" in env) expect(stderr).toContain('Resuming in profile "work"');
+			if ("CONTINUUM_PROFILE" in env) expect(stderr).toContain('Resuming in profile "work"');
 			else expect(stderr).not.toContain("Resuming in profile");
 		},
 		30_000,
 	);
 
 	it("refuses an explicit --profile other than the session file's owner", async () => {
-		using root = TempDir.createSync("omp-profile-cli-resume-conflict-");
+		using root = TempDir.createSync("continuum-profile-cli-resume-conflict-");
 		const file = root.join("home", ".test-config", "profiles", "work", "agent", "sessions", "s.jsonl");
 		const [, stderr, exit] = await runProbe(
 			["--profile", "home", `--resume=${file}`, "--help"],
@@ -144,24 +149,24 @@ describe("global --profile flag", () => {
 		const installSpy = vi.spyOn(profileAliasCli, "installProfileAlias").mockResolvedValue({
 			shell: "bash",
 			configPath: "/home/me/.bashrc",
-			aliasName: "omp-work",
+			aliasName: "continuum-work",
 			profile: "work",
-			command: "omp --profile=work",
+			command: "continuum --profile=work",
 			reloadedWith: ". '/home/me/.bashrc'",
 		});
 		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 
-		await runCli(["--profile", "work", "--alias", "omp-work", "--version"]);
+		await runCli(["--profile", "work", "--alias", "continuum-work", "--version"]);
 
 		expect(process.exitCode).toBe(0);
 		expect(installSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
 				profile: "work",
-				aliasName: "omp-work",
+				aliasName: "continuum-work",
 			}),
 		);
 		const output = outSpy.mock.calls.map(call => String(call[0] ?? "")).join("\n");
-		expect(output).toContain("Created omp-work");
+		expect(output).toContain("Created continuum-work");
 		expect(output).not.toContain(`${CLI_NAME}/${VERSION}`);
 	});
 
@@ -179,15 +184,18 @@ describe("global --profile flag", () => {
 	});
 
 	it("loads the profile's agent .env before command modules import pi-utils env", async () => {
-		using root = TempDir.createSync("omp-profile-cli-env-");
+		using root = TempDir.createSync("continuum-profile-cli-env-");
 		const config = root.join("home", ".test-config");
 		await Promise.all([
-			Bun.write(path.join(config, "agent", ".env"), "OMP_PROFILE_BOOTSTRAP_SENTINEL=default\n"),
-			Bun.write(path.join(config, "profiles", "work", "agent", ".env"), "OMP_PROFILE_BOOTSTRAP_SENTINEL=work\n"),
+			Bun.write(path.join(config, "agent", ".env"), "CONTINUUM_PROFILE_BOOTSTRAP_SENTINEL=default\n"),
+			Bun.write(
+				path.join(config, "profiles", "work", "agent", ".env"),
+				"CONTINUUM_PROFILE_BOOTSTRAP_SENTINEL=work\n",
+			),
 		]);
 		const [stdout, stderr, exit] = await runProbe(
 			["--profile", "work", "--help"],
-			'"\\nSENTINEL=" + (Bun.env.OMP_PROFILE_BOOTSTRAP_SENTINEL ?? "")',
+			'"\\nSENTINEL=" + (Bun.env.CONTINUUM_PROFILE_BOOTSTRAP_SENTINEL ?? "")',
 			{},
 			root.path(),
 		);
@@ -196,9 +204,14 @@ describe("global --profile flag", () => {
 		expect(stdout).not.toContain("SENTINEL=default");
 	}, 30_000);
 
-	it("handles an invalid OMP_PROFILE at dispatch instead of crashing the module import", async () => {
-		using root = TempDir.createSync("omp-profile-cli-env-bad-");
-		const [stdout, stderr, exit] = await runProbe(["--version"], '"HANDLED"', { OMP_PROFILE: ".." }, root.path());
+	it("handles an invalid CONTINUUM_PROFILE at dispatch instead of crashing the module import", async () => {
+		using root = TempDir.createSync("continuum-profile-cli-env-bad-");
+		const [stdout, stderr, exit] = await runProbe(
+			["--version"],
+			'"HANDLED"',
+			{ CONTINUUM_PROFILE: ".." },
+			root.path(),
+		);
 		expect(stdout, stderr).toContain("HANDLED");
 		expect(stderr).toContain("Invalid Continuum profile");
 		expect(exit).toBe(1);

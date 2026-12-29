@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AssistantThinkingRenderer } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/render-types";
-import { signal } from "@oh-my-pi/pi-tui";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AssistantThinkingRenderer } from "@swcstudio/continuum-coding-agent/extensibility/extensions/render-types";
+import { signal } from "@swcstudio/continuum-tui";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import "../../../src/ui/styles/messages";
 import { printRows } from "../../../src/ui/print-rows";
 import {
 	AssistantMessageBlock,
 	type AssistantMessageModel,
 } from "../../../src/ui/transcript/messages/assistant-message";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
-import { setMarkdownLook } from "@oh-my-pi/pi-tui/text/markdown/look";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/render";
+import { setMarkdownLook } from "@swcstudio/continuum-tui/text/markdown/look";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { assistantMessage } from "../../helpers/ucodingagen12";
 
 const restoreTheme = currentTheme();

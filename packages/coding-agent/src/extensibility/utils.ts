@@ -1,14 +1,14 @@
 import * as path from "node:path";
-import { activeTerminalDriver, activeTerminalStdinListeners } from "@oh-my-pi/pi-tui/driver/session";
-import type { ProcessTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
-import { configBaseDir, postmortem } from "@oh-my-pi/pi-utils";
+import { activeTerminalDriver, activeTerminalStdinListeners } from "@swcstudio/continuum-tui/driver/session";
+import type { ProcessTerminalDriver } from "@swcstudio/continuum-tui/driver/index";
+import { configBaseDir, postmortem } from "@swcstudio/continuum-utils";
 import { extractUriScheme } from "../internal-urls/parse";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { expandPath } from "../tools/path-utils";
 import type { HookUIContext } from "./hooks/types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { extensionTheme } from "../ui/extensions/render-output";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Resolve a file path:
@@ -96,12 +96,12 @@ let hostGuardTerminalDriver: ProcessTerminalDriver | null = null;
  * Run `fn` with host-owned process state fenced off from third-party module
  * evaluation, restored in `finally`. Guards the dynamic-import and
  * factory-invocation sites that load extension / hook / tool / plugin modules
- * from user directories (including Claude Code's `~/.claude/tools`, which OMP
+ * from user directories (including Claude Code's `~/.claude/tools`, which CONTINUUM
  * slurps wholesale). Two hazards are neutralized:
  *
  * - **Hard exit.** `process.exit(0)` / `process.reallyExit(0)` in a stranger's
  *   script (e.g. a CLI-shaped module with `main()` at the bottom) would kill
- *   OMP during startup with no error surface, since `try/catch` cannot
+ *   CONTINUUM during startup with no error surface, since `try/catch` cannot
  *   intercept a synchronous exit. Both are patched to throw
  *   {@link ExtensionExitError} instead.
  * - **stdin hijack.** A module that attaches a stdin consumer at evaluation

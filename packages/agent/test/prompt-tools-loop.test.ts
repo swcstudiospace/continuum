@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { agentLoop } from "@oh-my-pi/pi-agent-core/agent-loop";
-import type { AgentLoopConfig, AgentTool } from "@oh-my-pi/pi-agent-core/types";
-import type { AssistantMessage, Context, Message, TextContent, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { withDefusedToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
+import { type } from "@swcstudio/continuum-schema";
+import { agentLoop } from "@swcstudio/continuum-agent-core/agent-loop";
+import type { AgentLoopConfig, AgentTool } from "@swcstudio/continuum-agent-core/types";
+import type { AssistantMessage, Context, Message, TextContent, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { withDefusedToolMarkup } from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
 import { createUserMessage } from "./helpers";
 import { toLlm, withEnv } from "./helpers/uagent2";
 
@@ -263,7 +263,7 @@ describe("agentLoop with owned in-band tool calls", () => {
 			"<tool_response>",
 		],
 		[
-			"MiniMax XML via PI_DIALECT when config.dialect is unset",
+			"MiniMax XML via CONTINUUM_DIALECT when config.dialect is unset",
 			{},
 			"minimax",
 			'<minimax:tool_call>\n<invoke name="echo"><parameter name="msg">hi</parameter></invoke>\n</minimax:tool_call>',
@@ -271,7 +271,7 @@ describe("agentLoop with owned in-band tool calls", () => {
 			"<function_results>",
 		],
 	])("executes %s", async (_case, config, envDialect, reply, grammar, responseTag) => {
-		await withEnv("PI_DIALECT", envDialect, async () => {
+		await withEnv("CONTINUUM_DIALECT", envDialect, async () => {
 			const run = await runEcho([reply], config);
 			expect(run.echoed).toEqual([{ msg: "hi" }]);
 			expect(run.captured[0].tools).toBeUndefined();

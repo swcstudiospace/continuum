@@ -18,8 +18,8 @@ use super::model::inblank;
 pub fn blank_words(s: &[u8]) -> Vec<u32> {
 	let mut words = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
-		omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i < s.len() && inblank(s[i]) {
 				i += 1;
 			} else if s.get(i) == Some(&b'\\') && s.get(i + 1) == Some(&b'\n') {
@@ -33,7 +33,7 @@ pub fn blank_words(s: &[u8]) -> Vec<u32> {
 			return Some(());
 		}
 		let start = i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= s.len() || inblank(s[i]) {
 				return Some(());
 			}
@@ -64,7 +64,7 @@ pub fn lex_words(s: &[u8], comments: bool) -> Vec<u32> {
 	let mut words = Vec::new();
 	let mut i = 0;
 	let n = s.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= n {
 			return Some(());
 		}
@@ -80,7 +80,7 @@ pub fn lex_words(s: &[u8], comments: bool) -> Vec<u32> {
 		let start = i;
 		let c = s[i];
 		if c == b'#' && comments {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < n && s[i] != b'\n') {
 					return Some(());
 				}
@@ -157,7 +157,7 @@ fn redir_tail(s: &[u8], j: usize) -> usize {
 /// `close`: past the matching close, quotes skipped.
 fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
 	let mut depth = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -187,7 +187,7 @@ fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
 /// The position of the closing `q` at or after `i` (the end of input when
 /// there is none); a backquoted string honours backslashes.
 fn quote_end(s: &[u8], mut i: usize, q: u8) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && s[i] != q) {
 			return Some(());
 		}
@@ -202,7 +202,7 @@ fn quote_end(s: &[u8], mut i: usize, q: u8) -> usize {
 
 /// The position of the closing `"` at or after `i`.
 fn dquote_end(s: &[u8], mut i: usize) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && s[i] != b'"') {
 			return Some(());
 		}
@@ -223,7 +223,7 @@ fn dquote_end(s: &[u8], mut i: usize) -> usize {
 fn word_end(s: &[u8], mut i: usize) -> usize {
 	let n = s.len();
 	let start = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= n {
 			return Some(());
 		}
@@ -236,7 +236,7 @@ fn word_end(s: &[u8], mut i: usize) -> usize {
 			b'\'' => {
 				let dollar = i > 0 && s[i - 1] == b'$';
 				i += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < n && s[i] != b'\'') {
 						return Some(());
 					}

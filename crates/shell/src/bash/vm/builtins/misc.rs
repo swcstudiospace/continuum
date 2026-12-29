@@ -394,7 +394,7 @@ pub fn ulimit(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut all, mut soft, mut hard) = (false, false, false);
 	let mut cmds: Vec<(&'static Limit, Option<&[u8]>)> = Vec::new();
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(word) => {
 			if word.as_slice() == b"--" {
 				i += 1;

@@ -12,11 +12,11 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type MessageCodec, type ProtoMessage, pb } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { collapseVariantId } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { $env, isEnoent, isRecord, openSqliteReader, parseImageMetadata } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { type MessageCodec, type ProtoMessage, pb } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { collapseVariantId } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { $env, isEnoent, isRecord, openSqliteReader, parseImageMetadata } from "@swcstudio/continuum-utils";
 import { MAX_IMAGE_INPUT_BYTES } from "../utils/image-input";
 import { numberField, readForeignJsonRecords, stringField, timestampMs } from "./foreign-session-jsonl";
 import { emptyForeignUsage, type ForeignSessionInfo, type ForeignSessionStore } from "./foreign-session-store";
@@ -40,7 +40,7 @@ import {
 	forAwait,
 	forInKeys,
 	returning,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Antigravity CLI (`agy`) conversations, as agy 1.5.27 stores them under its app
@@ -547,7 +547,7 @@ function assistantMessage(
 }
 
 /**
- * The bundled omp model and effort an agy model label names, when the catalog
+ * The bundled continuum model and effort an agy model label names, when the catalog
  * knows it. A bare id runs at the model's default effort: agy's separate thought
  * level is not in the transcript, and an earlier suffix's effort must not carry over.
  */
@@ -576,7 +576,7 @@ interface Converted {
 	readonly timestamp: number;
 }
 
-/** Imports Antigravity CLI conversations into non-persistent OMP session managers. */
+/** Imports Antigravity CLI conversations into non-persistent CONTINUUM session managers. */
 export class AgySessionStore implements ForeignSessionStore {
 	readonly source = "agy";
 	readonly #root: string;
@@ -627,7 +627,7 @@ export class AgySessionStore implements ForeignSessionStore {
 		);
 	}
 
-	/** Converts one agy transcript into a non-persistent OMP session. */
+	/** Converts one agy transcript into a non-persistent CONTINUUM session. */
 	async load(info: ForeignSessionInfo): Promise<SessionManager> {
 		if (info.source !== this.source) throw new Error(`Cannot load ${info.source} session with AgySessionStore`);
 		// The listed form first, then any other form agy left, until one has readable steps.

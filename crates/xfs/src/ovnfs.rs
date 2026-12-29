@@ -248,7 +248,7 @@ async fn call<R: DeserializeOwned>(socket: &Path, dir: &Path, op: Op<'_>) -> Opt
 		return None;
 	}
 	send(&mut stream, &Request { id: REQUEST_ID, op }).await?;
-	omp_continuum::drive((&mut stream, &mut buf), |(stream, buf)| async move {
+	continuum_kernel::drive((&mut stream, &mut buf), |(stream, buf)| async move {
 		if receive(stream, buf).await.is_none() {
 			return std::ops::ControlFlow::Break(None);
 		}

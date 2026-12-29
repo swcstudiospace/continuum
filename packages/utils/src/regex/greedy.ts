@@ -1,6 +1,6 @@
 import type { CharClasses } from "./nfa";
 import type { RegexNode } from "./parse";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bound speculative work before handing a candidate back to the memoized VM. */
 const MAX_UNITS = 128;

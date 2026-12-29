@@ -1,11 +1,11 @@
 import type { Mock } from "bun:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { refreshProviderOAuthToken } from "@oh-my-pi/pi-ai/registry/oauth";
-import * as nativeSchemeCallback from "@oh-my-pi/pi-ai/registry/oauth/native-scheme-callback";
-import type { OAuthCredentials, OAuthController } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { refreshProviderOAuthToken } from "@swcstudio/continuum-ai/registry/oauth";
+import * as nativeSchemeCallback from "@swcstudio/continuum-ai/registry/oauth/native-scheme-callback";
+import type { OAuthCredentials, OAuthController } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 
 const CLIENT_ID = "client_P8X5CMWmlaRO9gyO-KSqtg";
 const AUTHORIZE_URL = "https://chat.z.ai/api/oauth/authorize";
@@ -88,7 +88,7 @@ function makeBizFetch(
 			case KEYS_URL:
 				if (method === "GET") return options.keyListResponse ?? bizEnvelope(options.existingKeys ?? []);
 				if (method === "POST")
-					return bizEnvelope({ name: "oh-my-pi", apiKey: "created-key", secretKey: "created-secret" });
+					return bizEnvelope({ name: "continuum", apiKey: "created-key", secretKey: "created-secret" });
 				break;
 		}
 		const suffix = "/access_tokens";
@@ -301,15 +301,15 @@ describe("zai oauth flow", () => {
 		for (const bizReq of requests.slice(2)) {
 			expect(bizReq.authorization).toBe("Bearer biz-token");
 		}
-		expect(requests[4]?.body).toEqual({ name: "oh-my-pi", usageScene: 1 });
+		expect(requests[4]?.body).toEqual({ name: "continuum", usageScene: 1 });
 		expect(requests[5]?.body).toEqual({ clientType: "zcode", clientVersion: expect.any(String) });
 	});
 
-	it("reuses OMP's existing key instead of ZCode's or creating another", async () => {
+	it("reuses CONTINUUM's existing key instead of ZCode's or creating another", async () => {
 		const { fetchMock, requests } = makeBizFetch({
 			existingKeys: [
 				{ name: "zcode-api-key", apiKey: "zcode-key", secretKey: "*****aaaa" },
-				{ name: "oh-my-pi", apiKey: "existing-key", secretKey: "*****pz5Y" },
+				{ name: "continuum", apiKey: "existing-key", secretKey: "*****pz5Y" },
 			],
 		});
 
@@ -330,7 +330,9 @@ describe("zai oauth flow", () => {
 		};
 
 		it("issues a new project token from the stored biz token without signing in again", async () => {
-			const { fetchMock, requests } = makeBizFetch({ existingKeys: [{ name: "oh-my-pi", apiKey: "existing-key" }] });
+			const { fetchMock, requests } = makeBizFetch({
+				existingKeys: [{ name: "continuum", apiKey: "existing-key" }],
+			});
 			vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock as typeof fetch);
 
 			const before = Date.now();
@@ -368,8 +370,8 @@ describe("zai oauth flow", () => {
 			},
 		);
 
-		it("fails on an OMP-named key without an ID instead of creating a duplicate", async () => {
-			const { fetchMock, requests } = makeBizFetch({ existingKeys: [{ name: "oh-my-pi" }] });
+		it("fails on an CONTINUUM-named key without an ID instead of creating a duplicate", async () => {
+			const { fetchMock, requests } = makeBizFetch({ existingKeys: [{ name: "continuum" }] });
 			vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock as typeof fetch);
 
 			await expect(refreshZai(stored)).rejects.toThrow("returned no apiKey");

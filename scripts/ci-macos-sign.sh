@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Sign a compiled macOS `omp` binary on Linux: with a Developer ID identity
+# Sign a compiled macOS `continuum` binary on Linux: with a Developer ID identity
 # and notarization when the credentials are configured, ad hoc otherwise.
 #
 # The release build (`ci:release:build-binaries`) cross-compiles the binary on
@@ -38,7 +38,7 @@
 #   APPLE_API_ISSUER_ID          App Store Connect API issuer id (UUID)
 #   APPLE_API_KEY                base64 of the App Store Connect .p8 private key
 #
-# loadable Mach-O dylibs (pi_natives.darwin-*.node) share this script: they
+# loadable Mach-O dylibs (continuum_natives.darwin-*.node) share this script: they
 # are signed like the binary but without entitlements (they apply only to a
 # process's main executable), then notarized the same way, so
 # Gatekeeper accepts them even when a browser-spawned process was the first
@@ -102,9 +102,9 @@ curl -fsSL --retry 3 -o "$tarball" \
 echo "$sha  $tarball" | sha256sum -c - >/dev/null
 tar -xzf "$tarball" -C "$WORKDIR" --strip-components=1
 RCODESIGN="$WORKDIR/rcodesign"
-# Native addons (pi_natives.*.node) are loadable Mach-O dylibs: entitlements
+# Native addons (continuum_natives.*.node) are loadable Mach-O dylibs: entitlements
 # apply only to a process's main executable, so they are signed without them.
-if [[ "$(basename "$BINARY")" == pi_natives.*.node ]]; then
+if [[ "$(basename "$BINARY")" == continuum_natives.*.node ]]; then
 	sign=("$RCODESIGN" sign --binary-identifier "$(basename "$BINARY")")
 else
 	sign=("$RCODESIGN" sign --binary-identifier "$(basename "$BINARY")" --entitlements-xml-file "$ENTITLEMENTS")

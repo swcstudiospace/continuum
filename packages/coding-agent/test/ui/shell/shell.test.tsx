@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import * as tui from "@oh-my-pi/pi-tui";
-import { createRoot, effect, type Host, isSettled, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TerminalDriverOptions } from "@oh-my-pi/pi-tui/driver/index";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { findNode } from "@oh-my-pi/pi-coding-agent/ui/node-tree";
-import { Overlays, Shell, Transcript, type TranscriptBlock } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
+import * as tui from "@swcstudio/continuum-tui";
+import { createRoot, effect, type Host, isSettled, signal, type UiNode } from "@swcstudio/continuum-tui";
+import type { TerminalDriverOptions } from "@swcstudio/continuum-tui/driver/index";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { findNode } from "@swcstudio/continuum-coding-agent/ui/node-tree";
+import { Overlays, Shell, Transcript, type TranscriptBlock } from "@swcstudio/continuum-coding-agent/ui/shell/index";
 
 /** The node Tern receives for a single-node block. */
 const content = (block: TranscriptBlock): UiNode => block.native()[0]!;
@@ -84,7 +84,7 @@ describe("Transcript", () => {
 			expect(nodes[0]!.kind).toBe("text");
 			const run = nodes[1]!;
 			expect(run.kind).toBe("col");
-			expect(run.props()).toMatchObject({ role: "omp.compact", gap: "none" });
+			expect(run.props()).toMatchObject({ role: "continuum.compact", gap: "none" });
 			expect(run.children()).toEqual([content(c1), content(c2)]);
 
 			// The run keeps its wrapper while it grows, and settles with its last member.
@@ -107,9 +107,9 @@ describe("Transcript", () => {
 		const transcript = new Transcript();
 		transcript.append(
 			() => (
-				<col role="omp.welcome.block">
+				<col role="continuum.welcome.block">
 					<spacer size="sm" />
-					<card role="omp.welcome" />
+					<card role="continuum.welcome" />
 					<spacer size="sm" />
 				</col>
 			),

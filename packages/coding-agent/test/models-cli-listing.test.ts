@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { MODEL_KINDS, type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import type { Api, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { MODEL_KINDS, type ModelKind, modelKind } from "@swcstudio/continuum-catalog/types";
 import {
 	type ModelsListingSource,
 	type RunModelsListingOptions,
 	renderProviderModels,
 	runModelsListing,
-} from "@oh-my-pi/pi-coding-agent/cli/models-cli";
-import Models from "@oh-my-pi/pi-coding-agent/commands/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import type { CliConfig } from "@oh-my-pi/pi-utils/cli";
+} from "@swcstudio/continuum-coding-agent/cli/models-cli";
+import Models from "@swcstudio/continuum-coding-agent/commands/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { getProjectAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import type { CliConfig } from "@swcstudio/continuum-utils/cli";
 import { testModel } from "./helpers/t-model-3";
 
 /** Runs `action` with stdout captured and returns what it wrote, without ANSI styling. */
@@ -35,9 +35,9 @@ const proxyModel = (spec: Partial<ModelSpec> & { id: string }) =>
 const render = (source: ModelsListingSource, kind?: ModelKind | "all", json = false) =>
 	captureStdout(() => renderProviderModels(source, "ls", undefined, json, kind));
 
-describe("omp models kind filtering", () => {
+describe("continuum models kind filtering", () => {
 	it("accepts every advertised kind and rejects invalid values", async () => {
-		const config: CliConfig = { bin: "omp", version: "test", commands: new Map() };
+		const config: CliConfig = { bin: "continuum", version: "test", commands: new Map() };
 		const parseKind = async (...argv: string[]) => (await new Models(argv, config).parse(Models)).flags.kind;
 		for (const kind of [...MODEL_KINDS, "all"]) expect(await parseKind("--kind", kind)).toBe(kind);
 		expect(await parseKind()).toBe("chat");
@@ -73,13 +73,13 @@ describe("omp models kind filtering", () => {
 	});
 });
 
-describe("omp models image support column", () => {
+describe("continuum models image support column", () => {
 	const DEEPSEEK = "deepseek-v4-flash";
 	const NO_STRIP = { stripImageInput: false };
-	const previous = Bun.env.PI_OPENROUTER_RESPONSES;
+	const previous = Bun.env.CONTINUUM_OPENROUTER_RESPONSES;
 	afterEach(() => {
-		if (previous === undefined) delete Bun.env.PI_OPENROUTER_RESPONSES;
-		else Bun.env.PI_OPENROUTER_RESPONSES = previous;
+		if (previous === undefined) delete Bun.env.CONTINUUM_OPENROUTER_RESPONSES;
+		else Bun.env.CONTINUUM_OPENROUTER_RESPONSES = previous;
 	});
 	const rows: [name: string, images: string, spec: Partial<ModelSpec> & { id: string }, responses?: string][] = [
 		// The catalog strips images for the DeepSeek class on any provider, so the
@@ -88,7 +88,7 @@ describe("omp models image support column", () => {
 		["compat.stripImageInput opt-out", "yes", { id: DEEPSEEK, compat: NO_STRIP }],
 		["API without the text-only guard", "yes", { id: "claude-sonnet-4-6", api: "anthropic-messages" }],
 		["declared text-only model", "no", { id: "text-only-model", input: ["text"] }],
-		// PI_OPENROUTER_RESPONSES=0 dispatches openrouter models through
+		// CONTINUUM_OPENROUTER_RESPONSES=0 dispatches openrouter models through
 		// streamOpenAICompletions, so the Chat Completions guard applies.
 		["OpenRouter chat fallback", "no", { id: DEEPSEEK, api: "openrouter" }, "0"],
 		[
@@ -106,8 +106,8 @@ describe("omp models image support column", () => {
 		["declared text-only pi-native model", "no", { id: "text-only-model", input: ["text"], transport: "pi-native" }],
 	];
 	it.each(rows)("%s reports images=%s", async (_name, images, spec, responses) => {
-		if (responses === undefined) delete Bun.env.PI_OPENROUTER_RESPONSES;
-		else Bun.env.PI_OPENROUTER_RESPONSES = responses;
+		if (responses === undefined) delete Bun.env.CONTINUUM_OPENROUTER_RESPONSES;
+		else Bun.env.CONTINUUM_OPENROUTER_RESPONSES = responses;
 		const output = await render({ getAvailable: () => [proxyModel(spec)], getError: () => undefined });
 
 		const cells = output
@@ -123,7 +123,7 @@ describe("omp models image support column", () => {
  * `runModelsListing` loads extensions (CLI `-e` paths and configured `settings.extensions`)
  * before listing, so extension-registered models appear, while ambient hooks never execute.
  */
-describe("omp models extension loading", () => {
+describe("continuum models extension loading", () => {
 	let tmp: TempDir;
 	const providerExtension = (provider: string, id: string, compat?: unknown) =>
 		`export default pi => pi.registerProvider(${JSON.stringify(provider)}, ${JSON.stringify({
@@ -148,7 +148,7 @@ describe("omp models extension loading", () => {
 				markerHook("ambient-hook-loaded"),
 			"explicit-package/package.json": JSON.stringify({
 				name: "explicit-package",
-				omp: { extensions: ["./src/main.ts"] },
+				continuum: { extensions: ["./src/main.ts"] },
 			}),
 			"explicit-package/hooks/pre/models-poison.ts": markerHook("configured-hook-loaded"),
 			"explicit-package/src/main.ts": providerExtension("explicit-gw", "explicit-model"),
@@ -172,7 +172,7 @@ describe("omp models extension loading", () => {
 		await tmp.remove();
 	});
 
-	/** Runs `omp models ls` against a fresh registry and returns everything written to stdout. */
+	/** Runs `continuum models ls` against a fresh registry and returns everything written to stdout. */
 	async function listModels(options: Omit<RunModelsListingOptions, "modelRegistry" | "cwd">, modelsPath?: string) {
 		const authStorage = await AuthStorage.create(":memory:");
 		try {

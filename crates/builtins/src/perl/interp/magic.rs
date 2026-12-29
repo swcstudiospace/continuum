@@ -247,7 +247,7 @@ impl Interp<'_> {
 		let Some(object) = self.tied_hash(hv) else { return Ok(hv.entries().keys().cloned().collect()); };
 		let mut keys = Vec::new();
 		let mut key = self.call_method(object.clone(), "FIRSTKEY", Vec::new(), Cx::Scalar)?.scalar();
-		omp_continuum::try_unfold(|| -> PResult<ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> PResult<ControlFlow<()>> {
 			if key.is_undef() { return Ok(ControlFlow::Break(())); }
 			self.poll()?;
 			keys.push(HKey::new(&self.stringify(&key)?));

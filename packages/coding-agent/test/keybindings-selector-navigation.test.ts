@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { KeybindingsManager, setKeybindings } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Extension } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/types";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import type { SessionMessageEntry, SessionTreeNode } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { KeybindingsManager, setKeybindings } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Extension } from "@swcstudio/continuum-coding-agent/extensibility/inventory/types";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import type { SessionMessageEntry, SessionTreeNode } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ExtensionListModel } from "../src/ui/overlays/panels/extension-list-model";
 import { HistorySearch } from "../src/ui/overlays/pickers/history-search";
 import { RewindSelector } from "../src/ui/overlays/pickers/rewind-selector";
@@ -105,7 +105,7 @@ function createExtension(id: string): Extension {
 }
 
 async function mountHistory(prompts: string[]) {
-	const dir = TempDir.createSync("omp-history-nav-");
+	const dir = TempDir.createSync("continuum-history-nav-");
 	tempDirs.push(dir);
 	HistoryStorage.close();
 	const storage = HistoryStorage.open(dir.join("history.db"));

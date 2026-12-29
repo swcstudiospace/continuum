@@ -15,7 +15,7 @@ import {
 	TAB_WIDE_SWITCHES,
 } from "../../../coding-agent/src/tools/browser/relay/protocol";
 import type { RelayLink } from "./relay";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Root-session commands that switch something on the shared attachment. */
 const SHARED_SWITCHES = [...TAB_WIDE_SWITCHES, "Target.setAutoAttach"] as const;

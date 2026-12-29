@@ -1,20 +1,26 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The Tape (`omp.tape`, native only): the fleet over time. One lane per tray
+ * The Tape (`continuum.tape`, native only): the fleet over time. One lane per tray
  * item and per background job of the session, in urgency order, each holding
  * spans of what the item did — its tool calls, the asks it waited on, its
  * result, a job's lifetime — with when they began and ended; a shell call or
  * job may highlight one long-running command
- * (`omp.tape.cmd`). Tern draws the axis, the cursor and the inspector; omp
+ * (`continuum.tape.cmd`). Tern draws the axis, the cursor and the inspector; continuum
  * only says what happened and when (the `TrayFeed` records it).
  *
- * Mounted in a full-size modal sheet (`omp.overlay.tape`). Its actions arrive
- * on the `omp.tape` node: `fleet.tape=off` (Esc, Back), `tray.thread=<ref>`
+ * Mounted in a full-size modal sheet (`continuum.overlay.tape`). Its actions arrive
+ * on the `continuum.tape` node: `fleet.tape=off` (Esc, Back), `tray.thread=<ref>`
  * (↵ on a lane, an agent or job door), `tray.retry=<ref>` and
  * `tray.allow=<ref>:once` from the inspector.
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspFleetKind, TspFleetTarget, TspTapeCommand, TspTapeState, TspTrayStatus } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type {
+	TspFleetKind,
+	TspFleetTarget,
+	TspTapeCommand,
+	TspTapeState,
+	TspTrayStatus,
+} from "@swcstudio/continuum-wire";
 import { trayKey } from "./tray";
 
 /** One thing an item did, from `t0` to `t1` (open while it goes on). */
@@ -51,7 +57,7 @@ export interface TapeView {
 	readonly lanes: readonly TapeLane[];
 }
 
-/** The `omp.tape` node for `view`; `onAction` gets each act with its value. */
+/** The `continuum.tape` node for `view`; `onAction` gets each act with its value. */
 export function Tape(props: {
 	readonly view: () => TapeView | undefined;
 	readonly onAction: (act: string, value: string) => void;
@@ -66,7 +72,7 @@ export function Tape(props: {
 		if (!view) return undefined;
 		return (
 			<col
-				role="omp.tape"
+				role="continuum.tape"
 				start={view.start}
 				now={view.now}
 				follow
@@ -75,7 +81,7 @@ export function Tape(props: {
 				{view.lanes.map(lane => (
 					<col
 						key={trayKey(`${lane.kind}:${lane.ref}`)}
-						role="omp.tape.lane"
+						role="continuum.tape.lane"
 						propRef={lane.ref}
 						name={lane.name}
 						kind={lane.kind}
@@ -85,7 +91,7 @@ export function Tape(props: {
 						{lane.spans.map((span, index) => (
 							<row
 								key={`${span.t0}:${index}`}
-								role="omp.tape.span"
+								role="continuum.tape.span"
 								t0={span.t0}
 								{...(span.t1 !== undefined ? { t1: span.t1 } : {})}
 								state={span.state}
@@ -95,7 +101,7 @@ export function Tape(props: {
 							>
 								{span.command && (
 									<row
-										role="omp.tape.cmd"
+										role="continuum.tape.cmd"
 										t0={span.command.t0}
 										{...(span.command.t1 !== undefined ? { t1: span.command.t1 } : {})}
 										state={span.command.state}

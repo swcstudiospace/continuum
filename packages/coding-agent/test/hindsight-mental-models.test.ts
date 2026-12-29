@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import type { BankScope } from "@oh-my-pi/pi-coding-agent/hindsight/bank";
-import type { HindsightApi, MentalModelSummary } from "@oh-my-pi/pi-coding-agent/hindsight/client";
+import type { BankScope } from "@swcstudio/continuum-coding-agent/hindsight/bank";
+import type { HindsightApi, MentalModelSummary } from "@swcstudio/continuum-coding-agent/hindsight/client";
 import {
 	diffMentalModelContent,
 	ensureMentalModels,
 	loadMentalModelsBlock,
 	renderMentalModelsBlock,
 	resolveSeedsForScope,
-} from "@oh-my-pi/pi-coding-agent/hindsight/mental-models";
+} from "@swcstudio/continuum-coding-agent/hindsight/mental-models";
 
-const bank = "omp";
+const bank = "continuum";
 function mental(id: string, content: string, extra: Partial<MentalModelSummary> = {}): MentalModelSummary {
 	return { id, name: id, bank_id: bank, content, ...extra };
 }
@@ -36,11 +36,11 @@ function fakeApi(items: MentalModelSummary[] | Error) {
 
 describe("resolveSeedsForScope", () => {
 	it.each(["global", "per-project", "per-project-tagged"] as const)("uses only retain-time tags for %s", mode => {
-		const tag = "project:omp";
+		const tag = "project:continuum";
 		const scope: BankScope =
 			mode === "per-project-tagged"
 				? { bankId: bank, retainTags: [tag], recallTags: [tag], recallTagsMatch: "any" }
-				: { bankId: mode === "per-project" ? "omp-myproj" : bank };
+				: { bankId: mode === "per-project" ? "continuum-myproj" : bank };
 		const seeds = resolveSeedsForScope(scope, mode);
 		expect(seeds.find(seed => seed.id === "user-preferences")?.tags).toEqual([]);
 		const project = seeds.find(seed => seed.id.startsWith("project-conventions"));
@@ -48,7 +48,7 @@ describe("resolveSeedsForScope", () => {
 		else if (mode === "per-project") expect(project).toMatchObject({ id: "project-conventions", tags: [] });
 		else
 			expect(project).toMatchObject({
-				id: "project-conventions-omp",
+				id: "project-conventions-continuum",
 				legacyIds: ["project-conventions"],
 				tags: [tag],
 			});
@@ -56,7 +56,7 @@ describe("resolveSeedsForScope", () => {
 });
 
 describe("resolveSeedsForScope maxTokens", () => {
-	const scope: BankScope = { bankId: "omp-myproj" };
+	const scope: BankScope = { bankId: "continuum-myproj" };
 
 	it("applies hindsight.mentalModelMaxTokens to every seed", () => {
 		const seeds = resolveSeedsForScope(scope, "per-project", 6000);
@@ -73,7 +73,7 @@ describe("ensureMentalModels", () => {
 			id: "project-conventions",
 			name: "Project conventions",
 			sourceQuery: "query",
-			tags: ["project:omp"],
+			tags: ["project:continuum"],
 		};
 		await ensureMentalModels(api, bank, [{ ...seed, id: existing.id, tags: [] }, seed], false);
 		expect(created).toEqual([expect.objectContaining({ id: seed.id, tags: seed.tags })]);

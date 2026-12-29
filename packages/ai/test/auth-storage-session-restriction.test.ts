@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
 
 import { diskAuthFixture, oauthCredential } from "./helpers/uai1";
 

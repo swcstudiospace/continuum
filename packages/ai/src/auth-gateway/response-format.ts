@@ -6,7 +6,7 @@
  * requests carry the Chat Completions shape in `options.responseFormat`.
  */
 
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { Api, Model } from "../types";
 
 /** Responses `text.format` in the Chat Completions `response_format` shape. Only `json_schema` differs. */

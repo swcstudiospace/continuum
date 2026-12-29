@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { Effort } from "@swcstudio/continuum-ai";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
 
 it("keeps the model, reasoning selector and prompt separate from --hide-thinking", () => {
 	expect(parseArgs(["--hide-thinking", "prompt", "--model", "opus", "--thinking", "xhigh"])).toMatchObject({

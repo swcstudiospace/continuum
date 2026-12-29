@@ -422,7 +422,7 @@ fn aliases(values: Vec<Value>) -> Vec<Sv> { values.into_iter().map(new_sv).colle
 fn hash_key(name: &str) -> HKey { HKey::new(&PStr::from_str(name)) }
 /// Strips parentheses and unary plus (a purely syntactic no-op in perl).
 fn ungroup(mut e: &Expr) -> &Expr {
-	omp_continuum::unfold(|| match &e.kind {
+	continuum_kernel::unfold(|| match &e.kind {
 		ExprKind::Group(inner) | ExprKind::Unary(Unary::Plus, inner) => { e = inner;
 		None
 	}

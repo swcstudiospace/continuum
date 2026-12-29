@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { createSnapcompactSavingsRecorder } from "@oh-my-pi/pi-coding-agent/session/snapcompact-savings-journal";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { createSnapcompactSavingsRecorder } from "@swcstudio/continuum-coding-agent/session/snapcompact-savings-journal";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function model() {
 	const bundled = getBundledModel("anthropic", "claude-sonnet-4-5");
@@ -10,7 +10,7 @@ function model() {
 }
 
 it("does not create a journal without a session or for non-positive savings", async () => {
-	using dir = TempDir.createSync("omp-snapcompact-journal-");
+	using dir = TempDir.createSync("continuum-snapcompact-journal-");
 	const journal = dir.join("savings.jsonl");
 	const selected = model();
 	await createSnapcompactSavingsRecorder(() => null, journal)([{ toolCallId: "call_1", savedTokens: 5000 }], selected);

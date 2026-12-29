@@ -1,4 +1,4 @@
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { numberedChipLabel } from "../../../atoms/format";
 import type { StoredSecretMeta } from "../../../secrets/store";
 import {
@@ -9,7 +9,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_SECRET_ITEMS = 25;
 const CACHE_TTL_MS = 60_000;

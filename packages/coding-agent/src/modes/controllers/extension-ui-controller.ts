@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	computed,
 	createRoot,
@@ -9,13 +9,13 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { bubblePaste, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
-import { widgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
-import type { CollabUiRequestDraft, CollabUiSelectItem } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { bubblePaste, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { decodeInput } from "@swcstudio/continuum-tui/driver/input/decoder";
+import { widgetContext, widgetFor } from "@swcstudio/continuum-tui/term/widgets";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
+import type { CollabUiRequestDraft, CollabUiSelectItem } from "@swcstudio/continuum-wire";
 import type { CollabHost } from "../../collab/host";
 import type {
 	CompactOptions,
@@ -124,7 +124,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Footer hint for a guest-rendered ask selector: the host can't know the guest's bindings, so the defaults. */
 function guestAskHelpText(enterAction: string, extra = ""): string {
@@ -1764,7 +1764,7 @@ export class ExtensionUiController {
 		if (type === "error") this.ctx.showError(message);
 		else if (type === "warning") this.ctx.showWarning(message);
 		// `notify` is shared by every extension: an info notice gets its own line so it neither
-		// overwrites nor is overwritten by another extension's notice or omp's own status.
+		// overwrites nor is overwritten by another extension's notice or continuum's own status.
 		else this.ctx.showStatus(message, { collapse: false });
 	}
 

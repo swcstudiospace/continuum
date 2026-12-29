@@ -16,7 +16,7 @@
  * The relay never sees plaintext: payloads stay sealed end to end.
  */
 import { rewriteEnvelopePeer, unpackEnvelope } from "../src/lib/link";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})$/;
 

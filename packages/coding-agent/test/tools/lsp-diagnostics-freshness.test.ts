@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { createLspWritethrough } from "@oh-my-pi/pi-coding-agent/lsp";
-import * as lspClient from "@oh-my-pi/pi-coding-agent/lsp/client";
-import * as lspConfig from "@oh-my-pi/pi-coding-agent/lsp/config";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { createLspWritethrough } from "@swcstudio/continuum-coding-agent/lsp";
+import * as lspClient from "@swcstudio/continuum-coding-agent/lsp/client";
+import * as lspConfig from "@swcstudio/continuum-coding-agent/lsp/config";
 import {
 	formatContent,
 	getDiagnosticsForFile,
 	INLINE_DIAGNOSTICS_WAIT_TIMEOUT_MS,
-} from "@oh-my-pi/pi-coding-agent/lsp/diagnostics";
+} from "@swcstudio/continuum-coding-agent/lsp/diagnostics";
 import {
 	type Diagnostic,
 	FileChangeType,
 	type LinterClient,
 	type LspClient,
 	type ServerConfig,
-} from "@oh-my-pi/pi-coding-agent/lsp/types";
-import { EquivalentUriMap, fileToUri } from "@oh-my-pi/pi-coding-agent/lsp/uri";
-import type { DeferredDiagnosticsEntry, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { type FileDiagnosticsResult, FileFormatResult } from "@oh-my-pi/pi-coding-agent/tools/details/lsp";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { type ptree, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/lsp/types";
+import { EquivalentUriMap, fileToUri } from "@swcstudio/continuum-coding-agent/lsp/uri";
+import type { DeferredDiagnosticsEntry, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { type FileDiagnosticsResult, FileFormatResult } from "@swcstudio/continuum-coding-agent/tools/details/lsp";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { type ptree, TempDir } from "@swcstudio/continuum-utils";
 
 const TEST_SERVER: ServerConfig = { command: "test-lsp", fileTypes: ["ts"], rootMarkers: [] };
 const FORMATTED = "export const value = 1;\n";
@@ -169,7 +169,7 @@ describe("LSP diagnostics freshness", () => {
 	const file = (name: string) => path.join(cwd, name);
 
 	beforeEach(() => {
-		tempDir = TempDir.createSync("omp-lsp-freshness-");
+		tempDir = TempDir.createSync("continuum-lsp-freshness-");
 		cwd = tempDir.path();
 	});
 
@@ -609,8 +609,8 @@ describe("LSP diagnostics freshness", () => {
 	it("suppresses TypeScript project diagnostics for orphan files but keeps syntax errors", async () => {
 		// A marker that cannot exist above the OS temp dir: real markers like package.json are common in home
 		// directories, which would make the "orphan" file look like it belongs to a project.
-		const server: ServerConfig = { ...TEST_SERVER, rootMarkers: ["omp-lsp-orphan-test-root.marker"] };
-		const orphanDir = TempDir.createSync("omp-lsp-orphan-");
+		const server: ServerConfig = { ...TEST_SERVER, rootMarkers: ["continuum-lsp-orphan-test-root.marker"] };
+		const orphanDir = TempDir.createSync("continuum-lsp-orphan-");
 		try {
 			const filePath = path.join(orphanDir.path(), "scratch.ts");
 			const client = mockLspServer(cwd, (mockClient, uri) => {
@@ -662,8 +662,8 @@ describe("diagnostics pipeline wall-clock budget", () => {
 			createClient: () => ({ format: async (_filePath, content) => content, lint }),
 		};
 		return getDiagnosticsForFile(
-			"/tmp/omp-lsp-pipeline-budget/target.py",
-			"/tmp/omp-lsp-pipeline-budget",
+			"/tmp/continuum-lsp-pipeline-budget/target.py",
+			"/tmp/continuum-lsp-pipeline-budget",
 			[[name, config]],
 			{
 				pipelineBudgetMs: budgetMs,

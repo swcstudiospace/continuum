@@ -4,11 +4,17 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type Agent, AgentBusyError, type AgentMessage, agentPauseGate, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { CompactionOutcome } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@oh-my-pi/pi-ai";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { execReplace } from "@oh-my-pi/pi-natives";
+import {
+	type Agent,
+	AgentBusyError,
+	type AgentMessage,
+	agentPauseGate,
+	ThinkingLevel,
+} from "@swcstudio/continuum-agent-core";
+import type { CompactionOutcome } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@swcstudio/continuum-ai";
+import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { execReplace } from "@swcstudio/continuum-natives";
 import type { AutocompleteProvider, SlashCommand } from "../autocomplete/autocomplete";
 import type { KeyId } from "../config/keybindings/key-id";
 import type { ModelSpeed } from "../config/service-tier";
@@ -26,7 +32,7 @@ import type { JobWidgetRegistry } from "../job-widgets/types";
 import { type TrackSegment } from "./view-model/chrome/segment-track";
 import { actionKey } from "../ui/keys/hints";
 
-import { flattenRichText, type RichText, type RichTextPart, type TspText } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextPart, type TspText } from "@swcstudio/continuum-wire";
 import { legacyTextToRichText, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
 import {
 	$env,
@@ -42,8 +48,8 @@ import {
 	prompt,
 	sanitizeText,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+} from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 
 import { requestSupervisedRestart } from "../cli/restart-supervisor";
 import type { CollabGuestLink } from "../collab/guest";
@@ -55,8 +61,8 @@ import {
 	resolveExactModelIdentity,
 	resolveModelRoleValue,
 } from "../config/model-resolver";
-import { layoutCell } from "@oh-my-pi/pi-tui/driver/images/fit";
-import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
+import { layoutCell } from "@swcstudio/continuum-tui/driver/images/fit";
+import { notifyTerminal } from "@swcstudio/continuum-tui/driver/session";
 import { isSettingsInitialized, Settings, settings } from "../config/settings";
 import type {
 	AutocompleteProviderFactory,
@@ -480,11 +486,11 @@ import {
 	type Signal,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
+} from "@swcstudio/continuum-tui";
 
-import { insideMultiplexer } from "@oh-my-pi/pi-tui/driver/mux/detect";
-import { setLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
-import { setMarkdownLook } from "@oh-my-pi/pi-tui/text/markdown/look";
+import { insideMultiplexer } from "@swcstudio/continuum-tui/driver/mux/detect";
+import { setLinkSchemes } from "@swcstudio/continuum-tui/term/painters/md";
+import { setMarkdownLook } from "@swcstudio/continuum-tui/text/markdown/look";
 import { KeybindingsManager } from "../config/keybindings/keybindings";
 import { appInterruptKeys } from "../config/keybindings/matchers";
 import { setExtensionLinkClicksProvider } from "../extensibility/extensions/link-clicks";
@@ -504,7 +510,7 @@ import {
 	TODO_COMPACT_ROWS,
 	type WorkingSpec,
 } from "../ui/dock";
-import { markdownFenceFor } from "@oh-my-pi/pi-utils/template";
+import { markdownFenceFor } from "@swcstudio/continuum-utils/template";
 import { CodexResetFireworks, FIREWORKS_SHEET } from "../ui/overlays/panels/codex-reset-fireworks";
 import { ErrorBanner, type ErrorBannerAction } from "../ui/overlays/panels/error-banner";
 import { PlanReview, planReviewSheet } from "../ui/overlays/panels/plan-review";
@@ -542,7 +548,7 @@ import { TranscriptReplica } from "./interactive/transcript-replica";
 import { WorkingRows } from "./interactive/working";
 import { resolveComposerHint } from "./view-model/prompt/composer-hints";
 import { WordCompletionProvider } from "./view-model/prompt/word-completion";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 import { composerBorderColor } from "./interactive/border-color";
 import { sharedStartupCache } from "./interactive/startup-cache";
@@ -560,7 +566,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Settings with live UI side effects; one coalesced listener applies them so a bulk reload rebuilds once. */
 const cfgLiveUiSettings = combine({
@@ -652,7 +658,7 @@ type LiveUiSettings = SettingValueOf<typeof cfgLiveUiSettings>;
 
 const STILL_CLOSING_DELAY_MS = 3_000;
 /** Status-line row of the `/schedule`d prompts' countdown. */
-const SCHEDULED_PROMPTS_STATUS_KEY = "omp.schedule";
+const SCHEDULED_PROMPTS_STATUS_KEY = "continuum.schedule";
 const STARTUP_BACKGROUND_QUIET_MS = 150;
 const STARTUP_BACKGROUND_MAX_DELAY_MS = 1_000;
 const JUDGMENT_BATCH_PROGRESS_RETAIN_MS = 1_000;
@@ -1292,7 +1298,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			return;
 		}
 		const ref = AgentRegistry.global().get(id);
-		// An agent run elsewhere has no turn to stop apart from its job, and cancelling that ends the agent. omp
+		// An agent run elsewhere has no turn to stop apart from its job, and cancelling that ends the agent. continuum
 		// offers only Kill for it; a host that still draws Stop turn must not end the agent with it.
 		if (ref?.runsElsewhere) {
 			this.showWarning(`Agent ${id} runs outside this session, so its turn cannot be stopped. Use Kill to end it.`);
@@ -1351,7 +1357,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const tape = this.hud.tray.tape;
 		this.#tapeSheetHandle = showSheet(
 			this.shell,
-			{ role: "omp.overlay.tape", size: "full", modal: true },
+			{ role: "continuum.overlay.tape", size: "full", modal: true },
 			() => jsx(Tape, { view: tape, onAction: (act: string, value: string) => this.#tray.act(act, value) }),
 			{
 				mouse: "off",
@@ -2903,7 +2909,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			work?.();
 			this.composer.warmAutocomplete();
 			this.session.prewarmModelConnection();
-			if (!$env.PI_NO_TITLE && !this.sessionManager.getSessionName()) this.#inputController.prewarmTinyTitleModel();
+			if (!$env.CONTINUUM_NO_TITLE && !this.sessionManager.getSessionName())
+				this.#inputController.prewarmTinyTitleModel();
 			this.#selectorController
 				.warmModelPicker(this.#dialogLifetime.signal)
 				.catch(error => logger.warn("Model picker prewarm failed", { error: String(error) }));
@@ -4211,7 +4218,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (text) replies.push({ id: entry.id, text });
 		});
 		const streaming = view.isStreaming ? this.streamingMessage : undefined;
-		if (streaming) replies.push({ id: "omp:link-browser-streaming-reply", text: drawn(streaming, true) });
+		if (streaming) replies.push({ id: "continuum:link-browser-streaming-reply", text: drawn(streaming, true) });
 		return replies;
 	}
 
@@ -5792,7 +5799,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		// The synthetic prompt bypasses title generation: seed an auto-name from the plan title.
 		const seededName = humanizePlanTitle(options.title);
-		if (!$env.PI_NO_TITLE && seededName && !this.sessionManager.getSessionName()) {
+		if (!$env.CONTINUUM_NO_TITLE && seededName && !this.sessionManager.getSessionName()) {
 			await this.sessionManager.setSessionName(seededName, "auto");
 		}
 
@@ -7079,7 +7086,7 @@ export class InteractiveMode implements InteractiveModeContext {
 					const value = process.env[key];
 					if (value !== undefined) env[key] = value;
 				});
-				// Restore the captured OSC 7577 token only for the replacement omp on this PTY.
+				// Restore the captured OSC 7577 token only for the replacement continuum on this PTY.
 				if (resumeToken) env[OSC_7577_TOKEN_ENV] = resumeToken;
 				execReplace(cmd[0], cmd, env, []); // never returns on success
 			} catch (err) {
@@ -7668,7 +7675,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async #warnLoginExpiry(): Promise<void> {
-		// agent.db records which days were warned about across omp processes; without it, stay quiet.
+		// agent.db records which days were warned about across continuum processes; without it, stay quiet.
 		const storage = settings.getStorage();
 		if (!storage) return;
 		const { authStorage } = this.session.modelRegistry;

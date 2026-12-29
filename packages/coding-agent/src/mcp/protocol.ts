@@ -1,15 +1,15 @@
 /**
  * MCP 2026-07-28 wire model: the one protocol revision a session speaks.
  *
- * Every omp session talks this stateless revision to the MCP host
+ * Every continuum session talks this stateless revision to the MCP host
  * (`mcp/host/`), which serves it for modern and handshake-era servers alike.
  * Nothing here is connection state: each request carries its own revision,
  * capabilities and identity in `_meta`, every result names its `resultType`,
  * and server-to-client asks arrive as `input_required` results instead of
  * JSON-RPC requests.
  */
-import { type } from "@oh-my-pi/omptype";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { MCPClientCapabilities, MCPImplementation, MCPServerCapabilities } from "./types";
 
 /** Protocol revision sent on every request. */
@@ -52,8 +52,8 @@ export function isModernErrorCode(code: unknown): boolean {
 	);
 }
 
-/** Identity omp reports in `_meta` on every request. */
-export const MCP_CLIENT_INFO: MCPImplementation = { name: "omp-coding-agent", version: "1.0.0" };
+/** Identity continuum reports in `_meta` on every request. */
+export const MCP_CLIENT_INFO: MCPImplementation = { name: "continuum-coding-agent", version: "1.0.0" };
 
 /**
  * The client capability that allows each `input_required` ask. A request
@@ -64,7 +64,7 @@ export const MCP_ASK_CAPABILITIES = {
 	"elicitation/create": { elicitation: { form: {} } },
 } as const satisfies Record<string, MCPClientCapabilities>;
 
-/** An ask method omp can answer. */
+/** An ask method continuum can answer. */
 export type MCPAskMethod = keyof typeof MCP_ASK_CAPABILITIES;
 
 /** Capabilities of a request that answers only roots, which every caller can. */

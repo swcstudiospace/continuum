@@ -3,7 +3,7 @@
  * whose single-child folder chains collapse into one row (`deep/nested/`).
  */
 import type { ChangedFile } from "../../../cli/git-tui/model/state";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A file list row: a folder (tree view) or a file. */
 export type FileEntry =

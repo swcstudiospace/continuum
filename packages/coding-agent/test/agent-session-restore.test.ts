@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Message, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import type { MockHandler, MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeVmContextsByOwner } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { EVAL_STATE_CONTEXT_TYPE } from "@oh-my-pi/pi-coding-agent/eval/state";
-import { releaseShellSessions } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { ProcProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/proc-protocol";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Message, ToolResultMessage } from "@swcstudio/continuum-ai";
+import type { MockHandler, MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeVmContextsByOwner } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { EVAL_STATE_CONTEXT_TYPE } from "@swcstudio/continuum-coding-agent/eval/state";
+import { releaseShellSessions } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { ProcProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/proc-protocol";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import {
 	createInterruptedToolResults,
 	createInterruptedTurnAbortMessage,
@@ -19,14 +19,14 @@ import {
 	restoreTerminatedBashJobs,
 	SESSION_EXIT_CUSTOM_TYPE,
 	TOOL_EXECUTION_START_CUSTOM_TYPE,
-} from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { BUILTIN_TOOLS, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { MAX_STATUS_EVENTS } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
-import { EvalTool, type EvalToolParams } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import { postmortem, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { BUILTIN_TOOLS, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { MAX_STATUS_EVENTS } from "@swcstudio/continuum-coding-agent/tools/details/eval";
+import { EvalTool, type EvalToolParams } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import { postmortem, TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage, sonnet, useSessionHarness } from "./helpers/agent-session-9";
 
 const model = sonnet();
@@ -128,7 +128,7 @@ async function restoreAndSettle(session: AgentSession) {
 	await session.waitForIdle();
 }
 
-describe("AgentSession.restoreInterruptedTurn (omp --restore)", () => {
+describe("AgentSession.restoreInterruptedTurn (continuum --restore)", () => {
 	const harness = useSessionHarness();
 
 	/** A session over `sessionManager`'s transcript as `--resume` builds it, its model answering from `responses`. */
@@ -300,7 +300,7 @@ describe("AgentSession.restoreInterruptedTurn (omp --restore)", () => {
 	});
 
 	it("keeps proc handles for shell children and Eval-launched Bash jobs after a JSON round trip", async () => {
-		const dir = TempDir.createSync("omp-restore-bash-jobs-");
+		const dir = TempDir.createSync("continuum-restore-bash-jobs-");
 		const cwd = dir.path();
 		const live = new AsyncJobManager({});
 		const fresh = new AsyncJobManager({});
@@ -535,7 +535,7 @@ describe("AgentSession.restoreInterruptedTurn (omp --restore)", () => {
 		expect(mock.calls.length).toBe(1);
 	});
 
-	// An idle compaction persisted an eval snapshot after the finished turn, then omp got SIGHUP.
+	// An idle compaction persisted an eval snapshot after the finished turn, then continuum got SIGHUP.
 	const idleCompacted = [...answered, snapshot, exit];
 	const declined: Record<string, Step[]> = {
 		"a turn the user interrupted": [

@@ -86,8 +86,8 @@
 //! `{ site: "github", token: $GITHUB_TOKEN }`); a handler reads its token with
 //! [`Context::credential`] and adds it with [`Fetch::bearer`] or its own
 //! header. Every request without its own `User-Agent` gets
-//! `Options::api_user_agent` (`omp/<version>` from TS), which registries like
-//! crates.io require.
+//! `Options::api_user_agent` (`continuum/<version>` from TS), which registries
+//! like crates.io require.
 
 mod artifacthub;
 mod arxiv;
@@ -443,7 +443,7 @@ impl Store {
 				.map(|(key, entry)| key.len() + entry.value.len())
 				.sum();
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.bytes + size <= CACHE_TOTAL_MAX_BYTES {
 				return Some(());
 			}

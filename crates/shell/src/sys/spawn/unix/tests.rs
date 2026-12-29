@@ -418,7 +418,7 @@ fn redirections_left_to_the_process_do_not_hold_the_spawn() {
 #[test]
 fn spawned_programs_are_the_oom_killers_first_pick() {
 	let own = std::fs::read_to_string("/proc/self/oom_score_adj").unwrap();
-	omp_builtins::oom::enable();
+	continuum_builtins::oom::enable();
 	let out = temp_path("oom-score");
 	let env = EnvView::default();
 	let s = NativeSpawner::default();
@@ -499,8 +499,8 @@ fn detached_externals_lead_their_own_sessions_without_a_terminal() {
 	let mut lead = s.spawn(spec(&a, &env, NEW)).unwrap();
 	let lead_pid = lead.pid();
 	assert_eq!((pgid(lead_pid), sid(lead_pid)), (lead_pid as i32, lead_pid as i32));
-	// omp-shell lesson (shell.rs ~6105): a later stage must not setpgid-join a
-	// leader that moved sessions; detached stages lead their own.
+	// continuum-shell lesson (shell.rs ~6105): a later stage must not
+	// setpgid-join a leader that moved sessions; detached stages lead their own.
 	let mut stage = s.spawn(spec(&a, &env, PgroupSpec::Join(lead_pid))).unwrap();
 	let pid = stage.pid();
 	assert_eq!((pgid(pid), sid(pid)), (pid as i32, pid as i32));
@@ -510,8 +510,8 @@ fn detached_externals_lead_their_own_sessions_without_a_terminal() {
 	}
 }
 
-/// omp-shell lesson (shell.rs ~6105/~7827): joining a group whose leader is
-/// in another session fails with EPERM; the spawner must not try, and the
+/// continuum-shell lesson (shell.rs ~6105/~7827): joining a group whose leader
+/// is in another session fails with EPERM; the spawner must not try, and the
 /// stage leads its own group in our session instead.
 #[test]
 fn share_join_of_a_leader_in_another_session_leads_its_own_group() {
@@ -1217,7 +1217,7 @@ fn umask_probe_preserves_concurrent_file_creation_mask() {
 		sync::atomic::{AtomicBool, Ordering},
 	};
 
-	const MARKER: &str = "PI_SHELL_UMASK_PROBE_CHILD";
+	const MARKER: &str = "CONTINUUM_SHELL_UMASK_PROBE_CHILD";
 	if std::env::var_os(MARKER).is_none() {
 		let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
 		cmd.args([

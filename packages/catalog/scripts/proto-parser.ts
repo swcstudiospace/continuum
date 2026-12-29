@@ -1,5 +1,5 @@
 /**
- * Lightweight protobuf (.proto) parser and TypeScript code generator for @oh-my-pi/pi-catalog.
+ * Lightweight protobuf (.proto) parser and TypeScript code generator for @swcstudio/continuum-catalog.
  *
  * Generates type-safe schema definitions and message types using the discovery/protobuf runtime codecs.
  */
@@ -13,7 +13,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type ProtoScalarType =
 	| "bool"
@@ -1562,7 +1562,7 @@ export function generateProtoTs(
 		lines.push(options.headerComment);
 	} else {
 		lines.push("/**");
-		lines.push(` * ${pkgPrefix} protocol declarations used by omp.`);
+		lines.push(` * ${pkgPrefix} protocol declarations used by continuum.`);
 		lines.push(" *");
 		lines.push(" * Each declaration retains only fields consumed by the client or its protocol tests.");
 		lines.push(" */");

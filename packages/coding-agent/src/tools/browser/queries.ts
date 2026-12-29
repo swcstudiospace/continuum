@@ -1,9 +1,9 @@
 import { types } from "node:util";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type { ElementHandle, Page } from "puppeteer-core";
 import { isNavigatedContextError } from "./navigation";
-import { BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default computed-style properties returned by `tab.styles()`. */
 const DEFAULT_STYLE_NAMES =
@@ -176,7 +176,7 @@ export function waitTextLabel(text: string | RegExp): string {
 
 /**
  * Page-side: whether a {@link waitTextPattern} matches the trimmed text of `element` (the body when null). The page
- * runs the pattern, so one that backtracks for long cannot stall omp. That text leaves out open shadow roots, so
+ * runs the pattern, so one that backtracks for long cannot stall continuum. That text leaves out open shadow roots, so
  * `inShadow` then tries the `innerText` of the largest elements in them that hold no slot and no component: around
  * one, `innerText` runs together text that something is shown between. Getters come from the prototypes because a
  * form's own properties are its controls' names. Self-contained, so cmux embeds its source.

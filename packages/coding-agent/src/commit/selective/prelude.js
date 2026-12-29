@@ -1,18 +1,18 @@
 {
 	const call = async (action, params) => {
 		const defined = Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined));
-		const response = await globalThis.__omp_prelude__("commit", { ...defined, action });
+		const response = await globalThis.__continuum_prelude__("commit", { ...defined, action });
 		// The bridge returns bare text when a call has no details.
 		if (typeof response === "string") return { text: response, details: undefined };
 		if (!response || typeof response !== "object") throw new Error("commit returned an invalid response");
 		return { text: typeof response.text === "string" ? response.text : "", details: response.details };
 	};
 	const log = (text, silent) => {
-		if (!silent && text) globalThis.__omp_log__("log", text);
+		if (!silent && text) globalThis.__continuum_log__("log", text);
 	};
 	// Each method prints its own output unless silent, so the value it returns stays out of the cell's
 	// final-expression echo; console.log(d) and later cells still show it.
-	const quiet = value => globalThis.__omp_skip_echo__(value);
+	const quiet = value => globalThis.__continuum_skip_echo__(value);
 	const units = list => {
 		const ids = list.flat().map(String);
 		return ids.length > 0 ? ids : undefined;
@@ -127,7 +127,7 @@
 			const [[scope], options] = parse("draft", args, ["agents", "repo", "silent"], 1);
 			const { repo, silent } = options;
 			const agents = either("draft", "agents", scope, options.agents);
-			const processCwd = globalThis.__omp_process_cwd__?.();
+			const processCwd = globalThis.__continuum_process_cwd__?.();
 			const { text, details } = await call("draft", { agents, repo, processCwd });
 			log(text, silent);
 			return quiet(new Draft(details, text));

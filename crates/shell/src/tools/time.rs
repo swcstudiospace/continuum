@@ -58,7 +58,7 @@ enum Parsed {
 fn options(argv: &[BString]) -> Result<(Options, usize), u8> {
 	let mut opts = Options::default();
 	let mut i = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match argv.get(i) {
 		Some(arg) => {
 			if arg == "--" {
 				i += 1;

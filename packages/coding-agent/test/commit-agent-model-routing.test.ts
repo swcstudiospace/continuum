@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type AuthStorage, Effort } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { runAgenticCommit } from "@oh-my-pi/pi-coding-agent/commit/agentic";
-import * as agentModule from "@oh-my-pi/pi-coding-agent/commit/agentic/agent";
-import type { CommitAgentInput } from "@oh-my-pi/pi-coding-agent/commit/agentic/agent";
-import type { CommitAgentState } from "@oh-my-pi/pi-coding-agent/commit/agentic/state";
-import * as modelSelection from "@oh-my-pi/pi-coding-agent/commit/model-selection";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type AuthStorage, Effort } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { runAgenticCommit } from "@swcstudio/continuum-coding-agent/commit/agentic";
+import * as agentModule from "@swcstudio/continuum-coding-agent/commit/agentic/agent";
+import type { CommitAgentInput } from "@swcstudio/continuum-coding-agent/commit/agentic/agent";
+import type { CommitAgentState } from "@swcstudio/continuum-coding-agent/commit/agentic/state";
+import * as modelSelection from "@swcstudio/continuum-coding-agent/commit/model-selection";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 

@@ -1,4 +1,4 @@
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_MODEL_PROVIDER_ORDER = [
 	// First-party / native account providers. Prefer these over relays when the

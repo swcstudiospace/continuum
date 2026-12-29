@@ -1,8 +1,8 @@
 /** Staged-action commands, as bash commands (`resolve "<reason>"`) or tools: `resolve`/`reject` apply/discard the pending
  *  preview, `propose` submits the plan; the preview reminder and plan-mode prompt teach the call shape, not the system prompt. */
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult, CustomMessage } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolResult, CustomMessage } from "@swcstudio/continuum-agent-core";
+import { errorMessage, isRecord, prompt } from "@swcstudio/continuum-utils";
 import resolveReminderPrompt from "../prompts/system/resolve-reminder.md" with { type: "text" };
 import resolveUnsatisfiedPrompt from "../prompts/system/resolve-unsatisfied.md" with { type: "text" };
 import type { Tool, ToolSession } from ".";
@@ -18,7 +18,7 @@ import { earlierCalls, everyCall } from "./earlier-calls";
 import { createReportIssueTool, isAutoQaEnabled } from "./report-tool-issue";
 import { toolCommandCallName, toolCommandDispatches } from "./tool-commands";
 import { ToolError } from "./tool-errors";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Model-visible banner on a staged preview: its diff matches applied-edit output, so without it the model reads the change as applied. */
 export const PREVIEW_PENDING_NOTICE =

@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/discovery";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings } from "@swcstudio/continuum-coding-agent/discovery";
 import {
 	discoverAndLoadExtensions,
 	discoverExtensionPaths,
 	loadExtensions,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { discoverSessionExtensionPaths } from "@oh-my-pi/pi-coding-agent/sdk";
-import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { discoverSessionExtensionPaths } from "@swcstudio/continuum-coding-agent/sdk";
+import { getProjectAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { filterUserScoped } from "./utils/filter-user-extensions";
 
 describe("extensions discovery", () => {
@@ -66,7 +66,7 @@ describe("extensions discovery", () => {
 		return target;
 	}
 
-	function manifest(root: string, field: "pi" | "omp", extensions: string[]): void {
+	function manifest(root: string, field: "pi" | "continuum", extensions: string[]): void {
 		write(root, "package.json", JSON.stringify({ [field]: { extensions } }));
 	}
 
@@ -115,7 +115,7 @@ describe("extensions discovery", () => {
 		write(ambientPackage, "hooks/pre/ambient.ts", extensionCodeWithTool("ambient-tool"));
 		const main = write(packageDir, "src/main.ts", extensionCodeWithTool("explicit-tool"));
 		const pre = write(packageDir, "hooks/pre/read.ts", extensionCodeWithTool("explicit-hook-tool"));
-		manifest(packageDir, "omp", ["./src/main.ts"]);
+		manifest(packageDir, "continuum", ["./src/main.ts"]);
 
 		const settings = await Settings.init({
 			inMemory: true,
@@ -172,7 +172,7 @@ describe("extensions discovery", () => {
 	it("explicit-only discovery ignores unreadable optional hook directories", async () => {
 		const packageDir = tempDir.join("explicit-package");
 		const entry = write(packageDir, "src/main.ts");
-		manifest(packageDir, "omp", ["./src/main.ts"]);
+		manifest(packageDir, "continuum", ["./src/main.ts"]);
 
 		const permissionError = Object.assign(new Error("permission denied"), { code: "EACCES" });
 		const readdirSpy = vi.spyOn(fsPromises, "readdir").mockRejectedValueOnce(permissionError);
@@ -189,7 +189,7 @@ describe("extensions discovery", () => {
 		["linked-ts", "index.ts", undefined],
 		["linked-js", "index.js", undefined],
 		["linked-pi", "src/main.ts", "pi"],
-		["linked-omp", "index.ts", "omp"],
+		["linked-continuum", "index.ts", "continuum"],
 		["linked-directory.ts", "index.ts", undefined],
 	] as const)("discovers a symlinked directory (%s → %s) exactly once", async (link, file, field) => {
 		const realDir = tempDir.join("external");
@@ -210,7 +210,7 @@ describe("extensions discovery", () => {
 	it("does not fall back to index.ts when a configured manifest only declares missing entries", async () => {
 		const configuredDir = tempDir.join("configured-package");
 		write(configuredDir, "index.ts");
-		manifest(configuredDir, "omp", ["./missing.ts"]);
+		manifest(configuredDir, "continuum", ["./missing.ts"]);
 		expect(await discoverExtensionPaths([configuredDir], tempDir.path(), undefined, { ambient: false })).toEqual([]);
 	});
 
@@ -246,7 +246,7 @@ describe("extensions discovery", () => {
 
 	it("resolves dependencies from the extension's own node_modules", async () => {
 		const root = tempDir.join("with-deps");
-		manifest(root, "omp", ["./index.ts"]);
+		manifest(root, "continuum", ["./index.ts"]);
 		write(root, "node_modules/local-tool/package.json", JSON.stringify({ exports: "./index.js" }));
 		write(root, "node_modules/local-tool/index.js", 'export default "local-tool";');
 		write(

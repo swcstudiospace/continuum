@@ -24,7 +24,7 @@ impl JjWorkspace {
 	pub fn discover(dir: &Path) -> Result<Option<Self>> {
 		let start = std::path::absolute(dir)?;
 		let mut current = start.as_path();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(repo_dir) = resolve_repo_dir(current) {
 				return Some(Ok(Some(Self { root: current.to_owned(), repo_dir })));
 			}

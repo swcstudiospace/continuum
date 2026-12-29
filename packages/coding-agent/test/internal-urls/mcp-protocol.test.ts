@@ -2,17 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { loadSkillsFromDir } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { readMcpResource } from "@oh-my-pi/pi-coding-agent/internal-urls/mcp-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPResource, MCPResourceReadResult, MCPResourceTemplate } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { loadSkillsFromDir } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { readMcpResource } from "@swcstudio/continuum-coding-agent/internal-urls/mcp-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type {
+	MCPResource,
+	MCPResourceReadResult,
+	MCPResourceTemplate,
+} from "@swcstudio/continuum-coding-agent/mcp/types";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import { readText } from "../helpers/ucodingagen8";
 
 type Catalog = { resources: MCPResource[]; templates: MCPResourceTemplate[] };
@@ -601,7 +605,7 @@ describe("skill:// falls back to an MCP resource with the same URI", () => {
 	});
 
 	it("prefers a loaded local skill over an MCP resource with the same URI", async () => {
-		const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-skill-mcp-fallback-"));
+		const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-skill-mcp-fallback-"));
 		tmpDirs.push(tmp);
 		const skillDir = path.join(tmp, "figma");
 		await fs.mkdir(path.join(skillDir, "figma-use"), { recursive: true });
@@ -704,7 +708,7 @@ describe("skill:// falls back to an MCP resource with the same URI", () => {
 		vi.useFakeTimers();
 		try {
 			const started = Promise.withResolvers<void>();
-			// `omp read` with a zero startup window: the loader awaits a handshake that never settles.
+			// `continuum read` with a zero startup window: the loader awaits a handshake that never settles.
 			MCPManager.setDeferredInstance(() => {
 				started.resolve();
 				return Promise.withResolvers<MCPManager>().promise;

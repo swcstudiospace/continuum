@@ -11,7 +11,7 @@ import type {
 	ServiceTierByFamily,
 	TextContent,
 	Usage,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	$env,
 	directoryIsEnterable,
@@ -32,13 +32,13 @@ import {
 	stringifyJson,
 	toError,
 	withLoopPhase,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { isTaskToolDetails } from "../task/task-details";
 import { isUserRequestEntry } from "./transcript/transcript-entry";
 import { sessionHeaderFromPrefix } from "./session-header-id";
 import { type AiuCall, callAiu, sessionAiu } from "./aiu-billing";
 import type { SessionTreePosition } from "../modes/view-model/status-line/host";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { moveFileAcrossDevices } from "../utils/atomic-file";
 import { drainWork, WORK_SLICE_MS } from "../utils/sliced-work";
 import { hasAnnotationDraftsSync } from "../extensibility/custom-commands/bundled/annotate/draft-store";
@@ -47,7 +47,7 @@ import { ArtifactManager, type ArtifactManagerApi } from "./artifacts";
 import { type ProjectPathMove, remapMovePath } from "./move-control";
 import { ProjectMoveWriter } from "./project-move-writer";
 import { type BlobPutOptions, type BlobPutResult, BlobStore, lazyImageDataSync } from "./blob-store";
-import { invalidateMessageCache } from "@oh-my-pi/pi-agent-core/compaction";
+import { invalidateMessageCache } from "@swcstudio/continuum-agent-core/compaction";
 import { ColdStore, readColdTransiently } from "./cold-store";
 import type { CompactionMethod } from "./compaction";
 import {
@@ -193,8 +193,8 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 const JSONL_SUFFIX_LENGTH = ".jsonl".length;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
@@ -222,7 +222,7 @@ export function mintSessionId(): string {
 }
 
 /**
- * `moveTo` refused before anything moved: another live omp process writes the
+ * `moveTo` refused before anything moved: another live continuum process writes the
  * session, or the session file at the destination.
  */
 export class SessionMoveRefusedError extends Error {
@@ -412,7 +412,7 @@ async function mergeDirectoryInto(
  * The destination may already exist: a session moving back into a bucket it
  * lived in before finds its own `<id>/` there whenever a writer that captured
  * the old path — subagents adopt the parent's `ArtifactManager`, eval
- * subprocesses inherit `PI_ARTIFACTS_DIR` — kept writing after the move away.
+ * subprocesses inherit `CONTINUUM_ARTIFACTS_DIR` — kept writing after the move away.
  * Renaming onto an existing directory fails with a platform-specific code
  * (ENOTEMPTY, EEXIST, EPERM on Windows), so the fallback is decided by what is
  * there, not by the code: an existing directory is merged into.
@@ -1426,7 +1426,7 @@ export class SessionPersistenceIndeterminateError extends AggregateError {
  */
 export interface SessionPersistenceNotice {
 	/**
-	 * `"open-elsewhere"`: another live omp process wrote `from` first and still
+	 * `"open-elsewhere"`: another live continuum process wrote `from` first and still
 	 * has it open, so this process saves its entries elsewhere instead of mixing
 	 * them into that file. `"replaced"`: `from` changed on disk and no longer
 	 * reads as this session's journal, so it is left untouched. `"contested"`:
@@ -1633,7 +1633,7 @@ export class SessionManager {
 
 	#suppressBreadcrumb = false;
 	/**
-	 * Client this process serves, from `PI_SESSION_ORIGIN` (the Chrome extension's native host sets `chrome`): stamped
+	 * Client this process serves, from `CONTINUUM_SESSION_ORIGIN` (the Chrome extension's native host sets `chrome`): stamped
 	 * on every session file the manager starts, and such a process writes no terminal breadcrumb, so `--continue`
 	 * in a terminal never picks its sessions.
 	 */
@@ -1680,7 +1680,7 @@ export class SessionManager {
 		sessionStorageDirs?: readonly string[],
 	) {
 		this.#cwd = cwd;
-		// Absolute, so session files (and `PI_SESSION_FILE` in bash and eval) stay
+		// Absolute, so session files (and `CONTINUUM_SESSION_FILE` in bash and eval) stay
 		// valid after a command changes directory: `--session-dir` may be relative.
 		this.#sessionDir = sessionDir ? path.resolve(sessionDir) : sessionDir;
 		this.#launchSessionDir = this.#sessionDir;
@@ -1688,7 +1688,7 @@ export class SessionManager {
 		this.#persist = persist;
 		this.#storage = storage;
 		this.#blobs = new BlobStore(getBlobsDir());
-		this.#origin = parseSessionOrigin($env.PI_SESSION_ORIGIN);
+		this.#origin = parseSessionOrigin($env.CONTINUUM_SESSION_ORIGIN);
 		const ref = new WeakRef(this);
 		SessionManager.#local.add(ref);
 		SessionManager.#finalizer.register(this, ref);
@@ -1848,7 +1848,7 @@ export class SessionManager {
 	/**
 	 * Hold this process's ownership claim on `#sessionId`, moving it off a
 	 * previous session. Only write paths claim, so the first process to write a
-	 * session owns it and inspection (`omp share`, `--export`, `render`) never
+	 * session owns it and inspection (`continuum share`, `--export`, `render`) never
 	 * does. A failed claim is retried on the next write, so a writer takes over
 	 * once the owner closed the session or exited.
 	 */
@@ -1875,7 +1875,7 @@ export class SessionManager {
 	}
 
 	/**
-	 * Whether another live omp process owns this session, claiming it first
+	 * Whether another live continuum process owns this session, claiming it first
 	 * when it is free. A non-owner never writes the session's file: its next
 	 * write moves this session to a sibling with a new id instead, so two
 	 * processes never mix their entries in one journal and the owner's full
@@ -1961,7 +1961,7 @@ export class SessionManager {
 
 	/**
 	 * A synchronous full rewrite of `#sessionFile` met bytes this manager did
-	 * not write: usually a writer without the ownership lease (an older omp,
+	 * not write: usually a writer without the ownership lease (an older continuum,
 	 * an external tool) appending to the file this process owns. Overwriting
 	 * would erase those entries and retrying blindly can never succeed, so read
 	 * the file back, keep its new entries, and retry against the size just read.
@@ -3170,7 +3170,7 @@ export class SessionManager {
 
 	/**
 	 * The spill manager: the adopted parent's, else one over this session's
-	 * `local://` root — `<session>/local`, or `$TMPDIR/omp-local/<sessionId>`
+	 * `local://` root — `<session>/local`, or `$TMPDIR/continuum-local/<sessionId>`
 	 * without a session file. Rebuilt when that root moves.
 	 */
 	#artifactManagerForSession(): ArtifactManagerApi {
@@ -3819,7 +3819,7 @@ export class SessionManager {
 		}
 
 		// A move writes both paths: it must neither move a session another live
-		// omp process writes nor replace a destination one writes. Checked before
+		// continuum process writes nor replace a destination one writes. Checked before
 		// relocation starts (appends still go to the source) and before any
 		// directory is created, so a refusal touches nothing.
 		let destination: { id: string; release: () => void } | undefined;
@@ -4053,7 +4053,7 @@ export class SessionManager {
 		await this.#rewriteAtomically();
 	}
 
-	/** Persist this session's transcript as a newly identified OMP session. */
+	/** Persist this session's transcript as a newly identified CONTINUUM session. */
 	async persistCopy(
 		options?: { sessionDir?: string; suppressBreadcrumb?: boolean },
 		storage: SessionStorage = new FileSessionStorage(),
@@ -4686,7 +4686,7 @@ export class SessionManager {
 	}
 
 	/**
-	 * Whether another live omp process owns this session, so this process's
+	 * Whether another live continuum process owns this session, so this process's
 	 * next write would move it to a sibling (`"open-elsewhere"`) instead of
 	 * appending. Claims the session when it is free, as a write would.
 	 * `AgentSession` checks it before writing its exit record: a process that
@@ -5704,7 +5704,7 @@ export class SessionManager {
 	 * rewrite the journal, making the selected path durable.
 	 *
 	 * A removed assistant turn was still billed, so its usage is re-journaled as
-	 * an off-branch `model_usage` entry; session totals and `omp stats` keep
+	 * an off-branch `model_usage` entry; session totals and `continuum stats` keep
 	 * counting it. A subtree preserved off-branch keeps its own usage.
 	 */
 	async discardEntryDurably(entryId: string): Promise<void> {
@@ -6223,7 +6223,7 @@ export class SessionManager {
 	 * Open a session whose recorded directory `recordedCwd` is gone and move it,
 	 * artifacts included, into `cwd` so it resumes from there.
 	 * @param sessionDir Target session directory; defaults to `cwd`'s.
-	 * @throws {SessionMoveRefusedError} when another live omp process writes the session.
+	 * @throws {SessionMoveRefusedError} when another live continuum process writes the session.
 	 */
 	static async openRelocated(
 		sessionPath: string,
@@ -6284,7 +6284,7 @@ export class SessionManager {
 	}
 	/**
 	 * Continue the most recent session, or create a new one if none exists.
-	 * A session another live omp process writes
+	 * A session another live continuum process writes
 	 * ({@link SessionStorage.isSessionOwnedElsewhere}) is passed over for the
 	 * newest one in the directory nobody else writes; resuming it would
 	 * duplicate the running conversation into a sibling on the first write.
@@ -6391,10 +6391,10 @@ export class SessionManager {
 						return manager;
 					} catch (err) {
 						if (!(err instanceof SessionMoveRefusedError)) throw err;
-						// Another live omp process still writes the session (the
+						// Another live continuum process still writes the session (the
 						// project was renamed under it): leave it there and continue
 						// as if no move were possible.
-						logger.warn("Not re-rooting moved session: it is open in another omp process", {
+						logger.warn("Not re-rooting moved session: it is open in another continuum process", {
 							from: breadcrumbCwd,
 							to: resolvedCwd,
 						});
@@ -6411,7 +6411,7 @@ export class SessionManager {
 			}
 		}
 
-		/** The copy of `picked` to resume, or undefined while another omp process writes it. */
+		/** The copy of `picked` to resume, or undefined while another continuum process writes it. */
 		const resumableCopy = async (picked: string): Promise<string | undefined> => {
 			const fromBreadcrumb = !!breadcrumb && path.resolve(picked) === path.resolve(breadcrumb.sessionFile);
 			const continuation = fromBreadcrumb
@@ -6419,7 +6419,7 @@ export class SessionManager {
 				: await findRecentSessionContinuation(picked, storage);
 			const resumable = continuation?.session.path ?? picked;
 			if (storage.isSessionOwnedElsewhere?.(resumable)) {
-				logger.debug("Not continuing a session another omp process writes", { sessionFile: resumable });
+				logger.debug("Not continuing a session another continuum process writes", { sessionFile: resumable });
 				return undefined;
 			}
 			if (continuation) options.onSessionContinuation?.(continuation);

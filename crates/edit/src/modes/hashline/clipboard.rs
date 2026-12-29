@@ -155,7 +155,7 @@ pub fn resolve_clipboard_edits<'e>(
 	}
 	let mut resolved = Vec::new();
 	let mut synth_index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(edits),
 		|edit| -> Result<std::ops::ControlFlow<_>, EditError> {
 			match edit {

@@ -1,14 +1,14 @@
 /**
  * Contract: while an ask waits above the composer and sending the draft would skip it, the
- * composer says so natively: Send reads Skip & send (`omp.composer.skip`). Tern styles it as a
+ * composer says so natively: Send reads Skip & send (`continuum.composer.skip`). Tern styles it as a
  * warning; without it the user skips the questions with a plain-looking Send.
  */
 import { beforeEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 /** A node as the native backend describes it. */
@@ -51,23 +51,26 @@ describe("composer under a waiting ask", () => {
 		if (!form) throw new Error("the interactive mode offers no form dialog");
 
 		// The ask alone: an empty draft sends nothing, so Send stays Send.
-		expect([shows("omp.composer.skip"), shows("omp.composer.send")]).toEqual([false, true]);
+		expect([shows("continuum.composer.skip"), shows("continuum.composer.send")]).toEqual([false, true]);
 
 		h.mode.composer.setText("never mind, just ship it");
 		const skipping = composerRoles();
-		expect(skipping.get("omp.composer.skip")?.p).toMatchObject({ text: "Skip & send", actions: { click: "submit" } });
-		expect(skipping.has("omp.composer.send")).toBe(false);
+		expect(skipping.get("continuum.composer.skip")?.p).toMatchObject({
+			text: "Skip & send",
+			actions: { click: "submit" },
+		});
+		expect(skipping.has("continuum.composer.send")).toBe(false);
 
 		// A command is not a message to the agent: it skips nothing.
 		h.mode.composer.setText("/model");
-		expect(shows("omp.composer.skip")).toBe(false);
+		expect(shows("continuum.composer.skip")).toBe(false);
 
 		// The ask gone, a draft is a plain message again.
 		h.mode.composer.setText("ship it");
-		expect(shows("omp.composer.skip")).toBe(true);
+		expect(shows("continuum.composer.skip")).toBe(true);
 		abort.abort();
 		await form;
-		expect([shows("omp.composer.skip"), shows("omp.composer.send")]).toEqual([false, true]);
+		expect([shows("continuum.composer.skip"), shows("continuum.composer.send")]).toEqual([false, true]);
 	});
 
 	// The `ask` tool shows the HTML form; extensions' `ui.askDialog` shows the rich ask dialog.
@@ -88,7 +91,7 @@ describe("composer under a waiting ask", () => {
 		const ask = open(abort.signal);
 		if (!ask) throw new Error(`the interactive mode offers no ${surface}`);
 		await h.term.settle();
-		expect(h.mode.shell.focused()?.props().role).toBe("omp.ask.card");
+		expect(h.mode.shell.focused()?.props().role).toBe("continuum.ask.card");
 
 		h.term.press("alt+l");
 		await h.term.settle();
@@ -107,7 +110,7 @@ describe("composer under a waiting ask", () => {
 			return value;
 		});
 		await h.term.settle();
-		expect(h.mode.shell.focused()?.props().role).toBe("omp.ask.card");
+		expect(h.mode.shell.focused()?.props().role).toBe("continuum.ask.card");
 
 		// The first Esc hands the keys to the composer; the form waits on.
 		h.term.press("escape");
@@ -148,7 +151,7 @@ describe("settings over a waiting prompt in inline mode", () => {
 				settingsVisible: h.term.screen().some(row => row.includes("Settings")),
 				formVisible: h.term.screen().some(row => row.includes("SQLite")),
 				focus: h.mode.shell.focused()?.props().role,
-			}).toEqual({ mainScreen: true, settingsVisible: false, formVisible: true, focus: "omp.ask.card" });
+			}).toEqual({ mainScreen: true, settingsVisible: false, formVisible: true, focus: "continuum.ask.card" });
 
 			h.term.press("tab");
 			h.term.press("enter");

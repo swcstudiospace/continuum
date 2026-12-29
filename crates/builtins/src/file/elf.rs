@@ -301,7 +301,7 @@ impl Elf<'_> {
 	/// Runs `donote` over a note segment or section.
 	fn notes(&mut self, buf: &[u8], align: usize) {
 		let mut offset = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(offset < buf.len()) {
 				return Some(());
 			}
@@ -442,7 +442,7 @@ impl Elf<'_> {
 					if release == 0 && patch != 0 {
 						let _ = write!(self.out, ".{patch}");
 					} else if release != 0 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(release > 26) {
 								return Some(());
 							}

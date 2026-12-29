@@ -124,7 +124,7 @@ fn decompose(s: &[u32], compat: bool) -> Vec<u32> {
 fn reorder(s: &[u32]) -> Vec<u32> {
 	let mut out = s.to_vec();
 	let mut start = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(start < out.len()) {
 			return Some(());
 		}

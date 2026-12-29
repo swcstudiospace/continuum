@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The status line's facts inside the native composer, where no status strip
  * is drawn: the context meter along the field's top edge
- * (`omp.composer.context`), the session cost (`omp.composer.usage`), every
- * other item of `composer.bar` as a fact (`omp.composer.extras`, the bar's
+ * (`continuum.composer.context`), the session cost (`continuum.composer.usage`), every
+ * other item of `composer.bar` as a fact (`continuum.composer.extras`, the bar's
  * flexible space, in the setting's order), the host's chips the bar takes
  * (`hostChips`), and the model chip's label and the effort level for the
  * composer's own chips.
@@ -13,8 +13,8 @@
  * while Tern shows the checkout (the facts then carry none), the branch and
  * changes (git).
  */
-import { type Accessor, computed, For, type JSXNode, Show } from "@oh-my-pi/pi-tui";
-import { formatNumber } from "@oh-my-pi/pi-utils";
+import { type Accessor, computed, For, type JSXNode, Show } from "@swcstudio/continuum-tui";
+import { formatNumber } from "@swcstudio/continuum-utils";
 import type {
 	TspHostChip,
 	TspMeterMark,
@@ -23,7 +23,7 @@ import type {
 	TspSpan,
 	TspText,
 	TspTone,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { type ComposerBarItem, DEFAULT_COMPOSER_BAR, type StatusLineSegmentId } from "../../config/status-line-schema";
 import { sanitizeStatusText } from "../../modes/view-model/chrome/shared";
 import type { PromptCacheStatus } from "../../modes/view-model/status-line/host";
@@ -141,13 +141,13 @@ function cacheFactProps(
 ): Pick<Fact, "role" | "side" | "aria" | "title" | "hovercard"> {
 	const [head, next] = promptCacheBrief(cache, now);
 	return {
-		role: "omp.composer.cache",
+		role: "continuum.composer.cache",
 		side: "right",
 		aria: head,
 		title: `${head}\n${next}`,
 		hovercard: {
 			k: "col",
-			p: { role: "omp.composer.cache.card" },
+			p: { role: "continuum.composer.cache.card" },
 			c: [
 				{
 					k: "text",
@@ -219,7 +219,7 @@ export function composerFacts(props: {
 			const cache = id === "cache" ? state.promptCache : undefined;
 			out.push({
 				key: id,
-				...(cache ? cacheFactProps(cache, state.now) : { role: "omp.composer.fact", title: view.title }),
+				...(cache ? cacheFactProps(cache, state.now) : { role: "continuum.composer.fact", title: view.title }),
 				priority: ids.length - index,
 				spans: dim(view.spans),
 				...(view.icon !== undefined ? { icon: view.icon } : {}),
@@ -232,7 +232,12 @@ export function composerFacts(props: {
 			state.hooks.forEach((status, index) => {
 				const text = sanitizeStatusText(status);
 				if (text)
-					out.push({ key: `hook-${index}`, role: "omp.composer.fact", priority: 0, spans: dim([{ t: text }]) });
+					out.push({
+						key: `hook-${index}`,
+						role: "continuum.composer.fact",
+						priority: 0,
+						spans: dim([{ t: text }]),
+					});
 			});
 		}
 		return out;
@@ -321,7 +326,7 @@ export function composerFacts(props: {
 		context: (
 			<meter
 				key="context"
-				role="omp.composer.context"
+				role="continuum.composer.context"
 				style="bar"
 				value={() => meter().value}
 				thresholds={() => meter().thresholds}
@@ -334,7 +339,7 @@ export function composerFacts(props: {
 			/>
 		),
 		extras: (
-			<status key="extras" role="omp.composer.extras" transparent grow={1}>
+			<status key="extras" role="continuum.composer.extras" transparent grow={1}>
 				<For each={keys}>
 					{key => {
 						const fact = () => byKey().get(key);
@@ -362,7 +367,7 @@ export function composerFacts(props: {
 		usage: (
 			<text
 				key="usage"
-				role="omp.composer.usage"
+				role="continuum.composer.usage"
 				text={cost}
 				spend={() => (cost() ? spendTotals(props.facts()) : undefined)}
 				wrap="none"
@@ -401,7 +406,7 @@ export function StatusBarPreview(props: {
 			segs.push(
 				<seg
 					key={key}
-					role={`omp.status.${key}`}
+					role={`continuum.status.${key}`}
 					side={side}
 					priority={(PINNED[key as StatusLineSegmentId] ? PINNED_PRIORITY : 0) + order}
 					// The path truncates before anything drops.
@@ -434,16 +439,16 @@ export function StatusBarPreview(props: {
 			push("jobs", "right", 0, { spans: [{ t: `${state.jobs}`, s: "statusLineSubagents" }], icon: "job" });
 		collect("right", settings.rightSegments);
 		const bar = (
-			<status key="bar" role="omp.status" transparent={settings.transparent === true}>
+			<status key="bar" role="continuum.status" transparent={settings.transparent === true}>
 				{segs}
 			</status>
 		);
 		if (!(props.settings().showHookStatus ?? true) || state.hooks.length === 0) return bar;
 		return (
-			<col role="omp.status.panel">
+			<col role="continuum.status.panel">
 				{bar}
 				{state.hooks.map((status, index) => (
-					<text key={`hook-${index}`} role="omp.status.hook" text={sanitizeStatusText(status)} wrap="none" />
+					<text key={`hook-${index}`} role="continuum.status.hook" text={sanitizeStatusText(status)} wrap="none" />
 				))}
 			</col>
 		);

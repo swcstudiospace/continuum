@@ -1,11 +1,11 @@
 /**
- * Server-injected Cursor CLI edit names that are not in the OMP registry.
+ * Server-injected Cursor CLI edit names that are not in the CONTINUUM registry.
  *
  * Native Ultra edits arrive as `editToolCall`. If that frame is absent, the
  * model still follows the injected instructions and calls these as MCP — which
  * used to 404 and fall through to bash/python string replace.
  */
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const CURSOR_STRREPLACE_MCP_NAMES = new Set([
 	"StrReplace",

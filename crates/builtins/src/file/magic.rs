@@ -280,7 +280,7 @@ fn c_str(s: &[u8]) -> &[u8] {
 }
 
 fn eat_tab(s: &[u8], mut i: usize) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && is_space(s[i])) {
 			return Some(());
 		}
@@ -309,7 +309,7 @@ fn strtoull(s: &[u8]) -> (u64, usize) {
 	}
 	let start = i;
 	let mut value = 0u64;
-	omp_continuum::unfold(|| match (at(s, i) as char).to_digit(base as u32) {
+	continuum_kernel::unfold(|| match (at(s, i) as char).to_digit(base as u32) {
 		Some(digit) => {
 		value = value.wrapping_mul(base).wrapping_add(u64::from(digit));
 		i += 1;
@@ -332,7 +332,7 @@ fn strtod(s: &[u8]) -> (f64, usize) {
 	}
 	let digits = |i: &mut usize| {
 		let from = *i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(s, *i).is_ascii_digit()) {
 				return Some(());
 			}
@@ -382,7 +382,7 @@ fn getstr(s: &[u8]) -> (Cow<'_, [u8]>, usize) {
 	}
 	let mut out = Vec::with_capacity(end);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len()) {
 			return Some(());
 		}
@@ -521,7 +521,7 @@ fn parse_guid(s: &[u8]) -> Option<[u8; 16]> {
 fn parse_line(line: &[u8]) -> Option<Magic<'_>> {
 	let l = line;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(l, i) == b'>') {
 			return Some(());
 		}
@@ -686,7 +686,7 @@ fn parse_line(line: &[u8]) -> Option<Magic<'_>> {
 				return None;
 			}
 			if kind == Kind::Indirect {
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					i += 1;
 					match at(l, i) {
 						c if is_space(c) => return Some(std::ops::ControlFlow::Continue(())),
@@ -803,7 +803,7 @@ fn parse_string_modifier(l: &[u8], mut i: usize, kind: Kind, range: &mut u32, fl
 		*flags = (*flags & !PSTRING_LEN) | length;
 		Some(())
 	};
-	return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		i += 1;
 		let c = at(l, i);
 		if is_space(c) {
@@ -863,7 +863,7 @@ const fn pstring_length_size(flags: u32) -> Option<usize> {
 fn nonmagic(pattern: &[u8]) -> usize {
 	let mut count = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < pattern.len()) {
 			return Some(());
 		}
@@ -876,7 +876,7 @@ fn nonmagic(pattern: &[u8]) -> usize {
 			},
 			b'?' | b'*' | b'.' | b'+' | b'^' | b'$' => {},
 			b'[' => {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < pattern.len() && pattern[i] != b']') {
 						return Some(());
 					}
@@ -889,7 +889,7 @@ fn nonmagic(pattern: &[u8]) -> usize {
 				}
 			},
 			b'{' => {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < pattern.len() && pattern[i] != b'}') {
 						return Some(());
 					}
@@ -1351,7 +1351,7 @@ fn strncmp(a: &[u8], b: &[u8], len: usize, maxlen: usize, flags: u32) -> u64 {
 	let end = if whitespace { maxlen } else { len };
 	let (mut ai, mut bi) = (0usize, 0usize);
 	let mut left = len;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(left > 0) {
 			return Some(());
 		}
@@ -1380,7 +1380,7 @@ fn strncmp(a: &[u8], b: &[u8], len: usize, maxlen: usize, flags: u32) -> u64 {
 			if is_space(cb) {
 				bi += 1;
 				if !is_space(at(a, ai)) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(bi < end && is_space(at(b, bi))) {
 							return Some(());
 						}
@@ -1394,7 +1394,7 @@ fn strncmp(a: &[u8], b: &[u8], len: usize, maxlen: usize, flags: u32) -> u64 {
 			}
 		} else if flags & STRING_COMPACT_OPTIONAL_WHITESPACE != 0 && is_space(ca) {
 			ai += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bi < end && is_space(at(b, bi))) {
 					return Some(());
 				}
@@ -1435,7 +1435,7 @@ fn translate_ere(pattern: &[u8]) -> String {
 	// Whether a repetition operator has something to repeat.
 	let mut atom = false;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < p.len()) {
 			return Some(());
 		}
@@ -1465,7 +1465,7 @@ fn translate_ere(pattern: &[u8]) -> String {
 					i += 1;
 				}
 				let first = i;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < p.len() && (p[i] != b']' || i == first)) {
 						return Some(());
 					}
@@ -1503,7 +1503,7 @@ fn translate_ere(pattern: &[u8]) -> String {
 			},
 			b'{' => {
 				let mut j = i;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at(p, j).is_ascii_digit()) {
 						return Some(());
 					}
@@ -1513,7 +1513,7 @@ fn translate_ere(pattern: &[u8]) -> String {
 				let has_min = j > i;
 				if at(p, j) == b',' {
 					j += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at(p, j).is_ascii_digit()) {
 							return Some(());
 						}
@@ -1598,7 +1598,7 @@ struct Spec {
 fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 	let mut spec = Spec::default();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match at(f, i) {
 			b'-' => spec.left = true,
 			b'+' => spec.plus = true,
@@ -1610,7 +1610,7 @@ fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 		i += 1;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(f, i).is_ascii_digit()) {
 			return Some(());
 		}
@@ -1621,7 +1621,7 @@ fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 	if at(f, i) == b'.' {
 		i += 1;
 		let mut precision = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(f, i).is_ascii_digit()) {
 				return Some(());
 			}
@@ -1663,7 +1663,7 @@ fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 fn format_fits(desc: &[u8], arg: &Arg) -> bool {
 	let mut conversions = 0;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
 		Some(found) => {
 		i += found + 1;
 		if at(desc, i) == b'%' {
@@ -1816,7 +1816,7 @@ fn printf(out: &mut Vec<u8>, desc: &[u8], arg: &Arg) {
 	};
 	let desc = if format_fits(desc, arg) { desc } else { default };
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < desc.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1869,11 +1869,11 @@ fn printf(out: &mut Vec<u8>, desc: &[u8], arg: &Arg) {
 /// `check_fmt`: whether `desc` holds a `%…s` conversion.
 fn has_string_conversion(desc: &[u8]) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
 		Some(found) => {
 		i += found + 1;
 		let mut j = i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(at(desc, j), b'-' | b'.' | b'0'..=b'9')) {
 				return Some(());
 			}
@@ -1899,7 +1899,7 @@ fn varexpand(text: &[u8], mode: u32) -> Cow<'_, [u8]> {
 	}
 	let mut out = Vec::with_capacity(text.len());
 	let mut rest = text;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memmem::find(rest, b"${") {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memmem::find(rest, b"${") {
 		Some(found) => {
 		out.extend_from_slice(&rest[..found]);
 		let body = &rest[found + 2..];
@@ -2030,7 +2030,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 			List::All => &db.order,
 			List::One(range) => std::slice::from_ref(*range),
 		};
-		let flow = omp_continuum::try_each(ranges, |range| -> std::ops::ControlFlow<i32> {
+		let flow = continuum_kernel::try_each(ranges, |range| -> std::ops::ControlFlow<i32> {
 			let entry = db.entry(range);
 			let m = &entry[0];
 			if m.kind != Kind::Name {
@@ -2083,7 +2083,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 			cont_level += 1;
 			self.check_mem(cont_level);
 
-			let continuations = omp_continuum::try_each(&entry[1..], |next| -> std::ops::ControlFlow<Option<i32>> {
+			let continuations = continuum_kernel::try_each(&entry[1..], |next| -> std::ops::ControlFlow<Option<i32>> {
 				let m = next;
 				let level = usize::from(m.cont_level);
 				if cont_level < level {
@@ -2246,7 +2246,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					let mut last = end;
 					let mut lines = line_count;
 					let mut at_byte = offset;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(lines > 0 && at_byte < end) {
 							return Some(());
 						}
@@ -2276,7 +2276,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					let big = m.endian == Endian::Big;
 					let mut src = offset + usize::from(big);
 					let mut dst = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(src < nbytes && dst < MAX_STRING - 1) {
 							return Some(());
 						}
@@ -2608,7 +2608,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					}
 				} else {
 					let mut index = 0usize;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(m.str_range == 0 || index < m.str_range as usize) {
 							return Some(());
 						}

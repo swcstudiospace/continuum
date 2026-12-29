@@ -1,7 +1,7 @@
 /** Cumulative row positions for the app-owned fullscreen transcript (separators belong to the block below). */
 import type { UiNode } from "../node";
 import { type Accessor, computed, createRoot, onCleanup, signal, untrack } from "../reactive";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TranscriptEntry {
 	readonly node: UiNode;

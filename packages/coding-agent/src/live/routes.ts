@@ -3,10 +3,10 @@
  * viewer (`remote-audio.ts`). Microphone and speaker always move together, so the viewer that
  * hosts one hosts both.
  */
-import type { AudioDevice } from "@oh-my-pi/pi-natives";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { AudioDevice } from "@swcstudio/continuum-natives";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import type { RemoteAudioState } from "./remote-audio";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The host's audio devices. */
 export interface HostAudioDevices {

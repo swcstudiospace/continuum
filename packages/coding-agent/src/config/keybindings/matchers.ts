@@ -2,11 +2,11 @@
  * Actions that must stay reachable by keyboard even when the user unbinds
  * them: each falls back to a fixed chord when its binding is empty.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
 import type { Keybinding } from "./app-keybindings";
 import { canonicalKeyId, type KeyId } from "./key-id";
 import { getKeybindings, type KeybindingsManager } from "./keybindings";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Keys approval and follow-up fall back to when unbound. */
 const UNBOUND_SUBMIT_KEYS: readonly KeyId[] = ["ctrl+enter", "ctrl+q"];

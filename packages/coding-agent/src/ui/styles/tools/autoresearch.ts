@@ -1,10 +1,10 @@
 /** The `autoresearch` looks: call headers, run results with the output tail, running benchmarks, logged experiments. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { AutoresearchTerm } from "../../tools/autoresearch";
 import { defineToolLook, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Characters of a header argument shown. */
 const ARG_CHARS = 100;

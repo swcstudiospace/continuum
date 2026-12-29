@@ -132,7 +132,7 @@ fn select_folded_spans(
 	let mut visible = total_lines.saturating_sub(folded_line_total);
 	let mut queue: VecDeque<usize> = forest.roots.iter().copied().collect();
 
-	omp_continuum::unfold(|| match queue.pop_front() {
+	continuum_kernel::unfold(|| match queue.pop_front() {
 		Some(idx) => {
 			if visible >= unfold_until {
 				return Some(());

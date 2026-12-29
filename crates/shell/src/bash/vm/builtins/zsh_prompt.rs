@@ -453,7 +453,7 @@ pub struct Expansion {
 /// digit was seen).
 fn number(fm: &[u8], i: &mut usize) -> i64 {
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match fm.get(*i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match fm.get(*i).filter(|c| c.is_ascii_digit()) {
 		Some(c) => {
 			v = v.saturating_mul(10).saturating_add(i64::from(c - b'0'));
 			*i += 1;
@@ -656,7 +656,7 @@ impl Bv<'_> {
 			std::cmp::Ordering::Greater => {
 				let mut n = npath;
 				let mut s = modp.len();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if s == 0 {
 						return Some(());
 					}
@@ -678,7 +678,7 @@ impl Bv<'_> {
 			std::cmp::Ordering::Less => {
 				let mut n = npath;
 				let mut s = 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if s >= modp.len() {
 						return Some(());
 					}
@@ -796,7 +796,7 @@ impl Bv<'_> {
 	/// zsh `putpromptchar(doprint, endchar)`: expand up to `endchar` (0:
 	/// the end); the character reached (0 at the end).
 	fn put(&mut self, doprint: bool, endchar: u8) -> u8 {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.at(self.i) != 0 && self.at(self.i) != endchar) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -865,14 +865,14 @@ impl Bv<'_> {
 				match self.at(self.i) {
 					b'[' => {
 						self.i += 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(self.at(self.i).is_ascii_digit()) {
 								return Some(());
 							}
 							self.i += 1;
 							None
 						});
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(self.at(self.i) != 0 && self.at(self.i) != b']') {
 								return Some(());
 							}
@@ -882,7 +882,7 @@ impl Bv<'_> {
 					},
 					d @ (b'<' | b'>') => {
 						self.i += 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(self.at(self.i) != 0 && self.at(self.i) != d) {
 								return Some(());
 							}
@@ -891,7 +891,7 @@ impl Bv<'_> {
 						});
 					},
 					b'D' if self.at(self.i + 1) == b'{' => {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(self.at(self.i) != 0 && self.at(self.i) != b'}') {
 								return Some(());
 							}
@@ -922,7 +922,7 @@ impl Bv<'_> {
 						let mut arg = if arg == 0 { 1 } else { arg };
 						if arg < 0 {
 							let mut s = h.len();
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if s == 0 {
 									return Some(());
 								}
@@ -938,7 +938,7 @@ impl Bv<'_> {
 							self.stradd(tail(h, s));
 						} else {
 							let mut s = 0;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if s >= h.len() {
 									return Some(());
 								}
@@ -1065,7 +1065,7 @@ impl Bv<'_> {
 						b'D' if self.at(self.i + 1) == b'{' => {
 							let mut f = Vec::new();
 							let mut j = self.i + 2;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(self.at(j) != 0 && self.at(j) != b'}') {
 									return Some(());
 								}
@@ -1188,7 +1188,7 @@ impl Bv<'_> {
 			if self.at(self.i) != endchar {
 				self.i += 1;
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.at(self.i) != 0 && self.at(self.i) != truncchar) {
 					return Some(());
 				}
@@ -1204,7 +1204,7 @@ impl Bv<'_> {
 		let w = self.buf.len();
 		// A truncation is active: finish it first, then start this one.
 		if self.truncwidth != 0 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.i == 0 {
 					return Some(());
 				}
@@ -1221,7 +1221,7 @@ impl Bv<'_> {
 		if self.at(self.i) != b']' {
 			self.i += 1;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.at(self.i) != 0 && self.at(self.i) != truncchar) {
 				return Some(());
 			}
@@ -1256,13 +1256,13 @@ impl Bv<'_> {
 					self.buf.extend_from_slice(&truncstr);
 					let mut remw = width;
 					let mut p = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(remw > maxwidth && p < fulltext.len()) {
 							return Some(());
 						}
 						if fulltext[p] == INPAR {
 							// Invisible text is kept whole.
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if p >= fulltext.len() {
 									return Some(());
 								}
@@ -1288,12 +1288,12 @@ impl Bv<'_> {
 				} else {
 					let mut maxw = maxwidth;
 					let mut skip = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(maxw > 0 && skip < fulltext.len()) {
 							return Some(());
 						}
 						if fulltext[skip] == INPAR {
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if skip >= fulltext.len() {
 									return Some(());
 								}
@@ -1322,12 +1322,12 @@ impl Bv<'_> {
 					let mut rest = truncstr.clone();
 					rest.extend_from_slice(tail(&fulltext, skip + truncstr.len()));
 					let mut q = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if q >= rest.len() {
 							return Some(());
 						}
 						if rest[q] == INPAR {
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if q >= rest.len() {
 									return Some(());
 								}
@@ -1389,7 +1389,7 @@ fn next_width(s: &[u8], p: usize, utf8: bool) -> (usize, usize) {
 	if want == 0 {
 		return (q - p, 1);
 	}
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if raw.len() >= want {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1432,7 +1432,7 @@ fn metastrwidth(s: &[u8], utf8: bool) -> usize {
 	let raw = unmetafy(s);
 	let mut w = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= raw.len() {
 			return Some(());
 		}
@@ -1479,7 +1479,7 @@ fn zstrtol(s: &[u8], base: u32) -> (i64, &[u8]) {
 		_ => false,
 	};
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
+	continuum_kernel::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
 		Some(d) => {
 			v = v.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
 			i += 1;
@@ -1574,7 +1574,7 @@ pub fn match_highlight(s: &[u8], term: &TermCaps, nearcolor: Option<NearColour>)
 	let mut on: Zattr = 0;
 	let mut t: &[u8] = s;
 	let mut found = true;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !found || t.is_empty() {
 			return Some(());
 		}
@@ -1712,7 +1712,7 @@ pub fn promptexpand_ns(s: &[u8], env: &PromptEnv) -> Expansion {
 fn strip_markers_metafied(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -1749,11 +1749,11 @@ pub fn countprompt(s: &[u8], columns: usize, overf: i32) -> (usize, usize) {
 	let mut visible = true;
 	let mut pending: Vec<u8> = Vec::with_capacity(4);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(w > cols && overf >= 0 && !multi) {
 				return Some(());
 			}
@@ -1818,7 +1818,7 @@ pub fn countprompt(s: &[u8], columns: usize, overf: i32) -> (usize, usize) {
 		i += 1;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(w > cols && overf >= 0) {
 			return Some(());
 		}

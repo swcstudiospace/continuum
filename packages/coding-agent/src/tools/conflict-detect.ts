@@ -21,7 +21,7 @@ import type { ConflictBlock, ConflictEntry, ConflictScope } from "./conflict-reg
 
 import type { ToolSession } from "./index";
 import { getToolConversationState } from "./tool-state";
-import { hasFsCode, isEnoent } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEnoent } from "@swcstudio/continuum-utils";
 import { ToolError } from "./tool-errors";
 import {
 	type Break,
@@ -33,7 +33,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const OURS_PREFIX = "<<<<<<<";
 const BASE_PREFIX = "|||||||";

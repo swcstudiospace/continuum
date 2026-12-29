@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createTools, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createTools, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { LeanSessionKit } from "../helpers/sdk-lean-session";
 import { headlessToolSession as toolSession } from "../helpers/ucodingagen7";
 
@@ -41,7 +41,7 @@ test.each([
 
 test("SDK preserves the notes pair in an explicit runtime tool set and stores notes on the branch", async () => {
 	vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network disabled in registration test"));
-	await using kit = new LeanSessionKit("omp-context-tools-sdk-");
+	await using kit = new LeanSessionKit("continuum-context-tools-sdk-");
 	const sessionManager = SessionManager.inMemory(kit.dir.path());
 	const session = await kit.start({
 		sessionManager,

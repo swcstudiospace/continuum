@@ -12,7 +12,7 @@
 //! import every run still pays. Stdout is pumped into an engine file, as the
 //! bash tool captures it. Needs `python3` (3.10+) on `PATH`.
 //!
-//! Run: `cargo bench -p omp-shell --bench warm_python`.
+//! Run: `cargo bench -p continuum-shell --bench warm_python`.
 //! Reports median and p99 after untimed warmup, like the engine benches.
 
 #[cfg(unix)]
@@ -31,7 +31,7 @@ mod unix {
 	};
 
 	use bstr::{BString, ByteSlice};
-	use omp_shell::{
+	use continuum_shell::{
 		bash::{
 			CmdTag, EnvView, ExitStatus, ExtProc, File, FileKind, JobId, OsHandle, PgroupSpec, RunId,
 			SigSet, SpawnSpec, StdioSpec, Vpid,
@@ -118,10 +118,10 @@ mod unix {
 			pgroup: PgroupSpec::New(JobId(1)),
 			tag: CmdTag { run: RunId(1), vpid: Vpid(Vpid::BASE), seq: 1 },
 			vpid: Vpid(Vpid::BASE),
-			umask: omp_builtins::read_process_umask().expect("read process umask"),
+			umask: continuum_builtins::read_process_umask().expect("read process umask"),
 			sigmask_ign: SigSet::EMPTY,
 			rlimits: &[],
-			lineage: omp_shell::bash::Lineage::default(),
+			lineage: continuum_shell::bash::Lineage::default(),
 			redirs: None,
 			ctty: None,
 		}

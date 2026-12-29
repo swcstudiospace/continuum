@@ -14,7 +14,7 @@ import type { CompiledCascade, CompiledRule, CompiledSelector } from "../../src/
 import { collectAxis } from "./compile-axes";
 import { ENDPOINT_TYPE_NODE, PROVIDER_CATALOG_NODES } from "./compile-providers";
 import { type KdlNodeView, malformed, parseKdl, unexpected } from "./kdl-reader";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CHILD_ON = 1 << 0;
 const CHILD_CLASS = 1 << 1;

@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { createRequestDebugSession } from "@oh-my-pi/pi-ai/utils/request-debug";
-import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai/api-registry";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { createRequestDebugSession } from "@swcstudio/continuum-ai/utils/request-debug";
+import { transportFetch } from "@swcstudio/continuum-ai/utils/transport-fetch";
 import { removeWithRetries } from "../../utils/src/temp";
 import { assistantMessage, testModel } from "./helpers/uai2";
 
@@ -25,8 +25,8 @@ let previousCwd: string;
 let tempDir: string;
 
 beforeEach(async () => {
-	previousDebugFlag = Bun.env.PI_REQ_DEBUG;
-	Bun.env.PI_REQ_DEBUG = "1";
+	previousDebugFlag = Bun.env.CONTINUUM_REQ_DEBUG;
+	Bun.env.CONTINUUM_REQ_DEBUG = "1";
 	previousCwd = process.cwd();
 	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-req-debug-"));
 	process.chdir(tempDir);
@@ -35,8 +35,8 @@ beforeEach(async () => {
 afterEach(async () => {
 	clearCustomApis();
 	process.chdir(previousCwd);
-	if (previousDebugFlag === undefined) delete Bun.env.PI_REQ_DEBUG;
-	else Bun.env.PI_REQ_DEBUG = previousDebugFlag;
+	if (previousDebugFlag === undefined) delete Bun.env.CONTINUUM_REQ_DEBUG;
+	else Bun.env.CONTINUUM_REQ_DEBUG = previousDebugFlag;
 	await removeWithRetries(tempDir);
 });
 
@@ -91,9 +91,9 @@ function registerDebugApi(): void {
 	});
 }
 
-describe("PI_REQ_DEBUG request/response recording", () => {
+describe("CONTINUUM_REQ_DEBUG request/response recording", () => {
 	it("writes nothing when the flag is disabled", async () => {
-		delete Bun.env.PI_REQ_DEBUG;
+		delete Bun.env.CONTINUUM_REQ_DEBUG;
 		await (await post(async () => new Response("ok"), "https://provider.test/off")).text();
 		expect(await fs.readdir(tempDir)).toEqual([]);
 	});

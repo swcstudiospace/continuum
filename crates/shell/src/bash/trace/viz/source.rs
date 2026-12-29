@@ -139,7 +139,7 @@ fn build(source: &impl VizSource, unit: &SourceUnit<'_>, depth: usize) -> Source
 pub(super) fn utf16_map(mut bytes: &[u8]) -> Vec<u32> {
 	let mut map = Vec::with_capacity(bytes.len() + 1);
 	let mut count = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if bytes.is_empty() {
 			return Some(());
 		}
@@ -179,7 +179,7 @@ fn decode_literal(raw: &[u8]) -> Option<(Vec<u8>, Vec<u32>)> {
 	let mut origins = Vec::new();
 	let mut i = 0;
 	let mut end = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= raw.len() {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -198,7 +198,7 @@ fn decode_literal(raw: &[u8]) -> Option<(Vec<u8>, Vec<u32>)> {
 				i += 1;
 			}
 			let mut ansi_ended = false;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					if !(i < raw.len() && (quote == 0 || raw[i] != quote)) {
 						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -230,7 +230,7 @@ fn decode_literal(raw: &[u8]) -> Option<(Vec<u8>, Vec<u32>)> {
 								_ => 0,
 							};
 							let mut n = 0;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(n < max
 									&& i < raw.len()
 									&& match next {
@@ -348,7 +348,7 @@ pub fn heredoc_spans(
 			let start = next_body.unwrap_or_else(|| line_after(header_end));
 			let mut line = start;
 			let mut body_end = unit_source.len();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if line >= unit_source.len() {
 					return Some(());
 				}
@@ -358,7 +358,7 @@ pub fn heredoc_spans(
 					.map_or(unit_source.len(), |distance| line + distance);
 				let mut delimiter_start = line;
 				if matches!(redir.op(), RedirOp::HereDoc { strip_tabs: true }) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(delimiter_start < end && unit_source[delimiter_start] == b'\t') {
 							return Some(());
 						}

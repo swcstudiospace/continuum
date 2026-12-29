@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
-import { resolveDelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
-import { cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { CONFIG_DIR_NAME, getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { resolveDelegationBias } from "@swcstudio/continuum-catalog/compat/delegation";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { buildSessionContextView } from "@swcstudio/continuum-coding-agent/session/context-view";
+import { cfgSystemPromptTemplates } from "@swcstudio/continuum-coding-agent/session/settings";
+import { CONFIG_DIR_NAME, getAgentDir, setAgentDir } from "@swcstudio/continuum-utils";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const MALFORMED = "{% if eagerTasks %}";
@@ -17,7 +17,7 @@ const CONFLICT = "systemPromptTemplate cannot be combined with a literal custom 
 let kit: LeanSessionKit;
 const originalAgentDir = getAgentDir();
 beforeEach(() => {
-	kit = new LeanSessionKit("omp-sdk-system-prompt-template-", { keys: ["openai"] });
+	kit = new LeanSessionKit("continuum-sdk-system-prompt-template-", { keys: ["openai"] });
 	// User-level SYSTEM.md / SYSTEM_TEMPLATE.md come from the global agent dir and outrank the templates under test.
 	setAgentDir(kit.dir.join("global-agent"));
 });

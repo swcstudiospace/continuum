@@ -1,10 +1,10 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/capability";
-import type { MCPServer } from "@oh-my-pi/pi-coding-agent/capability/mcp";
-import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
-import { logger } from "@oh-my-pi/pi-utils";
-import "@oh-my-pi/pi-coding-agent/discovery/claude-plugins";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/capability";
+import type { MCPServer } from "@swcstudio/continuum-coding-agent/capability/mcp";
+import { loadAllMCPConfigs } from "@swcstudio/continuum-coding-agent/mcp/config";
+import { logger } from "@swcstudio/continuum-utils";
+import "@swcstudio/continuum-coding-agent/discovery/claude-plugins";
 import { useTempHome, writeRegistry } from "../helpers/tcodingagen30-discovery-plugins";
 
 describe("Claude plugin MCP timeout compatibility", () => {
@@ -24,7 +24,7 @@ describe("Claude plugin MCP timeout compatibility", () => {
 
 	// Regression (#12485): SAP plugins ship `"timeout": 600`, which Claude Code ignores (<1000 is
 	// invalid there). Passing it verbatim gave npx servers a 600ms budget so they never came up;
-	// dropping it lets resolveMCPTimeoutMs apply OMP's default.
+	// dropping it lets resolveMCPTimeoutMs apply CONTINUUM's default.
 	test.each([
 		[600, undefined, true],
 		[60000, 60000, false],

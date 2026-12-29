@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "bun:test";
-import { streamAzureOpenAIResponses } from "@oh-my-pi/pi-ai/providers/azure-openai-responses";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Context, FetchImpl, Model, OptionsForApi, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamAzureOpenAIResponses } from "@swcstudio/continuum-ai/providers/azure-openai-responses";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Context, FetchImpl, Model, OptionsForApi, SimpleStreamOptions } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { waitForDelayOrAbort } from "./helpers";
 
 const openAIResponsesModel = getBundledModel("openai", "gpt-5-mini") as Model<"openai-responses">;
@@ -221,7 +221,7 @@ function expectDelayedText(result: { stopReason: string; content: unknown[] }) {
 
 async function withTimeoutEnvironment(name: string, run: () => Promise<void>) {
 	const previous = Bun.env[name];
-	const generic = "PI_STREAM_FIRST_EVENT_TIMEOUT_MS";
+	const generic = "CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS";
 	const previousGeneric = Bun.env[generic];
 	Bun.env[name] = "1500";
 	Bun.env[generic] = "20";
@@ -270,8 +270,8 @@ describe("OpenAI-family first-event timeouts", () => {
 	}
 
 	it.each([
-		["PI_OPENAI_STREAM_IDLE_TIMEOUT_MS", undefined],
-		["PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS", 5_000],
+		["CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS", undefined],
+		["CONTINUUM_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS", 5_000],
 	] as const)("allows %s to override the generic request setup timeout", async (name, streamIdleTimeoutMs) => {
 		await withTimeoutEnvironment(name, async () => {
 			const headers: Array<string | null> = [];
@@ -283,8 +283,8 @@ describe("OpenAI-family first-event timeouts", () => {
 		});
 	});
 
-	it("lets PI_OPENAI_STREAM_IDLE_TIMEOUT_MS widen native Ollama request setup", async () => {
-		await withTimeoutEnvironment("PI_OPENAI_STREAM_IDLE_TIMEOUT_MS", async () => {
+	it("lets CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS widen native Ollama request setup", async () => {
+		await withTimeoutEnvironment("CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS", async () => {
 			expectDelayedText(await ollama({ fetch: createDelayedFetch(30, createOllamaChatSuccessResponse) }));
 		});
 	});

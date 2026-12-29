@@ -4,7 +4,7 @@
  * sessions leak in), a fixed project directory as cwd, no network (every
  * `fetch` rejects, so side requests such as title generation fail fast and
  * the scripted model is the only model), and an environment reduced to a
- * whitelist (no credentials or provider config to detect, no PI_* knobs).
+ * whitelist (no credentials or provider config to detect, no CONTINUUM_* knobs).
  *
  * This module has no app imports on purpose so its body runs before theirs.
  */
@@ -14,19 +14,19 @@ import * as path from "node:path";
 
 /**
  * This process's own temp directory (`TMPDIR` below): concurrent replays (other test runs) never
- * share the scratch tree, and the app still shows it as `omp-corpus-app/home/project`, relative to
+ * share the scratch tree, and the app still shows it as `continuum-corpus-app/home/project`, relative to
  * the temp root as captured. `TMPDIR` keeps the form the app standardizes its project dir to
  * (macOS: `/var/…`); the tree itself is used by its realpath (`/private/var/…`) so cwd and HOME agree.
  */
-const TEMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "omp-corpus-"));
+const TEMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-corpus-"));
 const SCRATCH = fs.realpathSync(TEMP_ROOT);
 process.on("exit", () => fs.rmSync(SCRATCH, { recursive: true, force: true }));
-export const APP_ROOT = path.join(SCRATCH, "omp-corpus-app");
+export const APP_ROOT = path.join(SCRATCH, "continuum-corpus-app");
 export const APP_HOME = path.join(APP_ROOT, "home");
 /** The project the app runs in (cwd). */
 export const APP_PROJECT = path.join(APP_HOME, "project");
 
-/** Environment kept from the caller; everything else (credentials, cloud/provider config, PI_ and OMP_ knobs) goes. */
+/** Environment kept from the caller; everything else (credentials, cloud/provider config, PI_ and CONTINUUM_ knobs) goes. */
 const KEEP = new Set([
 	"PATH",
 	"TMPDIR",
@@ -38,8 +38,8 @@ const KEEP = new Set([
 	"COLORTERM",
 	"TZ",
 	"FORCE_COLOR",
-	"PI_FORCE_IMAGE_PROTOCOL",
-	"PI_NO_HYPERLINKS",
+	"CONTINUUM_FORCE_IMAGE_PROTOCOL",
+	"CONTINUUM_NO_HYPERLINKS",
 ]);
 for (const key of Object.keys(process.env)) {
 	if (!KEEP.has(key)) delete process.env[key];

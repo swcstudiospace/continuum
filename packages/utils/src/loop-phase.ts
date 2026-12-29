@@ -1,5 +1,5 @@
 /** A label and its exclusive in-window time, as named by {@link takeLoopPhaseAttribution}. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface LoopPhaseAttribution {
 	readonly label: string;

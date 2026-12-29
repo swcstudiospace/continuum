@@ -421,7 +421,7 @@ pub trait Backend: Send {
 	}
 	/// With the lease held: whether the last [`Self::admit_takeover`] still
 	/// holds (on X11 and macOS, the user has pressed nothing since; on Windows,
-	/// the session has had no input but OMP's).
+	/// the session has had no input but CONTINUUM's).
 	fn takeover_admitted(&mut self) -> CoreResult<bool> {
 		Ok(true)
 	}

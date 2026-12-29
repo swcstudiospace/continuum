@@ -1,11 +1,11 @@
 import { toolResult as replayedToolResult } from "./helpers/tai8";
 import { assistant as replayedAssistant } from "./helpers/tai7";
 import { describe, expect, test } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import type { Context, FetchImpl, Tool } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type } from "@swcstudio/continuum-schema";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import type { Context, FetchImpl, Tool } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { bedrockRequest, simplePayload } from "./helpers/uai4";
 import { Type } from "@sinclair/typebox";
 import { bedrockEvent, bedrockTestModel, withSkippedBedrockAuth } from "./helpers/bedrock-stream";

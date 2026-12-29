@@ -1,16 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
 import { $ } from "bun";
-import { createDraft } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
-import { ChangeJournal, type ChangeRecord } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { createCommitPrelude } from "@oh-my-pi/pi-coding-agent/commit/selective/prelude-definition";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { openDaemonTouch } from "@oh-my-pi/pi-coding-agent/daemon/touch-client";
-import { disposeAllVmContexts, resetVmContext } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { checkPythonKernelAvailability } from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { createDraft } from "@swcstudio/continuum-coding-agent/commit/selective/draft";
+import { ChangeJournal, type ChangeRecord } from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { createCommitPrelude } from "@swcstudio/continuum-coding-agent/commit/selective/prelude-definition";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { openDaemonTouch } from "@swcstudio/continuum-coding-agent/daemon/touch-client";
+import { disposeAllVmContexts, resetVmContext } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { checkPythonKernelAvailability } from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
 import { cleanupTempDirs, commitFiles, initRepo, tempDir } from "../helpers/tcodingagen38";
 import { trackedFilesPrefix } from "../helpers/tracked-files";
@@ -69,10 +69,10 @@ describe("eval write() journaling", () => {
 		it.skipIf(language === "py" && !PY_KERNEL)(
 			`${language}: preselects what write() created and overwrote`,
 			async () => {
-				const root = await tempDir(trackedFilesPrefix("omp-eval-write-journal-"));
+				const root = await tempDir(trackedFilesPrefix("continuum-eval-write-journal-"));
 				await initRepo(root);
 				await commitFiles(root, { "keep.txt": "one\n" });
-				const journal = new ChangeJournal(await tempDir("omp-eval-write-journal-artifacts-"));
+				const journal = new ChangeJournal(await tempDir("continuum-eval-write-journal-artifacts-"));
 				const session: ToolSession = {
 					cwd: root,
 					hasUI: false,
@@ -106,10 +106,10 @@ describe("eval write() journaling", () => {
 		it.skipIf(language === "py" && !PY_KERNEL)(
 			`${language}: commit.draft() in the cell that wrote the files preselects them`,
 			async () => {
-				const root = await tempDir(trackedFilesPrefix("omp-eval-io-commit-"));
+				const root = await tempDir(trackedFilesPrefix("continuum-eval-io-commit-"));
 				await initRepo(root);
 				await commitFiles(root, { "keep.txt": "one\n" });
-				const artifacts = await tempDir("omp-eval-io-commit-artifacts-");
+				const artifacts = await tempDir("continuum-eval-io-commit-artifacts-");
 				const journal = ChangeJournal.at(artifacts);
 				const session: ToolSession = {
 					cwd: root,
@@ -142,10 +142,10 @@ describe("eval write() journaling", () => {
 	}
 
 	it.skipIf(!PY_KERNEL)("py: preselects what the cell's own file I/O and its Python children wrote", async () => {
-		const root = await tempDir(trackedFilesPrefix("omp-eval-io-journal-"));
+		const root = await tempDir(trackedFilesPrefix("continuum-eval-io-journal-"));
 		await initRepo(root);
 		await commitFiles(root, { "keep.txt": "one\n", "gone.txt": "gone\n" });
-		const journal = new ChangeJournal(await tempDir("omp-eval-io-journal-artifacts-"));
+		const journal = new ChangeJournal(await tempDir("continuum-eval-io-journal-artifacts-"));
 		const session: ToolSession = {
 			cwd: root,
 			hasUI: false,

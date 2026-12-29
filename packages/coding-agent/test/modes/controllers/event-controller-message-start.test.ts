@@ -1,11 +1,11 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { ImageContent, UserMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import type { PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import type { ImageContent, UserMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import type { PendingTool } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import { isSettled } from "@swcstudio/continuum-tui";
 import { recapBlock } from "../../../src/modes/controllers/event-blocks";
 import { initTheme } from "../../../src/ui/theme/service";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";

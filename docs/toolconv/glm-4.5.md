@@ -303,7 +303,7 @@ With a server parser active (`--tool-call-parser glm45 --reasoning-parser glm45`
 ## Continuum / pi converter behavior
 
 The repository's `glm` dialect is an **owned in-band converter**. Set
-`tools.format` to `glm` to force it. `PI_DIALECT=glm` (also `1` or `true`) is
+`tools.format` to `glm` to force it. `CONTINUUM_DIALECT=glm` (also `1` or `true`) is
 consulted when the configured dialect resolver returns no owned dialect.
 The default `auto` uses native calls unless `supportsTools === false`, then
 selects the model-class dialect; GLM affinity and unknown-class fallback select

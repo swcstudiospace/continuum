@@ -1,9 +1,9 @@
-import { type AgentMessage, isExcludedFromContext } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { canCacheTurnEndSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { signal } from "@oh-my-pi/pi-tui";
+import { type AgentMessage, isExcludedFromContext } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { canCacheTurnEndSideTurn } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { signal } from "@swcstudio/continuum-tui";
 import type { MeterProvider } from "@opentelemetry/api";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { EVAL_STATE_CONTEXT_TYPE, isEvalStateContext } from "../../eval/state";
 import type { AgentViewSession } from "../../session/agent-session-handle";
 import {
@@ -23,7 +23,7 @@ import {
 	recordPredictionResolved,
 	recordPredictionShown,
 } from "./composer-prediction-telemetry";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * The message a prediction is keyed on: the last one that reaches the model and is not an advisor

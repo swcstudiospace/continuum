@@ -4,7 +4,7 @@
  * Where the OpenAI / Anthropic / Responses route modules translate foreign
  * wire shapes through pi-ai's canonical {@link Context}, this module accepts
  * the canonical shape *directly* — for clients that already speak pi-ai
- * (containerized omp, robomp's sidecar auth-gateway).
+ * (containerized continuum, robomp's sidecar auth-gateway).
  * Skipping the wire-format → Context → wire-format round-trip cuts
  * per-request CPU but, more importantly, avoids the quantization that those
  * translations impose on first-class pi-ai fields (service tier, cache
@@ -31,7 +31,7 @@ import { WIRE_OPTION_KEYS } from "../auth-gateway/caller-options";
 import type { AuthGatewayStreamControl } from "../auth-gateway/types";
 import * as AIError from "../error";
 import type { AssistantMessageEventStream, Context, SimpleStreamOptions } from "../types";
-import { BREAK, each, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface PiNativeParsedRequest {
 	modelId: string;
@@ -94,7 +94,7 @@ export function parseRequest(body: unknown, _headers?: Headers): PiNativeParsedR
 		each(Object.entries(rawOpts), ([k, v]) => {
 			if (v === undefined || v === null) return;
 			// Server-owned and unknown keys are dropped rather than rejected, so
-			// clients can forward `SimpleStreamOptions` from older or newer omp builds.
+			// clients can forward `SimpleStreamOptions` from older or newer continuum builds.
 			if (!WIRE_OPTION_KEYS.has(k)) return;
 			optsBag[k] = v;
 		});
@@ -132,7 +132,7 @@ const STREAM_KEEPALIVE_INTERVAL_MS = 15_000;
  * canonical event type IS the wire type. Including the rolling
  * `partial: AssistantMessage` on every delta is quadratic in turn length
  * on the wire, but for the loopback / sidecar topology this transport
- * targets (containerized omp → host gateway, robomp slot → omp-auth-gateway
+ * targets (containerized continuum → host gateway, robomp slot → continuum-auth-gateway
  * sidecar) the bandwidth cost is negligible compared to provider latency —
  * and the client gets to feed the events straight into its existing
  * `AssistantMessageEventStream.push()` plumbing with zero translation.

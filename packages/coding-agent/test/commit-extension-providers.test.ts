@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { runCommitCommand } from "@oh-my-pi/pi-coding-agent/commit";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { getProjectAgentDir, setAgentDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { runCommitCommand } from "@swcstudio/continuum-coding-agent/commit";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { getProjectAgentDir, setAgentDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 

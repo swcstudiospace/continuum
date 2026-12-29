@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
-import { stencilModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/stencil";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getModelPricingStatus } from "@swcstudio/continuum-catalog/models";
+import { stencilModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/stencil";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 import {
 	STENCIL_SEARCH_URL_ENV,
 	STENCIL_SPOTLIGHT_URL_ENV,
 	stencilCloudTunnelUrl,
 	stencilCloudUrl,
-} from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
+} from "@swcstudio/continuum-catalog/wire/stencil-cloud";
 
 const ENV_NAMES = ["STENCIL_CLOUD_URL", STENCIL_SPOTLIGHT_URL_ENV, STENCIL_SEARCH_URL_ENV] as const;
 const savedEnv = Object.fromEntries(ENV_NAMES.map(name => [name, Bun.env[name]]));

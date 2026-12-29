@@ -3,10 +3,10 @@
  * plain file descriptors, so a child keeps running and stays reachable across
  * an in-place `execReplace` of the daemon.
  */
-import { FdStream, Process, reapChild, spawnRaw } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+import { FdStream, Process, reapChild, spawnRaw } from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ChildExit, ChildSpawn, ManagedChild, ManagedChildState } from "./module";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a reaped child's pipes get to deliver output written right before its exit. */
 const OUTPUT_DRAIN_GRACE_MS = 2_000;

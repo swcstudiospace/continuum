@@ -4,8 +4,8 @@
  */
 
 /** Flag bit: payload is compressed with the negotiated encoding (gzip). */
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const CONNECT_COMPRESSED_FLAG = 0x01;
 /** Flag bit: payload is the end-of-stream JSON trailer. */

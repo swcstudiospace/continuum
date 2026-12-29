@@ -4,23 +4,23 @@
  * afterwards lands in context without starting a model turn.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AsyncJobSnapshot } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import * as titleGenerator from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AsyncJobSnapshot } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as runStatus from "@swcstudio/continuum-coding-agent/utils/run-status";
+import * as titleGenerator from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import {
 	AGENT_START,

@@ -15,7 +15,7 @@
  */
 import type { TtsrManager } from "../export/ttsr";
 import { BUILTIN_DEFAULTS_PROVIDER_ID, type Rule, ruleAppliesToAgent } from "./rule";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RuleBuckets {
 	rulebookRules: Rule[];
@@ -37,7 +37,7 @@ export interface BucketRulesOptions {
 	replaceTtsrRules?: boolean;
 }
 
-/** Trimmed, non-blank names from the `disabledRules` setting; shared by rule bucketing and `omp ttsr scan`. */
+/** Trimmed, non-blank names from the `disabledRules` setting; shared by rule bucketing and `continuum ttsr scan`. */
 export function disabledRuleNames(disabledRules: readonly string[] | undefined): Set<string> {
 	const disabled = new Set<string>();
 	each(disabledRules ?? [], raw => {

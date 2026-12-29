@@ -16,8 +16,8 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 const MESSAGE_DECODER = new TextDecoder("utf-8");
 const HEADER_TERMINATOR = [13, 10, 13, 10];

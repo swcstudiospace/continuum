@@ -1,8 +1,8 @@
 /** `tool-command`: a tool command invoked inside a bash run, drawn as its tool's look ({@link toolCommandBlock}). */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import type { ToolCommandTerm } from "../../tools/tool-command";
 import { defaultCard, defaultCardRows, tint } from "./default";
 import { paintLegacyParts } from "./legacy";

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	cfgSetupVersion,
 	cfgSteeringTarget,
 	cfgThemeDark,
 	cfgTuiMotion,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
 import {
 	ALL_SCENES,
 	CURRENT_SETUP_VERSION,
@@ -18,8 +18,8 @@ import {
 	runSetupWizard,
 	runStartupSplash,
 	selectDefaultChangeScenes,
-} from "@oh-my-pi/pi-coding-agent/modes/setup";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+} from "@swcstudio/continuum-coding-agent/modes/setup";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
 import type { Shell } from "../src/ui/shell/shell";
 import { type NativePage, nativeShell } from "./helpers/native-shell";
 
@@ -55,9 +55,9 @@ function names(nodes: readonly Shape[] | undefined): string[] {
 	return (nodes ?? []).map(node => (node.p?.role ? `${node.k}:${String(node.p.role)}` : node.k));
 }
 
-/** Which wizard screen `page` shows: what stands under `omp.setup`. */
+/** Which wizard screen `page` shows: what stands under `continuum.setup`. */
 function screen(page: NativePage | undefined): string[] {
-	return names(byRole(region(page, "main"), "omp.setup")?.c);
+	return names(byRole(region(page, "main"), "continuum.setup")?.c);
 }
 
 /** Let promise continuations and queued microtasks of the last input run. */
@@ -131,25 +131,25 @@ describe("the setup page in Tern", () => {
 			closed = true;
 		});
 
-		expect(ui.page()?.role).toBe("omp.app.setup");
-		expect(names(region(ui.page(), "main"))).toEqual(["col:omp.setup"]);
-		expect(screen(ui.page())).toEqual(["col:omp.setup.splash"]);
+		expect(ui.page()?.role).toBe("continuum.app.setup");
+		expect(names(region(ui.page(), "main"))).toEqual(["col:continuum.setup"]);
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.splash"]);
 		expect(region(ui.page(), "dock")).toEqual([]);
 		expect(region(ui.page(), "layer")).toEqual([]);
 
 		ui.type(ESCAPE);
 		await settle();
-		expect(screen(ui.page())).toEqual(["col:omp.setup.scene"]);
-		expect(names(byRole(region(ui.page(), "main"), "omp.setup.scene")?.c)).toEqual([
-			"row:omp.setup.head",
-			"col:omp.setup.body",
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.scene"]);
+		expect(names(byRole(region(ui.page(), "main"), "continuum.setup.scene")?.c)).toEqual([
+			"row:continuum.setup.head",
+			"col:continuum.setup.body",
 		]);
 		expect(region(ui.page(), "layer")[0]?.p?.title).toBe("Sign in to your providers");
-		expect(names(region(ui.page(), "layer"))).toEqual(["picker:omp.setup.sheet"]);
+		expect(names(region(ui.page(), "layer"))).toEqual(["picker:continuum.setup.sheet"]);
 
 		ui.type(ESCAPE);
 		await settle();
-		expect(screen(ui.page())).toEqual(["col:omp.setup.outro"]);
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.outro"]);
 		expect(region(ui.page(), "layer")).toEqual([]);
 		expect(closed).toBe(false);
 
@@ -172,7 +172,7 @@ describe("the setup page in Tern", () => {
 			const done = runProviderSetupWizard(ctx);
 			await settle();
 
-			expect(screen(ui.page())).toEqual(["col:omp.setup.scene"]);
+			expect(screen(ui.page())).toEqual(["col:continuum.setup.scene"]);
 			expect(region(ui.page(), "layer")[0]?.p?.title).toBe("Sign in to your providers");
 
 			ui.type(ESCAPE);
@@ -189,11 +189,11 @@ describe("the setup page in Tern", () => {
 		if (click) {
 			ui.click("col", "splash");
 			await settle();
-			expect(screen(ui.page())).toEqual(["col:omp.setup.scene"]);
+			expect(screen(ui.page())).toEqual(["col:continuum.setup.scene"]);
 		}
 		ui.type(CTRL_C);
 		await settle();
-		expect(screen(ui.page())).toEqual(["col:omp.setup.outro"]);
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.outro"]);
 		if (click) ui.click("col", "outro");
 		else ui.type(SPACE);
 		await done;
@@ -216,23 +216,23 @@ describe("the setup page in Tern", () => {
 		const sheet = region(ui.page(), "layer")[0];
 		expect(sheet?.k).toBe("picker");
 		expect(sheet?.p).toMatchObject({
-			role: "omp.setup.sheet",
+			role: "continuum.setup.sheet",
 			title: "Choose your default model",
 			selected: "parity/alpha",
 			total: 2,
 		});
 		// The stepper marks the finished step and the current one.
-		expect(names(byRole(region(ui.page(), "main"), "omp.setup.steps")?.c)).toEqual([
-			"row:omp.setup.step",
-			"rule:omp.setup.step.line",
-			"row:omp.setup.step",
+		expect(names(byRole(region(ui.page(), "main"), "continuum.setup.steps")?.c)).toEqual([
+			"row:continuum.setup.step",
+			"rule:continuum.setup.step.line",
+			"row:continuum.setup.step",
 		]);
 
 		ui.type(ENTER);
 		await settle();
 		expect(events).toEqual(["setModel parity/alpha"]);
-		expect(screen(ui.page())).toEqual(["col:omp.setup.outro"]);
-		expect(byRole(region(ui.page(), "main"), "omp.setup.outro.model")?.p?.spans).toEqual([
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.outro"]);
+		expect(byRole(region(ui.page(), "main"), "continuum.setup.outro.model")?.p?.spans).toEqual([
 			{ s: "muted", t: "Default model" },
 			{ s: "dim", t: " · " },
 			{ s: "muted", t: "Alpha Local" },
@@ -259,8 +259,8 @@ describe("the setup page in Tern", () => {
 		await settle();
 
 		// Opens directly on the scene (no splash) with lightweight header chrome.
-		expect(screen(ui.page())).toEqual(["col:omp.setup.scene"]);
-		expect(byRole(region(ui.page(), "main"), "omp.setup.brand.label")?.p?.spans).toEqual([
+		expect(screen(ui.page())).toEqual(["col:continuum.setup.scene"]);
+		expect(byRole(region(ui.page(), "main"), "continuum.setup.brand.label")?.p?.spans).toEqual([
 			{ s: "muted", t: "Defaults" },
 		]);
 
@@ -323,8 +323,8 @@ describe("the setup page in Tern", () => {
 		await using ui = await nativeShell();
 		const done = runStartupSplash(setupContext(ui.shell).ctx);
 
-		expect(ui.page()?.role).toBe("omp.app.setup");
-		expect(names(region(ui.page(), "main"))).toEqual(["col:omp.setup.splash"]);
+		expect(ui.page()?.role).toBe("continuum.app.setup");
+		expect(names(region(ui.page(), "main"))).toEqual(["col:continuum.setup.splash"]);
 		expect(region(ui.page(), "dock")).toEqual([]);
 
 		ui.type(ENTER);

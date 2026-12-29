@@ -189,7 +189,7 @@ pub fn quote_tokenized(s: &[u8]) -> Vec<u8> {
 	use crate::bash::syntax::zsh::tok::{META, NULARG, is_tok, tok_char};
 	let mut out = Vec::with_capacity(s.len() + 4);
 	let mut i = 0;
-	omp_continuum::unfold(|| match s.get(i) {
+	continuum_kernel::unfold(|| match s.get(i) {
 		Some(&c) => {
 			i += 1;
 			match c {

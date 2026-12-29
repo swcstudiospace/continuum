@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { fileToolSession, textOutput } from "./helpers/Ucodingagen26";
 
 let temp: TempDir;

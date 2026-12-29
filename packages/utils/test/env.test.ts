@@ -5,15 +5,15 @@ import * as path from "node:path";
 import {
 	$envExact,
 	$otelEnv,
-	claimOmpOtelEnvFileEntry,
+	claimContinuumOtelEnvFileEntry,
 	filterChildShellEnv,
 	filterProcessEnv,
 	getDbBusyTimeoutMs,
 	parseEnvFile,
 	setInteractiveHost,
 	stripGitRepoLocationEnv,
-	withOmpOtelEnv,
-} from "@oh-my-pi/pi-utils/env";
+	withContinuumOtelEnv,
+} from "@swcstudio/continuum-utils/env";
 
 const tempDirs: string[] = [];
 const envModulePath = path.join(import.meta.dir, "..", "src", "env.ts");
@@ -67,7 +67,7 @@ it.each([
 	}
 });
 
-it("parseEnvFile follows Bun dotenv syntax, drops malformed entries and mirrors OMP_ to PI_", () => {
+it("parseEnvFile follows Bun dotenv syntax, drops malformed entries and fills CONTINUUM_ from legacy names", () => {
 	const dir = tempProject(
 		[
 			"GOOD=value",
@@ -78,8 +78,8 @@ it("parseEnvFile follows Bun dotenv syntax, drops malformed entries and mirrors 
 			"BAD_VALUE=before\0after",
 			"# comment",
 			"NO_EQUALS",
-			"OMP_FEATURE=enabled",
-			"OMP_BAD=before\0after",
+			"OMP_FEATURE=enabled", // rename:keep
+			"CONTINUUM_BAD=before\0after",
 			"export EXPORTED=value",
 			"COMMENTED=secret # trailing comment",
 			'QUOTED_HASH="keep # this"',
@@ -96,8 +96,8 @@ it("parseEnvFile follows Bun dotenv syntax, drops malformed entries and mirrors 
 	expect(parseEnvFile(path.join(dir, ".env"))).toEqual({
 		GOOD: "value",
 		_ALSO_GOOD: "quoted value",
-		OMP_FEATURE: "enabled",
-		PI_FEATURE: "enabled",
+		OMP_FEATURE: "enabled", // rename:keep
+		CONTINUUM_FEATURE: "enabled",
 		EXPORTED: "value",
 		COMMENTED: "secret",
 		QUOTED_HASH: "keep # this",
@@ -156,17 +156,17 @@ describe("filterChildShellEnv", () => {
 		expect(filtered).toEqual({ UNCHANGED: "parent-value", GIT_EDITOR: "true", GIT_AUTHOR_NAME: "Agent" });
 	});
 
-	const modeLocal = { ".env.development.local": "OMP_DOTENV_REPRO_MARKER=synthetic-mode-local-value\n" };
+	const modeLocal = { ".env.development.local": "CONTINUUM_DOTENV_REPRO_MARKER=synthetic-mode-local-value\n" };
 
 	it("uses the supplied mode for an isolated environment and cwd", async () => {
 		const cwd = tempProject("", modeLocal);
 		const child = await runFresh(
 			evalArgs(
 				importEnv("filterChildShellEnv"),
-				`const child = filterChildShellEnv({ OMP_DOTENV_REPRO_MARKER: "synthetic-mode-local-value", UNCHANGED: "parent-value" }, ${JSON.stringify(cwd)});`,
+				`const child = filterChildShellEnv({ CONTINUUM_DOTENV_REPRO_MARKER: "synthetic-mode-local-value", UNCHANGED: "parent-value" }, ${JSON.stringify(cwd)});`,
 				"process.stdout.write(JSON.stringify(child));",
 			),
-			{ env: { NODE_ENV: "test", OMP_DOTENV_REPRO_MARKER: undefined } },
+			{ env: { NODE_ENV: "test", CONTINUUM_DOTENV_REPRO_MARKER: undefined } },
 		);
 		expect(child).toEqual({ UNCHANGED: "parent-value" });
 	});
@@ -177,9 +177,9 @@ describe("filterChildShellEnv", () => {
 			evalArgs(
 				importEnv("filterChildShellEnv"),
 				"const child = filterChildShellEnv(process.env, process.cwd());",
-				"process.stdout.write(JSON.stringify([process.env.OMP_DOTENV_REPRO_MARKER, child.OMP_DOTENV_REPRO_MARKER ?? null, process.env.NODE_ENV]));",
+				"process.stdout.write(JSON.stringify([process.env.CONTINUUM_DOTENV_REPRO_MARKER, child.CONTINUUM_DOTENV_REPRO_MARKER ?? null, process.env.NODE_ENV]));",
 			),
-			{ cwd, env: { NODE_ENV: undefined, OMP_DOTENV_REPRO_MARKER: undefined } },
+			{ cwd, env: { NODE_ENV: undefined, CONTINUUM_DOTENV_REPRO_MARKER: undefined } },
 		);
 		expect(result).toEqual(["synthetic-mode-local-value", null, "production"]);
 	});
@@ -213,7 +213,7 @@ describe("isBunTestRuntime", () => {
 	const probe = (env: Record<string, string | undefined>, probePath: string) =>
 		runFresh([probePath], {
 			cwd: tempProject(""),
-			env: { NODE_ENV: undefined, BUN_ENV: undefined, PI_TEST_RUNTIME: undefined, ...env },
+			env: { NODE_ENV: undefined, BUN_ENV: undefined, CONTINUUM_TEST_RUNTIME: undefined, ...env },
 		});
 	const defaultProbe = path.join(import.meta.dir, "fixtures", "test-runtime-probe.ts");
 
@@ -221,7 +221,7 @@ describe("isBunTestRuntime", () => {
 	it.each([
 		[{ NODE_ENV: "test" }, false],
 		[{ BUN_ENV: "test" }, false],
-		[{ PI_TEST_RUNTIME: "1" }, true],
+		[{ CONTINUUM_TEST_RUNTIME: "1" }, true],
 	])("with %j reports %p", async (env, expected) => {
 		expect(await probe(env, defaultProbe)).toBe(expected);
 	});
@@ -257,7 +257,7 @@ describe("$envExact", () => {
 	});
 
 	it("reads process.env by default", () => {
-		const name = `PI_ENVEXACT_TEST_${Date.now()}`;
+		const name = `CONTINUUM_ENVEXACT_TEST_${Date.now()}`;
 		process.env[name] = "value";
 		try {
 			expect($envExact(name)).toBe("value");
@@ -268,7 +268,7 @@ describe("$envExact", () => {
 	});
 });
 
-describe("OTEL_* from omp's own .env files", () => {
+describe("OTEL_* from continuum's own .env files", () => {
 	const names = [
 		"OTEL_PROBE_AGENT",
 		"OTEL_PROBE_HOME",
@@ -301,13 +301,13 @@ describe("OTEL_* from omp's own .env files", () => {
 			path.join(home, ".env"),
 			"OTEL_PROBE_HOME=home\nOTEL_PROBE_AGENT=home-loses\nOTEL_PROBE_CONFIG=home-loses",
 		);
-		await Bun.write(path.join(home, ".omp", ".env"), "OTEL_PROBE_CONFIG=config-root");
+		await Bun.write(path.join(home, ".continuum", ".env"), "OTEL_PROBE_CONFIG=config-root");
 		await Bun.write(path.join(cwd, ".env"), "OTEL_PROBE_PROJECT=project\nOTEL_PROBE_BOTH=project");
 		const script = [
-			importEnv("$otelEnv, withOmpOtelEnv"),
+			importEnv("$otelEnv, withContinuumOtelEnv"),
 			`const names = ${JSON.stringify(names)};`,
 			"const pick = read => Object.fromEntries(names.map(name => [name, read(name) ?? null]));",
-			"const insideWindow = withOmpOtelEnv(() => pick(name => process.env[name]));",
+			"const insideWindow = withContinuumOtelEnv(() => pick(name => process.env[name]));",
 			"const bash = Bun.spawn(['bash', '-c', 'env'], { env: process.env, stdout: 'pipe' });",
 			"const bashText = await new Response(bash.stdout).text();",
 			"const bashChildEnv = Object.fromEntries(bashText.split('\\n').filter(line => /^(OTEL|PLAIN)_PROBE_/.test(line)).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));",
@@ -318,12 +318,12 @@ describe("OTEL_* from omp's own .env files", () => {
 			env: {
 				HOME: home,
 				USERPROFILE: home,
-				PI_CODING_AGENT_DIR: agentDir,
+				CONTINUUM_CODING_AGENT_DIR: agentDir,
 				// Every variable `dirs.ts` consults for the profile, agent dir or config/state roots: inheriting any of
 				// them from the developer's shell would point the probe at a different agent dir than its fixture.
-				OMP_PROFILE: undefined,
-				PI_PROFILE: undefined,
-				PI_CONFIG_DIR: undefined,
+				CONTINUUM_PROFILE: undefined,
+				PI_PROFILE: undefined, // rename:keep
+				CONTINUUM_CONFIG_DIR: undefined,
 				XDG_DATA_HOME: undefined,
 				XDG_STATE_HOME: undefined,
 				XDG_CACHE_HOME: undefined,
@@ -391,36 +391,36 @@ describe("OTEL_* from omp's own .env files", () => {
 		}
 	}
 
-	it("claimOmpOtelEnvFileEntry claims only OTEL_* names, lets the live value win and keeps the first file value", () => {
-		expect(claimOmpOtelEnvFileEntry("PLAIN_CLAIM_PROBE", "x", "linux")).toBe(false);
-		expect(claimOmpOtelEnvFileEntry("otel_lower_claim_probe", "x", "linux")).toBe(false);
+	it("claimContinuumOtelEnvFileEntry claims only OTEL_* names, lets the live value win and keeps the first file value", () => {
+		expect(claimContinuumOtelEnvFileEntry("PLAIN_CLAIM_PROBE", "x", "linux")).toBe(false);
+		expect(claimContinuumOtelEnvFileEntry("otel_lower_claim_probe", "x", "linux")).toBe(false);
 		expect($otelEnv("PLAIN_CLAIM_PROBE")).toBeUndefined();
 		withLive("OTEL_CLAIM_LIVE_PROBE", "live", () => {
-			expect(claimOmpOtelEnvFileEntry("OTEL_CLAIM_LIVE_PROBE", "file", "linux")).toBe(true);
+			expect(claimContinuumOtelEnvFileEntry("OTEL_CLAIM_LIVE_PROBE", "file", "linux")).toBe(true);
 			expect($otelEnv("OTEL_CLAIM_LIVE_PROBE")).toBe("live");
 		});
 		// The file value was dropped, not deferred.
 		expect($otelEnv("OTEL_CLAIM_LIVE_PROBE")).toBeUndefined();
-		claimOmpOtelEnvFileEntry("OTEL_CLAIM_ORDER_PROBE", "first", "linux");
-		claimOmpOtelEnvFileEntry("OTEL_CLAIM_ORDER_PROBE", "second", "linux");
+		claimContinuumOtelEnvFileEntry("OTEL_CLAIM_ORDER_PROBE", "first", "linux");
+		claimContinuumOtelEnvFileEntry("OTEL_CLAIM_ORDER_PROBE", "second", "linux");
 		expect($otelEnv("OTEL_CLAIM_ORDER_PROBE")).toBe("first");
 	});
 
-	it("claimOmpOtelEnvFileEntry folds a lowercase name to its upper-case form on win32 only", () => {
-		expect(claimOmpOtelEnvFileEntry("otel_claim_win_probe", "win", "win32")).toBe(true);
+	it("claimContinuumOtelEnvFileEntry folds a lowercase name to its upper-case form on win32 only", () => {
+		expect(claimContinuumOtelEnvFileEntry("otel_claim_win_probe", "win", "win32")).toBe(true);
 		expect(Bun.env.otel_claim_win_probe).toBeUndefined();
 		expect(Bun.env.OTEL_CLAIM_WIN_PROBE).toBeUndefined();
-		expect(withOmpOtelEnv(() => process.env.OTEL_CLAIM_WIN_PROBE)).toBe("win");
+		expect(withContinuumOtelEnv(() => process.env.OTEL_CLAIM_WIN_PROBE)).toBe("win");
 		expect(process.env.OTEL_CLAIM_WIN_PROBE).toBeUndefined();
 	});
 
-	it("withOmpOtelEnv exposes file values only inside the callback, even when it throws", () => {
-		claimOmpOtelEnvFileEntry("OTEL_WINDOW_PROBE_A", "a", "linux");
+	it("withContinuumOtelEnv exposes file values only inside the callback, even when it throws", () => {
+		claimContinuumOtelEnvFileEntry("OTEL_WINDOW_PROBE_A", "a", "linux");
 		expect(process.env.OTEL_WINDOW_PROBE_A).toBeUndefined();
-		expect(withOmpOtelEnv(() => process.env.OTEL_WINDOW_PROBE_A)).toBe("a");
+		expect(withContinuumOtelEnv(() => process.env.OTEL_WINDOW_PROBE_A)).toBe("a");
 		expect(process.env.OTEL_WINDOW_PROBE_A).toBeUndefined();
 		expect(() =>
-			withOmpOtelEnv(() => {
+			withContinuumOtelEnv(() => {
 				expect(process.env.OTEL_WINDOW_PROBE_A).toBe("a");
 				throw new Error("boom");
 			}),
@@ -432,11 +432,11 @@ describe("OTEL_* from omp's own .env files", () => {
 	it.each([
 		["", "file"],
 		["live", "live"],
-	])("withOmpOtelEnv restores a live value of %j (seen inside as %j)", (live, inside) => {
+	])("withContinuumOtelEnv restores a live value of %j (seen inside as %j)", (live, inside) => {
 		const name = `OTEL_WINDOW_PROBE_${live ? "SET" : "EMPTY"}`;
-		claimOmpOtelEnvFileEntry(name, "file", "linux");
+		claimContinuumOtelEnvFileEntry(name, "file", "linux");
 		withLive(name, live, () => {
-			expect(withOmpOtelEnv(() => process.env[name])).toBe(inside);
+			expect(withContinuumOtelEnv(() => process.env[name])).toBe(inside);
 			expect(process.env[name]).toBe(live);
 		});
 	});

@@ -1,19 +1,19 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { SourceMeta } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import "@oh-my-pi/pi-coding-agent/discovery";
+import type { SourceMeta } from "@swcstudio/continuum-coding-agent/capability/types";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import "@swcstudio/continuum-coding-agent/discovery";
 import {
 	filterExaMCPServers,
 	loadAllMCPConfigs,
 	type NativeExaContext,
 	shouldFilterBrowserMCPForPrelude,
-} from "@oh-my-pi/pi-coding-agent/mcp/config";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mcp/config";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { getMCPConfigPath } from "@swcstudio/continuum-utils";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
 
 test("filters browser MCP only with unrestricted browser and active, registered Eval", () => {

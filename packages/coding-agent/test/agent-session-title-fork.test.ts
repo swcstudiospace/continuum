@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "bun:test";
-import * as ai from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModelOptions, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
-import { COLLAB_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-wire";
+import * as ai from "@swcstudio/continuum-ai";
+import { createMockModel, type MockModelOptions, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
+import { COLLAB_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-wire";
 import {
 	assistantMessage,
 	nextTitle,

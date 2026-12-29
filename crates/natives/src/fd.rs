@@ -1,7 +1,8 @@
 //! Fuzzy file path discovery for autocomplete and @-mention resolution.
 //!
 //! Searches for files and directories whose paths match a query string via
-//! subsequence scoring. Uses `omp-xfs` for directory traversal and caching.
+//! subsequence scoring. Uses `continuum-xfs` for directory traversal and
+//! caching.
 
 use std::{cmp::Ordering, collections::BinaryHeap, path::Path};
 
@@ -354,7 +355,7 @@ struct FuzzyFindConfig {
 }
 
 fn score_entries(
-	entries: &omp_xfs::walk::Collection,
+	entries: &continuum_xfs::walk::Collection,
 	query: &FuzzyQuery,
 	max_results: usize,
 	ct: &task::CancelToken,
@@ -363,7 +364,7 @@ fn score_entries(
 	let mut scratch = ScoreScratch::default();
 	entries.iter().try_for_each(|entry| -> Result<()> {
 		ct.heartbeat()?;
-		let is_directory = entry.file_type == omp_xfs::FileType::Dir;
+		let is_directory = entry.file_type == continuum_xfs::FileType::Dir;
 		let path = entry.path_lossy();
 		let score = score_fuzzy_path(&path, is_directory, query, &mut scratch);
 		if score > 0 {
@@ -375,11 +376,11 @@ fn score_entries(
 }
 
 async fn fuzzy_find_async(
-	fs: &omp_vfs::Fs,
+	fs: &continuum_vfs::Fs,
 	config: FuzzyFindConfig,
 	ct: task::CancelToken,
 ) -> Result<FuzzyFindResult> {
-	let root = omp_xfs::fs::resolve_dir(fs, std::path::Path::new(&config.path))
+	let root = continuum_xfs::fs::resolve_dir(fs, std::path::Path::new(&config.path))
 		.await
 		.map_err(task::walk_failure)?;
 	let max_results = config.max_results.unwrap_or(100) as usize;
@@ -392,7 +393,7 @@ async fn fuzzy_find_async(
 		return Ok(FuzzyFindResult { matches: Vec::new(), total_matches: 0 });
 	}
 
-	let opts = omp_xfs::walk::Options {
+	let opts = continuum_xfs::walk::Options {
 		hidden: config.hidden.unwrap_or(false),
 		gitignore: config.gitignore.unwrap_or(true),
 		skip_git: true,
@@ -401,18 +402,25 @@ async fn fuzzy_find_async(
 		cache: config.cache.unwrap_or(false),
 		..Default::default()
 	};
-	let entries =
-		omp_xfs::walk::collect(&omp_xfs::Fs::new(fs, &root), &root, &opts, false, |_, entry| {
+	let entries = continuum_xfs::walk::collect(
+		&continuum_xfs::Fs::new(fs, &root),
+		&root,
+		&opts,
+		false,
+		|_, entry| {
 			if is_os_junk(entry.name()) {
-				return omp_xfs::walk::Action::SkipDir;
+				return continuum_xfs::walk::Action::SkipDir;
 			}
 			match entry.file_type {
-				omp_xfs::FileType::File | omp_xfs::FileType::Dir => omp_xfs::walk::Action::Continue,
-				omp_xfs::FileType::Symlink => omp_xfs::walk::Action::Skip,
+				continuum_xfs::FileType::File | continuum_xfs::FileType::Dir => {
+					continuum_xfs::walk::Action::Continue
+				},
+				continuum_xfs::FileType::Symlink => continuum_xfs::walk::Action::Skip,
 			}
-		})
-		.await
-		.map_err(task::walk_failure)?;
+		},
+	)
+	.await
+	.map_err(task::walk_failure)?;
 	let scored = score_entries(&entries, &query, max_results, &ct)?;
 
 	let total_matches = scored.total_matches();
@@ -431,9 +439,13 @@ pub fn fuzzy_find<'env>(
 	let ct = task::CancelToken::new(timeout_ms, signal);
 	let config = FuzzyFindConfig { query, path, hidden, gitignore, max_results, cache };
 	let cancel = ct.clone();
-	task::filesystem_future(env, "fuzzy_find", ct, omp_vfs::Fs::native(), move |fs| async move {
-		fuzzy_find_async(&fs, config, cancel).await
-	})
+	task::filesystem_future(
+		env,
+		"fuzzy_find",
+		ct,
+		continuum_vfs::Fs::native(),
+		move |fs| async move { fuzzy_find_async(&fs, config, cancel).await },
+	)
 }
 
 #[cfg(test)]
@@ -454,7 +466,7 @@ mod tests {
 
 	#[cfg(unix)]
 	async fn find(config: FuzzyFindConfig, ct: task::CancelToken) -> napi::Result<FuzzyFindResult> {
-		fuzzy_find_async(&omp_vfs::Fs::native(), config, ct).await
+		fuzzy_find_async(&continuum_vfs::Fs::native(), config, ct).await
 	}
 
 	#[cfg(unix)]
@@ -537,7 +549,7 @@ mod tests {
 		// Same-named directories at different depths all score identically
 		// (exact basename match + directory bonus); the shallow one must win.
 		fs::create_dir_all(root.path().join("scripts")).expect("create root scripts dir");
-		fs::create_dir_all(root.path().join(".omp/skills/opt/scripts"))
+		fs::create_dir_all(root.path().join(".continuum/skills/opt/scripts"))
 			.expect("create hidden nested scripts dir");
 		fs::create_dir_all(root.path().join("packages/ai/scripts"))
 			.expect("create nested scripts dir");
@@ -616,7 +628,7 @@ mod tests {
 		let candidates = [
 			("packages/ai/scripts/", true, 130u32),
 			("scripts/", true, 130),
-			(".omp/skills/opt/scripts/", true, 130),
+			(".continuum/skills/opt/scripts/", true, 130),
 			("src/scripts.ts", false, 120),
 			("src/deep/nested/scripts.ts", false, 120),
 			("a/scripts/", true, 120),

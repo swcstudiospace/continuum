@@ -3,8 +3,8 @@
  * diagonal Ember → Pulse → Iris gradient, the half-block `continuum` wordmark,
  * and the pulse that travels round the lemniscate during the intro.
  */
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { ColorDepth } from "@swcstudio/continuum-tui/theme/color";
 
 /** The lemniscate. */
 export const MARK: readonly string[] = [" ▄▀▀▀▄   ▄▀▀▀▄ ", "█     ▀▄▀     █", "█     ▄▀▄     █", " ▀▄▄▄▀   ▀▄▄▄▀ "];

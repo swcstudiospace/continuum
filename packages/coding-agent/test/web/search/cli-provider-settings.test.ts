@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
 import { runSearchCommand } from "../../../src/cli/web-search-cli";
 
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-const originalOmpProfile = process.env.OMP_PROFILE;
-const originalPiProfile = process.env.PI_PROFILE;
+const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
+const originalContinuumProfile = process.env.CONTINUUM_PROFILE;
+const originalPiProfile = process.env.CONTINUUM_PROFILE;
 
 let tempAgentDir: TempDir | undefined;
 let originalExitCode: typeof process.exitCode;
@@ -44,7 +44,7 @@ beforeEach(async () => {
 	originalExitCode = process.exitCode;
 	process.exitCode = undefined;
 	resetSettingsForTest();
-	tempAgentDir = TempDir.createSync("omp-search-cli-");
+	tempAgentDir = TempDir.createSync("continuum-search-cli-");
 	setAgentDir(tempAgentDir.path());
 	const settings = await Settings.init({ inMemory: true, cwd: tempAgentDir.path() });
 	settings.setModelRole("web", "web/startpage");
@@ -55,9 +55,9 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	resetSettingsForTest();
 	process.exitCode = originalExitCode;
-	restoreEnv("PI_CODING_AGENT_DIR", originalAgentDir);
-	restoreEnv("OMP_PROFILE", originalOmpProfile);
-	restoreEnv("PI_PROFILE", originalPiProfile);
+	restoreEnv("CONTINUUM_CODING_AGENT_DIR", originalAgentDir);
+	restoreEnv("CONTINUUM_PROFILE", originalContinuumProfile);
+	restoreEnv("CONTINUUM_PROFILE", originalPiProfile);
 	__resetDirsFromEnvForTests();
 	// runSearchCommand opens <agentDir>/models.db; Windows cannot delete an open database.
 	closeModelCache();

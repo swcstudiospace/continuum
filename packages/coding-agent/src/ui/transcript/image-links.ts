@@ -6,19 +6,19 @@
  * chips. Looks ask only when the terminal draws links, so a terminal without
  * them never writes blobs.
  */
-import { getBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { logger } from "@oh-my-pi/pi-utils";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import { getBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { logger } from "@swcstudio/continuum-utils";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import { blobExtensionForImageMimeType } from "../../utils/image-format";
 
 /**
  * Terminal role (`term.role`) of the result images a tool block appends under its view's body
  * (while images are on); the tool block draws them under the card.
  */
-export const RESULT_IMAGE_ROLE = "omp.tool.image";
+export const RESULT_IMAGE_ROLE = "continuum.tool.image";
 
 /** Wire role of the fallback image in a file read's body. */
-export const READ_IMAGE_ROLE = "omp.tool.read.image";
+export const READ_IMAGE_ROLE = "continuum.tool.read.image";
 
 /** Resolve attachment links for this view without writing relocated artifact paths into copied prompts. */
 export function attachmentLinks(

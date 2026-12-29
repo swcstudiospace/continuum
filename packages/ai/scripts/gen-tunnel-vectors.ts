@@ -22,7 +22,7 @@ import {
 	tunnelRequestFrames,
 	tunnelResponseTail,
 } from "../src/providers/delta-tunnel-frame";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const OUT_DIR = path.join(import.meta.dir, "../test/fixtures/tunnel-vectors");
 const ENCODER = new TextEncoder();

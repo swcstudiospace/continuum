@@ -12,17 +12,17 @@
  * minute) scales the speaking rate; a voice the model does not have and the
  * options with no equivalent are ignored.
  */
-import type { FetchImpl, Model } from "@oh-my-pi/pi-ai";
-import { MissingApiKeyError, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { isSpeechApi, speechModelSupportsFormat, synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
+import type { FetchImpl, Model } from "@swcstudio/continuum-ai";
+import { MissingApiKeyError, ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { isSpeechApi, speechModelSupportsFormat, synthesizeSpeech } from "@swcstudio/continuum-ai/speech";
 import {
 	type ShellSpeech,
 	ShellSpeechOp,
 	type ShellSpeechRequest,
 	type ShellSpeechResponse,
 	type ShellSpeechVoice,
-} from "@oh-my-pi/pi-natives";
-import { toError } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { toError } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
@@ -43,8 +43,8 @@ import { type VocalizerPlayer, vocalizer } from "./vocalizer";
 import { decodeWav } from "./wav";
 
 import { cfgSpeechEnabled, cfgTtsLocalSpeed, cfgTtsLocalVoice } from "./settings";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { type Returned, each, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { type Returned, each, firstAsync, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Words per minute `say` speaks at when given no `-r`; a rate scales against it. */
 const SAY_DEFAULT_RATE = 175;

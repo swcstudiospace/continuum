@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { activityRowsFromProgress } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-activity";
-import type { AgentRecordLike } from "@oh-my-pi/pi-coding-agent/registry/agent-hub-types";
+import { activityRowsFromProgress } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-activity";
+import type { AgentRecordLike } from "@swcstudio/continuum-coding-agent/registry/agent-hub-types";
 import {
 	type EventBusLike,
 	type ObservableSession,
 	SessionObserverRegistry,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { renderSubagentUserPrompt } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { AgentProgress, TaskToolDetails } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { agentTask } from "@oh-my-pi/pi-coding-agent/ui/overlays/pickers/agent-hub-model";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+} from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { renderSubagentUserPrompt } from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { AgentProgress, TaskToolDetails } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { agentTask } from "@swcstudio/continuum-coding-agent/ui/overlays/pickers/agent-hub-model";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { fakeSession, spawnWith, yieldingSession } from "../helpers/ucodingagen9";
 
 const ID = "0-Indexer";

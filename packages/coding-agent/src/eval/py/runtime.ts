@@ -7,11 +7,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, getPythonEnvDir } from "@oh-my-pi/pi-utils";
+import { $env, getPythonEnvDir } from "@swcstudio/continuum-utils";
 import type { Settings } from "../../config/settings";
 import { evalEnvPassthrough } from "../settings";
 import { systemPythonCandidates } from "./venv";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_ENV_ALLOWLIST = new Set([
 	"PATH",
@@ -85,7 +85,7 @@ const DEFAULT_ENV_DENYLIST = new Set([
 	"MISTRAL_API_KEY",
 ]);
 
-const DEFAULT_ENV_ALLOW_PREFIXES = ["LC_", "XDG_", "PI_"];
+const DEFAULT_ENV_ALLOW_PREFIXES = ["LC_", "XDG_", "CONTINUUM_", "PI_"];
 
 const CASE_INSENSITIVE_ENV = process.platform === "win32";
 const BASE_ENV_ALLOWLIST = new Set([...DEFAULT_ENV_ALLOWLIST, ...WINDOWS_ENV_ALLOWLIST]);
@@ -284,7 +284,7 @@ export function resolveExplicitPythonRuntime(
 
 /**
  * Enumerate candidate Python runtimes in priority order: an active/project venv,
- * the managed `~/.omp/python-env`, then every `python` and `python3` on PATH. Every
+ * the managed `~/.continuum/python-env`, then every `python` and `python3` on PATH. Every
  * candidate that physically exists is returned so callers can probe each in turn
  * rather than committing to the first — a managed env left behind by a removed
  * `uv` install, or a version-manager shim with no version selected for the cwd,

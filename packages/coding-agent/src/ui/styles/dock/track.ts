@@ -1,9 +1,9 @@
-/** Role-cycle track (`row` `omp.track`): inset labels joined by `┆`, the active one as a powerline chip. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+/** Role-cycle track (`row` `continuum.track`): inset labels joined by `┆`, the active one as a powerline chip. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { terminalPaddingX } from "../terminal-padding";
 import { propsOf } from "../messages/fill";
 
@@ -26,7 +26,7 @@ function paintTrack(node: UiNode, cx: PaintContext): Block {
 		return {
 			label: span?.t ?? "",
 			color: span?.s ?? "accent",
-			active: props.role === "omp.track.active",
+			active: props.role === "continuum.track.active",
 		};
 	});
 	let track = "";
@@ -43,4 +43,4 @@ function paintTrack(node: UiNode, cx: PaintContext): Block {
 	return { rows: ["", " ".repeat(paddingX) + truncate(track, Math.max(1, cx.width - 2 * paddingX))] };
 }
 
-defineRolePainter("row", "omp.track", paintTrack);
+defineRolePainter("row", "continuum.track", paintTrack);

@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { Effort, type Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Effort, type Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import type {
 	ModelPickerCallbacks,
 	ModelPickerOptions,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-picker";
-import type { ResolvedRoleModel } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/model-picker";
+import type { ResolvedRoleModel } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { createModelBrowserSource } from "../src/modes/model-browser-source";
 import { ModelPicker } from "../src/ui/overlays/pickers/model-picker";
 import { segmentPalette } from "../src/ui/styles/pickers/model-browser";

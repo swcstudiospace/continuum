@@ -11,7 +11,7 @@
  * ```ignore
  * const shell = new Shell();
  * shell.dock.slot("composer").set(() => <Composer model={composer} />);
- * await shell.start({ theme: currentTheme, title: "omp" });
+ * await shell.start({ theme: currentTheme, title: "continuum" });
  * const block = shell.transcript.append(() => <UserMessage message={message} />);
  * shell.transcript.settle(block);
  * ```
@@ -31,13 +31,13 @@ import {
 	startHost,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { InputEvent, TerminalDriverOptions } from "@oh-my-pi/pi-tui/driver/index";
-import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
-import { insideMultiplexer } from "@oh-my-pi/pi-tui/driver/mux/detect";
-import type { TranscriptScroll } from "@oh-my-pi/pi-tui/term/backend";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
+} from "@swcstudio/continuum-tui";
+import type { InputEvent, TerminalDriverOptions } from "@swcstudio/continuum-tui/driver/index";
+import type { MouseTracking } from "@swcstudio/continuum-tui/driver/io";
+import { insideMultiplexer } from "@swcstudio/continuum-tui/driver/mux/detect";
+import type { TranscriptScroll } from "@swcstudio/continuum-tui/term/backend";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
 
 let terminalStylesLoaded = false;
 /**
@@ -50,12 +50,12 @@ function ensureTerminalStylesLoaded(): void {
 	terminalStylesLoaded = true;
 	require("../styles");
 }
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { copyToClipboard, isClipboardTerminalLocal } from "../../utils/clipboard";
 import { Dock, type DockSlot, NATIVE_DOCK, NATIVE_TAIL, TERMINAL_DOCK } from "./dock";
 import { Overlays } from "./overlays";
 import { Transcript } from "./transcript";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Configuration of {@link Shell.start}. */
 export interface ShellStartOptions extends Pick<
@@ -72,7 +72,7 @@ export interface ShellStartOptions extends Pick<
 > {
 	readonly theme: Accessor<Theme>;
 	readonly title?: string;
-	/** The native surface's role (Tern treats `omp.session` as omp's chat session). */
+	/** The native surface's role (Tern treats `continuum.session` as continuum's chat session). */
 	readonly role?: string;
 	readonly version?: string;
 	/** Keys nothing on the focus path consumed: the app's global bindings. Return true when handled. */

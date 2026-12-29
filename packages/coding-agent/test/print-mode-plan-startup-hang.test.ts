@@ -1,15 +1,15 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as os from "node:os";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { createTools } from "@oh-my-pi/pi-coding-agent/tools";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { createTools } from "@swcstudio/continuum-coding-agent/tools";
 import { captureStdio, mockModelSession } from "./helpers/ucodingagen17";
 
 afterEach(() => vi.restoreAllMocks());
 
-// Regression for #8272: with plan.defaultOnStartup, headless `omp -p` armed plan mode before
+// Regression for #8272: with plan.defaultOnStartup, headless `continuum -p` armed plan mode before
 // the prompt; a model that keeps trying to finalize a plan (here: `propose the-plan` via bash,
 // which never yields the propose dispatch) then hung the turn until the deadline.
 it("completes the turn and prints output instead of hanging to the deadline (#8272)", async () => {

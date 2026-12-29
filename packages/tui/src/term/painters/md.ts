@@ -12,11 +12,11 @@
  * rows never carry the label's marker, so the terminal gets no hyperlink it
  * would open itself.
  */
-import type { TspMarkdownProps } from "@oh-my-pi/pi-wire";
+import type { TspMarkdownProps } from "@swcstudio/continuum-wire";
 import { signal } from "../../reactive";
 import { renderMarkdownFrame, takeExtensionLinks } from "../../text/markdown";
 import { definePainter, EMPTY_BLOCK, type Hit } from "../paint";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const linkSchemes = signal<readonly string[]>([]);
 

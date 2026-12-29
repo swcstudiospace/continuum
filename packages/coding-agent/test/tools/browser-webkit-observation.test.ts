@@ -1,19 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { buildHarEntry } from "@oh-my-pi/pi-coding-agent/tools/browser/network";
-import { getTab, releaseTab, type WebKitTabSession } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { buildHarEntry } from "@swcstudio/continuum-coding-agent/tools/browser/network";
+import {
+	getTab,
+	releaseTab,
+	type WebKitTabSession,
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import { toolSession } from "../helpers/Ucodingagen5";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { createFakeHost, type FakeHost } from "./webkit-fake-host";
 
-// Ambient browser env of the developer's shell (and of an omp running the suite) must not pick the backend.
+// Ambient browser env of the developer's shell (and of an continuum running the suite) must not pick the backend.
 const ENV_KEYS = [
-	"PI_BROWSER_WEBKIT",
-	"PI_BROWSER_WEBKIT_PATH",
-	"PI_BROWSER_RELAY",
-	"PI_BROWSER_TERN",
-	"PI_BROWSER_CMUX",
+	"CONTINUUM_BROWSER_WEBKIT",
+	"CONTINUUM_BROWSER_WEBKIT_PATH",
+	"CONTINUUM_BROWSER_RELAY",
+	"CONTINUUM_BROWSER_TERN",
+	"CONTINUUM_BROWSER_CMUX",
 	"TERN_PANE_SOCKET",
 	"TERN_PANE",
 	"CMUX_SOCKET_PATH",
@@ -28,7 +32,7 @@ beforeEach(async () => {
 	savedEnv = new Map(ENV_KEYS.map(key => [key, process.env[key]]));
 	for (const key of ENV_KEYS) delete process.env[key];
 	fake = await createFakeHost();
-	process.env.PI_BROWSER_WEBKIT_PATH = fake.dir;
+	process.env.CONTINUUM_BROWSER_WEBKIT_PATH = fake.dir;
 	const session = toolSession("/tmp", {
 		getSessionSpawns: () => null,
 		settings: Settings.isolated({ "browser.enabled": true, "browser.relay": false, "tools.maxTimeout": 0 }),
@@ -70,7 +74,7 @@ function pageMessage(body: Record<string, unknown>): Record<string, unknown> {
 		world: "page",
 		main: true,
 		url: "https://site.example/",
-		body: JSON.stringify({ omp: "tern", ...body }),
+		body: JSON.stringify({ continuum: "tern", ...body }),
 	};
 }
 
@@ -117,7 +121,7 @@ describe("a tab on a server that observes pages natively", () => {
 		await tab.ternTab.route("**/api/**", { abort: true });
 		const withRoute = await pageScripts();
 		expect(withRoute).toHaveLength(1);
-		expect(withRoute[0]).toContain("__ompTernCapture");
+		expect(withRoute[0]).toContain("__continuumTernCapture");
 		await tab.ternTab.route(/tracking/, { abort: true });
 		await tab.ternTab.unroute("**/api/**");
 		expect(await pageScripts()).toHaveLength(1);
@@ -126,7 +130,7 @@ describe("a tab on a server that observes pages natively", () => {
 
 		// So does an emulation the capture implements, until it is cleared.
 		await tab.ternTab.emulate({ offline: true });
-		expect((await pageScripts()).join("\n")).toContain("__ompTernCapture");
+		expect((await pageScripts()).join("\n")).toContain("__continuumTernCapture");
 		await tab.ternTab.emulate({ offline: false });
 		expect(await pageScripts()).toEqual([]);
 
@@ -134,7 +138,7 @@ describe("a tab on a server that observes pages natively", () => {
 		await tab.ternTab.vitals({ reload: false });
 		const withVitals = await pageScripts();
 		expect(withVitals).toHaveLength(1);
-		expect(withVitals[0]).toContain("__ompBrowserVitals");
+		expect(withVitals[0]).toContain("__continuumBrowserVitals");
 	});
 
 	it("reads console messages, page errors and every resource load from the engine's events", async () => {

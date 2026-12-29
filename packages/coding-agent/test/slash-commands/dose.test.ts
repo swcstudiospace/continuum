@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { buildDoseArgumentCompletions } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-completions";
-import { formatDoses, parseDoses } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/dose";
-import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
+import { buildDoseArgumentCompletions } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-completions";
+import { formatDoses, parseDoses } from "@swcstudio/continuum-coding-agent/slash-commands/helpers/dose";
+import type { TuiSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 
 const PRESETS = { cheese: "L43N1087+1", duo: "L33N12180-1 L46N9231-0.15" };
 

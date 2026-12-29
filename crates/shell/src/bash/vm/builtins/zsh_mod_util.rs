@@ -76,7 +76,7 @@ pub fn ztrftime(ex: &mut Expander<'_, '_>, fmt: &[u8], secs: i64) -> X<Vec<u8>> 
 	let (offset, abbr) = local_zone(ex, secs)?;
 	let mut f = Vec::with_capacity(fmt.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= fmt.len() {
 			return Some(());
 		}

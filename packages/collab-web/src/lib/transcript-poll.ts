@@ -7,10 +7,10 @@
  * cursor, so retrying would loop hot without ever surfacing the failure.
  */
 
-import type { SessionEntry } from "@oh-my-pi/pi-wire";
+import type { SessionEntry } from "@swcstudio/continuum-wire";
 import type { TranscriptResult } from "./client";
 import { parseJsonl } from "./jsonl";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What one transcript poll round decided (pure; the drawer's effect executes it). */
 export type TranscriptPollDecision =

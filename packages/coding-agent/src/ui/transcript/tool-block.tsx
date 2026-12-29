@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The transcript's tool block: one `tool` node per tool call.
  *
@@ -8,7 +8,7 @@
  * {@link ToolBlock} wraps that view in the `tool` node: head facts become the
  * node's props, the body its children, the call state its status/age/took.
  * A Tern terminal draws the node natively; the terminal backend paints it
- * with the `omp.tool.*` looks (`src/ui/styles/tools`).
+ * with the `continuum.tool.*` looks (`src/ui/styles/tools`).
  *
  * Merged presenters (`merge`) show the result view in place of the call's;
  * others stack the result body under the call body.
@@ -29,8 +29,8 @@ import {
 	structural,
 	type UiEvent,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { RunTrace } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-tui";
+import type { RunTrace } from "@swcstudio/continuum-natives";
 import {
 	INTENT_FIELD,
 	isShellTrace,
@@ -41,10 +41,10 @@ import {
 	type TspTone,
 	type TspToolProps,
 	toolIntentLabel,
-} from "@oh-my-pi/pi-wire";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-wire";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { type AgentActivityStatus, toolCallSummary } from "../../modes/view-model/overlays/agent-activity";
 import { readImageHeaderDimensions } from "../../utils/image-resize";
@@ -71,13 +71,13 @@ import type { FileChangeCall } from "../../session/transcript/file-change-calls"
 import type { ShellRanIn } from "../tools/bash";
 import type { WaitRun } from "../tools/wait";
 import { type FleetButton, FleetButtons } from "../fleet/thread";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A background job's card unfolded as its thread (`tray.thread`): its actions and reveal counter. */
 export interface ToolThread {
 	/** Bumped each time the thread is asked for: the host scrolls the card into view. */
 	readonly reveal: number;
-	/** Cancel or Re-run, then Fold (`omp.job.acts`). */
+	/** Cancel or Re-run, then Fold (`continuum.job.acts`). */
 	readonly buttons: readonly FleetButton[];
 }
 
@@ -998,7 +998,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		frame: inline ? "inline" : "card",
 		collapsible,
 		...(input.id !== undefined ? { propKey: input.id } : {}),
-		role: `omp.tool.${input.name}`,
+		role: `continuum.tool.${input.name}`,
 		// A concise row heads with its summary alone: the command, links and facts stay in the card.
 		...(compactSpec?.label !== undefined
 			? { target: compactSpec.label, targetKind: "text" as const }
@@ -1200,7 +1200,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			{() => body()}
 			{() => {
 				const thread = call.thread();
-				return thread && <FleetButtons buttons={thread.buttons} role="omp.job.acts" />;
+				return thread && <FleetButtons buttons={thread.buttons} role="continuum.job.acts" />;
 			}}
 		</tool>
 	);

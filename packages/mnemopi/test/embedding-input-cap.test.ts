@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { embed } from "@oh-my-pi/pi-mnemopi/core/embeddings";
-import { withMnemopiRuntimeOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
+import { embed } from "@swcstudio/continuum-mnemopi/core/embeddings";
+import { withMnemopiRuntimeOptions } from "@swcstudio/continuum-mnemopi/core/runtime-options";
 import { environment } from "./helpers/Umnemopi1";
 
 async function captureInput(input: string, env?: string, maxInputChars?: number) {

@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, beforeEach, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionEventListener } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionEventListener } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
 import type { Subprocess } from "bun";
 import { initTheme } from "../../src/ui/theme/service";
 import { createAssistantMessage } from "./agent-session-setup";

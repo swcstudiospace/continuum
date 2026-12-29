@@ -2,7 +2,7 @@ import { type ModelWorkerMessage, ModelWorkerHost } from "../subprocess/model-wo
 import { SMOKE_TEST_TIMEOUT_MS } from "../subprocess/worker-client";
 import type { SttProgressEvent, SttWorkerInbound, SttWorkerOutbound } from "./asr-protocol";
 import { getSttModelSpec, type SttModelKey } from "./models";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type TranscribeRequest = {
 	kind: "transcribe";
@@ -68,7 +68,7 @@ interface StreamState {
  * Hidden subcommand on the main CLI that boots the speech-recognition worker
  * (spawned by the daemon `speech` module). Kept in sync with the dispatch in `cli.ts`.
  */
-export const STT_WORKER_ARG = "__omp_worker_stt";
+export const STT_WORKER_ARG = "__continuum_worker_stt";
 
 export class SttClient {
 	#streams = new Map<string, StreamState>();
@@ -93,7 +93,7 @@ export class SttClient {
 	}
 
 	/**
-	 * Transcribe 16 kHz mono audio on the shared warm worker in the omp daemon.
+	 * Transcribe 16 kHz mono audio on the shared warm worker in the continuum daemon.
 	 * Rejects with the worker error on failure and with an `AbortError` when the
 	 * signal fires (the warm worker keeps the model loaded across calls).
 	 */
@@ -231,7 +231,7 @@ export async function shutdownSttClient(): Promise<void> {
 	await sttClient.terminate();
 }
 
-/** `omp --smoke-test` probe: start the STT worker under the daemon, ping it, and let the daemon stop it. */
+/** `continuum --smoke-test` probe: start the STT worker under the daemon, ping it, and let the daemon stop it. */
 export async function smokeTestSttWorker({
 	timeoutMs = SMOKE_TEST_TIMEOUT_MS,
 }: {

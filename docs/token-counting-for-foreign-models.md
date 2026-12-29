@@ -78,7 +78,7 @@ With 13,262 measured additions and 827 merge-order overrides, the [Gemini 4 coun
 3. Expose the family through the [native token bindings](../crates/natives/src/tokens.rs) and regenerate their declarations. For a chat model, route it through the [catalog tokenizer resolver](../packages/catalog/src/model-tokenizer.ts) and the [agent's encoding map](../packages/agent/src/tokenizer.ts). A judge that is called directly can select its encoding explicitly:
 
    ```ts
-   import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
+   import { countTokens, Encoding } from "@swcstudio/continuum-natives";
 
    countTokens("tokenize", Encoding.Jev); // 3 content tokens, not 272 request tokens
    ```

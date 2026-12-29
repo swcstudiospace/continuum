@@ -6,9 +6,9 @@ import {
 	getProjectDir,
 	normalizePathForComparison,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import type { Args } from "./args";
-import { firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 async function maybeAutoChdir(parsed: Args): Promise<void> {
 	if (parsed.allowHome || parsed.cwd) {

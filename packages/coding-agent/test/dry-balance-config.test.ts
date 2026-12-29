@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { getModelDbPath, TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { getModelDbPath, TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.join(import.meta.dir, "..", "src", "cli.ts");
 
 async function dryBalance(dir: TempDir, model: string, flags: string[], env: Record<string, string> = {}) {
 	const child = Bun.spawn([process.execPath, cliEntry, "dry-balance", model, "--json", ...flags], {
 		cwd: dir.path(),
-		env: { ...process.env, NO_COLOR: "1", PI_CODING_AGENT_DIR: dir.path(), ...env },
+		env: { ...process.env, NO_COLOR: "1", CONTINUUM_CODING_AGENT_DIR: dir.path(), ...env },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -25,8 +25,8 @@ async function dryBalance(dir: TempDir, model: string, flags: string[], env: Rec
 	return { result: JSON.parse(stdout), code };
 }
 
-test("omp dry-balance routes by account policies from a --config overlay", async () => {
-	using agentDir = TempDir.createSync("omp-dry-balance-config-");
+test("continuum dry-balance routes by account policies from a --config overlay", async () => {
+	using agentDir = TempDir.createSync("continuum-dry-balance-config-");
 	await Bun.write(
 		path.join(agentDir.path(), "models.yml"),
 		[
@@ -74,8 +74,8 @@ test("omp dry-balance routes by account policies from a --config overlay", async
 	expect(result.success.accounts).toEqual([{ account: "b@example.com", count: 20, percent: 100 }]);
 });
 
-test("omp dry-balance resolves credential-scoped models from the model cache", async () => {
-	using tempDir = TempDir.createSync("omp-dry-balance-runtime-");
+test("continuum dry-balance resolves credential-scoped models from the model cache", async () => {
+	using tempDir = TempDir.createSync("continuum-dry-balance-runtime-");
 	const apiKey = "dry-balance-cache-test-key";
 	const modelId = "cached-dry-balance-model";
 	const cacheDbPath = getModelDbPath(tempDir.path());

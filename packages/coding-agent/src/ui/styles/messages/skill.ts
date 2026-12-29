@@ -1,7 +1,7 @@
-/** Skill invocations (`card` `omp.skill`): a callout box or an inline chip in the user bubble, the skill prompt when expanded. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+/** Skill invocations (`card` `continuum.skill`): a callout box or an inline chip in the user bubble, the skill prompt when expanded. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import type { RichTextTermChip } from "../../../atoms";
 import { fillRow, termOf } from "./fill";
 import { fileLink } from "../tools/file-common";
@@ -63,4 +63,4 @@ function paintSkill(node: UiNode, cx: PaintContext): Block {
 	return { rows: term.expanded ? [...bubble, ...callout] : bubble };
 }
 
-defineRolePainter("card", "omp.skill", paintSkill);
+defineRolePainter("card", "continuum.skill", paintSkill);

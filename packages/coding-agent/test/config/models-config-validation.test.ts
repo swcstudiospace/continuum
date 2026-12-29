@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { AXES } from "@oh-my-pi/pi-catalog/compat/axes";
-import { OmpErrors } from "@oh-my-pi/omptype";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { AXES } from "@swcstudio/continuum-catalog/compat/axes";
+import { ContinuumErrors } from "@swcstudio/continuum-schema";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import {
 	ModelsConfigFile,
 	type ProviderValidationConfig,
 	validateProviderConfiguration,
-} from "@oh-my-pi/pi-coding-agent/config/models-config";
-import { getModelsConfigSchema } from "@oh-my-pi/pi-coding-agent/config/models-config-schema-bundle";
-import { type ModelsConfig, ModelsConfigSchema } from "@oh-my-pi/pi-coding-agent/config/models-config-schema";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/config/models-config";
+import { getModelsConfigSchema } from "@swcstudio/continuum-coding-agent/config/models-config-schema-bundle";
+import { type ModelsConfig, ModelsConfigSchema } from "@swcstudio/continuum-coding-agent/config/models-config-schema";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const baseUrl = "https://api.example.invalid/v1";
 const providerWith = (provider: Record<string, unknown>) => ({
@@ -21,7 +21,7 @@ const providerWith = (provider: Record<string, unknown>) => ({
 
 function schemaErrors(config: unknown): string[] {
 	const checked = ModelsConfigSchema(config);
-	if (!(checked instanceof OmpErrors)) throw new Error(`expected ${JSON.stringify(config)} to be rejected`);
+	if (!(checked instanceof ContinuumErrors)) throw new Error(`expected ${JSON.stringify(config)} to be rejected`);
 	return checked.map(error => `${error.path.join(".")}: ${error.problem}`);
 }
 
@@ -65,15 +65,15 @@ describe("ModelsConfigSchema model fields", () => {
 			api: "subq-systemone",
 			models: [{ id: "subq-snap-latest", kind: "judge" }],
 		});
-		expect(ModelsConfigSchema(config)).not.toBeInstanceOf(OmpErrors);
+		expect(ModelsConfigSchema(config)).not.toBeInstanceOf(ContinuumErrors);
 	});
 
 	test("accepts the cl100k tokenizer and rejects an unknown one", () => {
 		const config = (tokenizer: string) =>
 			providerWith({ models: [{ id: "legacy-gpt-4", api: "openai-completions", tokenizer }] });
-		expect(ModelsConfigSchema(config("cl100k"))).not.toBeInstanceOf(OmpErrors);
-		expect(getModelsConfigSchema()(config("cl100k"))).not.toBeInstanceOf(OmpErrors);
-		expect(ModelsConfigSchema(config("cl200k"))).toBeInstanceOf(OmpErrors);
+		expect(ModelsConfigSchema(config("cl100k"))).not.toBeInstanceOf(ContinuumErrors);
+		expect(getModelsConfigSchema()(config("cl100k"))).not.toBeInstanceOf(ContinuumErrors);
+		expect(ModelsConfigSchema(config("cl200k"))).toBeInstanceOf(ContinuumErrors);
 	});
 
 	test("checks snapcompactShape variants and frame-size bounds in models and modelOverrides", () => {
@@ -82,14 +82,14 @@ describe("ModelsConfigSchema model fields", () => {
 				models: [{ id: "gemini-3.5-flash", api: "google-generative-ai", snapcompactShape }],
 				modelOverrides: { "gemini-3.5-pro": { snapcompactShape } },
 			});
-		expect(ModelsConfigSchema(config({ variant: "11on16-bw" }))).not.toBeInstanceOf(OmpErrors);
+		expect(ModelsConfigSchema(config({ variant: "11on16-bw" }))).not.toBeInstanceOf(ContinuumErrors);
 		for (const frameSize of [64, 1932, 2576]) {
-			expect(ModelsConfigSchema(config({ variant: "11on16-bw", frameSize }))).not.toBeInstanceOf(OmpErrors);
+			expect(ModelsConfigSchema(config({ variant: "11on16-bw", frameSize }))).not.toBeInstanceOf(ContinuumErrors);
 		}
 		const rejected = [63, 2577, 1932.5].map(frameSize => ({ variant: "11on16-bw", frameSize }));
 		for (const shape of [{ variant: "11on16" }, ...rejected]) {
 			const checked = ModelsConfigSchema(config(shape));
-			if (!(checked instanceof OmpErrors)) throw new Error(`expected ${JSON.stringify(shape)} to be rejected`);
+			if (!(checked instanceof ContinuumErrors)) throw new Error(`expected ${JSON.stringify(shape)} to be rejected`);
 			expect(new Set(checked.map(error => error.path.slice(0, 4).join(".")))).toEqual(
 				new Set(["providers.p.models.0", "providers.p.modelOverrides.gemini-3.5-pro"]),
 			);
@@ -129,7 +129,7 @@ describe("model kind must match its api", () => {
 		const checked = ModelsConfigSchema(
 			providerWith({ api: "openai-completions", models: [{ id: "s", kind: "search" }] }),
 		);
-		if (!(checked instanceof OmpErrors)) throw new Error("expected the schema to reject kind search");
+		if (!(checked instanceof ContinuumErrors)) throw new Error("expected the schema to reject kind search");
 		expect(checked.summary).toContain("providers.p.models[0].kind");
 		expect(checked.summary).toContain('(was "search")');
 	});
@@ -222,7 +222,7 @@ describe("models.yml input modality the catalog cannot express (#16342)", () => 
 		const authStorage = await AuthStorage.create(":memory:");
 		try {
 			const registry = new ModelRegistry(authStorage, writeModelsFile(unsupportedModel));
-			// `omp models refresh` force-reparses; the constructor's warning must not be joined by a second copy.
+			// `continuum models refresh` force-reparses; the constructor's warning must not be joined by a second copy.
 			await registry.refresh("offline", { refreshCommandCredentials: true });
 			expect(registry.getError()).toBeUndefined();
 			const input: readonly string[] =

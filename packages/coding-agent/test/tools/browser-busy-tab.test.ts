@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { acquireBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+import { acquireBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	getTabsMapForTest,
@@ -7,8 +7,8 @@ import {
 	releaseTab,
 	runInTab,
 	type TabSession,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 import { toolSession } from "../helpers/ucodingagen7";
 
@@ -17,7 +17,7 @@ const TERN_TAB = "tern-redirected";
 let daemon: FakeDaemon | undefined;
 
 function sessionOf(owner: string): ToolSession {
-	return toolSession("/tmp/omp-busy-tab", { getEvalKernelOwnerId: () => owner });
+	return toolSession("/tmp/continuum-busy-tab", { getEvalKernelOwnerId: () => owner });
 }
 
 /** A live tab with one call of `owner` in flight. */
@@ -67,7 +67,7 @@ async function startRedirectingWindow(): Promise<RedirectingWindow> {
 					},
 				};
 			case "eval":
-				// omp's own evaluations (the kit's `frames`, script installers) answer; the call's never does.
+				// continuum's own evaluations (the kit's `frames`, script installers) answer; the call's never does.
 				if (typeof op.function !== "string" || !op.function.includes("document.title")) {
 					return { ok: { value: { value: [] } } };
 				}

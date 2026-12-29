@@ -3,11 +3,11 @@ import * as path from "node:path";
 import {
 	createConfigHeaderResolver,
 	invalidateAllCommandConfigs,
-} from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/config/resolve-config-value";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => {
-	delete process.env.OMP_TEST_LIVE_KEY;
+	delete process.env.CONTINUUM_TEST_LIVE_KEY;
 	invalidateAllCommandConfigs();
 });
 
@@ -33,20 +33,20 @@ describe("async config header materialization", () => {
 	});
 
 	it("merges nested resolvers in source order, applies authHeader last and re-reads env values per request", async () => {
-		process.env.OMP_TEST_LIVE_KEY = "v1";
+		process.env.CONTINUUM_TEST_LIVE_KEY = "v1";
 		const inner = createConfigHeaderResolver([{ "X-Tenant": "old", "X-Keep": "k", Authorization: "wrong" }]);
-		const outer = createConfigHeaderResolver([inner, { "X-Tenant": "new", "X-Dyn": "OMP_TEST_LIVE_KEY" }], {
+		const outer = createConfigHeaderResolver([inner, { "X-Tenant": "new", "X-Dyn": "CONTINUUM_TEST_LIVE_KEY" }], {
 			authHeader: true,
-			apiKeyConfig: "OMP_TEST_LIVE_KEY",
+			apiKeyConfig: "CONTINUUM_TEST_LIVE_KEY",
 		})!;
 
 		expect(await outer()).toEqual({ "X-Tenant": "new", "X-Keep": "k", "X-Dyn": "v1", Authorization: "Bearer v1" });
-		process.env.OMP_TEST_LIVE_KEY = "v2";
+		process.env.CONTINUUM_TEST_LIVE_KEY = "v2";
 		expect(await outer()).toMatchObject({ "X-Dyn": "v2", Authorization: "Bearer v2" });
 	});
 
 	it("does not block timers while a command-backed header resolves", async () => {
-		using dir = TempDir.createSync("omp-live-headers-");
+		using dir = TempDir.createSync("continuum-live-headers-");
 		const started = path.join(dir.path(), "started");
 		const gate = path.join(dir.path(), "gate");
 		// The command ends only once this process, while it waits, has seen it start and opened the gate. A blocked

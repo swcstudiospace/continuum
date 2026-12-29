@@ -1,13 +1,13 @@
 /**
  * Print-mode dispatched builtins that schedule model turns:
  * - `/retry` gets promptTurn's pre-turn prep (MCP readiness binding and the strict
- *   `OMP_MCP_REQUIRE_READY` gate) BEFORE `session.retry()` schedules the continuation,
+ *   `CONTINUUM_MCP_REQUIRE_READY` gate) BEFORE `session.retry()` schedules the continuation,
  *   and holds the dispatch open until the retried turn streams.
  * - `/stats` stays undispatched (its dashboard server cannot outlive a one-shot run).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
+import type { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
 import { type CapturedStdio, captureStdio, fakePrintSession } from "./helpers/ucodingagen17";
 
 /** A session recording the order of prompt/retry/refreshMCPTools/waitForIdle calls. */
@@ -37,12 +37,12 @@ describe("print-mode dispatched builtins", () => {
 		stdio = captureStdio();
 	});
 	afterEach(() => {
-		delete process.env.OMP_MCP_REQUIRE_READY;
+		delete process.env.CONTINUUM_MCP_REQUIRE_READY;
 		vi.restoreAllMocks();
 	});
 
 	it("refuses a /retry under the strict gate before session.retry() schedules the continuation", async () => {
-		process.env.OMP_MCP_REQUIRE_READY = "1";
+		process.env.CONTINUUM_MCP_REQUIRE_READY = "1";
 		const { session, spies } = createMockSession();
 		const mcpManager = {
 			waitForStartup: async () => ({ pending: [], failed: [{ name: "srv", error: "boom" }] }),

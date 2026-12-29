@@ -1,6 +1,6 @@
 /**
  * Contract: collab tests never leak guest replica `.jsonl` files or host
- * discovery sockets into the developer's real `~/.omp`.
+ * discovery sockets into the developer's real `~/.continuum`.
  * `installInMemoryRelay()` redirects an unmocked `os.homedir()` into a
  * per-install temp directory (while preserving an explicit `setAgentDir()`
  * override or caller-owned `os.homedir()` spy) and `uninstallInMemoryRelay()`
@@ -10,10 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { CollabHost } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { collabHostsRuntimeDir, listCollabHosts } from "@oh-my-pi/pi-coding-agent/collab/registry";
-import * as utils from "@oh-my-pi/pi-utils";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { CollabHost } from "@swcstudio/continuum-coding-agent/collab/host";
+import { collabHostsRuntimeDir, listCollabHosts } from "@swcstudio/continuum-coding-agent/collab/registry";
+import * as utils from "@swcstudio/continuum-utils";
 import {
 	directoryExists,
 	getAgentDir,
@@ -23,19 +23,19 @@ import {
 	refreshDirsFromEnv,
 	removeWithRetries,
 	setAgentDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 import { guestContext, hostContext, RELAY_URL } from "../helpers/tcodingagen21";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./helpers/in-memory-relay";
 
 const REAL_HOMEDIR = os.homedir();
 const ISOLATED_DIR_ENV_KEYS = [
-	"OMP_PROFILE",
-	"PI_PROFILE",
-	"OMP_CODING_AGENT_DIR",
-	"PI_CODING_AGENT_DIR",
-	"OMP_CONFIG_DIR",
-	"PI_CONFIG_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_CONFIG_DIR",
+	"CONTINUUM_CONFIG_DIR",
 ] as const;
 const ORIGINAL_DIR_ENV = new Map(ISOLATED_DIR_ENV_KEYS.map(key => [key, process.env[key] ?? Bun.env[key]]));
 const realConfigDir = path.join(REAL_HOMEDIR, getConfigDirName());
@@ -62,7 +62,7 @@ afterEach(async () => {
 
 describe("collab test home isolation", () => {
 	it("isolates host discovery and guest replicas inside installInMemoryRelay's temp home and removes it on uninstall", async () => {
-		const customAgentDir = path.join(await tempDir("omp-collab-agent-override-"), "agent");
+		const customAgentDir = path.join(await tempDir("continuum-collab-agent-override-"), "agent");
 		setAgentDir(customAgentDir);
 
 		installInMemoryRelay();
@@ -109,7 +109,7 @@ describe("collab test home isolation", () => {
 	});
 
 	it("preserves a caller-owned os.homedir() spy across installInMemoryRelay and uninstallInMemoryRelay", async () => {
-		const callerHome = await tempDir("omp-caller-home-");
+		const callerHome = await tempDir("continuum-caller-home-");
 		const homedirSpy = spyOn(os, "homedir").mockReturnValue(callerHome);
 		refreshDirsFromEnv();
 

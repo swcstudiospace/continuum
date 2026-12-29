@@ -5,17 +5,17 @@
  * completeness and held-out leakage checks, and the round decision — so the
  * kernel facade only forwards arguments.
  *
- * On-disk layout (`.omp/ratchet/<flow>/`) follows the claude-api skill's eval
+ * On-disk layout (`.continuum/ratchet/<flow>/`) follows the claude-api skill's eval
  * layout so its report builders can read it: `_state.json`, `baseline/`,
  * `v<N>/` each holding `results.jsonl`, optional `errors.jsonl`, and
  * `traces/<id>_rep<k>.json` (train cases only).
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
-import type { ModelCost, Usage } from "@oh-my-pi/pi-catalog/types";
-import { isEnoent, isRecord, pathExists } from "@oh-my-pi/pi-utils";
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import { calculateUsageCost } from "@swcstudio/continuum-catalog/models";
+import type { ModelCost, Usage } from "@swcstudio/continuum-catalog/types";
+import { getProjectAgentDir, isEnoent, isRecord, pathExists } from "@swcstudio/continuum-utils";
+import { seededRandom } from "@swcstudio/continuum-utils/seeded-random";
 import {
 	type Break,
 	type Returned,
@@ -25,9 +25,8 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
-export const RATCHET_ROOT = path.join(".omp", "ratchet");
 export const RATCHET_STAGES = ["inputs", "grader", "plan"] as const;
 export type RatchetStage = (typeof RATCHET_STAGES)[number];
 export type Direction = "higher" | "lower";
@@ -158,7 +157,7 @@ export function flowDir(cwd: string, flow: string): string {
 	if (!FLOW_NAME.test(flow)) {
 		throw new RatchetError(`Invalid flow name ${JSON.stringify(flow)}: use lowercase letters, digits, "-" or "_"`);
 	}
-	return path.join(cwd, RATCHET_ROOT, flow);
+	return path.join(getProjectAgentDir(cwd), "ratchet", flow);
 }
 
 function toPosix(value: string): string {

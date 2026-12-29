@@ -545,7 +545,7 @@ fn kept_share(
 fn aimed_at_authored_lines(current: &str, authored: &[Edit], offset: i64) -> bool {
 	let mut groups = Vec::new();
 	let mut start = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if start >= authored.len() {
 			return Some(());
 		}

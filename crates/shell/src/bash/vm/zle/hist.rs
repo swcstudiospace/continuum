@@ -54,7 +54,7 @@ pub(crate) fn zlinecmp(hist: &[char], input: &[char]) -> i32 {
 		return if same == hist.len() { 0 } else { -1 };
 	}
 	let mut k = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(k < hist.len() && k < input.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -168,7 +168,7 @@ pub fn zle_goto_hist(zw: &mut Zw<'_, '_>, ev: i64, n: i64, skipdups: bool) -> bo
 	};
 	if skipdups && n != 0 {
 		let step = n.signum();
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if zlinecmp(&to_line(&zle_text(zw.ed, &h, i)), &zw.ed.line) != 0 {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

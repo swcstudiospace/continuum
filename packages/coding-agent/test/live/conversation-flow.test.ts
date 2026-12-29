@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Message } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import { OUTPUT_RELEASE_MS } from "@oh-my-pi/pi-coding-agent/live/output-activity";
-import { cfgLiveIdleStopMinutes } from "@oh-my-pi/pi-coding-agent/live/settings";
-import type { LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { LiveTransportOptions } from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Message } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
+import { OUTPUT_RELEASE_MS } from "@swcstudio/continuum-coding-agent/live/output-activity";
+import { cfgLiveIdleStopMinutes } from "@swcstudio/continuum-coding-agent/live/settings";
+import type { LiveServerEvent } from "@swcstudio/continuum-coding-agent/live/protocol";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
+import type { LiveTransportOptions } from "@swcstudio/continuum-coding-agent/live/transport";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -754,7 +757,7 @@ describe("idle stop (live.idleStopMinutes)", () => {
 		expect(call.controller.endedIdleAfterMinutes).toBe(minutes);
 	});
 
-	test("a call on a caller-owned peer never idles out, because omp cannot hear its playback", async () => {
+	test("a call on a caller-owned peer never idles out, because continuum cannot hear its playback", async () => {
 		vi.useFakeTimers();
 		const call = await startCall([], { settings: { "live.idleStopMinutes": 1 } });
 		vi.advanceTimersByTime(60 * MINUTE);

@@ -2,34 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
-import { clearWorktrees } from "@oh-my-pi/pi-coding-agent/cli/worktree-cli";
+import * as natives from "@swcstudio/continuum-natives";
+import { clearWorktrees } from "@swcstudio/continuum-coding-agent/cli/worktree-cli";
 import {
 	ISOLATION_OWNER_FILE,
 	RETAINED_BACKEND_FILE,
 	writeIsolationOwner,
 	writeRetainedBackend,
-} from "@oh-my-pi/pi-coding-agent/task/isolation-ownership";
-import { setWorktreesDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/isolation-ownership";
+import { setWorktreesDir } from "@swcstudio/continuum-utils";
 
-// #6761: `omp worktree clear` (no `--all`) deletes only task-isolation sandboxes whose owner is gone;
+// #6761: `continuum worktree clear` (no `--all`) deletes only task-isolation sandboxes whose owner is gone;
 // a live owner's sandbox holds a running subagent's uncaptured work.
 describe("worktree clear task-isolation ownership", () => {
 	let base: string;
 	let savedEnv: string | undefined;
 
 	beforeEach(async () => {
-		base = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wt-clear-"));
-		savedEnv = process.env.OMP_WORKTREE_DIR;
-		delete process.env.OMP_WORKTREE_DIR;
+		base = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wt-clear-"));
+		savedEnv = process.env.CONTINUUM_WORKTREE_DIR;
+		delete process.env.CONTINUUM_WORKTREE_DIR;
 		setWorktreesDir(base);
 		vi.spyOn(console, "log").mockImplementation(() => {});
 	});
 
 	afterEach(async () => {
 		setWorktreesDir(undefined);
-		if (savedEnv === undefined) delete process.env.OMP_WORKTREE_DIR;
-		else process.env.OMP_WORKTREE_DIR = savedEnv;
+		if (savedEnv === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+		else process.env.CONTINUUM_WORKTREE_DIR = savedEnv;
 		vi.restoreAllMocks();
 		await fs.rm(base, { recursive: true, force: true });
 	});
@@ -137,17 +137,17 @@ describe("worktree clear PR checkouts", () => {
 	let savedEnv: string | undefined;
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wt-clear-pr-"));
-		savedEnv = process.env.OMP_WORKTREE_DIR;
-		delete process.env.OMP_WORKTREE_DIR;
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wt-clear-pr-"));
+		savedEnv = process.env.CONTINUUM_WORKTREE_DIR;
+		delete process.env.CONTINUUM_WORKTREE_DIR;
 		setWorktreesDir(path.join(root, "wt"));
 		vi.spyOn(console, "log").mockImplementation(() => {});
 	});
 
 	afterEach(async () => {
 		setWorktreesDir(undefined);
-		if (savedEnv === undefined) delete process.env.OMP_WORKTREE_DIR;
-		else process.env.OMP_WORKTREE_DIR = savedEnv;
+		if (savedEnv === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+		else process.env.CONTINUUM_WORKTREE_DIR = savedEnv;
 		vi.restoreAllMocks();
 		await fs.rm(root, { recursive: true, force: true });
 	});

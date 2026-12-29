@@ -1,7 +1,7 @@
-import { getSafeProjectCwd } from "@oh-my-pi/pi-utils";
+import { getSafeProjectCwd } from "@swcstudio/continuum-utils";
 import type { BlobDestinationId } from "./destinations";
 import type { BlobPublication, BlobUploadRequest, RemoteDeleteAction } from "./publication";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Non-secret value accepted by a destination option record. */
 export type DestinationOptionValue = string | number | boolean;
@@ -26,7 +26,7 @@ export interface DestinationRuntimeConfig {
 
 /**
  * Environment and working directory of destination child processes (tunnels,
- * upload commands). Inside the omp daemon these come from the client that
+ * upload commands). Inside the continuum daemon these come from the client that
  * opened the blob unit, never from the daemon's own environment.
  */
 export interface DestinationProcessContext {

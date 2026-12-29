@@ -125,7 +125,7 @@ impl Table {
 		width: usize,
 	) {
 		let mut col = cursor.column;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self
 				.cols
 				.get(col)
@@ -334,7 +334,7 @@ impl Reader<'_> {
 
 	fn literal_table(&mut self, range: Range<usize>) {
 		let mut i = range.start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= range.end {
 				return Some(());
 			}
@@ -376,7 +376,7 @@ impl Reader<'_> {
 
 	fn table_parts(&mut self, range: Range<usize>, table: &mut Table) {
 		let mut i = range.start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= range.end {
 				return Some(());
 			}
@@ -468,7 +468,7 @@ impl Reader<'_> {
 		self.layout.next_left = body.left;
 		let mut cursor = Cursor { first_cell: table.cells.len(), ..Default::default() };
 		let mut i = row.children.start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= row.children.end {
 				return Some(());
 			}

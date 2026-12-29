@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { AGGRESSIVE_SHAKE_CONFIG, type SessionEntry, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, Usage, UserMessage } from "@oh-my-pi/pi-ai";
-import { SpotlightError, type SpotlightRequest } from "@oh-my-pi/pi-coding-agent/spotlight/client";
+import { AGGRESSIVE_SHAKE_CONFIG, type SessionEntry, Tokenizer } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage, Usage, UserMessage } from "@swcstudio/continuum-ai";
+import { SpotlightError, type SpotlightRequest } from "@swcstudio/continuum-coding-agent/spotlight/client";
 import {
 	buildRegionBrief,
 	planSpotlightCompaction,
 	type SpotlightRanker,
-} from "@oh-my-pi/pi-coding-agent/session/compaction";
+} from "@swcstudio/continuum-coding-agent/session/compaction";
 
 const tokenizer = new Tokenizer();
 

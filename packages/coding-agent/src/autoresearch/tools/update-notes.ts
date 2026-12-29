@@ -1,12 +1,12 @@
 import { type UpdateNotesDetails } from "../tool-details";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 
 import type { ToolDefinition } from "../../extensibility/extensions";
 
 import { buildExperimentState } from "../state";
 import { NO_ACTIVE_SESSION_ERROR, openActiveSession } from "../storage";
 import type { AutoresearchToolFactoryOptions } from "../types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const updateNotesSchema = type({
 	"body?": type("string").describe("replacement notes body"),

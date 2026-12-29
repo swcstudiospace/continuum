@@ -8,8 +8,8 @@ import {
 	matchesSite,
 	parseDateValue,
 	parseSearchQuery,
-} from "@oh-my-pi/pi-coding-agent/web/search/query";
-import type { SearchSource } from "@oh-my-pi/pi-coding-agent/web/search/types";
+} from "@swcstudio/continuum-coding-agent/web/search/query";
+import type { SearchSource } from "@swcstudio/continuum-coding-agent/web/search/types";
 
 const termTexts = (query: string) => parseSearchQuery(query).terms.map(t => t.text);
 
@@ -189,14 +189,14 @@ describe("formatScraperQuery", () => {
 	it.each([
 		// Path-carrying site:/inurl: become plain terms; bare-domain site: stays.
 		[
-			"site:github.com/can1357/oh-my-pi inurl:releases site:github.com 17.1.1 release",
-			"17.1.1 release github.com/can1357/oh-my-pi releases site:github.com",
+			"site:github.com/swcstudiospace/continuum inurl:releases site:github.com 17.1.1 release",
+			"17.1.1 release github.com/swcstudiospace/continuum releases site:github.com",
 		],
 		["cve site:nvd.nist.gov/vuln site:mitre.org/cgi-bin", "cve nvd.nist.gov/vuln mitre.org/cgi-bin"],
 		// Negated operators pass through.
 		["foo -site:github.com/x -inurl:bar", "foo -site:github.com/x -inurl:bar"],
 		// Directive-free queries stay byte-identical.
-		["github.com/can1357/oh-my-pi 17.1.1 release", "github.com/can1357/oh-my-pi 17.1.1 release"],
+		["github.com/swcstudiospace/continuum 17.1.1 release", "github.com/swcstudiospace/continuum 17.1.1 release"],
 	])("rewrites %s", (query, expected) => {
 		expect(formatScraperQuery(query)).toBe(expected);
 	});

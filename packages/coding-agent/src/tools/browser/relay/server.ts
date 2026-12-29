@@ -3,17 +3,17 @@
  * Impersonates Chrome's CDP discovery so clients connect with a plain `browserURL`:
  * - `GET /json/version` → 200 with `webSocketDebuggerUrl` once an extension said hello, else 503; both name
  *   `ompRelayInstance`. `GET /json` / `/json/list` → page targets.
- * - `WS /cdp` → CDP clients (`?claim=<targetId>` from an omp tab worker); `WS /ext` → other browsers' native hosts.
- * - `POST /omp/extensions/recheck`, `POST /omp/relay/restart` → install-sync and upgrade hooks for the omp CLI.
+ * - `WS /cdp` → CDP clients (`?claim=<targetId>` from an continuum tab worker); `WS /ext` → other browsers' native hosts.
+ * - `POST /omp/extensions/recheck`, `POST /omp/relay/restart` → install-sync and upgrade hooks for the continuum CLI.
  */
-import { macOSFrontApp } from "@oh-my-pi/pi-natives";
-import { parseFlag } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { macOSFrontApp } from "@swcstudio/continuum-natives";
+import { parseFlag } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import { RelayBridge } from "./bridge";
 import { extensionIdForPath, installedRelayExtensionStamp } from "./extension-files";
 import { readRelayInstalls, registeredRelayExtensionIds, syncRelayInstalls } from "./installs";
 import { RELAY_RECHECK_PATH, RELAY_RESTART_PATH } from "./protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options for {@link startRelayServer}. */
 export interface RelayServerOptions {
@@ -39,7 +39,7 @@ export interface RelayServer {
 	stop(): void;
 }
 
-/** `extensionId`: what an `ext` upgrade's `Origin` named; `claim`: the target an omp tab worker drives. */
+/** `extensionId`: what an `ext` upgrade's `Origin` named; `claim`: the target an continuum tab worker drives. */
 interface SocketData {
 	role: "cdp" | "ext";
 	connId?: number;
@@ -79,7 +79,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 		},
 		async updateExtension(extensionId) {
 			if (opts.chatOnly) return false;
-			// Only a folder omp manages can be rewritten; Chrome named it by its path, so its id says which.
+			// Only a folder continuum manages can be rewritten; Chrome named it by its path, so its id says which.
 			if (!(await registeredRelayExtensionIds(registry)).includes(extensionId)) {
 				log("connected extension is not a registered install; not updating it", { extensionId });
 				return false;
@@ -95,7 +95,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 	const sockets = new Set<RelayWebSocket>();
 	const instance = crypto.randomUUID();
 	// Only macOS can hand the front app back; elsewhere the relay never reads it.
-	if (process.platform === "darwin" && parseFlag(process.env.PI_BROWSER_RELAY_KEEP_FRONT, true)) {
+	if (process.platform === "darwin" && parseFlag(process.env.CONTINUUM_BROWSER_RELAY_KEEP_FRONT, true)) {
 		bridge.keepFrontAppWith(macOSFrontApp);
 	}
 
@@ -116,7 +116,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			if (path === "/cdp" || (path === "/ext" && !opts.chatOnly)) {
 				const ext = path === "/ext";
 				// Browsers set Origin on websocket upgrades; native CDP clients don't. `/cdp` rejects any Origin so a web
-				// page can't drive the relay; `/ext` accepts only omp's own registered installs, the ids the native
+				// page can't drive the relay; `/ext` accepts only continuum's own registered installs, the ids the native
 				// messaging host admits, so no other extension in the browser can take control.
 				const extensionId = origin?.match(EXTENSION_ORIGIN)?.[1];
 				if (
@@ -132,7 +132,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			}
 			if (path === RELAY_RECHECK_PATH || path === RELAY_RESTART_PATH) {
 				if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-				// Like `/cdp`: browsers send Origin, the omp CLI does not; a web page must not trigger reloads or restarts.
+				// Like `/cdp`: browsers send Origin, the continuum CLI does not; a web page must not trigger reloads or restarts.
 				if (origin) return new Response("Forbidden", { status: 403 });
 				if (path === RELAY_RECHECK_PATH) {
 					bridge.recheckExtensions();

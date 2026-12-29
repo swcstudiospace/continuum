@@ -489,7 +489,7 @@ fn parse_clippy_warnings(input: &str) -> Vec<ClippyWarning> {
 	let lines: Vec<&str> = input.lines().collect();
 	let mut i = 0;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= lines.len() {
 			return Some(());
 		}
@@ -511,7 +511,7 @@ fn parse_clippy_warnings(input: &str) -> Vec<ClippyWarning> {
 		let mut lint_rule = None;
 
 		i += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= lines.len() {
 				return Some(());
 			}
@@ -1078,7 +1078,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 			config:     &cfg,
 		};
 		let input = concat!(
-			"   Compiling omp-shell v0.1.0\n",
+			"   Compiling continuum-shell v0.1.0\n",
 			"running 3 tests\n",
 			"test ok_one ... ok\n",
 			"test ok_two ... ok\n",
@@ -1159,7 +1159,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 			config:     &cfg,
 		};
 		let input = concat!(
-			"   Compiling omp-shell v0.1.0\n",
+			"   Compiling continuum-shell v0.1.0\n",
 			"running 42 tests\n",
 			"test a ... ok\n",
 			"test b ... ok\n",
@@ -1167,7 +1167,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 			"running 18 tests\n",
 			"test c ... ok\n",
 			"test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
-			"warning: `omp-shell` (test \"integration\") generated 2 warnings\n",
+			"warning: `continuum-shell` (test \"integration\") generated 2 warnings\n",
 		);
 
 		let out = filter(&ctx, input, 0);
@@ -1200,7 +1200,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 			"running 1 tests\n",
 			"test it_works ... ok\n",
 			"test result: ok. 1 passed; 0 failed\n",
-			"error: could not compile `omp-shell` due to 1 previous error\n",
+			"error: could not compile `continuum-shell` due to 1 previous error\n",
 		);
 
 		let out = filter(&ctx, input, 1);

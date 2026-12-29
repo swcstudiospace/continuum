@@ -484,7 +484,7 @@ pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 	resolver.record(None, &Rc::from("ENVIRON"), Type::Array, start)?;
 
 	let mut iterations = 0;
-	match omp_continuum::try_unfold(|| -> RResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> RResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let before = resolver.updates;
 		resolver.walk(prog)?;
 		if resolver.updates == before {

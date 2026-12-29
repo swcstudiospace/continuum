@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	BINARY_SNIFF_BYTES,
 	errorMessage,
@@ -18,7 +18,7 @@ import {
 	prompt,
 	untilAborted,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import {
 	type ArchiveMemberContent,
 	archiveFormatFromPath,
@@ -28,8 +28,8 @@ import {
 	parseArchivePathCandidates,
 	readArchiveEntries,
 	writeArchive,
-} from "@oh-my-pi/pi-utils/ar";
-import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
+} from "@swcstudio/continuum-utils/ar";
+import { assertNotHeldOpen } from "@swcstudio/continuum-utils/held-file";
 import { readSnapshot } from "../commit/selective/journal";
 import { detectLineEnding, normalizeToLF, restoreLineEndings } from "../edit/normalize";
 import { InternalUrlRouter, sessionResolveContext, sessionWriteContext } from "../internal-urls";
@@ -53,7 +53,7 @@ import { truncateForPrompt } from "./approval";
 import { earlierCalls, type FileTouchingTool, fileWriteOrder } from "./earlier-calls";
 import { approvalTargetKey } from "./approval-targets";
 import { assertEditableFile } from "./auto-generated-guard";
-import { splitPathAndSel } from "@oh-my-pi/pi-utils";
+import { splitPathAndSel } from "@swcstudio/continuum-utils";
 import { recoverConflictUriPrefix } from "./conflict-detect";
 import type { WriteToolDetails } from "./details/write";
 import { docTopicsReadable } from "./doc-topics";
@@ -86,7 +86,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const EXECUTABLE_NOTICE = "[Notice: Made executable via chmod +x]";
 const STRIPPED_NOTE = "Note: auto-stripped hashline display prefixes from content before writing.";
@@ -236,7 +236,7 @@ function readProjectionPayloadLength(content: string): number | undefined {
 }
 
 /**
- * Refuse content that ends in an omp read truncation/column-cap notice when it would create an
+ * Refuse content that ends in an continuum read truncation/column-cap notice when it would create an
  * incomplete file or replace the source (`readCurrent`, `undefined` when absent) with less of it.
  */
 async function assertCompleteReadProjection(
@@ -867,7 +867,7 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 				};
 			};
 
-			// Editor-visible paths go through the ACP bridge; internal artifacts (local:// plans) are OMP's.
+			// Editor-visible paths go through the ACP bridge; internal artifacts (local:// plans) are CONTINUUM's.
 			const bridgeWrite = await routeWriteThroughBridge(this.session, path, absolutePath, cleanContent, signal);
 			if (bridgeWrite) {
 				// Key the header and executable bit on the verified post-write content so a drifted

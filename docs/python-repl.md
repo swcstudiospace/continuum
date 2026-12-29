@@ -41,7 +41,7 @@ The session-scoped wire schema advertises only enabled runtimes ("py" and "js").
 
 ## Kernel lifecycle
 
-Each Python kernel is a single subprocess: `<resolved-python> -u <runner.py>`. The runner is bundled with the host binary (Bun text import), written to a per-user `omp-python-runner-<uid>` cache under the OS temp directory once per script hash, and reused by subsequent spawns.
+Each Python kernel is a single subprocess: `<resolved-python> -u <runner.py>`. The runner is bundled with the host binary (Bun text import), written to a per-user `continuum-python-runner-<uid>` cache under the OS temp directory once per script hash, and reused by subsequent spawns.
 
 Kernel startup sequence:
 
@@ -142,26 +142,26 @@ Cells support top-level `await`, `async for`, and `async with` on a persistent a
 Environment is filtered before launching the runner:
 
 - Allowlist includes core vars like `PATH`, `HOME`, locale vars, `VIRTUAL_ENV`, `PYTHONPATH`, etc.
-- Allow-prefixes: `LC_`, `XDG_`, `PI_`
+- Allow-prefixes: `LC_`, `XDG_`, `CONTINUUM_`, `PI_`
 - Denylist strips common API keys (OpenAI/Anthropic/Gemini/etc.)
 
 Runtime selection order (skipped entirely when the `python.interpreter` setting names an explicit executable):
 
 1. Active/located venv (`VIRTUAL_ENV`, then `CONDA_PREFIX`, then `<cwd>/.venv`, `<cwd>/venv`)
-2. Managed venv at `~/.omp/python-env`
+2. Managed venv at `~/.continuum/python-env`
 3. `python` or `python3` on PATH
 
 Candidates are probed in order until one runs; a broken venv does not automatically shadow a working later candidate. The selected working runtime is cached for that cwd/interpreter key. An explicit interpreter is a path (with `~` expansion and relative paths resolved against session cwd), not a PATH-search command name.
 
-When a venv is selected, its bin/Scripts path is prepended to `PATH`. The managed venv path follows the configured Continuum data root; `~/.omp/python-env` is the default.
+When a venv is selected, its bin/Scripts path is prepended to `PATH`. The managed venv path follows the configured Continuum data root; `~/.continuum/python-env` is the default.
 
 The runner additionally receives `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` so streamed output reaches the host promptly.
 
-Session/bridge context is patched before each cell through `PI_SESSION_FILE`, `PI_ARTIFACTS_DIR`, `PI_TOOL_BRIDGE_URL`, `PI_TOOL_BRIDGE_TOKEN`, `PI_TOOL_BRIDGE_SESSION`, and `PI_EVAL_LOCAL_ROOTS`. Missing managed entries are removed from `os.environ`; unrelated environment mutations remain.
+Session/bridge context is patched before each cell through `CONTINUUM_SESSION_FILE`, `CONTINUUM_ARTIFACTS_DIR`, `CONTINUUM_TOOL_BRIDGE_URL`, `CONTINUUM_TOOL_BRIDGE_TOKEN`, `CONTINUUM_TOOL_BRIDGE_SESSION`, and `CONTINUUM_EVAL_LOCAL_ROOTS`. Missing managed entries are removed from `os.environ`; unrelated environment mutations remain.
 
 ## Tool availability and mode selection
 
-The backend settings `eval.py` / `eval.js` default to `true`. Optional boolean environment flags `PI_PY` and `PI_JS` override their corresponding setting independently. `eval.tools.enabled` defaults to `false`; turning it on adds the `tools` spawn fields and kernel-defined-tool guidance.
+The backend settings `eval.py` / `eval.js` default to `true`. Optional boolean environment flags `CONTINUUM_PY` and `CONTINUUM_JS` override their corresponding setting independently. `eval.tools.enabled` defaults to `false`; turning it on adds the `tools` spawn fields and kernel-defined-tool guidance.
 
 The tool's session-scoped schema lists only enabled runtimes. If Python preflight fails while another runtime is enabled, `eval` remains available for that runtime and a `py` call reports a Python-backend availability error with enabled alternatives.
 
@@ -169,7 +169,7 @@ Python prelude helpers include `agent(prompt, *, agent=None, label=None, schema=
 
 Images from `tool.<name>()` attach to the Eval result when the call returns, even without printing, and the returned dictionary's `images` field holds only a placeholder.
 
-The runner accepts a `{"type": "tool", "id", "op": "describe"|"call", ...}` request alongside cell requests. It is served on a dedicated daemon thread (POSIX; between cells on Windows) against the kernel's `__omp_tools__` registry, replies with a `reply` frame (`{ok, tools, missing}` or `{ok, value}`), and reports a raising tool as an `error` frame without touching the running cell. See [Eval tool](./tools/eval.md) for the caller-facing contract.
+The runner accepts a `{"type": "tool", "id", "op": "describe"|"call", ...}` request alongside cell requests. It is served on a dedicated daemon thread (POSIX; between cells on Windows) against the kernel's `__continuum_tools__` registry, replies with a `reply` frame (`{ok, tools, missing}` or `{ok, value}`), and reports a raising tool as an `error` frame without touching the running cell. See [Eval tool](./tools/eval.md) for the caller-facing contract.
 
 ## Execution flow and cancellation/timeout
 
@@ -187,7 +187,7 @@ By default, a cell still running after 60 seconds returns a job ID and continues
 
 On abort/timeout:
 
-- The host writes `{"type":"interrupt","id":…}` naming the cell, then interrupts it. On POSIX it sends `kill("SIGINT")` to the runner subprocess. On Windows, where Bun's `kill("SIGINT")` terminates the process, it sets a named auto-reset event (passed to the runner as `PI_PYTHON_INTERRUPT_EVENT`) that a runner thread turns into an in-process `SIGINT`.
+- The host writes `{"type":"interrupt","id":…}` naming the cell, then interrupts it. On POSIX it sends `kill("SIGINT")` to the runner subprocess. On Windows, where Bun's `kill("SIGINT")` terminates the process, it sets a named auto-reset event (passed to the runner as `CONTINUUM_PYTHON_INTERRUPT_EVENT`) that a runner thread turns into an in-process `SIGINT`.
 - The runner's exec-time signal handler raises `KeyboardInterrupt` inside the user code.
 - Result includes `cancelled=true`; a kernel timeout is annotated as `[timed out after <n>s; kernel interrupted, state kept]`, or `[timed out after <n>s; kernel killed, state gone]` when the kernel ignored the interrupt.
 - Between requests the runner installs `SIG_IGN` for SIGINT so a stray cancel does not tear down the kernel.
@@ -248,8 +248,8 @@ Output is streamed through `OutputSink` in `packages/coding-agent/src/tools/stre
 
 ## Operational troubleshooting
 
-- **Python backend not available** — Check `eval.py`, `PI_PY`, and that `python`/`python3` is on PATH. If another backend is enabled, use its advertised language token.
-- **No working Python** — Install a modern Python 3 interpreter, configure `python.interpreter`, or place a compatible venv at the managed Python path (default `~/.omp/python-env`). `continuum setup python --check` reports the resolved interpreter.
+- **Python backend not available** — Check `eval.py`, `CONTINUUM_PY`, and that `python`/`python3` is on PATH. If another backend is enabled, use its advertised language token.
+- **No working Python** — Install a modern Python 3 interpreter, configure `python.interpreter`, or place a compatible venv at the managed Python path (default `~/.continuum/python-env`). `continuum setup python --check` reports the resolved interpreter.
 - **Execution hangs then times out** — Increase `timeout` for legitimate work or set it to `0` to disable the watchdog. For stuck native code, cancellation sends `SIGINT` first and then escalates; session mode recreates the kernel on the next request if it had to be killed.
 - **Memory grows during a long session** — In `session` mode, top-level Python values stay in the retained subprocess. Output truncation and shadow-snapshot limits do not bound its live memory, and there is no automatic memory limit or warning. Use `%whos` to inspect retained names and `del name` for values no longer needed. To release the interpreter's memory, save any state you need, wait for active cells to finish, then run a new eval call with `reset: true` (for example, `{"language":"py","code":"print('ready')","reset":true}`). Reset discards user-defined Python globals and may interrupt other work sharing that kernel.
 - **stdin/input prompts in Python code** — `input()` is not supported; pass data programmatically.
@@ -257,7 +257,7 @@ Output is streamed through `OutputSink` in `packages/coding-agent/src/tools/stre
 
 ## Relevant environment variables
 
-- `PI_PY` / `PI_JS` — per-backend exposure overrides
-- `PI_PYTHON_SKIP_CHECK=1` — bypass Python preflight/warm checks
-- `PI_PYTHON_INTEGRATION=1` — enable gated integration tests that spawn a real Python
-- `PI_PYTHON_IPC_TRACE=1` — log NDJSON frames exchanged with the runner subprocess
+- `CONTINUUM_PY` / `CONTINUUM_JS` — per-backend exposure overrides
+- `CONTINUUM_PYTHON_SKIP_CHECK=1` — bypass Python preflight/warm checks
+- `CONTINUUM_PYTHON_INTEGRATION=1` — enable gated integration tests that spawn a real Python
+- `CONTINUUM_PYTHON_IPC_TRACE=1` — log NDJSON frames exchanged with the runner subprocess

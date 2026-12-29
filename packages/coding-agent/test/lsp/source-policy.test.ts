@@ -3,10 +3,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { configCache, getConfig, loadConfig, resolveCommand } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { configCache, getConfig, loadConfig, resolveCommand } from "@swcstudio/continuum-coding-agent/lsp/config";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-const LOCAL_COMMAND = "omp-test-source-policy-ls";
+const LOCAL_COMMAND = "continuum-test-source-policy-ls";
 
 describe("LSP source policy", () => {
 	let tempDir: TempDir | undefined;
@@ -17,11 +17,11 @@ describe("LSP source policy", () => {
 	});
 
 	async function project(command: string): Promise<string> {
-		tempDir = TempDir.createSync("omp-lsp-source-policy-");
+		tempDir = TempDir.createSync("continuum-lsp-source-policy-");
 		const root = tempDir.path();
 		const server = { command, fileTypes: [".xyz"], rootMarkers: ["package.json"] };
 		await Bun.write(path.join(root, "lsp.json"), JSON.stringify({ servers: { "cwd-ls": server } }));
-		await Bun.write(path.join(root, ".omp", "lsp.json"), JSON.stringify({ servers: { "dir-ls": server } }));
+		await Bun.write(path.join(root, ".continuum", "lsp.json"), JSON.stringify({ servers: { "dir-ls": server } }));
 		await Bun.write(path.join(root, "package.json"), "{}");
 		await Bun.write(path.join(root, "node_modules", ".bin", LOCAL_COMMAND), "");
 		return root;
@@ -75,7 +75,7 @@ describe("LSP source policy", () => {
 	test.skipIf(process.platform === "win32")(
 		"reloading the config finds a server installed on PATH since the last load",
 		async () => {
-			const command = "omp-test-installed-later-ls";
+			const command = "continuum-test-installed-later-ls";
 			const root = await project(command);
 			const binDir = path.join(root, "global-bin");
 			fs.mkdirSync(binDir);

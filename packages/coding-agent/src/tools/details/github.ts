@@ -1,8 +1,8 @@
 import { sanitizeDisplayLine } from "../../extensibility/inventory/display-text";
 import { formatShortSha, pushLine } from "../gh-format";
 import type { OutputMeta } from "../output-meta-format";
-import type { IsoBackendKind } from "@oh-my-pi/pi-natives";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { IsoBackendKind } from "@swcstudio/continuum-natives";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const FAILURE_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 

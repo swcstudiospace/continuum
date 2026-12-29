@@ -1,5 +1,5 @@
 /**
- * Terminal look of the todo HUD (`col` `omp.hud.todo`): a blank row, a bold
+ * Terminal look of the todo HUD (`col` `continuum.hud.todo`): a blank row, a bold
  * accent `TODO`, then the stage window one cell in on a spine. Each stage
  * block opens with `├─ ` and continues with `│  `; stage titles are bold
  * accent (active) or muted, with a dim ` · done/total`; tasks hang off dim
@@ -12,15 +12,15 @@
  * `todoCompactLine` is the folded form the status row docks right on short
  * terminals: `TODO 2/5 · ☐ next task`.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { terminalPaddingX } from "../terminal-padding";
 import type { TodoItem } from "../../../tools/details/todo";
 import { moreStages, nextTodo, type TodoHudModel, type TodoWindow } from "../../dock/todo";
 import { termOf } from "../messages/fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cells of the closing tail (hook plus horizontals). */
 const TAIL = 6;
@@ -153,4 +153,4 @@ function paintTodoHud(node: UiNode, cx: PaintContext): Block {
 	return { rows: todoHudRows(cx.theme, view, cx.width) };
 }
 
-defineRolePainter("col", "omp.hud.todo", paintTodoHud);
+defineRolePainter("col", "continuum.hud.todo", paintTodoHud);

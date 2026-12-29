@@ -3,11 +3,11 @@ import { type ChildProcess, execSync, spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { __resetVertexTokenCache } from "@oh-my-pi/pi-ai/providers/google-auth";
-import { complete, stream } from "@oh-my-pi/pi-ai/stream";
+import { type } from "@swcstudio/continuum-schema";
+import { Effort } from "@swcstudio/continuum-ai";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { __resetVertexTokenCache } from "@swcstudio/continuum-ai/providers/google-auth";
+import { complete, stream } from "@swcstudio/continuum-ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -16,10 +16,10 @@ import type {
 	OptionsForApi,
 	Tool,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { $which } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { $which } from "@swcstudio/continuum-utils";
 import { removeWithRetries } from "../../utils/src/temp";
 import { withEnv } from "./helpers";
 import { e2eApiKey, resolveApiKey } from "./oauth";
@@ -410,7 +410,7 @@ describe("google-vertex env auth", () => {
 	});
 
 	it("routes impersonated_service_account ADC through IAM to the Vertex request", async () => {
-		const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-vertex-impersonation-"));
+		const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-vertex-impersonation-"));
 		const adcPath = path.join(tmpDir, "impersonated-adc.json");
 		const iamUrl =
 			"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/target@project.iam.gserviceaccount.com:generateAccessToken";
@@ -721,8 +721,8 @@ describe("Generate E2E Tests", () => {
 		);
 	});
 
-	// Ollama tests require PI_LOCAL_LLM=1 and ollama installed
-	const ollamaInstalled = !!Bun.env.PI_LOCAL_LLM && !!$which("ollama");
+	// Ollama tests require CONTINUUM_LOCAL_LLM=1 and ollama installed
+	const ollamaInstalled = !!Bun.env.CONTINUUM_LOCAL_LLM && !!$which("ollama");
 	let ollamaModel: Model<"openai-completions"> | undefined;
 	let ollamaProcess: ChildProcess | null = null;
 	const ollama = { apiKey: "test" };

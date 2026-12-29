@@ -66,11 +66,11 @@ import type {
 	UsageLimit,
 	UsageReport,
 	UsageResetCreditDetail,
-} from "@oh-my-pi/pi-ai";
-import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
+} from "@swcstudio/continuum-ai";
+import { matchesUsageAccount } from "@swcstudio/continuum-ai/auth/usage-report";
 import type { ResetAutoRedeemMode, ResetWindow, ResetWindowModes } from "./settings";
 import { reportMatchesActiveAccount } from "../slash-commands/helpers/active-oauth-account";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** A chat window counts as exhausted at `usedFraction >= 0.999` (used_percent >= 99.9). */
 export const WINDOW_EXHAUSTED_MIN_FRACTION = 0.999;

@@ -7,7 +7,7 @@
 import type { SpotlightReason } from "../../tools/details/spotlight";
 import { alignedTo, bump, noteWhy, type Run, shifted } from "./run";
 import { type LineRun, readCall, rebasePeaks, type SourcePeak } from "./view";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shorter logs are shown as printed. */
 const MIN_LINES = 40;

@@ -3,12 +3,12 @@
  * every change), the copy status, the native scroll requests, and the
  * terminal frame (scroll position, follow-tail) the viewer paints in.
  */
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { type Accessor, signal } from "@oh-my-pi/pi-tui";
-import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspScrollBy } from "@oh-my-pi/pi-wire";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import { type Accessor, signal } from "@swcstudio/continuum-tui";
+import { stripControl } from "@swcstudio/continuum-tui/text/sanitize";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspScrollBy } from "@swcstudio/continuum-wire";
 import {
 	formatRawSseIsoTime,
 	type RawSseDebugRecord,
@@ -18,7 +18,7 @@ import {
 } from "../../../debug/raw-sse-buffer";
 import { formatKeyHint } from "../../keys/hints";
 import { ViewerFrameModel } from "../viewer-frame";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** `data:` lines up to this long show as captured; longer JSON payloads are pretty-printed over several `data:` lines. */
 const PRETTY_PRINT_DATA_THRESHOLD = 100;
@@ -219,7 +219,7 @@ export class RawSseViewerModel {
 			lines.push(
 				theme.fg(
 					"warning",
-					`: omp-debug-dropped records=${snapshot.droppedRecords} chars=${snapshot.droppedChars}`,
+					`: continuum-debug-dropped records=${snapshot.droppedRecords} chars=${snapshot.droppedChars}`,
 				),
 				"",
 			);
@@ -229,7 +229,7 @@ export class RawSseViewerModel {
 				lines.push(truncate(line, width));
 			});
 			if (record.kind === "event" && record.truncated) {
-				lines.push(theme.fg("warning", `: omp-debug-event-truncated originalChars=${record.originalChars}`));
+				lines.push(theme.fg("warning", `: continuum-debug-event-truncated originalChars=${record.originalChars}`));
 			}
 			lines.push("");
 		});

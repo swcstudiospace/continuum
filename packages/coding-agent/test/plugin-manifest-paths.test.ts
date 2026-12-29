@@ -3,9 +3,9 @@ import {
 	resolvePluginExtensionPaths,
 	resolvePluginManifestEntries,
 	resolvePluginToolPaths,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-import type { InstalledPlugin, PluginManifest } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
+import type { InstalledPlugin, PluginManifest } from "@swcstudio/continuum-coding-agent/extensibility/plugins/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function plugin(dir: TempDir, entries: Partial<PluginManifest>): InstalledPlugin {
 	const name = "fixture-plugin";
@@ -21,11 +21,11 @@ function plugin(dir: TempDir, entries: Partial<PluginManifest>): InstalledPlugin
 }
 
 it("uses a tools directory's index instead of the declared extension modules", async () => {
-	using dir = TempDir.createSync("omp-manifest-paths-");
+	using dir = TempDir.createSync("continuum-manifest-paths-");
 	const entries = { extensions: ["./ext.ts"], tools: "." };
 	await Bun.write(
 		dir.join("package.json"),
-		JSON.stringify({ name: "fixture-plugin", version: "1.0.0", omp: entries }),
+		JSON.stringify({ name: "fixture-plugin", version: "1.0.0", continuum: entries }),
 	);
 	await Bun.write(dir.join("index.ts"), "export default {};");
 	await Bun.write(dir.join("ext.ts"), "export default function () {};");
@@ -35,7 +35,7 @@ it("uses a tools directory's index instead of the declared extension modules", a
 });
 
 it("reports invalid manifest entries without aborting valid sibling resolution (#19569)", async () => {
-	using dir = TempDir.createSync("omp-manifest-paths-");
+	using dir = TempDir.createSync("continuum-manifest-paths-");
 	await Bun.write(dir.join("index.js"), "export default function () {};");
 	const installed = plugin(dir, { extensions: [{ path: "./index.js" }, null, "./index.js"] as unknown as string[] });
 	expect(resolvePluginManifestEntries(installed, "extensions")).toEqual([
@@ -47,8 +47,11 @@ it("reports invalid manifest entries without aborting valid sibling resolution (
 });
 
 it("does not fall back to an index when authoritative extension entries are missing", async () => {
-	using dir = TempDir.createSync("omp-manifest-paths-");
-	await Bun.write(dir.join("extensions", "package.json"), JSON.stringify({ omp: { extensions: ["./missing.ts"] } }));
+	using dir = TempDir.createSync("continuum-manifest-paths-");
+	await Bun.write(
+		dir.join("extensions", "package.json"),
+		JSON.stringify({ continuum: { extensions: ["./missing.ts"] } }),
+	);
 	await Bun.write(dir.join("extensions", "index.ts"), "export default function () {};");
 	const installed = plugin(dir, { extensions: ["./extensions"] });
 	expect(resolvePluginManifestEntries(installed, "extensions")).toEqual([

@@ -1,7 +1,14 @@
-import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
-import { STENCIL_SEARCH_URL_ENV, stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { CLIENT_IDENTITY, errorMessage, isRecord, logger, USER_AGENT } from "@oh-my-pi/pi-utils";
-import { STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@oh-my-pi/pi-wire";
+import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@swcstudio/continuum-ai";
+import { STENCIL_SEARCH_URL_ENV, stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import {
+	CLIENT_IDENTITY,
+	PARTNER_USER_AGENT,
+	errorMessage,
+	isRecord,
+	logger,
+	USER_AGENT,
+} from "@swcstudio/continuum-utils";
+import { STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@swcstudio/continuum-wire";
 import { callMCP } from "../../../mcp/json-rpc";
 import { peekStencilAuth, StencilCredential } from "../../../stencil/credential";
 import type { SearchResponse } from "../types";
@@ -19,7 +26,7 @@ import { clampNumResults, recencyAfterDate } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, siteHosts, toSearchSources, withHardTimeout } from "./utils";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 40;
@@ -240,7 +247,7 @@ async function searchWithStencil(
 			Accept: "application/json",
 			"Content-Type": "application/json",
 			Authorization: `Bearer ${token}`,
-			"User-Agent": USER_AGENT,
+			"User-Agent": PARTNER_USER_AGENT,
 			[STENCIL_CLIENT_HEADER]: CLIENT_IDENTITY,
 			...(sessionId && { [STENCIL_SESSION_HEADER]: sessionId }),
 		},

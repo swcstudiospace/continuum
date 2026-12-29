@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import {
 	relayExtensionNotice,
 	UPDATE_RELAY_EXTENSION,
 	waitForRelayExtension,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
 import {
 	DISCARDED_TABS_PROTOCOL_VERSION,
-	isOlderOmpVersion,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+	isOlderContinuumVersion,
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
 
 const LEGACY_EXTENSION_HELLO = {
 	t: "hello",
@@ -248,13 +248,13 @@ describe("relayExtensionNotice", () => {
 	});
 });
 
-describe("isOlderOmpVersion", () => {
-	it("never calls a reported version older than an omp version it cannot rank, so restarts leave that relay alone", () => {
-		expect(isOlderOmpVersion("999.0.0", "18.8.7+build")).toBeFalse();
-		expect(isOlderOmpVersion("999.0.0", "18.8.7-canary-foo")).toBeFalse();
+describe("isOlderContinuumVersion", () => {
+	it("never calls a reported version older than an continuum version it cannot rank, so restarts leave that relay alone", () => {
+		expect(isOlderContinuumVersion("999.0.0", "18.8.7+build")).toBeFalse();
+		expect(isOlderContinuumVersion("999.0.0", "18.8.7-canary-foo")).toBeFalse();
 	});
 
 	it("still counts an unreported version as older than one it cannot rank", () => {
-		expect(isOlderOmpVersion("", "18.8.7+build")).toBeTrue();
+		expect(isOlderContinuumVersion("", "18.8.7+build")).toBeTrue();
 	});
 });

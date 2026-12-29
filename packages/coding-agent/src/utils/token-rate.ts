@@ -4,7 +4,7 @@
  * Lives in `utils/` so neither the render layer nor the vibe runtime has to
  * depend on the other for a pure arithmetic helper.
  */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MIN_DURATION_MS = 100;
 

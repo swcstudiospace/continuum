@@ -1,7 +1,7 @@
 /**
  * Host-side handler for the eval `agent()` helper.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type { AsyncJob, AsyncJobManagerApi } from "../async";
 import type { Settings } from "../config/settings";
 import { MAIN_AGENT_ID } from "../registry/agent-registry";
@@ -24,7 +24,7 @@ import { ToolError } from "../tools/tool-errors";
 import { assertEvalSpawnBudget } from "./budget-bridge";
 import { agentSnapshot, type EvalHandleSnapshot } from "./handle-bridge";
 import type { JsStatusEvent } from "./js/shared/types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Synthetic bridge name reserved for the `agent()` helper across both runtimes. */
 export const EVAL_AGENT_BRIDGE_NAME = "__agent__";

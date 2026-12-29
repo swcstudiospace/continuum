@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type {
 	BankProfileResponse,
 	CreateBankOptions,
@@ -10,15 +10,18 @@ import type {
 	RetainBatchOptions,
 	RetainOptions,
 	RetainResponse,
-} from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { HindsightOperationTracker, type OperationPollOptions } from "@oh-my-pi/pi-coding-agent/hindsight/operations";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import type { HindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import type { OutboxEvent } from "@oh-my-pi/pi-coding-agent/hindsight/outbox";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { SHUTDOWN_CONSOLIDATE_BUDGET_MS } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
+} from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import {
+	HindsightOperationTracker,
+	type OperationPollOptions,
+} from "@swcstudio/continuum-coding-agent/hindsight/operations";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import type { HindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import type { OutboxEvent } from "@swcstudio/continuum-coding-agent/hindsight/outbox";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { SHUTDOWN_CONSOLIDATE_BUDGET_MS } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
 
 import { hindsightConfig } from "./helpers/Ucodingagen27";
 
@@ -162,7 +165,7 @@ function makeHarness(overrides: Partial<HindsightConfig> = {}, aliasOf?: Hindsig
 			let files: string[];
 			try {
 				files = (await fs.readdir(root, { recursive: true }))
-					.filter(name => /omp-retain-[a-f0-9]{32}\.json$/.test(name) && !name.startsWith("quarantine"))
+					.filter(name => /continuum-retain-[a-f0-9]{32}\.json$/.test(name) && !name.startsWith("quarantine"))
 					.map(name => path.join(root, name));
 			} catch {
 				return [];
@@ -438,10 +441,10 @@ describe("Hindsight retain at session end", () => {
 		expect(h.client.calls[0].options?.documentId).toBe("sess");
 		const pending = await h.events();
 		expect(pending).toHaveLength(1);
-		expect(pending[0].id).toMatch(/^omp-retain-[a-f0-9]{32}$/);
+		expect(pending[0].id).toMatch(/^continuum-retain-[a-f0-9]{32}$/);
 		expect(pending[0].documentId).toBe("sess");
 		expect(pending[0].content).toContain("question 1");
-		expect(pending[0].context).toBe("omp");
+		expect(pending[0].context).toBe("continuum");
 		expect(pending[0].sessionId).toBe("sess");
 	});
 
@@ -505,7 +508,7 @@ describe("Hindsight retain at session end", () => {
 			sessionId: "sess",
 			documentId: "sess-1-1",
 			content: "newer snapshot",
-			context: "omp",
+			context: "continuum",
 			tags: [],
 			timestamp: new Date(),
 		});

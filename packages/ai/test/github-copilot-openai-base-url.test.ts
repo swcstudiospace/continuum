@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { clearCopilotIntegrationCache } from "@oh-my-pi/pi-ai/providers/github-copilot-headers";
-import { stream } from "@oh-my-pi/pi-ai/stream";
-import type { Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { clearCopilotIntegrationCache } from "@swcstudio/continuum-ai/providers/github-copilot-headers";
+import { stream } from "@swcstudio/continuum-ai/stream";
+import type { Context, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { captureFetch, copilotModel, jsonResponse, sse, unauthorized } from "./helpers/tai10-copilot";
 
 afterEach(() => clearCopilotIntegrationCache());

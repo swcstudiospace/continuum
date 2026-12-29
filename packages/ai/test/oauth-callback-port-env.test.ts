@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { CompiledCallback } from "@oh-my-pi/pi-catalog/compat/types";
+import type { CompiledCallback } from "@swcstudio/continuum-catalog/compat/types";
 import { BROKER_CALLBACK_PORT_ENV, resolveCallbackOptions } from "../src/registry/engine/oauth-code";
 
-const ENV = "PI_ANTHROPIC_OAUTH_CALLBACK_PORT";
+const ENV = "CONTINUUM_ANTHROPIC_OAUTH_CALLBACK_PORT";
 const callback: CompiledCallback = {
 	port: 54545,
 	portEnv: ENV,

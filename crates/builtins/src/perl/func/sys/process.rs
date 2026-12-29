@@ -11,7 +11,7 @@ use super::{READ, fail, interruptible, list, one, set_io_errno, topic, warn_on};
 
 pub(super) fn child_id(interp: &mut Interp<'_>) -> i32 {
 	let mut id = interp.sys.last_child_id.checked_sub(1).filter(|id| *id > 0).unwrap_or(i32::MAX);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(interp.sys.children.contains_key(&id)) {
 			return Some(());
 		} id = id.checked_sub(1).filter(|id| *id > 0).unwrap_or(i32::MAX);
@@ -85,7 +85,7 @@ fn wait_system(interp: &mut Interp<'_>, child: crate::host::RunningCommand) -> P
 	let child = PipeChild::new(id, child, Some(cancel));
 	let mut pause = Duration::from_micros(200);
 	// The error side also says whether the still-running child stays waitable.
-	let waited = omp_continuum::unfold(|| {
+	let waited = continuum_kernel::unfold(|| {
 		if let Some(status) = child.status(false) { return Some(Ok(status)); }
 		if interp.is_cancelled() { return Some(Err((Flow::Cancelled, false))); }
 		if let Err(flow) = interp.poll_alarm() { return Some(Err((flow, true))); }
@@ -131,7 +131,7 @@ fn records(mut str: PStr, sep: RecordSep) -> Vec<Value> {
 		RecordSep::Text(_) | RecordSep::Paragraph => {
 			let mut out = Vec::new();
 			let mut tail = bytes;
-			omp_continuum::unfold(|| match tail.iter().position(|b| *b != b'\n') {
+			continuum_kernel::unfold(|| match tail.iter().position(|b| *b != b'\n') {
 				Some(start) => {
 				tail = &tail[start..];
 				let end = memchr::memmem::find(tail, b"\n\n").map_or(tail.len(), |n| n + 2);
@@ -250,7 +250,7 @@ fn child_warning(interp: &mut Interp<'_>, name: &[u8], err: &io::Error) {
 fn wait(interp: &mut Interp<'_>, id: i32, flags: i32) -> PResult<Ret> {
 	// A Host command may be an in-process utility and therefore have no OS
 	// PID; pipe opens return an interpreter-owned id in either case.
-	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let mut exists = false;
 		let mut complete = None;
 		let _ = IntoIterator::into_iter(&interp.sys.children).try_for_each(|(&candidate, child)| {
@@ -309,7 +309,7 @@ fn kill(interp: &mut Interp<'_>, vals: &[Value]) -> PResult<Ret> {
 			matches!(p, -1 | 0) || p == -shell_group || p == parent || p == -parent || parent_group.is_some_and(|g| p == -g)
 		};
 		let mut n = 0;
-		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(targets), |pid| -> PResult<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(targets), |pid| -> PResult<std::ops::ControlFlow<_>> {
 			if !pid.looks_like_number() { return Ok(std::ops::ControlFlow::Break(())); }
 			let p = pid.to_i64() as i32;
 			if let Some(child) = interp.sys.children.get(&p) {

@@ -1,5 +1,5 @@
 /**
- * Terminal look of the welcome card (`omp.welcome`, `src/ui/welcome/welcome.tsx`).
+ * Terminal look of the welcome card (`continuum.welcome`, `src/ui/welcome/welcome.tsx`).
  *
  * Content keeps a column clear on each side and centers in the full width:
  * - the gradient mark with the half-block `continuum` wordmark beside it and
@@ -13,15 +13,15 @@
  *
  * While the intro runs the mark follows the terminal clock.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, spaces, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { ColorDepth } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspText } from "@swcstudio/continuum-wire";
 import { INTRO_MS, introMark, MARK_WIDTH, WORDMARK, WORDMARK_WIDTH } from "../../welcome/logo";
 import { updatePercent, updateTone, type VersionUpdate, type WelcomeLook } from "../../welcome/welcome";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Columns between the mark and the wordmark. */
 const LOCKUP_GAP = 3;
@@ -145,4 +145,4 @@ function paintWelcome(node: UiNode, cx: PaintContext): Block {
 	return rows.length > 0 ? { rows } : EMPTY_BLOCK;
 }
 
-defineRolePainter("card", "omp.welcome", paintWelcome);
+defineRolePainter("card", "continuum.welcome", paintWelcome);

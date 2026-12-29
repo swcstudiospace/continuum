@@ -59,13 +59,13 @@ pub fn zselect(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut outarray = BString::from("reply");
 	let mut outhash: Option<BString> = None;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(word) => {
 			let arg = word.clone();
 			if arg.first() == Some(&b'-') {
 				let mut p = 1;
 				if let std::ops::ControlFlow::Break(value) =
-					omp_continuum::unfold(|| match arg.get(p) {
+					continuum_kernel::unfold(|| match arg.get(p) {
 						Some(&c) => {
 							match c {
 								b'a' | b'A' => {

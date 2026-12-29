@@ -1,15 +1,15 @@
 /**
- * `omp zsh|bash|sh [args...]`: the shell engine as a process shell, run
+ * `continuum zsh|bash|sh [args...]`: the shell engine as a process shell, run
  * in this process through the native `runShellMain`.
  *
- * The argv after `omp` reaches the shell untouched (`omp zsh --help`, `-c`,
+ * The argv after `continuum` reaches the shell untouched (`continuum zsh --help`, `-c`,
  * `-i`, `-l`, `--emulate`, scripts), its first word becoming the shell's
  * `argv[0]` (which picks the dialect). `cli.ts` dispatches here before the
  * command framework loads; the registered `zsh`/`bash`/`sh` commands exist
- * for `omp --help` and the generated completions.
+ * for `continuum --help` and the generated completions.
  */
 
-/** The shells `omp` runs natively, by command word. */
+/** The shells `continuum` runs natively, by command word. */
 export const NATIVE_SHELLS: Readonly<Record<string, true>> = { zsh: true, bash: true, sh: true };
 
 /** Whether `word` (the first argv word) names a native shell. */
@@ -23,6 +23,6 @@ export function isNativeShell(word: string | undefined): word is string {
  */
 export async function runNativeShell(argv: string[]): Promise<never> {
 	// Command boundary: only the shell path loads the native addon here.
-	const { runShellMain } = await import("@oh-my-pi/pi-natives");
+	const { runShellMain } = await import("@swcstudio/continuum-natives");
 	process.exit(runShellMain(argv));
 }

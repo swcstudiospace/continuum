@@ -1,4 +1,4 @@
-import { sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
+import { sanitizeText, untilAborted } from "@swcstudio/continuum-utils";
 import type { ElementHandle, ElementScreenshotOptions, Frame, Page } from "puppeteer-core";
 import { redactUrlForLog } from "../../utils/redact-url";
 import { PREVIEW_LIMITS, shortenPath, TRUNCATE_LENGTHS } from "../../utils/render-utils";
@@ -33,7 +33,7 @@ import {
 	diffAriaSnapshot,
 } from "./snapshot-plus";
 import { optionalSelectorArgs, pressArgs } from "./tab-arguments";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** JSON-safe metadata for one document frame. */
 export interface BrowserFrameInfo {

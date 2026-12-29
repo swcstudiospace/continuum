@@ -1,8 +1,8 @@
-/** Children layout the frameless overlays (`omp.app.screen`, `omp.sheet.bare`) share. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { padTo } from "@oh-my-pi/pi-tui/text/width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+/** Children layout the frameless overlays (`continuum.app.screen`, `continuum.sheet.bare`) share. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { padTo } from "@swcstudio/continuum-tui/text/width";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Painted children stacked top to bottom, hits and cursor in the stack's coordinates. */
 export interface StackedChildren {

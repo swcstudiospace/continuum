@@ -2,10 +2,10 @@
  * Get the API key or OAuth token for a provider.
  */
 
-import { PROVIDER_REGISTRY } from "@oh-my-pi/pi-ai";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
-import { getActiveProfile } from "@oh-my-pi/pi-utils/dirs";
+import { PROVIDER_REGISTRY } from "@swcstudio/continuum-ai";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
+import { getActiveProfile } from "@swcstudio/continuum-utils/dirs";
 import { tokenHelp as commandHelp } from "../cli/command-help";
 import { isAuthenticated, ModelRegistry } from "../config/model-registry";
 import { refreshStoredManagedMcpOAuthCredential } from "../mcp/oauth-credentials";
@@ -13,7 +13,7 @@ import { isManagedMCPOAuthCredentialId, mcpOAuthCredentialProfile } from "../mcp
 import { discoverAuthStorage } from "../sdk";
 import type { AuthStorage } from "../session/auth-storage";
 import { getAvailableAuthMethods } from "../web/search/providers/perplexity-auth";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 async function resolveManagedMcpOAuthToken(
 	authStorage: AuthStorage,

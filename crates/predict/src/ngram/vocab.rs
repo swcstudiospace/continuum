@@ -68,7 +68,7 @@ impl Vocab {
 	fn slot(&self, word: &str) -> usize {
 		let mask = self.index.len() - 1;
 		let mut at = (hash_str(word) >> self.shift) as usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let id = self.index[at];
 			if id == NO_ID || self.word(id) == word {
 				return Some(at);
@@ -129,7 +129,7 @@ impl Vocab {
 	/// Base id range `[lo, hi)` of the words starting with `prefix`.
 	pub fn base_range(&self, prefix: &str) -> (usize, usize) {
 		let (mut lo, mut hi) = (0, self.base);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if lo >= hi {
 				return Some(());
 			}
@@ -142,7 +142,7 @@ impl Vocab {
 			None
 		});
 		let (mut a, mut b) = (lo, self.base);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if a >= b {
 				return Some(());
 			}
@@ -172,7 +172,7 @@ impl Vocab {
 		next.text.reserve(self.text.len());
 		next.ends.reserve(self.len());
 		let (mut a, mut b) = (0usize, 0usize);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(a < self.base || b < self.overflow.len()) {
 				return Some(());
 			}

@@ -2,10 +2,10 @@
  * Tab screenshots for the panel: the visible viewport, or a region or element the user picks with the overlay,
  * cropped from the viewport capture. The overlay is hidden around every capture so it never shows in the image.
  */
-import type { ImageContent } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-wire";
 import type { Capture, PickResult, Rect, Size } from "../messages";
 import { overlay } from "./overlay-host";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A PNG with its pixel size. */
 export interface Png {
@@ -83,13 +83,13 @@ async function captureCropped(windowId: number, rect: Rect, viewport: Size): Pro
 async function withOverlayHidden<T>(tabId: number, capture: () => Promise<T>): Promise<T> {
 	// Only a running overlay can show in the image; hiding injects nothing where none runs.
 	const hidden = await chrome.tabs
-		.sendMessage(tabId, { omp: "overlay", op: "hide" }, { frameId: 0 })
+		.sendMessage(tabId, { continuum: "overlay", op: "hide" }, { frameId: 0 })
 		.then(() => true)
 		.catch(() => false);
 	try {
 		return await capture();
 	} finally {
-		if (hidden) await chrome.tabs.sendMessage(tabId, { omp: "overlay", op: "show" }, { frameId: 0 }).catch(() => {});
+		if (hidden) await chrome.tabs.sendMessage(tabId, { continuum: "overlay", op: "show" }, { frameId: 0 }).catch(() => {});
 	}
 }
 
@@ -99,7 +99,7 @@ export async function captureTab(tabId: number, mode: "viewport" | "region" | "e
 	// Chrome captures only the active tab of a window.
 	if (!tab.active) await chrome.tabs.update(tabId, { active: true });
 	const pick =
-		mode === "viewport" ? null : await overlay<PickResult | null>(tabId, { omp: "overlay", op: "pick", mode });
+		mode === "viewport" ? null : await overlay<PickResult | null>(tabId, { continuum: "overlay", op: "pick", mode });
 	if (mode !== "viewport" && !pick) return null;
 	const png = await withOverlayHidden(tabId, () =>
 		pick && pick.kind !== "viewport"

@@ -1,22 +1,22 @@
 /**
- * The dialect of Stencil Cloud's `/v1/realtime` voice calls (Grok Voice), adapted to omp's live events
+ * The dialect of Stencil Cloud's `/v1/realtime` voice calls (Grok Voice), adapted to continuum's live events
  * ({@link LiveServerEvent}) and messages ({@link LiveClientMessage}).
  *
  * Unlike GPT-Live, the model is turn-based, has no delegation of its own and answers faster than real time.
  * So the coding agent is a function tool ({@link DELEGATE_TOOL}), whatever the voice has to relay waits for a
  * moment nobody speaks, and an answer's turn ends when the speaker has played it, not when it arrived.
  */
-import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt } from "@swcstudio/continuum-utils";
 import delegateToolDescription from "./prompts/voice-delegate-tool.md" with { type: "text" };
 import voiceSessionTemplate from "./prompts/voice-session.md" with { type: "text" };
 import type { LiveClientMessage, LiveInitialItem, LiveServerEvent } from "./protocol";
 import { STENCIL_LIVE_LABEL, stencilLiveErrorMessage } from "./public-protocol";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The voice model Stencil Cloud serves on `/v1/realtime`. */
 export const STENCIL_VOICE_MODEL = "xai/grok-voice-3.0" as const;
 
-/** Voices of {@link STENCIL_VOICE_MODEL}; the first is omp's default. */
+/** Voices of {@link STENCIL_VOICE_MODEL}; the first is continuum's default. */
 export const GROK_VOICES = [
 	"eve",
 	"altair",
@@ -54,13 +54,13 @@ export const DELEGATE_TOOL = "delegate";
 /** The audio of both directions: raw Opus packets, one per event. */
 const OPUS_FORMAT = { type: "audio/opus", rate: 24_000 } as const;
 
-/** How long a committed user turn may stay unanswered before omp's own updates stop waiting for the answer. */
+/** How long a committed user turn may stay unanswered before continuum's own updates stop waiting for the answer. */
 const REPLY_WAIT_MS = 3_000;
 
 /** How often a playing answer is checked for its end. */
 const PLAYBACK_POLL_MS = 100;
 
-/** Client events omp sends on a voice call. */
+/** Client events continuum sends on a voice call. */
 export type VoiceClientEvent =
 	| { type: "session.update"; session: VoiceSession }
 	| { type: "input_audio_buffer.append"; audio: string }
@@ -94,7 +94,7 @@ export interface VoiceSession {
 	tool_choice: "auto";
 }
 
-/** `live.voice` as a Grok voice: its id in any case, else omp's default (the setting may name a GPT-Live voice). */
+/** `live.voice` as a Grok voice: its id in any case, else continuum's default (the setting may name a GPT-Live voice). */
 export function grokVoice(wanted: string | undefined): string {
 	const id = wanted?.trim().toLowerCase();
 	return GROK_VOICES.find(voice => voice === id) ?? GROK_VOICES[0];
@@ -156,7 +156,7 @@ export function opusPacketMs(packet: Uint8Array): number {
 	return frames * opusFrameMs(toc >> 3);
 }
 
-/** What {@link VoiceCallAdapter} drives: the call's socket, its speaker and omp's live events. */
+/** What {@link VoiceCallAdapter} drives: the call's socket, its speaker and continuum's live events. */
 export interface VoiceCallHost {
 	send(event: VoiceClientEvent): void;
 	/** Queues one Opus packet for the speaker. */
@@ -192,7 +192,7 @@ function delegatedRequest(args: unknown): string {
 	return typeof parsed?.request === "string" ? parsed.request.trim() : "";
 }
 
-/** Turns a voice call's server events into omp's and omp's messages into the call's. */
+/** Turns a voice call's server events into continuum's and continuum's messages into the call's. */
 export class VoiceCallAdapter {
 	readonly #host: VoiceCallHost;
 	/** Answers not yet played to their end, oldest first. */
@@ -292,7 +292,7 @@ export class VoiceCallAdapter {
 		}
 	}
 
-	/** Sends omp's `message`; a message the dialect has no form for throws. */
+	/** Sends continuum's `message`; a message the dialect has no form for throws. */
 	send(message: LiveClientMessage): void {
 		switch (message.type) {
 			case "delegation.context.append":

@@ -1,4 +1,4 @@
-import type { CommandMetadata } from "@oh-my-pi/pi-utils/cli";
+import type { CommandMetadata } from "@swcstudio/continuum-utils/cli";
 
 export const acpHelp = {
 	description: "Run Continuum as an ACP (Agent Client Protocol) server over stdio",
@@ -30,7 +30,7 @@ export const benchHelp = {
 		"Benchmark models: TTFT/prefill vs decode throughput with p50/p95, across chat, prefill, generation, and prompt-cache workloads, or single-user vs parallel load (--detailed)",
 } satisfies CommandMetadata;
 
-/** Root help description for managing omp's Chrome extension and relay. */
+/** Root help description for managing continuum's Chrome extension and relay. */
 export const browserRelayHelp = {
 	description:
 		"Install or sync the Continuum Chrome extension (its native host serves the browser relay), or restart Chrome without its debugging infobar",
@@ -65,7 +65,7 @@ export const configHelp = { description: "Manage configuration settings" } satis
 
 export const debugHelp = {
 	description:
-		"Profile, dump a report bundle, or collect memory stats of a running Continuum from another terminal (SIGUSR2; results in ~/.omp/reports). Signals only a Continuum session that advertises the handler in ~/.omp/debug/<pid>.ready. The target's main event loop must come back to answer: a wedged main thread cannot",
+		"Profile, dump a report bundle, or collect memory stats of a running Continuum from another terminal (SIGUSR2; results in ~/.continuum/reports). Signals only a Continuum session that advertises the handler in ~/.continuum/debug/<pid>.ready. The target's main event loop must come back to answer: a wedged main thread cannot",
 } satisfies CommandMetadata;
 
 export const dryBalanceHelp = {
@@ -124,7 +124,7 @@ export const modelsHelp = { description: "List, search, and refresh available mo
 
 export const pluginHelp = { description: "Manage plugins (install, uninstall, list, etc.)" } satisfies CommandMetadata;
 
-/** Help shared by the command registry and `omp mv --help`. */
+/** Help shared by the command registry and `continuum mv --help`. */
 export const mvHelp = {
 	description: "Move a folder and its Continuum sessions, prompt history, and recaps",
 } satisfies CommandMetadata;
@@ -183,7 +183,7 @@ const NATIVE_SHELL_DESCRIPTIONS = {
 	sh: "Run a POSIX sh on the built-in shell engine (all arguments go to sh)",
 } as const;
 
-/** `omp zsh|bash|sh`: the whole command line after the word goes to the shell. */
+/** `continuum zsh|bash|sh`: the whole command line after the word goes to the shell. */
 export function nativeShellHelp(name: keyof typeof NATIVE_SHELL_DESCRIPTIONS) {
 	return {
 		description: NATIVE_SHELL_DESCRIPTIONS[name],

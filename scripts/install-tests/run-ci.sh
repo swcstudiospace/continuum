@@ -23,17 +23,17 @@ section() {
 }
 
 smoke_cli() {
-   local omp_bin="$1"
+   local continuum_bin="$1"
    local runtime_dir
    runtime_dir="$(mktemp -d "$WORK_DIR/compiled-runtime.XXXXXX")"
-   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$omp_bin" --version
-   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$omp_bin" --help >/dev/null
-   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$omp_bin" stats --summary >/dev/null
+   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$continuum_bin" --version
+   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$continuum_bin" --help >/dev/null
+   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$continuum_bin" stats --summary >/dev/null
    # Spawns bundled workers and serves the stats dashboard once. Regression
    # probe for #1011/#1027 worker loading and for npm/compiled distributions
    # missing the dashboard assets that `stats --summary` never touches.
-   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$omp_bin" --smoke-test
-   bun "$ROOT_DIR/scripts/install-tests/settings-session.ts" "$omp_bin"
+   XDG_DATA_HOME="$runtime_dir/xdg" HOME="$runtime_dir/home" "$continuum_bin" --smoke-test
+   bun "$ROOT_DIR/scripts/install-tests/settings-session.ts" "$continuum_bin"
 }
 
 find_tarball() {
@@ -57,7 +57,7 @@ align_native_manifest() {
    local candidate_version
    local candidates=()
    shopt -s nullglob
-   candidates=("$ROOT_DIR"/packages/natives/native/pi_natives.*.node)
+   candidates=("$ROOT_DIR"/packages/natives/native/continuum_natives.*.node)
    shopt -u nullglob
 
    if [ "${#candidates[@]}" -eq 0 ]; then
@@ -83,7 +83,7 @@ align_native_manifest() {
    mv "$WORK_DIR/natives-package.aligned.json" "$NATIVES_PACKAGE"
 }
 section "Binary install smoke"
-if [ "${OMP_INSTALL_TEST_SKIP_NATIVE_BUILD:-0}" != "1" ]; then
+if [ "${CONTINUUM_INSTALL_TEST_SKIP_NATIVE_BUILD:-0}" != "1" ]; then
    bun --cwd=packages/natives run build
 fi
 align_native_manifest
@@ -92,7 +92,7 @@ bun --cwd=packages/coding-agent run build
 BINARY_DIR="$WORK_DIR/binary-bin"
 mkdir -p "$BINARY_DIR"
 cp packages/coding-agent/dist/continuum "$BINARY_DIR/continuum"
-smoke_cli "$BINARY_DIR/omp"
+smoke_cli "$BINARY_DIR/continuum"
 
 section "Source install smoke"
 SOURCE_BUN_HOME="$WORK_DIR/bun-source"
@@ -136,7 +136,7 @@ cp "$natives_pkg_backup" "$ROOT_DIR/packages/natives/package.json"
 # 3. Pack the remaining workspace packages (natives core and coding-agent
 #    handled separately). `collab-web` is private but still packed here so its
 #    prepack build and tarball file list stay release-safe.
-for pkg in utils wire omptype catalog ai mnemopi snapcompact agent tui stats collab-web; do
+for pkg in utils wire schema continuum catalog ai mnemopi snapcompact agent tui stats collab-web; do
    (
       cd "$ROOT_DIR/packages/$pkg"
       bun pm pack --destination "$TARBALL_DIR" --quiet >/dev/null
@@ -144,9 +144,9 @@ for pkg in utils wire omptype catalog ai mnemopi snapcompact agent tui stats col
 done
 
 # 4. Pack the coding agent with its *published* manifest: release swaps
-#    `bin.omp` from `src/cli.ts` to the prepack bundle `dist/cli.js`. The repo
-#    manifest keeps pointing at source so `bun link`/`install.sh --source`
-#    work without a build, so the swap must be reproduced here for the smoke
+#    `bin.continuum` from `src/cli.ts` to the prepack bundle `dist/cli.js`. The repo
+#    manifest keeps pointing at source so `bun link`
+#    works without a build, so the swap must be reproduced here for the smoke
 #    to exercise the bundled worker-host entry the published package ships.
 #    Always restore the working-tree manifest.
 agent_pkg_backup="$WORK_DIR/coding-agent-package.json.orig"
@@ -159,21 +159,21 @@ agent_rc=0
 cp "$agent_pkg_backup" "$ROOT_DIR/packages/coding-agent/package.json"
 [ "$agent_rc" -eq 0 ] || exit "$agent_rc"
 
-utils_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-utils-*.tgz)"
-wire_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-wire-*.tgz)"
-continuum_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-continuum-*.tgz)"
-omptype_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-omptype-*.tgz)"
-natives_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-natives-[0-9]*.tgz)"
-natives_leaf_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-natives-"$host_tag"-*.tgz)"
-catalog_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-catalog-*.tgz)"
-ai_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-ai-*.tgz)"
-mnemopi_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-mnemopi-*.tgz)"
-snapcompact_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-snapcompact-*.tgz)"
-agent_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-agent-core-*.tgz)"
-tui_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-tui-*.tgz)"
-stats_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-omp-stats-*.tgz)"
-coding_agent_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-pi-coding-agent-*.tgz)"
-collab_web_tgz="$(find_tarball "$TARBALL_DIR"/oh-my-pi-collab-web-*.tgz)"
+utils_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-utils-*.tgz)"
+wire_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-wire-*.tgz)"
+continuum_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-kernel-*.tgz)"
+schema_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-schema-*.tgz)"
+natives_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-natives-[0-9]*.tgz)"
+natives_leaf_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-natives-"$host_tag"-*.tgz)"
+catalog_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-catalog-*.tgz)"
+ai_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-ai-*.tgz)"
+mnemopi_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-mnemopi-*.tgz)"
+snapcompact_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-snapcompact-*.tgz)"
+agent_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-agent-core-*.tgz)"
+tui_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-tui-*.tgz)"
+stats_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-stats-*.tgz)"
+coding_agent_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-coding-agent-*.tgz)"
+collab_web_tgz="$(find_tarball "$TARBALL_DIR"/swcstudio-continuum-collab-web-*.tgz)"
 
 TARBALL_APP_DIR="$WORK_DIR/tarball-install"
 mkdir -p "$TARBALL_APP_DIR"
@@ -186,57 +186,57 @@ mkdir -p "$TARBALL_APP_DIR"
    node -e "
 		const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
 		pkg.overrides = {
-			'@oh-my-pi/pi-utils': '$utils_tgz',
-			'@oh-my-pi/pi-wire': '$wire_tgz',
-			'@oh-my-pi/pi-continuum': '$continuum_tgz',
-			'@oh-my-pi/omptype': '$omptype_tgz',
-			'@oh-my-pi/pi-natives': '$natives_tgz',
-			'@oh-my-pi/pi-natives-$host_tag': '$natives_leaf_tgz',
-			'@oh-my-pi/pi-ai': '$ai_tgz',
-			'@oh-my-pi/pi-catalog': '$catalog_tgz',
-			'@oh-my-pi/pi-mnemopi': '$mnemopi_tgz',
-			'@oh-my-pi/snapcompact': '$snapcompact_tgz',
-			'@oh-my-pi/pi-agent-core': '$agent_tgz',
-			'@oh-my-pi/pi-tui': '$tui_tgz',
-			'@oh-my-pi/omp-stats': '$stats_tgz',
-			'@oh-my-pi/pi-coding-agent': '$coding_agent_tgz',
-			'@oh-my-pi/collab-web': '$collab_web_tgz'
+			'@swcstudio/continuum-utils': '$utils_tgz',
+			'@swcstudio/continuum-wire': '$wire_tgz',
+			'@swcstudio/continuum-kernel': '$continuum_tgz',
+			'@swcstudio/continuum-schema': '$schema_tgz',
+			'@swcstudio/continuum-natives': '$natives_tgz',
+			'@swcstudio/continuum-natives-$host_tag': '$natives_leaf_tgz',
+			'@swcstudio/continuum-ai': '$ai_tgz',
+			'@swcstudio/continuum-catalog': '$catalog_tgz',
+			'@swcstudio/continuum-mnemopi': '$mnemopi_tgz',
+			'@swcstudio/continuum-snapcompact': '$snapcompact_tgz',
+			'@swcstudio/continuum-agent-core': '$agent_tgz',
+			'@swcstudio/continuum-tui': '$tui_tgz',
+			'@swcstudio/continuum-stats': '$stats_tgz',
+			'@swcstudio/continuum-coding-agent': '$coding_agent_tgz',
+			'@swcstudio/continuum-collab-web': '$collab_web_tgz'
 		};
 		require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
 	"
 
-   bun add "$utils_tgz" "$wire_tgz" "$omptype_tgz" "$natives_tgz" "$catalog_tgz" "$ai_tgz" "$mnemopi_tgz" "$snapcompact_tgz" "$agent_tgz" "$tui_tgz" "$stats_tgz" "$coding_agent_tgz" "$collab_web_tgz"
+   bun add "$utils_tgz" "$wire_tgz" "$schema_tgz" "$natives_tgz" "$catalog_tgz" "$ai_tgz" "$mnemopi_tgz" "$snapcompact_tgz" "$agent_tgz" "$tui_tgz" "$stats_tgz" "$coding_agent_tgz" "$collab_web_tgz"
    # The platform leaf must arrive through the core's optionalDependencies +
    # override, not as a direct dependency — assert it landed before smoking so a
    # resolution regression is distinguishable from a runtime loader bug.
-   leaf_dir="node_modules/@oh-my-pi/pi-natives-$host_tag"
+   leaf_dir="node_modules/@swcstudio/continuum-natives-$host_tag"
    [ -d "$leaf_dir" ] || {
       echo "Platform leaf package not installed: $leaf_dir"
       exit 1
    }
-   wire_proto="$(bun -e 'import { COLLAB_PROTO } from "@oh-my-pi/pi-wire"; process.stdout.write(String(COLLAB_PROTO));')"
+   wire_proto="$(bun -e 'import { COLLAB_PROTO } from "@swcstudio/continuum-wire"; process.stdout.write(String(COLLAB_PROTO));')"
    [ "$wire_proto" = "3" ] || {
-      echo "Unexpected @oh-my-pi/pi-wire COLLAB_PROTO: $wire_proto"
+      echo "Unexpected @swcstudio/continuum-wire COLLAB_PROTO: $wire_proto"
       exit 1
    }
-   omptype_probe="$(bun -e '
-      import { type } from "@oh-my-pi/omptype";
-      import { Type } from "@oh-my-pi/omptype/typebox";
-      const root = type({ name: "string", enabled: "boolean = false" }).assert({ name: "omp" });
+   schema_probe="$(bun -e '
+      import { type } from "@swcstudio/continuum-schema";
+      import { Type } from "@swcstudio/continuum-schema/typebox";
+      const root = type({ name: "string", enabled: "boolean = false" }).assert({ name: "continuum" });
       const typebox = Type.Object({ name: Type.String() }).assert({ name: "tb" });
       process.stdout.write(`${root.name}:${root.enabled}:${typebox.name}`);
    ')"
-   [ "$omptype_probe" = "omp:false:tb" ] || {
-      echo "Unexpected @oh-my-pi/omptype probe result: $omptype_probe"
+   [ "$schema_probe" = "continuum:false:tb" ] || {
+      echo "Unexpected @swcstudio/continuum-schema probe result: $schema_probe"
       exit 1
    }
    # SDK consumers import the package root from the published `src`; any import escaping the tarball fails here.
-   sdk_probe="$(bun -e 'import { z } from "@oh-my-pi/pi-coding-agent"; process.stdout.write(typeof z);')"
+   sdk_probe="$(bun -e 'import { z } from "@swcstudio/continuum-coding-agent"; process.stdout.write(typeof z);')"
    [ "$sdk_probe" = "object" ] || {
-      echo "Unexpected @oh-my-pi/pi-coding-agent root import probe result: $sdk_probe"
+      echo "Unexpected @swcstudio/continuum-coding-agent root import probe result: $sdk_probe"
       exit 1
    }
-   [ -f "node_modules/@oh-my-pi/collab-web/dist/index.html" ] || {
+   [ -f "node_modules/@swcstudio/continuum-collab-web/dist/index.html" ] || {
       echo "Collab web tarball did not install built dist/index.html"
       exit 1
    }

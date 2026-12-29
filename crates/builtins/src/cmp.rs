@@ -1,6 +1,6 @@
 //! `cmp` builtin: compare two files byte by byte.
 //!
-//! Ported from the `omp-shell` in-process implementation.
+//! Ported from the `continuum-shell` in-process implementation.
 
 use std::{
 	ffi::{OsStr, OsString},
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{BlockingFs, File};
+use continuum_vfs::{BlockingFs, File};
 
 use crate::host::{Host, Stdin, Utility, format_usage, matches_parser};
 
@@ -292,7 +292,7 @@ fn parse_count(value: &str) -> Result<u64, String> {
 		(10, 0)
 	};
 	let mut digits_end = digits_start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes
 		.get(digits_end)
 		.is_some_and(|byte| char::from(*byte).is_digit(radix))) {
@@ -422,7 +422,7 @@ fn compare_readers(
 	let mut compared = 0u64;
 	let mut different = false;
 
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		if cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("interrupted".to_string()))));
 		}
@@ -453,7 +453,7 @@ fn compare_readers(
 		let available = left.len().min(right.len());
 		let count = available.min(usize::try_from(remaining).unwrap_or(usize::MAX));
 		let mut consumed = 0usize;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(left[..count].iter().zip(&right[..count]), |(&left_byte, &right_byte)| -> Result<std::ops::ControlFlow<_>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(left[..count].iter().zip(&right[..count]), |(&left_byte, &right_byte)| -> Result<std::ops::ControlFlow<_>, String> {
 			if left_byte != right_byte {
 				different = true;
 				if options.quiet {

@@ -920,7 +920,7 @@ impl Sanitized {
 		let mut bytes = Vec::with_capacity(original.len());
 		let mut spans = Vec::new();
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < original.len()) {
 				return Some(());
 			}
@@ -935,7 +935,7 @@ impl Sanitized {
 			let lead = original[at];
 			let width = match lead.leading_ones() { 0 | 1 => 1, 7 | 8 => if lead == 0xFF { 13 } else { 7 }, n => n as usize };
 			let mut end = at + 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(end < at + width && original.get(end).is_some_and(|b| b & 0xC0 == 0x80)) {
 					return Some(());
 				} end += 1;
@@ -993,7 +993,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 		}
 		if !rest.starts_with(b"(?:") { return None; }
 		let (mut depth, mut class, mut j) = (0usize, false, 0);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(j) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest.get(j) {
 			Some(&b) => {
 			match b {
 				b'\\' => j += 1,
@@ -1027,7 +1027,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 	let mut depth = 0usize;
 	let mut i = 0;
 	let mut copied = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < bytes.len()) {
 			return Some(());
 		}
@@ -1035,7 +1035,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 			// The run of consecutive literals starting here, as (start, end).
 			let mut run = Vec::new();
 			let mut at = i;
-			omp_continuum::unfold(|| match literal(at) {
+			continuum_kernel::unfold(|| match literal(at) {
 				Some(len) => {
 				run.push((at, at + len));
 				at += len;
@@ -1049,7 +1049,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 				bytes.get(first.0..last.1)
 			};
 			let mut k = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(k < run.len()) {
 					return Some(());
 				}
@@ -1058,7 +1058,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 				let _ = (1..=MAX_PERIOD.min(run.len() - k)).try_for_each(|p| {
 					let Some(first) = unit(k, p) else { return std::ops::ControlFlow::Break(()) };
 					let mut repeats = 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(unit(k + repeats * p, p) == Some(first)) {
 							return Some(());
 						} repeats += 1;
@@ -1079,7 +1079,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 				result.bytes.extend_from_slice(&bytes[copied..start]);
 				result.note(out.original(start));
 				let mut left = repeats;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(left > 0) {
 						return Some(());
 					}
@@ -1111,7 +1111,7 @@ fn compress_runs(out: &Output) -> Option<Output> {
 			b'(' if matches!(bytes.get(i + 1), Some(b'?' | b'*')) => {
 				i += 2;
 				if bytes.get(i) == Some(&b'#') { i = skip_to(i, &b")"[..]); }
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(bytes.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || b"^-<>'=!&_".contains(b))) {
 						return Some(());
 					} i += 1;
@@ -1169,7 +1169,7 @@ fn grapheme_boundaries(subject: &[u8]) -> Result<Vec<usize>, String> {
 		let data = lease.ptr();
 		let mut offsets = vec![0];
 		let mut pos = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(pos < subject.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1610,13 +1610,13 @@ impl<'a> Scanner<'a> {
 
 		let mut from = 0;
 		let mut i = 0;
-		omp_continuum::unfold(|| match edges.get(i) {
+		continuum_kernel::unfold(|| match edges.get(i) {
 			Some(edge) => {
 			IntoIterator::into_iter(&units[from..edge.start]).for_each(|unit| { self.emit_literal(unit.literal); });
 			let start_edge = i;
 			let start = edge.start;
 			let mut end = edge.end;
-			omp_continuum::unfold(|| match edges.get(i).filter(|edge| edge.start < end) {
+			continuum_kernel::unfold(|| match edges.get(i).filter(|edge| edge.start < end) {
 				Some(edge) => {
 				end = end.max(edge.end);
 				i += 1;
@@ -1747,7 +1747,7 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn run(&mut self) -> Result<(), String> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			if !(self.pos < self.bytes.len()) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -1858,7 +1858,7 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn group(&mut self, at: usize) -> Result<(), String> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.actions.get(self.action_index).is_some_and(|a| a.at < at)) {
 				return Some(());
 			} self.action_index += 1;
@@ -1960,11 +1960,11 @@ impl<'a> Scanner<'a> {
 		let mut single = Vec::new();
 		let mut words = Vec::new();
 		let mut pos = at + 1;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let begin = pos;
 			let mut count = 0;
 			let mut first = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if !(!matches!(self.at(pos), b'|' | b')')) {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -2005,10 +2005,10 @@ impl<'a> Scanner<'a> {
 		});
 		self.emit(b"[", at + 1, at + 1);
 		let mut ranges = single.into_iter().peekable();
-		omp_continuum::unfold(|| match ranges.next() {
+		continuum_kernel::unfold(|| match ranges.next() {
 			Some(start) => {
 			let mut end = start;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ranges.next_if_eq(&end.saturating_add(1)).is_some()) {
 					return Some(());
 				} end += 1;
@@ -2037,7 +2037,7 @@ impl<'a> Scanner<'a> {
 		let mut warned_c = false;
 		let mut warned_g = false;
 		let mut warned_o = false;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let b = self.at(p);
 			match b {
 				b':' | b')' => return Some(std::ops::ControlFlow::Continue(())),
@@ -2150,13 +2150,13 @@ impl<'a> Scanner<'a> {
 		// Braced forms allow blanks around the name: \k{ name }, \g{ name }.
 		let (mut start, mut end) = (start, close);
 		if delim == b'}' {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(start < end && matches!(self.at(start), b' ' | b'\t')) {
 					return Some(());
 				} start += 1;
 				None
 			});
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(end > start && matches!(self.at(end - 1), b' ' | b'\t')) {
 					return Some(());
 				} end -= 1;
@@ -2190,7 +2190,7 @@ impl<'a> Scanner<'a> {
 	fn condition(&mut self, at: usize, start: usize) -> Result<(), String> {
 		self.open(at, false);
 		if let Some(frame) = self.frames.last_mut() { frame.conditional_branches = 1; }
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.actions.get(self.action_index).is_some_and(|action| action.at < start - 1)) {
 				return Some(());
 			} self.action_index += 1;
@@ -2382,21 +2382,21 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn rep_number(&self, p: &mut usize) -> Option<&'a [u8]> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.at(*p), b' ' | b'\t')) {
 				return Some(());
 			} *p += 1;
 			None
 		});
 		let start = *p;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.at(*p).is_ascii_digit()) {
 				return Some(());
 			} *p += 1;
 			None
 		});
 		let digits = self.bytes.get(start..*p).filter(|s| !s.is_empty());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.at(*p), b' ' | b'\t')) {
 				return Some(());
 			} *p += 1;
@@ -2435,13 +2435,13 @@ impl<'a> Scanner<'a> {
 					let Some(end) = self.find(start, b'}') else {
 						// Marked after the blanks and digits that were read.
 						let mut mark = start;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(matches!(self.at(mark), b' ' | b'\t')) {
 								return Some(());
 							} mark += 1;
 							None
 						});
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(char::from(self.at(mark)).is_digit(radix) && mark < self.bytes.len()) {
 								return Some(());
 							} mark += 1;
@@ -2468,7 +2468,7 @@ impl<'a> Scanner<'a> {
 			b'0'..=b'9' => {
 				let start = at + 1;
 				let mut end = self.pos;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.at(end).is_ascii_digit()) {
 						return Some(());
 					} end += 1;
@@ -2631,7 +2631,7 @@ impl<'a> Scanner<'a> {
 				} else if c == b'g' && (sep.is_ascii_digit() || sep == b'-' && self.at(self.pos + 1).is_ascii_digit()) {
 					let start = self.pos;
 					if sep == b'-' { self.pos += 1; }
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(self.at(self.pos).is_ascii_digit()) {
 							return Some(());
 						} self.pos += 1;
@@ -2685,7 +2685,7 @@ impl<'a> Scanner<'a> {
 	fn number(&self, digits: &[u8], radix: u32, end: usize) -> Result<u32, String> {
 		let mut n = 0u32;
 		let mut digits = digits.trim_ascii_start().iter().copied().peekable();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match digits.next() {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match digits.next() {
 			Some(b) => {
 			if b == b'_' && digits.peek().is_some_and(|&c| char::from(c).is_digit(radix)) { return Ok(std::ops::ControlFlow::Continue(())); }
 			let Some(digit) = char::from(b).to_digit(radix) else { return Ok(std::ops::ControlFlow::Break(())); };
@@ -2722,7 +2722,7 @@ impl<'a> Scanner<'a> {
 		self.in_set = true;
 		// A top-level `]` that does not close the construct.
 		let mut stray = None;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			if !(self.pos < self.bytes.len()) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -2812,7 +2812,7 @@ impl<'a> Scanner<'a> {
 			self.warn("regexp", &msg, end + 1);
 		}
 		let mut p = self.pos;
-		if self.flags.xx { omp_continuum::unfold(|| {
+		if self.flags.xx { continuum_kernel::unfold(|| {
 			if !(matches!(self.at(p), b' ' | b'\t')) {
 				return Some(());
 			} p += 1;
@@ -2823,7 +2823,7 @@ impl<'a> Scanner<'a> {
 		let mut items = Vec::new();
 		let mut shape = Vec::new();
 		let mut first = true;
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			let p = self.pos;
 			if p >= self.bytes.len() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.err("Unmatched [", at + 1))))); }
 			self.pos += 1;
@@ -2864,7 +2864,7 @@ impl<'a> Scanner<'a> {
 			self.flush(false)?;
 			let folds = self.folds();
 			let mut i = 0;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match items.get(i) {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match items.get(i) {
 				Some((a, start, end)) => {
 				if a.range_cp().is_some() && matches!(items.get(i + 1), Some((Atom::Dash, _, _)))
 					&& items.get(i + 2).is_some_and(|(rhs, _, _)| rhs.range_cp().is_some())
@@ -2909,7 +2909,7 @@ impl<'a> Scanner<'a> {
 		} else { self.emit(if negate { b"[^" } else { b"[" }, at, at + 1); }
 		let mut i = 0;
 		let mut emitted = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match items.get(i) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match items.get(i) {
 			Some((a, p, end)) => {
 			if let Some((Atom::Dash, dash, _)) = items.get(i + 1) {
 				if let Some((b, rhs, fin)) = items.get(i + 2) {
@@ -2959,7 +2959,7 @@ impl<'a> Scanner<'a> {
 	/// `shape` holds each item as `None` (a dash) or whether it can end a range.
 	fn false_ranges(&mut self, shape: &[(Option<bool>, usize, usize)]) -> Result<(), String> {
 		let mut i = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(i + 2 < shape.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -3551,7 +3551,7 @@ fn diagnostic(src: &PStr, reason: &str, at: Option<usize>) -> String {
 		return format!("{reason} in regex m/{}/", src.to_string_lossy());
 	};
 	if src.utf8 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at > 0 && src.bytes.get(at).is_some_and(|b| b & 0xC0 == 0x80)) {
 				return Some(());
 			} at -= 1;

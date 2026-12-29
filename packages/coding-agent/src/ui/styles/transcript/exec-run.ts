@@ -1,6 +1,6 @@
 /**
- * User-run commands and cells (`tool` nodes with role `omp.bash` /
- * `omp.eval`): between two full-width rules in the run's mode color (dim
+ * User-run commands and cells (`tool` nodes with role `continuum.bash` /
+ * `continuum.eval`): between two full-width rules in the run's mode color (dim
  * when excluded from context), the bold `$ command` or `>>> code` prompt,
  * a blank row and the output's tail (20 rows collapsed), then inline pictures
  * (or their linked placeholders). Once settled, the hidden-row count and notices.
@@ -9,20 +9,20 @@
  *
  * Reads the node's status, exit, collapsed and {@link ExecRunTerm}.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { imageRows } from "@oh-my-pi/pi-tui/term/painters/image";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { imageRows } from "@swcstudio/continuum-tui/term/painters/image";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { highlightCode } from "@swcstudio/continuum-tui/text/highlight";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { appInterruptKeys } from "../../../config/keybindings/matchers";
 import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel, keyLabel } from "../../keys/hints";
 import type { ExecRunTerm } from "../../transcript/exec-run";
 import { imageLink } from "../tools/file-common";
 import { toolProps } from "../tools/look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Output rows a collapsed run shows. */
 const PREVIEW_ROWS = 20;
@@ -96,5 +96,5 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-defineRolePainter("tool", "omp.bash", paintExecRun);
-defineRolePainter("tool", "omp.eval", paintExecRun);
+defineRolePainter("tool", "continuum.bash", paintExecRun);
+defineRolePainter("tool", "continuum.eval", paintExecRun);

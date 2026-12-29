@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import * as db from "@oh-my-pi/omp-stats/db";
-import { refreshRollups } from "@oh-my-pi/omp-stats/rollup";
-import type { MessageStats } from "@oh-my-pi/omp-stats/types";
-import { getStatsDbPath } from "@oh-my-pi/pi-utils";
+import * as db from "@swcstudio/continuum-stats/db";
+import { refreshRollups } from "@swcstudio/continuum-stats/rollup";
+import type { MessageStats } from "@swcstudio/continuum-stats/types";
+import { getStatsDbPath } from "@swcstudio/continuum-utils";
 import { whileLocked, withBusyTimeout } from "./helpers/open-lock";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

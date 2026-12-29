@@ -1,8 +1,8 @@
-import { type FetchImpl, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
+import { type FetchImpl, wrapFetchForExtraCa } from "@swcstudio/continuum-utils";
 import rules from "./compat/rules.json";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-export { isRecord } from "@oh-my-pi/pi-utils";
+export { isRecord } from "@swcstudio/continuum-utils";
 
 /**
  * Fetch implementation for catalog discovery probes: the caller's override

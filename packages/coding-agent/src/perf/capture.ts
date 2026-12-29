@@ -4,11 +4,11 @@
  * to be felt ({@link PerfStall}).
  */
 import type { Profiler, Runtime } from "node:inspector";
-import { logger, VERSION } from "@oh-my-pi/pi-utils";
+import { logger, VERSION } from "@swcstudio/continuum-utils";
 import { startInspectorProfile } from "../debug/profiler";
 import { frameLabel, IDLE_FRAME, ROOT_FRAME } from "../utils/cpuprofile";
 import { OTHER_STACK, type PerfStall, type PerfWindow } from "./protocol";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** 1 ms, Bun's default JSC rate: cheap enough to run unattended. */
 const SAMPLE_INTERVAL_US = 1_000;

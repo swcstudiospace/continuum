@@ -1,5 +1,5 @@
-import { type MermaidRenderOptions, renderMermaidAscii } from "@oh-my-pi/pi-natives";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type MermaidRenderOptions, renderMermaidAscii } from "@swcstudio/continuum-natives";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Native Mermaid → ASCII/Unicode renderer (flowchart, state, sequence, class,

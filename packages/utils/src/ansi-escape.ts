@@ -7,7 +7,7 @@
  * sequences return 0.
  */
 
-import { unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ESC = 0x1b;
 const BEL = 0x07;

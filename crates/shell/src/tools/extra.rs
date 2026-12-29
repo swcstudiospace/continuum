@@ -48,7 +48,7 @@ use std::{
 };
 
 use bstr::{BString, ByteSlice};
-use omp_builtins::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
+use continuum_builtins::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
 use tokio_util::sync::CancellationToken;
 
 use super::{Child, ToolConfig, Turn, signal_os};
@@ -199,7 +199,7 @@ impl Extra {
 			self.spare.push(label);
 		});
 		let running = self.running.as_ref()?;
-		omp_continuum::unfold(|| match running.requests.try_recv() {
+		continuum_kernel::unfold(|| match running.requests.try_recv() {
 			Ok(request) => {
 				match request {
 					Request::Run { command, program, reply, signalled } => {
@@ -428,7 +428,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 	// `<root>/./sub`, and the command's `$PWD` is `<root>/sub`.
 	script.cwd = command
 		.dir()
-		.map(|dir| os_bytes(omp_vfs::normalize_lexically(dir).as_os_str()));
+		.map(|dir| os_bytes(continuum_vfs::normalize_lexically(dir).as_os_str()));
 	script.vproc = VprocSel::NewSubshellWithStdio([stdin, stdout, stderr]);
 	(script, plain)
 }
@@ -521,7 +521,7 @@ impl CommandRunner for Runner {
 			};
 			// Hand the driver each signal until the command ends.
 			let state = (Some(signals), response, requests, waker);
-			omp_continuum::drive(state, |(mut signals, response, requests, waker)| async move {
+			continuum_kernel::drive(state, |(mut signals, response, requests, waker)| async move {
 				let next = async {
 					match &signals {
 						Some(signals) => signals.recv_async().await.ok(),

@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
+import { isRecord, sanitizeText } from "@swcstudio/continuum-utils";
 import type { CleanseDiagnostic, CleanseSeverity } from "./types";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Machine and fallback output formats understood by cleanse. */
 export const CLEANSE_PARSER_KINDS = [

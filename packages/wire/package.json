@@ -1,8 +1,8 @@
 {
   "type": "module",
-  "name": "@oh-my-pi/pi-wire",
+  "name": "@swcstudio/continuum-wire",
   "version": "19.8.15",
-  "description": "Shared wire protocol types for omp packages",
+  "description": "Shared wire protocol types for continuum packages",
   "homepage": "https://github.com/swcstudiospace/continuum",
   "author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
   "license": "AGPL-3.0-only",
@@ -30,7 +30,7 @@
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
   },
   "dependencies": {
-    "@oh-my-pi/pi-continuum": "catalog:"
+    "@swcstudio/continuum-kernel": "catalog:"
   },
   "devDependencies": {
     "@types/bun": "catalog:"

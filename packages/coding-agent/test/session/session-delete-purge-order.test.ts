@@ -7,12 +7,15 @@ import * as path from "node:path";
 import {
 	IndexedSessionStorage,
 	type SessionStorageBackend,
-} from "@oh-my-pi/pi-coding-agent/session/indexed-session-storage";
-import { RedisSessionStorage } from "@oh-my-pi/pi-coding-agent/session/redis-session-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage, type SessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { SqlSessionStorage, type SqlSessionStorageClient } from "@oh-my-pi/pi-coding-agent/session/sql-session-storage";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/indexed-session-storage";
+import { RedisSessionStorage } from "@swcstudio/continuum-coding-agent/session/redis-session-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage, type SessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import {
+	SqlSessionStorage,
+	type SqlSessionStorageClient,
+} from "@swcstudio/continuum-coding-agent/session/sql-session-storage";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { SQL } from "bun";
 import { createFakeRedis } from "../helpers/session-dirs-2";
 
@@ -35,7 +38,7 @@ function column(dbPath: string, sql: string): unknown[] {
 
 /** Seeds history/stats stores holding one row for the session and one unrelated row each. */
 async function setup() {
-	tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-delete-purge-order-"));
+	tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-delete-purge-order-"));
 	const sessionPath = path.join(tempDir, `20260101_${sessionId}.jsonl`);
 	const keepPath = path.join(tempDir, "keep.jsonl");
 	const dbs = { historyDbPath: path.join(tempDir, "history.db"), statsDbPath: path.join(tempDir, "stats.db") };

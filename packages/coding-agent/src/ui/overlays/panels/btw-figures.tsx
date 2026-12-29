@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Figures of side answers (`/btw`, asides): standalone `<img>` / `<iframe>` lines as embeds and, in a terminal,
  * ```` ```svg ```` fences as rasters, lifted out of the answer's Markdown as in the agent's replies.
  *
- * Terminal look: `src/ui/styles/panels/btw-pictures.ts` (`omp.btw.figure`).
+ * Terminal look: `src/ui/styles/panels/btw-pictures.ts` (`continuum.btw.figure`).
  */
 import {
 	type Accessor,
@@ -13,13 +13,13 @@ import {
 	nativeRendering,
 	onCleanup,
 	runWithOwner,
-} from "@oh-my-pi/pi-tui";
+} from "@swcstudio/continuum-tui";
 import { type EmbedHost, EmbedFigure, parseEmbed } from "../../transcript/figures/embed";
 import { figureSegments, holdPartialEmbed, mightHaveFigures, SvgFence } from "../../transcript/figures/figure-markdown";
 import type { FigureCell } from "../../transcript/figures/svg";
 import "../../styles/figures/figure";
 import "../../styles/panels/btw-pictures";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The view's settings for figures in answers. */
 export interface FigureDisplay {
@@ -99,7 +99,7 @@ export class SideFigures {
 		let pictures: JSXNode[] = [];
 		// Tern lays consecutive pictures out side by side.
 		const flushPictures = (): void => {
-			if (pictures.length > 0) runs.push({ figure: <col role="omp.embeds">{pictures}</col> });
+			if (pictures.length > 0) runs.push({ figure: <col role="continuum.embeds">{pictures}</col> });
 			pictures = [];
 		};
 		each(segments, segment => {
@@ -130,7 +130,7 @@ export class SideFigures {
 				);
 			shown.set(key, figure);
 			if (!native) {
-				runs.push({ figure: <col role="omp.btw.figure">{figure.node}</col> });
+				runs.push({ figure: <col role="continuum.btw.figure">{figure.node}</col> });
 			} else if (parseEmbed(source)?.kind === "img") {
 				pictures.push(figure.node);
 			} else {

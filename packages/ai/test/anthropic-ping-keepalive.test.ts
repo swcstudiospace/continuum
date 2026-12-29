@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { streamAnthropic } from "../src/providers/anthropic";
 import { waitForDelayOrAbort } from "./helpers";
 import {

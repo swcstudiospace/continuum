@@ -3,14 +3,14 @@ import { asyncWork, tsfn } from "@emnapi/core/plugins";
 import { createContext } from "@emnapi/runtime";
 
 /**
- * Universal pure-ESM loader for the `pi_natives.wasm32-wasip1.wasm` N-API
+ * Universal pure-ESM loader for the `continuum_natives.wasm32-wasip1.wasm` N-API
  * module. It has no top-level `node:*` (or `bun`) imports, so browser
  * bundlers can bundle it unchanged; Node/Bun builtins are reached lazily only
  * when a `file:` URL source is read on disk.
  */
 
 const WASM_TARGET = "wasm32-wasip1";
-const WASM_FILENAME = "pi_natives.wasm32-wasip1.wasm";
+const WASM_FILENAME = "continuum_natives.wasm32-wasip1.wasm";
 const DEFAULT_WASM_URL = new URL(`./${WASM_FILENAME}`, import.meta.url);
 
 /** WASI Preview 1 errno values used by the in-process shim. */
@@ -739,19 +739,19 @@ async function resolveSource(source) {
 	if (isBytes(input)) return /** @type {ArrayBuffer | ArrayBufferView} */ (input);
 	if (isResponseLike(input)) return await /** @type {Response} */ (input).arrayBuffer();
 	const url = sourceToUrl(input);
-	if (!url) throw new TypeError(`Unsupported pi_natives WebAssembly source: ${String(input)}`);
+	if (!url) throw new TypeError(`Unsupported continuum_natives WebAssembly source: ${String(input)}`);
 	if (url.protocol === "file:") {
 		return readFileUrl(url);
 	}
 	if (typeof fetch === "function") {
 		const response = await fetch(url);
 		if (!response.ok) {
-			throw new Error(`Failed to fetch pi_natives WebAssembly from ${url.href}: HTTP ${response.status}`);
+			throw new Error(`Failed to fetch continuum_natives WebAssembly from ${url.href}: HTTP ${response.status}`);
 		}
 		return await response.arrayBuffer();
 	}
 	// Some hosts (e.g. VS Code webviews) expose fetch lazily; without it we cannot reach the URL.
-	throw new TypeError(`Cannot fetch pi_natives WebAssembly from ${url.href} in this environment`);
+	throw new TypeError(`Cannot fetch continuum_natives WebAssembly from ${url.href} in this environment`);
 }
 
 function resolveSourceSync(source) {
@@ -950,10 +950,10 @@ let singleton = null;
 let initPromise = null;
 
 /**
- * Initialize the singleton `pi_natives.wasm32-wasip1` instance asynchronously.
+ * Initialize the singleton `continuum_natives.wasm32-wasip1` instance asynchronously.
  * Concurrent calls share one instantiation. Accepts a precompiled
  * `WebAssembly.Module`, bytes, a `Response`, or a URL/string; the default is
- * `./pi_natives.wasm32-wasip1.wasm` next to this module.
+ * `./continuum_natives.wasm32-wasip1.wasm` next to this module.
  * @param {WebAssembly.Module | ArrayBuffer | ArrayBufferView | Response | URL | string} [source]
  * @returns {Promise<WasmBindings>}
  */
@@ -985,7 +985,7 @@ export function initWasm(source) {
 }
 
 /**
- * Initialize the singleton `pi_natives.wasm32-wasip1` instance synchronously.
+ * Initialize the singleton `continuum_natives.wasm32-wasip1` instance synchronously.
  * Accepts a precompiled `WebAssembly.Module`, `ArrayBuffer`, or
  * `ArrayBufferView`; on Node/Bun a default `file:` source may also be read
  * synchronously.
@@ -1014,7 +1014,7 @@ export function initWasmSync(source) {
 }
 
 /**
- * Create an independent `pi_natives.wasm32-wasip1` instance with its own
+ * Create an independent `continuum_natives.wasm32-wasip1` instance with its own
  * WebAssembly memory and emnapi context.
  * @param {WebAssembly.Module | ArrayBuffer | ArrayBufferView | Response | URL | string} [source]
  * @returns {Promise<{ exports: WasmBindings; memory: WebAssembly.Memory; dispose: () => void }>}
@@ -1027,7 +1027,7 @@ export async function createWasmInstance(source) {
 	try {
 		const result = await instantiateNapiModule(wasmInput, createInstantiateOptions(context, wasi, memory));
 		const handle = buildHandle(result, wasi, context);
-		if (!handle.memory) throw new Error("pi_natives.wasm32-wasip1 did not expose or import WebAssembly memory");
+		if (!handle.memory) throw new Error("continuum_natives.wasm32-wasip1 did not expose or import WebAssembly memory");
 		return {
 			exports: handle.bindings,
 			memory: handle.memory,

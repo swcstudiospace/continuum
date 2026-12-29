@@ -239,7 +239,7 @@ impl<'a> Parser<'a> {
 			unclosed_class: false,
 		};
 		let err = |reason| PatternError::new(s, reason);
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PatternError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PatternError> {
 			match p.bump() {
 				Some(c) => {
 					match c {
@@ -396,7 +396,7 @@ impl<'a> Parser<'a> {
 		};
 		let mut first = true;
 		let mut in_range = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some(c) = self.bump() else {
 				if !self.dialect.allow_unclosed_class {
 					return Some(Err("unclosed character class"));
@@ -470,7 +470,7 @@ fn expand_alts(toks: Vec<Tok>, limit: usize, drop_empty: bool) -> Option<Vec<Vec
 		return Some(vec![toks]);
 	}
 	let mut seqs: Vec<Vec<Tok>> = vec![Vec::new()];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(toks),
 		|t| -> Option<std::ops::ControlFlow<_>> {
 			let alts = match t {
@@ -695,7 +695,7 @@ impl Matcher<'_> {
 	fn step(&mut self, mut ti: usize, mut si: usize) -> bool {
 		let s = self.s;
 		let toks = self.toks;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if ti >= toks.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -729,7 +729,7 @@ impl Matcher<'_> {
 					if ti + 1 == toks.len() && !self.prefix {
 						return Some(std::ops::ControlFlow::Break(!s[si..].contains(&b'/')));
 					}
-					return Some(std::ops::ControlFlow::Break(omp_continuum::unfold(|| {
+					return Some(std::ops::ControlFlow::Break(continuum_kernel::unfold(|| {
 						if self.at(ti + 1, si) {
 							return Some(true);
 						}

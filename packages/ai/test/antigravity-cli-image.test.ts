@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { ApiKeyResolveContext } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { generateAntigravityCliImage } from "@oh-my-pi/pi-ai/images";
-import * as agyAcp from "@oh-my-pi/pi-ai/providers/antigravity-cli/acp";
-import * as agyBinary from "@oh-my-pi/pi-ai/providers/antigravity-cli/binary";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { RequestError } from "@oh-my-pi/pi-utils/acp";
+import type { ApiKeyResolveContext } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { generateAntigravityCliImage } from "@swcstudio/continuum-ai/images";
+import * as agyAcp from "@swcstudio/continuum-ai/providers/antigravity-cli/acp";
+import * as agyBinary from "@swcstudio/continuum-ai/providers/antigravity-cli/binary";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { RequestError } from "@swcstudio/continuum-utils/acp";
 import { testModel } from "./helpers/uai2";
 
 afterEach(() => {
@@ -17,7 +17,7 @@ const SESSION = "00000000-0000-4000-8000-000000000001";
 const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]);
 
 it("refreshes a rejected Antigravity CLI sign-in during image generation", async () => {
-	await using dir = await TempDir.create("@omp-agy-image-");
+	await using dir = await TempDir.create("@continuum-agy-image-");
 	vi.spyOn(agyBinary, "resolveAgyBinary").mockResolvedValue("agy");
 	vi.spyOn(agyBinary, "agyGeminiDir").mockReturnValue(dir.path());
 	const spawn = vi.spyOn(agyAcp, "spawnAgyAcp").mockImplementation(({ geminiDir }) => {

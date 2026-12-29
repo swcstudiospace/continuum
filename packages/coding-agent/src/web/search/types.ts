@@ -1,4 +1,4 @@
-import type { WebSearchGrounding } from "@oh-my-pi/pi-catalog/types";
+import type { WebSearchGrounding } from "@swcstudio/continuum-catalog/types";
 import type { SpotlightDetails } from "../../tools/details/spotlight";
 import type { SearchProviderId, SearchResponse } from "./provider-types";
 

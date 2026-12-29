@@ -209,7 +209,7 @@ fn levenshtein_slices<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 	}
 	let mut start = 0;
 	let shared_limit = a.len().min(b.len());
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(start < shared_limit && a[start] == b[start]) {
 			return Some(());
 		}
@@ -218,7 +218,7 @@ fn levenshtein_slices<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 	});
 	let mut a_end = a.len();
 	let mut b_end = b.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(a_end > start && b_end > start && a[a_end - 1] == b[b_end - 1]) {
 			return Some(());
 		}
@@ -1342,7 +1342,7 @@ pub fn replace_text(
 			}));
 		}
 		let mut replacements: Vec<Replacement> = Vec::new();
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let excluded: Vec<ExcludedRange> = replacements
 				.iter()
 				.map(|replacement| ExcludedRange {

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type SystemTheme = "light" | "dark";
 export type ThemePreference = "system" | "light" | "dark";

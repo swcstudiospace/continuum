@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ArtifactManager } from "@oh-my-pi/pi-coding-agent/session/artifacts";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ArtifactManager } from "@swcstudio/continuum-coding-agent/session/artifacts";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** Terminal release: close, then drop the retained entries. */
 async function release(manager: SessionManager): Promise<void> {
@@ -28,7 +28,7 @@ function adopting(dir: TempDir, artifacts: ArtifactManager): SessionManager {
 
 describe("SessionManager artifact terminal release", () => {
 	it("accepts spills across nonterminal close and branch changes, then drops them after terminal release", async () => {
-		using dir = TempDir.createSync("omp-artifact-release-");
+		using dir = TempDir.createSync("continuum-artifact-release-");
 		const manager = SessionManager.inMemory(dir.path());
 		const firstEntry = manager.appendMessage({ role: "user", content: "first branch", timestamp: 1 });
 		expect(await manager.saveArtifact("first spill")).toBe("0");
@@ -41,7 +41,7 @@ describe("SessionManager artifact terminal release", () => {
 	});
 
 	it("preserves adopted artifacts and their owner when a child is released", async () => {
-		using dir = TempDir.createSync("omp-artifact-release-");
+		using dir = TempDir.createSync("continuum-artifact-release-");
 		const shared = new ArtifactManager(path.join(dir.path(), "shared"), null);
 		const child = adopting(dir, shared);
 		const sibling = adopting(dir, shared);
@@ -57,7 +57,7 @@ describe("SessionManager artifact terminal release", () => {
 	});
 
 	it("finishes a disk spill admitted before release", async () => {
-		using dir = TempDir.createSync("omp-artifact-release-");
+		using dir = TempDir.createSync("continuum-artifact-release-");
 		const ready = Promise.withResolvers<void>();
 		const manager = adopting(dir, new ArtifactManager(path.join(dir.path(), "pending"), null, ready.promise));
 		const content = `complete-${"x".repeat(32 * 1024)}`;
@@ -68,7 +68,7 @@ describe("SessionManager artifact terminal release", () => {
 	});
 
 	it("keeps owned disk artifacts readable after release without creating new spills", async () => {
-		using dir = TempDir.createSync("omp-artifact-release-");
+		using dir = TempDir.createSync("continuum-artifact-release-");
 		const manager = SessionManager.create(dir.path(), dir.path());
 		const id = await manager.saveArtifact("persisted output");
 		await release(manager);

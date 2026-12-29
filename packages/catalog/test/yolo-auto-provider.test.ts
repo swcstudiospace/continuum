@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { createModelManager } from "@oh-my-pi/pi-catalog/model-manager";
-import * as modelsModule from "@oh-my-pi/pi-catalog/models";
-import { yoloAutoModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { createModelManager } from "@swcstudio/continuum-catalog/model-manager";
+import * as modelsModule from "@swcstudio/continuum-catalog/models";
+import { yoloAutoModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { discoverById, listFetch, spec } from "./helpers/ucatalog2";
 
 const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

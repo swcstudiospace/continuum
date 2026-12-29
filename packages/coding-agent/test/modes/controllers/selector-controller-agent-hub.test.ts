@@ -6,16 +6,16 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { type KeyEvent, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleKey, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionObserverRegistry } from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { type KeyEvent, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleKey, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Overlays } from "../../../src/ui/shell/overlays";
 import { initTheme } from "../../../src/ui/theme/service";
 
@@ -158,7 +158,7 @@ describe("SelectorController.showAgentHub", () => {
 	});
 
 	it("requireContent opens the hub after persisted subagents load", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-require-content-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-require-content-");
 		const sessionFile = await persistWorker(tempDir);
 		const agents = new AgentRegistry();
 		const { controller, overlays } = setup(agents, { sessionFile });
@@ -180,7 +180,7 @@ describe("SelectorController.showAgentHub", () => {
 	});
 
 	it("the explicit hub opens before persisted subagents load", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-explicit-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-explicit-");
 		const sessionFile = await persistWorker(tempDir);
 		const agents = new AgentRegistry();
 		const { controller, overlays } = setup(agents, { sessionFile });

@@ -54,7 +54,7 @@ it("frees an evicted raw SSE record at once", async () => {
 
 	// Each dropped "data: N" is 7 chars, 9 with its line and record newlines: 5 of them are 45.
 	const text = buffer.toRawText();
-	expect(text.startsWith(": omp-debug-dropped records=5 chars=45\n\n")).toBe(true);
+	expect(text.startsWith(": continuum-debug-dropped records=5 chars=45\n\n")).toBe(true);
 	expect(
 		text
 			.split("\n")

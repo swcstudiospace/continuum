@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { unpackedExtensionId } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
-import { installRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/installs";
-import { writeRelayNativeHost } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host-manifest";
-import { NATIVE_HOST } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+import { unpackedExtensionId } from "@swcstudio/continuum-coding-agent/tools/browser/relay/extension-files";
+import { installRelayExtension } from "@swcstudio/continuum-coding-agent/tools/browser/relay/installs";
+import { writeRelayNativeHost } from "@swcstudio/continuum-coding-agent/tools/browser/relay/native-host-manifest";
+import { NATIVE_HOST } from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
 import { $ } from "bun";
 
 export interface FixtureRelayExtension {
@@ -40,7 +40,7 @@ export async function prepareRelayExtension(
 	if (!manifest) throw new Error("No native host manifest for this platform");
 
 	// Unlike macOS/Linux, Windows looks only in the registry, not in --user-data-dir. Give the
-	// disposable worker its own host name; never use or replace the user's omp registration.
+	// disposable worker its own host name; never use or replace the user's continuum registration.
 	let registryKey: string | undefined;
 	if (process.platform === "win32") {
 		const host = `${NATIVE_HOST}.fixture_${id}`;

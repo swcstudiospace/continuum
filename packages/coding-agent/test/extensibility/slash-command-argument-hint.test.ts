@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { loadSlashCommands } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
+import { loadSlashCommands } from "@swcstudio/continuum-coding-agent/extensibility/slash-commands";
 import { useFixtureDirs } from "../helpers/tcodingagen27";
 
-const writeCommands = useFixtureDirs("omp-slash-cmd-");
+const writeCommands = useFixtureDirs("continuum-slash-cmd-");
 const command = (frontmatter: string) => `---\ndescription: d\n${frontmatter}\n---\nBody $ARGUMENTS\n`;
 
 test("parses argument-hint and side frontmatter; a quoted side flag stays a main-session prompt", async () => {

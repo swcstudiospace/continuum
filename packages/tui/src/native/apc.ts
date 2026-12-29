@@ -12,7 +12,14 @@
  * Decoding is tolerant: unknown fields survive, unknown verbs and events are
  * dropped, and a message missing a required field decodes to null.
  */
-import { TSP_APC_ID, TSP_VERSION, type TspEvent, type TspQuery, type TspReply, type TspVerb } from "@oh-my-pi/pi-wire";
+import {
+	TSP_APC_ID,
+	TSP_VERSION,
+	type TspEvent,
+	type TspQuery,
+	type TspReply,
+	type TspVerb,
+} from "@swcstudio/continuum-wire";
 import {
 	type Break,
 	type Returned,
@@ -22,7 +29,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const APC_START = "\x1b_";
 const ST = "\x1b\\";
@@ -57,6 +64,12 @@ function header(verb: string, params: Readonly<Record<string, string>> | undefin
 	return out;
 }
 
+/** A role, builtin image or program name under its JSON key. Quotes inside user text are escaped, so it never matches there. */
+const WIRE_NAMES = /"(role":"|builtin":"|app":")continuum(?=[."])/g;
+
+/** A role selector inside a stylesheet frame, where CSS quotes are JSON-escaped or single. */
+const WIRE_SELECTORS = /(data-role[~^|$*]?=(?:\\"|'))continuum(?=[.'\\])/g;
+
 /**
  * Encode one message, chunked to `limit` body bytes. Parameter keys must be
  * `[A-Za-z0-9_]+` and values must not contain `;`.
@@ -67,6 +80,9 @@ export function encodeTsp(
 	params?: Readonly<Record<string, string>>,
 	limit = Number.POSITIVE_INFINITY,
 ): string {
+	// Tern is not ours and knows these names as upstream spells them. `replace` returns `body` itself when nothing matches.
+	if (verb === "o" || verb === "f" || verb === "q") body = body.replace(WIRE_NAMES, '"$1omp'); // rename:keep
+	else if (verb === "s") body = body.replace(WIRE_SELECTORS, "$1omp"); // rename:keep
 	// Every UTF-16 unit is at most 3 UTF-8 bytes: short bodies skip the byte count.
 	const size = body.length * 3 <= limit ? body.length : Buffer.byteLength(body);
 	if (size <= limit) return `${header(verb, params)}${body}${ST}`;
@@ -413,7 +429,7 @@ export function decodeTspReply(body: string): TspReply | null {
 
 /** What the program advertises in its `hello` query. */
 export interface TspHelloOptions {
-	/** Program name. Default `omp`. */
+	/** Program name. Default `continuum`. */
 	readonly app?: string;
 	readonly ver?: string;
 	/** Program features. Default {@link DEFAULT_HELLO_FEATURES}. */
@@ -428,7 +444,7 @@ export function encodeHelloQuery(options: TspHelloOptions = {}): string {
 	const query: TspQuery = {
 		q: "hello",
 		v: [TSP_VERSION],
-		app: options.app ?? "omp",
+		app: options.app ?? "continuum",
 		features: options.features ?? DEFAULT_HELLO_FEATURES,
 		...(options.ver === undefined ? {} : { ver: options.ver }),
 	};

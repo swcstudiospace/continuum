@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog/provider-models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { pickDefaultAvailableModel } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@swcstudio/continuum-catalog/provider-models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { pickDefaultAvailableModel } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
@@ -15,7 +15,7 @@ test.each([
 ] as const)("picks the provider that can authenticate (#9967; %s)", async (scenario, values, provider, concrete) => {
 	const saved = aws.map(key => process.env[key]);
 	for (const [index, key] of aws.entries()) restoreEnvValue(key, values[index]);
-	using dir = TempDir.createSync("omp-ambient-bedrock-");
+	using dir = TempDir.createSync("continuum-ambient-bedrock-");
 	const auth = createInMemoryAuthStorage();
 	try {
 		await auth.credentials.set("anthropic", [{ type: "api_key", key: "test-anthropic-key" }]);

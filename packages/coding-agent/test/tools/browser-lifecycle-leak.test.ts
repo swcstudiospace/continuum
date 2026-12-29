@@ -18,10 +18,10 @@
 
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as harness from "../helpers/t-agent-session-7";
-import type { CmuxKind } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/rpc";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { acquireBrowser, getBrowsersMapForTest } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+import type { CmuxKind } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/rpc";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { acquireBrowser, getBrowsersMapForTest } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	demotePersistTabsForOwner,
@@ -30,11 +30,11 @@ import {
 	releaseTab,
 	releaseTabsForOwner,
 	type TabSession,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { ToolAbortError, ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { rejectionOf } from "../helpers/rejection";
 import { browserHarness, browserSession, resultText, toolSession } from "../helpers/Ucodingagen5";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 
 function mockCmuxClient(close?: () => Promise<Record<string, unknown>>) {
 	let openCount = 0;
@@ -49,7 +49,7 @@ function mockCmuxClient(close?: () => Promise<Record<string, unknown>>) {
 }
 
 function makeKind(socketSuffix: string): CmuxKind {
-	return { kind: "cmux", socketPath: `/tmp/omp-test-${socketSuffix}.sock`, surface: `surface-${socketSuffix}` };
+	return { kind: "cmux", socketPath: `/tmp/continuum-test-${socketSuffix}.sock`, surface: `surface-${socketSuffix}` };
 }
 
 async function drainAllTabs(): Promise<void> {
@@ -206,9 +206,9 @@ describe("browser lifecycle — session-scoped teardown reaps owned tabs", () =>
 		register("Restored", "Lister", undefined);
 		register("Orphan", "Lister", "key-earlier-Lister");
 		const transcripts: Record<string, string> = {
-			Packer: "/tmp/omp-tabs/Main/Packer.jsonl",
+			Packer: "/tmp/continuum-tabs/Main/Packer.jsonl",
 			Restored: `${listerFile.slice(0, -".jsonl".length)}/Restored.jsonl`,
-			Orphan: "/tmp/omp-tabs/Main/Earlier/Orphan.jsonl",
+			Orphan: "/tmp/continuum-tabs/Main/Earlier/Orphan.jsonl",
 		};
 		const browser = await acquireBrowser(makeKind("other-kind"), { cwd: "/tmp" });
 		const first = await acquireTab("ssa", browser, {
@@ -306,7 +306,7 @@ describe("browser lifecycle — persist is scoped to its conversation", () => {
 		}
 	});
 
-	it("demotes omp-launched persist tabs on a conversation boundary, keeping relay pages", () => {
+	it("demotes continuum-launched persist tabs on a conversation boundary, keeping relay pages", () => {
 		const tabs = getTabsMapForTest();
 		const owned = stubTab("persist-owned");
 		const relay = stubTab("persist-relay", { kindTag: "relay" });
@@ -341,7 +341,7 @@ describe("browser lifecycle — close deadlines", () => {
 		const stuck = Promise.withResolvers<Record<string, unknown>>();
 		mockCmuxClient(() => stuck.promise);
 
-		const kind: CmuxKind = { kind: "cmux", socketPath: "/tmp/omp-close-deadline.sock" };
+		const kind: CmuxKind = { kind: "cmux", socketPath: "/tmp/continuum-close-deadline.sock" };
 		const browser = await acquireBrowser(kind, { cwd: "/tmp" });
 		await acquireTab("probe", browser, { timeoutMs: 1_000 });
 

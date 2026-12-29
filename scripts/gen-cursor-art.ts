@@ -6,8 +6,8 @@
  * fail until the files match.
  */
 import * as path from "node:path";
-import { agentCursorArt } from "@oh-my-pi/pi-natives";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { agentCursorArt } from "@swcstudio/continuum-natives";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 

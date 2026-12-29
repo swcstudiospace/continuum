@@ -1,14 +1,14 @@
 /**
  * Terminal look of form controls (`src/ui/forms`): a field frame
- * (`omp.form.field`), the select list inside one (`omp.select`), a form of
- * fields (`omp.form`) and a plain select field drawn from its `picker`.
+ * (`continuum.form.field`), the select list inside one (`continuum.select`), a form of
+ * fields (`continuum.form`) and a plain select field drawn from its `picker`.
  *
  * A field's children say what they are through `term.slot`; children
  * without one (fields other screens build) read by position: a strong text
  * before the control is the label, other texts before it the description,
  * an error-styled text after it the error, other texts after it the hint.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@swcstudio/continuum-tui";
 import {
 	type Block,
 	defineRolePainter,
@@ -16,13 +16,13 @@ import {
 	type Hit,
 	type PaintContext,
 	roleOf,
-} from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { definePickerLook, type PickerTerm, pickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { inputLine, selectList } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+} from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { definePickerLook, type PickerTerm, pickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import { inputLine, selectList } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type {
 	TspInputProps,
 	TspItemProps,
@@ -30,8 +30,8 @@ import type {
 	TspPickerProps,
 	TspSpan,
 	TspTextProps,
-} from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What a text child of a field is. */
 export type FieldSlot =
@@ -45,7 +45,7 @@ export type FieldSlot =
 	| "hint"
 	| "footer";
 
-/** Terminal facts of a field (`term` of the `omp.form.field` col). */
+/** Terminal facts of a field (`term` of the `continuum.form.field` col). */
 export type FieldTerm = {
 	/** A blank row above the field. */
 	readonly leadingSpace?: boolean;
@@ -63,7 +63,7 @@ type InputTerm = { readonly promptStyle?: string };
 /** Terminal facts of a plain select field's picker: the error under the list. */
 export type SelectLookTerm = PickerTerm & { readonly error?: string };
 
-/** Terminal facts of an `omp.select` col. */
+/** Terminal facts of an `continuum.select` col. */
 export type SelectTerm = {
 	/** Selection pointer glyph, when the list keeps the one it was built with (glyph previews change the theme's). */
 	readonly pointer?: string;
@@ -89,7 +89,7 @@ function withPointer(theme: Theme, pointer: string): Theme {
 }
 
 /** The picker look of a plain select field. */
-export const SELECT_LOOK = "omp.form.select";
+export const SELECT_LOOK = "continuum.form.select";
 
 function termOf<T>(node: UiNode): Partial<T> {
 	return ((node.props() as { term?: Partial<T> }).term ?? {}) as Partial<T>;
@@ -118,7 +118,7 @@ function statusRow(theme: Theme, status: string, width: number): string {
 }
 
 /**
- * An `omp.select` list: options with a pointer and detail column, scrollbar
+ * An `continuum.select` list: options with a pointer and detail column, scrollbar
  * past `max` rows (the list's, unless the caller fits it to fewer), then the
  * search status ("Type to search" whenever the list scrolls).
  */
@@ -152,7 +152,7 @@ export function selectRows(theme: Theme, node: UiNode, width: number, maxRows?: 
 
 function controlRows(theme: Theme, node: UiNode, cx: PaintContext): string[] {
 	if (node.kind === "input") return inputRows(theme, node, cx.width);
-	if (roleOf(node) === "omp.select") return selectRows(theme, node, cx.width);
+	if (roleOf(node) === "continuum.select") return selectRows(theme, node, cx.width);
 	return [...cx.paint(node, cx.width).rows];
 }
 
@@ -230,10 +230,10 @@ function paintField(node: UiNode, cx: PaintContext): Block {
 	return { rows: rows.map(row => (visibleWidth(row) > cx.width ? truncate(row, cx.width, "") : row)), hits };
 }
 
-defineRolePainter("col", "omp.form.field", paintField);
+defineRolePainter("col", "continuum.form.field", paintField);
 
 /** Clicking a field's control moves the form's focus there. */
-defineRoleWidget("col", "omp.form.field", {
+defineRoleWidget("col", "continuum.form.field", {
 	mouse(_node, mouse, _at, cx) {
 		if (mouse.action !== "press" || mouse.button !== "left") return false;
 		cx.emit({ type: "focus", key: cx.keypath });
@@ -242,7 +242,7 @@ defineRoleWidget("col", "omp.form.field", {
 });
 
 /** A form: its fields stacked (each field ends on its own blank row). */
-defineRolePainter("col", "omp.form", (node, cx): Block => {
+defineRolePainter("col", "continuum.form", (node, cx): Block => {
 	const rows: string[] = [];
 	const hits: Hit[] = [];
 	each(node.children(), child => {

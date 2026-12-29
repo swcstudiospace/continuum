@@ -1,4 +1,4 @@
-import type { Api, Model } from "@oh-my-pi/pi-ai";
+import type { Api, Model } from "@swcstudio/continuum-ai";
 import { formatModelStringWithRouting, resolveModelOverride, resolveRoleSelection } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import {
@@ -10,7 +10,7 @@ import {
 } from "../session/retry-fallback-chains";
 
 import { cfgRetryFallbackChains, cfgRetryModelFallback } from "../session/settings";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Role-resolved model used by online tiny tasks (auto-thinking, titles). */
 export interface OnlineTinyCandidate {

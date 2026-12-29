@@ -31,7 +31,7 @@ import {
 	type ModelSpec,
 } from "./types";
 import { cleanModelName } from "./utils";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 function numberField(source: object, key: string): number | undefined {
 	const value: unknown = Reflect.get(source, key);

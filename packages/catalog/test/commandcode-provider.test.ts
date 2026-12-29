@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/registry/oauth";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { calculateCost, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { DEFAULT_MODEL_PER_PROVIDER, PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models/descriptors";
-import { commandCodeModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/registry/oauth";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { calculateCost, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import {
+	DEFAULT_MODEL_PER_PROVIDER,
+	PROVIDER_DESCRIPTORS,
+} from "@swcstudio/continuum-catalog/provider-models/descriptors";
+import { commandCodeModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl, Model, Usage } from "@swcstudio/continuum-catalog/types";
 
 const originalPrimaryKey = Bun.env.COMMAND_CODE_API_KEY;
 const originalLegacyKey = Bun.env.COMMANDCODE_API_KEY;

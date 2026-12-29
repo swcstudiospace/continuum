@@ -1,8 +1,8 @@
 import { expect, it, mock, spyOn } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import * as registry from "@oh-my-pi/pi-ai/registry";
-import type { OAuthPrompt } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import * as compatAuth from "@oh-my-pi/pi-catalog/compat/auth";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import * as registry from "@swcstudio/continuum-ai/registry";
+import type { OAuthPrompt } from "@swcstudio/continuum-ai/registry/oauth/types";
+import * as compatAuth from "@swcstudio/continuum-catalog/compat/auth";
 import { withAuthStorage } from "./helpers/uai9";
 
 const provider = "openai-codex";

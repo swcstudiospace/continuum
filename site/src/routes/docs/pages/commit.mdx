@@ -143,7 +143,7 @@ On systems where Continuum's copy-on-write checkout tool, ovnfs, is available, `
 | `worktree.onExit` | `keep` | What happens on exit to worktrees created since Continuum started: `keep`, `ask`, `remove` (only those with nothing to lose; otherwise asks), or `force` (removes all). |
 | `worktree.cleanSource` | `false` | After `/wt`, resets the original checkout and removes its untracked files, since they now live in the worktree. |
 | `worktree.clone` | `true` | Worktrees from pull request checkouts and from `git worktree add` start as a copy-on-write clone of the current checkout, so ignored files carry over: build output such as `node_modules`, and also secrets such as `.env`. |
-| `worktree.base` | `~/.omp/wt` | Where Continuum keeps the worktrees it manages. `OMP_WORKTREE_DIR` overrides it. |
+| `worktree.base` | `~/.continuum/wt` | Where Continuum keeps the worktrees it manages. `CONTINUUM_WORKTREE_DIR` overrides it. |
 | `bash.gitGuard` | `false` | Refuses git commands that discard or move work in your main checkout, such as `git reset --hard`, `git stash`, and `git rebase`. In a worktree they still run. |
 
 Manage worktrees from your shell with `continuum worktree` (or `continuum wt`):

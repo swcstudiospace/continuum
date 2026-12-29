@@ -1,13 +1,13 @@
 /**
  * AES-256-GCM sealing for collab frames (browser-safe vendored mirror of
- * `@oh-my-pi/pi-coding-agent/src/collab/crypto.ts` — WebCrypto only).
+ * `@swcstudio/continuum-coding-agent/src/collab/crypto.ts` — WebCrypto only).
  *
  * The room key lives only in the link fragment; the relay sees opaque bytes.
  * Sealed layout: `[12B IV][ciphertext+tag]`.
  */
-import { openText, sealText } from "@oh-my-pi/pi-utils/aes-gcm";
-import { asStrictBytes } from "@oh-my-pi/pi-utils/bytes";
-import type { WireFrame } from "@oh-my-pi/pi-wire";
+import { openText, sealText } from "@swcstudio/continuum-utils/aes-gcm";
+import { asStrictBytes } from "@swcstudio/continuum-utils/bytes";
+import type { WireFrame } from "@swcstudio/continuum-wire";
 
 const AES_ALGORITHM = "AES-GCM";
 const KEY_LENGTH = 32;

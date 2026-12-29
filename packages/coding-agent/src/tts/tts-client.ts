@@ -1,10 +1,10 @@
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import { type ModelWorkerMessage, type ModelWorkerSender, ModelWorkerHost } from "../subprocess/model-worker-host";
 import { SMOKE_TEST_TIMEOUT_MS } from "../subprocess/worker-client";
 import { getTtsLocalModelSpec, isTtsLocalModelKey, type TtsLocalModelKey } from "./models";
 import type { TtsProgressEvent, TtsWorkerInbound, TtsWorkerOutbound } from "./tts-protocol";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Decoded PCM returned by a local synthesis request. */
 export interface TtsAudio {
@@ -120,7 +120,7 @@ export class AudioChunkChannel {
  * Hidden subcommand on the main CLI that boots the TTS worker (spawned by the
  * daemon `speech` module). Kept in sync with the dispatch in `cli.ts`.
  */
-export const TTS_WORKER_ARG = "__omp_worker_tts";
+export const TTS_WORKER_ARG = "__continuum_worker_tts";
 
 export class TtsClient {
 	#host: ModelWorkerHost<TtsLocalModelKey, TtsWorkerInbound, TtsWorkerOutbound, TtsRequest, TtsProgressEvent>;
@@ -298,7 +298,7 @@ export async function shutdownTtsClient(): Promise<void> {
 	await ttsClient.terminate();
 }
 
-/** `omp --smoke-test` probe: start the TTS worker under the daemon, ping it, and let the daemon stop it. */
+/** `continuum --smoke-test` probe: start the TTS worker under the daemon, ping it, and let the daemon stop it. */
 export async function smokeTestTtsWorker({
 	timeoutMs = SMOKE_TEST_TIMEOUT_MS,
 }: {

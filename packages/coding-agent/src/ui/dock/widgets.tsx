@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Extension widgets around the editor (`widgetsAbove`, `widgetsBelow`) and
  * the editor gap (`editorGap`) above them.
@@ -16,7 +16,7 @@
  * a band-shaped composer closes while the status row above it draws (the
  * working row brings its own blank row). Natively the dock spaces itself.
  */
-import { type Accessor, computed, For, type JSXNode, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, computed, For, type JSXNode, signal } from "@swcstudio/continuum-tui";
 import "../styles/dock";
 import { ansiSpans } from "../transcript/messages/spans";
 
@@ -106,7 +106,7 @@ function isRows(content: WidgetContent): content is WidgetRows {
 /** One line of a line widget: a text row (natively spans, word wrap), one cell in on a terminal. */
 function WidgetLine(props: { readonly line: string; readonly color?: string }): JSXNode {
 	const spans = props.line.trim() === "" ? [] : ansiSpans(props.line);
-	if (spans.length === 0) return <col hidden={true} term={{ role: "omp.widget.line", line: "" }} />;
+	if (spans.length === 0) return <col hidden={true} term={{ role: "continuum.widget.line", line: "" }} />;
 	const color = props.color;
 	return (
 		<text
@@ -119,7 +119,7 @@ function WidgetLine(props: { readonly line: string; readonly color?: string }): 
 					: spans
 			}
 			wrap="word"
-			term={{ role: "omp.widget.line", line: props.line, color }}
+			term={{ role: "continuum.widget.line", line: props.line, color }}
 		/>
 	);
 }
@@ -165,5 +165,5 @@ export interface EditorGapProps {
 /** See the module docs. */
 export function EditorGap(props: EditorGapProps): JSXNode {
 	const open = (): boolean => props.widgets.above().length > 0 || !props.band() || !props.statusOccupied();
-	return <col term={{ role: "omp.editor-gap", open }} />;
+	return <col term={{ role: "continuum.editor-gap", open }} />;
 }

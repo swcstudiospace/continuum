@@ -1,9 +1,9 @@
 /**
  * Environment the JS eval kernel runs model code under.
  *
- * In a compiled omp, Bun's shell resolves the bare command `bun` to the running
- * executable when PATH has none (oven-sh/bun#14459), and that executable is omp:
- * `` Bun.$`bun test x.ts` `` in a cell became the headless agent `omp test x.ts`.
+ * In a compiled continuum, Bun's shell resolves the bare command `bun` to the running
+ * executable when PATH has none (oven-sh/bun#14459), and that executable is continuum:
+ * `` Bun.$`bun test x.ts` `` in a cell became the headless agent `continuum test x.ts`.
  * Only `Bun.$` has that fallback; `Bun.spawn`, `child_process` and other
  * runtimes report `bun` as missing.
  *
@@ -13,14 +13,14 @@
  * stub, so `command -v bun` in a cell finds it and running it says bun is
  * missing. The stub does not
  * re-enter the executable with `BUN_BE_BUN=1`: that variable is inherited, and
- * every bun-compiled program the resulting bun starts (omp included) would run
+ * every bun-compiled program the resulting bun starts (continuum included) would run
  * as bare bun too.
  *
  * Remove once Bun stops resolving `bun` to a compiled executable.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $which, errorMessage, getBunStubDir, isCompiledBinary, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { $which, errorMessage, getBunStubDir, isCompiledBinary, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { resolvePathKey } from "../py/runtime";
 import { TOUCH_ID_ENV, TOUCH_SOCK_ENV, TOUCH_SYNC_ENV } from "../touch-hook/env";
 
@@ -38,7 +38,7 @@ function bunStub(): { name: string; script: string } {
 
 /** Seams of `bunStubPathEntry` and `jsKernelEnv`; production callers pass none. */
 export interface BunStubOptions {
-	/** Whether this process is a compiled omp (default: detected). */
+	/** Whether this process is a compiled continuum (default: detected). */
 	compiled?: boolean;
 	/** Directory the stub is published in (default: the agent cache). */
 	stubDir?: string;
@@ -51,7 +51,7 @@ export interface BunStubOptions {
  * needed or it cannot be published: a source run (the executable is bun), a PATH
  * that already resolves `bun`, or a cache that holds no stub and cannot take one.
  * The file is published by rename, so a kernel never sees a partial script; a
- * stub another omp version wrote stays usable when it cannot be replaced, since
+ * stub another continuum version wrote stays usable when it cannot be replaced, since
  * every version's stub exits 127.
  */
 export function bunStubPathEntry(PATH: string | undefined, options: BunStubOptions = {}): string | undefined {
@@ -102,7 +102,7 @@ function publishStub(stubDir: string, stub: string, script: string): void {
  * Windows-style `Path` key, and Windows subprocesses read either casing.
  */
 export function jsKernelEnv(base: Record<string, string>, options?: BunStubOptions): Record<string, string> {
-	// A nested omp can itself run under an interpreter preload. This worker
+	// A nested continuum can itself run under an interpreter preload. This worker
 	// installs its own per-cell tracker; it must not also report to the outer step.
 	if (base[TOUCH_SOCK_ENV] || base[TOUCH_ID_ENV]) {
 		base = { ...base };

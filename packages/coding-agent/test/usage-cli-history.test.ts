@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore, type UsageHistoryEntry } from "@oh-my-pi/pi-ai";
-import { startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
+import { AuthStorage, SqliteAuthCredentialStore, type UsageHistoryEntry } from "@swcstudio/continuum-ai";
+import { startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
 import { memoryAuthStorage, runUsageJson, useUsageEnv } from "./helpers/tcodingagen35-usage";
 
-const BROKER_ENV = ["OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"] as const;
+const BROKER_ENV = ["CONTINUUM_AUTH_BROKER_URL", "CONTINUUM_AUTH_BROKER_TOKEN"] as const;
 const savedEnv = BROKER_ENV.map(key => process.env[key]);
 
 afterEach(() => {
@@ -15,7 +15,7 @@ afterEach(() => {
 	});
 });
 
-test("omp usage --history reads the broker host's record, not the client's own store", async () => {
+test("continuum usage --history reads the broker host's record, not the client's own store", async () => {
 	const brokerStore = new SqliteAuthCredentialStore(new Database(":memory:"));
 	const handle = startAuthBroker({
 		storage: new AuthStorage(brokerStore),
@@ -23,8 +23,8 @@ test("omp usage --history reads the broker host's record, not the client's own s
 		bearerTokens: ["history-bearer"],
 		disableRefresher: true,
 	});
-	process.env.OMP_AUTH_BROKER_URL = handle.url;
-	process.env.OMP_AUTH_BROKER_TOKEN = "history-bearer";
+	process.env.CONTINUUM_AUTH_BROKER_URL = handle.url;
+	process.env.CONTINUUM_AUTH_BROKER_TOKEN = "history-bearer";
 	useUsageEnv(memoryAuthStorage());
 	const now = Date.now();
 	const snapshot = (provider: string, agoMs: number, usedFraction: number): UsageHistoryEntry => ({

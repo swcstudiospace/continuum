@@ -5,13 +5,13 @@
  * its tone with `*`. `wrap` soft-wraps long lines under the gutter; else
  * they are cut. A `tone` colors unhighlighted text.
  */
-import type { TspCodeProps, TspTone } from "@oh-my-pi/pi-wire";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { TspCodeProps, TspTone } from "@swcstudio/continuum-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { highlightCode, supportsLanguage } from "../../text/highlight";
 import { languageFromPath } from "../../text/lang";
 import { replaceTabs, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 definePainter("code", (node, cx): Block => {
 	const props = node.props() as TspCodeProps & { tone?: TspTone };

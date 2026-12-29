@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseSessionFileName, resolveResumeTarget } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { syncTranscriptIndex } from "@oh-my-pi/pi-coding-agent/session/transcript-index";
-import { listPanelPastSessions } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/panel-sessions";
+import { parseSessionFileName, resolveResumeTarget } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { syncTranscriptIndex } from "@swcstudio/continuum-coding-agent/session/transcript-index";
+import { listPanelPastSessions } from "@swcstudio/continuum-coding-agent/tools/browser/relay/panel-sessions";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "../session-manager/helpers";
 
@@ -13,7 +13,7 @@ import { makeAssistantMessage } from "../session-manager/helpers";
  * then completes with the full scan, which backfills the titles the index lacks.
  */
 describe("resume picker title index", () => {
-	const dirs = useTempAgentDir("omp-picker-titles-");
+	const dirs = useTempAgentDir("continuum-picker-titles-");
 
 	async function createSession(title?: string, cwd = dirs.cwd): Promise<string> {
 		const session = SessionManager.create(cwd);
@@ -83,11 +83,11 @@ describe("resume picker title index", () => {
 
 	it("leaves side panel chats out of both picker passes and out of --continue", async () => {
 		const terminal = await createSession("Terminal chat");
-		process.env.PI_SESSION_ORIGIN = "chrome";
+		process.env.CONTINUUM_SESSION_ORIGIN = "chrome";
 		try {
 			await createSession("Panel chat");
 		} finally {
-			delete process.env.PI_SESSION_ORIGIN;
+			delete process.env.CONTINUUM_SESSION_ORIGIN;
 		}
 		const listing = await SessionManager.listForPicker(dirs.cwd);
 		expect(listing.sessions.map(session => session.path)).toEqual([terminal]);
@@ -99,14 +99,14 @@ describe("resume picker title index", () => {
 
 	it("lists only side panel chats as the panel's past sessions, newest first", async () => {
 		await createSession("Terminal chat");
-		process.env.PI_SESSION_ORIGIN = "chrome";
+		process.env.CONTINUUM_SESSION_ORIGIN = "chrome";
 		let older: string;
 		let newer: string;
 		try {
 			older = await createSession("Find my orders");
 			newer = await createSession("Compare prices");
 		} finally {
-			delete process.env.PI_SESSION_ORIGIN;
+			delete process.env.CONTINUUM_SESSION_ORIGIN;
 		}
 		fs.utimesSync(older, new Date(1_000_000), new Date(1_000_000));
 
@@ -118,12 +118,12 @@ describe("resume picker title index", () => {
 	});
 
 	it("still resumes a side panel chat by explicit id, from its project and from another", async () => {
-		process.env.PI_SESSION_ORIGIN = "chrome";
+		process.env.CONTINUUM_SESSION_ORIGIN = "chrome";
 		let panel: string;
 		try {
 			panel = await createSession("Panel chat");
 		} finally {
-			delete process.env.PI_SESSION_ORIGIN;
+			delete process.env.CONTINUUM_SESSION_ORIGIN;
 		}
 		const id = parseSessionFileName(panel)?.id;
 		if (!id) throw new Error("session file name records no id");

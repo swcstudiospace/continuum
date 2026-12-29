@@ -1,8 +1,8 @@
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { type AgentRef, type AgentRegistryApi, agentTranscriptStorage, MAIN_AGENT_ID } from "./agent-registry";
-import { type Returned, BREAK, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface PersistedScanOptions {
 	shouldContinue?: () => boolean;

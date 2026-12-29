@@ -1,4 +1,4 @@
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { clearPluginRootsAndCaches, resolveOrDefaultProjectRegistryPath } from "../discovery/helpers.js";
 import type { ExtensionReloadResult } from "../extensibility/extensions/runner";
 import type { MarketplaceManager } from "../extensibility/plugins/marketplace/manager";
@@ -8,7 +8,7 @@ import { commandConsumed, parseSubcommand, usage } from "./helpers/parse";
 import { clearThen, subcommands } from "./helpers/spec-handlers";
 import { parseMarketplaceInstallArgs, parsePluginScopeArgs } from "./marketplace-install-parser";
 import type { SlashCommandSpec } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 // Lazy loaders: keep marketplace/plugin/MCP-controller modules off interactive-mode startup
 // until the user actually invokes `/marketplace`, `/plugins`, or `/reload keep`.

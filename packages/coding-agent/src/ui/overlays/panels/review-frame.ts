@@ -3,13 +3,13 @@
  * rounded box (optionally split by a sidebar), the scrolled body with its
  * scrollbar, note callouts, the note editor and key hints.
  */
-import { padTo, replaceTabs, truncate, visibleWidth, wrapChars } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { padTo, replaceTabs, truncate, visibleWidth, wrapChars } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { Keybinding } from "../../../config/keybindings/app-keybindings";
 import { actionKeyId } from "../../keys/hints";
 import { keyGlyph } from "../../styles/panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const MIN_BODY_ROWS = 3;
 export const MAX_EDITOR_ROWS = 6;

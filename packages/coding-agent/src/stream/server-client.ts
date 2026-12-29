@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	STREAM_CLOSE_BAD_CHANNEL,
 	STREAM_CLOSE_FORBIDDEN,
@@ -9,8 +9,8 @@ import {
 	type StreamHostFrame,
 	type StreamPaneFrame,
 	type StreamServerToHost,
-} from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const INITIAL_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;

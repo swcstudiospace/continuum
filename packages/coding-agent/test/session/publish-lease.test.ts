@@ -1,14 +1,14 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { FileSessionStorage, SessionLockError } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { getSessionsDir, TempDir } from "@oh-my-pi/pi-utils";
+import { FileSessionStorage, SessionLockError } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { getSessionsDir, TempDir } from "@swcstudio/continuum-utils";
 import { daemonClient } from "../../src/daemon/client";
 import { SESSION_LEASES_KIND } from "../../src/session/move-control";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
 
 it("excludes rewrites and raw appends while a different daemon connection owns the publish key", async () => {
 	await using _daemon = await IsolatedDaemon.running();
-	using dir = TempDir.createSync("omp-publish-lease-");
+	using dir = TempDir.createSync("continuum-publish-lease-");
 	const storage = new FileSessionStorage();
 	const file = dir.join("session.jsonl");
 	const params = { profile: getSessionsDir(), key: `publish:${file}` };

@@ -1,29 +1,32 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { orderedSettings } from "@oh-my-pi/pi-coding-agent/config/all-settings";
-import { cfgModelRoles } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { all, bindEffects, combine, effect, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgEditFuzzyMatch, cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { cfgEvalPy } from "@oh-my-pi/pi-coding-agent/eval/settings";
+import { orderedSettings } from "@swcstudio/continuum-coding-agent/config/all-settings";
+import { cfgModelRoles } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { all, bindEffects, combine, effect, lookup } from "@swcstudio/continuum-coding-agent/config/registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgEditFuzzyMatch, cfgEditModelVariants } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { cfgEvalPy } from "@swcstudio/continuum-coding-agent/eval/settings";
 import {
 	type BashPatternApproval,
 	cfgBashInterceptorPatterns,
 	cfgBashPatterns,
 	DEFAULT_BASH_INTERCEPTOR_RULES,
-} from "@oh-my-pi/pi-coding-agent/exec/settings";
-import { cfgSteeringMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/exec/settings";
+import { cfgSteeringMode } from "@swcstudio/continuum-coding-agent/modes/settings";
 import {
 	cfgProvidersMaxInFlightRequests,
 	cfgTemperature,
 	cfgTopK,
 	cfgTopP,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgTaskMaxConcurrency } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { cfgToolInterceptorRules, DEFAULT_TOOL_INTERCEPTOR_RULES } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/settings";
+import { cfgTaskMaxConcurrency } from "@swcstudio/continuum-coding-agent/task/settings";
+import {
+	cfgToolInterceptorRules,
+	DEFAULT_TOOL_INTERCEPTOR_RULES,
+} from "@swcstudio/continuum-coding-agent/tools/settings";
+import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@swcstudio/continuum-coding-agent/web/settings";
+import { logger } from "@swcstudio/continuum-utils";
 import { useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
 const tick = () => Promise.resolve();
@@ -38,7 +41,7 @@ describe("settings registry", () => {
 	const box = useSettingsSandbox();
 
 	it("ranks a runtime override over an override env, that env over persisted layers, and a fallback env only over the default", () => {
-		Bun.env.PI_EDIT_FUZZY = "0";
+		Bun.env.CONTINUUM_EDIT_FUZZY = "0";
 		Bun.env.SEARXNG_ENDPOINT = "https://env.example";
 		const settings = Settings.isolated();
 		cfgEditFuzzyMatch.set(settings, true);
@@ -64,11 +67,11 @@ describe("settings registry", () => {
 	it("parses a boolean env var like parseFlag: empty is unset, unlisted text is false", () => {
 		const configuredOff = Settings.isolated();
 		cfgEvalPy.set(configuredOff, false);
-		Bun.env.PI_PY = "";
+		Bun.env.CONTINUUM_PY = "";
 		expect(resolved(cfgEvalPy, configuredOff)).toEqual([false, "global"]);
-		Bun.env.PI_PY = "y";
+		Bun.env.CONTINUUM_PY = "y";
 		expect(cfgEvalPy.get(configuredOff)).toBe(true);
-		Bun.env.PI_PY = "disabled";
+		Bun.env.CONTINUUM_PY = "disabled";
 		expect(resolved(cfgEvalPy, Settings.isolated())).toEqual([false, "env"]);
 	});
 
@@ -398,7 +401,7 @@ describe("settings registry", () => {
 			bashInterceptor: { patterns: [{ path: box.cwd, patterns: [scopedRule] }] },
 		});
 		const projectEvalRule = { tools: ["eval"], pattern: "\\bcustomEval\\s*\\(", message: "Use read." };
-		await writeYaml(path.join(box.cwd, ".omp", "config.yml"), {
+		await writeYaml(path.join(box.cwd, ".continuum", "config.yml"), {
 			bash: { patterns: [rule("make build*", "allow")] },
 			bashInterceptor: { patterns: [projectRule] },
 			toolInterceptor: { rules: [projectEvalRule] },

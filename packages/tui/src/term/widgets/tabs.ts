@@ -2,10 +2,10 @@
  * `tabs` input: ←/→ and Tab/Shift+Tab step to the neighbouring tab (wrapping,
  * skipping muted ones) and send `select` with its id, as a click on it does.
  */
-import type { TspTabsProps } from "@oh-my-pi/pi-wire";
+import type { TspTabsProps } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import { defineWidget, type WidgetContext } from "../widgets";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function isMuted(label: TspTabsProps["items"][number]["label"]): boolean {
 	return typeof label !== "string" && label.some(span => span.s?.split(" ").includes("muted"));

@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { generateProtoTs, ProtoContext, parseProto } from "./proto-parser";
-import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const PACKAGES_DIR = path.resolve(import.meta.dir, "../..");
 const CURSOR_PROTO = path.join(PACKAGES_DIR, "ai/src/providers/cursor/proto/agent.proto");

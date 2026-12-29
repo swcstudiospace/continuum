@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Prompt history search: past prompts, newest first, filtered as you type
  * (each word must appear), with query hits marked. Enter (or `insert`, or a
@@ -10,9 +10,9 @@
  * it; navigation and picks finish a pending search first so they act on the
  * current query's results.
  */
-import { batch, type JSXNode, type KeyEvent, onCleanup, signal } from "@oh-my-pi/pi-tui";
-import { shortenHome } from "@oh-my-pi/pi-tui/text/sanitize";
-import type { TspPickerAction, TspPickerItem } from "@oh-my-pi/pi-wire";
+import { batch, type JSXNode, type KeyEvent, onCleanup, signal } from "@swcstudio/continuum-tui";
+import { shortenHome } from "@swcstudio/continuum-tui/text/sanitize";
+import type { TspPickerAction, TspPickerItem } from "@swcstudio/continuum-wire";
 import "../../styles/pickers/history";
 import type { HistoryLookTerm } from "../../styles/pickers/history";
 import { tokenHits } from "../../styles/pickers/common";
@@ -21,7 +21,7 @@ import { pickerAge, pickerDate } from "./format";
 import { PICKER_KEY, pickerAction } from "./select-sheet";
 import { matchesAppInterrupt, selectKeyId } from "../../../config/keybindings/matchers";
 import { cancelKbd, confirmKbd } from "../../keys/hints";
-import { each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A past prompt the search shows. */
 export interface HistorySearchEntry {
@@ -250,7 +250,7 @@ export function HistorySearch(props: HistorySearchProps): JSXNode {
 	const term = (): HistoryLookTerm => {
 		const { query, tokens, prompts } = results();
 		return {
-			look: "omp.history",
+			look: "continuum.history",
 			title: "History",
 			field: line(),
 			prompts,

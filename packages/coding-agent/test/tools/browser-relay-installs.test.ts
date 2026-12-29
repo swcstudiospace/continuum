@@ -8,8 +8,8 @@ import {
 	setProfile,
 	TempDir,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
-import * as utils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
+import * as utils from "@swcstudio/continuum-utils";
 import * as discovery from "../../src/tools/browser/relay/discovery";
 import { syncRelayAfterVerifiedUpdate } from "../../src/cli/update-cli";
 import { findFreeCdpPort } from "../../src/tools/browser/attach";
@@ -36,7 +36,7 @@ let relay: RelayServer | undefined;
 const sockets: WebSocket[] = [];
 
 beforeEach(async () => {
-	home = await TempDir.create("omp-relay-installs-");
+	home = await TempDir.create("continuum-relay-installs-");
 	registryFile = home.join("state", "installs.json");
 });
 
@@ -56,10 +56,10 @@ async function startRelay() {
 }
 
 describe("browser relay install registry", () => {
-	it("leaves another omp's launcher alone on a checkout's startup, until that omp is gone or asked to sync", async () => {
+	it("leaves another continuum's launcher alone on a checkout's startup, until that continuum is gone or asked to sync", async () => {
 		await install("extension");
 		const dir = path.dirname(registryFile);
-		const other = home.join("other omp's", "cli.ts");
+		const other = home.join("other continuum's", "cli.ts");
 		await Bun.write(other, "");
 		const {
 			manifests: [manifest],
@@ -98,7 +98,7 @@ describe("browser relay install registry", () => {
 		}
 	});
 
-	it("uses the same registry path across omp profiles", () => {
+	it("uses the same registry path across continuum profiles", () => {
 		const previous = getActiveProfile();
 		try {
 			setProfile(undefined);
@@ -242,11 +242,11 @@ describe("Chrome native host install", () => {
 				"net.imput.helium",
 			].map(browser => `.config/${browser}/NativeMessagingHosts`),
 		},
-		{ platform: "win32", roots: [".omp/browser-relay"] },
+		{ platform: "win32", roots: [".continuum/browser-relay"] },
 	];
 	for (const { platform, roots } of pathCases) {
 		it(`writes a native host manifest admitting every install's ID to every ${platform} browser location`, async () => {
-			const dir = home.join(".omp/browser-relay");
+			const dir = home.join(".continuum/browser-relay");
 			const ids = [
 				"pppppppppppppppppppppppppppppppp",
 				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -278,7 +278,7 @@ describe("Chrome native host install", () => {
 		const options = {
 			platform: "darwin" as const,
 			home: home.path(),
-			dir: home.join(".omp/browser-relay"),
+			dir: home.join(".continuum/browser-relay"),
 			command: [process.execPath],
 		};
 		await writeRelayNativeHost([], options);
@@ -300,7 +300,7 @@ describe("Chrome native host install", () => {
 			const options = {
 				platform: "darwin" as const,
 				home: home.path(),
-				dir: home.join(".omp/browser-relay"),
+				dir: home.join(".continuum/browser-relay"),
 				command: [process.execPath],
 			};
 			const support = home.join("Library/Application Support");
@@ -333,7 +333,7 @@ describe("Chrome native host install", () => {
 		"execs a source launcher with quoted arguments and discards Chrome's transport arguments, even after losing its execute bit",
 		async () => {
 			const dir = home.join("relay");
-			const source = home.join("omp's launcher.ts");
+			const source = home.join("continuum's launcher.ts");
 			await Bun.write(source, "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
 			const options = { platform: "linux" as const, home: home.path(), dir, command: [process.execPath, source] };
 			await writeRelayNativeHost([], options);
@@ -350,13 +350,13 @@ describe("Chrome native host install", () => {
 	);
 
 	it.skipIf(process.platform === "win32")(
-		"hands the installing omp's path variables to a host Chrome starts without them, even after a bare-env refresh",
+		"hands the installing continuum's path variables to a host Chrome starts without them, even after a bare-env refresh",
 		async () => {
 			const dir = home.join("relay");
 			const source = home.join("print-env.ts");
 			await Bun.write(
 				source,
-				"process.stdout.write(JSON.stringify({ natives: process.env.PI_NATIVES_DIR ?? null, data: process.env.XDG_DATA_HOME ?? null, config: process.env.PI_CONFIG_DIR ?? null }));\n",
+				"process.stdout.write(JSON.stringify({ natives: process.env.CONTINUUM_NATIVES_DIR ?? null, data: process.env.XDG_DATA_HOME ?? null, config: process.env.CONTINUUM_CONFIG_DIR ?? null }));\n",
 			);
 			const options = { platform: "linux" as const, home: home.path(), dir, command: [process.execPath, source] };
 			// Chrome's environment: none of the shell profile's variables.
@@ -370,13 +370,19 @@ describe("Chrome native host install", () => {
 				expect(await host.exited).toBe(0);
 				return printed;
 			};
-			const natives = home.join("omp's natives");
-			await writeRelayNativeHost([], { ...options, env: { PI_NATIVES_DIR: natives, XDG_DATA_HOME: "/xdg/data" } });
+			const natives = home.join("continuum's natives");
+			await writeRelayNativeHost([], {
+				...options,
+				env: { CONTINUUM_NATIVES_DIR: natives, XDG_DATA_HOME: "/xdg/data" },
+			});
 			expect(await runHost()).toEqual({ natives, data: "/xdg/data", config: null });
-			// A startup refresh from an omp without the profile keeps them; one that sets a value updates it.
+			// A startup refresh from an continuum without the profile keeps them; one that sets a value updates it.
 			await refreshRelayNativeHost([], { ...options, env: {} });
-			await refreshRelayNativeHost([], { ...options, env: { PI_CONFIG_DIR: ".omp-work", XDG_DATA_HOME: "/xdg/2" } });
-			expect(await runHost()).toEqual({ natives, data: "/xdg/2", config: ".omp-work" });
+			await refreshRelayNativeHost([], {
+				...options,
+				env: { CONTINUUM_CONFIG_DIR: ".continuum-work", XDG_DATA_HOME: "/xdg/2" },
+			});
+			expect(await runHost()).toEqual({ natives, data: "/xdg/2", config: ".continuum-work" });
 			// An explicit install writes exactly the installing environment, so unsetting a variable takes effect.
 			await writeRelayNativeHost([], { ...options, env: {} });
 			expect(await runHost()).toEqual({ natives: null, data: null, config: null });
@@ -384,10 +390,10 @@ describe("Chrome native host install", () => {
 	);
 
 	it.skipIf(process.platform === "win32")(
-		"names the stable launcher omp was started through, not the versioned install that upgrades prune",
+		"names the stable launcher continuum was started through, not the versioned install that upgrades prune",
 		async () => {
-			const keg = home.join("Cellar", "omp", "1.0", "bin", "omp");
-			const launcher = home.join("bin", "omp");
+			const keg = home.join("Cellar", "continuum", "1.0", "bin", "continuum");
+			const launcher = home.join("bin", "continuum");
 			for (const file of [keg, launcher]) {
 				await Bun.write(file, "#!/bin/sh\n");
 				await fs.chmod(file, 0o755);
@@ -415,7 +421,7 @@ describe("Chrome native host install", () => {
 it.skipIf(process.platform === "win32")(
 	"invokes the verified new executable to sync and does not fail the update on a nonzero sync exit",
 	async () => {
-		const launcher = home.join("new omp launcher");
+		const launcher = home.join("new continuum launcher");
 		await Bun.write(launcher, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nexit 7\n');
 		await fs.chmod(launcher, 0o700);
 		await syncRelayAfterVerifiedUpdate(launcher);

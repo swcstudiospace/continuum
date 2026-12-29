@@ -1,22 +1,22 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
 import {
 	cfgMarketplaceAutoUpdate,
 	cfgStartupChangelogMode,
 	cfgStartupCheckUpdate,
 	cfgStartupSetupWizard,
 	cfgStartupShowSplash,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type HindsightConfig, loadHindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { setTerminalHeadless, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type HindsightConfig, loadHindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { setTerminalHeadless, TempDir } from "@swcstudio/continuum-utils";
 import { resultText, toolSession as baseToolSession } from "./ucodingagen7";
 
 export { resultText };
@@ -52,7 +52,7 @@ interface ProfileFixture {
 export function testProfileReads({ name, input, summary, symbol, rawMarker, edit }: ProfileFixture): void {
 	describe(`read tool ${name}`, () => {
 		it("summarizes a profile unless raw or ranged text is requested", async () => {
-			using tmp = TempDir.createSync("omp-profile-");
+			using tmp = TempDir.createSync("continuum-profile-");
 			const file = Bun.file(path.join(tmp.path(), name));
 			await file.write(input);
 			const session = profileSession(tmp.path());
@@ -79,7 +79,7 @@ export function testProfileReads({ name, input, summary, symbol, rawMarker, edit
 		});
 
 		it("falls back to plain text when the profile cannot be parsed", async () => {
-			using tmp = TempDir.createSync("omp-profile-");
+			using tmp = TempDir.createSync("continuum-profile-");
 			await Bun.write(path.join(tmp.path(), name), "these are just notes\n");
 			const result = await new ReadTool(profileSession(tmp.path())).execute("read", { path: name });
 			expect(resultText(result)).toContain("these are just notes");
@@ -97,7 +97,7 @@ export function hindsightConfig(overrides: Partial<HindsightConfig> = {}): Hinds
 		retainMode: "full-session",
 		retainEveryNTurns: 1,
 		retainOverlapTurns: 0,
-		retainContext: "omp",
+		retainContext: "continuum",
 		...overrides,
 	};
 }
@@ -174,7 +174,7 @@ export async function resumeThroughCli(
 		exit.mockRestore();
 		errors.mockRestore();
 		output.mockRestore();
-		clearOmpExtensionCliRoots();
+		clearContinuumExtensionCliRoots();
 		auth.close();
 	}
 	if (thrown === undefined && exitCodes.length === 0) throw new Error("launch neither exited nor threw");

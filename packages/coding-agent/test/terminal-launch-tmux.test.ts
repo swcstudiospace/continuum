@@ -94,36 +94,45 @@ async function withTmuxServer(prefix: string, body: (server: TmuxServer) => Prom
 }
 
 it.skipIf(!tmuxPath)("preserves literal semicolons in tmux operands and direct command argv", async () => {
-	await withTmuxServer("omp-tmux-injection-", async ({ root, seed, pane, tmux, launch, captureCommand, capture }) => {
-		const targetSession = `tmux-injection-target-${process.pid};`;
-		const cwd = path.join(root, "working;");
-		const args = ["argument;", "backslash\\;", "left\\;middle\\\\right"];
-		await fsp.mkdir(cwd);
-		await tmux("new-session", "-d", "-s", targetSession.replace(/;/gu, "\\$&"), ...idle);
+	await withTmuxServer(
+		"continuum-tmux-injection-",
+		async ({ root, seed, pane, tmux, launch, captureCommand, capture }) => {
+			const targetSession = `tmux-injection-target-${process.pid};`;
+			const cwd = path.join(root, "working;");
+			const args = ["argument;", "backslash\\;", "left\\;middle\\\\right"];
+			await fsp.mkdir(cwd);
+			await tmux("new-session", "-d", "-s", targetSession.replace(/;/gu, "\\$&"), ...idle);
 
-		const { result, record } = await capture(() =>
-			launch({ multiplexer: "tmux", placement: "pane", target: pane, cwd, command: [...captureCommand, ...args] }),
-		);
-		expect(result).toMatchObject({ multiplexer: "tmux", placement: "pane" });
-		expect(record).toEqual({ argv: args, cwd });
+			const { result, record } = await capture(() =>
+				launch({
+					multiplexer: "tmux",
+					placement: "pane",
+					target: pane,
+					cwd,
+					command: [...captureCommand, ...args],
+				}),
+			);
+			expect(result).toMatchObject({ multiplexer: "tmux", placement: "pane" });
+			expect(record).toEqual({ argv: args, cwd });
 
-		const window = await launch({
-			multiplexer: "tmux",
-			placement: "window",
-			target: targetSession,
-			cwd,
-			command: idle,
-		});
-		expect(window).toMatchObject({ multiplexer: "tmux", placement: "window" });
-		if (!window.id) throw new Error("tmux new-window returned no ID");
-		expect(await tmux("display-message", "-p", "-t", window.id, "#{session_name}")).toBe(targetSession);
-		// A `;` parsed as a tmux command separator could have run kill-server or similar; the server must survive.
-		await tmux("has-session", "-t", seed);
-	});
+			const window = await launch({
+				multiplexer: "tmux",
+				placement: "window",
+				target: targetSession,
+				cwd,
+				command: idle,
+			});
+			expect(window).toMatchObject({ multiplexer: "tmux", placement: "window" });
+			if (!window.id) throw new Error("tmux new-window returned no ID");
+			expect(await tmux("display-message", "-p", "-t", window.id, "#{session_name}")).toBe(targetSession);
+			// A `;` parsed as a tmux command separator could have run kill-server or similar; the server must survive.
+			await tmux("has-session", "-t", seed);
+		},
+	);
 });
 
 it.skipIf(!tmuxPath)("opens a literal # cwd and runs shell mode without the tmux default-shell", async () => {
-	await withTmuxServer("omp-tmux-format-", async ({ root, pane, tmux, launch, captureCommand, capture }) => {
+	await withTmuxServer("continuum-tmux-format-", async ({ root, pane, tmux, launch, captureCommand, capture }) => {
 		// Unescaped, tmux runs #(…) as a job and expands #S, opening the pane in $HOME instead.
 		const cwd = path.join(root, "d#(touch pwned)x#S##y");
 		const argument = "it's $(literal) text";

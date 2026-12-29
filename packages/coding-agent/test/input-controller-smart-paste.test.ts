@@ -15,18 +15,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { SessionSecrets } from "@oh-my-pi/pi-coding-agent/secrets/session-secrets";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import { SessionSecrets } from "@swcstudio/continuum-coding-agent/secrets/session-secrets";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import type { SecretPasteAnswer, SecretPasteQuestion } from "../src/ui/overlays/panels/secret-paste-prompt";
-import { $which, TempDir } from "@oh-my-pi/pi-utils";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import { $which, TempDir } from "@swcstudio/continuum-utils";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { createInputContext, gate, nextCall } from "./helpers/tcodingagen16";
 
@@ -148,7 +148,7 @@ function createProtectedSession(dir: TempDir) {
 
 describe("InputController protected paste", () => {
 	it("holds Enter until a detected credential is represented by a session-only atom", async () => {
-		using dir = TempDir.createSync("omp-input-secret-");
+		using dir = TempDir.createSync("continuum-input-secret-");
 		await using protectedSession = createProtectedSession(dir);
 		const { settings, session } = protectedSession;
 		const credential = ["sk", "test", "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"].join("_");
@@ -202,7 +202,7 @@ describe("InputController protected paste", () => {
 	});
 
 	it("pastes a value marked as not a secret verbatim, asking once per distinct value", async () => {
-		using dir = TempDir.createSync("omp-input-secret-");
+		using dir = TempDir.createSync("continuum-input-secret-");
 		await using protectedSession = createProtectedSession(dir);
 		const { settings, session } = protectedSession;
 		const pasted = "postgres://app:pmovmskb128-public@primary postgres://ro:pmovmskb128-public@replica";
@@ -283,7 +283,7 @@ describe("InputController.handleImagePaste image files on the clipboard", () => 
 	const file = (name: string) => path.join(tmpDir, name);
 
 	beforeEach(async () => {
-		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-clipboard-image-"));
+		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-clipboard-image-"));
 		// macOS screenshots carry unescaped spaces; the keybind fallback must try the trimmed text whole.
 		for (const name of ["screenshot.png", "second.jpg", "third.png", "Screenshot 2026-06-25 at 1.23.45 PM.png"])
 			await fs.writeFile(file(name), ONE_PX_PNG);
@@ -400,7 +400,7 @@ describe("InputController.handleImagePathPaste unreachable and non-image paths",
 	});
 
 	it("locally: attaches the clipboard image for a stale transient path (Win+Shift+S) or an undecodable file", async () => {
-		const nonImage = path.join(os.tmpdir(), `omp-not-png-${Math.random().toString(36).slice(2)}.png`);
+		const nonImage = path.join(os.tmpdir(), `continuum-not-png-${Math.random().toString(36).slice(2)}.png`);
 		await Bun.write(nonImage, "not really a png");
 		const stale =
 			"C:\\Users\\u\\AppData\\Local\\Packages\\MicrosoftWindows.Client.Core_cw5n1h2txyewy\\TempState\\gone.png";
@@ -419,7 +419,7 @@ describe("InputController.handleImagePathPaste unreachable and non-image paths",
 
 	it.skipIf(!hasFfmpeg)("locally: attaches a pasted video as a preview image", async () => {
 		const t = createContext(EMPTY_CLIPBOARD);
-		const video = path.join(os.tmpdir(), `omp-pasted-video-${Math.random().toString(36).slice(2)}.mp4`);
+		const video = path.join(os.tmpdir(), `continuum-pasted-video-${Math.random().toString(36).slice(2)}.mp4`);
 		const args = [
 			"-hide_banner",
 			"-loglevel",

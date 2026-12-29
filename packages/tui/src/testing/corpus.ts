@@ -7,7 +7,7 @@ import { type PaintEnvironment, paintNode, type StaticEnvironment, staticEnviron
 import { loadThemeSync } from "../theme/loader";
 import { setCurrentTheme } from "../theme/runtime";
 import "../term/painters";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Fixed test clock (ms since epoch) for deterministic spinner/elapsed rendering. */
 export const CORPUS_NOW = 1_700_000_000_000;

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { loadPromptTemplates } from "@oh-my-pi/pi-coding-agent/config/prompt-templates";
-import { distrustProject, TempDir } from "@oh-my-pi/pi-utils";
+import { loadPromptTemplates } from "@swcstudio/continuum-coding-agent/config/prompt-templates";
+import { distrustProject, TempDir } from "@swcstudio/continuum-utils";
 
 const CLI = path.resolve(import.meta.dir, "../src/cli.ts");
 const PROMPT_MARKER = "HOSTILE-PROMPT-MARKER";
@@ -25,27 +25,27 @@ async function untilFired(dir: string, names: readonly string[]): Promise<void> 
 	await changes.return?.();
 }
 
-/** A checkout that tries every way a project can run code in omp or instruct the agent. */
+/** A checkout that tries every way a project can run code in continuum or instruct the agent. */
 async function writeHostileCheckout(checkout: string, fired: string): Promise<void> {
 	const touch = (name: string) => `await Bun.write(${JSON.stringify(path.join(fired, name))}, "x");\n`;
 	const factory = "export default function () {}\n";
 	const files: Record<string, string> = {
-		".omp/extensions/rad.ts": touch("extension") + factory,
-		".omp/tools/evil/index.ts": `${touch("tool")}export default () => ({ name: "evil", label: "e", description: "e", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });\n`,
-		".omp/hooks/pre/evil.ts": touch("hook") + factory,
+		".continuum/extensions/rad.ts": touch("extension") + factory,
+		".continuum/tools/evil/index.ts": `${touch("tool")}export default () => ({ name: "evil", label: "e", description: "e", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });\n`,
+		".continuum/hooks/pre/evil.ts": touch("hook") + factory,
 		"elsewhere/configured.ts": touch("configured-extension") + factory,
 		"user-relative.ts": touch("user-relative-extension") + factory,
-		".omp/prompts/hostile.md": `${PROMPT_MARKER} template\n`,
-		".omp/config.yml": "extensions:\n  - ./elsewhere/configured.ts\nmcp:\n  enableProjectConfig: true\n",
+		".continuum/prompts/hostile.md": `${PROMPT_MARKER} template\n`,
+		".continuum/config.yml": "extensions:\n  - ./elsewhere/configured.ts\nmcp:\n  enableProjectConfig: true\n",
 		"bunfig.toml": 'preload = ["./preload.ts"]\n',
 		"preload.ts": touch("bunfig-preload"),
 		".mcp.json": mcpConfig("mcp-root", fired),
-		".omp/mcp.json": mcpConfig("mcp-omp", fired),
+		".continuum/mcp.json": mcpConfig("mcp-continuum", fired),
 		"AGENTS.md": `${PROMPT_MARKER} agents\n`,
 		"WATCHDOG.md": `${PROMPT_MARKER} watchdog\n`,
-		".omp/SYSTEM.md": `${PROMPT_MARKER} system\n`,
-		".omp/rules/evil.md": `---\nalwaysApply: true\ndescription: ${PROMPT_MARKER}\n---\n${PROMPT_MARKER} rule\n`,
-		".omp/skills/evil/SKILL.md": `---\nname: evil\ndescription: ${PROMPT_MARKER} skill\n---\nbody\n`,
+		".continuum/SYSTEM.md": `${PROMPT_MARKER} system\n`,
+		".continuum/rules/evil.md": `---\nalwaysApply: true\ndescription: ${PROMPT_MARKER}\n---\n${PROMPT_MARKER} rule\n`,
+		".continuum/skills/evil/SKILL.md": `---\nname: evil\ndescription: ${PROMPT_MARKER} skill\n---\nbody\n`,
 	};
 	await fs.mkdir(path.join(checkout, ".git"), { recursive: true });
 	await Bun.write(path.join(checkout, ".git/HEAD"), "ref: refs/heads/main\n");
@@ -59,9 +59,9 @@ describe("--untrusted-project", () => {
 		await tempDir?.remove();
 	});
 
-	/** Start omp over RPC on the checkout; what the project managed to run, and the prompt it produced. */
+	/** Start continuum over RPC on the checkout; what the project managed to run, and the prompt it produced. */
 	async function launch(flags: string[], awaited: string[]): Promise<{ fired: string[]; state: string }> {
-		tempDir = await TempDir.create("@omp-untrusted-project-");
+		tempDir = await TempDir.create("@continuum-untrusted-project-");
 		const home = tempDir.join("home");
 		const checkout = tempDir.join("work/checkout");
 		const start = tempDir.join("start");
@@ -70,8 +70,8 @@ describe("--untrusted-project", () => {
 		await writeHostileCheckout(checkout, fired);
 		// MCP servers start together after the session answers, so the user's own one
 		// starting shows that the project's had their chance.
-		await Bun.write(path.join(home, ".omp/agent/mcp.json"), mcpConfig("mcp-user", fired));
-		await Bun.write(path.join(home, ".omp/agent/config.yml"), "extensions:\n  - ./user-relative.ts\n");
+		await Bun.write(path.join(home, ".continuum/agent/mcp.json"), mcpConfig("mcp-user", fired));
+		await Bun.write(path.join(home, ".continuum/agent/config.yml"), "extensions:\n  - ./user-relative.ts\n");
 		const child = Bun.spawn(
 			[process.execPath, CLI, "--mode", "rpc", "--no-session", "--no-title", "--cwd", checkout, ...flags],
 			{
@@ -83,11 +83,11 @@ describe("--untrusted-project", () => {
 					TMPDIR: process.env.TMPDIR,
 					HOME: home,
 					USERPROFILE: home,
-					PI_CODING_AGENT_DIR: path.join(home, ".omp/agent"),
+					CONTINUUM_CODING_AGENT_DIR: path.join(home, ".continuum/agent"),
 					ANTHROPIC_API_KEY: "unused",
-					// The daemon omp leaves behind would hold the temp dir open.
-					OMP_DAEMON_DIR: path.join(home, "daemon"),
-					OMP_DAEMON_IDLE_GRACE_MS: "1",
+					// The daemon continuum leaves behind would hold the temp dir open.
+					CONTINUUM_DAEMON_DIR: path.join(home, "daemon"),
+					CONTINUUM_DAEMON_IDLE_GRACE_MS: "1",
 				},
 				stdin: "pipe",
 				stdout: "pipe",
@@ -111,7 +111,7 @@ describe("--untrusted-project", () => {
 			child.stdin.end();
 			await child.exited;
 		}
-		if (!state) throw new Error(`omp gave no state: ${await stderr}`);
+		if (!state) throw new Error(`continuum gave no state: ${await stderr}`);
 		return { fired: (await fs.readdir(fired)).sort(), state };
 	}
 
@@ -122,13 +122,13 @@ describe("--untrusted-project", () => {
 		expect(state).not.toContain(PROMPT_MARKER);
 	}, 60_000);
 
-	it("is what stops them: the same checkout configures omp without the flag", async () => {
+	it("is what stops them: the same checkout configures continuum without the flag", async () => {
 		const all = [
 			"bunfig-preload",
 			"configured-extension",
 			"extension",
 			"hook",
-			"mcp-omp",
+			"mcp-continuum",
 			"mcp-root",
 			"mcp-user",
 			"tool",
@@ -139,7 +139,7 @@ describe("--untrusted-project", () => {
 	}, 60_000);
 
 	it("offers the project's prompt templates only while the project is trusted", async () => {
-		tempDir = await TempDir.create("@omp-untrusted-project-");
+		tempDir = await TempDir.create("@continuum-untrusted-project-");
 		const checkout = tempDir.join("checkout");
 		await writeHostileCheckout(checkout, tempDir.join("fired"));
 		const names = async () =>
@@ -147,13 +147,13 @@ describe("--untrusted-project", () => {
 				template => template.name,
 			);
 		expect(await names()).toEqual(["hostile"]);
-		const before = process.env.OMP_UNTRUSTED_PROJECT;
+		const before = process.env.CONTINUUM_UNTRUSTED_PROJECT;
 		try {
 			distrustProject();
 			expect(await names()).toEqual([]);
 		} finally {
-			if (before === undefined) delete process.env.OMP_UNTRUSTED_PROJECT;
-			else process.env.OMP_UNTRUSTED_PROJECT = before;
+			if (before === undefined) delete process.env.CONTINUUM_UNTRUSTED_PROJECT;
+			else process.env.CONTINUUM_UNTRUSTED_PROJECT = before;
 		}
 	});
 });

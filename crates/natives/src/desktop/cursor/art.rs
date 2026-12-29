@@ -159,9 +159,9 @@ mod tests {
 	fn committed() -> Option<[String; 3]> {
 		let read = |path: &str| std::fs::read_to_string(path).unwrap();
 		Some([
-			read(option_env!("OMP_CURSOR_ART_RELAY_JSON")?),
-			read(option_env!("OMP_CURSOR_ART_TRAIL_JSON")?),
-			read(option_env!("OMP_CURSOR_ART_PALETTES_JSON")?),
+			read(option_env!("CONTINUUM_CURSOR_ART_RELAY_JSON")?),
+			read(option_env!("CONTINUUM_CURSOR_ART_TRAIL_JSON")?),
+			read(option_env!("CONTINUUM_CURSOR_ART_PALETTES_JSON")?),
 		])
 	}
 

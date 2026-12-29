@@ -97,7 +97,7 @@ fn tag_name_end(text: &[u8], at: usize) -> Option<usize> {
 		return None;
 	}
 	let mut end = at + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(text
 			.get(end)
 			.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-'))
@@ -111,7 +111,7 @@ fn tag_name_end(text: &[u8], at: usize) -> Option<usize> {
 }
 
 fn backtick_run_end(text: &[u8], mut i: usize) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if text.get(i) != Some(&b'`') {
 			return Some(());
 		}
@@ -125,7 +125,7 @@ fn backtick_run_end(text: &[u8], mut i: usize) -> usize {
 /// bytes.
 fn find_backtick_close(text: &[u8], from: usize, run: usize, masked: &[bool]) -> Option<usize> {
 	let mut k = from;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if k >= text.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -177,7 +177,7 @@ fn find_tag_end(text: &[u8], from: usize) -> Option<usize> {
 fn find_matching_close(text: &[u8], start: usize, name: &[u8], masked: &[bool]) -> Option<usize> {
 	let mut depth = 1usize;
 	let mut k = start;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if k >= text.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -268,7 +268,7 @@ pub fn mask_non_prose(text: &str) -> Cow<'_, str> {
 	let mut fence_char = 0u8;
 	let mut fence_len = 0usize;
 	let mut line_start = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let nl = bytes[line_start..]
 			.iter()
 			.position(|&b| b == b'\n')
@@ -303,7 +303,7 @@ pub fn mask_non_prose(text: &str) -> Cow<'_, str> {
 
 	// Phase 2: inline code spans and HTML/XML over the rest.
 	let mut i = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= n {
 			return Some(());
 		}
@@ -422,7 +422,7 @@ fn word_spans(line: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 	std::iter::from_fn(move || {
 		let (start, _) = chars.find(|&(_, c)| is_word_char(c))?;
 		let mut end = line.len();
-		omp_continuum::unfold(|| match chars.peek() {
+		continuum_kernel::unfold(|| match chars.peek() {
 			Some(&(at, c)) => {
 				if !is_word_char(c) {
 					end = at;

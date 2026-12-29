@@ -1,7 +1,7 @@
 import { type LineRange, mergeLineRanges, parseLineRanges } from "./line-ranges";
 import { parseTailCount } from "./path-utils";
 import { ToolError } from "./tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Parsed representation of a path-embedded selector. */
 export type ParsedSelector =

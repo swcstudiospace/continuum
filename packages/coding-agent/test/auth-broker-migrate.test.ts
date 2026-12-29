@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { runAuthBrokerCommand } from "@oh-my-pi/pi-coding-agent/cli/auth-broker-cli";
-import { getAgentDbPath, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { runAuthBrokerCommand } from "@swcstudio/continuum-coding-agent/cli/auth-broker-cli";
+import { getAgentDbPath, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { captureStdout, saveEnv, startTestBroker, type TestBroker } from "./helpers/t-coding-agen-41";
 
 const TEAM_ORG = "org-team-1111";
@@ -44,13 +44,13 @@ describe("auth-broker migrate", () => {
 	}
 
 	beforeEach(async () => {
-		restoreEnv = saveEnv(["OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"]);
-		agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-migrate-client-"));
-		brokerDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-migrate-broker-"));
+		restoreEnv = saveEnv(["CONTINUUM_AUTH_BROKER_URL", "CONTINUUM_AUTH_BROKER_TOKEN"]);
+		agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-migrate-client-"));
+		brokerDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-migrate-broker-"));
 		setAgentDir(agentDir);
 		broker = await startTestBroker(path.join(brokerDir, "agent.db"), TOKEN);
-		process.env.OMP_AUTH_BROKER_URL = broker.url;
-		process.env.OMP_AUTH_BROKER_TOKEN = TOKEN;
+		process.env.CONTINUUM_AUTH_BROKER_URL = broker.url;
+		process.env.CONTINUUM_AUTH_BROKER_TOKEN = TOKEN;
 	});
 
 	afterEach(async () => {

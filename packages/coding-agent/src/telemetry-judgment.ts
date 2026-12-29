@@ -1,14 +1,14 @@
 /**
- * Judgment Labs span attributes (`OMP_OTEL_JUDGMENT_ATTRIBUTES`).
+ * Judgment Labs span attributes (`CONTINUUM_OTEL_JUDGMENT_ATTRIBUTES`).
  *
  * Judgment's built-in GenAI mapping reads `gen_ai.usage.input_tokens` as the
  * non-cached input count and ignores the dotted semconv cache keys, so cached
  * input is priced as fresh input. Its project mappers can copy keys but not
- * subtract, so omp emits the `judgment.*` keys itself. Judgment also groups
+ * subtract, so continuum emits the `judgment.*` keys itself. Judgment also groups
  * sessions by `gen_ai.conversation.id`, which differs per subagent, and reads
  * its end user only from `judgment.customer_user_id`.
  */
-import type { AgentTelemetryConfig, ChatUsageEvent } from "@oh-my-pi/pi-agent-core";
+import type { AgentTelemetryConfig, ChatUsageEvent } from "@swcstudio/continuum-agent-core";
 import type { Attributes } from "@opentelemetry/api";
 
 /** Judgment ingest keys; see https://docs.judgmentlabs.ai/documentation/reference/attribute-keys-and-mappers. */
@@ -24,7 +24,7 @@ export const enum JudgmentAttr {
 /**
  * Wrap `config` so every span carries the trace session and user as
  * `judgment.*` keys, and model-call spans carry Judgment's token split and
- * omp's cost.
+ * continuum's cost.
  */
 export function withJudgmentAttributes(config: AgentTelemetryConfig): AgentTelemetryConfig {
 	const { resolveAttributes, onChatUsage } = config;

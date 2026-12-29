@@ -12,9 +12,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { DISASM_BACKENDS } from "@oh-my-pi/pi-coding-agent/disasm/backend";
-import { IpcConnection } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { DISASM_BACKENDS } from "@swcstudio/continuum-coding-agent/disasm/backend";
+import { IpcConnection } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import { waitFor } from "../fixtures/daemon-harness";
 
@@ -23,7 +23,7 @@ const STUB = path.join(import.meta.dir, "..", "fixtures", "binaryninja-stub");
 const TOKEN = "transport-test-token";
 const TEST_TIMEOUT_MS = 30_000;
 /** What the stub writes as a new database, and appends on every save. */
-const NEW_DATABASE = "omp-binaryninja-stub\n";
+const NEW_DATABASE = "continuum-binaryninja-stub\n";
 const SAVED = "saved\n";
 const INTERRUPTED = "KeyboardInterrupt: interrupted (timeout or cancel)";
 /** Python's `AF_UNIX` is not available on Windows; the supervisor uses the loopback listener there. */
@@ -101,7 +101,7 @@ describe.skipIf(!PYTHON)("Binary Ninja worker transport", () => {
 	let clients: Client[];
 
 	beforeEach(() => {
-		tmp = TempDir.createSync("omp-binja-transport-test-");
+		tmp = TempDir.createSync("continuum-binja-transport-test-");
 		workers = [];
 		clients = [];
 	});
@@ -127,7 +127,7 @@ describe.skipIf(!PYTHON)("Binary Ninja worker transport", () => {
 				PYTHONPATH: STUB,
 				PYTHONUNBUFFERED: "1",
 				PYTHONIOENCODING: "utf-8",
-				OMP_DISASM_WORKER_TOKEN: TOKEN,
+				CONTINUUM_DISASM_WORKER_TOKEN: TOKEN,
 			},
 			stdout: "ignore",
 			stderr: Bun.file(tmp.join("worker.log")),

@@ -24,12 +24,12 @@
  *   SnapCompact archive covers: after the latest reset, before the archiving
  *   compaction's first kept entry. Not gated on experimental context management.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { PROVIDER_REFUSAL_CUSTOM_TYPE } from "../session/provider-refusal";
-import { readerIncludesThinking, textWithoutThinking } from "@oh-my-pi/snapcompact";
+import { readerIncludesThinking, textWithoutThinking } from "@swcstudio/continuum-snapcompact";
 import type { AgentRef } from "../registry/agent-registry";
 import { type AgentSessionHandle, isAgentViewSession } from "../session/agent-session-handle";
 import { AgentRegistry } from "../registry/agent-registry";
@@ -80,7 +80,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
-import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * On-disk transcript ids for `complete()`, keyed by the scanned dir set.

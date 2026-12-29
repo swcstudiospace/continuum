@@ -1,6 +1,6 @@
-import { unfold } from "@oh-my-pi/pi-continuum";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { parseSpillUrl } from "@oh-my-pi/pi-utils";
+import { unfold } from "@swcstudio/continuum-kernel";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { parseSpillUrl } from "@swcstudio/continuum-utils";
 import type { AgentMessage, AgentToolCall } from "../types";
 import type { SessionEntry } from "./entries";
 

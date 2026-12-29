@@ -1,5 +1,5 @@
 import { indentOfFirst } from "./lines";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** File lines [first, last] (1-based, inclusive) a shown line stands for; null for a line of no file. */
 export type Span = [number, number] | null;

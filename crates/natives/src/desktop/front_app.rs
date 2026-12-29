@@ -1,4 +1,4 @@
-//! The app in front of the user, read before omp's own input reaches a
+//! The app in front of the user, read before continuum's own input reaches a
 //! background target, so it can be put back if that input brings another app
 //! forward.
 #![cfg_attr(test, allow(dead_code, reason = "reached only from JavaScript, through napi"))]

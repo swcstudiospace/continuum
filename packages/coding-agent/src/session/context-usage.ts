@@ -1,10 +1,10 @@
-import type { AgentMessage, Tokenizer, WireTools } from "@oh-my-pi/pi-agent-core";
-import type { CompactionSettings } from "@oh-my-pi/pi-agent-core/compaction";
-import { effectiveReserveTokens, resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Tool as AiTool, Model } from "@oh-my-pi/pi-ai";
-import { renderToolExamples } from "@oh-my-pi/pi-ai/dialect";
-import { stripSchemaDescriptions, toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentMessage, Tokenizer, WireTools } from "@swcstudio/continuum-agent-core";
+import type { CompactionSettings } from "@swcstudio/continuum-agent-core/compaction";
+import { effectiveReserveTokens, resolveThresholdTokens } from "@swcstudio/continuum-agent-core/compaction";
+import type { Tool as AiTool, Model } from "@swcstudio/continuum-ai";
+import { renderToolExamples } from "@swcstudio/continuum-ai/dialect";
+import { stripSchemaDescriptions, toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type ContextTool = Pick<AiTool, "name" | "description" | "parameters" | "examples">;
 

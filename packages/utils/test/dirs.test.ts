@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as nativePath from "@oh-my-pi/pi-natives/path";
+import * as nativePath from "@swcstudio/continuum-natives/path";
 import {
 	__resetProjectDirCacheForTests,
 	directoryExists,
@@ -13,7 +13,7 @@ import {
 	relativePathWithinRoot,
 	resolveEquivalentPath,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-utils/dirs";
 
 const originalProjectDir = fs.realpathSync(process.cwd()).replace(/^\/private(?=\/)/, "");
 
@@ -79,7 +79,7 @@ describe("project directory state", () => {
 	});
 
 	it("normalizes each containment operand only once", () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-dirs-containment-"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-dirs-containment-"));
 		const candidate = path.join(root, "child");
 		fs.mkdirSync(candidate);
 		const realpath = spyOn(fs, "realpathSync");
@@ -132,7 +132,9 @@ describe("getTestTempDir", () => {
 				[undefined, "alice"],
 			] as const) {
 				Object.defineProperty(process, "getuid", { value: getuid, configurable: true, writable: true });
-				expect(getTestTempDir("omp-test-logs")).toBe(path.join("/tmp/shared", `omp-test-logs-${suffix}`));
+				expect(getTestTempDir("continuum-test-logs")).toBe(
+					path.join("/tmp/shared", `continuum-test-logs-${suffix}`),
+				);
 			}
 		} finally {
 			if (originalGetuid) {
@@ -146,7 +148,7 @@ describe("getTestTempDir", () => {
 
 describe("resolveEquivalentPath", () => {
 	it("resolves a missing path through its deepest existing ancestor only when asked", () => {
-		const temp = fs.mkdtempSync(path.join(os.tmpdir(), "omp-through-missing-"));
+		const temp = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-through-missing-"));
 		try {
 			const real = path.join(temp, "real");
 			const link = path.join(temp, "link");
@@ -167,7 +169,7 @@ describe("resolveEquivalentPath", () => {
 	});
 
 	it("expands Windows 8.3 aliases of existing paths, including the ancestor of a missing one", () => {
-		const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omp-dirs-83-")));
+		const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "continuum-dirs-83-")));
 		try {
 			const shortTemp = path.join(temp, "ADMINI~1", "Temp");
 			const longTemp = path.join(temp, "Administrator", "Temp");

@@ -122,7 +122,7 @@ fn format_date(date: &Value) -> Option<String> {
 fn jats_to_p(html: &str) -> String {
 	let mut out = String::with_capacity(html.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| match html[i..].find("jats:p") {
+	continuum_kernel::unfold(|| match html[i..].find("jats:p") {
 		Some(pos) => {
 			let at = i + pos;
 			let before = &html[..at];

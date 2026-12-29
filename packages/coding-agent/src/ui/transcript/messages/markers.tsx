@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Dividers and turn markers: a short rule and a label set off by blank rows
  * in the terminal.
@@ -9,13 +9,13 @@
  *   and the served-model marker (the provider served another model than the
  *   one requested).
  *
- * Terminal look: `omp.divider` / `omp.marker.*` (`src/ui/styles/messages/divider.ts`).
+ * Terminal look: `continuum.divider` / `continuum.marker.*` (`src/ui/styles/messages/divider.ts`).
  */
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatNumber } from "@oh-my-pi/pi-utils";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatNumber } from "@swcstudio/continuum-utils";
 import { formatIdleCompactionLabel, type IdleCompactionMarkerInfo } from "../../../session/compaction/labels";
 
 /** What a divider shows and how the terminal draws it. */
@@ -30,7 +30,7 @@ export interface DividerProps {
 	readonly ruleColor?: string;
 	/** Rule cells before the label (default 10). */
 	readonly ruleWidth?: number;
-	/** Role of the native node (default `omp.divider`). */
+	/** Role of the native node (default `continuum.divider`). */
 	readonly role?: string;
 	/** Native presentation: an icon and a label instead of a rule. */
 	readonly native?: { readonly icon: string; readonly label: Reactive<string> };
@@ -59,7 +59,7 @@ export function MessageDivider(props: DividerProps): JSXNode {
 	}
 	return (
 		<rule
-			role={props.role ?? "omp.divider"}
+			role={props.role ?? "continuum.divider"}
 			label={() => {
 				// The label reads as the terminal draws it, glyph included (in the active symbol preset).
 				const glyph = props.glyph ? currentTheme().symbols.icon(props.glyph) : "";
@@ -86,7 +86,7 @@ export function CacheMissMarker(props: { info: CacheInvalidation }): JSXNode {
 			labelColor="muted"
 			ruleColor="dim"
 			ruleWidth={10}
-			role="omp.marker.cache-miss"
+			role="continuum.marker.cache-miss"
 			native={{ icon: "database", label: `Cache miss · ${tokens} tokens` }}
 			truncateWhenNarrow={false}
 		/>
@@ -96,7 +96,13 @@ export function CacheMissMarker(props: { info: CacheInvalidation }): JSXNode {
 /** A display-only divider for a shake or idle compaction. */
 export function IdleCompactionMarker(props: { info: IdleCompactionMarkerInfo }): JSXNode {
 	const label = () => formatIdleCompactionLabel(props.info, currentTheme().symbols);
-	return <section role="omp.compaction" head={() => [{ t: label(), s: "muted" }]} term={() => ({ label: label() })} />;
+	return (
+		<section
+			role="continuum.compaction"
+			head={() => [{ t: label(), s: "muted" }]}
+			term={() => ({ label: label() })}
+		/>
+	);
 }
 
 /** The provider served `served` where `requested` was asked for. */
@@ -117,7 +123,7 @@ export function ServedModelMarker(props: { info: ServedModelMismatch }): JSXNode
 			labelColor="warning"
 			ruleColor="dim"
 			ruleWidth={10}
-			role="omp.marker.served-model"
+			role="continuum.marker.served-model"
 			native={{
 				icon: "warn",
 				label: `Served ${served} · requested ${requested} · via ${providerName}`,

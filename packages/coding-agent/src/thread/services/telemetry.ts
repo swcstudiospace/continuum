@@ -37,8 +37,8 @@ import {
 	type ChatUsageEvent,
 	DEFAULT_TRACER_NAME,
 	type TelemetryContentSerializer,
-} from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import type * as OtelApi from "@opentelemetry/api";
 import type { Context, Span, SpanOptions, SpanStatusCode, Tracer } from "@opentelemetry/api";
 
@@ -66,7 +66,7 @@ import {
 	type WireSpanParent,
 } from "./telemetry-protocol";
 import { ensureWorkerContextManager, RemoteSpan, RemoteTracer } from "./telemetry-remote";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Main-thread tracer handed to workers: delegates to `target`, remembers the context the run left main in. */
 export class BridgedTracer implements Tracer {

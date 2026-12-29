@@ -196,7 +196,7 @@ pub fn adduserdir(ex: &mut Expander<'_, '_>, s: &[u8], t: &[u8], flags: u8, alwa
 		return Ok(());
 	}
 	let mut end = t.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > 0 && t[end - 1] == b'/') {
 			return Some(());
 		}
@@ -418,7 +418,7 @@ pub fn dirname_hook(
 	{
 		return Ok(Some(reply));
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(
 			params::getaparam(ex, b"zsh_directory_name_functions")?.unwrap_or_default(),
 		),

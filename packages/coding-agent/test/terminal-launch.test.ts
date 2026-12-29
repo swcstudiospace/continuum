@@ -59,7 +59,7 @@ const ZELLIJ = { ZELLIJ: "0" };
 const LEAF = "12345678-1234-1234-1234-123456789abc";
 const ORCA = { ORCA_PANE_KEY: `tab-11:${LEAF}`, ORCA_WORKTREE_ID: "worktree-1" };
 
-const tmux = { multiplexer: "tmux", placement: "pane", command: ["omp"], cwd: "/repo" } as const;
+const tmux = { multiplexer: "tmux", placement: "pane", command: ["continuum"], cwd: "/repo" } as const;
 const zellij = { ...tmux, multiplexer: "zellij" } as const;
 const herdr = { ...tmux, multiplexer: "herdr" } as const;
 const cmux = { ...tmux, multiplexer: "cmux", shellGrammar: "posix" } as const;
@@ -123,11 +123,11 @@ describe("generic terminal launch construction", () => {
 	});
 
 	it("rejects unconfirmed shell grammar and leaves optional provider defaults unset", () => {
-		const unconfirmed = createDefaultTerminalLaunchRequest("cmux", "pane", ["omp", "--resume"], "/repo");
+		const unconfirmed = createDefaultTerminalLaunchRequest("cmux", "pane", ["continuum", "--resume"], "/repo");
 		if (!("error" in unconfirmed)) throw new Error("shell-input request unexpectedly omitted its grammar error");
 		expect(unconfirmed.error).toContain('requires shellGrammar: "posix"');
 
-		const confirmed = createDefaultTerminalLaunchRequest("cmux", "pane", ["omp", "--resume"], "/repo", "posix");
+		const confirmed = createDefaultTerminalLaunchRequest("cmux", "pane", ["continuum", "--resume"], "/repo", "posix");
 		if ("error" in confirmed) throw new Error(confirmed.error);
 		for (const option of ["target", "focus", "direction", "execution"]) {
 			expect(Object.hasOwn(confirmed.request, option)).toBe(false);
@@ -199,11 +199,11 @@ describe("terminal launch dispatcher", () => {
 		["multiple terminal handles", ORCA, orca, orcaList([orcaTerminal("term-1"), orcaTerminal("term-2")])],
 	])("rejects backend output (%s) without leaking command data", async (error, env, request, response) => {
 		const { calls, launch } = harness(env, [response]);
-		const secretRequest = { ...request, command: ["omp", "SECRET_ARGUMENT"] };
+		const secretRequest = { ...request, command: ["continuum", "SECRET_ARGUMENT"] };
 		const { message } = await launchFailure(launch(secretRequest));
 		expect(message).toContain(error);
 		expect(message).not.toContain("SECRET");
-		expect(message).not.toContain("omp");
+		expect(message).not.toContain("continuum");
 		expect(calls).toHaveLength(1);
 	});
 
@@ -239,15 +239,15 @@ describe("terminal launch dispatcher", () => {
 
 	it("creates a tmux window in the current session without using TMUX_PANE as a target", async () => {
 		const { calls, launch } = harness(TMUX, ["@6\n"]);
-		const result = await launch({ ...tmux, placement: "window", command: ["omp", "--resume"] });
-		expect(calls[0]!.argv).toEqual(words("tmux new-window -c /repo -P -F #{window_id} -- omp --resume"));
+		const result = await launch({ ...tmux, placement: "window", command: ["continuum", "--resume"] });
+		expect(calls[0]!.argv).toEqual(words("tmux new-window -c /repo -P -F #{window_id} -- continuum --resume"));
 		expect(result).toEqual({ multiplexer: "tmux", placement: "window", id: "@6" });
 	});
 
 	it("passes # in the tmux start directory literally instead of as a format", async () => {
 		const { calls, launch } = harness(TMUX, ["%24\n"]);
 		const cwd = "/work/#S/#(touch pwned)/##{pane_id}";
-		await launch({ ...tmux, command: ["omp", "--resume"], cwd });
+		await launch({ ...tmux, command: ["continuum", "--resume"], cwd });
 		expect(after(calls[0]!.argv, "-c")).toBe("/work/##S/##(touch pwned)/####{pane_id}");
 		expect(calls[0]!.cwd).toBe(cwd);
 	});
@@ -604,7 +604,7 @@ describe("terminal launch dispatcher", () => {
 			],
 			[
 				...words("orca terminal create --worktree=id:worktree-from-runtime"),
-				"--command=cd '/repo' && 'omp'",
+				"--command=cd '/repo' && 'continuum'",
 				"--json",
 			],
 		]);

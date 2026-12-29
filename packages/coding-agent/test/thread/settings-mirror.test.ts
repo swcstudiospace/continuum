@@ -27,7 +27,7 @@ beforeEach(() => {
 	testState = beginSettingsTest();
 	resetCapabilityForTests();
 	resetActiveRulesForTests();
-	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omp-settings-mirror-"));
+	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-settings-mirror-"));
 });
 
 afterEach(() => {

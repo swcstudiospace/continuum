@@ -1,17 +1,17 @@
 /** The agent-hub chat transcript: no SILENT_ABORT_MARKER or error line for a silent abort, and math in a stored prompt. */
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { SILENT_ABORT_MARKER } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { agentTranscriptSource } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { SILENT_ABORT_MARKER } from "@swcstudio/continuum-coding-agent/session/messages";
+import type { SessionObserverRegistry } from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { AgentTranscriptViewer } from "../src/ui/overlays/panels/agent-transcript-viewer";
 import { AgentTranscriptViewerModel } from "../src/ui/overlays/panels/agent-transcript-viewer-model";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
@@ -23,7 +23,7 @@ let tmpDir: string;
 beforeEach(async () => {
 	resetSettingsForTest();
 	await Settings.init({ inMemory: true });
-	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-overlay-test-"));
+	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-overlay-test-"));
 });
 
 afterEach(() => {

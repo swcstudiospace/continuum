@@ -1,4 +1,4 @@
-import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@swcstudio/continuum-ai";
 import type { Args } from "./args";
 
 export interface InitialMessageInput {

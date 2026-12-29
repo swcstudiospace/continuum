@@ -2,7 +2,7 @@
  * {@link TextBackend} over a chat model: the bridge that lets any smol/tiny
  * LLM serve {@link TextJudge} when no native judgment provider is configured.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import * as AIError from "../error";
 import { retryTransientCompletion } from "../oneshot-retry";
 import { sendsImageInputOnWire } from "../providers/vision-guard";
@@ -10,7 +10,7 @@ import { completeSimple } from "../stream";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, Tool } from "../types";
 import type { TextBackend, TextCompletion, TextPrompt } from "./text";
 import type { JudgeOptions } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Output budget for keyword replies. Sized against two independent constraints:

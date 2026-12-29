@@ -1,16 +1,16 @@
 /**
- * `omp models` — list (`ls`, default), search (`find <substring>`), and `refresh` available models.
+ * `continuum models` — list (`ls`, default), search (`find <substring>`), and `refresh` available models.
  * `ls`/`find` use the cache when fresh (`online-if-uncached`); only `refresh` forces the network
- * (`online`), the supported replacement for deleting `~/.omp/models.db` when the 24h cache lags.
+ * (`online`), the supported replacement for deleting `~/.continuum/models.db` when the 24h cache lags.
  */
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { getEffectiveTokenCost, getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { formatNumber, getProjectDir, isRecord } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { getEffectiveTokenCost, getModelPricingStatus } from "@swcstudio/continuum-catalog/models";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { type ModelKind, modelKind } from "@swcstudio/continuum-catalog/types";
+import { formatNumber, getProjectDir, isRecord } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import type { ConfigError } from "../config/config-file";
 import { ModelRegistry } from "../config/model-registry";
 import { SKIPPED_MODELS_CONFIG_ENTRIES_STAGE } from "../config/models-config";
@@ -21,7 +21,7 @@ import { cfgDisabledExtensions, cfgExtensions } from "../extensibility/settings"
 import { discoverSessionAuthStorage as discoverAuthStorage } from "../session/auth-broker-config";
 import { SessionManager } from "../session/session-manager";
 import { EventBus } from "../utils/event-bus";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type ModelsAction = "ls" | "find" | "refresh";
 
@@ -42,7 +42,7 @@ export interface ModelsCommandArgs {
 	};
 }
 
-/** Action keywords; any other first token (e.g. `openai-codex`) filters the `ls` view, so `omp models <provider>` works. */
+/** Action keywords; any other first token (e.g. `openai-codex`) filters the `ls` view, so `continuum models <provider>` works. */
 const KNOWN_ACTIONS: Record<string, ModelsAction> = { ls: "ls", list: "ls", find: "find", refresh: "refresh" };
 
 /** Resolve the two positional args into an action + filter (provider names fall through to `ls`). */
@@ -148,7 +148,7 @@ export interface ModelsListingSource {
 	getError(): ConfigError | undefined;
 }
 
-/** Render `omp models ls`/`find` as one box table per provider, for chat models by default or the requested kind. */
+/** Render `continuum models ls`/`find` as one box table per provider, for chat models by default or the requested kind. */
 export function renderProviderModels(
 	source: ModelsListingSource,
 	action: ModelsAction,
@@ -298,7 +298,7 @@ export async function runModelsListing(options: RunModelsListingOptions): Promis
 }
 
 /**
- * Entry point for the standalone `omp models` command: bootstraps auth storage, settings, and the
+ * Entry point for the standalone `continuum models` command: bootstraps auth storage, settings, and the
  * model registry, force/cache-refreshes built-in providers per action, then runs {@link runModelsListing}.
  */
 export async function runModelsCommand({ action, pattern, flags }: ModelsCommandArgs): Promise<void> {

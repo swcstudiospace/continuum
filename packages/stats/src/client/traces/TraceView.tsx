@@ -18,7 +18,7 @@ import { TimelineCanvas, type TimelineViewport } from "./TimelineCanvas";
 import { TranscriptList } from "./TranscriptList";
 import { CATEGORY_VARS } from "./trace-colors";
 import { type AxisMode, buildScale } from "./time-scale";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TraceViewProps {
 	file: string;

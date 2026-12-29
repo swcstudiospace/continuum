@@ -1,13 +1,13 @@
 /**
- * `omp skill <action>` handlers: publish and manage packages on a Skillshare
+ * `continuum skill <action>` handlers: publish and manage packages on a Skillshare
  * registry, and dispatch install/update/uninstall/search/info to the installer.
  */
 import * as path from "node:path";
-import { decodeJwtPayload } from "@oh-my-pi/pi-ai/registry/engine/common";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { formatBytes, isEnoent, isRecord, VERSION } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+import { decodeJwtPayload } from "@swcstudio/continuum-ai/registry/engine/common";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { formatBytes, isEnoent, isRecord, VERSION } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { CliUsageError } from "@swcstudio/continuum-utils/cli";
 import {
 	SKILL_LIMITS,
 	SKILL_SCOPE_RE,
@@ -16,15 +16,15 @@ import {
 	type SkillPublishResponse,
 	type SkillReportedProvenance,
 	type SkillSearchSort,
-} from "@oh-my-pi/pi-wire/skillshare";
+} from "@swcstudio/continuum-wire/skillshare";
 import { parseSkillSpec, type SkillSpec, SkillshareClient, SkillshareError } from "../skillshare/client";
 import { installSkills, searchSkills, showSkillInfo, uninstallSkills, updateSkills } from "../skillshare/installer";
 import { bumpVersion, type PackResult, packSkill, SEMVER_RE } from "../skillshare/pack";
 import { StencilCredential } from "../stencil/credential";
 import { handleSkillList } from "./skill-list";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** A parsed `omp skill` invocation minus the action that selects its handler. */
+/** A parsed `continuum skill` invocation minus the action that selects its handler. */
 interface SkillInvocation {
 	args: string[];
 	cwd: string;
@@ -455,7 +455,7 @@ export type SkillAction = keyof typeof HANDLERS;
 export const SKILL_ACTIONS = Object.keys(HANDLERS) as SkillAction[];
 
 /**
- * Run one `omp skill` action and return the process exit code. Usage mistakes
+ * Run one `continuum skill` action and return the process exit code. Usage mistakes
  * propagate as {@link CliUsageError}; registry and validation failures are
  * printed as `skill <action>: <message>` and yield 1.
  */

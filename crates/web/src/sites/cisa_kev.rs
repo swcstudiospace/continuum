@@ -45,14 +45,14 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 fn find_cve(text: &str) -> Option<String> {
 	let bytes = text.as_bytes();
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index + 4 > bytes.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if bytes[index..index + 4].eq_ignore_ascii_case(b"CVE-") {
 			let mut cursor = index + 4;
 			let year_start = cursor;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(cursor < bytes.len() && bytes[cursor].is_ascii_digit()) {
 					return Some(());
 				}
@@ -62,7 +62,7 @@ fn find_cve(text: &str) -> Option<String> {
 			if cursor - year_start == 4 && bytes.get(cursor) == Some(&b'-') {
 				let sequence_start = cursor + 1;
 				cursor = sequence_start;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(cursor < bytes.len()
 						&& bytes[cursor].is_ascii_digit()
 						&& cursor - sequence_start < 7)

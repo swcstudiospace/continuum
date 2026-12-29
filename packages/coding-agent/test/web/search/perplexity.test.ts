@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage, FetchImpl } from "@oh-my-pi/pi-ai";
+import type { AuthStorage, FetchImpl } from "@swcstudio/continuum-ai";
 import {
 	PerplexityProvider,
 	type PerplexitySearchParams,
 	searchPerplexity,
-} from "@oh-my-pi/pi-coding-agent/web/search/providers/perplexity";
-import { getAvailableAuthMethods } from "@oh-my-pi/pi-coding-agent/web/search/providers/perplexity-auth";
+} from "@swcstudio/continuum-coding-agent/web/search/providers/perplexity";
+import { getAvailableAuthMethods } from "@swcstudio/continuum-coding-agent/web/search/providers/perplexity-auth";
 
 const API_URL = "https://api.perplexity.ai/chat/completions";
 const RESPONSES_URL = "https://api.perplexity.ai/v1/responses";
@@ -15,9 +15,9 @@ const ENV_KEYS = [
 	"PPLX_API_KEY",
 	"OPENROUTER_API_KEY",
 	"PERPLEXITY_COOKIES",
-	"PI_PERPLEXITY_RESPONSES",
-	"PI_PERPLEXITY_API_MODEL",
-	"PI_PERPLEXITY_MODEL",
+	"CONTINUUM_PERPLEXITY_RESPONSES",
+	"CONTINUUM_PERPLEXITY_API_MODEL",
+	"CONTINUUM_PERPLEXITY_MODEL",
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
@@ -162,7 +162,7 @@ describe("Perplexity API-key request shape", () => {
 	});
 
 	it("honors a configured direct API model and a caller-supplied result count", async () => {
-		process.env.PI_PERPLEXITY_API_MODEL = "sonar-deep-research";
+		process.env.CONTINUUM_PERPLEXITY_API_MODEL = "sonar-deep-research";
 		const { body } = await apiSearch({ num_search_results: 5 });
 		expect(body?.model).toBe("sonar-deep-research");
 		expect(body?.num_search_results).toBe(5);
@@ -202,7 +202,7 @@ describe("Perplexity API-key request shape", () => {
 	});
 
 	it("streams the Responses API and captures Perplexity search result events", async () => {
-		process.env.PI_PERPLEXITY_RESPONSES = "1";
+		process.env.CONTINUUM_PERPLEXITY_RESPONSES = "1";
 		const message = { id: "msg-1", type: "message", role: "assistant" };
 		const { fetch, seen } = route({
 			[RESPONSES_URL]: () =>

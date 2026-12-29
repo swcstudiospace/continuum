@@ -1,6 +1,6 @@
 import { ToolError } from "../../tool-errors";
 import { assertSupportedSelector, parseAriaRefSelector } from "../aria/aria-snapshot";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Semantic selector engines resolved in-page by the exported Chromium query handlers. */
 export type TernSemanticEngine = "label" | "placeholder" | "testid" | "alt" | "title" | "role";

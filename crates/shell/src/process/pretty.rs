@@ -84,7 +84,7 @@ pub fn pretty_print(src: &[u8], argv0: &[u8]) -> u8 {
 	// read to the end (the newline is part of the command).
 	let mut from = 0usize;
 	let mut line_done = true;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let res = parser.next_command();
 		let lo = match &res {
 			Some(Ok(cc)) => (cc.span.lo as usize).clamp(from, src.len()),

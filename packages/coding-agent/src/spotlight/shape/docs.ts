@@ -4,12 +4,12 @@
  * sections are structure (`s`), sections kept on rank `a`, folded ones `f`.
  */
 import type { SpotlightReason } from "../../tools/details/spotlight";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import { countNewlines } from "@swcstudio/continuum-utils";
 import { DOC_FILE, fileLines, readTargets, resolveTarget } from "./command";
 import { words } from "./lines";
 import { bump, noteRank, noteWhy, type Origin, type Run, scoreLines, shifted, spanShares } from "./run";
 import { rebasePeaks, renderFolds, type SourcePeak, type View } from "./view";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shorter docs are shown as printed. */
 const MIN_LINES = 80;

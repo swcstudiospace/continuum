@@ -429,7 +429,7 @@ impl TokenEncoder {
 		} else if token != DATA_ONLY && self.kind == Compress::Zlib {
 			let mut offset = 0;
 			let mut left = matched.len();
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(left > 0) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -469,7 +469,7 @@ impl TokenEncoder {
 			let flush = token != DATA_ONLY;
 			let directive = if flush { ZSTD_EndDirective::ZSTD_e_flush } else { ZSTD_EndDirective::ZSTD_e_continue };
 			let mut input = InBuffer::around(data);
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let (left, produced) = {
 					let mut out = OutBuffer::around(&mut self.obuf[2..2 + MAX_DATA_COUNT]);
 					let left = cctx
@@ -503,12 +503,12 @@ impl TokenEncoder {
 		// Every frame is an independent LZ4 block. Unlike upstream, an empty
 		// frame is never sent: upstream receivers would take it for end-of-file.
 		let mut rest = data;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(!rest.is_empty()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let mut take = rest.len().min(MAX_DATA_COUNT);
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let out_len = lz4_flex::block::compress_into(&rest[..take], &mut self.obuf[2..2 + cap])
 					.map_err(|e| encode_error(format!("compress returned 0: {e}")))?;
 				if out_len <= MAX_DATA_COUNT {
@@ -563,7 +563,7 @@ fn deflate_frames(
 	let mut filled = 0usize;
 	let mut room = 0usize;
 	let mut mode = FlushCompress::None;
-	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if avail.is_empty() && !rest.is_empty() {
 			let n = rest.len().min(consts::CHUNK_SIZE);
 			(avail, rest) = rest.split_at(n);
@@ -808,7 +808,7 @@ impl TokenDecoder {
 	}
 
 	fn inflate_step(&mut self, r: &mut dyn io::Read) -> Result<Step, RsyncError> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					if self.inflate.is_some() {
@@ -895,7 +895,7 @@ impl TokenDecoder {
 		let Some(inflate) = inflate.as_mut() else { return Err(invalid_token()) };
 		let mut offset = 0;
 		let mut left = data.len();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(left > 0) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -920,7 +920,7 @@ impl TokenDecoder {
 			self.zstd = Some(dctx);
 			self.data.resize(DCtx::out_size() * 2, 0);
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					self.state = RecvState::Idle;
@@ -971,7 +971,7 @@ impl TokenDecoder {
 		if self.data.len() < size {
 			self.data.resize(size, 0);
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					self.state = RecvState::Idle;
@@ -1008,7 +1008,7 @@ impl TokenDecoder {
 /// Inflates all of `input` (with sync flushes), discarding the output.
 fn inflate_all(inflate: &mut Decompress, input: &[u8], scratch: &mut [u8]) -> Result<(), RsyncError> {
 	let mut pos = 0;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let (in_before, out_before) = (inflate.total_in(), inflate.total_out());
 		let result = inflate.decompress(&input[pos..], scratch, FlushDecompress::Sync);
 		let code = zlib_code(&result);

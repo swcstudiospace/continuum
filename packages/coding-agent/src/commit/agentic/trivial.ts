@@ -1,5 +1,5 @@
 import type { CommitType } from "../../commit/types";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TrivialChangeResult {
 	isTrivial: true;

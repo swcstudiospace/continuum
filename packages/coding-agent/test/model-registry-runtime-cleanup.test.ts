@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { type AssistantMessageEventStream, clearCustomApis, getCustomApi } from "@oh-my-pi/pi-ai";
-import { getOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveModelCacheProviderId, resolveOllamaModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { ModelRegistry, type ProviderConfigInput } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { type AssistantMessageEventStream, clearCustomApis, getCustomApi } from "@swcstudio/continuum-ai";
+import { getOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import {
+	resolveModelCacheProviderId,
+	resolveOllamaModelCacheProviderId,
+} from "@swcstudio/continuum-catalog/provider-models";
+import { ModelRegistry, type ProviderConfigInput } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import { modelHeader, testModel, useRegistryFixture, writeProviders } from "./helpers/t-model-3";
 
 const sourceId = "ext://runtime-cleanup";
@@ -33,7 +36,7 @@ const customApiProvider = runtimeProvider({
 });
 
 describe("ModelRegistry runtime source cleanup", () => {
-	const fx = useRegistryFixture("omp-model-registry-cleanup-");
+	const fx = useRegistryFixture("continuum-model-registry-cleanup-");
 	afterEach(() => {
 		vi.restoreAllMocks();
 		clearCustomApis();

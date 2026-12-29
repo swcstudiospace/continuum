@@ -491,7 +491,7 @@ fn parse_hostspec(s: &[u8], url: bool) -> Option<(HostSpec<'_>, Option<i32>)> {
 	let mut user_len = 0;
 	let mut port = None;
 	let mut i = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let Some(&c) = s.get(i) else {
 			if !url {
 				return Some(std::ops::ControlFlow::Break(None));
@@ -508,7 +508,7 @@ fn parse_hostspec(s: &[u8], url: bool) -> Option<(HostSpec<'_>, Option<i32>)> {
 				}
 			} else if url {
 				let digits = i;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(s.get(i).is_some_and(u8::is_ascii_digit)) {
 						return Some(());
 					}
@@ -533,7 +533,7 @@ fn parse_hostspec(s: &[u8], url: bool) -> Option<(HostSpec<'_>, Option<i32>)> {
 				return Some(std::ops::ControlFlow::Break(None));
 			}
 			host_start += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(s.get(i).is_some_and(|&b| b != b']' && b != b'/')) {
 					return Some(());
 				}

@@ -25,7 +25,7 @@
 //! # Example
 //!
 //! ```
-//! use omp_shell::bash::pattern::{PatOpts, Pattern};
+//! use continuum_shell::bash::pattern::{PatOpts, Pattern};
 //!
 //! let p = Pattern::compile(b"*.r[sb]", PatOpts::default());
 //! assert!(p.matches(b"lib.rs"));
@@ -151,7 +151,7 @@ impl Shape {
 		}
 		let mut lit = Vec::with_capacity(src.len());
 		let mut i = lead;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match src.get(i) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match src.get(i) {
 			Some(&c) => {
 				match c {
 					b'*' => return Some(std::ops::ControlFlow::Continue(())),

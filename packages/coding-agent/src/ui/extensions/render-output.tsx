@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Extension renderer output as pi-tui nodes.
  *
@@ -18,13 +18,13 @@
  *   reported through `onError` (the mount point then shows its own default);
  *   rows that throw while painting draw one error row instead.
  */
-import type { JSXNode, KeyEvent, PasteEvent } from "@oh-my-pi/pi-tui";
-import { isUiNode, type UiNode } from "@oh-my-pi/pi-tui/node";
-import { type Accessor, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui/reactive";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { bold, inverse, strikethrough, underline } from "@oh-my-pi/pi-tui/theme/theme";
+import type { JSXNode, KeyEvent, PasteEvent } from "@swcstudio/continuum-tui";
+import { isUiNode, type UiNode } from "@swcstudio/continuum-tui/node";
+import { type Accessor, onCleanup, signal, untrack } from "@swcstudio/continuum-tui/reactive";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { bold, inverse, strikethrough, underline } from "@swcstudio/continuum-tui/theme/theme";
 import type { ExtensionRows, ExtensionTheme } from "../../extensibility/extensions/render-types";
 
 /** How a mount point adapts extension output. */
@@ -37,7 +37,7 @@ export interface RenderOutputOptions {
 	readonly input?: boolean;
 }
 
-const kExtensionTheme = Symbol("omp.extensionTheme");
+const kExtensionTheme = Symbol("continuum.extensionTheme");
 
 /** pi-tui theme helpers extensions call on their theme. */
 const THEME_HELPERS = new Map<PropertyKey, (text: string) => string>([

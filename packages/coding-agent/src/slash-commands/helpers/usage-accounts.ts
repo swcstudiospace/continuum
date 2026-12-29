@@ -1,5 +1,5 @@
-import type { AuthStorage, UsageReport } from "@oh-my-pi/pi-ai";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { AuthStorage, UsageReport } from "@swcstudio/continuum-ai";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Identity slice of a stored credential, for "every account" coverage. */
 export interface UsageAccountIdentity {
@@ -64,7 +64,7 @@ export function collectStoredAccounts(authStorage: AuthStorage): UsageAccountIde
  * `hasUsageProvider` is injected (in practice {@link AuthStorage.usage.providerFor})
  * so custom/broker resolvers stay authoritative — no provider list is duplicated
  * here. An explicit `--provider` request bypasses the cull, so
- * `omp usage --provider xai` can still confirm the stored credential has no
+ * `continuum usage --provider xai` can still confirm the stored credential has no
  * usage endpoint.
  */
 export function selectReportableAccounts(

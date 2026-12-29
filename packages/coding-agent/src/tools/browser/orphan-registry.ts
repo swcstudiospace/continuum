@@ -1,27 +1,34 @@
 /**
  * Durable ownership registry for targets in the project-shared daemon-owned Chromium
- * (`omp.browser.headless`/`omp.browser.headed`). The shared browser outlives any omp process, so a session that ends
+ * (`continuum.browser.headless`/`continuum.browser.headed`). The shared browser outlives any continuum process, so a session that ends
  * abnormally leaves its pages open forever (issue #10022). This records on disk, under the daemon runtime dir, which
- * process created each shared-browser page target, so any live omp process can reap targets whose owner is gone.
- * Only OMP-owned shared-browser targets are touched. A target is reaped only when its owner PID is definitively dead;
+ * process created each shared-browser page target, so any live continuum process can reap targets whose owner is gone.
+ * Only CONTINUUM-owned shared-browser targets are touched. A target is reaped only when its owner PID is definitively dead;
  * the worst case (recycled PID) leaves an orphan uncollected rather than closing a live page.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { errorMessage, getDaemonRuntimeDir, isEnoent, isPidAlive, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import {
+	errorMessage,
+	getDaemonRuntimeDir,
+	isEnoent,
+	isPidAlive,
+	logger,
+	untilAborted,
+} from "@swcstudio/continuum-utils";
 import type { Browser, CDPSession, Connection } from "puppeteer-core";
 import { browserConnection } from "./launch";
-import { BREAK, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Identifies one shared-browser daemon's target registry. */
 export interface SharedTargetScope {
 	/** Canonical project directory whose scope holds the browser unit (as stamped on the handle). */
 	projectDir: string;
-	/** Key of the browser's `proc` unit, e.g. `omp.browser.headless`. */
+	/** Key of the browser's `proc` unit, e.g. `continuum.browser.headless`. */
 	daemonName: string;
 }
 
-/** On-disk ownership record: one file per owning omp process. */
+/** On-disk ownership record: one file per owning continuum process. */
 interface OwnershipFile {
 	pid: number;
 	updatedAt: number;
@@ -245,7 +252,7 @@ export async function closeCdpTarget(
 }
 
 /**
- * {@link closeCdpTarget} for the omp relay. Its `Target.getTargets` lists only tabs it can drive right now, so absence
+ * {@link closeCdpTarget} for the continuum relay. Its `Target.getTargets` lists only tabs it can drive right now, so absence
  * is read from `Target.getTargetInfo`, which looks the id up among every reported tab and answers an unknown id with
  * the browser target.
  */
@@ -336,7 +343,7 @@ async function retryUnclosed(browser: Browser, scope: SharedTargetScope, dir: st
 }
 
 /**
- * Reap shared-browser targets whose owning omp process is gone. An owner file is removed only once every target is
+ * Reap shared-browser targets whose owning continuum process is gone. An owner file is removed only once every target is
  * confirmed closed/absent; partial failures atomically retain the unresolved ids for the next attach. Failures are
  * logged, never thrown, so cleanup cannot block browser open.
  */

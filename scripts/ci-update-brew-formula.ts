@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 //
-// Render the Homebrew formula for `omp` from a build published on the build
+// Render the Homebrew formula for `continuum` from a build published on the build
 // service (build.stencil.so) and write it to a tap checkout. Each formula
 // target points at the build's immutable download URL
-// (`/d/omp/<build-id>/<file>`) with the sha256 from the build's signed
+// (`/d/continuum/<build-id>/<file>`) with the sha256 from the build's signed
 // manifest (checked against the keys clients pin), never the service's own
 // answer, so a compromised service cannot pin other binaries into the tap.
 // Fails when the version is not published and signed for every formula target.
 //
 // Usage:
-//   bun scripts/ci-update-brew-formula.ts <tag> --out <path/to/Formula/omp.rb>
+//   bun scripts/ci-update-brew-formula.ts <tag> --out <path/to/Formula/continuum.rb>
 //   bun scripts/ci-update-brew-formula.ts v18.8.9        # prints to stdout
 //
 // Environment:
@@ -114,11 +114,11 @@ function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile
 	// Mach-O/ELF executables, not archives. Without it Homebrew's default
 	// CurlDownloadStrategy routes through UnpackStrategy::Uncompressed#extract_nestedly,
 	// which nests the file outside the staging CWD; `Dir["omp-*"].first` then
-	// returns `nil` and `bin.install nil => "omp"` raises.
+	// returns `nil` and `bin.install nil => "continuum"` raises.
 	//
 	// `with_env(HOME: buildpath)` redirects the CLI's `os.homedir()` lookup to
 	// the writable staging dir so `generate_completions_from_executable` does
-	// not touch the real `/Users/<user>/.omp` (denied by Homebrew's sandbox
+	// not touch the real `/Users/<user>/.continuum` (denied by Homebrew's sandbox
 	// profile, which would otherwise fail the popen).
 	//
 	// Each `mirror` points at the same file on the GitHub release. Homebrew
@@ -126,7 +126,7 @@ function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile
 	// the service's redirect to R2 storage; `sha256` still checks the bytes.
 	const mirror = (file: FormulaFile) =>
 		`${RELEASE_DOWNLOAD_URL}/v${version}/${file.url.slice(file.url.lastIndexOf("/") + 1)}`;
-	return `class Omp < Formula
+	return `class Continuum < Formula
   desc "${DESC}"
   homepage "${HOMEPAGE}"
   version "${version}"
@@ -163,15 +163,15 @@ function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile
   end
 
   def install
-    bin.install Dir["omp-*"].first => "omp"
-    (bin/"omp").chmod 0555
+    bin.install Dir["omp-*"].first => "continuum"
+    (bin/"continuum").chmod 0555
     with_env(HOME: buildpath) do
-      generate_completions_from_executable(bin/"omp", "completions", shells: [:bash, :zsh, :fish])
+      generate_completions_from_executable(bin/"continuum", "completions", shells: [:bash, :zsh, :fish])
     end
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/omp --version")
+    assert_match version.to_s, shell_output("#{bin}/continuum --version")
   end
 end
 `;

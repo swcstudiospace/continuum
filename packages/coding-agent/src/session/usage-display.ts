@@ -6,11 +6,11 @@ import {
 	type UsageReport,
 	type UsageResetCreditDetail,
 	type UsageResetCredits,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import { sanitizeDisplayLine } from "../extensibility/inventory/display-text";
 import { formatKwh, formatRemaining } from "../slash-commands/helpers/usage-amounts";
 import { previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ULTRA = "google-ai-ultra";
 

@@ -6,13 +6,13 @@
  * its builtins, redirections and Python changed (`onFileChange`). {@link BashRunAccess}
  * folds both into the result's `access` and `changes` ({@link FileChanges}).
  */
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
-import type { ShellAccess, ShellFileChange } from "@oh-my-pi/pi-natives";
+import type { ToolTier } from "@swcstudio/continuum-agent-core";
+import type { ShellAccess, ShellFileChange } from "@swcstudio/continuum-natives";
 import { shellChangeSnapshots } from "../commit/selective/journal";
 import type { BashAccess } from "./details/bash";
 import { type FileChangeDetails, FileChanges } from "./file-changes";
 import type { ToolCommandDispatch } from "./tool-commands";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ACCESS_RANK: Readonly<Record<BashAccess, number>> = { read: 1, write: 2, execute: 3 };
 

@@ -1,8 +1,8 @@
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { MCPErrorCode } from "./protocol";
 import type { JsonRpcError } from "./types";
-import { type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** MCP transport used by a failed operation. */
 export type MCPTransportKind = "http" | "stdio" | "unknown";
@@ -356,7 +356,7 @@ function nextStep(error: MCPTransportError): string {
 		case "connect":
 			return "Check that the MCP server is running and reachable, then retry.";
 		case "timeout":
-			return "Raise this server's `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.";
+			return "Raise this server's `timeout` (ms) in its MCP config or set CONTINUUM_MCP_TIMEOUT_MS; the request outcome is unknown.";
 		case "eof":
 		case "reset":
 			return error.transport === "stdio"

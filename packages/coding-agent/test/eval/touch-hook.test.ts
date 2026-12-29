@@ -4,9 +4,9 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { touchHookEnv } from "@oh-my-pi/pi-coding-agent/eval/touch-hook/env";
-import { touchHookDir } from "@oh-my-pi/pi-coding-agent/eval/touch-hook/stage";
-import { getAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { touchHookEnv } from "@swcstudio/continuum-coding-agent/eval/touch-hook/env";
+import { touchHookDir } from "@swcstudio/continuum-coding-agent/eval/touch-hook/stage";
+import { getAgentDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 // Probe a missing byte name: even Unix filesystems that forbid non-UTF-8 names can run this.
 const js = `const fs = require("node:fs");
@@ -50,7 +50,8 @@ async function runHook(
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "th-")));
 	const target = path.join(root, targetName);
 	const cwd = options?.crossDirectory ? path.join(root, "start") : root;
-	const sock = process.platform === "win32" ? `\\\\.\\pipe\\omp-touch-${crypto.randomUUID()}` : path.join(root, "s");
+	const sock =
+		process.platform === "win32" ? `\\\\.\\pipe\\continuum-touch-${crypto.randomUUID()}` : path.join(root, "s");
 	const frames: { body: Buffer; connection: number; before: string }[] = [];
 	let connections = 0;
 	let pid: number;
@@ -91,9 +92,9 @@ async function runHook(
 			env: {
 				...process.env,
 				...touchHookEnv(await touchHookDir(), process.env),
-				PI_TOUCH_SYNC: options?.sync ? "1" : "0",
-				PI_TOUCH_SOCK: sock,
-				PI_TOUCH_ID: "h",
+				CONTINUUM_TOUCH_SYNC: options?.sync ? "1" : "0",
+				CONTINUUM_TOUCH_SOCK: sock,
+				CONTINUUM_TOUCH_ID: "h",
 				PYTHONDONTWRITEBYTECODE: "1",
 			},
 		});
@@ -112,13 +113,13 @@ async function runHook(
 
 for (const runtime of ["node", "bun"]) {
 	it.skipIf(!Bun.which(runtime))(
-		`${runtime}: replaces an inherited omp preload without dropping a user's preload`,
+		`${runtime}: replaces an inherited continuum preload without dropping a user's preload`,
 		async () => {
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-upgrade-"));
 			try {
-				const user = path.join(root, "_omp_preload.cjs");
+				const user = path.join(root, "_continuum_preload.cjs");
 				fs.writeFileSync(user, "process.env.USER_PRELOAD_RAN = 'yes';");
-				const stale = path.join(root, "cache", "touch-hook", "oldhash", "_omp_preload.cjs");
+				const stale = path.join(root, "cache", "touch-hook", "oldhash", "_continuum_preload.cjs");
 				const env = {
 					...process.env,
 					NODE_OPTIONS: `--require ${JSON.stringify(user)} --require ${JSON.stringify(stale)}`,
@@ -296,7 +297,7 @@ sys.stdout.write(subprocess.check_output([sys.executable, "-c", probe]).decode()
 
 		it.skipIf(!Bun.which(runtime))(`${runtime}: hides the hook module and still reports writes`, async () => {
 			const code = String.raw`import gc, sys
-assert "_omp_pyhook" not in sys.modules, sys.modules["_omp_pyhook"]
+assert "_continuum_pyhook" not in sys.modules, sys.modules["_continuum_pyhook"]
 gc.collect()
 with open(u"\u00e9.txt", "wb") as f: f.write(b"after")`;
 			const { cwd, frames, after } = await runHook(runtime, "-c", code);
@@ -341,25 +342,25 @@ with open(rooted, "wb") as f: f.write(b"written")`;
 it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 	"writes the touch hook preload into the XDG cache",
 	async () => {
-		using temp = TempDir.createSync("omp-touch-hook-xdg-");
+		using temp = TempDir.createSync("continuum-touch-hook-xdg-");
 		const xdg = temp.join("xdg-cache");
-		await fs.promises.mkdir(path.join(xdg, "omp"), { recursive: true });
+		await fs.promises.mkdir(path.join(xdg, "continuum"), { recursive: true });
 		const child = Bun.spawn(
 			[
 				process.execPath,
 				"-e",
 				`import * as os from "node:os";
 import * as path from "node:path";
-import { touchHookDir } from "@oh-my-pi/pi-coding-agent/eval/touch-hook/stage";
-import { setAgentDir } from "@oh-my-pi/pi-utils/dirs";
-const config = path.join(process.env.OMP_HOOK_TEST_ROOT, "config");
-process.env.PI_CONFIG_DIR = path.relative(os.homedir(), config);
+import { touchHookDir } from "@swcstudio/continuum-coding-agent/eval/touch-hook/stage";
+import { setAgentDir } from "@swcstudio/continuum-utils/dirs";
+const config = path.join(process.env.CONTINUUM_HOOK_TEST_ROOT, "config");
+process.env.CONTINUUM_CONFIG_DIR = path.relative(os.homedir(), config);
 setAgentDir(path.join(config, "agent"));
 console.log(await touchHookDir());`,
 			],
 			{
 				cwd: import.meta.dir,
-				env: { ...process.env, BUN_OPTIONS: "", OMP_HOOK_TEST_ROOT: temp.path(), XDG_CACHE_HOME: xdg },
+				env: { ...process.env, BUN_OPTIONS: "", CONTINUUM_HOOK_TEST_ROOT: temp.path(), XDG_CACHE_HOME: xdg },
 				stdout: "pipe",
 				stderr: "pipe",
 			},
@@ -372,14 +373,14 @@ console.log(await touchHookDir());`,
 		// stderr rides along so a failed import or resolver throw shows its cause.
 		expect({ code, stderr }).toMatchObject({ code: 0 });
 		const dir = stdout.trim();
-		expect(path.dirname(dir)).toBe(path.join(xdg, "omp", "cache", "touch-hook"));
-		expect(await Bun.file(path.join(dir, "_omp_preload.cjs")).exists()).toBe(true);
+		expect(path.dirname(dir)).toBe(path.join(xdg, "continuum", "cache", "touch-hook"));
+		expect(await Bun.file(path.join(dir, "_continuum_preload.cjs")).exists()).toBe(true);
 	},
 );
 
 // Windows refuses to rename over a file another process holds open (#21819).
 it("keeps the hook file a concurrent call published when the rename over it is refused", async () => {
-	const temp = TempDir.createSync("omp-touch-hook-stage-");
+	const temp = TempDir.createSync("continuum-touch-hook-stage-");
 	const previousAgentDir = getAgentDir();
 	setAgentDir(temp.path());
 	const rename = vi.spyOn(fs.promises, "rename").mockImplementation(async (_staging, target) => {

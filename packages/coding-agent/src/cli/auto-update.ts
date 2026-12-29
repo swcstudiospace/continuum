@@ -1,16 +1,16 @@
 /**
  * Background self-update (`update.auto`). An interactive launch whose check finds
- * a newer release spawns a detached worker (`__omp_worker_auto_update`) that installs
- * it exactly as `omp update` would, while the launch mirrors progress next to the
+ * a newer release spawns a detached worker (`__continuum_worker_auto_update`) that installs
+ * it exactly as `continuum update` would, while the launch mirrors progress next to the
  * welcome banner's version. The worker outlives the session, so quitting mid-download
  * never strands a half-run package manager.
  *
- * One status file (`~/.omp/update/auto-update.json`) connects them. Only the worker
+ * One status file (`~/.continuum/update/auto-update.json`) connects them. Only the worker
  * holding its lock writes it and the OS drops the lock on exit, so "lock held" means a
  * worker is running: launches follow it instead of starting another. A finished attempt
  * at a version holds off the next for {@link RETRY_AFTER_MS}; a failed one falls back to
  * the startup notice. Running sessions keep their files: binary installs rename the
- * running `omp.exe` aside and natives load from per-version copies under `~/.omp/natives/`.
+ * running `continuum.exe` aside and natives load from per-version copies under `~/.continuum/natives/`.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -25,7 +25,7 @@ import {
 	logger,
 	tryAcquireFileLock,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import { spawnDetached } from "../subprocess/detached";
 import { resolveWorkerSpawnCmd, workerEnvFromParent } from "../subprocess/worker-client";
@@ -38,10 +38,10 @@ import {
 	verifyInstalledVersion,
 } from "./update-cli";
 import { AUTO_UPDATE_WORKER_ARG } from "./worker-selectors";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Env var carrying the version the spawning launch's check offered. */
-const TARGET_ENV = "OMP_AUTO_UPDATE_TARGET";
+const TARGET_ENV = "CONTINUUM_AUTO_UPDATE_TARGET";
 
 /** How often a launch re-reads the status file while a worker runs. */
 const POLL_MS = 250;
@@ -91,7 +91,7 @@ type StateUpdate = Omit<AutoUpdateState, "at" | "target">;
 export interface AutoUpdateSinks {
 	/** Show, or with `null` clear, the indicator after the welcome banner's version. */
 	show(update: VersionUpdate | null): void;
-	/** Fall back to the startup notice that tells the user to run `omp update`. */
+	/** Fall back to the startup notice that tells the user to run `continuum update`. */
 	notify(version: string): void;
 }
 
@@ -176,7 +176,7 @@ export function shouldStartWorker(last: AutoUpdateState | undefined, target: str
  * Launch side of auto-update. Follows a worker another launch already runs;
  * otherwise, once `check` resolves to a newer version, starts a worker, unless
  * a recent attempt at that version finished: then it shows that attempt's
- * install as ready, or after a failure the startup notice. Where omp cannot
+ * install as ready, or after a failure the startup notice. Where continuum cannot
  * update itself (Tern, Nix, a source checkout) the check only feeds the notice.
  * Resolves when the worker ends or nothing needs doing; never throws.
  */
@@ -294,11 +294,12 @@ async function settle(outcome: UpdateOutcome): Promise<StateUpdate> {
 }
 
 /**
- * Worker entry (`__omp_worker_auto_update`): install the newest release the
- * way `omp update` would, mirroring progress into the status file, and record
+ * Worker entry (`__continuum_worker_auto_update`): install the newest release the
+ * way `continuum update` would, mirroring progress into the status file, and record
  * the outcome. Exits at once when another worker holds the status lock.
  */
 export async function runAutoUpdateWorker(): Promise<never> {
+	if (!(await canSelfUpdate())) process.exit(0);
 	const file = statePath();
 	await fs.mkdir(path.dirname(file), { recursive: true });
 	const lock = tryAcquireFileLock(file);
@@ -333,7 +334,7 @@ export async function runAutoUpdateWorker(): Promise<never> {
 	};
 	const finish = async (update: StateUpdate): Promise<never> => {
 		await put(update);
-		// stdout is the worker log (`auto-update.log`), after `omp update`'s own output.
+		// stdout is the worker log (`auto-update.log`), after `continuum update`'s own output.
 		console.log(["auto-update:", update.phase, update.version, update.error].filter(Boolean).join(" "));
 		lock.release();
 		process.exit(update.phase === "failed" ? 1 : 0);

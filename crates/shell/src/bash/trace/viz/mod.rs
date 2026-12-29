@@ -163,7 +163,7 @@ impl StoredVisualization {
 	/// that cannot be parsed with their retained context.
 	pub fn from_snapshot_json(json: &str) -> Result<Self, VizError> {
 		let mut trace: StoredTrace = serde_json::from_str(json)?;
-		if omp_continuum::try_each(
+		if continuum_kernel::try_each(
 			IntoIterator::into_iter(&mut trace.units),
 			|unit| -> Result<std::ops::ControlFlow<_>, VizError> {
 				let other = match unit.archived.take() {

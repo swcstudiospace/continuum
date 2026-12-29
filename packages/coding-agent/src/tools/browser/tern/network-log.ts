@@ -3,7 +3,7 @@
  * Tern's `response` events, bounded like the Chromium log. Fetch/XHR bodies stay in the page until asked for;
  * navigation bodies are not observable.
  *
- * A server listing `network` in its welcome (omp's WebKit host) reports every resource load itself (`request` /
+ * A server listing `network` in its welcome (continuum's WebKit host) reports every resource load itself (`request` /
  * `response` / `requestFinished` / `requestFailed` events), the log's only source for loads that reach the network:
  * of the capture script's reports, only requests it answered itself (a fulfilling or aborting route, offline
  * emulation) are recorded. Natively observed loads have no body store and no request body size; their response body
@@ -34,7 +34,7 @@ import {
 	validatePattern,
 } from "../network";
 import type { TernRouteRule } from "./page-capture";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One logged request; `pageId` addresses its body in the page that made it. */
 export interface TernRequestEntry extends NetworkRequestRecord {
@@ -263,7 +263,7 @@ export class TernNetworkLog {
 				if (length !== undefined && (length > 0 || entry.responseHeaders?.["content-length"] !== undefined)) {
 					entry.sizes.responseBody = length;
 				}
-				// Only a server that stamps its events gives a duration: omp reads them in batches.
+				// Only a server that stamps its events gives a duration: continuum reads them in batches.
 				if (num(event.ts) !== undefined) entry.durationMs = Math.max(0, ts - entry.ts);
 				return undefined;
 			}

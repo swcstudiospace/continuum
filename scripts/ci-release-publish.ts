@@ -2,7 +2,7 @@
 /**
  * Publish workspace packages.
  *
- * The default mode publishes public JS packages and the `@oh-my-pi/pi-natives`
+ * The default mode publishes public JS packages and the `@swcstudio/continuum-natives`
  * core package. Generated native leaf packages are published separately with
  * `--native-leaf <tag>` from the release_binary matrix after that matrix entry
  * downloads the matching `.node` artifacts.
@@ -15,13 +15,13 @@
  *      `dist/types` (plus `dist/client` for `stats`) is added to `files`,
  *      and packages with a `publishBin` override get their `bin` swapped to
  *      the prepack bundle (coding-agent: `src/cli.ts` → `dist/cli.js`).
- *      Packages flagged `publishJs` (omptype) additionally emit transpiled
+ *      Packages flagged `publishJs` (continuum-schema) additionally emit transpiled
  *      per-module JS into `dist/js/` and get their runtime entries (`main`,
  *      `exports[*]` import paths) repointed there, with a `bun` condition
  *      keeping TS-source resolution for Bun consumers — so the published
  *      package runs on plain Node. The on-repo manifest keeps pointing at
- *      source so local dev and source installs (`bun link`,
- *      `install.sh --source`) work without a build.
+ *      source so local dev and source installs (`bun link`)
+ *      work without a build.
  *   3. Pack with `bun pm pack` (resolves the `catalog:`/`workspace:`
  *      protocols npm cannot, and runs each package's `prepack` lifecycle),
  *      then publish the resolved tarball with `npm publish` — see
@@ -37,7 +37,7 @@
  *
  * Intended for CI. Mutates `package.json` in place — if you run this
  * locally, expect a dirty working tree and `git restore` after. Publishing
- * needs `OMP_NPM_NODE` (see `npmCommand`).
+ * needs `CONTINUUM_NPM_NODE` (see `npmCommand`).
  */
 
 import * as fs from "node:fs/promises";
@@ -56,7 +56,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface PublishPackage {
 	dir: string;
@@ -75,7 +75,7 @@ export interface PublishPackage {
 	publishJs?: boolean;
 	/**
 	 * `bin` map for the published manifest. The on-repo manifest points `bin`
-	 * at TS source so source installs (`bun link`, `install.sh --source`) work
+	 * at TS source so source installs (`bun link`) work
 	 * without a build; publish swaps in the `prepack` bundle.
 	 */
 	publishBin?: Readonly<Record<string, string>>;
@@ -190,7 +190,7 @@ export const packages: PublishPackage[] = [
 	{ dir: "packages/utils", kind: "typescript" },
 	{ dir: "packages/wire", kind: "typescript" },
 	{ dir: "packages/continuum", kind: "typescript" },
-	{ dir: "packages/omptype", kind: "typescript", publishJs: true },
+	{ dir: "packages/schema", kind: "typescript", publishJs: true },
 	{ dir: "packages/catalog", kind: "typescript" },
 	{ dir: "packages/ai", kind: "typescript" },
 	{ dir: "packages/natives", kind: "native" },
@@ -209,7 +209,7 @@ export const packages: PublishPackage[] = [
 	{
 		dir: "packages/coding-agent",
 		kind: "typescript",
-		publishBin: { omp: "dist/cli.js" },
+		publishBin: { continuum: "dist/cli.js" },
 		packLock: STATS_CLIENT_LOCK,
 	},
 ];
@@ -332,7 +332,7 @@ export async function applyPublishBin(pkgRelDir: string, write: boolean): Promis
 function buildNativeOptionalDependencies(version: string): JsonObject {
 	const optionalDependencies: JsonObject = {};
 	each(LEAF_TARGETS, target => {
-		optionalDependencies[`@oh-my-pi/pi-natives-${target.tag}`] = version;
+		optionalDependencies[`@swcstudio/continuum-natives-${target.tag}`] = version;
 	});
 	return optionalDependencies;
 }
@@ -534,17 +534,17 @@ export async function waitUntilServed(
 }
 
 /**
- * npm's command line, run under the Node.js binary named by `OMP_NPM_NODE`.
+ * npm's command line, run under the Node.js binary named by `CONTINUUM_NPM_NODE`.
  * A package script started with `bun run` finds Bun's `node` shim first on
  * PATH (bunfig `run.bun`), and npm under Bun ran out of memory building the
  * publish body of the 141 MB linux-x64 leaf (v19.4.0). CI exports
  * setup-node's binary before `bun run` shadows it.
  *
- * @throws when `OMP_NPM_NODE` is unset or npm is not on PATH.
+ * @throws when `CONTINUUM_NPM_NODE` is unset or npm is not on PATH.
  */
 function npmCommand(): string[] {
-	const node = Bun.env.OMP_NPM_NODE;
-	if (!node) throw new Error("OMP_NPM_NODE is unset; point it at the Node.js binary npm must run under");
+	const node = Bun.env.CONTINUUM_NPM_NODE;
+	if (!node) throw new Error("CONTINUUM_NPM_NODE is unset; point it at the Node.js binary npm must run under");
 	const npm = Bun.which("npm");
 	if (!npm) throw new Error("npm is not on PATH");
 	return [node, npm];
@@ -574,7 +574,7 @@ function publishTargetJob(target: PublishTarget, packLocks: KeyedMutex): Publish
 				return;
 			}
 			log(`Packing ${name}…`);
-			packDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pack-"));
+			packDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-pack-"));
 			const destination = packDir;
 			// The tarball lands in a private temp dir, so the lock only needs to cover packing.
 			const result = await packLocks(target.packLock, () =>

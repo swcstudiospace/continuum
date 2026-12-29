@@ -2,12 +2,12 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { SessionInfo } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createRoot } from "@oh-my-pi/pi-tui";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { SessionInfo } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createRoot } from "@swcstudio/continuum-tui";
 import * as SessionSelectorScreen from "../../../src/ui/overlays/pickers/session-selector";
 import { initTheme } from "../../../src/ui/theme/service";
 
@@ -116,8 +116,8 @@ function createResumeContext(opts: { flushFails?: boolean; sourceCwd?: string; p
 
 /** Runs `body` with real source and target directories, cleaned up afterwards. */
 async function withDirs(body: (sourceCwd: string, targetCwd: string) => Promise<void>): Promise<void> {
-	const sourceCwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-resume-source-"));
-	const targetCwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-resume-target-"));
+	const sourceCwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-resume-source-"));
+	const targetCwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-resume-target-"));
 	try {
 		await body(sourceCwd, targetCwd);
 	} finally {

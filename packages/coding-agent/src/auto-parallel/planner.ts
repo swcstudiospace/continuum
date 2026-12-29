@@ -12,13 +12,13 @@
  * confidence sweep over N reproduced 16–18 plans and split 23–25 coupled pairs; pairs reproduced all
  * 34 and split none.
  */
-import { type Answer, judgeQuestions, type Questions, renderQuestion } from "@oh-my-pi/pi-ai";
-import { truncate } from "@oh-my-pi/pi-utils";
+import { type Answer, judgeQuestions, type Questions, renderQuestion } from "@swcstudio/continuum-ai";
+import { truncate } from "@swcstudio/continuum-utils";
 import { hasNativeJudge, judgeNatively, type NativeJudgmentDeps } from "../judgment";
 import questionFile from "../prompts/judge/auto-parallel.json" with { type: "json" };
 import { cleanTinyMessage } from "../tiny/message-preproc";
 import guide from "./judge-guide.md" with { type: "text" };
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const QUESTIONS = judgeQuestions(questionFile);
 

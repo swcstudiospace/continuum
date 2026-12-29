@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { buildServiceUrl, currentBuildHost, type Fetch } from "@oh-my-pi/pi-coding-agent/cli/build-service";
+import { buildServiceUrl, currentBuildHost, type Fetch } from "@swcstudio/continuum-coding-agent/cli/build-service";
 import {
 	ABKIT_BUILD,
 	ENGINE_VERSION_FILE,
 	installWebKitEngine,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/webkit/install";
-import { TempDir, tryAcquireFileLock } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/webkit/install";
+import { TempDir, tryAcquireFileLock } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import {
 	type SignedManifestOptions,
@@ -24,7 +24,7 @@ let temp: TempDir;
 const releaseKeys = ABKIT_BUILD.trustedKeys;
 
 beforeEach(async () => {
-	temp = await TempDir.create("omp-webkit-install-");
+	temp = await TempDir.create("continuum-webkit-install-");
 	// The fake build service signs its manifests with the test release key.
 	ABKIT_BUILD.trustedKeys = [TEST_RELEASE_KEY];
 });
@@ -123,7 +123,7 @@ async function versionFolder(engineDir: string, version: string): Promise<string
 }
 
 // ABKit ships a `.zip` on Windows, which this tar fixture does not stand in for.
-describe.skipIf(process.platform === "win32")("omp's WebKit engine install", () => {
+describe.skipIf(process.platform === "win32")("continuum's WebKit engine install", () => {
 	it("replaces a partial engine directory with the archive's abkit/ and downloads nothing once installed", async () => {
 		const bytes = await archive({ "abkit/ABHost": "#!/bin/sh\n", "abkit/lib/libengine.so": "engine" });
 		const requests: string[] = [];
@@ -165,10 +165,10 @@ describe.skipIf(process.platform === "win32")("omp's WebKit engine install", () 
 			};
 		};
 
-		// Engines installed before omp recorded a version, and older releases, are updated.
+		// Engines installed before continuum recorded a version, and older releases, are updated.
 		expect(await installed(undefined)).toEqual({ engine: "new engine", requests: 4 });
 		expect(await installed("0.1.9")).toEqual({ engine: "new engine", requests: 4 });
-		// The newest build and a newer one (another omp's or Tern's) stay after the check; a local build asks nothing.
+		// The newest build and a newer one (another continuum's or Tern's) stay after the check; a local build asks nothing.
 		expect(await installed(LATEST)).toEqual({ engine: "old engine", requests: 3 });
 		expect(await installed("999.0.0")).toEqual({ engine: "old engine", requests: 3 });
 		expect(await installed("dev")).toEqual({ engine: "old engine", requests: 0 });
@@ -181,7 +181,7 @@ describe.skipIf(process.platform === "win32")("omp's WebKit engine install", () 
 		const idle = await versionFolder(engineDir, "0.1.0");
 		const running = await versionFolder(engineDir, "0.1.9");
 		await fs.symlink(running, engineDir);
-		// A host started from its version's real path, as omp and Tern start ABHost.
+		// A host started from its version's real path, as continuum and Tern start ABHost.
 		await whileHostRuns(path.join(running, "ABHost"), async () => {
 			await installWebKitEngine(engineDir, { fetchImpl: await buildService(bytes, requests) });
 
@@ -193,12 +193,12 @@ describe.skipIf(process.platform === "win32")("omp's WebKit engine install", () 
 		});
 	});
 
-	it("runs an installed engine at once while another omp holds the install lock or the build service is down", async () => {
+	it("runs an installed engine at once while another continuum holds the install lock or the build service is down", async () => {
 		const requests: string[] = [];
 		const fetchImpl = await buildService(await archive({ "abkit/ABHost": "#!/bin/sh\n" }), requests);
 		const busyDir = path.join(temp.path(), "busy", "abkit");
 		await fs.symlink(await versionFolder(busyDir, "0.1.9"), busyDir);
-		// Another omp downloading an update holds this lock for as long as the download takes.
+		// Another continuum downloading an update holds this lock for as long as the download takes.
 		const lock = tryAcquireFileLock(`${busyDir}.install`);
 		expect(lock).not.toBeNull();
 		try {
@@ -219,7 +219,7 @@ describe.skipIf(process.platform === "win32")("omp's WebKit engine install", () 
 		const requests: string[] = [];
 		const engineDir = path.join(temp.path(), "lib", "ab.kit");
 		await Bun.write(path.join(engineDir, ENGINE_VERSION_FILE), "0.0.9\n");
-		// A host started from the engine: bun, by a path inside it, as omp starts ABHost.
+		// A host started from the engine: bun, by a path inside it, as continuum starts ABHost.
 		await fs.symlink(process.execPath, path.join(engineDir, "ABHost"));
 		await whileHostRuns(path.join(engineDir, "ABHost"), async pid => {
 			const fetchImpl = await buildService(bytes, requests);

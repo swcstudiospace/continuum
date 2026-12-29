@@ -2,18 +2,18 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { acquireBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { acquireBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	getTabsMapForTest,
 	releaseTab,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { TempDir } from "@swcstudio/continuum-utils";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { mockCmux, releaseBrowserTestTabs } from "../helpers/Ucodingagen3";
 
 const name = "cmux-test-tab";
@@ -82,8 +82,8 @@ describe("cmux run lifetime (#4499)", () => {
 		mockCmux();
 		const release = Promise.withResolvers<void>();
 		const warning = Promise.withResolvers<void>();
-		const globals = globalThis as typeof globalThis & { __ompLateRejectionGate?: Promise<void> };
-		globals.__ompLateRejectionGate = release.promise;
+		const globals = globalThis as typeof globalThis & { __continuumLateRejectionGate?: Promise<void> };
+		globals.__continuumLateRejectionGate = release.promise;
 		const warn = spyOn(logger, "warn").mockImplementation(message => {
 			if (message === "Unhandled rejection after browser run ended") warning.resolve();
 		});
@@ -93,7 +93,7 @@ describe("cmux run lifetime (#4499)", () => {
 				const entered = Promise.withResolvers();
 				void tab.title().then(async () => {
 					entered.resolve();
-					await globalThis.__ompLateRejectionGate;
+					await globalThis.__continuumLateRejectionGate;
 					throw new Error("late cmux continuation failed");
 				});
 				await entered.promise;
@@ -108,7 +108,7 @@ describe("cmux run lifetime (#4499)", () => {
 			});
 		} finally {
 			release.resolve();
-			delete globals.__ompLateRejectionGate;
+			delete globals.__continuumLateRejectionGate;
 		}
 	});
 
@@ -155,7 +155,7 @@ describe("cmux run lifetime (#4499)", () => {
 
 describe("cmux screenshot results", () => {
 	it.each([false, true])("saves locally and ignores the daemon path (configured dir: %s)", async configured => {
-		using temp = TempDir.createSync("omp-cmux-shot-");
+		using temp = TempDir.createSync("continuum-cmux-shot-");
 		const png = encodeRawPng(new Uint8Array(3), 1, 1, 3).toBase64();
 		const daemonPath = "/workspace/screenshots/daemon-owned.png";
 		mockCmux({

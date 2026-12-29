@@ -364,7 +364,7 @@ fn read(
 ) -> Poll<HistAnswer> {
 	// The bytes so far, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match &mut sc.live {
 			Live::None => match cx.host.fs().open(BStr::new(path), OpenFlags::READ, 0) {
 				FsPoll::Ready(Ok(f)) => sc.live = Live::File(f),
@@ -413,7 +413,7 @@ fn write(
 	});
 	// The file's position once opened, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match &mut sc.live {
 			Live::None => match cx.host.fs().open(BStr::new(path), flags, mode) {
 				FsPoll::Ready(Ok(f)) => sc.live = Live::File(f),

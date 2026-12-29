@@ -68,10 +68,10 @@
  * stop the provider reports itself (a `ThinkingLoop`-flagged error) is
  * continued the same way, with nothing carried over. This guard is the only
  * layer that recovers from loops; its stall error is an ordinary retryable
- * failure to callers. Disable detection with `PI_NO_THINKING_LOOP_GUARD=1`.
+ * failure to callers. Disable detection with `CONTINUUM_NO_THINKING_LOOP_GUARD=1`.
  */
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import continuationPrompt from "../prompts/thinking-loop-continuation.md" with { type: "text" };
 import planningPrompt from "../prompts/thinking-planning-continuation.md" with { type: "text" };
@@ -96,7 +96,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Stable lead phrase of the guard's error message; exported for tests. The
  *  message also carries "stream stall" so the session + transport retry
@@ -219,12 +219,12 @@ const CODE_LINE = /^(?:[ \t]*```.*|(?: {2,}|\t)(?![ \t]*(?:[-*+]|\d+[.)])[ \t]).
 export type LoopGuardLevel = "off" | "exact" | "semantic";
 
 /**
- * Loop-guard level for a model stream. `PI_NO_THINKING_LOOP_GUARD=1` and
+ * Loop-guard level for a model stream. `CONTINUUM_NO_THINKING_LOOP_GUARD=1` and
  * `loopGuard.enabled: false` turn it off. The model line's catalog policy
  * decides otherwise; `loopGuard.exactOnly` can downgrade `semantic` to `exact`.
  */
 export function loopGuardLevel(model: Model<Api>, options?: StreamOptions): LoopGuardLevel {
-	if (process.env.PI_NO_THINKING_LOOP_GUARD === "1" || options?.loopGuard?.enabled === false) return "off";
+	if (process.env.CONTINUUM_NO_THINKING_LOOP_GUARD === "1" || options?.loopGuard?.enabled === false) return "off";
 	const level = resolveCatalogPolicy(model).thinkingLoopGuard;
 	if (level === "off") return "off";
 	return level === "semantic" && !options?.loopGuard?.exactOnly ? "semantic" : "exact";

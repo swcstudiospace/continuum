@@ -1,7 +1,7 @@
 // Explicit-allowlist guard: only INTERNAL_DETAILS_FIELDS are stripped from persisted custom message details.
 import { describe, expect, it } from "bun:test";
-import { stripInternalDetailsFields } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { stripInternalDetailsFields } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 const skillDetails = { name: "foo", path: "/s.md", args: "bar", lineCount: 10 };
 
@@ -15,7 +15,7 @@ function persistedDetails(details: Record<string, unknown>): unknown {
 
 describe("SessionManager.appendCustomMessageEntry internal details", () => {
 	it("strips allowlisted __queueChipText and keeps every other field", () => {
-		const details = persistedDetails({ ...skillDetails, __queueChipText: "omp-cmd-1-0" });
+		const details = persistedDetails({ ...skillDetails, __queueChipText: "continuum-cmd-1-0" });
 		expect(details).toEqual(skillDetails);
 		expect(Object.hasOwn(details as object, "__queueChipText")).toBe(false);
 	});

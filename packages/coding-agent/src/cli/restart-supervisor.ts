@@ -1,11 +1,11 @@
-import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { unsetEnv } from "@oh-my-pi/pi-utils/unset-env";
+import type * as Postmortem from "@swcstudio/continuum-utils/postmortem";
+import { unsetEnv } from "@swcstudio/continuum-utils/unset-env";
 import { OSC_7577_TOKEN_ENV } from "../utils/program-resume-token";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // The child is started from the physical binary, but /restart must still follow
 // a launcher path that has since been repointed to a new build.
-const SUPERVISED_ARG = "__omp_supervised";
+const SUPERVISED_ARG = "__continuum_supervised";
 let launcherArgv0: string | undefined;
 
 /**
@@ -36,7 +36,7 @@ export function attachRestartSupervisor(): boolean {
 	process.argv.length = index;
 	launcherArgv0 = launcher;
 	process.once("disconnect", () => {
-		const postmortem: typeof Postmortem = require("@oh-my-pi/pi-utils/postmortem.js");
+		const postmortem: typeof Postmortem = require("@swcstudio/continuum-utils/postmortem.js");
 		void postmortem.quit(1);
 	});
 	process.channel?.unref();

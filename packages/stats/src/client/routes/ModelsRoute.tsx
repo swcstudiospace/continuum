@@ -44,7 +44,7 @@ import {
 	Table,
 	TableSkeleton,
 } from "../ui";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ModelsRouteProps {
 	active: boolean;

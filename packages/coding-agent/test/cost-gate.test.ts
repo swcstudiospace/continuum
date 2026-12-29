@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
-import { createModelJobWidgetAuthor } from "@oh-my-pi/pi-coding-agent/job-widgets/author";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
+import { createModelJobWidgetAuthor } from "@swcstudio/continuum-coding-agent/job-widgets/author";
 import {
 	type Api,
 	type AssistantMessage,
@@ -10,29 +10,29 @@ import {
 	type Model,
 	type ModelSpec,
 	registerCustomApi,
-} from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { runCli } from "@oh-my-pi/pi-coding-agent/cli";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { PRINT_MODE_COST_CAP_EXIT_CODE, runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { runCli } from "@swcstudio/continuum-coding-agent/cli";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { PRINT_MODE_COST_CAP_EXIT_CODE, runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	COST_GATE_NOTICE_SOURCE,
 	CostCapError,
 	CostGate,
 	guardStreamFn,
-} from "@oh-my-pi/pi-coding-agent/session/cost-gate";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { wrapStreamFnWithProviderConcurrency } from "@oh-my-pi/pi-coding-agent/task/provider-concurrency";
-import { cfgSessionMaxCost, cfgSessionWarnCost } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/cost-gate";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { wrapStreamFnWithProviderConcurrency } from "@swcstudio/continuum-coding-agent/task/provider-concurrency";
+import { cfgSessionMaxCost, cfgSessionWarnCost } from "@swcstudio/continuum-coding-agent/session/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { rejectionOf } from "./helpers/rejection";
 
@@ -78,7 +78,7 @@ function streamOf(message: AssistantMessage): AssistantMessageEventStream {
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
 afterEach(() => {
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 });
 
 describe("CostGate", () => {
@@ -244,7 +244,7 @@ describe("--warn-cost / --max-cost", () => {
 	});
 
 	it("override the configured thresholds for the session", async () => {
-		using tempDir = TempDir.createSync("omp-cost-gate-");
+		using tempDir = TempDir.createSync("continuum-cost-gate-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
 		const settings = Settings.isolated({
 			"marketplace.autoUpdate": "off",
@@ -302,7 +302,7 @@ describe("cost gate in a running session", () => {
 	}
 
 	function sessionDirectory(): TempDir {
-		const dir = TempDir.createSync("omp-cost-gate-session-");
+		const dir = TempDir.createSync("continuum-cost-gate-session-");
 		tempDirs.push(dir);
 		return dir;
 	}

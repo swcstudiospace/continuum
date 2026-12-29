@@ -8,7 +8,7 @@
 import { globMatch } from "./cascade";
 import rules from "./rules.json";
 import type { CompiledMatchList } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const behavior = rules.behavior;
 

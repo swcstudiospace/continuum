@@ -9,7 +9,7 @@
  * answer. Prompt prose itself lives in the templates under
  * `src/prompts/`; this module only supplies the block data.
  */
-import { diffLines } from "@oh-my-pi/pi-natives";
+import { diffLines } from "@swcstudio/continuum-natives";
 import {
 	type Break,
 	type Returned,
@@ -18,7 +18,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Replace `oldLen` lines at `start` (0-based index into the input) with `newLines`. */
 export interface Placement {

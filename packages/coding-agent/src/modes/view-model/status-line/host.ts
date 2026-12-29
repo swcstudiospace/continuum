@@ -1,6 +1,6 @@
-import type { AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Tool, UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+import type { AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Tool, UsageLimit, UsageReport } from "@swcstudio/continuum-ai";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 import type { JobWidgetEntry } from "../../../tools/details/job-widget";
 import type { CompactionBoundaries } from "../../../session/context-usage";
 import type { StatusLineSettings, StatusResetExpiry } from "./types";
@@ -30,7 +30,7 @@ export interface ActiveRepoContext {
 /** Why the next request rewrites the cached prompt prefix instead of reading it. */
 export type PromptCacheColdReason =
 	| { kind: "expired"; at: number }
-	/** omp's warm refresh found the entry gone. */
+	/** continuum's warm refresh found the entry gone. */
 	| { kind: "refresh-missed" }
 	| { kind: "model"; from: string; to: string }
 	| { kind: "thinking"; from: string; to: string }
@@ -39,7 +39,7 @@ export type PromptCacheColdReason =
 	| { kind: "retention" }
 	| { kind: "compaction" };
 
-/** omp's cache warmer as it concerns the entry. */
+/** continuum's cache warmer as it concerns the entry. */
 export interface PromptCacheWarming {
 	/** `scheduled`: a refresh decision is armed; `refreshing`: a refresh was sent and is in flight. */
 	state: "scheduled" | "refreshing" | "inactive";
@@ -72,7 +72,7 @@ export interface PromptCacheStatus {
 	tier: "short" | "long";
 	/** Send time of the last request that read or wrote the entry. */
 	touchedAt: number;
-	/** Lifetime after the last touch; undefined when omp tracks none for the provider (`prompt-cache-persistent`). */
+	/** Lifetime after the last touch; undefined when continuum tracks none for the provider (`prompt-cache-persistent`). */
 	ttlMs?: number;
 	/** When the entry lapses: its lifetime after the last touch, or later while a keepalive holds it. Undefined with `ttlMs`. */
 	expiresAt?: number;

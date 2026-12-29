@@ -127,7 +127,7 @@ pub struct GlobOpts {
 pub fn has_meta(word: &[u8], extglob: bool) -> bool {
 	let mut open = false;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match word.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match word.get(i) {
 		Some(&c) => {
 			i += 1;
 			match c {
@@ -159,7 +159,7 @@ pub fn has_meta(word: &[u8], extglob: bool) -> bool {
 fn dequote(pat: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(pat.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= pat.len() {
 			return Some(());
 		}
@@ -223,8 +223,8 @@ impl Walk {
 		cwd: &[u8],
 		opts: GlobOpts,
 	) -> Result<Vec<BString>, WaitKey> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 				match self.asking.front() {
 					Some(ask) => {
 						let fact = answer(ask, &mut self.names, tcx, cx, sc, cwd)?;
@@ -282,7 +282,7 @@ pub(super) fn answer(
 		Ask::List(dir) => {
 			let abs = absolute(cwd, dir);
 			let pending = || WaitKey::Fs { op: FsOp::ReadDir, path: abs.clone() };
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				match &mut sc.live {
 					Live::Dir(it) => match it.poll_next(tcx) {
 						Poll::Ready(Some(Ok(e))) => names.push(e.name),
@@ -517,7 +517,7 @@ impl<'a> Run<'a> {
 		if flags & GLOBSTAR != 0 && starstar_at(d) {
 			// Collapse leading `**/**/…` to the last `**/`.
 			let (mut last, mut at) = (0, 0);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(starstar_at(&d[at..])) {
 					return Some(());
 				}
@@ -526,7 +526,7 @@ impl<'a> Run<'a> {
 					return Some(());
 				}
 				at += 3;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if d.get(at) != Some(&b'/') {
 						return Some(());
 					}
@@ -547,7 +547,7 @@ impl<'a> Run<'a> {
 		if flags & GLOBSTAR != 0 && !all_starstar {
 			// Collapse a trailing `/**/**/` to one `/**/`.
 			let (mut dl, mut prev) = (dlen, dlen);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(dl >= 4 && &d[dl - 4..dl] == b"/**/") {
 					return Some(());
 				}
@@ -775,7 +775,7 @@ pub fn shell_opts(
 fn ignore_patterns(value: &[u8]) -> Vec<&[u8]> {
 	let mut out = Vec::new();
 	let (mut start, mut i, mut depth) = (0, 0, 0usize);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= value.len() {
 			return Some(());
 		}

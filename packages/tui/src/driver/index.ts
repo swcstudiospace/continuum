@@ -9,11 +9,15 @@
  * the log while the driver runs (see `terminal-output-guard`).
  */
 import * as tty from "node:tty";
-import { isolateThreadStartsFromConsole } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { guardTerminalOutput, releaseTerminalOutput, terminalOutputFd } from "@oh-my-pi/pi-utils/terminal-output-guard";
-import { TSP_APC_ID } from "@oh-my-pi/pi-wire";
+import { isolateThreadStartsFromConsole } from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import {
+	guardTerminalOutput,
+	releaseTerminalOutput,
+	terminalOutputFd,
+} from "@swcstudio/continuum-utils/terminal-output-guard";
+import { TSP_APC_ID } from "@swcstudio/continuum-wire";
 import { setJamoWidth } from "../text/width";
 import { resolveJamoWidth } from "./caps/identity";
 import { isWsl } from "./caps/env";
@@ -34,7 +38,7 @@ import { sendNotification, type TerminalNotification } from "./notify";
 import { createProcessInput, type ProcessInputOptions } from "./process";
 import { claimTerminal, releaseTerminal } from "./session";
 import { type Signal, signal } from "../reactive";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a hangup raised on a lost terminal may take to reach its handler before the process quits itself. */
 const HANGUP_GRACE_MS = 1000;
@@ -44,9 +48,9 @@ const TSP_CLOSE_PREFIX = `\x1b_${TSP_APC_ID};x;`;
 export interface TerminalDriverOptions extends ProcessInputOptions {
 	/** Where bytes go (a {@link StreamSink} also reports its backlog). Default: the process's terminal (stdout). */
 	readonly sink?: OutputSink | StreamSink;
-	/** Retained history after a settled resize. Default: `PI_TUI_RESIZE_SCROLLBACK`, else `preserve`. */
+	/** Retained history after a settled resize. Default: `CONTINUUM_TUI_RESIZE_SCROLLBACK`, else `preserve`. */
 	readonly resizeScrollback?: ResizeScrollback;
-	/** Repaint in place after resizes. Default: `PI_TUI_RESIZE_IN_PLACE`, else Warp outside multiplexers/ConPTY, Herdr (see #8433: an alt-screen switch toggles Herdr's scrollbar gutter and width, looping the resize), or a Herdr desktop (herdr-core) terminal outside multiplexers and native Windows ConPTY (see #21099: the core keeps the history, and an ED3 replay erases it). */
+	/** Repaint in place after resizes. Default: `CONTINUUM_TUI_RESIZE_IN_PLACE`, else Warp outside multiplexers/ConPTY, Herdr (see #8433: an alt-screen switch toggles Herdr's scrollbar gutter and width, looping the resize), or a Herdr desktop (herdr-core) terminal outside multiplexers and native Windows ConPTY (see #21099: the core keeps the history, and an ED3 replay erases it). */
 	readonly inPlaceResize?: boolean;
 	/** Quiet window ending a resize burst, in ms. */
 	readonly resizeSettleMs?: number;
@@ -152,7 +156,7 @@ export function createTerminalDriver(
 			: undefined
 		: streamSink(output, {
 				conpty: () => half.input?.identity.conpty ?? false,
-				logPath: env.PI_TUI_WRITE_LOG || undefined,
+				logPath: env.CONTINUUM_TUI_WRITE_LOG || undefined,
 				onError: error => {
 					if (running) onStdoutError(error);
 				},
@@ -183,8 +187,8 @@ export function createTerminalDriver(
 	const resizeListeners = new Set<(columns: number, rows: number) => void>();
 
 	let resizeScrollback =
-		options.resizeScrollback ?? SCROLLBACK_MODES[env.PI_TUI_RESIZE_SCROLLBACK ?? ""] ?? "preserve";
-	const forcedInPlace = options.inPlaceResize ?? envFlag(env.PI_TUI_RESIZE_IN_PLACE);
+		options.resizeScrollback ?? SCROLLBACK_MODES[env.CONTINUUM_TUI_RESIZE_SCROLLBACK ?? ""] ?? "preserve";
+	const forcedInPlace = options.inPlaceResize ?? envFlag(env.CONTINUUM_TUI_RESIZE_IN_PLACE);
 	const multiplexed = (): boolean => terminal.identity.multiplexer !== null;
 	// Inside a multiplexer the mux, not conhost, owns the grid and answers the cursor report.
 	const hostOwnsGrid = (): boolean => terminal.identity.conpty && !multiplexed();

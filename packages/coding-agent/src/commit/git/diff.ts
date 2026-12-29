@@ -1,6 +1,6 @@
 import type { DiffHunk, FileDiff, FileHunks } from "../../commit/types";
 import { parseGitDiffSectionPaths, splitPatchSections } from "../../utils/git-diff-paths";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function parseFileDiffs(diff: string): FileDiff[] {
 	const sections: FileDiff[] = [];

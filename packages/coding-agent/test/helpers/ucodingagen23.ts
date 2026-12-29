@@ -1,5 +1,5 @@
-import { RpcClient, type RpcClientOptions } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient, type RpcClientOptions } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /**
  * Start an RpcClient against a scripted fake RPC server. The script announces `ready`, parses
@@ -10,7 +10,7 @@ export async function startFakeRpcServer(
 	handler: (dir: TempDir) => string,
 	options: Omit<RpcClientOptions, "command"> = {},
 ): Promise<{ client: RpcClient; dir: TempDir; stop: () => Promise<void> }> {
-	const dir = await TempDir.create("omp-fake-rpc-server-");
+	const dir = await TempDir.create("continuum-fake-rpc-server-");
 	const scriptPath = dir.join("server.js");
 	await Bun.write(
 		scriptPath,

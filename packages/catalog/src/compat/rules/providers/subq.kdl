@@ -58,14 +58,14 @@ provider "subq" {
 	on-api "openai-completions" {
 		max-tokens-field "max_tokens"
 		// Savant fixes temperature at 1 and rejects every other sampling
-		// control it does not document. OMP omits all of them.
+		// control it does not document. CONTINUUM omits all of them.
 		supports-sampling-params #false
 		supports-store #false
 		supports-forced-tool-choice #false
 		supports-strict-mode #false
 		reasoning-content-field "reasoning"
 		// Savant can return reasoning only as an encrypted `rt1.…` trace in
-		// the reasoning fields; omp stores it redacted and replays it there.
+		// the reasoning fields; continuum stores it redacted and replays it there.
 		encrypted-reasoning-trace #true
 		// A 4M-token prompt with reasoning can take minutes before its first
 		// token and between later events.

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { spotlightAllowed } from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import { agentSpotlightSettings, createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { spotlightAllowed } from "@swcstudio/continuum-coding-agent/spotlight/access";
+import { agentSpotlightSettings, createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 describe("task.agentSpotlightOverrides", () => {
@@ -39,15 +39,15 @@ describe("task.agentSpotlightOverrides", () => {
 		expect(allowed(settings, "scout")).toBe(false);
 	});
 
-	it("outranks PI_SPOTLIGHT_EXPERIMENT for the agent it names", async () => {
+	it("outranks CONTINUUM_SPOTLIGHT_EXPERIMENT for the agent it names", async () => {
 		const settings = await load({ reviewer: false });
-		const previous = Bun.env.PI_SPOTLIGHT_EXPERIMENT;
-		restoreEnvValue("PI_SPOTLIGHT_EXPERIMENT", "1");
+		const previous = Bun.env.CONTINUUM_SPOTLIGHT_EXPERIMENT;
+		restoreEnvValue("CONTINUUM_SPOTLIGHT_EXPERIMENT", "1");
 		try {
 			expect(allowed(settings, "reviewer")).toBe(false);
 			expect(allowed(settings, "worker")).toBe(true);
 		} finally {
-			restoreEnvValue("PI_SPOTLIGHT_EXPERIMENT", previous);
+			restoreEnvValue("CONTINUUM_SPOTLIGHT_EXPERIMENT", previous);
 		}
 	});
 });

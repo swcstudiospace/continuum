@@ -1,15 +1,15 @@
 import { type DebugToolDetails, formatLocation, formatSessionSnapshot } from "./details/debug";
 import * as fs from "node:fs/promises";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
-import type { ToolExample } from "@oh-my-pi/pi-ai";
-import { isEnoent, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import type { ToolExample } from "@swcstudio/continuum-ai";
+import { isEnoent, prompt } from "@swcstudio/continuum-utils";
 import type {
 	DapBreakpointRecord,
 	DapCapabilities,
@@ -45,7 +45,7 @@ import { toolResult } from "./tool-result";
 import { clampTimeout } from "./tool-timeouts";
 
 import { cfgDebugEnabled, cfgToolsMaxTimeout } from "./settings";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * DAP debug actions that only read program state (no mutation, no execution).

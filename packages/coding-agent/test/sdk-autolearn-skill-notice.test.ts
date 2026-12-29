@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 import { restoreEnvValue } from "./helpers/settings-test-state";
@@ -58,11 +58,11 @@ describe("auto-learn skill notice", () => {
 		delete process.env.CLAUDE_CONFIG_DIR;
 		delete Bun.env.CLAUDE_CONFIG_DIR;
 		originalAgentDir = getAgentDir();
-		kit = new LeanSessionKit("omp-skill-notice-", { keys: ["venice"] });
+		kit = new LeanSessionKit("continuum-skill-notice-", { keys: ["venice"] });
 		cwd = kit.dir.join("work");
 		fs.mkdirSync(cwd);
 		spyOn(os, "homedir").mockReturnValue(kit.dir.path());
-		setAgentDir(kit.dir.join(".omp", "agent"));
+		setAgentDir(kit.dir.join(".continuum", "agent"));
 		requests = captureCachedFetchBodies();
 	});
 

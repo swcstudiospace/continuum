@@ -1,10 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { runPluginCommand } from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
-import type { PluginManifest } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
-import * as piUtils from "@oh-my-pi/pi-utils";
+import { runPluginCommand } from "@swcstudio/continuum-coding-agent/cli/plugin-cli";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
+import type { PluginManifest } from "@swcstudio/continuum-coding-agent/extensibility/plugins/types";
+import * as piUtils from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 
 beforeAll(() => initTheme());
@@ -15,13 +15,13 @@ describe("plugin config", () => {
 	let userDir: string;
 	let lockfile: string;
 	let manager: PluginManager;
-	const name = "omp-commit";
+	const name = "continuum-commit";
 
 	beforeEach(() => {
-		temp = piUtils.TempDir.createSync("omp-plugin-config-");
+		temp = piUtils.TempDir.createSync("continuum-plugin-config-");
 		root = temp.path();
 		userDir = temp.join("plugins");
-		lockfile = path.join(userDir, "omp-plugins.lock.json");
+		lockfile = path.join(userDir, "omp-plugins.lock.json"); // rename:keep
 		spyOn(piUtils, "getPluginsDir").mockReturnValue(userDir);
 		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(lockfile);
 		spyOn(piUtils, "getProjectDir").mockReturnValue(root);
@@ -43,20 +43,20 @@ describe("plugin config", () => {
 		manifest: Omit<PluginManifest, "version">,
 		{ marketplace = false, enabled = true }: { marketplace?: boolean; enabled?: boolean } = {},
 	): Promise<void> {
-		const dir = scope === "user" ? userDir : temp.join(".omp", "plugins");
+		const dir = scope === "user" ? userDir : temp.join(".continuum", "plugins");
 		const version = scope === "user" ? "1.0.0" : "2.0.0";
 		const pkg = path.join(dir, "node_modules", name);
 		const installPath = marketplace || scope === "project" ? temp.join("cache", scope, name) : pkg;
 		await Bun.write(
 			path.join(installPath, "package.json"),
-			JSON.stringify({ name, version, omp: { version, ...manifest } }),
+			JSON.stringify({ name, version, continuum: { version, ...manifest } }),
 		);
 		if (pkg !== installPath) {
 			await fs.mkdir(path.dirname(pkg), { recursive: true });
 			await fs.symlink(installPath, pkg, "dir");
 		}
 		await Bun.write(
-			path.join(dir, "omp-plugins.lock.json"),
+			path.join(dir, "omp-plugins.lock.json"), // rename:keep
 			JSON.stringify({ plugins: { [name]: entry(version, enabled) }, settings: {} }),
 		);
 		if (marketplace) {

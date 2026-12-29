@@ -4,9 +4,9 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { listOmpExtensionRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { getEnabledPlugins } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
+import { listContinuumExtensionRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { getEnabledPlugins } from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
 import {
 	getCachedPluginPath,
 	type InstalledPluginEntry,
@@ -14,9 +14,9 @@ import {
 	readInstalledPluginsRegistry,
 	readMarketplacesRegistry,
 	writeMarketplacesRegistry,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 type Json = Record<string, unknown>;
 type Scope = "user" | "project";
@@ -73,7 +73,7 @@ function namedMarketplace(root: string, marketplace: string, plugin: string, run
 	});
 }
 
-/** User-level paths under `root`; omitting `projectRegistry` mimics running omp outside the project. */
+/** User-level paths under `root`; omitting `projectRegistry` mimics running continuum outside the project. */
 function createManager(root: string, projectRegistry?: string): MarketplaceManager {
 	return new MarketplaceManager({
 		marketplacesRegistryPath: path.join(root, "marketplaces.json"),
@@ -88,7 +88,7 @@ function pluginManagerAt(root: string): PluginManager {
 	spyOn(piUtils, "getPluginsDir").mockReturnValue(root);
 	spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(path.join(root, "node_modules"));
 	spyOn(piUtils, "getPluginsPackageJson").mockReturnValue(path.join(root, "package.json"));
-	spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(root, "omp-plugins.lock.json"));
+	spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(root, "omp-plugins.lock.json")); // rename:keep
 	spyOn(piUtils, "getProjectPluginOverridesPath").mockReturnValue(path.join(root, "plugin-overrides.json"));
 	return new PluginManager(root);
 }
@@ -123,15 +123,15 @@ describe("MarketplaceManager", () => {
 	let mkt: string;
 
 	beforeEach(() => {
-		root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mgr-test-"));
-		// Distinct project runtime root, mirroring production (~/.omp/plugins vs <project>/.omp/plugins).
+		root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mgr-test-"));
+		// Distinct project runtime root, mirroring production (~/.continuum/plugins vs <project>/.continuum/plugins).
 		manager = createManager(root, path.join(root, "project", "installed_plugins.json"));
 		mkt = writeMarketplace(path.join(root, "mkt"), "test-marketplace", [{ name: "hello-plugin" }], {
 			"plugins/hello-plugin/.claude-plugin/plugin.json": { name: "hello-plugin", version: "1.0.0" },
 			"plugins/hello-plugin/package.json": {
 				name: "hello-plugin",
 				version: "1.0.0",
-				omp: { extensions: ["./extensions"] },
+				continuum: { extensions: ["./extensions"] },
 			},
 			"plugins/hello-plugin/extensions/index.ts": "export default {};\n",
 		});
@@ -151,7 +151,7 @@ describe("MarketplaceManager", () => {
 		for (const scope of scopes) entries.push(await installHello({ scope }));
 		return entries;
 	}
-	const lock = (dir = root) => Bun.file(path.join(dir, "omp-plugins.lock.json")).json();
+	const lock = (dir = root) => Bun.file(path.join(dir, "omp-plugins.lock.json")).json(); // rename:keep
 	const lockKeys = async (dir = root) => Object.keys((await lock(dir)).plugins).sort();
 	const installedIds = async () => (await manager.listInstalledPlugins()).map(plugin => plugin.id).sort();
 	const linked = (name: string, dir = root) => hasExactEntry(path.join(dir, "node_modules"), name);
@@ -180,6 +180,7 @@ describe("MarketplaceManager", () => {
 			put(path.join(runtimeDir, "package.json"), { dependencies: { [name]: version } });
 		else
 			put(path.join(runtimeDir, "omp-plugins.lock.json"), {
+				// rename:keep
 				plugins: { [name]: { version, enabledFeatures: null, enabled: true } },
 				settings: {},
 			});
@@ -221,7 +222,7 @@ describe("MarketplaceManager", () => {
 		fs.mkdirSync(cwd);
 		spyOn(os, "homedir").mockReturnValue(fakeHome);
 		const added = await addHello();
-		const catalog = "~/.omp/plugins/cache/marketplaces/test-marketplace/marketplace.json";
+		const catalog = "~/.continuum/plugins/cache/marketplaces/test-marketplace/marketplace.json";
 		const registryPath = path.join(root, "marketplaces.json");
 		const registry = await readMarketplacesRegistry(registryPath);
 		await writeMarketplacesRegistry(registryPath, {
@@ -360,9 +361,9 @@ describe("MarketplaceManager", () => {
 		const marketplace = path.join(root, "marketplace");
 		writePluginWithLocalDependency(marketplace);
 		const anchor = path.join(root, "anchor");
-		const projectPlugins = path.join(anchor, ".omp", "plugins");
+		const projectPlugins = path.join(anchor, ".continuum", "plugins");
 		const scoped = createManager(
-			path.join(root, "home", ".omp", "plugins"),
+			path.join(root, "home", ".continuum", "plugins"),
 			path.join(projectPlugins, "installed_plugins.json"),
 		);
 		await scoped.addMarketplace(marketplace);
@@ -482,6 +483,7 @@ describe("MarketplaceManager", () => {
 		await manager.installPlugin("widget", "rename-market", { scope: "project" });
 		expect([linked("Widget"), linked("Widget", project)]).toEqual([true, true]);
 		await editJson(path.join(root, "omp-plugins.lock.json"), current => {
+			// rename:keep
 			Object.assign((current.plugins as Record<string, Json>).Widget, {
 				enabledFeatures: ["alpha"],
 				enabled: false,
@@ -535,9 +537,9 @@ describe("MarketplaceManager", () => {
 		expect(await installedIds()).toEqual([]);
 	});
 
-	it("exposes a user-scope install to the runtime loader but not to OMP extension roots", async () => {
+	it("exposes a user-scope install to the runtime loader but not to CONTINUUM extension roots", async () => {
 		const home = path.join(root, "home");
-		const pluginsDir = path.join(home, ".omp", "plugins");
+		const pluginsDir = path.join(home, ".continuum", "plugins");
 		const homeManager = createManager(pluginsDir);
 		await homeManager.addMarketplace(mkt);
 		await homeManager.installPlugin("hello-plugin", "test-marketplace");
@@ -546,7 +548,7 @@ describe("MarketplaceManager", () => {
 		expect(enabled.map(plugin => [plugin.name, plugin.path])).toEqual([
 			["hello-plugin", path.join(pluginsDir, "node_modules", "hello-plugin")],
 		]);
-		const extensionRoots = await listOmpExtensionRoots({
+		const extensionRoots = await listContinuumExtensionRoots({
 			cwd: home,
 			home,
 			repoRoot: null,
@@ -557,9 +559,9 @@ describe("MarketplaceManager", () => {
 
 	it("exposes a project-scope install to the runtime loader from the project's own plugins root", async () => {
 		const home = path.join(root, "home");
-		const userPlugins = path.join(home, ".omp", "plugins");
+		const userPlugins = path.join(home, ".continuum", "plugins");
 		const anchor = path.join(root, "anchor");
-		const projectPlugins = path.join(anchor, ".omp", "plugins");
+		const projectPlugins = path.join(anchor, ".continuum", "plugins");
 		fs.mkdirSync(projectPlugins, { recursive: true });
 		const scoped = createManager(userPlugins, path.join(projectPlugins, "installed_plugins.json"));
 		await scoped.addMarketplace(mkt);
@@ -578,7 +580,7 @@ describe("MarketplaceManager", () => {
 		});
 		// User-scope runtime tree stays untouched.
 		expect(fs.existsSync(path.join(userPlugins, "node_modules", "hello-plugin"))).toBe(false);
-		expect(fs.existsSync(path.join(userPlugins, "omp-plugins.lock.json"))).toBe(false);
+		expect(fs.existsSync(path.join(userPlugins, "omp-plugins.lock.json"))).toBe(false); // rename:keep
 	});
 
 	it("hides legacy marketplace entries that pre-date the scope field from PluginManager", async () => {
@@ -595,7 +597,7 @@ describe("MarketplaceManager", () => {
 
 	it("doctor restores a pruned marketplace link without dropping runtime settings", async () => {
 		const home = path.join(root, "home");
-		const dir = path.join(home, ".omp", "plugins");
+		const dir = path.join(home, ".continuum", "plugins");
 		const marketplace = createManager(dir);
 		await marketplace.addMarketplace(mkt);
 		await marketplace.installPlugin("hello-plugin", "test-marketplace");
@@ -621,6 +623,7 @@ describe("MarketplaceManager", () => {
 	it("doctor still removes unrelated orphans while a marketplace cache is missing", async () => {
 		await installHelloIn("user");
 		await editJson(path.join(root, "omp-plugins.lock.json"), config => {
+			// rename:keep
 			setField(config.plugins as Json, "ghost", { version: "3.0.0", enabledFeatures: null, enabled: true });
 		});
 		fs.rmSync(realLink("hello-plugin"), { recursive: true });
@@ -634,6 +637,7 @@ describe("MarketplaceManager", () => {
 		fs.rmSync(path.join(mkt, "plugins/hello-plugin/package.json"));
 		await installHelloIn("user");
 		await editJson(path.join(root, "omp-plugins.lock.json"), config => {
+			// rename:keep
 			setField(config.plugins as Json, "ghost", { version: "1.0.0", enabledFeatures: null, enabled: true });
 		});
 		const link = path.join(root, "node_modules", "hello-plugin");
@@ -665,6 +669,7 @@ describe("MarketplaceManager", () => {
 		put(path.join(mkt, "plugins/hello-plugin/package.json"), { name: "@vendor/hello", version: "1.0.0" });
 		await installHelloIn("user");
 		await editJson(path.join(root, "omp-plugins.lock.json"), config => {
+			// rename:keep
 			config.settings = { "@vendor/hello": { color: "blue" } };
 		});
 		const before = await lock();
@@ -709,7 +714,7 @@ describe("MarketplaceManager", () => {
 		await installHelloIn("user");
 		const link = path.join(root, "node_modules", "hello-plugin");
 		fs.unlinkSync(link);
-		put(path.join(link, "package.json"), { name: "hello-plugin", version: "9.9.9", omp: { tools: "tools" } });
+		put(path.join(link, "package.json"), { name: "hello-plugin", version: "9.9.9", continuum: { tools: "tools" } });
 		fs.mkdirSync(path.join(link, "tools"));
 		expect(await pluginManagerAt(root).doctor()).toContainEqual(
 			expect.objectContaining({ name: "plugin:hello-plugin", status: "ok", message: "v9.9.9" }),
@@ -724,7 +729,11 @@ describe("MarketplaceManager", () => {
 	it("keeps same-name local runtime links visible to PluginManager", async () => {
 		await installHelloIn("user");
 		const localPlugin = path.join(root, "local-dev-plugin");
-		put(path.join(localPlugin, "package.json"), { name: "hello-plugin", version: "9.9.9", omp: { tools: "tools" } });
+		put(path.join(localPlugin, "package.json"), {
+			name: "hello-plugin",
+			version: "9.9.9",
+			continuum: { tools: "tools" },
+		});
 		fs.mkdirSync(path.join(localPlugin, "tools"));
 		const link = path.join(root, "node_modules", "hello-plugin");
 		const pluginManager = pluginManagerAt(root);

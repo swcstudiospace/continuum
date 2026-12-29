@@ -1,5 +1,5 @@
 /**
- * `omp --restore`: a session goes on with what its last process left unfinished when
+ * `continuum --restore`: a session goes on with what its last process left unfinished when
  * it ended ({@link restoreSession}): the turn it was in
  * ({@link AgentSession.restoreInterruptedTurn}) and the subagents it was running.
  *
@@ -22,7 +22,7 @@
  * turn off as a process exit does, so a restart and a crash go on the same way.
  */
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { AsyncJobError, type AsyncJobManagerApi } from "../async";
 import { MAIN_AGENT_ID } from "../registry/agent-hub-types";
 import { type AgentRef, AgentRegistry, agentTranscriptStorage } from "../registry/agent-registry";
@@ -44,7 +44,15 @@ import { readStepProgress } from "./steps";
 import { formatTaskResultSummary } from "./result-summary";
 import { cfgTaskMaxRuntimeMs } from "./settings";
 import { buildWorkPoolOutputSchema } from "./workpool-yield";
-import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const SUBAGENT_REACTIVATION_CUSTOM_TYPE = "subagent_reactivation";
 
@@ -128,7 +136,7 @@ export interface RestoreOptions {
 	subagentEventBus?: EventBus;
 }
 
-/** What `omp --restore` went on with. */
+/** What `continuum --restore` went on with. */
 export interface RestoreOutcome {
 	/** The session's own interrupted turn goes on. */
 	turn: boolean;

@@ -15,8 +15,8 @@
  * const reply = await callSocket<{ total: number }>(socket, "glob", { dir, pattern: "*.ts" }, signal);
  */
 import * as net from "node:net";
-import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
-import { each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord, untilAborted } from "@swcstudio/continuum-utils";
+import { each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The ovnfs admin protocol generation this client speaks. */
 export const PROTOCOL_VERSION = 5;
@@ -68,7 +68,7 @@ class Connection {
 		this.#ready.promise.catch(() => {});
 		this.#conn = net.createConnection({ path: socket });
 		this.#conn.unref();
-		this.#conn.on("connect", () => this.#conn.write(frame({ hello: { client: "omp" } })));
+		this.#conn.on("connect", () => this.#conn.write(frame({ hello: { client: "omp" } }))); // rename:keep
 		this.#conn.on("data", (chunk: Buffer) => this.#receive(chunk));
 		this.#conn.on("error", err => this.#close(err));
 		this.#conn.on("close", () => this.#close(new Error(`ovnfs at ${socket} closed the connection`)));

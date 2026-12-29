@@ -4,11 +4,11 @@
  * Lightweight utilities for calling MCP servers directly via HTTP
  * without maintaining persistent connections.
  */
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, readSseEvents } from "@oh-my-pi/pi-utils";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import { isRecord, logger, readSseEvents } from "@swcstudio/continuum-utils";
 import { redactUrlForLog } from "../utils/redact-url";
 import type { JsonRpcResponse } from "./types";
-import { type Break, type Returned, BREAK, first, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Hard ceiling on a single MCP HTTP request when the caller provides no signal. */
 const MCP_DEFAULT_TIMEOUT_MS = 60_000;

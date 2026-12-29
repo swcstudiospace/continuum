@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, io::{self, Read as _, Write as _}, rc::Rc};
 
-use omp_vfs::OpenOptions;
+use continuum_vfs::OpenOptions;
 
 use crate::perl::{
 	interp::{Cx, Interp, PResult, Ret},
@@ -262,7 +262,7 @@ impl<'a> Reader<'a> {
 				if count > self.rest.len() / 10 { return Err(INVALID.into()); }
 				let mut map = hash.entries_mut();
 				map.try_reserve(count).map_err(|_| INVALID)?;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..count, |_| -> Result<std::ops::ControlFlow<_>, String> {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(0..count, |_| -> Result<std::ops::ControlFlow<_>, String> {
 					let key = HKey::new(&self.string()?);
 					if map.insert(key, self.cell(depth + 1, hashes + 1)?).is_some() { return Ok(std::ops::ControlFlow::Break(Err(INVALID.into()))); }
 					Ok(std::ops::ControlFlow::Continue(()))
@@ -460,7 +460,7 @@ fn fd_retrieve(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		let (_, _, mut left) = header(&bytes).filter(|&(_, file, _)| file)
 			.ok_or_else(|| "Magic number checking on storable file failed".to_owned())?;
 		check_len(bytes.len().saturating_add(left), "string")?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			if !(left != 0) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}

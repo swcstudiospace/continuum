@@ -57,13 +57,14 @@ pub(super) async fn until_deadline<T>(
 /// #7884 dropped the restore-token path.
 const ORPHANED_REMOTE_DESKTOP_TOKEN: &str = "remote-desktop-token";
 
-/// Resolves the `omp` state directory (`$XDG_STATE_HOME/omp` or
-/// `~/.local/state/omp`) that holds portal tokens.
-fn omp_state_dir() -> Option<PathBuf> {
+/// Resolves the state directory (under `$XDG_STATE_HOME` or `~/.local/state`)
+/// that holds portal tokens. It keeps the earlier name, so saved restore tokens
+/// stay readable and the orphaned one is still found.
+fn continuum_state_dir() -> Option<PathBuf> {
 	let base = std::env::var_os("XDG_STATE_HOME")
 		.map(PathBuf::from)
 		.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-	Some(base.join("omp"))
+	Some(base.join("omp")) // rename:keep
 }
 
 fn remove_token_in(dir: &Path) {
@@ -74,13 +75,13 @@ fn remove_token_in(dir: &Path) {
 /// behind by pre-#7884 builds. Runs on Wayland backend construction; a missing
 /// file is success, so it is safe to call on every session.
 pub(super) fn remove_orphaned_remote_desktop_token() {
-	if let Some(dir) = omp_state_dir() {
+	if let Some(dir) = continuum_state_dir() {
 		remove_token_in(&dir);
 	}
 }
 
 fn token_path(name: &str) -> Option<PathBuf> {
-	Some(omp_state_dir()?.join(name))
+	Some(continuum_state_dir()?.join(name))
 }
 
 pub(super) fn read_token(name: &str) -> Option<String> {
@@ -197,7 +198,7 @@ mod tests {
 	/// removed, and a second removal on the now-missing file must stay a no-op.
 	#[test]
 	fn removes_orphaned_remote_desktop_token() {
-		let dir = std::env::temp_dir().join(format!("omp-token-test-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("continuum-token-test-{}", std::process::id()));
 		fs::create_dir_all(&dir).expect("create token test dir");
 		let token = dir.join(ORPHANED_REMOTE_DESKTOP_TOKEN);
 		fs::write(&token, "cafef00d").expect("plant orphaned token");

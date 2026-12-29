@@ -3,7 +3,7 @@
  * is on and a daemon with that module answers, else the host inside this
  * process.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { canonicalProjectDir, daemonClient } from "../../daemon/client";
 import { type DaemonClient, GLOBAL_SCOPE, projectScope } from "../../daemon/protocol";
 import { createMCPJsonRpcError } from "../errors";
@@ -46,7 +46,7 @@ export function holdSharedMcp(enabled: boolean): { set(enabled: boolean): void; 
 	};
 }
 
-/** Units in the daemon's `mcp` module, shared with every omp process of this user. */
+/** Units in the daemon's `mcp` module, shared with every continuum process of this user. */
 class DaemonMcpAccess implements McpHostAccess {
 	readonly shared = true;
 	readonly #daemon: DaemonClient;

@@ -1,7 +1,7 @@
 /**
  * Usage CLI command handler.
  *
- * Handles `omp usage` — fetches provider usage reports for every
+ * Handles `continuum usage` — fetches provider usage reports for every
  * authenticated account and prints a detailed per-account breakdown
  * (limits, windows, reset times, plan metadata). Accounts whose
  * credentials produced no usage report are listed too, so the output
@@ -22,16 +22,16 @@ import {
 	type UsageReport,
 	type UsageUnit,
 	usageSubscriptionPlan,
-} from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient } from "@oh-my-pi/pi-ai/auth-broker";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
-import { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "@oh-my-pi/pi-ai/auth-storage";
-import type { ClientUsageClientSummary } from "@oh-my-pi/pi-ai/usage";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { peakBuckets, sparkline } from "@oh-my-pi/pi-tui/term/painters/chart";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { errorMessage, formatDuration, formatNumber, getProjectDir, sanitizeText } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+} from "@swcstudio/continuum-ai";
+import { AuthBrokerClient } from "@swcstudio/continuum-ai/auth-broker";
+import { AuthBrokerError } from "@swcstudio/continuum-ai/error";
+import { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "@swcstudio/continuum-ai/auth-storage";
+import type { ClientUsageClientSummary } from "@swcstudio/continuum-ai/usage";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { peakBuckets, sparkline } from "@swcstudio/continuum-tui/term/painters/chart";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { errorMessage, formatDuration, formatNumber, getProjectDir, sanitizeText } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { ModelRegistry } from "../config/model-registry";
 import { isManagedMCPOAuthCredentialId } from "../mcp/oauth-flow";
 import { Settings } from "../config/settings";
@@ -85,7 +85,7 @@ import {
 import { formatRemaining } from "../slash-commands/helpers/usage-amounts";
 
 import { cfgRetryUsageReservePct } from "../session/settings";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const BAR_WIDTH = 28;
 
@@ -670,7 +670,7 @@ function formatReloginDeadline(
 }
 
 /**
- * Tombstones worth a row in `omp usage`: OAuth credentials torn down
+ * Tombstones worth a row in `continuum usage`: OAuth credentials torn down
  * automatically (refresh failure, upstream invalidation) and not since
  * restored. Rows the user replaced or deleted deliberately are lifecycle
  * noise, not lost capacity.
@@ -793,7 +793,7 @@ function computePolicyDiagnostics(
 	const policy = options.getAccountPolicy(provider, identity);
 	const configuredReservePct = policy?.reservePct;
 	const reservePct = Math.max(0, Math.min(100, configuredReservePct ?? options.globalReservePct));
-	// `omp usage` has no model/session context, so report the conservative
+	// `continuum usage` has no model/session context, so report the conservative
 	// account-wide state from the most-consumed account-wide window. Rows
 	// outside those windows (a Claude Fable or Opus weekly counter) gate only
 	// their own models in AuthStorage, so they are listed separately instead.
@@ -1471,7 +1471,7 @@ async function resolveBrokerClient(): Promise<AuthBrokerClient | undefined> {
 	return config ? new AuthBrokerClient({ url: config.url, token: config.token }) : undefined;
 }
 
-/** One OAuth account as `omp usage accounts` lists it. */
+/** One OAuth account as `continuum usage accounts` lists it. */
 interface OAuthIdentityKeyRow {
 	provider: string;
 	/** `null` when the credential carries no account identity, so no pool can name it. */
@@ -1546,7 +1546,7 @@ function identityTextMasker(redaction: Map<string, string>): (text: string) => s
 }
 
 /**
- * `omp usage reset [<provider>/<credential id>]`: list every stored Codex and
+ * `continuum usage reset [<provider>/<credential id>]`: list every stored Codex and
  * Claude account's saved resets, or spend one on the named account. Both run in
  * this process with the store's tokens, so a broker client works like the host.
  */
@@ -1853,7 +1853,7 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
 			if (clients.length === 0) {
 				process.stderr.write(
 					chalk.yellow(
-						"No per-client usage recorded yet. Broker-connected clients and the auth-gateway report token burn automatically; set OMP_AUTH_BROKER_URL (or run this on the broker host).\n",
+						"No per-client usage recorded yet. Broker-connected clients and the auth-gateway report token burn automatically; set CONTINUUM_AUTH_BROKER_URL (or run this on the broker host).\n",
 					),
 				);
 				process.exitCode = 1;

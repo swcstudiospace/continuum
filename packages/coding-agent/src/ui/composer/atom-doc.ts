@@ -4,11 +4,11 @@ import {
 	type RichText,
 	type RichTextAtom,
 	type RichTextPart,
-} from "@oh-my-pi/pi-wire";
-import type { AudioContent } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-wire";
+import type { AudioContent } from "@swcstudio/continuum-ai";
 import { type AtomSymbols, formatAtomChip, shiftImageAtoms, stripAtomRefs } from "../../atoms";
 import type { DraftImage } from "./attachments";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ComposerClipboard {
 	readonly richText: readonly RichTextPart[];

@@ -1,12 +1,12 @@
 /**
  * `agents` module: the switchboard of the agent mesh (`irc/mesh-protocol.ts`).
  *
- * One global unit is the room. Every omp instance, whatever its project,
+ * One global unit is the room. Every continuum instance, whatever its project,
  * attaches one tunnel. The room fans out peer status to its members and
  * forwards `send`s to the recipient instance and its receipt back.
  * It holds no mailbox: an absent recipient fails the send at once.
  */
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type { IrcDeliveryReceipt } from "../../irc/irc-types";
 import {
 	AGENT_MESH_KIND,
@@ -18,7 +18,7 @@ import {
 } from "../../irc/mesh-protocol";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a forwarded send waits for the recipient's receipt. */
 const RECEIPT_TIMEOUT_MS = 30_000;

@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { recordSessionTitle } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { getHistoryDbPath, openSqliteDatabaseSync } from "@oh-my-pi/pi-utils";
+import { recordSessionTitle } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { getHistoryDbPath, openSqliteDatabaseSync } from "@swcstudio/continuum-utils";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 
 /**
@@ -12,7 +12,7 @@ import { useTempAgentDir } from "../helpers/session-dirs-3";
  * the unlinked inode, and titles written after the recovery land nowhere a reader can see.
  */
 describe.skipIf(process.platform === "win32")("session index across a peer's store quarantine", () => {
-	useTempAgentDir("omp-index-quarantine-");
+	useTempAgentDir("continuum-index-quarantine-");
 
 	it("writes a title visible to a fresh reader after another process recreated history.db", () => {
 		const dbPath = getHistoryDbPath();

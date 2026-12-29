@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { AssistantMessage, Context, Message, Model } from "@oh-my-pi/pi-ai";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import type { AssistantMessage, Context, Message, Model } from "@swcstudio/continuum-ai";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	countContextOverrun,
 	fitOutputTokensToContextWindow,
@@ -88,7 +88,7 @@ describe("fitOutputTokensToContextWindow", () => {
 		expect(fitOutputTokensToContextWindow(model, context, requested, tokenizer).maxTokens).toBe(expected);
 	});
 
-	// Live 400 from api.meta.ai: omp estimated 536,717 input tokens and requested 511,795
+	// Live 400 from api.meta.ai: continuum estimated 536,717 input tokens and requested 511,795
 	// output tokens, but the host counted 536,849 input tokens, 68 past the window.
 	test.each(["meta", "muse-code"] as const)(
 		"fits Muse Ember output to the host's higher input count on %s",

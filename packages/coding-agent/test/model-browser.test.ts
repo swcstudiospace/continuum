@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, onTestFinished, spyOn, test, vi } from "bun:test";
-import { Agent, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as catalog from "@oh-my-pi/pi-catalog/compat/providers";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { Agent, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as catalog from "@swcstudio/continuum-catalog/compat/providers";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 import {
 	createModelMentionSource,
 	getModelMentionSuggestions,
-} from "@oh-my-pi/pi-coding-agent/autocomplete/model-mention";
-import { parseMentionQuery } from "@oh-my-pi/pi-coding-agent/autocomplete/mentions/parse";
-import { ModelsMentionSource } from "@oh-my-pi/pi-coding-agent/autocomplete/mentions/sources/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-coding-agent/autocomplete/model-mention";
+import { parseMentionQuery } from "@swcstudio/continuum-coding-agent/autocomplete/mentions/parse";
+import { ModelsMentionSource } from "@swcstudio/continuum-coding-agent/autocomplete/mentions/sources/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	buildBrowserItems,
 	buildSearchAffinity,
@@ -20,12 +20,12 @@ import {
 	rankModelItems,
 	resolveRoleAssignments,
 	sortModelItems,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-browser";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cellGrid } from "@oh-my-pi/pi-tui/testing/cells";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/model-browser";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cellGrid } from "@swcstudio/continuum-tui/testing/cells";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { createModelBrowserSource } from "../src/modes/model-browser-source";
 import { ModelBrowser, modelPreview } from "../src/ui/overlays/pickers/model-browser";
 import { isSeparator, ModelBrowserState } from "../src/ui/overlays/pickers/model-browser-state";

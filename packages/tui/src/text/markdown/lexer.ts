@@ -1,5 +1,5 @@
 /**
- * Markdown → tokens: GFM via the shared marked lexer plus omp's dialect —
+ * Markdown → tokens: GFM via the shared marked lexer plus continuum's dialect —
  * LaTeX math (inline `$…$`/`\(…\)`, own-line `$$`/`\[` blocks, bare math
  * environments), rules drawn with any box/dash character, strict `~~`
  * strikethrough, autolinks only at a word boundary, ANSI escape sequences
@@ -15,10 +15,10 @@ import {
 	type TokenizerThis,
 	type Tokens,
 	type TokensList,
-} from "@oh-my-pi/pi-utils/marked";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { mathBlockInContext, mathSpanInContext, mathStartIndex } from "@oh-my-pi/pi-utils/math-delimiters";
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+} from "@swcstudio/continuum-utils/marked";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import { mathBlockInContext, mathSpanInContext, mathStartIndex } from "@swcstudio/continuum-utils/math-delimiters";
+import { escapeLength } from "@swcstudio/continuum-utils/ansi-escape";
 import { alertExtension, detailsExtension, directiveExtension, inlineTagExtension } from "./directives";
 import { locationExtension } from "./location";
 import {
@@ -30,7 +30,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A math span or block. */
 export interface MathToken {
@@ -64,7 +64,7 @@ export { type Location, type LocationToken, parseLocation } from "./location";
 const RULE = /^ {0,3}([-*_─━═=–—])[ \t]*(?:\1[ \t]*){2,}(?:\n+|$)/;
 
 const ruleExtension: TokenizerAndRendererExtension = {
-	name: "omp-rule",
+	name: "continuum-rule",
 	level: "block",
 	tokenizer(src) {
 		const match = RULE.exec(src);
@@ -73,7 +73,7 @@ const ruleExtension: TokenizerAndRendererExtension = {
 };
 
 const mathBlockExtension: TokenizerAndRendererExtension = {
-	name: "omp-math-block",
+	name: "continuum-math-block",
 	level: "block",
 	tokenizer(src) {
 		const block = mathBlockInContext(this, src);
@@ -129,7 +129,7 @@ function startsWithEnvBegin(src: string, offset: number): boolean {
 const INDENT_UP_TO_3 = /[ \t]{0,3}/y;
 
 const mathEnvironmentExtension: TokenizerAndRendererExtension = {
-	name: "omp-math-env",
+	name: "continuum-math-env",
 	level: "block",
 	tokenizer(src) {
 		if (!startsWithEnvBegin(src, 0)) {
@@ -157,7 +157,7 @@ const mathEnvironmentExtension: TokenizerAndRendererExtension = {
 };
 
 const mathExtension: TokenizerAndRendererExtension = {
-	name: "omp-math",
+	name: "continuum-math",
 	level: "inline",
 	startFrom: mathStartIndex,
 	tokenizer(src) {
@@ -171,7 +171,7 @@ const AUTOLINK_BOUNDARY = /[\s*_~(]/;
 
 /** Escape sequences are terminal control, not Markdown: a pre-painted hyperlink's OSC 8 target stays opaque. */
 const ansiEscapeExtension: TokenizerAndRendererExtension = {
-	name: "omp-ansi-escape",
+	name: "continuum-ansi-escape",
 	level: "inline",
 	startFrom(src, from = 0) {
 		{
@@ -196,7 +196,7 @@ const ansiEscapeExtension: TokenizerAndRendererExtension = {
 
 /** GFM autolinks start only at a boundary: a scheme glued to a word or path stays text. */
 const boundedAutolinkExtension: TokenizerAndRendererExtension = {
-	name: "omp-autolink-boundary",
+	name: "continuum-autolink-boundary",
 	level: "inline",
 	tokenizer(src, tokens) {
 		const match = AUTOLINK_SCHEME.exec(src);
@@ -250,7 +250,7 @@ function strikeClose(source: string, open: number, end: number): number {
 }
 
 const strikeExtension: TokenizerAndRendererExtension = {
-	name: "omp-strike",
+	name: "continuum-strike",
 	level: "inline",
 	tokenizer(this: TokenizerThis, src) {
 		if (!src.startsWith("~~")) return undefined;

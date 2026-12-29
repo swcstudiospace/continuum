@@ -4,10 +4,10 @@ import {
 	ASIDE_MESSAGE_COMMIT,
 	ASIDE_MESSAGE_DISCARD,
 	type CommittableAsideMessage,
-} from "@oh-my-pi/pi-agent-core";
-import { type AsyncJob, AsyncJobManager, type AsyncJobType } from "@oh-my-pi/pi-coding-agent/async";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { YieldQueue } from "@oh-my-pi/pi-coding-agent/session/yield-queue";
+} from "@swcstudio/continuum-agent-core";
+import { type AsyncJob, AsyncJobManager, type AsyncJobType } from "@swcstudio/continuum-coding-agent/async";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import { YieldQueue } from "@swcstudio/continuum-coding-agent/session/yield-queue";
 
 type AsyncEntry = { jobId: string; result: string; job?: AsyncJob; durationMs?: number };
 type AsyncDetails = { jobs: Array<{ jobId: string; type?: AsyncJobType; label?: string; durationMs?: number }> };

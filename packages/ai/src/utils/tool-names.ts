@@ -1,5 +1,5 @@
 import type { Tool } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Wire name -> caller tool name for the declared tools, so a returned call

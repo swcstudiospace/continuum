@@ -216,7 +216,7 @@ impl Engine {
 		cache.map.insert(id, Arc::clone(&unit));
 		cache.order.push_back(id);
 		cache.bytes += weight;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(cache.bytes > self.cfg.unit_cache_bytes && cache.order.len() > 1) {
 				return Some(());
 			}

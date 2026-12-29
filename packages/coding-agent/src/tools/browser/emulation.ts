@@ -1,11 +1,11 @@
-import { type } from "@oh-my-pi/omptype";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type { Device, Frame, NetworkConditions, Page, Permission } from "puppeteer-core";
 import { pressKey } from "./interactions";
 import { applyViewport } from "./launch";
 import { viewportSchema } from "./viewport";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Result of a clipboard operation, identifying whether Chromium or the worker shim handled it. */
 export interface ClipboardActionResult {
@@ -241,7 +241,7 @@ export class BrowserEmulationController {
 	}
 
 	async #pressClipboardShortcut(key: "c" | "v", signal: AbortSignal | undefined): Promise<ClipboardActionResult> {
-		// Trusted shortcuts need no permission; the grant only helps page script read the clipboard back. The omp relay's
+		// Trusted shortcuts need no permission; the grant only helps page script read the clipboard back. The continuum relay's
 		// extension debugger has no `Browser.grantPermissions`, so a refused grant is ignored.
 		await untilAborted(signal, () => this.#grantPermissions(CLIPBOARD_PERMISSIONS).catch(() => undefined));
 		const modifier = process.platform === "darwin" ? "Meta" : "Control";

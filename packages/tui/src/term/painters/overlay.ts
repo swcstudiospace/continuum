@@ -4,11 +4,11 @@
  * The backend sizes and places it (a `full` overlay gets the screen's height
  * and its body is padded to fill it).
  */
-import type { TspOverlayProps } from "@oh-my-pi/pi-wire";
+import type { TspOverlayProps } from "@swcstudio/continuum-wire";
 import { padTo, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import { styledText } from "./layout";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 definePainter("overlay", (node, cx): Block => {
 	const width = cx.width;

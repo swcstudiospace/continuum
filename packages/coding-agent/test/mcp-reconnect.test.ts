@@ -6,21 +6,21 @@ import {
 	createMCPJsonRpcError,
 	MCPTransportError,
 	normalizeMCPTransportError,
-} from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPReconnect } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
+} from "@swcstudio/continuum-coding-agent/mcp/errors";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPReconnect } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
 import {
 	createLegacyMCPToolName,
 	createMCPToolName,
 	deduplicateMCPToolsByName,
 	isRetriableConnectionError,
 	MCPTool,
-} from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPImageContent } from "@oh-my-pi/pi-coding-agent/tools/details/mcp";
-import type { MCPServerConnection, MCPToolCallResult, MCPTransport } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { logger, removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPImageContent } from "@swcstudio/continuum-coding-agent/tools/details/mcp";
+import type { MCPServerConnection, MCPToolCallResult, MCPTransport } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { logger, removeWithRetries } from "@swcstudio/continuum-utils";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
 /** Create a minimal mock transport where `request` is controlled by the caller. */
@@ -489,7 +489,7 @@ describe("a remote tool call that fails before it is sent", () => {
 
 	for (const type of ["http", "sse"] as const) {
 		it(`reconnects after a pre-dispatch ${type} DNS failure and sends the tool call only once`, async () => {
-			const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-predispatch-"));
+			const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-predispatch-"));
 			const remote = startRemoteServer(type);
 			const manager = new MCPManager(workDir);
 			cleanup = async () => {
@@ -513,7 +513,7 @@ describe("a remote tool call that fails before it is sent", () => {
 					if (refused === 0 && typeof init?.body === "string" && init.body.includes('"tools/call"')) {
 						refused++;
 						// Captured from a real Bun fetch; avoid a live DNS lookup in the test suite.
-						throw Object.assign(new TypeError("getaddrinfo ENOTFOUND omp-mcp-test.invalid"), {
+						throw Object.assign(new TypeError("getaddrinfo ENOTFOUND continuum-mcp-test.invalid"), {
 							code: "ENOTFOUND",
 						});
 					}

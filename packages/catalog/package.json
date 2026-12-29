@@ -1,7 +1,7 @@
 {
-	"name": "@oh-my-pi/pi-catalog",
+	"name": "@swcstudio/continuum-catalog",
 	"version": "19.8.15",
-	"description": "Model catalog for omp: bundled model database, provider discovery descriptors, model identity, classification, and equivalence",
+	"description": "Model catalog for continuum: bundled model database, provider discovery descriptors, model identity, classification, and equivalence",
 	"keywords": [
 		"ai",
 		"catalog",
@@ -83,13 +83,13 @@
 		"gen:proto": "bun scripts/generate-protocols.ts"
 	},
 	"dependencies": {
-		"@oh-my-pi/omptype": "catalog:",
-		"@oh-my-pi/pi-continuum": "catalog:",
-		"@oh-my-pi/pi-utils": "catalog:"
+		"@swcstudio/continuum-schema": "catalog:",
+		"@swcstudio/continuum-kernel": "catalog:",
+		"@swcstudio/continuum-utils": "catalog:"
 	},
 	"devDependencies": {
 		"@bgotink/kdl": "0.4.2",
-		"@oh-my-pi/pi-ai": "catalog:",
+		"@swcstudio/continuum-ai": "catalog:",
 		"@types/bun": "catalog:"
 	},
 	"engines": {

@@ -5,23 +5,23 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AssistantMessage, ImageContent, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
+import type { AssistantMessage, ImageContent, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
 import {
 	cfgDisplayUsageItems,
 	cfgTerminalShowImages,
 	cfgTuiMaxInlineImageRows,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
-import type { AssistantView, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { isSettled } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { TSP_KINDS } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import { USAGE_ITEMS } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
+import type { AssistantView, PendingTool } from "@swcstudio/continuum-coding-agent/modes/types";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { isSettled } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { TSP_KINDS } from "@swcstudio/continuum-wire";
 import { initTheme } from "../../../src/ui/theme/service";
 import { followInlineImageLimits } from "../../../src/ui/transcript/messages/image";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
@@ -155,7 +155,7 @@ describe("EventController read-group accretion", () => {
 	});
 
 	it("sends the same deduplicated read gallery live and on replay, its files as chips, else previews by path", async () => {
-		using dir = TempDir.createSync("omp-read-gallery-");
+		using dir = TempDir.createSync("continuum-read-gallery-");
 		const svg = path.join(dir.path(), "curve.svg");
 		const source = '<svg viewBox="0 0 16 16"><path stroke="currentColor" d="M1 14Q8 1 15 3"/></svg>';
 		await Bun.write(svg, source);
@@ -197,14 +197,14 @@ describe("EventController read-group accretion", () => {
 			k: "image",
 			key,
 			p: {
-				role: "omp.reads.image",
+				role: "continuum.reads.image",
 				blob,
 				...size,
 				alt,
 				...(file ? { href: Bun.pathToFileURL(file).href, actions: { menu: ["open"] } } : {}),
 				hovercard: {
 					k: "col",
-					p: { role: "omp.reads.peek" },
+					p: { role: "continuum.reads.peek" },
 					c: [
 						{ k: "image", p: { blob, ...size, alt } },
 						{ k: "text", p: { text: file ?? alt, truncate: "middle" } },
@@ -216,12 +216,12 @@ describe("EventController read-group accretion", () => {
 		const galleryTree = (files?: object) => ({
 			k: "col",
 			key: "reads",
-			p: { role: "omp.reads", gap: "sm" },
+			p: { role: "continuum.reads", gap: "sm" },
 			c: [
 				{
 					k: "row",
 					key: "images",
-					p: { role: "omp.reads.images", wrap: true },
+					p: { role: "continuum.reads.images", wrap: true },
 					c: [
 						tile("first:0", "grouped picture.png", picture),
 						tile("svg:0", "curve.svg", svg, {}),
@@ -231,7 +231,7 @@ describe("EventController read-group accretion", () => {
 					],
 				},
 				...(files
-					? [{ k: "row", key: "files", p: { role: "omp.reads.files", gap: "sm", wrap: true }, c: [files] }]
+					? [{ k: "row", key: "files", p: { role: "continuum.reads.files", gap: "sm", wrap: true }, c: [files] }]
 					: []),
 			],
 		});

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import type { AssistantMessage, Context, FetchImpl, Model, Tool } from "@oh-my-pi/pi-ai/types";
-import { logger } from "@oh-my-pi/pi-utils";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { type } from "@swcstudio/continuum-schema";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import type { AssistantMessage, Context, FetchImpl, Model, Tool } from "@swcstudio/continuum-ai/types";
+import { logger } from "@swcstudio/continuum-utils";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	bedrockEvent,
 	bedrockHappyPathFrames,

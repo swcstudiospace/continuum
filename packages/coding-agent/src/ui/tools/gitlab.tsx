@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * GitLab: the operation as the title (`GitLab MR Discussions`), its subject
  * (MR/issue/pipeline/path/repo/query) after it. Pipeline watch renders stage-
  * grouped jobs and failed job log tails using the shared `github` terminal look.
  */
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type {
 	GlPipelineWatchFailedLogDetails,
 	GlPipelineWatchJobDetails,
@@ -254,7 +254,7 @@ export const gitlabPresenter: ToolPresenter<GitlabArgs, GlToolDetails> = {
 				label: label(title, parts),
 				tone: "error",
 				preview: { lines: PREVIEW_LINES },
-				body: <text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
+				body: <text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
 				term: {
 					look: "github",
 					icon: "tool.gl",

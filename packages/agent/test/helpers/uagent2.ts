@@ -1,8 +1,8 @@
 import { afterEach, beforeEach } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AssistantMessage, Context, Message, ToolResultMessage, Usage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { type } from "@swcstudio/continuum-schema";
+import type { AssistantMessage, Context, Message, ToolResultMessage, Usage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { Agent, type AgentOptions } from "../../src/agent";
 import type { SessionMessageEntry } from "../../src/compaction/entries";
 import type { AgentMessage, AgentTool } from "../../src/types";
@@ -30,14 +30,14 @@ export async function withEnv(key: string, value: string | undefined, fn: () => 
 	}
 }
 
-/** Runs every test of the calling scope without `PI_DIALECT`, so native tool calling is in effect. */
+/** Runs every test of the calling scope without `CONTINUUM_DIALECT`, so native tool calling is in effect. */
 export function clearDialectPerTest(): void {
 	let saved: string | undefined;
 	beforeEach(() => {
-		saved = Bun.env.PI_DIALECT;
-		delete Bun.env.PI_DIALECT;
+		saved = Bun.env.CONTINUUM_DIALECT;
+		delete Bun.env.CONTINUUM_DIALECT;
 	});
-	afterEach(() => setEnv("PI_DIALECT", saved));
+	afterEach(() => setEnv("CONTINUUM_DIALECT", saved));
 }
 
 /** Zero usage with `overrides` applied. */

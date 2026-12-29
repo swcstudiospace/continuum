@@ -2,19 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent, type AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type Args, parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { applyStartupCwd } from "@oh-my-pi/pi-coding-agent/cli/startup-cwd";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSessionManager } from "@oh-my-pi/pi-coding-agent/main";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { resolveRestartCmd } from "@oh-my-pi/pi-coding-agent/subprocess/worker-client";
-import * as natives from "@oh-my-pi/pi-natives";
-import { getProjectDir, postmortem, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type Args, parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { applyStartupCwd } from "@swcstudio/continuum-coding-agent/cli/startup-cwd";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSessionManager } from "@swcstudio/continuum-coding-agent/main";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { resolveRestartCmd } from "@swcstudio/continuum-coding-agent/subprocess/worker-client";
+import * as natives from "@swcstudio/continuum-natives";
+import { getProjectDir, postmortem, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 import { createModeTerminal } from "./helpers/mode-terminal";
 
@@ -30,7 +30,7 @@ describe("InteractiveMode restart", () => {
 	beforeEach(async () => {
 		initTheme();
 		resetSettingsForTest();
-		tempDir = TempDir.createSync("omp-restart-");
+		tempDir = TempDir.createSync("continuum-restart-");
 		await Settings.init({ inMemory: true, cwd: tempDir.path() });
 		authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
 		originalProjectDir = getProjectDir();
@@ -151,7 +151,7 @@ describe("InteractiveMode restart", () => {
 	});
 
 	it("resumes a journal created in a flag-looking relative directory", async () => {
-		using dir = TempDir.createSync(path.join(process.cwd(), "-omp-restart-"));
+		using dir = TempDir.createSync(path.join(process.cwd(), "-continuum-restart-"));
 		const relativeDir = path.basename(dir.path());
 		await sessionManager.close();
 		sessionManager = SessionManager.create(tempDir.path(), relativeDir);

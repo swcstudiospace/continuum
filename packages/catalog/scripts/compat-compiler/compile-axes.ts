@@ -6,7 +6,7 @@
  */
 import { AXES, type AxisDef, axisAcceptsValue, axisPayloadKey, type RuleAxes } from "../../src/compat/axes";
 import { CompatCompileError, type KdlNodeView, type KdlScalar, malformed } from "./kdl-reader";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function scalarValue(node: KdlNodeView, value: KdlScalar): unknown {
 	if (value === null) malformed(node);

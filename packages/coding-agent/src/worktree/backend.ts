@@ -1,4 +1,4 @@
-import type { IsoBackendKind, VcsGitRepo } from "@oh-my-pi/pi-natives";
+import type { IsoBackendKind, VcsGitRepo } from "@swcstudio/continuum-natives";
 import type { Settings } from "../config/settings";
 
 /** A session worktree and the identity of the backend that owns it. */
@@ -39,7 +39,7 @@ export interface WorktreeInspection {
 	missingBranchRepoMeansMoved: boolean;
 }
 
-/** An entry managed by `omp worktree list|clear`. */
+/** An entry managed by `continuum worktree list|clear`. */
 export interface ManagedWorktree {
 	path: string;
 	kind: "pr-checkout" | "task-isolation" | "empty" | "stray" | "ovnfs";

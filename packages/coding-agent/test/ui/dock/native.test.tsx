@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Native trees of the dock HUDs against what the old interactive mode
  * described for the same inputs (`native-fixtures.json`, captured from the
@@ -7,11 +7,11 @@
  * pills), written out here.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createRoot, type JSXNode, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree, firstDiff } from "@oh-my-pi/pi-tui/testing/corpus";
-import { setKeyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, type JSXNode, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree, firstDiff } from "@swcstudio/continuum-tui/testing/corpus";
+import { setKeyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import {
 	BackgroundCompactionModel,
 	type ConsoleLine,
@@ -341,9 +341,9 @@ describe("tray", () => {
 		model.peek.set(undefined);
 		model.main.set("working");
 		model.quiet.set(false);
-		expect(described(tray).p).toEqual({ batch: true, hub: true, main: "working", role: "omp.tray" });
+		expect(described(tray).p).toEqual({ batch: true, hub: true, main: "working", role: "continuum.tray" });
 		model.items.set([]);
-		expect(described(tray).p).toEqual({ hidden: true, hub: true, role: "omp.tray" });
+		expect(described(tray).p).toEqual({ hidden: true, hub: true, role: "continuum.tray" });
 	});
 });
 
@@ -368,12 +368,12 @@ describe("todo", () => {
 		expect(tree.p).toEqual({
 			align: "center",
 			gap: "sm",
-			role: "omp.hud.activity",
+			role: "continuum.hud.activity",
 		});
 		expect(children.map(child => `${child.k}:${child.key}`)).toEqual(["col:status", "checklist:todo"]);
 		expect(children[1]?.p).toEqual({
 			mode: "hud",
-			role: "omp.hud.todo",
+			role: "continuum.hud.todo",
 			phases: [
 				{
 					id: "0",
@@ -398,7 +398,7 @@ describe("todo", () => {
 			expect(describeTree(root.node, env)).toEqual({ k: "row", p: { align: "center", gap: "sm" } });
 			model.row.set({ kind: "working", spec: working });
 			// The node built idle is the line: the host keeps one element, and what it drew into it, as the line comes and goes.
-			expect(describeTree(root.node, env)).toMatchObject({ k: "row", p: { role: "omp.hud.activity" } });
+			expect(describeTree(root.node, env)).toMatchObject({ k: "row", p: { role: "continuum.hud.activity" } });
 		} finally {
 			root.dispose();
 		}
@@ -408,7 +408,7 @@ describe("todo", () => {
 			{
 				k: "col",
 				key: "todo",
-				p: { role: "omp.hud.todo" },
+				p: { role: "continuum.hud.todo" },
 				c: [
 					{
 						k: "row",
@@ -489,17 +489,17 @@ describe("job lines", () => {
 			aria: `${id} name, ${id} tail`,
 			gap: "xs",
 			ref: id,
-			role: "omp.hud.job",
+			role: "continuum.hud.job",
 			status: "running",
 		},
 		c: [
-			{ k: "text", key: "hook", p: { role: "omp.hud.job.hook", spans: [] } },
-			{ k: "text", key: "dot", p: { role: "omp.hud.job.dot", spans: [] } },
+			{ k: "text", key: "hook", p: { role: "continuum.hud.job.hook", spans: [] } },
+			{ k: "text", key: "dot", p: { role: "continuum.hud.job.dot", spans: [] } },
 			{
 				k: "text",
 				key: "name",
 				p: {
-					role: "omp.hud.job.name",
+					role: "continuum.hud.job.name",
 					shrink: 1,
 					text: `${id} name`,
 					title: `${id} label`,
@@ -512,14 +512,14 @@ describe("job lines", () => {
 				key: "tail",
 				p: {
 					grow: 1,
-					role: "omp.hud.job.tail",
+					role: "continuum.hud.job.tail",
 					shrink: 1,
 					spans: [{ s: "dim", t: `${id} tail` }],
 					truncate: "end",
 					wrap: "none",
 				},
 			},
-			{ k: "elapsed", key: "time", p: { age, format: "short", role: "omp.hud.job.time" } },
+			{ k: "elapsed", key: "time", p: { age, format: "short", role: "continuum.hud.job.time" } },
 		],
 	});
 
@@ -529,16 +529,16 @@ describe("job lines", () => {
 		expectTree(
 			{
 				k: "col",
-				p: { role: "omp.hud.jobs" },
+				p: { role: "continuum.hud.jobs" },
 				c: [
 					row("a", 47_300),
 					row("b", 2000),
 					{
 						k: "row",
 						key: "more",
-						p: { actions: { click: "jobs.open" }, align: "center", gap: "xs", role: "omp.hud.job.more" },
+						p: { actions: { click: "jobs.open" }, align: "center", gap: "xs", role: "continuum.hud.job.more" },
 						c: [
-							{ k: "text", key: "hook", p: { role: "omp.hud.job.hook", spans: [] } },
+							{ k: "text", key: "hook", p: { role: "continuum.hud.job.hook", spans: [] } },
 							{ k: "text", p: { spans: [{ s: "dim", t: "+1 more" }], wrap: "none" } },
 						],
 					},
@@ -587,7 +587,7 @@ describe("job lines", () => {
 		const [queued] = described(() => <JobLines model={model} now={() => NOW} />).c ?? [];
 		expect(queued?.p?.status).toBe("queued");
 		expect(queued?.c?.map(node => node.key)).toEqual(["dot", "name", "tail", "time"]);
-		expect(queued?.c?.[0]?.p?.role).toBe("omp.hud.job.dot.queued");
+		expect(queued?.c?.[0]?.p?.role).toBe("continuum.hud.job.dot.queued");
 	});
 
 	test("a minimized console leads the lines; a click shows it and its menu force-kills it", () => {
@@ -614,11 +614,11 @@ describe("job lines", () => {
 			],
 		});
 		expect(first?.c?.map(node => [node.key, node.p?.role])).toEqual([
-			["hook", "omp.hud.job.hook"],
-			["icon", "omp.hud.job.icon"],
-			["name", "omp.hud.job.name"],
-			["tail", "omp.hud.job.tail"],
-			["time", "omp.hud.job.time"],
+			["hook", "continuum.hud.job.hook"],
+			["icon", "continuum.hud.job.icon"],
+			["name", "continuum.hud.job.name"],
+			["tail", "continuum.hud.job.tail"],
+			["time", "continuum.hud.job.time"],
 		]);
 		expect(first?.c?.[3]?.p?.spans).toEqual([{ s: "dim", t: "running" }]);
 		expect(second?.p?.ref).toBe("a");
@@ -651,7 +651,7 @@ describe("HUD pills", () => {
 				align: "center",
 				aria,
 				gap: "xs",
-				role: "omp.hud.seg",
+				role: "continuum.hud.seg",
 				title: `${aria}  ${hint}`,
 			},
 			c: [
@@ -662,12 +662,12 @@ describe("HUD pills", () => {
 		expectTree(
 			{
 				k: "row",
-				p: { justify: "end", role: "omp.hud" },
+				p: { justify: "end", role: "continuum.hud" },
 				c: [
 					{
 						k: "row",
 						key: "running",
-						p: { align: "center", role: "omp.hud.pill" },
+						p: { align: "center", role: "continuum.hud.pill" },
 						c: [
 							segment("agents", "2 agents running", "←←", "users", "accent", "2"),
 							segment("jobs", "1 job running", "/jobs", "job", "warning", "1"),
@@ -687,20 +687,20 @@ describe("HUD pills", () => {
 			align: "center",
 			aria: "No agents running · 3 in this session",
 			gap: "xs",
-			role: "omp.hud.seg",
+			role: "continuum.hud.seg",
 			title: "No agents running · 3 in this session  ←←",
 		});
 		expect(segment?.c).toEqual([{ k: "icon", key: "icon", p: { name: "users", tone: "muted" } }]);
 		model.agentsInSession.set(0);
 		expect(described(() => <HudPills model={model} />)).toEqual({
 			k: "row",
-			p: { hidden: true, justify: "end", role: "omp.hud" },
+			p: { hidden: true, justify: "end", role: "continuum.hud" },
 		});
 		model.trayHost.set(true);
 		model.agentsRunning.set(1);
 		expect(described(() => <HudPills model={model} />)).toEqual({
 			k: "row",
-			p: { hidden: true, justify: "end", role: "omp.hud" },
+			p: { hidden: true, justify: "end", role: "continuum.hud" },
 		});
 	});
 });

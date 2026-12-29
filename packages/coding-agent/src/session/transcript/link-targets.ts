@@ -3,9 +3,9 @@
  * text blocks link to, resolved to local targets once per session and cached so
  * synchronous transcript rebuilds reuse them.
  */
-import type { AssistantMessage, TextContent } from "@oh-my-pi/pi-ai";
-import { lexMarkdown, walkMarkdownTokens } from "@oh-my-pi/pi-tui/text/markdown/lexer";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import type { AssistantMessage, TextContent } from "@swcstudio/continuum-ai";
+import { lexMarkdown, walkMarkdownTokens } from "@swcstudio/continuum-tui/text/markdown/lexer";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** What resolving and caching links needs from the interactive host. */
 export interface LinkTargetHost {

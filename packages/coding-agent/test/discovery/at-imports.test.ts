@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
 import {
 	expandAtImports,
 	MAX_AT_IMPORT_DEPTH,
 	MAX_AT_IMPORT_EXPANSIONS,
-} from "@oh-my-pi/pi-coding-agent/discovery/at-imports";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/discovery/at-imports";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 describe("expandAtImports", () => {
 	let tmp: TempDir;
 
 	beforeEach(async () => {
-		tmp = TempDir.createSync("omp-at-import-");
+		tmp = TempDir.createSync("continuum-at-import-");
 		await writeFiles(tmp.path(), {
 			"AGENTS.md": "ALWAYS use uppercase letters.",
 			"rules/no-push.md": "NEVER push.",

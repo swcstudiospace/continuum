@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getOrFetchIssue, getOrFetchPr } from "@oh-my-pi/pi-coding-agent/tools/gh";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getOrFetchIssue, getOrFetchPr } from "@swcstudio/continuum-coding-agent/tools/gh";
 import { Database } from "bun:sqlite";
 import {
 	type CacheLookupOptions,
@@ -22,10 +22,10 @@ import {
 	resetForTests as resetCacheForTests,
 	resolveGitlabCacheAuthKey,
 	retainCachedGeneration,
-} from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { ToolAbortError, throwIfAborted } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { ToolAbortError, throwIfAborted } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const TEST_REPO = "owner/example";
 const TEST_AUTH_KEY = "test-auth";
@@ -36,15 +36,15 @@ let originalEnv: string | undefined;
 
 beforeEach(async () => {
 	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gh-cache-"));
-	originalEnv = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
+	originalEnv = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
 	resetCacheForTests();
 });
 
 afterEach(async () => {
 	resetCacheForTests();
-	if (originalEnv === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-	else process.env.OMP_GITHUB_CACHE_DB = originalEnv;
+	if (originalEnv === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+	else process.env.CONTINUUM_GITHUB_CACHE_DB = originalEnv;
 	vi.restoreAllMocks();
 	await removeWithRetries(tempDir);
 });
@@ -89,7 +89,7 @@ function issuePayload(number: number, body: string) {
 
 /** Creates a pre-migration cache database from `sql`, then reopens it through the cache layer. */
 function legacyDb(sql: string): void {
-	const legacy = new Database(process.env.OMP_GITHUB_CACHE_DB!);
+	const legacy = new Database(process.env.CONTINUUM_GITHUB_CACHE_DB!);
 	legacy.run(sql);
 	legacy.close();
 	resetCacheForTests();
@@ -117,7 +117,7 @@ describe("github-cache db layer", () => {
 		const parent = path.join(tempDir, "caller-owned-parent");
 		await fs.mkdir(parent, { recursive: true, mode: 0o755 });
 		await fs.chmod(parent, 0o755);
-		process.env.OMP_GITHUB_CACHE_DB = path.join(parent, "github-cache.db");
+		process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(parent, "github-cache.db");
 		resetCacheForTests();
 		expect(openDb()).not.toBeNull();
 		expect((await fs.stat(parent)).mode & 0o777).toBe(0o755);

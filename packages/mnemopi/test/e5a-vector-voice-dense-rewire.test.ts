@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { currentEmbeddingModel } from "@oh-my-pi/pi-mnemopi/core/embeddings";
-import { PolyphonicRecallEngine } from "@oh-my-pi/pi-mnemopi/core/polyphonic-recall";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import { currentEmbeddingModel } from "@swcstudio/continuum-mnemopi/core/embeddings";
+import { PolyphonicRecallEngine } from "@swcstudio/continuum-mnemopi/core/polyphonic-recall";
 import { owned as closing } from "./helpers/Umnemopi1";
 
 it("ranks both embedding tiers, excludes retired rows, and attributes vector scores to recall", () => {

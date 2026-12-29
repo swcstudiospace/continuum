@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { extractFileOpsFromMessage } from "@oh-my-pi/pi-agent-core/compaction";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type EditMode, EditTool, getEditStore } from "@oh-my-pi/pi-coding-agent/edit";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { createFileOps } from "@oh-my-pi/snapcompact";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { extractFileOpsFromMessage } from "@swcstudio/continuum-agent-core/compaction";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type EditMode, EditTool, getEditStore } from "@swcstudio/continuum-coding-agent/edit";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { createFileOps } from "@swcstudio/continuum-snapcompact";
 import { assistantMessage } from "./helpers/agent-session-setup";
 
 let tmp: TempDir;
@@ -79,7 +79,7 @@ function editedPaths(result: AgentToolResult<unknown>, args: Record<string, unkn
 
 beforeEach(async () => {
 	resetSettingsForTest();
-	tmp = TempDir.createSync("omp-edit-urls-");
+	tmp = TempDir.createSync("continuum-edit-urls-");
 	tmpDir = tmp.path();
 	artifactsDir = path.join(tmpDir, "artifacts");
 	await Settings.init({ inMemory: true, cwd: tmpDir });

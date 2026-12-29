@@ -4,15 +4,15 @@
  * plain files) and live rows (spinner lines for the phase and checkers, the
  * repair head with a 16-cell bar, a line per running lane).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { formatDuration } from "@oh-my-pi/pi-tui/term/painters/elapsed";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspAgentProps, TspMeterProps, TspSpan, TspSpinnerProps, TspTextProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { formatDuration } from "@swcstudio/continuum-tui/term/painters/elapsed";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspAgentProps, TspMeterProps, TspSpan, TspSpinnerProps, TspTextProps } from "@swcstudio/continuum-wire";
 import { paintSheet } from "./btw";
 import { activityFrame, plainText, propsOf, roleOf } from "./common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cells of the repair bar. */
 const BAR_CELLS = 16;
@@ -36,15 +36,15 @@ function logLine(theme: Theme, spans: readonly TspSpan[]): string {
 function paintLogLine(node: UiNode, cx: PaintContext): Block {
 	return { rows: wrap(logLine(cx.theme, propsOf<TspTextProps>(node).spans ?? []), cx.width) };
 }
-defineRolePainter("text", "omp.cleanse.verdict", paintLogLine);
-defineRolePainter("text", "omp.cleanse.outcome", paintLogLine);
+defineRolePainter("text", "continuum.cleanse.verdict", paintLogLine);
+defineRolePainter("text", "continuum.cleanse.outcome", paintLogLine);
 
 function elapsedText(node: UiNode | undefined): string {
 	const age = node ? ((node.props() as { age?: number }).age ?? 0) : 0;
 	return formatDuration(age, "short");
 }
 
-defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
+defineRolePainter("col", "continuum.cleanse.live", (node, cx): Block => {
 	const theme = cx.theme;
 	const frame = activityFrame(cx);
 	const dim = (text: string) => theme.fg("dim", text);
@@ -54,7 +54,7 @@ defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
 			rows.push(`${theme.fg("warning", frame)} ${replaceTabs(plainText(propsOf<TspSpinnerProps>(child).label))}`);
 			return;
 		}
-		if (roleOf(child) === "omp.cleanse.head") {
+		if (roleOf(child) === "continuum.cleanse.head") {
 			const [, meter, ...rest] = child.children();
 			const value = meter ? (propsOf<TspMeterProps>(meter).value ?? 0) : 0;
 			const filled = Math.round(value * BAR_CELLS);
@@ -71,7 +71,7 @@ defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
 			rows.push(`${theme.fg("accent", frame)} Repairing ${bar} ${parts.join(dim(" · "))}`);
 			return;
 		}
-		if (roleOf(child) === "omp.cleanse.lanes") {
+		if (roleOf(child) === "continuum.cleanse.lanes") {
 			each(child.children(), lane => {
 				const props = propsOf<TspAgentProps>(lane);
 				const task = plainText(props.task);
@@ -90,4 +90,4 @@ defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
 	return { rows: rows.flatMap(row => wrap(row, cx.width)) };
 });
 
-defineRolePainter("col", "omp.overlay.cleanse", paintSheet);
+defineRolePainter("col", "continuum.overlay.cleanse", paintSheet);

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as daemonClientModule from "@oh-my-pi/pi-coding-agent/daemon/client";
+import * as daemonClientModule from "@swcstudio/continuum-coding-agent/daemon/client";
 import type {
 	DaemonClient,
 	DaemonOp,
@@ -20,16 +20,16 @@ import type {
 	OpenResult,
 	UnitScope,
 	UnitSnapshot,
-} from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import * as attach from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
+} from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import * as attach from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
 import {
 	ensureSharedBrowser,
 	type SharedBrowserEndpoint,
 	sharedBrowserDaemonName,
 	stopSharedBrowserIfUnreachable,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/shared-daemon";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/shared-daemon";
+import * as piUtils from "@swcstudio/continuum-utils";
 
 const NAME = sharedBrowserDaemonName(true);
 
@@ -194,7 +194,7 @@ let stub: StubDaemon;
 let answering: Set<number>;
 
 beforeEach(() => {
-	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omp-shared-unit-"));
+	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-shared-unit-"));
 	projectDir = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "project-")));
 	runtimeDir = path.join(tmp, "runtime");
 	stub = new StubDaemon();
@@ -360,7 +360,7 @@ describe("ensureSharedBrowser", () => {
 	});
 
 	describe.skipIf(process.platform === "win32")("when a Chrome outside the daemon holds the profile", () => {
-		// An omp 18 broker's Chrome keeps running on the same profile across an upgrade, and the
+		// An continuum 18 broker's Chrome keeps running on the same profile across an upgrade, and the
 		// daemon adopts nothing it did not start: the new Chrome exits 21 on the profile's lock.
 		const CHROME_OUTPUT =
 			"Failed to create /profile/SingletonLock: File exists (17)\nFailed to create a ProcessSingleton for your profile directory.";

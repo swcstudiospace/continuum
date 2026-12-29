@@ -1,20 +1,20 @@
 /**
  * The /models hub's terminal look (`picker` with `term.role =
- * "omp.model-hub"`): the hub frame (`hub-frame`) with the scope sidebar, a
+ * "continuum.model-hub"`): the hub frame (`hub-frame`) with the scope sidebar, a
  * body showing a status row over the Roles view, a signed-out provider's
  * pane or the kind tabs and the model list, and a footer of key hints or the
  * open strip (role chips, thinking levels, a name field).
  *
  * Its widget routes the pointer to {@link ModelHubState.routeMouse}.
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import {
 	COMPACTION_INPUT_HINT,
 	compactionConfirmPending,
@@ -38,11 +38,11 @@ import {
 	hubSidebarRows,
 } from "./hub-frame";
 import { modelBrowserRows, segmentTrack, themeThinkingGlyph } from "./model-browser";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the hub's picker carries in `term`. */
 export type ModelHubTerm = {
-	readonly role: "omp.model-hub";
+	readonly role: "continuum.model-hub";
 	readonly hub: ModelHubState;
 };
 
@@ -549,9 +549,9 @@ function paintHub(node: UiNode, cx: PaintContext) {
 	return { rows: out, hits };
 }
 
-defineRolePainter("picker", "omp.model-hub", paintHub);
+defineRolePainter("picker", "continuum.model-hub", paintHub);
 
-defineRoleWidget("picker", "omp.model-hub", {
+defineRoleWidget("picker", "continuum.model-hub", {
 	mouse(node, mouse, at, _cx, hit) {
 		const hub = hubOf(node);
 		const strip = hub.strip;

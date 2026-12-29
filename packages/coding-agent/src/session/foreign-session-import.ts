@@ -1,11 +1,11 @@
-import { directoryExists, normalizePathForComparison } from "@oh-my-pi/pi-utils";
+import { directoryExists, normalizePathForComparison } from "@swcstudio/continuum-utils";
 import type * as AgyStore from "./agy-session-store";
 import type * as ClaudeStore from "./claude-session-store";
 import type * as CodexStore from "./codex-session-store";
 import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./foreign-session-store";
 import type { SessionInfo } from "./session-listing";
 import type { SessionManager } from "./session-manager";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Construct the importer for a supported foreign session source. */
 export function createForeignSessionStore(source: ForeignSessionSource): ForeignSessionStore {
@@ -32,7 +32,7 @@ export function foreignSessionSourceName(source: ForeignSessionSource): string {
 	return FOREIGN_SOURCE_NAMES[source];
 }
 
-/** The session picker's two scopes over foreign sessions, as `omp --resume` has them over its own. */
+/** The session picker's two scopes over foreign sessions, as `continuum --resume` has them over its own. */
 export interface ForeignSessionListings {
 	/** Sessions recorded in the launch directory: the picker opens on these. */
 	readonly folder: SessionInfo[];
@@ -86,7 +86,7 @@ export function recordForeignSessionImport(
 	});
 }
 
-/** Import and persist one foreign session under a fresh OMP session identity. */
+/** Import and persist one foreign session under a fresh CONTINUUM session identity. */
 export async function persistForeignSession(
 	store: ForeignSessionStore,
 	info: ForeignSessionInfo,

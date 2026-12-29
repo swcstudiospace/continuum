@@ -2,7 +2,16 @@
  * Agent loop that works with AgentMessage throughout.
  * Transforms to Message[] only at the LLM call boundary.
  */
-import { drain, drive, each, eachAsync, first, type Transition, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
+import {
+	drain,
+	drive,
+	each,
+	eachAsync,
+	first,
+	type Transition,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -32,7 +41,7 @@ import {
 	type VideoMetadataWireOutput,
 	type VideoReadFrameOptions,
 	type VideoReadMediaWireOutput,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	type Dialect,
 	encodeInbandToolHistory,
@@ -40,18 +49,18 @@ import {
 	renderInbandToolPrompt,
 	renderToolExamples,
 	wrapInbandToolStream,
-} from "@oh-my-pi/pi-ai/dialect";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai/dialect";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { appendDuplicateSuffix, MAX_TOOL_CALL_ID_LENGTH } from "@swcstudio/continuum-ai/providers/transform-messages";
 import {
 	type CursorExecResolvedCarrier,
 	copyCursorExecResolved,
 	getStreamingPartialJson,
 	kCursorExecResolved,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { schemaDefinesProperty } from "@oh-my-pi/pi-ai/utils/schema/json-schema-validator";
-import { stamp } from "@oh-my-pi/pi-ai/utils/schema/stamps";
-import { allowsForcedToolChoice } from "@oh-my-pi/pi-ai/utils/tool-choice";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import { schemaDefinesProperty } from "@swcstudio/continuum-ai/utils/schema/json-schema-validator";
+import { stamp } from "@swcstudio/continuum-ai/utils/schema/stamps";
+import { allowsForcedToolChoice } from "@swcstudio/continuum-ai/utils/tool-choice";
 import {
 	createHarmonyAuditEvent,
 	detectHarmonyLeakInAssistantMessage,
@@ -61,11 +70,15 @@ import {
 	isHarmonyLeakMitigationTarget,
 	recoverHarmonyToolCall,
 	signalListLabel,
-} from "@oh-my-pi/pi-ai/utils/harmony-leak";
-import { hasVisibleAssistantContent } from "@oh-my-pi/pi-ai/utils/empty-completion-retry";
-import { editPayloadTools, inbandSystemPrompt, restoreReplyText } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-ai/utils/harmony-leak";
+import { hasVisibleAssistantContent } from "@swcstudio/continuum-ai/utils/empty-completion-retry";
+import {
+	editPayloadTools,
+	inbandSystemPrompt,
+	restoreReplyText,
+} from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { cloneJsonTree, Laps, logger, sanitizeText, structuredCloneJSON, toError } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { isExcludedFromContext } from "./message-context";
 import { LiveSteeringChannel } from "./live-steering";
 import { agentPauseGate } from "./pause";
@@ -78,7 +91,7 @@ import {
 	finishExecuteToolSpan,
 	finishInvokeAgentSpan,
 	fireOnRunEnd,
-	OmpGenAIAttr,
+	ContinuumGenAIAttr,
 	recordSkippedTool,
 	resolveTelemetry,
 	runInActiveSpan,
@@ -1106,7 +1119,7 @@ export function normalizeMessagesForProvider(
 	});
 }
 
-/** Schema description of the injected `i` field when neither `PI_INTENT_DESC` nor the caller sets one. */
+/** Schema description of the injected `i` field when neither `CONTINUUM_INTENT_DESC` nor the caller sets one. */
 const DEFAULT_INTENT_FIELD_DESCRIPTION = "concise intent";
 const INTENT_SCHEMA_UNION_KEYS = ["anyOf", "oneOf"] as const;
 
@@ -1194,9 +1207,9 @@ function injectIntentIntoSchema(
 }
 
 export interface NormalizeToolsOptions {
-	/** Inject the `i` intent field into tool schemas (subject to `PI_NO_INTENT`). */
+	/** Inject the `i` intent field into tool schemas (subject to `CONTINUUM_NO_INTENT`). */
 	injectIntent: boolean;
-	/** Schema description of the injected `i` field; `PI_INTENT_DESC` overrides it. Default `concise intent`. */
+	/** Schema description of the injected `i` field; `CONTINUUM_INTENT_DESC` overrides it. Default `concise intent`. */
 	intentDescription?: string;
 	/** Strip descriptions from the wire specs when the catalog rides in the system prompt. */
 	pruneDescriptions?: boolean;
@@ -1206,8 +1219,9 @@ export interface NormalizeToolsOptions {
 
 export function normalizeTools(tools: AgentContext["tools"], options: NormalizeToolsOptions): Context["tools"] {
 	const pruneDescriptions = options.pruneDescriptions === true;
-	const injectIntent = options.injectIntent && Bun.env.PI_NO_INTENT !== "1";
-	const intentDescription = Bun.env.PI_INTENT_DESC || options.intentDescription || DEFAULT_INTENT_FIELD_DESCRIPTION;
+	const injectIntent = options.injectIntent && Bun.env.CONTINUUM_NO_INTENT !== "1";
+	const intentDescription =
+		Bun.env.CONTINUUM_INTENT_DESC || options.intentDescription || DEFAULT_INTENT_FIELD_DESCRIPTION;
 	const visibleTools =
 		options.supportsVideoRead === true ? tools : tools?.filter(t => t.native?.type !== "video_read");
 	return visibleTools?.map(t => {
@@ -2383,7 +2397,8 @@ async function prepareProviderCall(
 	const wire = config.getWireTools?.(model);
 	// An in-band dialect turns the model's text into calls: only with text tool calls allowed.
 	const configuredDialect: Dialect | undefined =
-		(config.getDialect ? config.getDialect(model) : config.dialect) ?? resolveOwnedDialectFromEnv(Bun.env.PI_DIALECT);
+		(config.getDialect ? config.getDialect(model) : config.dialect) ??
+		resolveOwnedDialectFromEnv(Bun.env.CONTINUUM_DIALECT);
 	const ownedDialect =
 		(config.getTextToolCalls?.(model) ?? config.textToolCalls) !== true
 			? undefined
@@ -4116,7 +4131,7 @@ async function executeToolCalls(
 			parent: invokeAgentSpan,
 		});
 		if (toolSpan && toolCall.intent) {
-			toolSpan.setAttribute(OmpGenAIAttr.ToolCallIntent, toolCall.intent);
+			toolSpan.setAttribute(ContinuumGenAIAttr.ToolCallIntent, toolCall.intent);
 		}
 
 		let result: AgentToolResult<any> = { content: [], details: {} };

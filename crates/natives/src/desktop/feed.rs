@@ -270,7 +270,7 @@ impl Shared {
 	fn call(&self, make: impl FnOnce(super::Reply) -> Request) -> CoreResult<Response> {
 		let core = self.core.upgrade().ok_or_else(DesktopError::closed)?;
 		core.call_with_wait(self.token.clone(), make, |rx, until| {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if let Err(e) = self.basis.check(&self.token) {
 					return Some(Ok(Err(e)));
 				}
@@ -298,10 +298,10 @@ impl Shared {
 	}
 
 	fn produce(&self, caps: &CaptureCaps, interval: Duration) -> CoreResult<()> {
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let next = Instant::now() + interval;
 			let mut p = self.pending.lock();
-			match omp_continuum::try_unfold(
+			match continuum_kernel::try_unfold(
 				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					self.basis.check(&self.token)?;
 					if !self.reading.load(Ordering::Acquire) && p.last_read.elapsed() >= IDLE_LIMIT {
@@ -339,7 +339,7 @@ impl Shared {
 	fn take_checked(&self) -> CoreResult<DesktopRawFrame> {
 		let (frame, sequence, dropped) = {
 			let mut p = self.pending.lock();
-			match omp_continuum::try_unfold(
+			match continuum_kernel::try_unfold(
 				|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					if let Some(error) = &p.ended {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
@@ -462,7 +462,7 @@ impl DesktopSession {
 			shared.pending.lock().put(first)?;
 			let run = shared.clone();
 			std::thread::Builder::new()
-				.name("omp-desktop-frame-feed".into())
+				.name("continuum-desktop-frame-feed".into())
 				.spawn(move || {
 					let _slot = slot;
 					if let Err(error) = run.produce(&caps, interval) {

@@ -12,8 +12,8 @@ import {
 	getTaskAgentsCachePath,
 	setAgentDir,
 	setProfile,
-} from "@oh-my-pi/pi-utils/dirs";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
+} from "@swcstudio/continuum-utils/dirs";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
 import { saveEnv } from "./helpers/Uutils2";
 
 const XDG_KEYS = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
@@ -29,14 +29,20 @@ describe("XDG-aware runtime paths", () => {
 
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
-		originalProfile = process.env.OMP_PROFILE ?? process.env.PI_PROFILE;
-		restoreEnv = saveEnv("OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", ...XDG_KEYS);
+		originalProfile = process.env.CONTINUUM_PROFILE ?? process.env.CONTINUUM_PROFILE;
+		restoreEnv = saveEnv(
+			"CONTINUUM_PROFILE",
+			"CONTINUUM_PROFILE",
+			"CONTINUUM_CONFIG_DIR",
+			"CONTINUUM_CODING_AGENT_DIR",
+			...XDG_KEYS,
+		);
 		tempRoot = path.join(os.tmpdir(), "pi-utils-dirs-xdg", Snowflake.next());
-		configDir = `.omp-dirs-xdg-${Snowflake.next()}`;
+		configDir = `.continuum-dirs-xdg-${Snowflake.next()}`;
 		defaultAgentDir = path.join(os.homedir(), configDir, "agent");
 		await fs.mkdir(tempRoot, { recursive: true });
-		process.env.PI_CONFIG_DIR = configDir;
-		for (const key of ["PI_CODING_AGENT_DIR", ...XDG_KEYS]) delete process.env[key];
+		process.env.CONTINUUM_CONFIG_DIR = configDir;
+		for (const key of ["CONTINUUM_CODING_AGENT_DIR", ...XDG_KEYS]) delete process.env[key];
 		__resetProfileSnapshotForTests();
 	});
 
@@ -51,14 +57,14 @@ describe("XDG-aware runtime paths", () => {
 
 	async function setupXdg(key: (typeof XDG_KEYS)[number], name: string) {
 		const home = path.join(tempRoot, name);
-		const app = path.join(home, "omp");
+		const app = path.join(home, "continuum");
 		await fs.mkdir(app, { recursive: true });
 		process.env[key] = home;
 		return app;
 	}
 
 	it.skipIf(!xdgPlatform)(
-		"routes skill descriptions db and predict state under an initialized $XDG_DATA_HOME/omp",
+		"routes skill descriptions db and predict state under an initialized $XDG_DATA_HOME/continuum",
 		async () => {
 			const app = await setupXdg("XDG_DATA_HOME", "data");
 			setAgentDir(defaultAgentDir);

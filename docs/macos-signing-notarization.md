@@ -59,7 +59,7 @@ bridge, so the hardened runtime needs:
 | `com.apple.security.cs.allow-jit`                        | JavaScriptCore JITs at runtime.                                                                                                                                                                                                                                                                                               |
 | `com.apple.security.cs.allow-unsigned-executable-memory` | JSC executable memory pages.                                                                                                                                                                                                                                                                                                  |
 | `com.apple.security.automation.apple-events`             | Allows macOS to prompt for Automation permission when `xcrun mcpbridge` connects to Xcode; without it, first-time Xcode MCP initialization hangs until timeout.                                                                                                                                                               |
-| `com.apple.security.cs.disable-library-validation`       | Continuum extracts its native addon (`pi_natives.<triple>.node`) and other optional dylibs to a runtime cache and `dlopen()`s them. They do not share the main binary's Team ID, so without this the hardened runtime aborts with _"mapping process and mapped file have different Team IDs"_ — breaking effectively every command. |
+| `com.apple.security.cs.disable-library-validation`       | Continuum extracts its native addon (`continuum_natives.<triple>.node`) and other optional dylibs to a runtime cache and `dlopen()`s them. They do not share the main binary's Team ID, so without this the hardened runtime aborts with _"mapping process and mapped file have different Team IDs"_ — breaking effectively every command. |
 
 Without `disable-library-validation`, a signed+notarized binary signs and
 notarizes fine but **fails at first real use**. `release_smoke` runs
@@ -105,7 +105,7 @@ signing to engage.
 
 ### Producing the credential files
 
-Drop these into a working directory (default `~/omp-signing`):
+Drop these into a working directory (default `~/continuum-signing`):
 
 | File                 | How                                                                                                                                                                                                                                     |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,13 +131,13 @@ can appear in that subprocess's arguments. The script prints the filenames
 and Key ID.
 
 ```sh
-scripts/ci-macos-upload-secrets.sh ~/omp-signing --dry-run   # validate first
-OMP_REPO=swcstudiospace/continuum scripts/ci-macos-upload-secrets.sh ~/omp-signing   # upload all five
+scripts/ci-macos-upload-secrets.sh ~/continuum-signing --dry-run   # validate first
+CONTINUUM_REPO=swcstudiospace/continuum scripts/ci-macos-upload-secrets.sh ~/continuum-signing   # upload all five
 gh secret list --repo swcstudiospace/continuum               # confirm
 ```
 
-Re-run it whenever the certificate is renewed. `OMP_SIGNING_DIR` changes the
-default input directory; `OMP_REPO=owner/repo` changes the target repository
+Re-run it whenever the certificate is renewed. `CONTINUUM_SIGNING_DIR` changes the
+default input directory; `CONTINUUM_REPO=owner/repo` changes the target repository
 (the script's default is still upstream's `can1357/oh-my-pi`, so set it). The validation path requires macOS `security`;
 uploading also requires an authenticated `gh` CLI.
 

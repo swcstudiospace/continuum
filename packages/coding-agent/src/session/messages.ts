@@ -4,7 +4,7 @@
  * Extends the base AgentMessage type with coding-agent specific message types,
  * and provides a transformer to convert them to LLM-compatible messages.
  */
-import { type AgentMessage, toProviderReplayMessage } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, toProviderReplayMessage } from "@swcstudio/continuum-agent-core";
 import {
 	isUserInterruptAbort,
 	isCustomMessageContent,
@@ -21,8 +21,8 @@ import {
 	type SkillPromptDetails,
 	BTW_INJECT_MESSAGE_TYPE,
 } from "./transcript/messages";
-import { modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { sendsVideoInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+import { modelSupportsVideoRead } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { sendsVideoInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
 export {
 	SKILL_PROMPT_MESSAGE_TYPE,
 	LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE,
@@ -65,12 +65,12 @@ export {
 	isUserTurnInitiator,
 	BTW_INJECT_MESSAGE_TYPE,
 } from "./transcript/messages";
-import { calculateContextTokens } from "@oh-my-pi/pi-agent-core/compaction";
+import { calculateContextTokens } from "@swcstudio/continuum-agent-core/compaction";
 import {
 	invalidateMessageCache,
 	registerMessageCacheInvalidator,
-} from "@oh-my-pi/pi-agent-core/compaction/message-cache";
-import { convertMessageToLlm } from "@oh-my-pi/pi-agent-core/compaction/messages";
+} from "@swcstudio/continuum-agent-core/compaction/message-cache";
+import { convertMessageToLlm } from "@swcstudio/continuum-agent-core/compaction/messages";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -80,11 +80,11 @@ import type {
 	UserContentBlock,
 	UserMessage,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai";
-import { copyPerCallContextMessage, copySideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
-import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@oh-my-pi/pi-wire";
-import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai";
+import { copyPerCallContextMessage, copySideRequestStart } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { isRecord, logger, prompt } from "@swcstudio/continuum-utils";
+import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@swcstudio/continuum-wire";
+import { readerIncludesThinking } from "@swcstudio/continuum-snapcompact";
 import { richTextToLlmText } from "../atoms/format";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import liveEndedTemplate from "../live/prompts/live-ended.md" with { type: "text" };
@@ -98,7 +98,7 @@ export {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
 	createCustomMessage,
-} from "@oh-my-pi/pi-agent-core/compaction/messages";
+} from "@swcstudio/continuum-agent-core/compaction/messages";
 
 import { formatExitCodeNotice } from "../tools/details/bash";
 import { formatOutputNotice } from "../tools/output-meta-format";
@@ -111,7 +111,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Logs error turns so their actual cause is available outside the session
@@ -575,7 +575,7 @@ function normalizeSessionMessageForProviderReplay(message: AgentMessage): unknow
 /** Custom message type for hidden interrupted-thinking continuity context. */
 export const INTERRUPTED_THINKING_MESSAGE_TYPE = "interrupted-thinking";
 
-/** Custom message type naming the subagents a restored turn must not spawn again (`omp --restore`). */
+/** Custom message type naming the subagents a restored turn must not spawn again (`continuum --restore`). */
 export const RESTORED_SUBAGENTS_MESSAGE_TYPE = "restored-subagents";
 
 /** Custom message type for the transient checkpoint-active reminder. */

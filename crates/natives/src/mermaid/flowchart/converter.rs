@@ -178,7 +178,7 @@ fn is_ancestor_or_self(
 	parents: &[Option<SubgraphId>],
 ) -> bool {
 	let mut current = Some(target);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match current {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match current {
 		Some(id) => {
 			if id == candidate {
 				return Some(std::ops::ControlFlow::Break(true));

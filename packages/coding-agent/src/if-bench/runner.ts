@@ -1,5 +1,5 @@
 /**
- * Turn engine for `omp if-bench`.
+ * Turn engine for `continuum if-bench`.
  *
  * One model = one growing conversation: the system prompt and every earlier
  * turn stay byte-identical, so the whole prefix is cacheable and turn N only
@@ -16,8 +16,8 @@ import type {
 	Message,
 	Model,
 	ProviderSessionState,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	benchMaxTokens,
 	type BenchRuntime,
@@ -33,7 +33,7 @@ import { applyActions, initialArray, makeActions } from "./actions";
 import type { IfBenchFailure, IfBenchObserver } from "../modes/view-model/apps/if-bench-board";
 import type { CatPlacement } from "./protocol";
 import { assessResponse, buildSystemPrompt, buildTurnPrompt } from "./protocol";
-import { type Returned, BREAK, each, forAwait, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, forAwait, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Outcome of one turn: what was asked, what came back, and how it scored. */
 export interface IfBenchTurnRecord {
@@ -176,7 +176,7 @@ async function runTarget(target: BenchTarget, options: IfBenchRunOptions): Promi
 		report.failure = {
 			turn: 0,
 			kind: "provider",
-			detail: `No credentials for provider "${model.provider}". Run \`omp\` and use /login, or set the provider API key.`,
+			detail: `No credentials for provider "${model.provider}". Run \`continuum\` and use /login, or set the provider API key.`,
 		};
 		options.observer?.modelFinished?.(report);
 		return report;

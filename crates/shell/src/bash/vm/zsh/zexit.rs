@@ -135,7 +135,7 @@ pub fn reset(vp: &mut Vproc) {
 /// end (the base frame popped, the leaving status set). `Some(key)` parks
 /// the vproc on a probe in flight.
 pub fn advance(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let z = vp
 			.zsh
 			.as_deref_mut()
@@ -210,7 +210,7 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 			.expect("zexit under way");
 		(z.depth as usize, z.resumed)
 	};
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let mut sc = vp.frames[base].scratch.take().unwrap_or_default();
 		let log = std::mem::take(&mut sc.logs[Slot::Builtin as usize]);
 		let (res, chunks, log) = {
@@ -275,7 +275,7 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 		.expect("zexit under way");
 	z.step = Step::Done;
 	let (exit, depth) = (z.exit, z.depth as usize);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if vp.frames.len() <= depth {
 			return Some(());
 		}

@@ -1,7 +1,7 @@
 /** Usage-limit waits that end early when a new account is signed in. */
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { logger, sleepUntil } from "@oh-my-pi/pi-utils";
-import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { logger, sleepUntil } from "@swcstudio/continuum-utils";
+import { returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How often a wait checks for logins. Sessions poll out of phase, so a login does not wake them all at once. */
 const LOGIN_POLL_MS = 5_000;

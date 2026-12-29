@@ -1,6 +1,13 @@
-import { executeShell } from "@oh-my-pi/pi-natives";
-import { $envExact, directoryIsEnterable, getProjectDir, logger, ptree, untilAborted } from "@oh-my-pi/pi-utils";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { executeShell } from "@swcstudio/continuum-natives";
+import {
+	$envExact,
+	directoryIsEnterable,
+	getProjectDir,
+	logger,
+	ptree,
+	untilAborted,
+} from "@swcstudio/continuum-utils";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const COMMAND_FAILURE_RETRY_MS = 30_000;
 const commandResultCache = new Map<string, string>();
@@ -100,7 +107,7 @@ async function executeCommand(valueConfig: string): Promise<string | undefined> 
 
 /**
  * Allow or forbid executing `!command` values in this process. Metadata-only
- * callers (`omp models ls`) disable it so listing never runs secret helpers;
+ * callers (`continuum models ls`) disable it so listing never runs secret helpers;
  * disabled command values resolve to `undefined`.
  */
 export function setCommandConfigValuesEnabled(enabled: boolean): void {

@@ -1,7 +1,7 @@
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
-import type { Api, Model, ModelSpec, OpenAICompat } from "@oh-my-pi/pi-catalog/types";
-import { $env, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { calculateUsageCost } from "@swcstudio/continuum-catalog/models";
+import type { Api, Model, ModelSpec, OpenAICompat } from "@swcstudio/continuum-catalog/types";
+import { $env, USER_AGENT } from "@swcstudio/continuum-utils";
 import { describe, expect, it, spyOn, vi } from "bun:test";
 import {
 	type Answer,
@@ -22,10 +22,10 @@ import {
 	renderJudgmentState,
 	type TextBackend,
 	TextJudge,
-} from "@oh-my-pi/pi-ai";
-import type { ImageContent, Usage } from "@oh-my-pi/pi-ai/types";
-import { ConfigurationError, ProviderResponseError, ValidationError } from "@oh-my-pi/pi-ai/error";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai";
+import type { ImageContent, Usage } from "@swcstudio/continuum-ai/types";
+import { ConfigurationError, ProviderResponseError, ValidationError } from "@swcstudio/continuum-ai/error";
+import { withCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
 import { withEnv } from "./helpers";
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -505,8 +505,8 @@ describe("NativeJudge", () => {
 
 	it("encodes TypeSafe images as referenced assets with canonical base64 and the opt-in header, preserving any state root", async () => {
 		const objectState = {
-			__omp_judgment_images: "caller value",
-			__omp_judgment_images_1: ["also caller data"],
+			__continuum_judgment_images: "caller value",
+			__continuum_judgment_images_1: ["also caller data"],
 			ticket: "Keep every original root field.",
 		};
 		const originalObjectState = structuredClone(objectState);
@@ -536,7 +536,7 @@ describe("NativeJudge", () => {
 		});
 		expect(new Set(refs.flat()).size).toBe(6);
 		expect(sent.map(call => call.body.state)).toEqual([
-			{ ...objectState, __omp_judgment_images_2: refs[0] },
+			{ ...objectState, __continuum_judgment_images_2: refs[0] },
 			["plain state", ...refs[1]],
 			["array state", { detail: "preserved" }, ...refs[2]],
 		]);
@@ -561,8 +561,8 @@ describe("NativeJudge", () => {
 		expect(Object.keys(result.answers).sort()).toEqual(["first", "second"]);
 		expect(sent).toHaveLength(4);
 		const generated = sent.map(call => {
-			const wireState = call.body.state as { photo: string; __omp_judgment_images: string[] };
-			const [ref] = wireState.__omp_judgment_images;
+			const wireState = call.body.state as { photo: string; __continuum_judgment_images: string[] };
+			const [ref] = wireState.__continuum_judgment_images;
 			expect(imageHeader(call)).toBe("true");
 			expect(wireState.photo).toBe(reference);
 			expect(ref).not.toBe(reference);
@@ -791,8 +791,8 @@ describe("NativeJudge", () => {
 			image_url: { url: `data:image/png;base64,${JEV_PNG}`, detail: detail === "original" ? "auto" : detail },
 		}));
 		const objectState = {
-			__omp_judgment_images: "caller-owned base key",
-			__omp_judgment_images_1: ["caller-owned suffix"],
+			__continuum_judgment_images: "caller-owned base key",
+			__continuum_judgment_images_1: ["caller-owned suffix"],
 			ticket: "Inspect this image.",
 		};
 		const arrayState = ["Inspect this image.", { source: "array" }];
@@ -813,7 +813,7 @@ describe("NativeJudge", () => {
 			expect(call.body).not.toHaveProperty("images");
 			expect(imageHeader(call)).toBeNull();
 		}
-		expect(objectState.__omp_judgment_images).toBe("caller-owned base key");
+		expect(objectState.__continuum_judgment_images).toBe("caller-owned base key");
 		expect(arrayState).toHaveLength(2);
 
 		// Small and non-Jev images pass through a custom model's direct wire.

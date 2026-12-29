@@ -260,7 +260,7 @@ fn parse(args: &[OsString]) -> Parsed {
 	}
 	let mut options = Options::default();
 	let mut at = 0;
-	if let ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(at) {
+	if let ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(at) {
 		Some(arg) => {
 		let bytes = arg.as_encoded_bytes();
 		if bytes == b"--" {
@@ -396,7 +396,7 @@ struct Seen {
 }
 
 impl Seen {
-	fn of(metadata: &omp_vfs::Metadata) -> Self {
+	fn of(metadata: &continuum_vfs::Metadata) -> Self {
 		Self { mode: metadata.mode(), ino: metadata.ino(), modified: metadata.modified().ok() }
 	}
 }
@@ -501,14 +501,14 @@ impl WatchList {
 	/// ends `entr`.
 	async fn read(
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &continuum_vfs::Fs,
 		options: Options,
 		follow: bool,
 		input: &[u8],
 	) -> Result<Self, i32> {
 		let list = Self { entries: Vec::new(), index: Index::default(), roots: Vec::new() };
 		let lines = input.split(|&byte| byte == b'\n');
-		omp_continuum::drive((lines, list, host), |(mut lines, mut list, host)| async move {
+		continuum_kernel::drive((lines, list, host), |(mut lines, mut list, host)| async move {
 			let Some(line) = lines.next() else {
 				return ControlFlow::Break(Ok(list));
 			};
@@ -565,11 +565,11 @@ impl WatchList {
 	async fn add_file(
 		&mut self,
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &continuum_vfs::Fs,
 		follow: bool,
 		name: OsString,
 		path: PathBuf,
-		metadata: &omp_vfs::Metadata,
+		metadata: &continuum_vfs::Metadata,
 	) {
 		let Some(watched) = host_path(fs, &path).await else {
 			warn(host, format_args!("unable to watch '{}'", name.display()));
@@ -590,7 +590,7 @@ impl WatchList {
 	async fn add_directory(
 		&mut self,
 		host: &mut Host,
-		fs: &omp_vfs::Fs,
+		fs: &continuum_vfs::Fs,
 		options: Options,
 		name: OsString,
 		path: PathBuf,
@@ -637,12 +637,12 @@ fn os_string(bytes: &[u8]) -> OsString {
 /// is.
 fn located(host: &Host, path: &Path) -> PathBuf {
 	let resolved = host.resolve(path);
-	if omp_vfs::is_virtual_path(&resolved) { resolved } else { omp_vfs::normalize_lexically(&resolved) }
+	if continuum_vfs::is_virtual_path(&resolved) { resolved } else { continuum_vfs::normalize_lexically(&resolved) }
 }
 
 /// The directory a listed path names its file in; `.` for a bare name.
 fn parent_name(path: &Path) -> OsString {
-	match omp_vfs::parent_path(path) {
+	match continuum_vfs::parent_path(path) {
 		Some(parent) if !parent.as_os_str().is_empty() => parent.as_os_str().to_owned(),
 		_ => OsString::from("."),
 	}
@@ -650,22 +650,22 @@ fn parent_name(path: &Path) -> OsString {
 
 /// The host path to watch for `path`: itself, or the file a URL stands for;
 /// `None` for a URL with no host file behind it.
-async fn host_path(fs: &omp_vfs::Fs, path: &Path) -> Option<PathBuf> {
+async fn host_path(fs: &continuum_vfs::Fs, path: &Path) -> Option<PathBuf> {
 	match fs.backing_path(path).await {
 		Ok(Some(backing)) => Some(backing),
-		_ if omp_vfs::is_virtual_path(path) => None,
+		_ if continuum_vfs::is_virtual_path(path) => None,
 		_ => Some(path.to_path_buf()),
 	}
 }
 
 /// What `path` is now; a link itself unless links are followed.
-async fn stat(fs: &omp_vfs::Fs, path: &Path, follow: bool) -> io::Result<omp_vfs::Metadata> {
+async fn stat(fs: &continuum_vfs::Fs, path: &Path, follow: bool) -> io::Result<continuum_vfs::Metadata> {
 	if follow { fs.metadata(path).await } else { fs.symlink_metadata(path).await }
 }
 
 /// The number of entries of the directory `path`; those whose names start
 /// with a dot only count with `hidden`.
-async fn count_entries(fs: &omp_vfs::Fs, path: &Path, hidden: bool) -> io::Result<usize> {
+async fn count_entries(fs: &continuum_vfs::Fs, path: &Path, hidden: bool) -> io::Result<usize> {
 	let mut count = 0;
 	IntoIterator::into_iter(fs.read_dir(path).await?).try_for_each(|entry| -> io::Result<()> {
 		if hidden || !entry?.file_name().as_encoded_bytes().starts_with(b".") {
@@ -694,21 +694,21 @@ trait Changes: Send {
 	) -> impl Future<Output = io::Result<()>> + Send;
 }
 
-/// The operating system's change notification, through [`omp_xfs::watch`].
+/// The operating system's change notification, through [`continuum_xfs::watch`].
 struct Native {
 	batches:  flume::Receiver<io::Result<Vec<Hit>>>,
-	_watcher: omp_xfs::watch::Watcher,
+	_watcher: continuum_xfs::watch::Watcher,
 }
 
 impl Native {
 	/// Watches the entries of `roots` for changes to the paths of `index`.
 	fn start(roots: Vec<PathBuf>, index: Arc<Index>) -> io::Result<Self> {
-		let mut config = omp_xfs::watch::Config::new(roots.into_iter().map(omp_xfs::watch::Root::flat));
+		let mut config = continuum_xfs::watch::Config::new(roots.into_iter().map(continuum_xfs::watch::Root::flat));
 		config.latency = LATENCY;
 		let wanted = Arc::clone(&index);
 		config.filter = Some(Box::new(move |path, flags| wanted.wants(path, notes_of(flags))));
 		let (sender, batches) = flume::unbounded();
-		let watcher = omp_xfs::watch::Watcher::start(config, move |batch| {
+		let watcher = continuum_xfs::watch::Watcher::start(config, move |batch| {
 			let hits = batch.map(|batch| {
 				let mut hits = Vec::with_capacity(batch.len());
 				batch.iter().for_each(|event| {
@@ -735,7 +735,7 @@ impl Changes for Native {
 		};
 		let mut first = first.map_err(|_| io::Error::other("the watch ended"))??;
 		hits.append(&mut first);
-		omp_continuum::try_unfold(|| -> io::Result<ControlFlow<_>> { match self.batches.try_recv() {
+		continuum_kernel::try_unfold(|| -> io::Result<ControlFlow<_>> { match self.batches.try_recv() {
 			Ok(more) => {
 			hits.append(&mut more?);
 			Ok(ControlFlow::Continue(()))
@@ -747,8 +747,8 @@ impl Changes for Native {
 }
 
 /// What the watcher's flags mean to `entr`.
-fn notes_of(flags: omp_xfs::watch::Flags) -> Notes {
-	use omp_xfs::watch::Flags;
+fn notes_of(flags: continuum_xfs::watch::Flags) -> Notes {
+	use continuum_xfs::watch::Flags;
 
 	let mut notes = Notes::default();
 	if flags.intersects(Flags::REMOVED.union(Flags::RENAMED).union(Flags::MOVED_FROM)) {
@@ -917,7 +917,7 @@ struct StatusFilter {
 impl StatusFilter {
 	/// Starts awk on the status script, installing the example script when
 	/// there is none. `Err` is the status of an error that ends `entr`.
-	async fn start(host: &mut Host, fs: &omp_vfs::Fs, level: u8, label: String) -> Result<Self, i32> {
+	async fn start(host: &mut Host, fs: &continuum_vfs::Fs, level: u8, label: String) -> Result<Self, i32> {
 		let script = match host.var("ENTR_STATUS_SCRIPT").filter(|script| !script.is_empty()) {
 			Some(script) => PathBuf::from(script),
 			None => match host.var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
@@ -927,7 +927,7 @@ impl StatusFilter {
 		};
 		let path = located(host, &script);
 		if !fs.exists(&path).await {
-			if let Some(directory) = omp_vfs::parent_path(&path)
+			if let Some(directory) = continuum_vfs::parent_path(&path)
 				&& !fs.exists(directory).await
 			{
 				let _ = fs.create_dir(directory).await;
@@ -1055,7 +1055,7 @@ struct Session {
 	follow:         bool,
 	/// `EV_TRACE`: every change is printed.
 	trace:          bool,
-	fs:             omp_vfs::Fs,
+	fs:             continuum_vfs::Fs,
 	entries:        Vec<Entry>,
 	/// The entry `/_` stands for: the first file to change before a run; the
 	/// first listed until then.
@@ -1091,7 +1091,7 @@ impl Session {
 		}
 		let hits = Vec::new();
 		let session = (&mut self, host, &mut changes, phase, hits);
-		let code = omp_continuum::drive(session, |(session, host, changes, mut phase, mut hits)| async move {
+		let code = continuum_kernel::drive(session, |(session, host, changes, mut phase, mut hits)| async move {
 			match session.turn(host, changes, &mut phase, &mut hits).await {
 				ControlFlow::Continue(()) => ControlFlow::Continue((session, host, changes, phase, hits)),
 				ControlFlow::Break(code) => ControlFlow::Break(code),
@@ -1211,7 +1211,7 @@ impl Session {
 		self.counted.clear();
 		let total = hits.len();
 		let changes = (hits.iter().enumerate(), self, host, false);
-		omp_continuum::drive(changes, |(mut hits, session, host, changed)| async move {
+		continuum_kernel::drive(changes, |(mut hits, session, host, changed)| async move {
 			let Some((at, hit)) = hits.next() else {
 				return ControlFlow::Break(Ok(changed));
 			};
@@ -1231,7 +1231,7 @@ impl Session {
 			// Anything may have changed: run, and count every directory.
 			self.pending = true;
 			let every = (0..self.entries.len(), self, host, true);
-			return omp_continuum::drive(every, |(mut every, session, host, changed)| async move {
+			return continuum_kernel::drive(every, |(mut every, session, host, changed)| async move {
 				let Some(entry) = every.next() else {
 					return ControlFlow::Break(Ok(changed));
 				};
@@ -1281,7 +1281,7 @@ impl Session {
 	/// Takes in changes made while the utility ran: they call for no run, but
 	/// a file that went away is still waited for.
 	async fn recover(&mut self, host: &mut Host, hits: &[Hit]) -> Result<(), i32> {
-		omp_continuum::drive((hits.iter(), self, host), |(mut hits, session, host)| async move {
+		continuum_kernel::drive((hits.iter(), self, host), |(mut hits, session, host)| async move {
 			let Some(hit) = hits.next() else {
 				return ControlFlow::Break(Ok(()));
 			};
@@ -1320,7 +1320,7 @@ impl Session {
 	/// be there again: an editor saving it puts it back within moments.
 	/// `Err` once it stays away.
 	async fn reappear(&mut self, host: &mut Host, entry: usize) -> Result<(), i32> {
-		let error = omp_continuum::drive((&mut *self, 0), |(session, tries)| async move {
+		let error = continuum_kernel::drive((&mut *self, 0), |(session, tries)| async move {
 			match stat(&session.fs, &session.entries[entry].path, session.follow).await {
 				Ok(metadata) => {
 					if let Kind::File(seen) = &mut session.entries[entry].kind {
@@ -1359,7 +1359,7 @@ impl Session {
 		let hidden = self.options.directories == 2;
 		let (fs, path) = (&self.fs, &self.entries[entry].path);
 		// `Ok` once the count matches, `Err` if the directory cannot be read.
-		let settled = omp_continuum::drive(0..DIRECTORY_TRIES, |mut attempts| async move {
+		let settled = continuum_kernel::drive(0..DIRECTORY_TRIES, |mut attempts| async move {
 			let Some(tries) = attempts.next() else {
 				return ControlFlow::Break(None);
 			};
@@ -1498,7 +1498,7 @@ impl Session {
 		self.terminate().await;
 		let superseded = std::mem::take(&mut self.superseded).into_iter();
 		let signal = self.restart_signal;
-		omp_continuum::drive(superseded, |mut superseded| async move {
+		continuum_kernel::drive(superseded, |mut superseded| async move {
 			let Some(child) = superseded.next() else {
 				return ControlFlow::Break(());
 			};
@@ -1588,10 +1588,10 @@ mod watching {
 	impl Watching {
 		/// Starts `entr argv` in `cwd` with `list` on stdin.
 		fn start(cwd: &Path, argv: &[&str], list: &str) -> Self {
-			Self::start_with(cwd, argv, list, &[], omp_vfs::Fs::native())
+			Self::start_with(cwd, argv, list, &[], continuum_vfs::Fs::native())
 		}
 
-		fn start_with(cwd: &Path, argv: &[&str], list: &str, env: &[(&str, &str)], filesystem: omp_vfs::Fs) -> Self {
+		fn start_with(cwd: &Path, argv: &[&str], list: &str, env: &[(&str, &str)], filesystem: continuum_vfs::Fs) -> Self {
 			let logs = tempfile::tempdir().expect("log directory");
 			let log = |name: &str| {
 				fs::OpenOptions::new()
@@ -1669,7 +1669,7 @@ mod watching {
 		cwd: &Path,
 		argv: &[&str],
 		env: &[(&str, &str)],
-		filesystem: omp_vfs::Fs,
+		filesystem: continuum_vfs::Fs,
 		[stdin, stdout, stderr]: [fs::File; 3],
 		cancel: CancellationToken,
 	) -> Invocation {
@@ -1889,7 +1889,7 @@ mod watching {
 			&["-xxz", "sh", "-c", "exit 3"],
 			"a.txt\n",
 			&[("ENTR_STATUS_SCRIPT", script)],
-			omp_vfs::Fs::native(),
+			continuum_vfs::Fs::native(),
 		);
 		let (code, out, err) = watching.exit().await;
 		assert_eq!((code, err.as_str()), (3, ""));
@@ -1924,27 +1924,27 @@ mod watching {
 	}
 
 	#[async_trait::async_trait]
-	impl omp_vfs::FileSystem for Local {
+	impl continuum_vfs::FileSystem for Local {
 		fn is_native_local(&self, path: &Path) -> bool {
-			!omp_vfs::is_virtual_path(path)
+			!continuum_vfs::is_virtual_path(path)
 		}
 
 		async fn backing_path(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
 			Ok(self.host(path))
 		}
 
-		async fn open(&self, _path: &Path, _options: &omp_vfs::OpenOptions) -> std::io::Result<omp_vfs::File> {
+		async fn open(&self, _path: &Path, _options: &continuum_vfs::OpenOptions) -> std::io::Result<continuum_vfs::File> {
 			Err(std::io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+		async fn metadata(&self, path: &Path) -> std::io::Result<continuum_vfs::Metadata> {
 			match self.host(path) {
-				Some(file) => fs::metadata(file).map(omp_vfs::Metadata::from),
+				Some(file) => fs::metadata(file).map(continuum_vfs::Metadata::from),
 				None => Err(std::io::ErrorKind::NotFound.into()),
 			}
 		}
 
-		async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+		async fn read_dir(&self, _path: &Path) -> std::io::Result<continuum_vfs::ReadDir> {
 			Err(std::io::ErrorKind::NotFound.into())
 		}
 	}
@@ -1955,7 +1955,7 @@ mod watching {
 	#[tokio::test(flavor = "multi_thread")]
 	async fn listed_urls_are_watched_at_the_files_behind_them() {
 		let (_dir, root) = tree(&["a.txt", "notes.md"]);
-		let filesystem = omp_vfs::Fs::new(std::sync::Arc::new(Local { root: root.clone() }));
+		let filesystem = continuum_vfs::Fs::new(std::sync::Arc::new(Local { root: root.clone() }));
 		let watching =
 			Watching::start_with(&root, &["-p", "echo", "saw", "/_"], "a.txt\nlocal://notes.md\n", &[], filesystem);
 		let out = watching
@@ -1996,7 +1996,7 @@ mod watching {
 		let stdin = fs::File::open(logs.path().join("list")).expect("list");
 		let stdio = [stdin, terminal.try_clone().expect("stdout"), terminal.try_clone().expect("stderr")];
 		let invocation =
-			invocation(&root, &["echo", "ran"], &[], omp_vfs::Fs::native(), stdio, CancellationToken::new());
+			invocation(&root, &["echo", "ran"], &[], continuum_vfs::Fs::native(), stdio, CancellationToken::new());
 		let running = tokio::spawn(crate::extras::run(invocation));
 
 		// Presses `key` until the terminal has shown `ran` `wanted` times, or

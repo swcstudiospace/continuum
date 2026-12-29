@@ -12,7 +12,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const CHANGELOG_GLOB = "packages/*/CHANGELOG.md";
 const ORDERED_SECTION_TITLES = ["Breaking Changes", "Added", "Changed", "Fixed", "Removed"] as const;
@@ -20,7 +20,7 @@ const CHANGELOG_BASELINE_REF = "refs/clog";
 const CHANGELOG_BASELINE_NAME = "clog";
 /** Per-file size ceiling; larger changelogs get their oldest releases collapsed into an archive link. */
 export const MAX_CHANGELOG_BYTES = 256 * 1024;
-const ARCHIVE_REPO = process.env.OMP_REPO ?? process.env.GITHUB_REPOSITORY ?? "can1357/oh-my-pi";
+const ARCHIVE_REPO = process.env.CONTINUUM_REPO ?? process.env.GITHUB_REPOSITORY ?? "swcstudiospace/continuum";
 const ARCHIVE_LINK_PATTERN = /^Older entries are archived in \[[^\]]+@[0-9a-f]{7,40}\]\(https:\/\/[^)]+\)\.$/;
 
 export interface NumberedLine {

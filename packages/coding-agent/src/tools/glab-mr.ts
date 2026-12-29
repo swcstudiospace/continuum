@@ -1,4 +1,4 @@
-import { errorMessage, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { CwdLookupMemo } from "../utils/forge-cli";
 import { gitlab, gitlabHostFromEnv } from "../utils/gitlab";
@@ -13,7 +13,7 @@ import {
 	resolveGitlabCacheAuthKey,
 } from "./github-cache";
 import { ToolAbortError, ToolError } from "./tool-errors";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** glab `-R` for a `<host>/<namespace…>/<project>` ref: a full URL disambiguates nested groups and self-managed hosts. */
 export function formatGitlabProjectArg(project: string): string {

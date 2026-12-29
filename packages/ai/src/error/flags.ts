@@ -1,5 +1,5 @@
-import { STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { isTransientErrnoCode, isUnexpectedSocketCloseMessage } from "@oh-my-pi/pi-utils/fetch-retry";
+import { STANDARD_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import { isTransientErrnoCode, isUnexpectedSocketCloseMessage } from "@swcstudio/continuum-utils/fetch-retry";
 import type { Api, AssistantMessage, Usage } from "../types";
 import { AwsCredentialsError } from "./aws";
 import {
@@ -18,7 +18,7 @@ import {
 	parseJsonBody,
 	parseRateLimitReason,
 } from "./rate-limit";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const Flag = {
 	Class: 0x1000,
@@ -239,7 +239,7 @@ export function isResponsesRequestBodyReadTimeout(message: {
 export const CODEX_NATIVE_LANE_STEER_REJECTED_CODE = "unsupported_native_inflight_message";
 
 /**
- * A Codex turn the native turn lane dropped because omp steered it. The
+ * A Codex turn the native turn lane dropped because continuum steered it. The
  * rejection answers our own `response.steer`, not the model's health: the
  * provider stops steering the session, so the same model replays cleanly.
  */
@@ -254,7 +254,7 @@ export function isCodexSteerRejection(message: { api?: Api; errorMessage?: strin
  * Transport-failure wording that marks an error transient. Covers
  * diagnostics forwarded verbatim by gateways/proxies in other runtimes, e.g.
  * undici's "other side closed" and Go's `net.ErrClosed` ("use of closed
- * network connection", #15385). Also covers OMP's own network-failure
+ * network connection", #15385). Also covers CONTINUUM's own network-failure
  * sentences from `networkFailureMessage` (offline / unreachable / refused /
  * TLS), which must stay at least as retryable as the bare `Connection error.`
  * text they replaced.
@@ -1273,9 +1273,9 @@ export function isOpenCodeFreeTierGateMessage(errorMessage: string | undefined):
 }
 
 /**
- * omp's own copy for a provider that switched off omp's OAuth client or API
+ * continuum's own copy for a provider that switched off continuum's OAuth client or API
  * ("Google has turned off Gemini access for Continuum's sign-in right now"). The
- * outage is omp-wide, not the account's: refreshing, rotating siblings, signing
+ * outage is continuum-wide, not the account's: refreshing, rotating siblings, signing
  * in again, or disabling the credential cannot help.
  */
 const CLIENT_ACCESS_DISABLED_PATTERN = /\bhas turned off [^\n]{0,60}\baccess for Continuum's sign-in\b/i;

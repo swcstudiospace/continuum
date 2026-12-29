@@ -59,9 +59,9 @@ it("keeps a relay group until its last tab closes and leaves no saved group betw
 		const last = first + 1;
 		tabs.set(first, NONE);
 		tabs.set(last, NONE);
-		const { grouped } = await groupRelayTabs([first, last], "omp", "cyan");
+		const { grouped } = await groupRelayTabs([first, last], "continuum", "cyan");
 		await removeTab(first);
-		expect([...saved.values()]).toEqual(["omp"]);
+		expect([...saved.values()]).toEqual(["continuum"]);
 		expect(tabs.get(last)).toBe(grouped[String(last)]);
 		await removeTab(last);
 		expect(saved.size).toBe(0);
@@ -70,7 +70,7 @@ it("keeps a relay group until its last tab closes and leaves no saved group betw
 });
 
 it("closes a tab in the user's own group without deleting the saved group", async () => {
-	await groupRelayTabs([], "omp", "cyan");
+	await groupRelayTabs([], "continuum", "cyan");
 	saved.set(20, "research");
 	tabs.set(5, 20);
 	await removeTab(5);
@@ -82,8 +82,8 @@ it("leaves a popup ungrouped and still groups the tabs after it", async () => {
 	popup = 1;
 	tabs.set(popup, NONE);
 	tabs.set(2, NONE);
-	const { grouped } = await groupRelayTabs([popup, 2], "omp", "cyan");
+	const { grouped } = await groupRelayTabs([popup, 2], "continuum", "cyan");
 	expect(tabs.get(popup)).toBe(NONE);
 	expect(grouped).toEqual({ "2": tabs.get(2)! });
-	expect([...saved.values()]).toEqual(["omp"]);
+	expect([...saved.values()]).toEqual(["continuum"]);
 });

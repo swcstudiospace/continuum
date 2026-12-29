@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
 import type { BtwHistoryRecord } from "../../../../src/session/btw-history-model";
 import { BtwHistoryPanel, btwHistorySheet } from "../../../../src/ui/overlays/panels/btw-history-panel";

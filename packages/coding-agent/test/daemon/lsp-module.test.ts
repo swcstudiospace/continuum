@@ -7,11 +7,16 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as daemonClientModule from "@oh-my-pi/pi-coding-agent/daemon/client";
-import { daemonClient } from "@oh-my-pi/pi-coding-agent/daemon/client";
-import type { DaemonClient, DaemonTunnel } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { encodeMessageFrame, MessageFramer } from "@oh-my-pi/pi-coding-agent/jsonrpc/message-framing";
-import { getOrCreateClient, holdSharedLsp, sendRequest, shutdownAll } from "@oh-my-pi/pi-coding-agent/lsp/client";
+import * as daemonClientModule from "@swcstudio/continuum-coding-agent/daemon/client";
+import { daemonClient } from "@swcstudio/continuum-coding-agent/daemon/client";
+import type { DaemonClient, DaemonTunnel } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import { encodeMessageFrame, MessageFramer } from "@swcstudio/continuum-coding-agent/jsonrpc/message-framing";
+import {
+	getOrCreateClient,
+	holdSharedLsp,
+	sendRequest,
+	shutdownAll,
+} from "@swcstudio/continuum-coding-agent/lsp/client";
 import {
 	LSP_ACQUIRE_METHOD,
 	LSP_MODULE_KIND,
@@ -21,8 +26,8 @@ import {
 	lspInstanceKey,
 	MUX_SERVER_EXITED_METHOD,
 	muxServerKey,
-} from "@oh-my-pi/pi-coding-agent/lsp/mux/protocol";
-import { Process } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-coding-agent/lsp/mux/protocol";
+import { Process } from "@swcstudio/continuum-natives";
 import { IsolatedDaemon, waitFor } from "../fixtures/daemon-harness";
 
 setDefaultTimeout(60_000);
@@ -236,7 +241,7 @@ describe("daemon lsp module", () => {
 		expect(secondState.initializeCount).toBe(1);
 	});
 
-	test("a server exit delivers omp/muxServerExited with the exit code and the next acquire starts a fresh server", async () => {
+	test("a server exit delivers continuum/muxServerExited with the exit code and the next acquire starts a fresh server", async () => {
 		const client = await daemon();
 		const server = serverParams();
 		const first = await connect(client, server);

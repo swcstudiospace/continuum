@@ -149,7 +149,7 @@ Isolation is per task. The main agent marks each task that should get its own co
 | `task.isolation.apply` | `true` | Applies successful isolated changes to your checkout. Turn off to keep them as patch or branch artifacts. |
 | `task.isolation.merge` | `patch` | `patch` applies combined diffs. `branch` commits per task and merges. |
 | `isolation.backend` | `auto` | How the copy is made. `auto` picks the best method your filesystem supports. |
-| `worktree.base` | unset | Where isolated copies live. Unset uses `~/.omp/wt`. |
+| `worktree.base` | unset | Where isolated copies live. Unset uses `~/.continuum/wt`. |
 
 Limits:
 
@@ -211,8 +211,8 @@ Inspect the assigned release scope. Report evidence and blockers. Do not edit fi
 
 | Location | Scope |
 |---|---|
-| `.omp/agents/*.md` | This project. |
-| `~/.omp/agent/agents/*.md` | All your projects. |
+| `.continuum/agents/*.md` | This project. |
+| `~/.continuum/agent/agents/*.md` | All your projects. |
 
 When two definitions share a name, the project file wins over your user file, and both win over a built-in agent. That lets you replace `reviewer` for one repository.
 

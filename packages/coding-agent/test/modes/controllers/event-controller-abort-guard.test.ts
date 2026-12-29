@@ -8,13 +8,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi }
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgCompletionNotify, cfgErrorNotify } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import * as titleGenerator from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { cfgCompletionNotify, cfgErrorNotify } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import * as titleGenerator from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import { initTheme } from "../../../src/ui/theme/service";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { feed } from "../../helpers/tcodingagen17";
@@ -31,7 +31,7 @@ beforeAll(() => initTheme());
 beforeEach(async () => {
 	resetSettingsForTest();
 	delete process.env.WARP_CLI_AGENT_PROTOCOL_VERSION;
-	await Settings.init({ inMemory: true, cwd: fs.mkdtempSync(path.join(os.tmpdir(), "omp-abortguard-")) });
+	await Settings.init({ inMemory: true, cwd: fs.mkdtempSync(path.join(os.tmpdir(), "continuum-abortguard-")) });
 	notify = vi.spyOn(terminalSession, "notifyTerminal").mockImplementation(() => {});
 });
 

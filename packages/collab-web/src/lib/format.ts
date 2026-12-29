@@ -1,7 +1,7 @@
 /** Small pure formatting helpers shared across collab-web components. */
 
 /** HTML-escape text destined for `dangerouslySetInnerHTML`. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export function escapeHtml(s: string): string {
 	return s

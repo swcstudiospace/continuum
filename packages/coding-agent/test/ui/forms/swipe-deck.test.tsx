@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The swipe deck: a `<booldeck>` form answered card by card from keys, Tern's buttons and pointer throws, and
  * drawn in the terminal.
  */
 import { describe, expect, it, vi } from "bun:test";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import type { HtmlFormResult } from "../../../src/tools/html-form/data";
 import { parseHtmlForm } from "../../../src/tools/html-form/parse";
 import { SwipeDeckDialog, SwipeDeckModel } from "../../../src/ui/forms/html-form";
@@ -120,20 +120,20 @@ describe("swipe deck in Tern", () => {
 		ui.shell.dock.slot("ask").set(() => SwipeDeckDialog({ model }));
 		const top = ui.node("col", "k0");
 		expect(top.p).toMatchObject({
-			role: "omp.swipe.card",
+			role: "continuum.swipe.card",
 			actions: { swipe: { left: "no", right: "yes", up: "skip" } },
 		});
-		expect(ui.node("col", "k1").p.role).toBe("omp.swipe.next");
+		expect(ui.node("col", "k1").p.role).toBe("continuum.swipe.next");
 
 		ui.send({ ev: "action", sf: ui.sf, id: top.id, act: "yes" });
-		expect(ui.node("col", "k1").p.role).toBe("omp.swipe.card");
+		expect(ui.node("col", "k1").p.role).toBe("continuum.swipe.card");
 		expect(() => ui.node("col", "g0")).toThrow();
 
 		ui.click("button", "no");
-		expect(ui.node("col", "g1").p).toMatchObject({ role: "omp.swipe.gone", tone: "error" });
+		expect(ui.node("col", "g1").p).toMatchObject({ role: "continuum.swipe.gone", tone: "error" });
 
 		ui.click("button", "skip");
-		expect(ui.node("col", "done").p.role).toBe("omp.swipe.done");
+		expect(ui.node("col", "done").p.role).toBe("continuum.swipe.done");
 		ui.click("button", "submit");
 		expect(onSubmit).toHaveBeenCalledWith({ data: { run: "r7", n_plus_one: true, stale_badge: false } });
 	});
@@ -175,7 +175,7 @@ describe("swipe deck in Tern", () => {
 		expect(ui.node("text", "p1").p.actions).toBeUndefined();
 
 		ui.send({ ev: "action", sf: ui.sf, id: pip.id, act: "go:0" });
-		expect(ui.node("col", "k0").p.role).toBe("omp.swipe.card");
+		expect(ui.node("col", "k0").p.role).toBe("continuum.swipe.card");
 		expect(ui.node("text", "k0.verdict").p.spans).toEqual([
 			{ s: "muted", t: "Answered " },
 			{ s: "success", t: "Fix" },

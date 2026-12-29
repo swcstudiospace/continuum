@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { getTinyModelsCacheDir } from "@oh-my-pi/pi-utils";
+import { getTinyModelsCacheDir } from "@swcstudio/continuum-utils";
 import type { TinyModelDtype } from "../tiny/dtype";
 
 /**
@@ -36,7 +36,7 @@ interface SttModelBase {
 /** A Whisper-family tier loaded via the transformers.js ASR pipeline. */
 export interface TransformersSttModelSpec extends SttModelBase {
 	engine: "transformers";
-	/** ONNX precision used unless overridden by `PI_TINY_DTYPE` / `providers.tinyModelDtype`. */
+	/** ONNX precision used unless overridden by `CONTINUUM_TINY_DTYPE` / `providers.tinyModelDtype`. */
 	dtype: TinyModelDtype;
 }
 

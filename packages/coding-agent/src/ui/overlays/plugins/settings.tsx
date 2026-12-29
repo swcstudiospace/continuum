@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Plugin settings: the installed plugins (npm and marketplace) and, for one
  * plugin, its on/off switch, feature toggles and manifest settings.
  *
  * {@link createPluginSettings} owns the navigation (list → detail → back),
  * the async loads, every value write and the keys. Each view is a panel card
- * (`omp.overlay.plugin-settings`): its native children describe it to a Tern
+ * (`continuum.overlay.plugin-settings`): its native children describe it to a Tern
  * terminal; `term.blocks` carry its terminal look. The settings window shows
  * the same views as its Plugins page (`prefs` rows natively).
  */
@@ -18,9 +18,9 @@ import {
 	signal,
 	type UiEvent,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPrefsControl, TspPrefsSection, TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspPrefsControl, TspPrefsSection, TspSpan } from "@swcstudio/continuum-wire";
 import type {
 	InstalledPlugin,
 	InstalledPluginSummary,
@@ -38,10 +38,10 @@ import { listKeyId } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { formatKeyHint } from "../../keys/hints";
 import { bindingGlyph } from "../../styles/panels/common";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
 
-const ROLE = "omp.overlay.plugin-settings";
+const ROLE = "continuum.overlay.plugin-settings";
 const FIELD_ROLE = `${ROLE}.field`;
 const CONFIGURE: TspPrefsControl = { k: "action", label: "Configure", act: "open" };
 /** The confirm and cancel keys as hints show them (`⏎`, `⎋`). */
@@ -201,18 +201,18 @@ async function configItems(plugin: InstalledPlugin, host: PluginSettingsHost): P
 	return items;
 }
 
-/** The settings list of a detail view as a native `omp.settings` column, or its open editor. */
+/** The settings list of a detail view as a native `continuum.settings` column, or its open editor. */
 function DetailList(props: { detail: Detail; visible: readonly DetailItem[] }): JSXNode {
 	const { detail, visible } = props;
 	const editor = detail.editor;
 	if (editor)
 		return (
-			<col role="omp.settings" gap="sm">
+			<col role="continuum.settings" gap="sm">
 				{<EditorPanel editor={editor} />}
 			</col>
 		);
 	return (
-		<col role="omp.settings" gap="sm">
+		<col role="continuum.settings" gap="sm">
 			<list
 				key="list"
 				empty={detail.items.length === 0 ? "No settings available" : "No matching settings"}
@@ -256,9 +256,9 @@ function EditorPanel(props: { editor: ConfigEditor }): JSXNode {
 		];
 		return (
 			<card head={key} role={FIELD_ROLE} term={{ blocks }}>
-				<col role="omp.form.field" gap="sm">
+				<col role="continuum.form.field" gap="sm">
 					<text spans={[{ s: "muted", t: description }]} />
-					<col role="omp.select">
+					<col role="continuum.select">
 						<list
 							key="list"
 							empty="No items"
@@ -294,7 +294,7 @@ function EditorPanel(props: { editor: ConfigEditor }): JSXNode {
 	});
 	return (
 		<card head={key} role={FIELD_ROLE} term={{ blocks }}>
-			<col role="omp.form.field" gap="sm">
+			<col role="continuum.form.field" gap="sm">
 				{schema.description ? <text spans={[{ s: "muted", t: schema.description }]} /> : null}
 				{schema.description ? <spacer size="sm" /> : null}
 				<text spans={[{ s: "dim", t: typeHint }]} wrap="word" />
@@ -364,7 +364,7 @@ function ListPanel(props: { entries: readonly PluginListEntry[]; selected: numbe
 	];
 	return (
 		<card head="Plugins" role={ROLE} term={{ blocks }}>
-			<col role="omp.select">
+			<col role="continuum.select">
 				<list key="list" empty="No items" max={{ lines: max }} selected={entryValue(entries[selected]!)}>
 					{entries.map((entry, index) => (
 						<item
@@ -387,7 +387,7 @@ function ListPanel(props: { entries: readonly PluginListEntry[]; selected: numbe
 
 function Hints(props: { hints: readonly (readonly [string, string])[] }): JSXNode {
 	return (
-		<row key="hints" role="omp.overlay.hints" gap="md" wrap>
+		<row key="hints" role="continuum.overlay.hints" gap="md" wrap>
 			{props.hints.map(([key, label]) => (
 				<row gap="xs" align="center">
 					<kbd keys={[key]} />
@@ -431,7 +431,7 @@ function DetailPanel(props: { detail: Detail; visible: readonly DetailItem[] }):
 	blocks.push({ k: "text", spans: [{ s: "dim", t: detailHint() }] });
 	return (
 		<card head={detail.title} role={ROLE} term={{ blocks }}>
-			<col role="omp.form.field" gap="sm">
+			<col role="continuum.form.field" gap="sm">
 				{detail.description ? <text spans={[{ s: "muted", t: detail.description }]} /> : null}
 				<DetailList detail={detail} visible={visible} />
 				<text text="" hidden />

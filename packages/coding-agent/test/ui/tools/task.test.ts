@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as os from "node:os";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
 import "../../../src/ui/styles/tools/task";
 import "../../../src/ui/tools/task";
 import { ToolCall } from "../../../src/ui/transcript/tool-block";
@@ -20,7 +20,7 @@ test("a saved task result without results paints the cancellation text", () => {
 			content: [
 				{
 					type: "text",
-					text: `Tool was not executed: ${home}/.omp/settings.json is unreadable\t(raw)`,
+					text: `Tool was not executed: ${home}/.continuum/settings.json is unreadable\t(raw)`,
 				},
 			],
 			details: {},
@@ -30,7 +30,7 @@ test("a saved task result without results paints the cancellation text", () => {
 	);
 	const rendered = plainToolRows(call, corpusEnvironment("dark")).join("\n");
 	expect(rendered).toContain("Tool was not executed");
-	expect(rendered).toContain("~/.omp/settings.json");
+	expect(rendered).toContain("~/.continuum/settings.json");
 	expect(rendered).not.toContain(home);
 	expect(rendered).not.toContain("\t");
 });

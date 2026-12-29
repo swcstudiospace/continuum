@@ -283,10 +283,10 @@ const fn mask_of(types: &[u32]) -> u64 {
 static SEEN: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
 
 /// Where an event the tap sees goes in [`SEEN`]: only hardware input (no
-/// source pid) and omp's own tagged events, which omp posts only to the HID
-/// event tap, so every seen event is one the HID counters count too. Another
-/// process's event may have been posted to the session, which the tap sees
-/// but the HID counters skip; counting it would let it stand in for a user
+/// source pid) and continuum's own tagged events, which continuum posts only to
+/// the HID event tap, so every seen event is one the HID counters count too.
+/// Another process's event may have been posted to the session, which the tap
+/// sees but the HID counters skip; counting it would let it stand in for a user
 /// click still in the tap's queue. One posted to the HID tap leaves the
 /// monitor behind instead, which only stands the hand-back down.
 const fn seen_index(kind: u32, pid: i64, tag: i64) -> Option<usize> {
@@ -429,7 +429,7 @@ const fn foreign(tag: i64, source_pid: i64, own_pid: i64) -> bool {
 }
 
 const fn foreign_input(tag: i64, source_pid: i64, own_pid: i64, kind: u32, point: CGPoint) -> bool {
-	// Raw make-key records have no tag; another omp process posts them as
+	// Raw make-key records have no tag; another continuum process posts them as
 	// left presses at the origin. Releases never reach this check: they only
 	// place the click their press began. Hardware input still has source pid
 	// zero. A foreign tool's untagged origin press is indistinguishable from
@@ -539,8 +539,9 @@ enum ButtonRecord {
 	/// This process's own post to the HID event tap, which the HID counters
 	/// count but which is no click of the user's.
 	Counted,
-	/// An event posted to a process, this one's background clicks from any omp
-	/// process included: no pointer placed it, and the HID counters skip it.
+	/// An event posted to a process, this one's background clicks from any
+	/// continuum process included: no pointer placed it, and the HID counters
+	/// skip it.
 	Skipped,
 }
 
@@ -700,7 +701,7 @@ impl TapThread {
 			let _ = worker.join();
 			return Err(DesktopError::permission_denied(format!(
 				"cannot start the {label} monitor: macOS refused its event tap, so no input was sent; \
-				 check Accessibility for the app that launched omp"
+				 check Accessibility for the app that launched continuum"
 			)));
 		};
 		Ok(Self { thread: Some(worker), run_loop, stop_source })
@@ -757,7 +758,7 @@ impl UserInputMonitor {
 	pub(super) fn start(inputs: Arc<UserInputs>) -> CoreResult<Self> {
 		// Read before the tap exists, so no press is missed between the two, but
 		// recorded only once it does: a tap that keeps failing to start must not
-		// seed a press, counting omp's own posted input, on every retry.
+		// seed a press, counting continuum's own posted input, on every retry.
 		let (started, idle) = (Instant::now(), since_last_press());
 		let tap = TapThread::start(
 			"desktop-user-input",
@@ -900,7 +901,7 @@ mod tests {
 		assert!(!foreign_input(SYNTHETIC_EVENT_TAG, 4242, own, LEFT_MOUSE_DOWN, CGPoint::ZERO));
 		// An untagged event this process posted is still its own.
 		assert!(!foreign_input(0, own, own, LEFT_MOUSE_DOWN, CGPoint::ZERO));
-		// Another omp process's raw make-key records cannot carry the tag.
+		// Another continuum process's raw make-key records cannot carry the tag.
 		assert!(!foreign_input(0, 4242, own, LEFT_MOUSE_DOWN, CGPoint::ZERO));
 		assert!(foreign_input(0, 4242, own, LEFT_MOUSE_DOWN, CGPoint::new(0.0, 1.0)));
 		assert!(foreign_input(0, 4242, own, LEFT_MOUSE_DOWN, CGPoint::new(1.0, 0.0)));
@@ -960,19 +961,19 @@ mod tests {
 	}
 
 	#[test]
-	fn the_users_clicks_are_placed_with_their_remote_tools_and_omps_own_only_counted() {
+	fn the_users_clicks_are_placed_with_their_remote_tools_and_continuums_own_only_counted() {
 		let own = 900;
 		let window = 64;
 		// Hardware, and a remote-control tool's post to the HID event tap under
 		// its own process id and tag (RustDesk's is 100).
 		assert_eq!(button_record(0, 0, own, window), ButtonRecord::User);
 		assert_eq!(button_record(100, 4242, own, window), ButtonRecord::User);
-		// Any omp process's tagged post to the HID event tap, and this one's
-		// untagged.
+		// Any continuum process's tagged post to the HID event tap, and this
+		// one's untagged.
 		assert_eq!(button_record(SYNTHETIC_EVENT_TAG, own, own, window), ButtonRecord::Counted);
 		assert_eq!(button_record(SYNTHETIC_EVENT_TAG, 4242, own, window), ButtonRecord::Counted);
 		assert_eq!(button_record(0, own, own, window), ButtonRecord::Counted);
-		// A post to a process, no window under it: another omp process's
+		// A post to a process, no window under it: another continuum process's
 		// untagged make-key record, or anyone's background click.
 		assert_eq!(button_record(0, 4242, own, 0), ButtonRecord::Skipped);
 		assert_eq!(button_record(SYNTHETIC_EVENT_TAG, own, own, 0), ButtonRecord::Skipped);
@@ -991,7 +992,8 @@ mod tests {
 		assert_eq!(user_input(KEY_DOWN, 0, 0x2_0000, 0, 0), Some(UserInput::Typing));
 		assert_eq!(user_input(KEY_DOWN, 0, 0, 0, 0), Some(UserInput::Typing));
 		assert_eq!(user_input(FLAGS_CHANGED, 56, 0x2_0000, 0, 0), Some(UserInput::Typing));
-		// omp's own keys and those another process posts are not the user's.
+		// continuum's own keys and those another process posts are not the
+		// user's.
 		assert_eq!(user_input(KEY_DOWN, 48, COMMAND_FLAG, 0, SYNTHETIC_EVENT_TAG), None);
 		assert_eq!(user_input(KEY_DOWN, 0, 0, 42, 0), None);
 		// Releases mean nothing on their own.
@@ -1055,7 +1057,7 @@ mod tests {
 	#[test]
 	fn the_monitor_counts_only_events_the_hid_counters_count() {
 		for kind in [LEFT_MOUSE_DOWN, RIGHT_MOUSE_DOWN, OTHER_MOUSE_DOWN, 10, 12] {
-			// Hardware input and omp's own HID-tap posts.
+			// Hardware input and continuum's own HID-tap posts.
 			let index = seen_index(kind, 0, 0);
 			assert!(index.is_some(), "{kind}");
 			assert_eq!(seen_index(kind, 4242, SYNTHETIC_EVENT_TAG), index);

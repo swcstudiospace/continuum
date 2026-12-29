@@ -363,7 +363,7 @@ fn flatten(root: &Slot, out: &mut Vec<Stored>) {
 	if let Some(items) = root.get() {
 		stack.push(items.iter());
 	}
-	omp_continuum::unfold(|| match stack.last_mut() {
+	continuum_kernel::unfold(|| match stack.last_mut() {
 		Some(top) => {
 			let Some(item) = top.next() else {
 				stack.pop();
@@ -785,7 +785,7 @@ impl<K: Sink> Ctx<K> {
 			}
 		}
 		let state = (first, &mut scratch, &*self, &queue);
-		omp_continuum::drive(state, |(mut next, scratch, this, queue)| async move {
+		continuum_kernel::drive(state, |(mut next, scratch, this, queue)| async move {
 			let job = match next.take() {
 				Some(job) => job,
 				None => match queue.recv_async().await {
@@ -815,7 +815,7 @@ impl<K: Sink> Ctx<K> {
 	/// it found (the others are queued); nothing happens once the walk is
 	/// halted. Unreadable directories are reported.
 	async fn chain(&self, st: &mut Scratch<K::State>, job: Job) {
-		omp_continuum::drive((st, job), |(st, job)| async move {
+		continuum_kernel::drive((st, job), |(st, job)| async move {
 			// Native listings never suspend, and the queue hands over jobs
 			// without waiting: spend the task's coop budget so the walk's
 			// consumer, an abort and other tasks still get the worker.
@@ -1033,7 +1033,7 @@ impl<K: Sink> Ctx<K> {
 			&mut collected,
 			&mut held,
 		);
-		omp_continuum::drive(state, |state| async move {
+		continuum_kernel::drive(state, |state| async move {
 			let (
 				mut records,
 				session,
@@ -1205,7 +1205,7 @@ impl<K: Sink> InOrder<K> {
 	/// waiting: `true` when it (or the end) is reached, `false` when it waits
 	/// for a directory still being listed.
 	fn ready(&mut self) -> bool {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some((slot, index)) = self.stack.last_mut() else {
 				return Some(true);
 			};
@@ -1234,7 +1234,7 @@ impl<K: Sink> InOrder<K> {
 	/// Waits until the next entry (or the end) can be delivered.
 	/// Cancel-safe.
 	pub(super) async fn wait(&mut self) {
-		omp_continuum::drive(self, |this| async move {
+		continuum_kernel::drive(self, |this| async move {
 			if this.ready() {
 				return std::ops::ControlFlow::Break(());
 			}
@@ -1300,22 +1300,23 @@ async fn follow(
 			// Cycles are rare and shallow: identify the enclosing directories
 			// only when a linked directory needs checking.
 			let target = &target;
-			let cycle = omp_continuum::drive((dir, session, abs), |(up, session, abs)| async move {
-				join_into(fs, root, up, abs);
-				if session
-					.identify(abs.as_path())
-					.await
-					.is_ok_and(|id| id == *target)
-				{
-					return std::ops::ControlFlow::Break(true);
-				}
-				if up.is_empty() {
-					return std::ops::ControlFlow::Break(false);
-				}
-				let up = &up[..memchr::memrchr(b'/', up).unwrap_or(0)];
-				std::ops::ControlFlow::Continue((up, session, abs))
-			})
-			.await;
+			let cycle =
+				continuum_kernel::drive((dir, session, abs), |(up, session, abs)| async move {
+					join_into(fs, root, up, abs);
+					if session
+						.identify(abs.as_path())
+						.await
+						.is_ok_and(|id| id == *target)
+					{
+						return std::ops::ControlFlow::Break(true);
+					}
+					if up.is_empty() {
+						return std::ops::ControlFlow::Break(false);
+					}
+					let up = &up[..memchr::memrchr(b'/', up).unwrap_or(0)];
+					std::ops::ControlFlow::Continue((up, session, abs))
+				})
+				.await;
 			(!cycle).then_some((FileType::Dir, info))
 		},
 		FileType::Symlink => None,

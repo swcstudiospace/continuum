@@ -172,7 +172,7 @@ impl Exec {
 		match &mut self.mode {
 			Mode::Each(commands) => {
 				let (separator, runner) = (&self.separator, &mut self.runner);
-				omp_continuum::drive((commands.iter(), runner, host), |(mut commands, runner, host)| async move {
+				continuum_kernel::drive((commands.iter(), runner, host), |(mut commands, runner, host)| async move {
 					let Some(command) = commands.next() else {
 						return std::ops::ControlFlow::Break(Ok(()));
 					};
@@ -191,7 +191,7 @@ impl Exec {
 			Mode::Batch(batches) => {
 				let (separator, runner, stopped) = (&self.separator, &mut self.runner, &mut self.stopped);
 				let pending = (batches.iter_mut(), runner, stopped, host);
-				omp_continuum::drive(pending, |(mut batches, runner, stopped, host)| async move {
+				continuum_kernel::drive(pending, |(mut batches, runner, stopped, host)| async move {
 					let Some(batch) = batches.next() else {
 						return std::ops::ControlFlow::Break(Ok(()));
 					};
@@ -229,7 +229,7 @@ impl Exec {
 			return Ok(());
 		}
 		if let Mode::Batch(batches) = &mut self.mode {
-			omp_continuum::drive((batches.iter_mut(), &mut self.runner, host), |(mut batches, runner, host)| async move {
+			continuum_kernel::drive((batches.iter_mut(), &mut self.runner, host), |(mut batches, runner, host)| async move {
 				let Some(batch) = batches.next() else {
 					return std::ops::ControlFlow::Break(Ok(()));
 				};

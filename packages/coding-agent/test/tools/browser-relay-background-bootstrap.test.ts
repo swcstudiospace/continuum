@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { type RelaySocket, RelayBridge } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
+import { type RelaySocket, RelayBridge } from "@swcstudio/continuum-coding-agent/tools/browser/relay/bridge";
 
 const PROBE = `${import.meta.dir}/browser-relay-background-probe.ts`;
 
@@ -129,7 +129,7 @@ it("forwards panel calls to the relay, answers them by id with the tab's page ta
 		kind: "response",
 		id: 2,
 		ok: false,
-		error: "omp relay went away",
+		error: "continuum relay went away",
 	});
 	// Each request is answered once; the stray callResult answered nothing.
 	expect(responses.map(frame => frame.id).sort()).toEqual([1, 2, 3]);
@@ -236,11 +236,11 @@ it("injects the overlay for a relay mount, draws input only where mounted, and h
 		{ t: "rpcResult", id: 2, ok: true, result: {} },
 	]);
 	expect(tabMessages!.filter(sent => sent.tabId === 5).map(sent => sent.message)).toEqual([
-		{ omp: "overlay", op: "mount" },
-		{ omp: "overlay", op: "mount" },
-		{ omp: "overlay", op: "input", input: { kind: "move", x: 10, y: 20 } },
+		{ continuum: "overlay", op: "mount" },
+		{ continuum: "overlay", op: "mount" },
+		{ continuum: "overlay", op: "input", input: { kind: "move", x: 10, y: 20 } },
 	]);
 	expect(tabMessages!.filter(sent => sent.tabId === 6).map(sent => sent.message)).toEqual([
-		{ omp: "overlay", op: "hide" },
+		{ continuum: "overlay", op: "hide" },
 	]);
 });

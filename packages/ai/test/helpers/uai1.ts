@@ -7,8 +7,8 @@ import {
 	type OAuthCredential,
 	SqliteAuthCredentialStore,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+} from "@swcstudio/continuum-ai/auth-storage";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 
 interface DiskAuthFixture {
 	dbPath: string;

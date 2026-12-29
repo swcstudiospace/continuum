@@ -751,7 +751,7 @@ void [
 
 describe("non-Bun TypeScript declarations", () => {
 	test("bun-global.d.ts compiles without @types/bun", async () => {
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pi-utils-bun-global-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-pi-utils-bun-global-"));
 		try {
 			const dtsRelative = path.relative(tempDir, BUN_GLOBAL_DTS).split(path.sep).join("/");
 			const tsconfig = {

@@ -1,8 +1,8 @@
-import type { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import type { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExecutorOptions } from "@swcstudio/continuum-coding-agent/task/executor";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
 export function vibeParent(
 	asyncJobManager: AsyncJobManager,

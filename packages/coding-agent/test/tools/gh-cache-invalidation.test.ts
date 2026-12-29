@@ -10,14 +10,14 @@ import * as path from "node:path";
 import {
 	invalidateGithubCacheForBashCommand,
 	invalidateGithubCacheForBashResult,
-} from "@oh-my-pi/pi-coding-agent/tools/gh-cache-invalidation";
+} from "@swcstudio/continuum-coding-agent/tools/gh-cache-invalidation";
 import {
 	clearAll,
 	getCached,
 	putCached,
 	resetForTests as resetCacheForTests,
-} from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const REPO = "owner/example";
 type Kind = "issue" | "pr" | "mr" | "mr-diff";
@@ -41,8 +41,8 @@ const cached = ([kind, number, repo = REPO]: Row) => getCached(repo, kind, numbe
 let originalEnv: string | undefined;
 
 beforeAll(() => {
-	originalEnv = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_GITHUB_CACHE_DB = ":memory:";
+	originalEnv = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = ":memory:";
 	resetCacheForTests();
 });
 
@@ -52,8 +52,8 @@ beforeEach(() => {
 
 afterAll(() => {
 	resetCacheForTests();
-	if (originalEnv === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-	else process.env.OMP_GITHUB_CACHE_DB = originalEnv;
+	if (originalEnv === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+	else process.env.CONTINUUM_GITHUB_CACHE_DB = originalEnv;
 });
 
 const GL_PROJECT = "gitlab.example.com/acme/api";

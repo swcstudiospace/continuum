@@ -1,8 +1,8 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ToolCall } from "@oh-my-pi/pi-ai";
-import { isDirective, lexMarkdown } from "@oh-my-pi/pi-tui/text/markdown/lexer";
-import type { Token, Tokens } from "@oh-my-pi/pi-utils/marked";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ToolCall } from "@swcstudio/continuum-ai";
+import { isDirective, lexMarkdown } from "@swcstudio/continuum-tui/text/markdown/lexer";
+import type { Token, Tokens } from "@swcstudio/continuum-utils/marked";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A runnable command found in the transcript. */
 export interface LastCommand {

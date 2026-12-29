@@ -4,9 +4,9 @@
  * formatting, and the contiguous bucket axis charts plot against.
  */
 
-import { format } from "@oh-my-pi/pi-utils/dates";
+import { format } from "@swcstudio/continuum-utils/dates";
 import type { TimeRange } from "../types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

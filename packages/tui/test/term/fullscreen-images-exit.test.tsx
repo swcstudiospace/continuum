@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, it } from "bun:test";
-import { decodeSixelToPng, rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { signal } from "@oh-my-pi/pi-tui";
-import { emergencyTerminalRestore } from "@oh-my-pi/pi-tui/driver/session";
-import { registerBlob, releaseBlob } from "@oh-my-pi/pi-tui/native/blobs";
+import { decodeSixelToPng, rasterizeSvg } from "@swcstudio/continuum-natives";
+import { signal } from "@swcstudio/continuum-tui";
+import { emergencyTerminalRestore } from "@swcstudio/continuum-tui/driver/session";
+import { registerBlob, releaseBlob } from "@swcstudio/continuum-tui/native/blobs";
 import { KittyTerminal } from "kitty-vt-wasm";
 import { memoryHost } from "../helpers/ttui1";
 
@@ -42,7 +42,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 			terminal: {
 				columns: vt.columns,
 				rows: vt.rows,
-				env: { PI_FORCE_IMAGE_PROTOCOL: protocol, PI_KITTY_PLACEHOLDERS: placeholders ? "1" : "0" },
+				env: { CONTINUUM_FORCE_IMAGE_PROTOCOL: protocol, CONTINUUM_KITTY_PLACEHOLDERS: placeholders ? "1" : "0" },
 				onWrite: data => vt.write(data),
 				cursor: () => vt.cursor,
 			},
@@ -131,7 +131,7 @@ it("shows every copy of a Kitty image on the inline screen, and none where one w
 				terminal: {
 					columns: vt.columns,
 					rows: vt.rows,
-					env: { PI_FORCE_IMAGE_PROTOCOL: "kitty", PI_KITTY_PLACEHOLDERS: "0" },
+					env: { CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty", CONTINUUM_KITTY_PLACEHOLDERS: "0" },
 					onWrite: data => vt.write(data),
 					cursor: () => vt.cursor,
 				},

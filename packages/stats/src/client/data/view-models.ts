@@ -11,7 +11,7 @@ import type {
 } from "../types";
 import { buildColorLookup, modelKey, SERIES_COLORS } from "./colors";
 import { isUnpricedMessage } from "./formatters";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Fixed display order of the agent types in a token share. */
 const AGENT_TYPE_ORDER: AgentType[] = ["main", "subagent", "advisor"];

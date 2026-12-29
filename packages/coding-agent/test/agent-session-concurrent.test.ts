@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	Agent,
 	AgentBusyError,
@@ -15,38 +15,41 @@ import {
 	type AgentOptions,
 	type AgentState,
 	type AgentTool,
-} from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, Context, Message, ToolCall } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, AssistantMessageEvent, Context, Message, ToolCall } from "@swcstudio/continuum-ai";
 import {
 	accumulateToolCallArgumentsDelta,
 	finalizeToolCallArgumentsDone,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { createMockModel, type MockModel, type MockModelOptions } from "@oh-my-pi/pi-ai/providers/mock";
-import { kStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { TtsrManager } from "@oh-my-pi/pi-coding-agent/export/ttsr";
-import type { TtsrSettings } from "@oh-my-pi/pi-coding-agent/export/ttsr-settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { GoalRuntime } from "@oh-my-pi/pi-coding-agent/goals/runtime";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { createMockModel, type MockModel, type MockModelOptions } from "@swcstudio/continuum-ai/providers/mock";
+import { kStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { TtsrManager } from "@swcstudio/continuum-coding-agent/export/ttsr";
+import type { TtsrSettings } from "@swcstudio/continuum-coding-agent/export/ttsr-settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import { GoalRuntime } from "@swcstudio/continuum-coding-agent/goals/runtime";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	convertToLlm,
 	isUserInterruptAbort,
 	shouldRenderAbortReason,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 
 const MODEL = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 // A bundled Harmony-mitigation target, so a leak marker takes the abort_retry path.
@@ -610,7 +613,7 @@ describe("AgentSession concurrent prompt guard", () => {
 describe("AgentSession TTSR resume gate", () => {
 	it("prompt() blocks until the TTSR interrupt continuation completes and injects a relative rule path", async () => {
 		const sessionManager = SessionManager.inMemory();
-		const ruleAbsPath = path.join(sessionManager.getCwd(), ".omp", "rules", "no-unwrap.md");
+		const ruleAbsPath = path.join(sessionManager.getCwd(), ".continuum", "rules", "no-unwrap.md");
 		let continuationCompleted = false;
 		const { agent, calls } = scriptedAgent([abortableUnwrap, finish(() => (continuationCompleted = true))]);
 		const s = start({ agent, sessionManager, ttsrManager: ttsr({ ...testRule, path: ruleAbsPath }) });
@@ -627,7 +630,7 @@ describe("AgentSession TTSR resume gate", () => {
 		expect(typeof content).toBe("string");
 		// The model sees the rule by project-relative path, never the absolute home path.
 		expect(content).toContain('reason="rule_violation"');
-		expect(content).toContain(`path="${path.join(".omp", "rules", "no-unwrap.md")}"`);
+		expect(content).toContain(`path="${path.join(".continuum", "rules", "no-unwrap.md")}"`);
 		expect(content).not.toContain(ruleAbsPath);
 	});
 

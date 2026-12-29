@@ -3,7 +3,7 @@ import {
 	archiveFormatFromPath,
 	parseArchivePathCandidates,
 	sniffArchiveFormat,
-} from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils/ar";
 import type { ToolSession } from "../sdk";
 import { resolveReadPath } from "./path-utils";
 import {
@@ -13,7 +13,7 @@ import {
 	type SuffixMatchCache,
 } from "./read-path-resolution";
 import { parseSel } from "./read-selector";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Existing archive and the member or selector addressed by the read. */
 export interface ResolvedArchiveReadPath {

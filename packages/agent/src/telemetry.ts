@@ -2,7 +2,7 @@
  * OpenTelemetry instrumentation for the agent loop.
  *
  * Implements the OpenTelemetry GenAI semantic conventions
- * (https://opentelemetry.io/docs/specs/semconv/gen-ai/) plus `omp.gen_ai.*`
+ * (https://opentelemetry.io/docs/specs/semconv/gen-ai/) plus `continuum.gen_ai.*`
  * extension attributes for run summaries, dashboard summaries, and cost hints
  * that are useful to downstream observability UIs.
  *
@@ -23,7 +23,7 @@
  * cheap pass-throughs.
  */
 
-import { first } from "@oh-my-pi/pi-continuum";
+import { first } from "@swcstudio/continuum-kernel";
 import {
 	type Api,
 	type AssistantMessage,
@@ -39,8 +39,8 @@ import {
 	shouldSendServiceTier,
 	type ToolChoice,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { $otelEnv } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { $otelEnv } from "@swcstudio/continuum-utils";
 import type * as OtelApi from "@opentelemetry/api";
 import type {
 	Attributes,
@@ -69,7 +69,7 @@ import { AgentRunCollector, type AgentRunCoverage, type AgentRunSummary, type To
 import type { AgentTool } from "./types";
 
 /** Default tracer name. Override via {@link AgentTelemetryConfig.tracerName}. */
-export const DEFAULT_TRACER_NAME = "@oh-my-pi/pi-agent-core";
+export const DEFAULT_TRACER_NAME = "@swcstudio/continuum-agent-core";
 
 /** Env var matching the OTEL semconv content-capture toggle. */
 const CONTENT_CAPTURE_ENV = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT";
@@ -140,48 +140,48 @@ export const enum OpenAIAttr {
 }
 
 /** Project extension attributes. Kept out of the reserved `gen_ai.*` namespace. */
-export const enum OmpGenAIAttr {
-	AgentStepNumber = "omp.gen_ai.agent.step.number",
-	AgentStepCount = "omp.gen_ai.agent.step.count",
-	RequestReasoningEffort = "omp.gen_ai.request.reasoning.effort",
-	RequestToolChoice = "omp.gen_ai.request.tool.choice",
-	RequestAvailableTools = "omp.gen_ai.request.available_tools",
-	RequestMessages = "omp.gen_ai.request.messages",
-	ResponseText = "omp.gen_ai.response.text",
-	ResponseToolCalls = "omp.gen_ai.response.tool_calls",
-	ResponseUpstreamProvider = "omp.gen_ai.response.upstream_provider",
-	UsageTotalTokens = "omp.gen_ai.usage.total_tokens",
-	UsageServerSideTools = "omp.gen_ai.usage.server_tool_requests",
-	CostEstimatedUsd = "omp.gen_ai.cost.estimated_usd",
-	CostInputUsd = "omp.gen_ai.cost.input_usd",
-	CostOutputUsd = "omp.gen_ai.cost.output_usd",
-	CostUnavailableReason = "omp.gen_ai.cost.unavailable_reason",
-	ToolStatus = "omp.gen_ai.tool.status",
-	ToolCallIntent = "omp.gen_ai.tool.call.intent",
-	HandoffFromAgentName = "omp.gen_ai.handoff.from_agent.name",
-	HandoffFromAgentId = "omp.gen_ai.handoff.from_agent.id",
-	HandoffToAgentName = "omp.gen_ai.handoff.to_agent.name",
-	HandoffToAgentId = "omp.gen_ai.handoff.to_agent.id",
+export const enum ContinuumGenAIAttr {
+	AgentStepNumber = "continuum.gen_ai.agent.step.number",
+	AgentStepCount = "continuum.gen_ai.agent.step.count",
+	RequestReasoningEffort = "continuum.gen_ai.request.reasoning.effort",
+	RequestToolChoice = "continuum.gen_ai.request.tool.choice",
+	RequestAvailableTools = "continuum.gen_ai.request.available_tools",
+	RequestMessages = "continuum.gen_ai.request.messages",
+	ResponseText = "continuum.gen_ai.response.text",
+	ResponseToolCalls = "continuum.gen_ai.response.tool_calls",
+	ResponseUpstreamProvider = "continuum.gen_ai.response.upstream_provider",
+	UsageTotalTokens = "continuum.gen_ai.usage.total_tokens",
+	UsageServerSideTools = "continuum.gen_ai.usage.server_tool_requests",
+	CostEstimatedUsd = "continuum.gen_ai.cost.estimated_usd",
+	CostInputUsd = "continuum.gen_ai.cost.input_usd",
+	CostOutputUsd = "continuum.gen_ai.cost.output_usd",
+	CostUnavailableReason = "continuum.gen_ai.cost.unavailable_reason",
+	ToolStatus = "continuum.gen_ai.tool.status",
+	ToolCallIntent = "continuum.gen_ai.tool.call.intent",
+	HandoffFromAgentName = "continuum.gen_ai.handoff.from_agent.name",
+	HandoffFromAgentId = "continuum.gen_ai.handoff.from_agent.id",
+	HandoffToAgentName = "continuum.gen_ai.handoff.to_agent.name",
+	HandoffToAgentId = "continuum.gen_ai.handoff.to_agent.id",
 	// Marks chat spans emitted outside the agent loop (compaction, handoff, branch
 	// summary, image inspection, …). Lets dashboards split oneshot cost / latency
 	// from main-turn cost without overloading the semconv `gen_ai.operation.name`.
-	OneshotKind = "omp.gen_ai.oneshot.kind",
+	OneshotKind = "continuum.gen_ai.oneshot.kind",
 	// Gateway / proxy (LiteLLM, Helicone, Portkey, …) — populated when a known
 	// gateway header pattern is detected on the upstream response. The base
 	// `gen_ai.provider.name` continues to track the *upstream* provider (e.g.
 	// `anthropic`) that the gateway routed to.
-	GatewayName = "omp.gen_ai.gateway.name",
-	GatewayEndpoint = "omp.gen_ai.gateway.endpoint",
-	GatewayCallId = "omp.gen_ai.gateway.call_id",
-	GatewayRoutedTo = "omp.gen_ai.gateway.routed_to",
+	GatewayName = "continuum.gen_ai.gateway.name",
+	GatewayEndpoint = "continuum.gen_ai.gateway.endpoint",
+	GatewayCallId = "continuum.gen_ai.gateway.call_id",
+	GatewayRoutedTo = "continuum.gen_ai.gateway.routed_to",
 	/** Cloudflare AI Gateway response-cache status (`cf-aig-cache-status`), never prompt-cache. */
-	GatewayResponseCacheStatus = "omp.gen_ai.gateway.response_cache.status",
+	GatewayResponseCacheStatus = "continuum.gen_ai.gateway.response_cache.status",
 	/** Caller-level reason a judgment ran (`find`, `ttsr`, `judge_batch`, …). */
-	JudgmentPurpose = "omp.gen_ai.judgment.purpose",
+	JudgmentPurpose = "continuum.gen_ai.judgment.purpose",
 	/** Questions the caller asked in one judgment request. */
-	JudgmentQuestions = "omp.gen_ai.judgment.questions",
+	JudgmentQuestions = "continuum.gen_ai.judgment.questions",
 	/** Questions answered from the local judgment cache instead of the provider. */
-	JudgmentCachedQuestions = "omp.gen_ai.judgment.cached_questions",
+	JudgmentCachedQuestions = "continuum.gen_ai.judgment.cached_questions",
 }
 
 /** OTel general semconv keys stamped on every span. */
@@ -243,9 +243,9 @@ export interface CostEstimatorContext {
 
 /**
  * Cost estimator result.
- *   { usd: number }                — cost is known; emitted as omp.gen_ai.cost.estimated_usd
+ *   { usd: number }                — cost is known; emitted as continuum.gen_ai.cost.estimated_usd
  *   { unavailable: string }        — cost is intentionally unknown; emitted as
- *                                    omp.gen_ai.cost.unavailable_reason
+ *                                    continuum.gen_ai.cost.unavailable_reason
  *   undefined                      — no opinion; nothing emitted
  */
 export type CostEstimate =
@@ -294,7 +294,7 @@ export interface ChatUsageEvent {
 	 *
 	 * Use this to reconcile gateway-issued ids (e.g. `x-litellm-call-id`) with
 	 * downstream billing / spend dashboards. Known gateway patterns are also
-	 * auto-stamped on the chat span as `omp.gen_ai.gateway.*` attributes.
+	 * auto-stamped on the chat span as `continuum.gen_ai.gateway.*` attributes.
 	 */
 	readonly headers: Readonly<Record<string, string>> | undefined;
 }
@@ -791,7 +791,7 @@ export function startInvokeAgentSpan(telemetry: AgentTelemetry | undefined, mode
 /** Stamp the final step count on the `invoke_agent` span. */
 export function applyInvokeAgentFinish(span: Span | undefined, stepCount: number): void {
 	if (!span) return;
-	span.setAttribute(OmpGenAIAttr.AgentStepCount, stepCount);
+	span.setAttribute(ContinuumGenAIAttr.AgentStepCount, stepCount);
 }
 
 /**
@@ -848,7 +848,7 @@ export interface ChatRequestSnapshot {
 
 function buildChatRequestAttributes(stepNumber: number, request: ChatRequestSnapshot, model: Model): Attributes {
 	const attrs: Attributes = {
-		[OmpGenAIAttr.AgentStepNumber]: stepNumber,
+		[ContinuumGenAIAttr.AgentStepNumber]: stepNumber,
 		[GenAIAttr.OutputType]: "text",
 		[GenAIAttr.RequestStream]: true,
 	};
@@ -866,11 +866,11 @@ function buildChatRequestAttributes(stepNumber: number, request: ChatRequestSnap
 	if (request.serviceTier && shouldSendServiceTier(request.serviceTier, model)) {
 		attrs[OpenAIAttr.RequestServiceTier] = request.serviceTier;
 	}
-	if (request.reasoningEffort) attrs[OmpGenAIAttr.RequestReasoningEffort] = request.reasoningEffort;
+	if (request.reasoningEffort) attrs[ContinuumGenAIAttr.RequestReasoningEffort] = request.reasoningEffort;
 	const toolChoice = serializeToolChoice(request.toolChoice);
-	if (toolChoice) attrs[OmpGenAIAttr.RequestToolChoice] = toolChoice;
+	if (toolChoice) attrs[ContinuumGenAIAttr.RequestToolChoice] = toolChoice;
 	if (request.tools && request.tools.length > 0) {
-		attrs[OmpGenAIAttr.RequestAvailableTools] = request.tools.map(tool => tool.name);
+		attrs[ContinuumGenAIAttr.RequestAvailableTools] = request.tools.map(tool => tool.name);
 	}
 	return attrs;
 }
@@ -888,7 +888,7 @@ function serializeToolChoice(toolChoice: ToolChoice | undefined): string | undef
 
 function applyContentCaptureForRequest(telemetry: AgentTelemetry, span: Span, request: ChatRequestSnapshot): void {
 	const requestMessages = serializeRequestMessagesForTelemetry(telemetry, request);
-	if (requestMessages) span.setAttribute(OmpGenAIAttr.RequestMessages, requestMessages);
+	if (requestMessages) span.setAttribute(ContinuumGenAIAttr.RequestMessages, requestMessages);
 	if (telemetry.contentCapture !== "full") return;
 	const systemInstructions = serializeFullSystemInstructionsForTelemetry(request);
 	if (systemInstructions) span.setAttribute(GenAIAttr.SystemInstructions, systemInstructions);
@@ -898,9 +898,9 @@ function applyContentCaptureForRequest(telemetry: AgentTelemetry, span: Span, re
 
 function applyContentCaptureForResponse(telemetry: AgentTelemetry, span: Span, message: AssistantMessage): void {
 	const responseText = serializeResponseTextForTelemetry(telemetry, message);
-	if (responseText) span.setAttribute(OmpGenAIAttr.ResponseText, responseText);
+	if (responseText) span.setAttribute(ContinuumGenAIAttr.ResponseText, responseText);
 	const responseToolCalls = serializeResponseToolCallsForTelemetry(telemetry, message);
-	if (responseToolCalls) span.setAttribute(OmpGenAIAttr.ResponseToolCalls, responseToolCalls);
+	if (responseToolCalls) span.setAttribute(ContinuumGenAIAttr.ResponseToolCalls, responseToolCalls);
 	if (telemetry.contentCapture === "full") {
 		const outputMessages = serializeFullOutputMessagesForTelemetry(message);
 		if (outputMessages) span.setAttribute(GenAIAttr.OutputMessages, outputMessages);
@@ -1295,7 +1295,7 @@ function applyChatResponseAttributes(span: Span, message: AssistantMessage, requ
 	span.setAttribute(GenAIAttr.ResponseModel, promoted ? message.model : (message.upstreamModel ?? message.model));
 	if (message.responseId) span.setAttribute(GenAIAttr.ResponseId, message.responseId);
 	if (message.upstreamProvider) {
-		span.setAttribute(OmpGenAIAttr.ResponseUpstreamProvider, message.upstreamProvider);
+		span.setAttribute(ContinuumGenAIAttr.ResponseUpstreamProvider, message.upstreamProvider);
 	}
 	if (message.ttft != null) span.setAttribute(GenAIAttr.ResponseTimeToFirstChunk, message.ttft / 1000);
 	const finishReason = mapStopReason(message.stopReason);
@@ -1311,7 +1311,7 @@ function applyUsageAttributes(span: Span, usage: Usage | undefined): void {
 	span.setAttribute(GenAIAttr.UsageInputTokens, inputTokens);
 	span.setAttribute(GenAIAttr.UsageOutputTokens, outputTokens);
 	const total = usage.totalTokens ?? inputTokens + outputTokens;
-	span.setAttribute(OmpGenAIAttr.UsageTotalTokens, total);
+	span.setAttribute(ContinuumGenAIAttr.UsageTotalTokens, total);
 	if (usage.cacheRead != null) span.setAttribute(GenAIAttr.UsageCacheReadInputTokens, usage.cacheRead);
 	if (usage.cacheWrite != null) span.setAttribute(GenAIAttr.UsageCacheCreationInputTokens, usage.cacheWrite);
 	if (usage.reasoningTokens != null) {
@@ -1319,7 +1319,7 @@ function applyUsageAttributes(span: Span, usage: Usage | undefined): void {
 	}
 	if (usage.server) {
 		const sums = (usage.server.webSearch ?? 0) + (usage.server.webFetch ?? 0);
-		if (sums > 0) span.setAttribute(OmpGenAIAttr.UsageServerSideTools, sums);
+		if (sums > 0) span.setAttribute(ContinuumGenAIAttr.UsageServerSideTools, sums);
 	}
 }
 
@@ -1380,7 +1380,7 @@ export function detectGatewayFromHeaders(
 
 /**
  * Bounded Cloudflare AI Gateway response-cache statuses emitted on
- * {@link OmpGenAIAttr.GatewayResponseCacheStatus}. Distinct from provider
+ * {@link ContinuumGenAIAttr.GatewayResponseCacheStatus}. Distinct from provider
  * prompt-cache token counters (`gen_ai.usage.cache_*`).
  *
  * Cloudflare documents `HIT` / `MISS` on `cf-aig-cache-status`; `bypass` covers
@@ -1419,14 +1419,14 @@ function applyGatewayAttributes(
 ): void {
 	const gateway = detectGatewayFromHeaders(headers);
 	if (gateway) {
-		span.setAttribute(OmpGenAIAttr.GatewayName, gateway.name);
-		if (baseUrl) span.setAttribute(OmpGenAIAttr.GatewayEndpoint, baseUrl);
-		if (gateway.callId) span.setAttribute(OmpGenAIAttr.GatewayCallId, gateway.callId);
-		if (gateway.routedTo) span.setAttribute(OmpGenAIAttr.GatewayRoutedTo, gateway.routedTo);
+		span.setAttribute(ContinuumGenAIAttr.GatewayName, gateway.name);
+		if (baseUrl) span.setAttribute(ContinuumGenAIAttr.GatewayEndpoint, baseUrl);
+		if (gateway.callId) span.setAttribute(ContinuumGenAIAttr.GatewayCallId, gateway.callId);
+		if (gateway.routedTo) span.setAttribute(ContinuumGenAIAttr.GatewayRoutedTo, gateway.routedTo);
 	}
 	const responseCacheStatus = classifyGatewayResponseCacheStatus(headers);
 	if (responseCacheStatus) {
-		span.setAttribute(OmpGenAIAttr.GatewayResponseCacheStatus, responseCacheStatus);
+		span.setAttribute(ContinuumGenAIAttr.GatewayResponseCacheStatus, responseCacheStatus);
 	}
 }
 
@@ -1494,7 +1494,7 @@ function applyCostEstimateForUsage(
 	}
 	if (!result) return EMPTY_COST;
 	if ("unavailable" in result) {
-		span.setAttribute(OmpGenAIAttr.CostUnavailableReason, result.unavailable);
+		span.setAttribute(ContinuumGenAIAttr.CostUnavailableReason, result.unavailable);
 		const cost: AppliedCostEstimate = {
 			costUsd: undefined,
 			inputUsd: undefined,
@@ -1516,9 +1516,9 @@ function applyCostEstimateForUsage(
 		});
 		return cost;
 	}
-	span.setAttribute(OmpGenAIAttr.CostEstimatedUsd, result.usd);
-	if (result.inputUsd != null) span.setAttribute(OmpGenAIAttr.CostInputUsd, result.inputUsd);
-	if (result.outputUsd != null) span.setAttribute(OmpGenAIAttr.CostOutputUsd, result.outputUsd);
+	span.setAttribute(ContinuumGenAIAttr.CostEstimatedUsd, result.usd);
+	if (result.inputUsd != null) span.setAttribute(ContinuumGenAIAttr.CostInputUsd, result.inputUsd);
+	if (result.outputUsd != null) span.setAttribute(ContinuumGenAIAttr.CostOutputUsd, result.outputUsd);
 	const cost: AppliedCostEstimate = {
 		costUsd: result.usd,
 		inputUsd: result.inputUsd,
@@ -1692,7 +1692,7 @@ export async function recordManualChatTelemetry(
 		});
 	if (!span) return undefined;
 	if (options.span && options.attributes) span.setAttributes(options.attributes);
-	if (options.stepNumber != null) span.setAttribute(OmpGenAIAttr.AgentStepNumber, options.stepNumber);
+	if (options.stepNumber != null) span.setAttribute(ContinuumGenAIAttr.AgentStepNumber, options.stepNumber);
 	span.setAttribute(GenAIAttr.ResponseModel, options.responseModel ?? options.model.name);
 	if (options.responseId) span.setAttribute(GenAIAttr.ResponseId, options.responseId);
 	const finishReason = mapStopReason(options.finishReason);
@@ -1727,7 +1727,7 @@ export async function recordManualChatTelemetry(
 	}
 	if (options.responseText) {
 		const responseText = stringifyJsonAttribute(summarizeTelemetryTexts([options.responseText]));
-		if (responseText) span.setAttribute(OmpGenAIAttr.ResponseText, responseText);
+		if (responseText) span.setAttribute(ContinuumGenAIAttr.ResponseText, responseText);
 	}
 	if (options.responseToolCalls && options.responseToolCalls.length > 0) {
 		const calls = options.responseToolCalls.map(call => ({
@@ -1736,7 +1736,7 @@ export async function recordManualChatTelemetry(
 			input: summarizeTelemetryValue(call.input),
 		}));
 		const responseToolCalls = stringifyJsonAttribute(limitTelemetryToolCalls(calls));
-		if (responseToolCalls) span.setAttribute(OmpGenAIAttr.ResponseToolCalls, responseToolCalls);
+		if (responseToolCalls) span.setAttribute(ContinuumGenAIAttr.ResponseToolCalls, responseToolCalls);
 	}
 	applyTerminalStatus(span, options.finishReason, undefined);
 	if (options.endSpan ?? options.span === undefined) span.end();
@@ -1754,7 +1754,7 @@ export interface JudgmentTelemetryOptions {
 	readonly model: string;
 	/** Model that answered, when the provider resolves an alias (`jev-latest` → `jev-1.14.0`). */
 	readonly responseModel?: string;
-	/** Caller-level reason the judgment ran; stamped as {@link OmpGenAIAttr.JudgmentPurpose}. */
+	/** Caller-level reason the judgment ran; stamped as {@link ContinuumGenAIAttr.JudgmentPurpose}. */
 	readonly purpose: string;
 	/** Priced usage of this attempt — the same amount the session ledger bills. */
 	readonly usage: Usage;
@@ -1783,13 +1783,13 @@ export async function recordJudgmentTelemetry(
 	if (!telemetry) return;
 	const attributes: Attributes = {
 		[GenAIAttr.RequestModel]: options.model,
-		[OmpGenAIAttr.JudgmentPurpose]: options.purpose,
+		[ContinuumGenAIAttr.JudgmentPurpose]: options.purpose,
 	};
 	const provider = normalizeProviderName(telemetry, options.provider);
 	if (provider) attributes[GenAIAttr.ProviderName] = provider;
-	if (options.questions !== undefined) attributes[OmpGenAIAttr.JudgmentQuestions] = options.questions;
+	if (options.questions !== undefined) attributes[ContinuumGenAIAttr.JudgmentQuestions] = options.questions;
 	if (options.cachedQuestions !== undefined) {
-		attributes[OmpGenAIAttr.JudgmentCachedQuestions] = options.cachedQuestions;
+		attributes[ContinuumGenAIAttr.JudgmentCachedQuestions] = options.cachedQuestions;
 	}
 	const span = startSpan(telemetry, "judgment", `judgment ${options.model}`, {
 		spanKind: SPAN_KIND_CLIENT,
@@ -1803,9 +1803,9 @@ export async function recordJudgmentTelemetry(
 	if (finishReason) span.setAttribute(GenAIAttr.ResponseFinishReasons, [finishReason]);
 	applyUsageAttributes(span, options.usage);
 	const { cost } = options.usage;
-	span.setAttribute(OmpGenAIAttr.CostEstimatedUsd, cost.total);
-	span.setAttribute(OmpGenAIAttr.CostInputUsd, cost.input);
-	span.setAttribute(OmpGenAIAttr.CostOutputUsd, cost.output);
+	span.setAttribute(ContinuumGenAIAttr.CostEstimatedUsd, cost.total);
+	span.setAttribute(ContinuumGenAIAttr.CostInputUsd, cost.input);
+	span.setAttribute(ContinuumGenAIAttr.CostOutputUsd, cost.output);
 	if (options.usage.totalTokens > 0 || cost.total > 0) {
 		const applied: AppliedCostEstimate = {
 			costUsd: cost.total,
@@ -1854,7 +1854,7 @@ export interface InstrumentedChatSpanOptions {
 	/** Step index recorded on the span; defaults to `-1` for non-loop calls. */
 	readonly stepNumber?: number;
 	/**
-	 * Tag stamped onto `omp.gen_ai.oneshot.kind`. Values used by the agent:
+	 * Tag stamped onto `continuum.gen_ai.oneshot.kind`. Values used by the agent:
 	 * `compaction_summary`, `compaction_short_summary`, `compaction_turn_prefix`,
 	 * `handoff`, `branch_summary`, `image_question`, `skill_description`. Free-form
 	 * to allow callers outside this package to add new kinds without bumping the helper.
@@ -1864,7 +1864,7 @@ export interface InstrumentedChatSpanOptions {
 	readonly attributes?: Attributes;
 	/**
 	 * Override for the underlying {@link completeSimple} call. Defaults to
-	 * `completeSimple` from `@oh-my-pi/pi-ai`. Use to retain a test injection
+	 * `completeSimple` from `@swcstudio/continuum-ai`. Use to retain a test injection
 	 * seam while still going through the chat-span lifecycle.
 	 */
 	readonly completeImpl?: <TApi extends Api>(
@@ -1927,7 +1927,7 @@ export async function instrumentedCompleteSimple<TApi extends Api>(
 		},
 	});
 	if (chatSpan) {
-		if (oneshotKind) chatSpan.setAttribute(OmpGenAIAttr.OneshotKind, oneshotKind);
+		if (oneshotKind) chatSpan.setAttribute(ContinuumGenAIAttr.OneshotKind, oneshotKind);
 		if (span.attributes) chatSpan.setAttributes(span.attributes);
 	}
 
@@ -2104,7 +2104,7 @@ export function finishExecuteToolSpan(
 }
 
 /** Span attribute carrying the terminal {@link ToolStatus}. */
-export const EXECUTE_TOOL_STATUS_ATTR = OmpGenAIAttr.ToolStatus;
+export const EXECUTE_TOOL_STATUS_ATTR = ContinuumGenAIAttr.ToolStatus;
 
 /**
  * Mapping from non-ok {@link ToolStatus} values to the `error.type` attribute
@@ -2199,66 +2199,66 @@ export function fireOnRunEnd(telemetry: AgentTelemetry, summary: AgentRunSummary
 	}
 }
 
-/** Aggregate `omp.gen_ai.agent.*` attributes stamped on the `invoke_agent` span. */
-export const enum OmpGenAIAggregateAttr {
-	ChatsCount = "omp.gen_ai.agent.chats.count",
-	ChatsTotalLatencyMs = "omp.gen_ai.agent.chats.total_latency_ms",
-	ChatsStopReasonPrefix = "omp.gen_ai.agent.chats.stop_reason.",
-	ToolsCount = "omp.gen_ai.agent.tools.count",
-	ToolsOkCount = "omp.gen_ai.agent.tools.ok.count",
-	ToolsErrorCount = "omp.gen_ai.agent.tools.error.count",
-	ToolsSkippedCount = "omp.gen_ai.agent.tools.skipped.count",
-	ToolsBlockedCount = "omp.gen_ai.agent.tools.blocked.count",
-	ToolsTimeoutCount = "omp.gen_ai.agent.tools.timeout.count",
-	ToolsAbortedCount = "omp.gen_ai.agent.tools.aborted.count",
-	ToolsTotalLatencyMs = "omp.gen_ai.agent.tools.total_latency_ms",
-	ToolsInvoked = "omp.gen_ai.agent.tools.invoked",
-	ToolsAvailable = "omp.gen_ai.agent.tools.available",
-	ToolsUnused = "omp.gen_ai.agent.tools.unused",
-	UsageInputTokensTotal = "omp.gen_ai.agent.usage.input_tokens.total",
-	UsageOutputTokensTotal = "omp.gen_ai.agent.usage.output_tokens.total",
-	UsageCacheReadInputTokensTotal = "omp.gen_ai.agent.usage.cache_read.input_tokens.total",
-	UsageCacheCreationInputTokensTotal = "omp.gen_ai.agent.usage.cache_creation.input_tokens.total",
-	UsageReasoningOutputTokensTotal = "omp.gen_ai.agent.usage.reasoning.output_tokens.total",
-	UsageTotalTokensTotal = "omp.gen_ai.agent.usage.total_tokens.total",
-	CostEstimatedUsdTotal = "omp.gen_ai.agent.cost.estimated_usd.total",
-	ErrorsCount = "omp.gen_ai.agent.errors.count",
+/** Aggregate `continuum.gen_ai.agent.*` attributes stamped on the `invoke_agent` span. */
+export const enum ContinuumGenAIAggregateAttr {
+	ChatsCount = "continuum.gen_ai.agent.chats.count",
+	ChatsTotalLatencyMs = "continuum.gen_ai.agent.chats.total_latency_ms",
+	ChatsStopReasonPrefix = "continuum.gen_ai.agent.chats.stop_reason.",
+	ToolsCount = "continuum.gen_ai.agent.tools.count",
+	ToolsOkCount = "continuum.gen_ai.agent.tools.ok.count",
+	ToolsErrorCount = "continuum.gen_ai.agent.tools.error.count",
+	ToolsSkippedCount = "continuum.gen_ai.agent.tools.skipped.count",
+	ToolsBlockedCount = "continuum.gen_ai.agent.tools.blocked.count",
+	ToolsTimeoutCount = "continuum.gen_ai.agent.tools.timeout.count",
+	ToolsAbortedCount = "continuum.gen_ai.agent.tools.aborted.count",
+	ToolsTotalLatencyMs = "continuum.gen_ai.agent.tools.total_latency_ms",
+	ToolsInvoked = "continuum.gen_ai.agent.tools.invoked",
+	ToolsAvailable = "continuum.gen_ai.agent.tools.available",
+	ToolsUnused = "continuum.gen_ai.agent.tools.unused",
+	UsageInputTokensTotal = "continuum.gen_ai.agent.usage.input_tokens.total",
+	UsageOutputTokensTotal = "continuum.gen_ai.agent.usage.output_tokens.total",
+	UsageCacheReadInputTokensTotal = "continuum.gen_ai.agent.usage.cache_read.input_tokens.total",
+	UsageCacheCreationInputTokensTotal = "continuum.gen_ai.agent.usage.cache_creation.input_tokens.total",
+	UsageReasoningOutputTokensTotal = "continuum.gen_ai.agent.usage.reasoning.output_tokens.total",
+	UsageTotalTokensTotal = "continuum.gen_ai.agent.usage.total_tokens.total",
+	CostEstimatedUsdTotal = "continuum.gen_ai.agent.cost.estimated_usd.total",
+	ErrorsCount = "continuum.gen_ai.agent.errors.count",
 }
 
-/** Stamp the aggregate `omp.gen_ai.agent.*` attributes on the given span. */
+/** Stamp the aggregate `continuum.gen_ai.agent.*` attributes on the given span. */
 function applyAggregateAttributes(span: Span, summary: AgentRunSummary, coverage: AgentRunCoverage): void {
-	span.setAttribute(OmpGenAIAggregateAttr.ChatsCount, summary.chats.total);
-	span.setAttribute(OmpGenAIAggregateAttr.ChatsTotalLatencyMs, summary.chats.totalLatencyMs);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ChatsCount, summary.chats.total);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ChatsTotalLatencyMs, summary.chats.totalLatencyMs);
 	Object.entries(summary.chats.byStopReason).forEach(([reason, count]) => {
-		span.setAttribute(`${OmpGenAIAggregateAttr.ChatsStopReasonPrefix}${reason}.count`, count);
+		span.setAttribute(`${ContinuumGenAIAggregateAttr.ChatsStopReasonPrefix}${reason}.count`, count);
 	});
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsCount, summary.tools.total);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsOkCount, summary.tools.ok);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsErrorCount, summary.tools.error);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsSkippedCount, summary.tools.skipped);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsBlockedCount, summary.tools.blocked);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsTimeoutCount, summary.tools.timeout);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsAbortedCount, summary.tools.aborted);
-	span.setAttribute(OmpGenAIAggregateAttr.ToolsTotalLatencyMs, summary.tools.totalLatencyMs);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsCount, summary.tools.total);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsOkCount, summary.tools.ok);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsErrorCount, summary.tools.error);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsSkippedCount, summary.tools.skipped);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsBlockedCount, summary.tools.blocked);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsTimeoutCount, summary.tools.timeout);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsAbortedCount, summary.tools.aborted);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ToolsTotalLatencyMs, summary.tools.totalLatencyMs);
 	if (coverage.toolsInvoked.length > 0) {
-		span.setAttribute(OmpGenAIAggregateAttr.ToolsInvoked, [...coverage.toolsInvoked]);
+		span.setAttribute(ContinuumGenAIAggregateAttr.ToolsInvoked, [...coverage.toolsInvoked]);
 	}
 	if (coverage.toolsAvailable.length > 0) {
-		span.setAttribute(OmpGenAIAggregateAttr.ToolsAvailable, [...coverage.toolsAvailable]);
+		span.setAttribute(ContinuumGenAIAggregateAttr.ToolsAvailable, [...coverage.toolsAvailable]);
 	}
 	if (coverage.toolsUnused.length > 0) {
-		span.setAttribute(OmpGenAIAggregateAttr.ToolsUnused, [...coverage.toolsUnused]);
+		span.setAttribute(ContinuumGenAIAggregateAttr.ToolsUnused, [...coverage.toolsUnused]);
 	}
-	span.setAttribute(OmpGenAIAggregateAttr.UsageInputTokensTotal, summary.usage.inputTokens);
-	span.setAttribute(OmpGenAIAggregateAttr.UsageOutputTokensTotal, summary.usage.outputTokens);
-	span.setAttribute(OmpGenAIAggregateAttr.UsageCacheReadInputTokensTotal, summary.usage.cachedInputTokens);
-	span.setAttribute(OmpGenAIAggregateAttr.UsageCacheCreationInputTokensTotal, summary.usage.cacheWriteTokens);
-	span.setAttribute(OmpGenAIAggregateAttr.UsageReasoningOutputTokensTotal, summary.usage.reasoningOutputTokens);
-	span.setAttribute(OmpGenAIAggregateAttr.UsageTotalTokensTotal, summary.usage.totalTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageInputTokensTotal, summary.usage.inputTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageOutputTokensTotal, summary.usage.outputTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageCacheReadInputTokensTotal, summary.usage.cachedInputTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageCacheCreationInputTokensTotal, summary.usage.cacheWriteTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageReasoningOutputTokensTotal, summary.usage.reasoningOutputTokens);
+	span.setAttribute(ContinuumGenAIAggregateAttr.UsageTotalTokensTotal, summary.usage.totalTokens);
 	if (summary.cost.estimatedUsd > 0) {
-		span.setAttribute(OmpGenAIAggregateAttr.CostEstimatedUsdTotal, summary.cost.estimatedUsd);
+		span.setAttribute(ContinuumGenAIAggregateAttr.CostEstimatedUsdTotal, summary.cost.estimatedUsd);
 	}
-	span.setAttribute(OmpGenAIAggregateAttr.ErrorsCount, summary.errors.total);
+	span.setAttribute(ContinuumGenAIAggregateAttr.ErrorsCount, summary.errors.total);
 }
 
 /**
@@ -2294,10 +2294,10 @@ export function recordHandoff(
 	const attrs: Attributes = {};
 	const fromAgent = options.fromAgent ? normalizeAgentIdentity(telemetry, options.fromAgent) : undefined;
 	const toAgent = normalizeAgentIdentity(telemetry, options.toAgent);
-	if (fromAgent?.name) attrs[OmpGenAIAttr.HandoffFromAgentName] = fromAgent.name;
-	if (fromAgent?.id) attrs[OmpGenAIAttr.HandoffFromAgentId] = fromAgent.id;
-	if (toAgent.name) attrs[OmpGenAIAttr.HandoffToAgentName] = toAgent.name;
-	if (toAgent.id) attrs[OmpGenAIAttr.HandoffToAgentId] = toAgent.id;
+	if (fromAgent?.name) attrs[ContinuumGenAIAttr.HandoffFromAgentName] = fromAgent.name;
+	if (fromAgent?.id) attrs[ContinuumGenAIAttr.HandoffFromAgentId] = fromAgent.id;
+	if (toAgent.name) attrs[ContinuumGenAIAttr.HandoffToAgentName] = toAgent.name;
+	if (toAgent.id) attrs[ContinuumGenAIAttr.HandoffToAgentId] = toAgent.id;
 	const name = toAgent.name
 		? fromAgent?.name
 			? `handoff ${fromAgent.name} → ${toAgent.name}`

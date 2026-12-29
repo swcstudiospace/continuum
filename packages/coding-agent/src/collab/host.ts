@@ -11,8 +11,8 @@
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs/promises";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type {
 	BusChannel,
 	CollabUiRequest,
@@ -21,7 +21,7 @@ import type {
 	TranscriptFileIdentity,
 	AgentEvent as WireAgentEvent,
 	SessionEntry as WireSessionEntry,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { cfgContinueShortcuts } from "../modes/settings";
 import type { InteractiveModeContext } from "../modes/types";
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
@@ -71,7 +71,7 @@ import {
 	serializeReplicatedEntry,
 	serializeReplicatedEvent,
 } from "./replication-shrink";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 import {
 	type Break,
 	type Returned,
@@ -81,7 +81,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Events that change the footer state guests render. */
 const STATE_TRIGGER_EVENTS: Record<string, true> = {

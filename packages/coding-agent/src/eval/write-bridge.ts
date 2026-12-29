@@ -7,14 +7,14 @@
  * it to the agent instead of listing it as Unrecorded.
  */
 import * as path from "node:path";
-import { TouchSession } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { TouchSession } from "@swcstudio/continuum-natives";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { getFileChangePrivacy } from "../exec/file-change-privacy";
 import type { ToolSession } from "../tools";
 import { ToolError } from "../tools/tool-errors";
 import type { FileChange } from "../tools/file-changes";
 import { type CellTouchLog, recordEvalChange } from "./touch-log";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Synthetic bridge name reserved for the `write` helper across both runtimes. */
 export const EVAL_WRITE_BRIDGE_NAME = "__write__";

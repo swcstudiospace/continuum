@@ -50,7 +50,7 @@ impl Utility for Ifne {
 		// Probe stdin: one byte decides which mode acts. Check cancellation both
 		// before the potentially blocking read and after cancellation-induced EOF.
 		let mut first = [0u8; 1];
-		let got = match omp_continuum::unfold(|| {
+		let got = match continuum_kernel::unfold(|| {
 			if host.is_cancelled() {
 				return Some(std::ops::ControlFlow::Break(130));
 			}
@@ -186,7 +186,7 @@ fn copy_cancellable(
 		dst.write_all(&[byte]).map_err(CopyError::Io)?;
 	}
 	let mut buf = vec![0u8; CHUNK].into_boxed_slice();
-	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CopyError> {
+	return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CopyError> {
 		if cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(Err(CopyError::Cancelled)));
 		}

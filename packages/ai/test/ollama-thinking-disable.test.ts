@@ -1,13 +1,13 @@
 import { toolResult as replayedToolResult } from "./helpers/tai8";
 import { assistant as replayedAssistant } from "./helpers/tai7";
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, Context, Tool, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { type OllamaChatOptions, streamOllama } from "@oh-my-pi/pi-ai/providers/ollama";
-import { NON_VISION_IMAGE_PLACEHOLDER } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type { AssistantMessage, Context, Tool, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { type OllamaChatOptions, streamOllama } from "@swcstudio/continuum-ai/providers/ollama";
+import { NON_VISION_IMAGE_PLACEHOLDER } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { mockFetch } from "./helpers/fetch-mock";
 import { userContext } from "./helpers/tai8";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 interface OllamaChatMessagePayload {
 	thinking?: unknown;

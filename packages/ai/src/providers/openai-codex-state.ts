@@ -1,4 +1,4 @@
-import { CODEX_BASE_URL } from "@oh-my-pi/pi-catalog/wire/codex";
+import { CODEX_BASE_URL } from "@swcstudio/continuum-catalog/wire/codex";
 import type { CodexCompactionContext, Model, ProviderSessionState } from "../types";
 import type {
 	CodexProviderSessionState,
@@ -9,7 +9,7 @@ import type {
 import { isOpenAICodexWebSocketPreferred } from "./openai-codex-transport";
 import { releaseOpenAIEffortControlSession } from "./openai-configuration-update";
 import { normalizeOpenAIPromptCacheKey } from "./openai-shared";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const CODEX_PROVIDER_SESSION_STATE_KEY = "openai-codex-responses";
 

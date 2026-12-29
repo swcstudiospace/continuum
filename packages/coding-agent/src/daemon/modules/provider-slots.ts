@@ -1,7 +1,7 @@
 /**
  * `provider-slots` daemon module: the in-flight request limits
  * (`providers.maxInFlightRequests`, plus auth-declared plan caps) shared by
- * every omp process of a config root, served to pi-ai as its
+ * every continuum process of a config root, served to pi-ai as its
  * {@link ProviderSlotBroker}.
  *
  * One unit per config root (the tunnel key). A process attaches one tunnel
@@ -31,14 +31,14 @@
  * @example
  * configureProviderSlotBroker(new DaemonProviderSlots());
  */
-import { configureProviderSlotBroker, hasProviderSlotBroker } from "@oh-my-pi/pi-ai/stream";
-import type { ProviderSlotAcquireOptions, ProviderSlotBroker } from "@oh-my-pi/pi-ai/stream";
-import { getConfigRootDir, isBunTestRuntime, isRecord, logger, toError } from "@oh-my-pi/pi-utils";
+import { configureProviderSlotBroker, hasProviderSlotBroker } from "@swcstudio/continuum-ai/stream";
+import type { ProviderSlotAcquireOptions, ProviderSlotBroker } from "@swcstudio/continuum-ai/stream";
+import { getConfigRootDir, isBunTestRuntime, isRecord, logger, toError } from "@swcstudio/continuum-utils";
 import { lineReader } from "../../irc/mesh-protocol";
 import { daemonClient, openTunnel } from "../client";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Unit kind and `caps` key. */
 export const PROVIDER_SLOTS_KIND = "provider-slots";

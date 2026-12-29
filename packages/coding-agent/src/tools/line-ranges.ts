@@ -1,6 +1,6 @@
-import { LINE_RANGE_CHUNK_SOURCE } from "@oh-my-pi/pi-utils";
+import { LINE_RANGE_CHUNK_SOURCE } from "@swcstudio/continuum-utils";
 import { ToolError } from "./tool-errors";
-import { type Returned, BREAK, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Inclusive line range of one selector segment (`50-100`, `301-`, `50+10`); `endLine` undefined is open-ended. */
 export interface LineRange {

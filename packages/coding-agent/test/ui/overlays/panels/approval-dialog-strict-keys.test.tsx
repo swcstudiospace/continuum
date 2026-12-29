@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `tools.approvalKeys: strict`: Enter and the arrows never answer an approval
  * prompt, and Enter never sends (and so denies with) a composer draft.
  */
 import { describe, expect, it } from "bun:test";
-import { createRoot, type KeyEvent, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleKey } from "@oh-my-pi/pi-tui/dispatch";
+import { createRoot, type KeyEvent, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleKey } from "@swcstudio/continuum-tui/dispatch";
 import {
 	type ApprovalChoice,
 	ApprovalDialog,

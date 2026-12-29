@@ -6,7 +6,7 @@ import { parseHelpUrl } from "../tools/doc-topics";
 import { getEvalDocTopics } from "../tools/eval-doc-topics";
 import { getReadDocTopics } from "../tools/read-doc-topics";
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, SchemeSpec } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Handler for `help://<tool>/<topic>`: the reference docs a tool description
@@ -72,7 +72,7 @@ export class HelpProtocolHandler implements ProtocolHandler {
 			name === "read" && !session.getToolByName ? session.toolRegistry?.get(name) : session.getToolByName?.(name);
 		const topics = tool?.docTopics?.();
 		if (topics) return topics;
-		// Serve the built-in reference for undocumented overrides and standalone `omp read`,
+		// Serve the built-in reference for undocumented overrides and standalone `continuum read`,
 		// but not when the session's registry explicitly omits read.
 		if (name === "read" && this.urlReference && (tool || (!session.getToolByName && !session.toolRegistry))) {
 			return getReadDocTopics(session.settings, this.urlReference());

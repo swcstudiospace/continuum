@@ -1,5 +1,5 @@
 /**
- * omp — MV3 service worker.
+ * continuum — MV3 service worker.
  *
  * Wires the extension's parts together: the relay link through the native host (`worker/relay.ts`) whose RPCs drive
  * tabs through `chrome.debugger`, the page overlay host, the side panel hub and its request handlers, the
@@ -116,10 +116,10 @@ chrome.tabs.onRemoved.addListener(tabId => void forgetTab(tabId));
 
 // ---- lifecycle ----------------------------------------------------------------
 
-chrome.alarms.create("omp-relay-keepalive", { periodInMinutes: 0.5 });
+chrome.alarms.create("continuum-relay-keepalive", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(alarm => {
 	// Revives a reaped worker and reconnects a lost native port; a no-op while the relay serves this browser.
-	if (alarm.name === "omp-relay-keepalive") connectRelay();
+	if (alarm.name === "continuum-relay-keepalive") connectRelay();
 });
 
 connectRelay();

@@ -1,7 +1,7 @@
 import { maskNonProse } from "./markdown-prose";
 import { isLocalExecutionDraft } from "../../../extensibility/skill-tokens";
 import type { TypingWord } from "./typing-word";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Client-side gates shared by the prose assistants (macOS typo/autocorrect and

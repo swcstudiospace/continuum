@@ -1,7 +1,7 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { Model, NativeToolMarker } from "@oh-my-pi/pi-ai";
-import { modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { Model, NativeToolMarker } from "@swcstudio/continuum-ai";
+import { modelSupportsVideoRead } from "@swcstudio/continuum-ai/providers/openai-shared";
 import { formatDurationLong } from "../utils/video";
 import { executeVideoRead, MAX_VIDEO_INLINE_BYTES, probeVideoReadMetadata } from "../utils/video-read";
 import type { ToolSession } from "./registry";

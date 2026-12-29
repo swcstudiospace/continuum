@@ -5,10 +5,10 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import { isRecord } from "../../utils";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // Hosts verified to accept the same raw seat key (#13116). The key is sent to
 // the provider's default host, so a CLI bound elsewhere must not be adopted.

@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Signal, signal } from "@oh-my-pi/pi-tui";
+import { type Signal, signal } from "@swcstudio/continuum-tui";
 import "../../../src/ui/styles/composer/popup";
 import { mountLayer } from "../../helpers/layer-terminal";
 
@@ -19,8 +19,8 @@ function mountPopup(
 ) {
 	const popup = mountLayer(
 		() => (
-			<overlay key="complete" role="omp.autocomplete" term={{ columns: [12, 32], descriptionRows: 2, width }}>
-				<col role="omp.select">
+			<overlay key="complete" role="continuum.autocomplete" term={{ columns: [12, 32], descriptionRows: 2, width }}>
+				<col role="continuum.select">
 					<list key="list" max={{ lines: 10 }} selected={selected}>
 						{names.map(name => (
 							<item key={name} label={name} term={{ label: name, detail }} />

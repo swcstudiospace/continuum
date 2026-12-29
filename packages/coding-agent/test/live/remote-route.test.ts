@@ -1,32 +1,35 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
 import {
 	buildSessionClose,
 	type LiveClientMessage,
 	type LiveServerEvent,
-} from "@oh-my-pi/pi-coding-agent/live/protocol";
+} from "@swcstudio/continuum-coding-agent/live/protocol";
 import {
 	type RemoteAudioEndpoints,
 	type RemoteAudioHandlers,
 	type RemoteAudioLink,
 	type RemoteAudioState,
 	TspRemoteAudio,
-} from "@oh-my-pi/pi-coding-agent/live/remote-audio";
+} from "@swcstudio/continuum-coding-agent/live/remote-audio";
 import {
 	defaultLiveRoute,
 	type HostAudioDevices,
 	type LiveRoute,
 	liveDevicePickerItems,
 	liveRouteChange,
-} from "@oh-my-pi/pi-coding-agent/live/routes";
-import { liveModelPickerItems } from "@oh-my-pi/pi-coding-agent/live/models";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { LiveTransportOptions } from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import type { TspEvent, TspQuery, TspReply } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/live/routes";
+import { liveModelPickerItems } from "@swcstudio/continuum-coding-agent/live/models";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
+import type { LiveTransportOptions } from "@swcstudio/continuum-coding-agent/live/transport";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import type { TspEvent, TspQuery, TspReply } from "@swcstudio/continuum-wire";
 
 afterEach(() => {
 	vi.useRealTimers();

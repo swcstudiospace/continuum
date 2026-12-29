@@ -122,7 +122,7 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 		if rowsfirst {
 			let mut maxlines: i64 = 0;
 			tcols = cols / shortest.max(1);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if tcols <= ncols0 {
 					return Some(());
 				}
@@ -136,7 +136,7 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 				) = (0, 0, 0, 0, 0, 0);
 				maxlines = 0;
 				let mut count = num_i;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if count <= 0 {
 						return Some(());
 					}
@@ -182,13 +182,13 @@ fn layout(data: &[Vec<u8>], lens: &[i64], cols: i64, packed: bool, rowsfirst: bo
 			}
 		} else {
 			tlines = (totl + cols) / cols;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if tlines >= i64::try_from(nlines).unwrap_or(i64::MAX) {
 					return Some(());
 				}
 				let (mut nth, mut tline, mut width, mut maxlen): (usize, i64, i64, i64) = (0, 0, 0, 0);
 				tcols = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if nth >= num {
 						return Some(());
 					}
@@ -271,7 +271,7 @@ fn list_text(data: &[Vec<u8>], lens: &[i64], l: &Layout, rowsfirst: bool) -> Vec
 	(0..l.nlines).for_each(|line| {
 		let mut p = line;
 		let mut col = 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= data.len() {
 				return Some(());
 			}
@@ -591,7 +591,7 @@ fn on_key(zw: &mut Zw<'_, '_>, mut st: Named, got: Got) -> WResult {
 			if !st.typed.is_empty() {
 				st.curlist = false;
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if st.typed.is_empty() {
 					return Some(());
 				}

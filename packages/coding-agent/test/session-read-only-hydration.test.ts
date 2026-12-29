@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as path from "node:path";
-import type { UserMessage } from "@oh-my-pi/pi-ai";
-import { BlobStore } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import type { FileEntry, SessionMessageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { formatSessionHistoryMarkdown } from "@oh-my-pi/pi-coding-agent/session/session-history-format";
+import type { UserMessage } from "@swcstudio/continuum-ai";
+import { BlobStore } from "@swcstudio/continuum-coding-agent/session/blob-store";
+import type { FileEntry, SessionMessageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { formatSessionHistoryMarkdown } from "@swcstudio/continuum-coding-agent/session/session-history-format";
 import {
 	loadSessionMessagesReadOnly,
 	resolveBlobRefsInEntries,
-} from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { TempDir } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 
 const timestamp = new Date(0).toISOString();
 const header = { type: "session", version: 3, id: "session", timestamp, cwd: "/tmp" };

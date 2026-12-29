@@ -38,7 +38,7 @@ pub fn printf(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut i = 0;
 	let mut vname: Option<&[u8]> = None;
 	// `Break(None)` ends the options, `Break(Some(_))` fails the builtin.
-	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	let stopped = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let Some(a) = args.get(i) else {
 			return Ok(std::ops::ControlFlow::Break(None));
 		};
@@ -102,7 +102,7 @@ pub fn printf(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		cs,
 		point,
 	};
-	let status = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, Need> {
+	let status = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, Need> {
 		f.pass_start = f.out.len();
 		if let Err(st) = f.pass(format)? {
 			return Ok(std::ops::ControlFlow::Break(st));
@@ -191,7 +191,7 @@ impl<'x> Fmt<'x, '_, '_> {
 	/// One pass over the format; `Ok(Err(status))` stops `printf`.
 	fn pass(&mut self, fmt: &[u8]) -> Result<Step, Need> {
 		let mut i = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Need> {
 				if i >= fmt.len() {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -216,7 +216,7 @@ impl<'x> Fmt<'x, '_, '_> {
 					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let mut flags = Flags::default();
-				omp_continuum::unfold(|| match fmt.get(i) {
+				continuum_kernel::unfold(|| match fmt.get(i) {
 					Some(&flag) => {
 						match flag {
 							b'#' => flags.alt = true,
@@ -265,7 +265,7 @@ impl<'x> Fmt<'x, '_, '_> {
 					}
 				}
 				let mut long = false;
-				omp_continuum::unfold(|| match fmt.get(i) {
+				continuum_kernel::unfold(|| match fmt.get(i) {
 					Some(&modifier) => {
 						if !b"hjlLtz".contains(&modifier) {
 							return Some(());
@@ -563,7 +563,7 @@ impl<'x> Fmt<'x, '_, '_> {
 	/// `%b` argument expansion; `true` when `\c` ended it.
 	fn bexpand(&mut self, s: &[u8], out: &mut Vec<u8>) -> bool {
 		let mut i = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -606,7 +606,7 @@ impl<'x> Fmt<'x, '_, '_> {
 		let prec = self.str_prec(spec);
 		let mut end = 0;
 		let mut count = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(end < s.len() && prec.is_none_or(|p| count < p)) {
 				return Some(());
 			}
@@ -926,7 +926,7 @@ fn tescape(
 		b'0'..=b'7' => {
 			let mut value = u32::from(first - b'0');
 			let mut more = 2 + usize::from(value == 0 && for_b);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(more > 0 && matches!(text.get(used), Some(b'0'..=b'7'))) {
 					return Some(());
 				}
@@ -1001,7 +1001,7 @@ fn quote(s: &[u8], alt: bool, utf8: bool) -> Vec<u8> {
 fn backslash_quote(s: &[u8], utf8: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() * 2);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -1094,7 +1094,7 @@ const fn c_space(c: u8) -> bool {
 /// optional white space and sign.
 fn strtonum(s: &[u8]) -> Num {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && c_space(s[i])) {
 			return Some(());
 		}
@@ -1118,7 +1118,7 @@ fn strtonum(s: &[u8]) -> Num {
 	};
 	let mut j = start;
 	let mut mag: u128 = 0;
-	omp_continuum::unfold(|| match s.get(j).and_then(|&c| char::from(c).to_digit(radix)) {
+	continuum_kernel::unfold(|| match s.get(j).and_then(|&c| char::from(c).to_digit(radix)) {
 		Some(d) => {
 			mag = mag
 				.saturating_mul(u128::from(radix))
@@ -1138,7 +1138,7 @@ fn strtonum(s: &[u8]) -> Num {
 /// none) and whether it over- or underflowed (`ERANGE`).
 fn strtod(arg: &[u8]) -> (f64, usize, bool) {
 	let mut at = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at < arg.len() && c_space(arg[at])) {
 			return Some(());
 		}
@@ -1220,7 +1220,7 @@ fn hex_float(text: &[u8]) -> (f64, usize) {
 	let mut exp: i64 = 0;
 	let mut at = 0;
 	let mut seen_point = false;
-	omp_continuum::unfold(|| match text.get(at) {
+	continuum_kernel::unfold(|| match text.get(at) {
 		Some(&byte) => {
 			if byte == b'.' && !seen_point {
 				seen_point = true;
@@ -1263,7 +1263,7 @@ fn hex_float(text: &[u8]) -> (f64, usize) {
 	}
 	let mut value = mant as f64;
 	let mut left = exp.clamp(-3000, 3000) as i32;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if left <= 0 {
 			return Some(());
 		}
@@ -1272,7 +1272,7 @@ fn hex_float(text: &[u8]) -> (f64, usize) {
 		left -= step;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if left >= 0 {
 			return Some(());
 		}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { all, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { getSettingDef } from "@oh-my-pi/pi-coding-agent/config/settings-defs";
+import { all, lookup } from "@swcstudio/continuum-coding-agent/config/registry";
+import { getSettingDef } from "@swcstudio/continuum-coding-agent/config/settings-defs";
 import { createSettingsHost } from "../src/config/settings-ui";
 import { runConfig, runConfigJson, useTempAgentDir } from "./helpers/ucodingagen22";
 
@@ -30,7 +30,7 @@ describe("credential settings", () => {
 /** Drives the real `config list` so both output branches are exercised, not just the classification. */
 describe("config list output", () => {
 	const SECRET = "credential-value-not-for-output";
-	useTempAgentDir("omp-config-credentials-");
+	useTempAgentDir("continuum-config-credentials-");
 	const set = (key: string, value: string) => runConfig({ action: "set", key, value, flags: { json: true } });
 	const lists = async () => ({
 		human: await runConfig({ action: "list", flags: {} }),

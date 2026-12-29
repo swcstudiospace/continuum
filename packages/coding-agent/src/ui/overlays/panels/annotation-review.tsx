@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The annotation review sheet: for a diff, the file rail (totals over the
  * changed files) beside the current file's head and its lines (text: its
@@ -6,15 +6,15 @@
  * whole-text notes leading); the note composer or the note chooser docked
  * under the lines; a footer of key hints, Cancel and the actions.
  *
- * The terminal draws it as one box (role look `omp.annotationReview`)
+ * The terminal draws it as one box (role look `continuum.annotationReview`)
  * driven by keys: see {@link AnnotationReviewModel}.
  */
-import { computed, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { computed, type JSXNode, type KeyEvent, type UiNode } from "@swcstudio/continuum-tui";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { ReviewDiffFile } from "../../../extensibility/custom-commands/bundled/annotate/annotation-types";
 import "../../styles/panels/annotation-review";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import { statusText } from "./annotation-review-frame";
 import {
 	type AnnotationReviewModel,
@@ -26,7 +26,7 @@ import {
 } from "./annotation-review-model";
 import { ActionButton, feedNoteEditor, type KeycapHint, KeycapHints } from "./common";
 import type { SheetAttributes } from "../sheet";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type FileStatus = "added" | "deleted" | "renamed" | "modified";
 const STATUS: Record<FileStatus, { readonly icon: string; readonly tone?: TspTone }> = {
@@ -68,7 +68,7 @@ export function annotationReviewSheet(model: AnnotationReviewModel): SheetAttrib
 				.split("`")
 				.flatMap((part, index) => (part ? [{ s: index % 2 === 1 ? "code" : "muted", t: part }] : []));
 	return {
-		role: source ? "omp.overlay.annotateText" : "omp.overlay.codeReview",
+		role: source ? "continuum.overlay.annotateText" : "continuum.overlay.codeReview",
 		anchor: "center",
 		size: "full",
 		head: [{ t: source ? "Annotate text" : "Code review" }, ...subtitle],
@@ -86,7 +86,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 			actions={{ click: "select", dblclick: "activate" }}
 			empty={[{ s: "muted", t: model.textSource ? "This text is empty" : "Nothing to review" }]}
 			max={() => ({ lines: model.nativeBodyRows() })}
-			role={model.textSource ? "omp.review.text" : "omp.review.diff"}
+			role={model.textSource ? "continuum.review.text" : "continuum.review.diff"}
 			selected={() => {
 				rev();
 				const count = model.textSource ? model.textLines.length : model.currentSourceRows().length;
@@ -112,7 +112,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 			icon="pen"
 			disabled
 			tone="warning"
-			role="omp.review.note"
+			role="continuum.review.note"
 		/>
 	);
 
@@ -210,14 +210,16 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 	};
 
 	const head = () => (
-		<row key="head" role="omp.review.head" gap="sm" align="center">
+		<row key="head" role="continuum.review.head" gap="sm" align="center">
 			{() => {
 				rev();
 				if (model.textSource) {
 					const count = model.textNotes.length;
 					return [
 						<text grow={1} wrap="none" spans={[{ t: plural(model.textLines.length, "line") }]} />,
-						count > 0 && <text role="omp.review.count" wrap="none" spans={[{ t: plural(count, "note") }]} />,
+						count > 0 && (
+							<text role="continuum.review.count" wrap="none" spans={[{ t: plural(count, "note") }]} />
+						),
 					];
 				}
 				const file = model.currentFile();
@@ -238,7 +240,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 					<text truncate="middle" min={{ w: 0 }} spans={[{ s: "path", t: statusText(fileLabel(file)) }]} />,
 					what && (
 						<text
-							role="omp.review.status"
+							role="continuum.review.status"
 							tone={STATUS[status].tone}
 							truncate="end"
 							min={{ w: 0 }}
@@ -246,7 +248,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 						/>
 					),
 					<spacer grow={1} />,
-					count > 0 && <text role="omp.review.count" wrap="none" spans={[{ t: plural(count, "note") }]} />,
+					count > 0 && <text role="continuum.review.count" wrap="none" spans={[{ t: plural(count, "note") }]} />,
 					!file.isBinary && <text wrap="none" spans={changeSpans(file.linesAdded, file.linesRemoved)} />,
 				];
 			}}
@@ -254,8 +256,8 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 	);
 
 	const rail = () => (
-		<col key="rail" role="omp.review.rail">
-			<row key="total" role="omp.review.total" gap="sm" align="center">
+		<col key="rail" role="continuum.review.rail">
+			<row key="total" role="continuum.review.total" gap="sm" align="center">
 				{() => {
 					rev();
 					let added = 0;
@@ -267,7 +269,11 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 					return [
 						<text grow={1} wrap="none" spans={[{ t: plural(model.files.length, "file") }]} />,
 						model.notes.length > 0 && (
-							<text role="omp.review.count" wrap="none" spans={[{ t: plural(model.notes.length, "note") }]} />
+							<text
+								role="continuum.review.count"
+								wrap="none"
+								spans={[{ t: plural(model.notes.length, "note") }]}
+							/>
 						),
 						<text wrap="none" spans={changeSpans(added, removed)} />,
 					];
@@ -278,7 +284,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 				actions={{ click: "select", dblclick: "activate" }}
 				empty={[{ s: "muted", t: "No files" }]}
 				max={() => ({ lines: model.nativeBodyRows() })}
-				role="omp.review.files"
+				role="continuum.review.files"
 				selected={() => (rev(), model.files.length > 0 ? `f${model.fileIndex}` : null)}
 				tone={() => (rev(), model.focus === "files" && !editing() ? "accent" : undefined)}
 			>
@@ -319,7 +325,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 		switch (composerMode()) {
 			case "chooser":
 				return (
-					<col key="chooser" role="omp.review.composer">
+					<col key="chooser" role="continuum.review.composer">
 						<text key="caption" spans={[{ s: "strong", t: "Edit which note?" }]} />
 						<list
 							key="chooser"
@@ -362,9 +368,9 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 				);
 			case "note":
 				return (
-					<col key="composer" role="omp.review.composer">
+					<col key="composer" role="continuum.review.composer">
 						<text key="caption" truncate="end" spans={() => (rev(), captionSpans())} />
-						<col role="omp.field">
+						<col role="continuum.field">
 							<editor
 								key="input"
 								text={() => (rev(), model.draft.text)}
@@ -437,7 +443,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 	);
 
 	const footer = () => (
-		<row key="actions" role="omp.actions" gap="sm" align="center">
+		<row key="actions" role="continuum.actions" gap="sm" align="center">
 			<KeycapHints nodeKey="hints" hints={hints} />
 			<ActionButton id="close" label="Cancel" title="Cancel  esc" keys={["escape"]} />
 			<ActionButton
@@ -464,7 +470,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 	);
 
 	const pane = () => (
-		<col key="pane" role="omp.review.pane" grow={1} min={{ w: 0 }}>
+		<col key="pane" role="continuum.review.pane" grow={1} min={{ w: 0 }}>
 			{head()}
 			{lines()}
 			{() => composer()}
@@ -479,7 +485,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 
 	const root = (
 		<col
-			term={() => ({ role: "omp.annotationReview", review: model, rev: rev() })}
+			term={() => ({ role: "continuum.annotationReview", review: model, rev: rev() })}
 			onKey={onKey}
 			onPaste={paste => {
 				feedNoteEditor(model, root, { paste });
@@ -496,7 +502,7 @@ export function AnnotationReview(props: { readonly model: AnnotationReviewModel 
 			{model.textSource ? (
 				pane()
 			) : (
-				<row key="split" role="omp.review.split">
+				<row key="split" role="continuum.review.split">
 					{rail()}
 					{pane()}
 				</row>

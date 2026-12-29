@@ -9,8 +9,8 @@
  * blank cells without visible decoration are ignored, and so are the
  * invisible parts of a space's style (its foreground, weight and slant).
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One terminal cell. A wide grapheme fills its first cell; the cells it covers hold `""`. */
 export interface Cell {

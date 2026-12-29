@@ -16,7 +16,7 @@ import {
 	type ChoiceQuestion,
 	type ImageContent,
 	judgeQuestions,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import { sessionJudge } from "../../eval/judgment-bridge";
 import { judgeAnswersBoxes, judgeGateOpen, nativeJudgeRejection } from "../../judgment";
 import questionFile from "../../prompts/judge/act.json" with { type: "json" };
@@ -31,7 +31,7 @@ import {
 	unresolvedLookAlikes,
 	withinParent,
 } from "./candidates";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const QUESTIONS = judgeQuestions(questionFile);
 

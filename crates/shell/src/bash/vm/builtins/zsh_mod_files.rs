@@ -264,7 +264,7 @@ fn octal(s: &[u8]) -> Option<u32> {
 		_ => false,
 	};
 	let mut v: u32 = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(&c) = s.get(i)
 			&& (b'0'..=b'7').contains(&c)
 		{
@@ -336,15 +336,15 @@ fn mkdir(
 				return Ok(());
 			}
 			let mut i = root;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
-				omp_continuum::unfold(|| {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+				continuum_kernel::unfold(|| {
 					if path.get(i) != Some(&b'/') {
 						return Some(());
 					}
 					i += 1;
 					None
 				});
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < path.len() && path[i] != b'/') {
 						return Some(());
 					}
@@ -374,7 +374,7 @@ fn mkdir(
 fn trim_to_root(arg: &[u8], windows: bool) -> (&[u8], usize) {
 	let root = root_len(arg, windows);
 	let mut end = arg.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > root && arg[end - 1] == b'/') {
 			return Some(());
 		}
@@ -397,7 +397,7 @@ fn domkdir(
 	let rpath = host_path(ctx, path);
 	let mut err = None;
 	if let std::ops::ControlFlow::Break(Some(value)) =
-		omp_continuum::try_each(0..8, |_| -> Result<std::ops::ControlFlow<_>, Need> {
+		continuum_kernel::try_each(0..8, |_| -> Result<std::ops::ControlFlow<_>, Need> {
 			let e = match q.op(FsReq::Mkdir { path: rpath.clone(), mode })? {
 				Ok(()) => return Ok(std::ops::ControlFlow::Break(Some(Ok(0)))),
 				Err(e) => e,
@@ -488,7 +488,7 @@ impl Recursive<'_, '_> {
 	/// zsh `recursivecmd`.
 	fn run(&mut self, ctx: &mut Ctx<'_, '_>, safe: bool, args: &[BString]) -> Result<i32, Need> {
 		let mut err = 0;
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(args),
 			|arg| -> Result<std::ops::ControlFlow<_>, Need> {
 				if err & 2 != 0 {
@@ -577,7 +577,7 @@ impl Recursive<'_, '_> {
 				err = 1;
 			},
 			Ok(names) => {
-				let _ = omp_continuum::try_each(
+				let _ = continuum_kernel::try_each(
 					IntoIterator::into_iter(names),
 					|name| -> Result<std::ops::ControlFlow<_>, Need> {
 						if err & 2 != 0 {
@@ -725,7 +725,7 @@ fn safe_split(arg: &[u8]) -> Option<(BString, BString)> {
 	let mut rp = arg.to_vec();
 	let mut s = rp.iter().rposition(|&c| c == b'/')?;
 	if s + 1 == rp.len() {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(s > 0 && rp[s] == b'/') {
 				return Some(());
 			}
@@ -733,7 +733,7 @@ fn safe_split(arg: &[u8]) -> Option<(BString, BString)> {
 			s -= 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(s > 0 && rp[s] != b'/') {
 				return Some(());
 			}

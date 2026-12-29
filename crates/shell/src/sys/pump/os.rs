@@ -283,10 +283,10 @@ mod imp {
 		/// A channel over a new FIFO in `dir`.
 		pub(in crate::sys::pump) fn fifo(dir: &Path) -> io::Result<(OsPipe, Self)> {
 			static SEQ: AtomicU32 = AtomicU32::new(0);
-			let path = match omp_continuum::try_unfold(
+			let path = match continuum_kernel::try_unfold(
 				|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-					let path = dir.join(format!("omp-feed-{}-{seq}", std::process::id()));
+					let path = dir.join(format!("continuum-feed-{}-{seq}", std::process::id()));
 					let name = CString::new(path.as_os_str().as_bytes())?;
 					// SAFETY: `name` is NUL-terminated.
 					if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } == 0 {
@@ -330,7 +330,7 @@ mod imp {
 		/// do not wait.
 		pub fn recall(&mut self, _pipe: Option<&OsPipe>, _waker: &Waker) -> Poll<Vec<u8>> {
 			let mut back = Vec::new();
-			omp_continuum::unfold(|| match waiting(&self.read) {
+			continuum_kernel::unfold(|| match waiting(&self.read) {
 				Ok(n @ 1..) => {
 					if self.reader.is_none() {
 						self.reader = open(&self.path, fs::OpenOptions::new().read(true)).ok();
@@ -429,7 +429,7 @@ mod imp {
 		mut op: impl FnMut() -> io::Result<usize>,
 	) -> Poll<io::Result<usize>> {
 		let mut registered = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			match op() {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => return None,
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => {},
@@ -878,9 +878,9 @@ mod imp {
 	impl Bridge {
 		/// Drive the instances' connects, keeping [`SPARE`] listening.
 		fn poll_listen(&mut self, cx: &Context<'_>) -> io::Result<()> {
-			return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let mut i = 0;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(i < self.listeners.len()) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -921,7 +921,7 @@ mod imp {
 
 		/// The child reads: the newest connection still open once settled.
 		fn poll_write(&mut self, cx: &Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
-			return omp_continuum::unfold(|| {
+			return continuum_kernel::unfold(|| {
 				if let Some(end) = &mut self.chosen {
 					return Some(end.poll_write(cx, data));
 				}
@@ -1134,7 +1134,7 @@ mod imp {
 			}
 			// Closing discards a write still in flight, so the read, or a child
 			// ahead of it, must have it first.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pipe.as_ref().is_some_and(|p| p.0.unread())) {
 					return Some(());
 				}
@@ -1143,7 +1143,7 @@ mod imp {
 			});
 			// Ends every read that waits.
 			drop(pipe);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.is_reading(TURN)) {
 					return Some(());
 				}
@@ -1428,7 +1428,7 @@ mod imp {
 		}
 
 		pub fn poll_read(&mut self, cx: &Context<'_>, out: &mut [u8]) -> Poll<io::Result<usize>> {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.start < self.end {
 					let n = out.len().min(self.end - self.start);
 					let (start, end) = (self.start, self.start + n);
@@ -1463,7 +1463,7 @@ mod imp {
 
 		/// Wait for the write in flight; a partial one is resubmitted.
 		fn poll_settle(&mut self, cx: &Context<'_>) -> Poll<io::Result<()>> {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let Inflight::Writing { len } = self.inflight else {
 					return Some(Poll::Ready(Ok(())));
 				};

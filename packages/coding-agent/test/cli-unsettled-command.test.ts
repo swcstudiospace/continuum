@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { isolatedCliEnv } from "./helpers/Ucodingagen29";
 
 // #12441: a drained event loop with a pending command must not report success.
@@ -67,7 +67,7 @@ async function runConfigSet(tempDir: TempDir, settingsInit: SettingsInitMode): P
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 	]);
-	return { exitCode, stdout, stderr, configPath: path.join(home, ".omp", "agent", "config.yml") };
+	return { exitCode, stdout, stderr, configPath: path.join(home, ".continuum", "agent", "config.yml") };
 }
 
 // Each case cold-starts the CLI graph in a child process; the budget covers that transpile.
@@ -75,7 +75,7 @@ describe("one-shot CLI command settlement", () => {
 	it.each(["real", "resume-after-drain"] as const)(
 		"writes config and exits 0 (%s)",
 		async mode => {
-			using tempDir = TempDir.createSync("omp-cli-settled-");
+			using tempDir = TempDir.createSync("continuum-cli-settled-");
 			const run = await runConfigSet(tempDir, mode);
 			expect(run.exitCode, run.stderr).toBe(0);
 			expect(run.stdout).toContain("Set collab.autoStart = control");
@@ -88,7 +88,7 @@ describe("one-shot CLI command settlement", () => {
 	);
 
 	it("exits 1 with a diagnostic when a command never settles", async () => {
-		using tempDir = TempDir.createSync("omp-cli-unsettled-");
+		using tempDir = TempDir.createSync("continuum-cli-unsettled-");
 		const run = await runConfigSet(tempDir, "stall");
 		expect(run.exitCode, run.stderr).toBe(1);
 		expect(run.stderr).toContain(`\`continuum config\` ${DIAGNOSTIC}`);
@@ -98,7 +98,7 @@ describe("one-shot CLI command settlement", () => {
 	}, 30_000);
 
 	it("keeps an explicit exit's code when the loop resumed after a premature beforeExit", async () => {
-		using tempDir = TempDir.createSync("omp-cli-exited-");
+		using tempDir = TempDir.createSync("continuum-cli-exited-");
 		const run = await runConfigSet(tempDir, "exit-after-drain");
 
 		expect(run.exitCode, run.stderr).toBe(0);

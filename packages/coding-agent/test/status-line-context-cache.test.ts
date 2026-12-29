@@ -10,9 +10,9 @@
  * previously froze large sessions.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { ContextUsage } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
-import type { StatusLineSettings } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
+import type { ContextUsage } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { statusLineHost } from "@swcstudio/continuum-coding-agent/modes/status-line-host";
+import type { StatusLineSettings } from "@swcstudio/continuum-coding-agent/ui/status/facts";
 import {
 	disposeStatusLines,
 	flushStatus,

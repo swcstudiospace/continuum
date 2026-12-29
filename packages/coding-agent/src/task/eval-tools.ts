@@ -1,6 +1,6 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { isRecord } from "@swcstudio/continuum-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { EvalKernelNotRunningError } from "../eval/executor-base";
 import { invokeJsTool } from "../eval/js/context-manager";
 import { resolveJsKernelIdentity } from "../eval/js";
@@ -13,7 +13,7 @@ import { ToolError } from "../tools/tool-errors";
 import { schemaDeclaresIntentField } from "../utils/tool-schema";
 
 import { cfgEvalToolsEnabled } from "../eval/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface EvalToolQueryResult {
 	tools: EvalToolDescriptor[];

@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $ } from "bun";
-import { BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const GENERATED_FILE = path.join("src", "embedded-client.generated.txt");
 const DIST_CLIENT_DIR = path.join("dist", "client");
@@ -85,7 +85,7 @@ function normalizeTarMetadata(bytes: Uint8Array): void {
 	}
 }
 
-/** Build a byte-stable gzip archive of a directory for embedding in the OMP binary. */
+/** Build a byte-stable gzip archive of a directory for embedding in the CONTINUUM binary. */
 export async function buildArchiveBase64(dir: string): Promise<string> {
 	const files = await collectFiles(dir);
 	const entries: Record<string, Uint8Array> = {};

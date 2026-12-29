@@ -1,4 +1,4 @@
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
+import { countTokens, Encoding } from "@swcstudio/continuum-natives";
 import { CONNECTION_URL_PASSWORD_RE, CREDENTIAL_PATTERNS } from "./patterns";
 import {
 	type Break,
@@ -8,7 +8,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface DetectedSecretSpan {
 	readonly start: number;

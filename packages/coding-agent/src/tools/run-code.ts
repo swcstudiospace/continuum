@@ -1,5 +1,5 @@
 import { ToolError } from "./tool-errors";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const NON_SERIALIZABLE_RUN_ARGUMENT = "Run argument is not JSON-serializable; pass plain data";
 
@@ -31,7 +31,7 @@ export function compileRunFunction(source: string): unknown {
 interface RunArgFold<T> {
 	undefined: T;
 	hole: T;
-	/** `{__omp_fn: source}` and `{__omp_re: {source, flags?}}` markers. */
+	/** `{__continuum_fn: source}` and `{__continuum_re: {source, flags?}}` markers. */
 	fn(source: string): T;
 	re(source: string, flags: string): T;
 	array(items: T[]): T;
@@ -41,7 +41,7 @@ interface RunArgFold<T> {
 
 /**
  * Markers nest inside options (`requests({filter: /x/})`), so containers fold member by member.
- * `{__omp_lit: object}` is a plain object the prelude found already shaped like a marker (page
+ * `{__continuum_lit: object}` is a plain object the prelude found already shaped like a marker (page
  * data can be): its members fold as data, and the object itself is never read as a marker.
  */
 function foldRunArg<T>(input: unknown, fold: RunArgFold<T>, seen: Set<object>): T {
@@ -49,10 +49,10 @@ function foldRunArg<T>(input: unknown, fold: RunArgFold<T>, seen: Set<object>): 
 	let value = input;
 	if (isPlainObject(value)) {
 		const keys = Reflect.ownKeys(value);
-		if (keys.length === 1 && keys[0] === "__omp_fn" && typeof value.__omp_fn === "string")
-			return fold.fn(value.__omp_fn);
-		if (keys.length === 1 && keys[0] === "__omp_re") {
-			const re = value.__omp_re;
+		if (keys.length === 1 && keys[0] === "__continuum_fn" && typeof value.__continuum_fn === "string")
+			return fold.fn(value.__continuum_fn);
+		if (keys.length === 1 && keys[0] === "__continuum_re") {
+			const re = value.__continuum_re;
 			if (
 				isPlainObject(re) &&
 				typeof re.source === "string" &&
@@ -60,7 +60,8 @@ function foldRunArg<T>(input: unknown, fold: RunArgFold<T>, seen: Set<object>): 
 			)
 				return fold.re(re.source, re.flags ?? "");
 		}
-		if (keys.length === 1 && keys[0] === "__omp_lit" && isPlainObject(value.__omp_lit)) value = value.__omp_lit;
+		if (keys.length === 1 && keys[0] === "__continuum_lit" && isPlainObject(value.__continuum_lit))
+			value = value.__continuum_lit;
 	}
 	if (!isPlainObject(value) && !Array.isArray(value)) return fold.leaf(value);
 	if (seen.has(value)) throw new ToolError(NON_SERIALIZABLE_RUN_ARGUMENT);

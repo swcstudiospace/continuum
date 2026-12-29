@@ -1,5 +1,5 @@
 /** Base64 payload and media type decoded from a data URI. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface DecodedDataUri {
 	data: string;

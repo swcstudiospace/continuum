@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Agent } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import {
 	type BashPtyOptions,
@@ -17,7 +17,7 @@ import type { BashExecutionMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
 
 import { cfgToolsMaxTimeout } from "../tools/settings";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Destination that owns a bash result after a session or branch transition. */
 export type BashAppendDestination =

@@ -285,132 +285,135 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 	let mut words = args.iter();
 	let mut retval = 0;
 	// `Break(None)` ends the job words, `Break(Some(_))` returns at once.
-	let stopped_early = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
-		let word = if first.is_some() { None } else { words.next() };
-		if first.is_none() && word.is_none() {
-			return Ok(std::ops::ControlFlow::Break(None));
-		}
-		if func != JobFunc::Jobs && ctx.vp.jobs.iter().any(|j| j.origin == JobOrigin::Parent) {
-			ctx.usage("can't manipulate jobs in subshell");
-			return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
-		}
-		let job = match (first.take(), word) {
-			(Some(n), _) => Some(n),
-			(None, Some(w)) => getjob(ctx, w, posix),
-			(None, None) => None,
-		};
-		let Some(job) = job else {
-			retval = 127;
-			return Ok(std::ops::ControlFlow::Break(None));
-		};
-		let stopped = ctx
-			.vp
-			.jobs
-			.get(job)
-			.is_some_and(|j| matches!(j.state, JobState::Stopped(_)));
-		// `AUTO_CONTINUE`: a stopped job is put in the background, then
-		// disowned.
-		let f = if autocontinue && func == JobFunc::Disown && stopped {
-			JobFunc::Bg
-		} else {
-			func
-		};
-		match f {
-			JobFunc::Fg | JobFunc::Bg => {
-				// It runs in the shell this one was forked from.
-				if ctx.vp.jobs.get(job).is_some_and(|j| !j.own()) {
-					ctx.usage("can't manipulate jobs in subshell");
-					return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
-				}
-				if f == JobFunc::Bg && !stopped {
-					ctx.usage("job already in background");
-					return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
-				}
-				let Some(j) = ctx.vp.jobs.get_mut(job) else {
-					return Ok(std::ops::ControlFlow::Continue(()));
-				};
-				let (id, vpid, os_pid, wd) = (j.id, j.vpid, j.os_pid, j.wd.clone());
-				j.notified = true;
-				if stopped {
-					j.state = JobState::Running;
-					if f == JobFunc::Bg {
-						// `$!` names the job's last process.
-						ctx.vp.last_bg = LastBg::new(vpid);
-						if let Some(pid) = os_pid {
-							ctx.vp.last_bg.set_os(pid);
+	let stopped_early =
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+			let word = if first.is_some() { None } else { words.next() };
+			if first.is_none() && word.is_none() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			if func != JobFunc::Jobs && ctx.vp.jobs.iter().any(|j| j.origin == JobOrigin::Parent) {
+				ctx.usage("can't manipulate jobs in subshell");
+				return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
+			}
+			let job = match (first.take(), word) {
+				(Some(n), _) => Some(n),
+				(None, Some(w)) => getjob(ctx, w, posix),
+				(None, None) => None,
+			};
+			let Some(job) = job else {
+				retval = 127;
+				return Ok(std::ops::ControlFlow::Break(None));
+			};
+			let stopped = ctx
+				.vp
+				.jobs
+				.get(job)
+				.is_some_and(|j| matches!(j.state, JobState::Stopped(_)));
+			// `AUTO_CONTINUE`: a stopped job is put in the background, then
+			// disowned.
+			let f = if autocontinue && func == JobFunc::Disown && stopped {
+				JobFunc::Bg
+			} else {
+				func
+			};
+			match f {
+				JobFunc::Fg | JobFunc::Bg => {
+					// It runs in the shell this one was forked from.
+					if ctx.vp.jobs.get(job).is_some_and(|j| !j.own()) {
+						ctx.usage("can't manipulate jobs in subshell");
+						return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
+					}
+					if f == JobFunc::Bg && !stopped {
+						ctx.usage("job already in background");
+						return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
+					}
+					let Some(j) = ctx.vp.jobs.get_mut(job) else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					let (id, vpid, os_pid, wd) = (j.id, j.vpid, j.os_pid, j.wd.clone());
+					j.notified = true;
+					if stopped {
+						j.state = JobState::Running;
+						if f == JobFunc::Bg {
+							// `$!` names the job's last process.
+							ctx.vp.last_bg = LastBg::new(vpid);
+							if let Some(pid) = os_pid {
+								ctx.vp.last_bg.set_os(pid);
+							}
 						}
 					}
-				}
-				// Shuffle the current and previous jobs.
-				let jobs = &mut ctx.vp.jobs;
-				if jobs.current == Some(job) {
-					jobs.current = jobs.previous;
-					jobs.previous = if f == JobFunc::Bg { None } else { Some(job) };
-				}
-				if jobs.previous == Some(job) || jobs.previous.is_none() {
-					ctx.vp.jobs.previous = jobctl::zsh_prevjob(ctx.vp);
-				}
-				if ctx.vp.jobs.current.is_none() {
-					ctx.vp.jobs.current = ctx.vp.jobs.previous;
-					ctx.vp.jobs.previous = jobctl::zsh_prevjob(ctx.vp);
-				}
-				// zsh `printjob(…, 3)` prints only under job control.
-				if jobbing {
-					let platform = ctx.k.engine.config().platform;
-					let how = JobLine {
-						pid:     lng & 1 != 0,
-						leader:  false,
-						conted:  stopped,
-						thisfmt: false,
-					};
-					if let Some(line) = jobctl::format_job(ctx.vp, job, how, platform) {
-						jobctl::notice(ctx.k, ctx.vp, &line);
+					// Shuffle the current and previous jobs.
+					let jobs = &mut ctx.vp.jobs;
+					if jobs.current == Some(job) {
+						jobs.current = jobs.previous;
+						jobs.previous = if f == JobFunc::Bg { None } else { Some(job) };
 					}
-				}
-				if f == JobFunc::Fg {
-					if wd != ctx.vp.cwd {
-						let mut out = b"(pwd : ".to_vec();
-						out.extend_from_slice(&printdir(ctx, &wd)?);
-						out.extend_from_slice(b")\n");
-						jobctl::notice(ctx.k, ctx.vp, &out);
+					if jobs.previous == Some(job) || jobs.previous.is_none() {
+						ctx.vp.jobs.previous = jobctl::zsh_prevjob(ctx.vp);
 					}
-					jobctl::give_terminal(ctx.k, ctx.cx, vpid);
-				}
-				if stopped {
-					ControlHandle(ctx.k.ctl.clone()).signal(SigTarget::Job(id), Signal::Cont);
-				}
-				if f == JobFunc::Fg {
-					let wait = Wait {
-						children: vec![vpid],
-						all:      false,
-						any:      false,
-						into:     None,
-						force:    false,
-					};
-					return Ok(std::ops::ControlFlow::Break(Some(Outcome {
-						status:  0,
-						control: Control::Wait(wait),
-					})));
-				}
-				if func == JobFunc::Disown {
+					if ctx.vp.jobs.current.is_none() {
+						ctx.vp.jobs.current = ctx.vp.jobs.previous;
+						ctx.vp.jobs.previous = jobctl::zsh_prevjob(ctx.vp);
+					}
+					// zsh `printjob(…, 3)` prints only under job control.
+					if jobbing {
+						let platform = ctx.k.engine.config().platform;
+						let how = JobLine {
+							pid:     lng & 1 != 0,
+							leader:  false,
+							conted:  stopped,
+							thisfmt: false,
+						};
+						if let Some(line) = jobctl::format_job(ctx.vp, job, how, platform) {
+							jobctl::notice(ctx.k, ctx.vp, &line);
+						}
+					}
+					if f == JobFunc::Fg {
+						if wd != ctx.vp.cwd {
+							let mut out = b"(pwd : ".to_vec();
+							out.extend_from_slice(&printdir(ctx, &wd)?);
+							out.extend_from_slice(b")\n");
+							jobctl::notice(ctx.k, ctx.vp, &out);
+						}
+						jobctl::give_terminal(ctx.k, ctx.cx, vpid);
+					}
+					if stopped {
+						ControlHandle(ctx.k.ctl.clone()).signal(SigTarget::Job(id), Signal::Cont);
+					}
+					if f == JobFunc::Fg {
+						let wait = Wait {
+							children: vec![vpid],
+							all:      false,
+							any:      false,
+							into:     None,
+							force:    false,
+						};
+						return Ok(std::ops::ControlFlow::Break(Some(Outcome {
+							status:  0,
+							control: Control::Wait(wait),
+						})));
+					}
+					if func == JobFunc::Disown {
+						delete(ctx.vp, job);
+					}
+				},
+				JobFunc::Jobs => print_listed(ctx, job, lng)?,
+				JobFunc::Disown => {
+					if stopped {
+						let pid = ctx
+							.vp
+							.jobs
+							.get(job)
+							.map_or(0, |j| jobctl::group(ctx.k, j.vpid).unwrap_or_else(|| j.pid()));
+						ctx.usage(format!(
+							"warning: job is suspended, use `kill -CONT -{pid}' to resume"
+						));
+					}
 					delete(ctx.vp, job);
-				}
-			},
-			JobFunc::Jobs => print_listed(ctx, job, lng)?,
-			JobFunc::Disown => {
-				if stopped {
-					let pid = ctx
-						.vp
-						.jobs
-						.get(job)
-						.map_or(0, |j| jobctl::group(ctx.k, j.vpid).unwrap_or_else(|| j.pid()));
-					ctx.usage(format!("warning: job is suspended, use `kill -CONT -{pid}' to resume"));
-				}
-				delete(ctx.vp, job);
-			},
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	if let Some(outcome) = stopped_early {
 		return Ok(outcome);
 	}

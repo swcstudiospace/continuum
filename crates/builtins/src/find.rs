@@ -171,7 +171,7 @@ pub mod matchers {
 			path::{Path, PathBuf},
 		};
 
-		use omp_vfs::{FileKind, Metadata};
+		use continuum_vfs::{FileKind, Metadata};
 		use tokio::sync::OnceCell;
 
 		use super::Follow;
@@ -204,8 +204,8 @@ pub mod matchers {
 			}
 		}
 
-		impl From<omp_vfs::FileType> for FileType {
-			fn from(t: omp_vfs::FileType) -> Self {
+		impl From<continuum_vfs::FileType> for FileType {
+			fn from(t: continuum_vfs::FileType) -> Self {
 				match t.kind() {
 					FileKind::Dir => Self::Directory,
 					FileKind::File => Self::Regular,
@@ -330,7 +330,7 @@ pub mod matchers {
 		pub struct WalkEntry {
 			/// Filesystem that owns `path`; every probe of this entry goes through it.
 			/// Shared by the entries of a walk.
-			fs:      std::sync::Arc<omp_vfs::Fs>,
+			fs:      std::sync::Arc<continuum_vfs::Fs>,
 			/// Filesystem path for this entry.
 			path:    PathBuf,
 			/// Depth below the traversal root.
@@ -354,7 +354,7 @@ pub mod matchers {
 		impl WalkEntry {
 			/// Create a new WalkEntry for a specific file of `fs`.
 			pub fn new(
-				fs: std::sync::Arc<omp_vfs::Fs>,
+				fs: std::sync::Arc<continuum_vfs::Fs>,
 				path: impl Into<PathBuf>,
 				depth: usize,
 				follow: Follow,
@@ -370,19 +370,19 @@ pub mod matchers {
 			/// listings report every reparse point as a symlink, which needs the
 			/// stat to tell.
 			#[must_use]
-			pub fn with_listed_type(mut self, file_type: omp_xfs::FileType) -> Self {
+			pub fn with_listed_type(mut self, file_type: continuum_xfs::FileType) -> Self {
 				if !self.follow() {
 					self.known_type = match file_type {
-						omp_xfs::FileType::File => Some(FileType::Regular),
-						omp_xfs::FileType::Dir => Some(FileType::Directory),
-						omp_xfs::FileType::Symlink => None,
+						continuum_xfs::FileType::File => Some(FileType::Regular),
+						continuum_xfs::FileType::Dir => Some(FileType::Directory),
+						continuum_xfs::FileType::Symlink => None,
 					};
 				}
 				self
 			}
 
 			/// Get the filesystem this entry lives on.
-			pub fn fs(&self) -> &omp_vfs::Fs {
+			pub fn fs(&self) -> &continuum_vfs::Fs {
 				&self.fs
 			}
 
@@ -407,7 +407,7 @@ pub mod matchers {
 			pub fn set_display_root(&mut self, operand: &Path, resolved_root: &Path) {
 				let display = match self.path().strip_prefix(resolved_root) {
 					Ok(rel) if rel.is_empty() => operand.to_path_buf(),
-					Ok(rel) => omp_vfs::join_path(operand, rel),
+					Ok(rel) => continuum_vfs::join_path(operand, rel),
 					Err(_) => return,
 				};
 				self.display = Some(forward_slash_display(&display).unwrap_or(display));
@@ -423,12 +423,12 @@ pub mod matchers {
 					use std::os::unix::ffi::OsStrExt;
 					let (path, root) = (self.path.as_os_str().as_bytes(), resolved_root.as_os_str().as_bytes());
 					if let Some(rest) = path.strip_prefix(root)
-						&& !omp_vfs::is_virtual_path(&self.path)
+						&& !continuum_vfs::is_virtual_path(&self.path)
 						&& !rel.is_empty()
 						&& ((root.ends_with(b"/") && rest == rel)
 							|| (rest.first() == Some(&b'/') && &rest[1..] == rel))
 					{
-						self.display = Some(omp_vfs::join_path(operand, Path::new(OsStr::from_bytes(rel))));
+						self.display = Some(continuum_vfs::join_path(operand, Path::new(OsStr::from_bytes(rel))));
 						return;
 					}
 				}
@@ -439,8 +439,8 @@ pub mod matchers {
 			/// Get the name of this entry.
 			pub fn file_name(&self) -> Cow<'_, OsStr> {
 				// A URL root such as `scheme://` names itself, like `/`; URL names decode once.
-				if omp_vfs::is_virtual_path(&self.path) {
-					return omp_vfs::file_name(&self.path).unwrap_or(Cow::Borrowed(self.path.as_os_str()));
+				if continuum_vfs::is_virtual_path(&self.path) {
+					return continuum_vfs::file_name(&self.path).unwrap_or(Cow::Borrowed(self.path.as_os_str()));
 				}
 				// The name after the last `/`, unless that is empty, `.` or `..`,
 				// which the components below resolve.
@@ -560,7 +560,7 @@ pub mod matchers {
 
 		/// `{}` replacement for `-execdir`: the entry name relative to its parent.
 		fn execdir_arg(path: &Path) -> PathBuf {
-			match omp_vfs::file_name(path) {
+			match continuum_vfs::file_name(path) {
 				Some(name) => Path::new(".").join(name),
 				None => Path::new(".").join(path),
 			}
@@ -570,7 +570,7 @@ pub mod matchers {
 		/// current directory. Provider directories are fine: builtins run there,
 		/// and the shell refuses external programs with its own diagnostic.
 		fn execdir_dir(path: &Path) -> Option<&Path> {
-			match omp_vfs::parent_path(path) {
+			match continuum_vfs::parent_path(path) {
 				// Root paths like "/" have no parent.  Run them from the root to match GNU
 				// find.
 				None => Some(path),
@@ -810,7 +810,7 @@ pub mod matchers {
 		use std::sync::PoisonError;
 		use std::{io, io::Write, path::Path, sync::Mutex};
 
-		use omp_vfs::Metadata;
+		use continuum_vfs::Metadata;
 
 		use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -831,7 +831,7 @@ pub mod matchers {
 		/// Returns an error if the mount table or provider filesystem information
 		/// could not be read, or `Unsupported` when the provider has no type name.
 		pub async fn file_system_type(
-			fs: &omp_vfs::Fs,
+			fs: &continuum_vfs::Fs,
 			path: &Path,
 			meta: &Metadata,
 			cache: &Cache,
@@ -845,14 +845,14 @@ pub mod matchers {
 			fs.stat_fs(path)
 				.await?
 				.fs_type_name
-				.ok_or_else(|| omp_vfs::unsupported("filesystem type name"))
+				.ok_or_else(|| continuum_vfs::unsupported("filesystem type name"))
 		}
 
 		#[cfg(unix)]
 		fn native_file_system_type(meta: &Metadata, cache: &Cache) -> io::Result<String> {
 			let dev_id = meta
 				.dev()
-				.ok_or_else(|| omp_vfs::unsupported("device id"))?
+				.ok_or_else(|| continuum_vfs::unsupported("device id"))?
 				.to_string();
 
 			if let Some((cached_dev, fs_type)) = cache
@@ -987,7 +987,7 @@ pub mod matchers {
 				next = chars.next();
 			}
 
-			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match next {
+			continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match next {
 				Some(ch) => {
 				expr.push(ch);
 
@@ -1046,7 +1046,7 @@ pub mod matchers {
 			let mut regex = String::new();
 
 			let mut chars = pattern.chars();
-			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match chars.next() {
+			continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match chars.next() {
 				Some(ch) => {
 				// https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_13
 				match ch {
@@ -1166,7 +1166,7 @@ pub mod matchers {
 
 		#[cfg(unix)]
 		use nix::unistd::Group;
-		use omp_vfs::Metadata;
+		use continuum_vfs::Metadata;
 
 		use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
 
@@ -1346,7 +1346,7 @@ pub mod matchers {
 			/// place. If the nth sub-matcher returns false, then we immediately return
 			/// and don't make any further calls.
 			fn eval_pure(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> Option<bool> {
-				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
+				if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
 					if !matcher.eval_pure(dir_entry, matcher_io)? {
 						return Some(std::ops::ControlFlow::Break(Some(Some(false))));
 					}
@@ -1362,7 +1362,7 @@ pub mod matchers {
 			}
 
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(matcher) = matchers.next() else {
 						return std::ops::ControlFlow::Break(true);
 					};
@@ -1385,7 +1385,7 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1396,7 +1396,7 @@ pub mod matchers {
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1451,7 +1451,7 @@ pub mod matchers {
 			/// place. If the nth sub-matcher returns true, then we immediately return
 			/// and don't make any further calls.
 			fn eval_pure(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> Option<bool> {
-				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
+				if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(IntoIterator::into_iter(&self.submatchers), |matcher| -> Option<std::ops::ControlFlow<_>> {
 					if matcher.eval_pure(dir_entry, matcher_io)? {
 						return Some(std::ops::ControlFlow::Break(Some(Some(true))));
 					}
@@ -1467,7 +1467,7 @@ pub mod matchers {
 			}
 
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(matcher) = matchers.next() else {
 						return std::ops::ControlFlow::Break(false);
 					};
@@ -1490,7 +1490,7 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1501,7 +1501,7 @@ pub mod matchers {
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1577,7 +1577,7 @@ pub mod matchers {
 			/// Calls matches on all submatcher objects, with no short-circuiting.
 			/// Returns the result of the call to the final submatcher
 			async fn matches(&self, dir_entry: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io, false), |(mut matchers, matcher_io, rc)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io, false), |(mut matchers, matcher_io, rc)| async move {
 					let Some(matcher) = matchers.next() else {
 						return std::ops::ControlFlow::Break(rc);
 					};
@@ -1598,7 +1598,7 @@ pub mod matchers {
 			}
 
 			async fn finished_dir(&self, dir: &Path, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1609,7 +1609,7 @@ pub mod matchers {
 			}
 
 			async fn finished(&self, matcher_io: &mut MatcherIO) {
-				omp_continuum::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
+				continuum_kernel::drive((self.submatchers.iter(), matcher_io), |(mut matchers, matcher_io)| async move {
 					let Some(m) = matchers.next() else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -1759,7 +1759,7 @@ pub mod matchers {
 		use std::io::Write;
 
 		use jiff::tz::TimeZone;
-		use omp_vfs::{File, Metadata};
+		use continuum_vfs::{File, Metadata};
 
 		use super::{Matcher, MatcherIO, WalkEntry, format_time_in_zone, write_output};
 
@@ -2124,7 +2124,7 @@ pub mod matchers {
 
 		impl PermMatcher {
 			#[cfg(unix)]
-			fn check(&self, metadata: &omp_vfs::Metadata) -> bool {
+			fn check(&self, metadata: &continuum_vfs::Metadata) -> bool {
 				let pattern = if metadata.is_dir() {
 					self.dir_pattern
 				} else {
@@ -2188,7 +2188,7 @@ pub mod matchers {
 
 		use std::io::Write;
 
-		use omp_vfs::File;
+		use continuum_vfs::File;
 
 		use super::{Matcher, MatcherIO, WalkEntry, write_output};
 
@@ -2275,7 +2275,7 @@ pub mod matchers {
 
 		use chrono::format::StrftimeItems;
 		use jiff::tz::TimeZone;
-		use omp_vfs::{File, Metadata};
+		use continuum_vfs::{File, Metadata};
 
 		use super::{FileType, Matcher, MatcherIO, WalkEntry, WalkError, format_time_in_zone, fs, write_output};
 
@@ -2475,7 +2475,7 @@ pub mod matchers {
 				let start = self.string;
 				let mut digits = 0;
 
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.front().is_ok_and(|c| c.is_ascii_digit())) {
 						return Some(());
 					}
@@ -2515,7 +2515,7 @@ pub mod matchers {
 
 			fn parse_format_specifier(&mut self) -> Result<FormatComponent, Box<dyn Error>> {
 				let mut justify = Justify::Right;
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
 					match self.front()? {
 						' ' => (),
 						'-' => justify = Justify::Left,
@@ -2574,7 +2574,7 @@ pub mod matchers {
 			pub fn parse(&mut self) -> Result<FormatString, Box<dyn Error>> {
 				let mut components = vec![];
 
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> { match self.string.find(['%', '\\']) {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> { match self.string.find(['%', '\\']) {
 					Some(i) => {
 					if i > 0 {
 						// safe to unwrap: i is an index into the string, so it cannot
@@ -2621,7 +2621,7 @@ pub mod matchers {
 			(0..file_info.depth()).for_each(|_| {
 				// safe to unwrap: the file's depth should never be longer than its path
 				// (...right?).
-				path = omp_vfs::parent_path(path).unwrap();
+				path = continuum_vfs::parent_path(path).unwrap();
 			});
 			path
 		}
@@ -2692,7 +2692,7 @@ pub mod matchers {
 
 				FormatDirective::Device => meta()?
 					.dev()
-					.ok_or_else(|| omp_vfs::unsupported("device id"))?
+					.ok_or_else(|| continuum_vfs::unsupported("device id"))?
 					.to_string()
 					.into(),
 
@@ -2702,7 +2702,7 @@ pub mod matchers {
 				// - "." also returns "."
 				// - ".." returns "." (???)
 				// These are all (thankfully) documented on the find(1) man page.
-				FormatDirective::Dirname => match omp_vfs::parent_path(file_info.display_path()) {
+				FormatDirective::Dirname => match continuum_vfs::parent_path(file_info.display_path()) {
 					None => "".into(),
 					Some(p) if p == "/" => "".into(),
 					Some(p) if p.is_empty() => ".".into(),
@@ -2716,7 +2716,7 @@ pub mod matchers {
 				},
 
 				FormatDirective::Group { as_name } => {
-					let gid = meta()?.gid().ok_or_else(|| omp_vfs::unsupported("group id"))?;
+					let gid = meta()?.gid().ok_or_else(|| continuum_vfs::unsupported("group id"))?;
 					#[cfg(unix)]
 					if *as_name {
 						return Ok(uucore::entries::gid2grp(gid)
@@ -2832,7 +2832,7 @@ pub mod matchers {
 				.into(),
 
 				FormatDirective::User { as_name } => {
-					let uid = meta()?.uid().ok_or_else(|| omp_vfs::unsupported("user id"))?;
+					let uid = meta()?.uid().ok_or_else(|| continuum_vfs::unsupported("user id"))?;
 					#[cfg(unix)]
 					if *as_name {
 						return Ok(uucore::entries::uid2usr(uid)
@@ -2887,7 +2887,7 @@ pub mod matchers {
 				let deps = matcher_io.deps;
 				let file = self.output_file.as_ref();
 				let components = (self.format.components.iter(), Vec::<u8>::new());
-				let buffer = omp_continuum::drive(components, |(mut components, mut buffer)| async move {
+				let buffer = continuum_kernel::drive(components, |(mut components, mut buffer)| async move {
 					let Some(component) = components.next() else {
 						return std::ops::ControlFlow::Break(Ok(buffer));
 					};
@@ -3164,7 +3164,7 @@ pub mod matchers {
 
 		use std::{error::Error, path::Path};
 
-		use omp_vfs::FileId;
+		use continuum_vfs::FileId;
 
 		use super::{Follow, Matcher, MatcherIO, WalkEntry, WalkError};
 		use crate::host::Host;
@@ -3175,7 +3175,7 @@ pub mod matchers {
 
 		/// Gets the file identity, possibly following symlinks, but falling back on
 		/// broken links.
-		async fn get_file_id(fs: &omp_vfs::Fs, path: &Path, follow: bool) -> Result<FileId, WalkError> {
+		async fn get_file_id(fs: &continuum_vfs::Fs, path: &Path, follow: bool) -> Result<FileId, WalkError> {
 			if follow {
 				match fs.file_id(path, true).await.map_err(WalkError::from) {
 					Ok(id) => return Ok(id),
@@ -3296,7 +3296,7 @@ pub mod matchers {
 				Ok(Self { unit: suffix_string.parse()?, value_to_match })
 			}
 
-			fn check(&self, metadata: &omp_vfs::Metadata) -> bool {
+			fn check(&self, metadata: &continuum_vfs::Metadata) -> bool {
 				self
 					.value_to_match
 					.matches(byte_size_to_unit_size(self.unit, metadata.len()))
@@ -3404,7 +3404,7 @@ pub mod matchers {
 		};
 
 		use jiff::{Timestamp, tz::TimeZone};
-		use omp_vfs::Metadata;
+		use continuum_vfs::Metadata;
 
 		use super::{ComparableValue, Follow, Matcher, MatcherIO, WalkEntry};
 		use crate::host::Host;
@@ -3794,7 +3794,7 @@ pub mod matchers {
 
 		fn parse(type_string: &str) -> Result<Vec<FileType>, Box<dyn Error>> {
 			let mut file_types = Vec::new();
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(type_string.split(','), |part| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(type_string.split(','), |part| -> Result<std::ops::ControlFlow<_>, Box<dyn Error>> {
 				if part.is_empty() {
 					return Ok(std::ops::ControlFlow::Break(Err(From::from(format!("Unrecognised type argument {type_string}")))));
 				}
@@ -3894,7 +3894,7 @@ pub mod matchers {
 				Self { uid }
 			}
 
-			fn check(&self, metadata: Option<&omp_vfs::Metadata>) -> bool {
+			fn check(&self, metadata: Option<&continuum_vfs::Metadata>) -> bool {
 				metadata
 					.and_then(|metadata| metadata.uid())
 					.is_some_and(|uid| self.uid.matches(uid.into()))
@@ -3967,7 +3967,7 @@ pub mod matchers {
 	use ::regex::Regex;
 	use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
 	pub use entry::{FileType, WalkEntry, WalkError};
-	use omp_vfs::{File, Metadata};
+	use continuum_vfs::{File, Metadata};
 	use fs::FileSystemMatcher;
 	use ls::Ls;
 
@@ -4131,7 +4131,7 @@ pub mod matchers {
 		/// Get metadata for a path from the command line.
 		pub async fn root_metadata(
 			self,
-			fs: &omp_vfs::Fs,
+			fs: &continuum_vfs::Fs,
 			path: impl AsRef<Path>,
 		) -> Result<Metadata, WalkError> {
 			self.metadata_at_depth(fs, path, 0).await
@@ -4140,7 +4140,7 @@ pub mod matchers {
 		/// Get metadata for a path, following symlinks as necessary.
 		pub async fn metadata_at_depth(
 			self,
-			fs: &omp_vfs::Fs,
+			fs: &continuum_vfs::Fs,
 			path: impl AsRef<Path>,
 			depth: usize,
 		) -> Result<Metadata, WalkError> {
@@ -4420,7 +4420,7 @@ pub mod matchers {
 		let bytes = line.as_bytes();
 		if let Some(digit) = bytes.iter().position(u8::is_ascii_digit) {
 			let mut start = digit;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(start > digit.saturating_sub(2) && matches!(bytes[start - 1], b'+' | b'-')) {
 					return Some(());
 				}
@@ -4572,7 +4572,7 @@ pub mod matchers {
 		let i = arg_index;
 		let invert_next_matcher = false;
 		let parsing = (i, invert_next_matcher, regex_type, top_level_matcher, expecting_bracket, &mut *config, &mut *host);
-		let (closed, i, top_level_matcher, expecting_bracket) = omp_continuum::drive(
+		let (closed, i, top_level_matcher, expecting_bracket) = continuum_kernel::drive(
 			parsing,
 			|(mut i, mut invert_next_matcher, mut regex_type, mut top_level_matcher, mut expecting_bracket, config, host)| async move {
 				if i >= args.len() {
@@ -4750,7 +4750,7 @@ pub mod matchers {
 						"-empty" => Some(EmptyMatcher::new().into_box()),
 						"-exec" | "-execdir" => {
 							let mut arg_index = i + 1;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(arg_index < args.len()
 								&& args[arg_index] != ";"
 								&& (args[arg_index - 1] != "{}" || args[arg_index] != "+")) {
@@ -5190,7 +5190,7 @@ pub struct Config {
 	allow_root:        bool,
 	files0_argument:   Option<String>,
 	/// `-fprint`/`-fprintf`/`-fprint0`/`-fls` outputs, closed after the search.
-	output_files:      Vec<(String, omp_vfs::File)>,
+	output_files:      Vec<(String, continuum_vfs::File)>,
 }
 
 impl Default for Config {
@@ -5204,7 +5204,7 @@ impl Default for Config {
 			help_requested:    false,
 			version_requested: false,
 			today_start:       false,
-			// Directory information and traversal are handled by omp_xfs,
+			// Directory information and traversal are handled by continuum_xfs,
 			// and this configuration field exists as a compatibility item for
 			// GNU findutils.
 			no_leaf_dirs:      false,
@@ -5266,7 +5266,7 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 	let mut config = Config::default();
 	let mut extended_regex = false;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < args.len()) {
 			return Some(());
 		}
@@ -5296,7 +5296,7 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 	});
 
 	let paths_start = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < args.len()
 		&& (args[i] == "-" || !args[i].starts_with('-'))
 		&& args[i] != "!"
@@ -5350,7 +5350,7 @@ async fn apply_find_entry(
 
 	// Allocated only when the directory changes, not for every entry. Every
 	// path comes from one walk, so the same directory is spelled the same.
-	let new_dir = omp_vfs::parent_path(entry.path());
+	let new_dir = continuum_vfs::parent_path(entry.path());
 	if new_dir.map(Path::as_os_str) != current_dir.as_deref().map(Path::as_os_str) {
 		if let Some(dir) = current_dir.take() {
 			matcher.finished_dir(dir.as_path(), &mut matcher_io).await;
@@ -5385,25 +5385,25 @@ async fn finish_find_walk(
 	}
 }
 
-fn find_tree_options(config: &Config) -> omp_xfs::walk::TreeOptions {
-	omp_xfs::walk::TreeOptions {
+fn find_tree_options(config: &Config) -> continuum_xfs::walk::TreeOptions {
+	continuum_xfs::walk::TreeOptions {
 		hidden: true,
 		follow: match config.follow {
-			Follow::Never => omp_xfs::walk::Follow::Never,
-			Follow::Roots => omp_xfs::walk::Follow::Roots,
-			Follow::Always => omp_xfs::walk::Follow::Always,
+			Follow::Never => continuum_xfs::walk::Follow::Never,
+			Follow::Roots => continuum_xfs::walk::Follow::Roots,
+			Follow::Always => continuum_xfs::walk::Follow::Always,
 		},
 		order: if config.sorted_output {
-			omp_xfs::walk::Order::Names
+			continuum_xfs::walk::Order::Names
 		} else {
-			omp_xfs::walk::Order::Listing
+			continuum_xfs::walk::Order::Listing
 		},
 		emit_root: true,
 		min_depth: config.min_depth,
 		max_depth: (config.max_depth != usize::MAX).then_some(config.max_depth),
 		contents_first: config.depth_first,
 		same_file_system: config.same_file_system,
-		..omp_xfs::walk::TreeOptions::default()
+		..continuum_xfs::walk::TreeOptions::default()
 	}
 }
 
@@ -5417,12 +5417,12 @@ async fn process_dir_walk_request(
 	operand: &Path,
 ) -> i32 {
 	let fs = Arc::new(host.vfs());
-	let layer = omp_xfs::Fs::new(&fs, resolved_root);
+	let layer = continuum_xfs::Fs::new(&fs, resolved_root);
 	let mut current_dir = None;
 	let mut ret = 0;
 	let tree_options = find_tree_options(config);
-	match omp_xfs::walk::Tree::new(&layer, resolved_root, &tree_options).await {
-		Err(omp_xfs::walk::WalkError::Root { path, error }) => {
+	match continuum_xfs::walk::Tree::new(&layer, resolved_root, &tree_options).await {
+		Err(continuum_xfs::walk::WalkError::Root { path, error }) => {
 			ret = 1;
 			let _ = writeln!(host.stderr, "Error: {}: {error}", path.display());
 		},
@@ -5430,12 +5430,12 @@ async fn process_dir_walk_request(
 			let mut pace = host.output_pace();
 			let (fs, layer) = (&fs, &layer);
 			let walking = (&mut tree, &mut pace, &mut *host, &mut current_dir, &mut ret, &mut *quit);
-			omp_continuum::drive(walking, |(tree, pace, host, current_dir, ret, quit)| async move {
+			continuum_kernel::drive(walking, |(tree, pace, host, current_dir, ret, quit)| async move {
 				let Some(event) = tree.next().await else {
 					return std::ops::ControlFlow::Break(());
 				};
 				match event {
-					omp_xfs::walk::Event::Entry(entry) => {
+					continuum_xfs::walk::Event::Entry(entry) => {
 						let walk_entry =
 							WalkEntry::new(Arc::clone(fs), entry.abs.to_path_buf(), entry.depth, config.follow)
 								.with_listed_type(entry.file_type);
@@ -5469,7 +5469,7 @@ async fn process_dir_walk_request(
 							tree.skip_dir();
 						}
 					},
-					omp_xfs::walk::Event::Error(error) => {
+					continuum_xfs::walk::Event::Error(error) => {
 						*ret = 1;
 						let _ = writeln!(host.stderr, "Error: {}: {}", error.path.display(), error.error);
 						let _ = host.flush_output().await;
@@ -5514,7 +5514,7 @@ async fn do_find(
 	// closing the kept clone closes the file and reports write-back errors.
 	drop(matcher);
 	let closing = (config.output_files.drain(..), host, &mut ret);
-	omp_continuum::drive(closing, |(mut files, host, ret)| async move {
+	continuum_kernel::drive(closing, |(mut files, host, ret)| async move {
 		let Some((name, file)) = files.next() else {
 			return std::ops::ControlFlow::Break(());
 		};
@@ -5555,7 +5555,7 @@ async fn run_find(
 	let mut ret = 0;
 	let mut quit = false;
 	let pending = (paths.iter(), host, &mut ret, &mut quit);
-	omp_continuum::drive(pending, |(mut paths, host, ret, quit)| async move {
+	continuum_kernel::drive(pending, |(mut paths, host, ret, quit)| async move {
 		let Some(path) = paths.next() else {
 			return std::ops::ControlFlow::Break(());
 		};
@@ -5658,7 +5658,7 @@ async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host)
 		.collect();
 
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < rewritten.len()) {
 			return Some(());
 		}
@@ -5672,7 +5672,7 @@ async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host)
 		}
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < rewritten.len()
 		&& (rewritten[i] == "-" || !rewritten[i].starts_with('-'))
 		&& rewritten[i] != "!"
@@ -6323,7 +6323,7 @@ mod tests {
 		use super::matchers::{Follow, WalkEntry};
 
 		let file = Path::new(OsStr::from_bytes(b"/r/bad\xffname"));
-		let mut entry = WalkEntry::new(std::sync::Arc::new(omp_vfs::Fs::native()), file, 1, Follow::Never);
+		let mut entry = WalkEntry::new(std::sync::Arc::new(continuum_vfs::Fs::native()), file, 1, Follow::Never);
 		entry.set_display_root(Path::new("."), Path::new("/r"));
 		assert_eq!(entry.display_path().as_os_str().as_bytes(), b"./bad\xffname");
 	}

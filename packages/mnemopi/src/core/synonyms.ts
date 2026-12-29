@@ -1,4 +1,4 @@
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export const SYNONYM_GROUPS = {
 	database: ["db", "datastore", "data_store"],

@@ -2,7 +2,7 @@
  * `web`: a terminal cannot show a live page, so it names it: `▣ <title>`
  * (else the URL) in `dim`, cut to the width.
  */
-import type { TspWebProps } from "@oh-my-pi/pi-wire";
+import type { TspWebProps } from "@swcstudio/continuum-wire";
 import { truncate } from "../../text/width";
 import { definePainter } from "../paint";
 

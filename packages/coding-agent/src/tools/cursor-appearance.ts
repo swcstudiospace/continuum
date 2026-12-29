@@ -1,9 +1,9 @@
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { hexToOklch, hueDistance } from "@oh-my-pi/pi-utils";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { hexToOklch, hueDistance } from "@swcstudio/continuum-utils";
 import { MAIN_AGENT_ID } from "../registry/agent-hub-types";
 import { agentPalette, agentSlot } from "../ui/tools/agent-identity";
 import palettes from "./cursor-palettes.generated.json" with { type: "json" };
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CursorAppearance {
 	readonly dark: boolean;
@@ -11,7 +11,7 @@ export interface CursorAppearance {
 	readonly palette: number;
 }
 
-const kCursors = Symbol("omp.agent-cursors");
+const kCursors = Symbol("continuum.agent-cursors");
 
 // Match the subagent palettes to the theme's task colors at once. Two similar task colors must not claim the same one.
 function matchPalettes(slots: readonly string[]): number[] {

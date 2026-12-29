@@ -1,15 +1,22 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { BlobStore, isBlobRef } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import type { FileEntry, SessionHeader } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { findSessionFiles } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile, resolveBlobRefsInEntries } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { lastSessionTransfer, packSession, unpackSession } from "@oh-my-pi/pi-coding-agent/session/session-transfer";
-import { getBlobsDir, setAgentDir } from "@oh-my-pi/pi-utils";
-import { readArchiveEntries, writeArchive } from "@oh-my-pi/pi-utils/ar";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { BlobStore, isBlobRef } from "@swcstudio/continuum-coding-agent/session/blob-store";
+import type { FileEntry, SessionHeader } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { findSessionFiles } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import {
+	loadEntriesFromFile,
+	resolveBlobRefsInEntries,
+} from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import {
+	lastSessionTransfer,
+	packSession,
+	unpackSession,
+} from "@swcstudio/continuum-coding-agent/session/session-transfer";
+import { getBlobsDir, setAgentDir } from "@swcstudio/continuum-utils";
+import { readArchiveEntries, writeArchive } from "@swcstudio/continuum-utils/ar";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
@@ -26,8 +33,8 @@ function userImage(entries: FileEntry[]): ImageContent | undefined {
 	}
 }
 
-describe("omp session pack/unpack archive", () => {
-	const dirs = useTempAgentDir("omp-session-transfer-");
+describe("continuum session pack/unpack archive", () => {
+	const dirs = useTempAgentDir("continuum-session-transfer-");
 	const cloudCwd = () => path.join(dirs.dir, "cloud", "project");
 
 	/** Packs a laptop session (image turn, subagent transcript, tool artifact) and switches to the cloud agent dir. */

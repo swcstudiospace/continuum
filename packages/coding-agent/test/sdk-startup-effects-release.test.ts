@@ -1,13 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { isProviderEnabled, resetCapabilityForTests } from "@oh-my-pi/pi-coding-agent/capability";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { cfgDisabledProviders } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { effectsSettings } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/discovery";
-import { isSharedLspEnabled } from "@oh-my-pi/pi-coding-agent/lsp/client";
-import { cfgLspShared } from "@oh-my-pi/pi-coding-agent/lsp/settings";
-import { createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { isProviderEnabled, resetCapabilityForTests } from "@swcstudio/continuum-coding-agent/capability";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { cfgDisabledProviders } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { effectsSettings } from "@swcstudio/continuum-coding-agent/config/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings } from "@swcstudio/continuum-coding-agent/discovery";
+import { isSharedLspEnabled } from "@swcstudio/continuum-coding-agent/lsp/client";
+import { cfgLspShared } from "@swcstudio/continuum-coding-agent/lsp/settings";
+import { createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 

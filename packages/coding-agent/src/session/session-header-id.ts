@@ -1,7 +1,7 @@
-import { jsonContainerEnd, peekFile, peekFileSync, tryParseJson } from "@oh-my-pi/pi-utils";
+import { jsonContainerEnd, peekFile, peekFileSync, tryParseJson } from "@swcstudio/continuum-utils";
 import type { FileEntry, SessionHeader } from "./session-entries";
 import { parseTitleSlotLine } from "./session-title-slot";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Upper bound on the bytes read to find a header: real headers (and the title slot before them) are far smaller. */
 const SESSION_HEADER_READ_LIMIT = 1024 * 1024;

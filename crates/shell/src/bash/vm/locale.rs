@@ -34,7 +34,7 @@ fn first_set<R>(
 	names: [&[u8]; 3],
 	f: impl Fn(&[u8]) -> R,
 ) -> Result<Option<R>, StoreError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(names),
 		|name| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			let found = state::lookup(root, store, vp, name)?

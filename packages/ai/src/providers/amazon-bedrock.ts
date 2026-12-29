@@ -12,13 +12,16 @@
  * only AWS's own regional host is re-pointed at the resolved region. SigV4 unaffected.
  */
 
-import { emit } from "@oh-my-pi/pi-continuum/generate";
-import { emitLast, mapStream } from "@oh-my-pi/pi-utils/stream";
-import { outputFitHeadway } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { mapEffortToAnthropicAdaptiveEffort, requireSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { $flag, fetchWithRetry, logger, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { emit } from "@swcstudio/continuum-kernel/generate";
+import { emitLast, mapStream } from "@swcstudio/continuum-utils/stream";
+import { outputFitHeadway } from "@swcstudio/continuum-catalog/compat/output-limits";
+import type { StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import {
+	mapEffortToAnthropicAdaptiveEffort,
+	requireSupportedEffort,
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { $flag, fetchWithRetry, logger, USER_AGENT } from "@swcstudio/continuum-utils";
 import { renderDemotedThinking } from "../dialect/demotion";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
@@ -79,7 +82,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Headers SigV4 generates for itself. A caller cannot be allowed to supply these:

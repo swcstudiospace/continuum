@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { hashAuthGatewayToken } from "@oh-my-pi/pi-ai/auth-gateway";
-import { createAuthGatewayClientsReloader } from "@oh-my-pi/pi-coding-agent/cli/auth-gateway-cli";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { hashAuthGatewayToken } from "@swcstudio/continuum-ai/auth-gateway";
+import { createAuthGatewayClientsReloader } from "@swcstudio/continuum-coding-agent/cli/auth-gateway-cli";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 describe("auth-gateway serve --clients reload", () => {
 	it("applies edits, refuses every client while the file is invalid, and recovers once it is fixed", async () => {
-		using dir = TempDir.createSync("omp-gateway-clients-");
+		using dir = TempDir.createSync("continuum-gateway-clients-");
 		const file = dir.join("clients.json");
 		const original = JSON.stringify({ ci: { tokenSha256: hashAuthGatewayToken("ci-token") } });
 		await Bun.write(file, original);

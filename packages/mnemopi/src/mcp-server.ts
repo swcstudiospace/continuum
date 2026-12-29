@@ -1,6 +1,6 @@
-import { readLines } from "@oh-my-pi/pi-utils/stream";
+import { readLines } from "@swcstudio/continuum-utils/stream";
 import { getToolDefinitions, handleToolCall, type ToolArguments, type ToolDefinition } from "./mcp-tools";
-import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, forAwait, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface JsonRpcRequest {
 	readonly jsonrpc?: string;

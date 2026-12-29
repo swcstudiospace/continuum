@@ -2,14 +2,17 @@ import { Database, type Statement } from "bun:sqlite";
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import { extendRecallWithLegacyBanks, type MnemopiBackendConfig } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import * as content from "@oh-my-pi/pi-coding-agent/hindsight/content";
-import { loadMnemopi, loadMnemopiCore } from "@oh-my-pi/pi-coding-agent/mnemopi/module";
-import { MnemopiSessionState, setMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { resetMemoryForTests } from "@oh-my-pi/pi-mnemopi";
-import { currentLoopPhase, TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import {
+	extendRecallWithLegacyBanks,
+	type MnemopiBackendConfig,
+} from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import * as content from "@swcstudio/continuum-coding-agent/hindsight/content";
+import { loadMnemopi, loadMnemopiCore } from "@swcstudio/continuum-coding-agent/mnemopi/module";
+import { MnemopiSessionState, setMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { resetMemoryForTests } from "@swcstudio/continuum-mnemopi";
+import { currentLoopPhase, TempDir } from "@swcstudio/continuum-utils";
 import { memoryRelevanceJudge } from "./helpers/memory-relevance-judge";
 
 // Main still resolves bank paths and clips recall previews with the preloaded modules.

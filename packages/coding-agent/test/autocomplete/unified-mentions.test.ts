@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { createRoot, setNativeRenderingForTest, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent } from "@oh-my-pi/pi-tui/dispatch";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { plainRows } from "@oh-my-pi/pi-tui/testing/cells";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { createRoot, setNativeRenderingForTest, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleEvent } from "@swcstudio/continuum-tui/dispatch";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { plainRows } from "@swcstudio/continuum-tui/testing/cells";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import {
 	arbitrateMentions,
 	ChatMentionSource,

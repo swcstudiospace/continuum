@@ -2,14 +2,14 @@
  * Symbol presets: the glyph tables (`data/symbols.json`) and the
  * `SymbolSet` a theme hands painters.
  */
-// The logger subpath, not the `@oh-my-pi/pi-utils` barrel (which loads the native addon):
-// key-hint formatting reads these tables on addon-free CLI paths (`omp --help`).
-import * as logger from "@oh-my-pi/pi-utils/logger";
+// The logger subpath, not the `@swcstudio/continuum-utils` barrel (which loads the native addon):
+// key-hint formatting reads these tables on addon-free CLI paths (`continuum --help`).
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { type BoxGlyphs, CONSERVATIVE_EMOJI, type EmojiSupport, type SymbolSet } from "./contract";
 import SYMBOL_DATA from "./data/symbols.json" with { type: "json" };
 import { unicodeCompactionGlyphs } from "./compaction-symbols";
 import type { SpinnerFramesOverride, SymbolPreset } from "./schema";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Glyph of every symbol key, per preset. */
 export type SymbolTable = Readonly<Record<string, string>>;

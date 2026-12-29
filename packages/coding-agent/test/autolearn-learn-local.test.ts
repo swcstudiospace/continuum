@@ -1,21 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	buildMemoryToolDeveloperInstructions,
 	getMemoryRoot,
 	refreshMemoryToolDeveloperInstructionsCacheAfterStartup,
 	saveLearnedLesson,
-} from "@oh-my-pi/pi-coding-agent/memories";
-import { localBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/local-backend";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { LearnTool } from "@oh-my-pi/pi-coding-agent/tools/learn";
-import { getManagedSkillsDir, readManagedSkillProvenance } from "@oh-my-pi/pi-coding-agent/autolearn/managed-skills";
-import { parseFrontmatter, TempDir } from "@oh-my-pi/pi-utils";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/memories";
+import { localBackend } from "@swcstudio/continuum-coding-agent/memory-backend/local-backend";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { LearnTool } from "@swcstudio/continuum-coding-agent/tools/learn";
+import {
+	getManagedSkillsDir,
+	readManagedSkillProvenance,
+} from "@swcstudio/continuum-coding-agent/autolearn/managed-skills";
+import { parseFrontmatter, TempDir } from "@swcstudio/continuum-utils";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 
-Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+Bun.env.CONTINUUM_PYTHON_SKIP_CHECK = "1";
 
 let temp: TempDir;
 let agentDir: string;
@@ -25,7 +28,7 @@ let summaryFile: string;
 let settings: Settings;
 
 beforeEach(() => {
-	temp = TempDir.createSync("omp-learned-");
+	temp = TempDir.createSync("continuum-learned-");
 	agentDir = temp.join("agent");
 	cwd = temp.join("project");
 	const root = getMemoryRoot(agentDir, cwd);

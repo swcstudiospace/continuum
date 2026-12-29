@@ -1,5 +1,5 @@
 {
-  "name": "@oh-my-pi/pi-natives",
+  "name": "@swcstudio/continuum-natives",
   "version": "19.8.15",
   "description": "Native Rust bindings for PDF conversion, audio, WebRTC, grep, clipboard, image processing, syntax highlighting, PTY, and shell operations via N-API",
   "type": "module",
@@ -56,7 +56,7 @@
     }
   },
   "dependencies": {
-    "@oh-my-pi/pi-continuum": "catalog:"
+    "@swcstudio/continuum-kernel": "catalog:"
   },
   "devDependencies": {
     "@emnapi/core": "2.0.0-beta.3",
@@ -75,7 +75,7 @@
     "bun": ">=1.4.4"
   },
   "napi": {
-    "binaryName": "pi_natives",
+    "binaryName": "continuum_natives",
     "triples": {}
   },
   "files": [
@@ -97,7 +97,7 @@
       "import": "./native/wasm.js",
       "default": "./native/wasm.js"
     },
-    "./wasm.wasm": "./native/pi_natives.wasm32-wasip1.wasm",
+    "./wasm.wasm": "./native/continuum_natives.wasm32-wasip1.wasm",
     "./browser": {
       "types": "./native/browser.d.ts",
       "import": "./native/browser.js",

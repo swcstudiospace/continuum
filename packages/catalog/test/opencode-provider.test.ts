@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { readModelCache, writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { readModelCache, writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
 import {
 	fetchWellKnownModels,
 	MODELS_DEV_PROVIDER_DESCRIPTORS,
@@ -15,9 +15,9 @@ import {
 	modelsDevCatalogFallback,
 	opencodeGoModelManagerOptions,
 	opencodeZenModelManagerOptions,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { type FetchImpl, USER_AGENT } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { type FetchImpl, USER_AGENT } from "@swcstudio/continuum-utils";
 import { mergePreviousSnapshotModels } from "../scripts/generate-models";
 import { modelSpec, withTempDir } from "./helpers/tcatalog2";
 
@@ -818,7 +818,7 @@ describe("OpenCode provider discovery", () => {
 	});
 
 	test("sends attribution headers on live gateway discovery", async () => {
-		// The gateway requires x-opencode-session from 09/06; without omp's UA the request arrives as "Bun fetch".
+		// The gateway requires x-opencode-session from 09/06; without continuum's UA the request arrives as "Bun fetch".
 		for (const make of Object.values(GATEWAYS)) {
 			const seen: Headers[] = [];
 			await make({

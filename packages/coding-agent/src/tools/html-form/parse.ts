@@ -1,5 +1,5 @@
-import { Comment, type Document, Element, type Node, parseHTML, Text } from "@oh-my-pi/pi-utils/dom";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { Comment, type Document, Element, type Node, parseHTML, Text } from "@swcstudio/continuum-utils/dom";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>` and `<mark>`. */
 export type FormSpanStyle = "code" | "strong" | "em" | "mark";

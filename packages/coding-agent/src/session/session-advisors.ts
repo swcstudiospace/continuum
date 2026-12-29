@@ -11,7 +11,7 @@ import {
 	ThinkingLevel,
 	type ToolCallContext,
 	telemetrySessionId,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	canReplayRemoteCompaction,
 	type CompactionResult,
@@ -26,7 +26,7 @@ import {
 	type SessionMessageEntry,
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core/compaction";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -37,12 +37,12 @@ import type {
 	ProviderSessionState,
 	ServiceTier,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { completeSimple, isUsageLimitOutcome, resolveModelServiceTier, streamSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { modelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { extractHttpStatusFromError, logger, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { completeSimple, isUsageLimitOutcome, resolveModelServiceTier, streamSimple } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { extractProviderRetryHint } from "@swcstudio/continuum-ai/utils/retry-after";
+import { modelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { extractHttpStatusFromError, logger, prompt } from "@swcstudio/continuum-utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import type { ExtensionAgentIdentity } from "../extensibility/extensions/types";
 import {
@@ -161,7 +161,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ADVISOR_CODEX_SSE_MAX_ATTEMPTS = 1;
 

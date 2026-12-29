@@ -7,8 +7,8 @@ import type {
 	ArchiveGrepHit,
 	ArchiveMessage,
 	ArchiveStat,
-} from "@oh-my-pi/pi-coding-agent/archive/activity";
-import type { ArchiveTranscript } from "@oh-my-pi/pi-coding-agent/archive/transcript";
+} from "@swcstudio/continuum-coding-agent/archive/activity";
+import type { ArchiveTranscript } from "@swcstudio/continuum-coding-agent/archive/transcript";
 import type {
 	ArchiveProject,
 	ArchivePrompt,
@@ -16,24 +16,24 @@ import type {
 	ArchiveSearchHit,
 	ArchiveSession,
 	ArchiveSessionDetail,
-} from "@oh-my-pi/pi-coding-agent/archive/archive";
-import { createArchivePrelude } from "@oh-my-pi/pi-coding-agent/archive/prelude-definition";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/archive/archive";
+import { createArchivePrelude } from "@swcstudio/continuum-coding-agent/archive/prelude-definition";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { fileToolSession } from "./helpers/Ucodingagen26";
 import { restoreEnvValue } from "./helpers/settings-test-state";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
 import {
 	closeSessionIndex,
 	recordSessionRecap,
 	recordSessionTitle,
-} from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { sessionDirForCwd } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { syncTranscripts } from "@oh-my-pi/pi-coding-agent/daemon/modules/transcripts";
-import { getConfigRootDir, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-index";
+import { sessionDirForCwd } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { syncTranscripts } from "@swcstudio/continuum-coding-agent/daemon/modules/transcripts";
+import { getConfigRootDir, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 let root: string;
 let app: string;
 let lib: string;
@@ -101,7 +101,7 @@ async function call<T>(params: Record<string, unknown>, cwd = app): Promise<T> {
 }
 
 beforeEach(() => {
-	root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-archive-"));
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-archive-"));
 	app = path.join(root, "app");
 	lib = path.join(root, "lib");
 	HistoryStorage.close();
@@ -116,7 +116,7 @@ afterEach(() => {
 		setAgentDir(originalAgentDir);
 	} else {
 		setAgentDir(path.join(getConfigRootDir(), "agent"));
-		delete process.env.PI_CODING_AGENT_DIR;
+		delete process.env.CONTINUUM_CODING_AGENT_DIR;
 	}
 	removeSyncWithRetries(root);
 });
@@ -330,22 +330,22 @@ describe("archive activity", () => {
 			suppressBreadcrumb: true,
 			throwIfMissing: true,
 		});
-		const previousCall = process.env.PI_TOOL_CALL_ID,
-			previousFile = process.env.PI_SESSION_FILE;
+		const previousCall = process.env.CONTINUUM_TOOL_CALL_ID,
+			previousFile = process.env.CONTINUUM_SESSION_FILE;
 		try {
-			process.env.PI_TOOL_CALL_ID = "profile-transcript";
-			process.env.PI_SESSION_FILE = mainFile;
+			process.env.CONTINUUM_TOOL_CALL_ID = "profile-transcript";
+			process.env.CONTINUUM_SESSION_FILE = mainFile;
 			const snapshot = manager.buildSessionContext({ transcript: true, collapseCompactedHistory: false });
 			expect(JSON.stringify(snapshot.messages)).toContain("Running sed.");
 			expect(JSON.stringify(snapshot.messages)).not.toContain("the builtin sed lacks -z");
 			expect(JSON.stringify(manager.buildSessionContext().messages)).toContain("the builtin sed lacks -z");
-			delete process.env.PI_TOOL_CALL_ID;
+			delete process.env.CONTINUUM_TOOL_CALL_ID;
 			expect(JSON.stringify(manager.buildSessionContext({ transcript: true }).messages)).toContain(
 				"the builtin sed lacks -z",
 			);
 		} finally {
-			restoreEnvValue("PI_TOOL_CALL_ID", previousCall);
-			restoreEnvValue("PI_SESSION_FILE", previousFile);
+			restoreEnvValue("CONTINUUM_TOOL_CALL_ID", previousCall);
+			restoreEnvValue("CONTINUUM_SESSION_FILE", previousFile);
 			await manager.close();
 		}
 	});

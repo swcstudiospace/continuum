@@ -11,12 +11,12 @@
  * something they read changes, so backends can cache by identity and only
  * revisit changed paths.
  */
-import { TSP_TEXT_KINDS, type TspCommonProps, type TspKind, type TspProps } from "@oh-my-pi/pi-wire";
+import { TSP_TEXT_KINDS, type TspCommonProps, type TspKind, type TspProps } from "@swcstudio/continuum-wire";
 import { resolveChildren } from "./children";
 import type { MouseEvent } from "./driver/contract";
 import type { KeyEvent, PasteEvent, UiEvent } from "./events";
 import { type Accessor, computed, getOwner, onCleanup, read, signal, structural } from "./reactive";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Every kind a node may be: the TSP vocabulary plus the terminal-only `canvas`. */
 export type UiKind = TspKind | "canvas";

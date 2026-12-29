@@ -1,6 +1,6 @@
 import { pyCall } from "./rendering";
 import type { InbandTool } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const INTENT_PLACEHOLDER = "…";
 

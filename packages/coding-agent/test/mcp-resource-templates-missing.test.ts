@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	connectToServer,
 	disconnectServer,
 	type HostedMCPConnection,
 	listResourceTemplates,
-} from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
+} from "@swcstudio/continuum-coding-agent/mcp/client";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { RESOURCE_URIS } from "./fixtures/resources-no-templates-mcp";
 import { rejectionOf } from "./helpers/rejection";
 import { FakeHost } from "./mcp-host/link-fake-host";
@@ -78,7 +78,7 @@ describe("listResourceTemplates -32601 handling", () => {
 it.each([undefined, "-32603"])(
 	"keeps concrete resources on templates list error %s",
 	async errorCode => {
-		await using dir = await TempDir.create("omp-mcp-templates-");
+		await using dir = await TempDir.create("continuum-mcp-templates-");
 		const manager = new MCPManager(dir.path());
 		const docs: MCPStdioServerConfig = {
 			type: "stdio",

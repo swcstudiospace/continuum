@@ -1,5 +1,5 @@
-import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import type { Agent, AgentMessage } from "@swcstudio/continuum-agent-core";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import { type IrcMessage } from "../irc/irc-types";
 import parentIrcSteerTemplate from "../prompts/steering/parent-irc.md" with { type: "text" };
 import ircIncomingTemplate from "../prompts/system/irc-incoming.md" with { type: "text" };
@@ -8,7 +8,7 @@ import type { AgentSessionEvent } from "./agent-session-events";
 import { escapeHarnessTags } from "./harness-tags";
 import type { CustomMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Capabilities the IRC bridge borrows from its owning session. */
 export interface IrcBridgeHost {

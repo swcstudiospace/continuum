@@ -3,7 +3,7 @@
  * and the keys while the filter field is up (↑/↓ step the matches, ←/→ the user turns among them, anything
  * else edits the query).
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
 import {
 	appToolsExpandKeys,
 	matchesAnyKey,

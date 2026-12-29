@@ -3,7 +3,7 @@
  * only the servers it was granted: their tools, instructions, resources and
  * notifications. Every other server is absent, not merely uncallable.
  */
-import type { TSchema } from "@oh-my-pi/pi-ai";
+import type { TSchema } from "@swcstudio/continuum-ai";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import type { MCPToolDetails } from "../tools/details/mcp";
 import type {
@@ -21,7 +21,7 @@ import type {
 	MCPResourceTemplate,
 	MCPServerConfig,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Servers a child may use: its own declaration narrowed by its spawner's.

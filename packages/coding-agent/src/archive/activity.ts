@@ -1,6 +1,6 @@
 /**
  * Activity views of the `archive` prelude: tool calls, regex matches over transcript text, call counts, and one
- * transcript's records. Transcripts in scope are picked from file metadata alone; the native scanner (pi-natives)
+ * transcript's records. Transcripts in scope are picked from file metadata alone; the native scanner (continuum-natives)
  * reads them in parallel off the JS thread and filters records by time, tool, and regex.
  */
 import * as fs from "node:fs";
@@ -17,10 +17,10 @@ import {
 	transcriptGrep,
 	transcriptMessages,
 	transcriptStats,
-} from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-natives";
 import { ToolError } from "../tools/tool-errors";
 import { previewLine, shortenPath } from "../utils/render-utils";
-import { formatCount, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { formatCount, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { listStatedSessionFiles, parseSessionFileName } from "../session/session-listing";
 import { sessionDirForCwd } from "../session/session-paths";
 import { listSubSessionFiles } from "../session/sub-sessions";
@@ -28,7 +28,7 @@ import type { TimeWindow } from "../session/time-window";
 import { parseCallArgs, type TranscriptKind } from "../session/transcript-view";
 import { mapWithConcurrencyLimitAllSettled } from "../task/parallel";
 import { type ArchiveScope, type ArchiveView, ago, listing, resolveSessionFile, scopeLabel, shortId } from "./archive";
-import { BREAK, each, eachAsync, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Text a `grep` searches: a message's text, or a tool call's arguments or result. */
 export type GrepSource = "user" | "assistant" | "thinking" | "args" | "result";

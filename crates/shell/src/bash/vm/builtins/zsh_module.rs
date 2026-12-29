@@ -375,8 +375,8 @@ fn hash_order<'k>(keys: impl Iterator<Item = &'k [u8]>, size: usize) -> Vec<usiz
 /// after identifier characters... (`itype_end(p, IIDENT)` runs then `/`).
 fn modname_ok(name: &[u8]) -> bool {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
-		omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(name
 				.get(i)
 				.is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80))
@@ -2649,7 +2649,7 @@ fn zmodload_features(
 	};
 	let pats: Option<Vec<ZPat>> = if o(b'm') {
 		let mut v = Vec::with_capacity(args.len());
-		if omp_continuum::try_each(args, |a| -> Result<std::ops::ControlFlow<()>, Need> {
+		if continuum_kernel::try_each(args, |a| -> Result<std::ops::ControlFlow<()>, Need> {
 			let a = match a.first() {
 				Some(b'+' | b'-') => &a[1..],
 				_ => a.as_slice(),

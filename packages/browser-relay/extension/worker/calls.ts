@@ -3,7 +3,7 @@
  * epoch, answered within the same epoch.
  */
 import type { ExtToRelayMessage, PanelCall, RelayToExtMessage } from "../../../coding-agent/src/tools/browser/relay/protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long the relay may take to answer a call before it fails. */
 export const RELAY_CALL_TIMEOUT_MS = 15_000;

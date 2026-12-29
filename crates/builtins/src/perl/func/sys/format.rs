@@ -83,7 +83,7 @@ pub(in crate::perl) fn define_format(interp: &mut Interp<'_>, format: &Format) -
 fn compile(interp: &mut Interp<'_>, src: &PStr, file: &str, start: u32) -> Result<Vec<Row>, String> {
 	let mut rows = Vec::new();
 	let mut lines = src.bytes.split_inclusive(|&b| b == b'\n').enumerate();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match lines.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match lines.next() {
 		Some((i, bytes)) => {
 		if bytes.starts_with(b"#") { return Ok(std::ops::ControlFlow::Continue(())); }
 		let picture = picture(bytes, src.utf8);
@@ -98,7 +98,7 @@ fn compile(interp: &mut Interp<'_>, src: &PStr, file: &str, start: u32) -> Resul
 				// several lines (even holding a nested format), and is evaluated as a block.
 				let depth = |bytes: &[u8]| bytes.iter().fold(0i64, |d, &b| d + i64::from(b == b'{') - i64::from(b == b'}'));
 				let mut open = depth(args);
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 					if !(open > 0) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -114,7 +114,7 @@ fn compile(interp: &mut Interp<'_>, src: &PStr, file: &str, start: u32) -> Resul
 			}
 			// An argument line continues while it holds an unfinished construct
 			// (a string or `${ ... }` running onto the next line).
-			let args = match omp_continuum::unfold(|| {
+			let args = match continuum_kernel::unfold(|| {
 				let mut source = value.clone();
 				source.bytes.push(b';');
 				match interp.compile_format_args(&source, file, line) {
@@ -155,7 +155,7 @@ fn picture(bytes: &[u8], utf8: bool) -> Picture {
 	let mut items = Vec::new();
 	let (mut fields, mut at, mut lit) = (0, 0, 0);
 	let (mut suppress, mut repeat) = (false, false);
-	omp_continuum::unfold(|| match bytes.get(at) {
+	continuum_kernel::unfold(|| match bytes.get(at) {
 		Some(&b) => {
 		if matches!(b, b'@' | b'^' | b'~') {
 			if lit != at { items.push(Item::Literal(PStr::new(bytes[lit..at].to_vec(), utf8))); }
@@ -189,7 +189,7 @@ fn field(bytes: &[u8], at: usize) -> (FieldKind, usize, usize) {
 		Some(b'#') | Some(b'.' | b'0') if bytes.get(end) == Some(&b'#') || bytes.get(end + 1) == Some(&b'#') => {
 			let zero = bytes.get(end) == Some(&b'0');
 			if zero { end += 1; }
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bytes.get(end) == Some(&b'#')) {
 					return Some(());
 				} end += 1;
@@ -199,7 +199,7 @@ fn field(bytes: &[u8], at: usize) -> (FieldKind, usize, usize) {
 			let mut precision = 0;
 			if point {
 				end += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(bytes.get(end) == Some(&b'#')) {
 						return Some(());
 					} end += 1; precision += 1;
@@ -211,7 +211,7 @@ fn field(bytes: &[u8], at: usize) -> (FieldKind, usize, usize) {
 		next => {
 			let align = match next { Some(b'|') => 1, Some(b'>') => 2, _ => 0 };
 			let pad = [b'<', b'|', b'>'][align];
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bytes.get(end) == Some(&pad)) {
 					return Some(());
 				} end += 1;
@@ -235,11 +235,11 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call) -> PResult<
 	if interp.hints().bytes { source.utf8 = false; }
 	let mut dest = global(interp, "main::^A")?.to_pstr();
 	let mut offset = 0usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(source.bytes.split_inclusive(|&b| b == b'\n'), |line| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(source.bytes.split_inclusive(|&b| b == b'\n'), |line| -> PResult<std::ops::ControlFlow<_>> {
 		let picture = picture(line, source.utf8);
 		let end = offset.saturating_add(picture.fields).min(values.len());
 		let args = values.get(offset..end).unwrap_or_default();
-		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let Some((text, consumed)) = render(interp, &picture, args)? else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); };
 			dest.push(&text);
 			if !picture.repeat { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -290,7 +290,7 @@ fn write(interp: &mut Interp<'_>, call: &Call) -> PResult<Ret> {
 	}
 	let mut left = line_count(&dest);
 	let mut rest = dest.bytes.as_slice();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if !(!rest.is_empty()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -350,8 +350,8 @@ fn line_count(text: &PStr) -> i64 {
 }
 
 fn execute(interp: &mut Interp<'_>, def: &Definition, out: &mut PStr) -> PResult<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(&def.rows), |row| -> PResult<std::ops::ControlFlow<_>> {
-		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(&def.rows), |row| -> PResult<std::ops::ControlFlow<_>> {
+		match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
 			let values = match &row.values { Some(args) => interp.eval_format_args(args)?, None => Vec::new() };
 			let Some((line, _)) = render(interp, &row.picture, &values)? else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); };
@@ -374,7 +374,7 @@ fn render(interp: &mut Interp<'_>, picture: &Picture, values: &[Sv]) -> PResult<
 	let mut active = false;
 	let mut consumed = false;
 	let mut vals = values.iter();
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(&picture.items), |item| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(&picture.items), |item| -> PResult<std::ops::ControlFlow<_>> {
 		let field = match item { Item::Literal(s) => { out.push(s); return Ok(std::ops::ControlFlow::Continue(())); }, Item::Field(f) => f };
 		let sv = vals.next();
 		let value = match sv { Some(sv) => interp.read_sv(sv)?, None => Value::Undef };
@@ -435,7 +435,7 @@ fn render(interp: &mut Interp<'_>, picture: &Picture, values: &[Sv]) -> PResult<
 					text.bytes.extend(iter::repeat_n(b' ', full.saturating_sub(len)));
 					let mut keep = text.char_to_byte(full - 3);
 					if text.bytes[keep..].starts_with(b"   ") {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(keep > 0 && text.bytes[keep - 1].is_ascii_whitespace()) {
 								return Some(());
 							} keep -= 1;
@@ -461,7 +461,7 @@ fn render(interp: &mut Interp<'_>, picture: &Picture, values: &[Sv]) -> PResult<
 	if picture.suppress && !active { return Ok(None); }
 	// As in perl's formline, only a line ending in a newline loses its trailing spaces.
 	if picture.newline {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(out.bytes.last() == Some(&b' ')) {
 				return Some(());
 			} out.bytes.pop();
@@ -486,7 +486,7 @@ fn split(text: &PStr, width: usize, breaks: &PStr) -> (usize, usize) {
 		}
 	}
 	let mut skip = split;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(text.bytes.get(skip).is_some_and(u8::is_ascii_whitespace)) {
 			return Some(());
 		} skip += 1;

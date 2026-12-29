@@ -1,9 +1,9 @@
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { CompactionOutcome } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@oh-my-pi/pi-ai";
-import type { Accessor, JSXNode, KeyEvent, Signal, UiNode } from "@oh-my-pi/pi-tui";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { CompactionOutcome } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, AudioContent, ImageContent, Model, Usage, UsageReport } from "@swcstudio/continuum-ai";
+import type { Accessor, JSXNode, KeyEvent, Signal, UiNode } from "@swcstudio/continuum-tui";
 
-import type { RichTextPart, TspText } from "@oh-my-pi/pi-wire";
+import type { RichTextPart, TspText } from "@swcstudio/continuum-wire";
 import type { CollabController } from "../collab/controller";
 import type { CollabGuestLink } from "../collab/guest";
 import type { CollabHost } from "../collab/host";
@@ -572,7 +572,7 @@ export interface InteractiveModeContext {
 	isAddressable(id: string): boolean;
 	/**
 	 * Send `text` to agent `id` as the user's message without moving the view (a parked agent
-	 * revives; a busy one is steered), and record it as an `omp.fleet.sent` row. Throws a
+	 * revives; a busy one is steered), and record it as an `continuum.fleet.sent` row. Throws a
 	 * user-displayable Error when the agent cannot take it.
 	 */
 	sendToAgent(

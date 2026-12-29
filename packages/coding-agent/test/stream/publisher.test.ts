@@ -2,9 +2,9 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, afterEach, expect, it, vi } from "bun:test";
-import { type IpcConnection, IpcServer } from "@oh-my-pi/pi-natives";
-import type { PresentedFrame } from "@oh-my-pi/pi-tui";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { type IpcConnection, IpcServer } from "@swcstudio/continuum-natives";
+import type { PresentedFrame } from "@swcstudio/continuum-tui";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { STREAM_FLUSH_INTERVAL_MS, type StreamFrameSource } from "../../src/stream/paint-encoder";
 import { streamSocketEndpoint } from "../../src/stream/paths";
 import { STREAM_LOCAL_PROTO, type StreamSessionFrame } from "../../src/stream/protocol";
@@ -59,7 +59,7 @@ async function fakeStreamer(prefix: string) {
 }
 
 it("StreamPublisher publishes viewport deltas and ordered resets, then detaches when the streamer closes", async () => {
-	const streamer = await fakeStreamer("omp-stream-publisher-");
+	const streamer = await fakeStreamer("continuum-stream-publisher-");
 	// The interactive mode's terminal renderer, reduced to the frames it presents.
 	let listener: ((frame: PresentedFrame) => void) | null = null;
 	const statuses: Array<{ viewers: number } | null> = [];
@@ -113,7 +113,7 @@ it("StreamPublisher publishes viewport deltas and ordered resets, then detaches 
 });
 
 it("StreamPublisher under Tern publishes only its hello when the renderer presents no frames", async () => {
-	const streamer = await fakeStreamer("omp-stream-native-");
+	const streamer = await fakeStreamer("continuum-stream-native-");
 	// A native host's `onFrame` never fires: Tern draws the surface itself.
 	const native: StreamFrameSource = {
 		size: () => ({ columns: 80, rows: 24 }),

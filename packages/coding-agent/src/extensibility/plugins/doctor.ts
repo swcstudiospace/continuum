@@ -1,7 +1,7 @@
-import { $which } from "@oh-my-pi/pi-utils";
+import { $which } from "@swcstudio/continuum-utils";
 import type { DoctorCheck } from "./types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 	const checks: DoctorCheck[] = [];

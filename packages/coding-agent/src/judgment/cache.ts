@@ -30,9 +30,9 @@ import {
 	type JudgmentResult,
 	type Question,
 	type Questions,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { isEmbeddedImageContent } from "@oh-my-pi/pi-ai/images/shared";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { isEmbeddedImageContent } from "@swcstudio/continuum-ai/images/shared";
 import {
 	checkpointWal,
 	getDbBusyTimeoutMs,
@@ -43,11 +43,11 @@ import {
 	openSqliteDatabaseSync,
 	postmortem,
 	stableStringifyJson,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 
 import { pingJudgmentDaemon } from "../daemon/modules/judgment";
 import { initializeJudgmentCache } from "./cache-schema";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const NO_LOCK_WAIT = "PRAGMA busy_timeout = 0";
 let maintenancePinged = false;

@@ -4,11 +4,11 @@
  * connection line has a place in the transcript from the first second.
  */
 import { describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { AssistantView } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import type { AssistantView } from "@swcstudio/continuum-coding-agent/modes/types";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { assistantMessage, useControllerEnv } from "../../helpers/ucodingagen14";
 

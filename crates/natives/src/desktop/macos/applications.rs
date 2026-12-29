@@ -59,7 +59,7 @@ fn running_pids() -> CoreResult<Vec<libc::pid_t>> {
 		return Err(DesktopError::internal("libproc could not enumerate running applications"));
 	}
 	let mut capacity = usize::try_from(bytes).unwrap_or(0) / size_of::<libc::pid_t>() + 64;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		if capacity > 262_144 {
 			return Ok(std::ops::ControlFlow::Break(Err(DesktopError::internal(
@@ -103,7 +103,7 @@ pub(super) fn list() -> CoreResult<Vec<Application>> {
 			roots.push(PathBuf::from(home).join("Applications"));
 		}
 		let mut visited = HashSet::new();
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
 			let Some(directory) = roots.pop() else {
 				return Ok(std::ops::ControlFlow::Break(()));
 			};
@@ -437,7 +437,7 @@ fn first_window(
 	if shown.is_empty() && show && (unlisted_window() || !request_window()) {
 		return Ok(None);
 	}
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !(shown.is_empty() && Instant::now() < deadline) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -684,7 +684,7 @@ fn shown_window(
 	};
 	// The window that changed, and for how many more polls it kept its title.
 	let mut changed: Option<(DesktopWindow, u32)> = None;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !shown.is_empty() && shown.iter().all(|window| window.title.is_empty()) {
 			return Ok(std::ops::ControlFlow::Break(Ok(std::mem::take(&mut shown)
 				.into_iter()
@@ -816,7 +816,7 @@ fn wait_for<T>(
 	mut wait: impl FnMut() -> CoreResult<()>,
 ) -> CoreResult<Option<T>> {
 	let deadline = Instant::now() + timeout;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if let Some(found) = find() {
 			return Ok(std::ops::ControlFlow::Break(Ok(Some(found))));
 		}
@@ -895,7 +895,7 @@ fn launch_services(what: &str, start: impl FnOnce(&LaunchCompletion)) -> CoreRes
 		});
 	start(&completion);
 	let deadline = Instant::now() + Duration::from_secs(30);
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		let remaining = deadline.saturating_duration_since(Instant::now());
 		if remaining.is_zero() {
@@ -1419,7 +1419,8 @@ mod tests {
 
 	#[test]
 	fn a_revealed_symlink_is_selected_as_the_link_in_its_own_folder() {
-		let root = std::env::temp_dir().join(format!("pi-natives-reveal-{}", std::process::id()));
+		let root =
+			std::env::temp_dir().join(format!("continuum-natives-reveal-{}", std::process::id()));
 		let (work, archive) = (root.join("work"), root.join("archive"));
 		std::fs::create_dir_all(&work).unwrap();
 		std::fs::create_dir_all(&archive).unwrap();

@@ -4,7 +4,7 @@ import type { SpotlightDashboardStats, SpotlightSizeBin, SpotlightStepCell, Spot
 import { Card } from "../ui";
 import { MoreTools } from "./chips";
 import { foldTools, formatInterval, formatShare, SIZE_BINS, toolIcon, toolsBySaving } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Under this many cuts a cell's share swings on a handful of fetch-backs: it renders dimmed. */
 const THIN_CUTS = 10;

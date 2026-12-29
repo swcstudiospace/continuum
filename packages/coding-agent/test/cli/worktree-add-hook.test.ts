@@ -13,7 +13,7 @@ describe.skipIf(process.platform === "win32")("worktree add checkout hooks", () 
 	let hooks: string;
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wt-hook-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wt-hook-"));
 		repo = path.join(root, "repo");
 		await $`git init -q ${repo}`.quiet();
 		await $`git -C ${repo} -c user.name=Probe -c user.email=probe@example.invalid -c commit.gpgsign=false commit --allow-empty -qm probe`.quiet();
@@ -32,7 +32,7 @@ describe.skipIf(process.platform === "win32")("worktree add checkout hooks", () 
 		await fs.chmod(file, 0o755);
 	}
 
-	/** Runs `omp worktree add --detach <root>/<name> HEAD`, optionally with a Git 2.34 shim first on PATH. */
+	/** Runs `continuum worktree add --detach <root>/<name> HEAD`, optionally with a Git 2.34 shim first on PATH. */
 	async function add(name: string, { legacyGit = false, env = {} as Record<string, string> } = {}) {
 		const worktree = path.join(root, name);
 		let PATH = process.env.PATH ?? "";
@@ -68,7 +68,7 @@ describe.skipIf(process.platform === "win32")("worktree add checkout hooks", () 
 		expect(marker).toEqual([worktree, "0".repeat(head.length), head, "1"]);
 	}
 
-	// Without `git hook run` (git < 2.36), omp runs the hook itself.
+	// Without `git hook run` (git < 2.36), continuum runs the hook itself.
 	it.each([false, true])("runs post-checkout in the new worktree (legacy git=%p)", async legacyGit => {
 		await writeHook(`${RECORD_ARGS}; echo hook-output`);
 		const { worktree, result } = await add("linked", { legacyGit });

@@ -13,12 +13,12 @@ import {
 	AUTH_GATEWAY_MAX_SESSION_STATES,
 	AuthGatewaySessionStateStore,
 	type AuthGatewaySessionStateRequest,
-} from "@oh-my-pi/pi-ai/auth-gateway";
-import { type AuthCredentialStore, AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import type { Context, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth-gateway";
+import { type AuthCredentialStore, AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import type { Context, ProviderSessionState } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 import { anthropicChunks, type CapturedRequest, captureFetch } from "./helpers/sse-capture";
 import { type Gateway, startGateway, startMockGateway } from "./helpers/tai7";

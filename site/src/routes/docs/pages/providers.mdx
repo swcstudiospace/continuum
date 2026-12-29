@@ -28,7 +28,7 @@ continuum models
 | OAuth or coding subscription | ChatGPT Plus/Pro, Claude Pro/Max, Google AI Ultra, GitHub Copilot, Kiro, Kimi Code, and similar plans | Run `/login` (or `/login <provider>`) using the plan's provider ID, not the API provider ID |
 | API key | Usage-based APIs, CI, and non-interactive shells | Export the provider's environment variable, or run `/login <provider>` if guided key entry is available |
 | Local engine | Private or offline inference with Ollama, llama.cpp, LM Studio, or Apple Foundation Models | Start the engine; Continuum discovers it automatically without a login |
-| Custom endpoint | Team gateways, self-hosted APIs, and providers not built in | Add the endpoint to `~/.omp/agent/models.yml` |
+| Custom endpoint | Team gateways, self-hosted APIs, and providers not built in | Add the endpoint to `~/.continuum/agent/models.yml` |
 
 Account subscriptions and developer APIs are often separate products with separate provider IDs. Google, OpenAI, and Anthropic each have a dedicated section below.
 
@@ -142,7 +142,7 @@ Continuum saves a pasted key without a test request, so a mistyped key surfaces 
 `antigravity-cli` runs Google's Antigravity CLI (`agy`) over the Agent Client Protocol with your Antigravity login, so it serves the Gemini, Claude, and GPT-OSS models your Antigravity account offers. List them with `continuum models antigravity-cli`.
 
 - `/login antigravity-cli` first shows a notice about Google's guidance for third-party agents. Accept it, sign in with Google, and paste the code or callback URL.
-- Continuum downloads `agy` from Google and keeps it current; set `PI_AGY_PATH` to use your own binary. `nc` (netcat) must be on `PATH`.
+- Continuum downloads `agy` from Google and keeps it current; set `CONTINUUM_AGY_PATH` to use your own binary. `nc` (netcat) must be on `PATH`.
 - Continuum keeps its own `agy` login, separate from the one your Antigravity install uses.
 - Continuum keeps each session's `agy` conversation on disk, so a restart or a switch to another signed-in account picks it up where it left off. Once a day, Continuum deletes conversations idle for 14 days; resuming an older session replays its transcript instead. Set `providers.antigravity-cli.conversationSweep: false` in your config file to keep them. After an `agy` update, Continuum also deletes downloaded releases older than the previous one.
 
@@ -220,7 +220,7 @@ Use a Claude Pro, Max, Team, or Enterprise plan.
 2. Approve access in the browser. If you belong to several organizations, pick one on the consent page.
 3. If the browser cannot reach this machine, paste the final redirect URL or the authorization code when Continuum asks.
 
-The browser returns to port 54545 on this machine; `PI_ANTHROPIC_OAUTH_CALLBACK_PORT` changes it.
+The browser returns to port 54545 on this machine; `CONTINUUM_ANTHROPIC_OAUTH_CALLBACK_PORT` changes it.
 
 **Staying signed in.** Anthropic ends a subscription sign-in 30 days after you sign in, and refreshing does not extend it. `continuum usage` warns during the last 7 days; then run `/login anthropic` again. For a sign-in that lasts a year, choose **Anthropic (Claude Pro/Max, 1-year token)** instead. It never refreshes, and it cannot upload files through Anthropic's Files API. Either login replaces the other.
 
@@ -272,7 +272,7 @@ Export the provider's key before starting Continuum:
 OPENROUTER_API_KEY=sk-or-... continuum --model openrouter/openai/gpt-5.5
 ```
 
-Many key-based providers also appear in `/login` for guided key entry and validation. To avoid editing shell startup files, put keys in a `.env` file (`<project>/.env`, `~/.omp/agent/.env`, `~/.omp/.env`, or `~/.env`). Never commit a `.env` file with secrets.
+Many key-based providers also appear in `/login` for guided key entry and validation. To avoid editing shell startup files, put keys in a `.env` file (`<project>/.env`, `~/.continuum/agent/.env`, `~/.continuum/.env`, or `~/.env`). Never commit a `.env` file with secrets.
 
 When you have more than one credential for the same provider (for example both a `/login` session and an environment variable), Continuum follows a fixed precedence order. See [Credentials & secrets](/docs/secrets#which-credential-wins) for the full precedence rules, `.env` loading order, and credential storage.
 
@@ -298,7 +298,7 @@ continuum --model ollama/<model-id>
 
 ### Add a custom endpoint
 
-Add OpenAI-compatible, Anthropic-compatible, or self-hosted endpoints to `~/.omp/agent/models.yml`:
+Add OpenAI-compatible, Anthropic-compatible, or self-hosted endpoints to `~/.continuum/agent/models.yml`:
 
 ```yaml
 providers:
@@ -317,7 +317,7 @@ providers:
 
 ## Hide or restrict providers
 
-List provider IDs in `disabledProviders` in `~/.omp/agent/config.yml` or `<project>/.omp/config.yml` to hide all models from those providers without deleting their credentials:
+List provider IDs in `disabledProviders` in `~/.continuum/agent/config.yml` or `<project>/.continuum/config.yml` to hide all models from those providers without deleting their credentials:
 
 ```yaml
 disabledProviders:

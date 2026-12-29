@@ -9,8 +9,11 @@ import {
 	resolveExecHandler,
 	streamCursor,
 	type ToolCallState,
-} from "@oh-my-pi/pi-ai/providers/cursor";
-import { streamCursor as lazyStreamCursor, setCursorProviderModule } from "@oh-my-pi/pi-ai/providers/register-builtins";
+} from "@swcstudio/continuum-ai/providers/cursor";
+import {
+	streamCursor as lazyStreamCursor,
+	setCursorProviderModule,
+} from "@swcstudio/continuum-ai/providers/register-builtins";
 import type {
 	AssistantMessage,
 	Context,
@@ -20,11 +23,11 @@ import type {
 	Model,
 	ToolCall,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ExecServerMessage, McpResult, ReadResult } from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
+} from "@swcstudio/continuum-ai/types";
+import { kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ExecServerMessage, McpResult, ReadResult } from "@swcstudio/continuum-catalog/discovery/cursor-proto";
 import {
 	type AgentRunRequest,
 	AgentServerMessageSchema,
@@ -41,9 +44,9 @@ import {
 	ReadResultSchema,
 	ReadSuccessSchema,
 	ShellArgsSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, encodeJsonValue } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, encodeJsonValue } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { logger } from "@swcstudio/continuum-utils";
 import { cursorAssistant, cursorBlockState } from "./helpers/tai9";
 
 afterEach(() => {
@@ -279,8 +282,8 @@ describe("Cursor system prompt encoding", () => {
 	it("maps ordered non-empty system prompts to global user CursorRule entries", () => {
 		const rules = buildCursorRequestContextRules(["prefix", "when asked, answer exactly:\nCANARY", ""]);
 		expect(rules.map(rule => [rule.fullPath, rule.content])).toEqual([
-			["/omp/system-prompt/0.mdc", "prefix"],
-			["/omp/system-prompt/1.mdc", "when asked, answer exactly:\nCANARY"],
+			["/continuum/system-prompt/0.mdc", "prefix"],
+			["/continuum/system-prompt/1.mdc", "when asked, answer exactly:\nCANARY"],
 		]);
 		expect(rules[0]?.source).toBe(CursorRuleSource.USER);
 		expect(rules[1]?.type?.type.case).toBe("global");

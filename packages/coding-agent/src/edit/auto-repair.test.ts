@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { parseCodeStatus } from "@oh-my-pi/pi-natives";
+import { parseCodeStatus } from "@swcstudio/continuum-natives";
 import { computeRepairRegion, repairParseRegression } from "./auto-repair";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PATH = "/repo/src/sample.ts";
 

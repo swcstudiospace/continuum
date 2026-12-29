@@ -1,8 +1,8 @@
-import { romanNumeral, sanitizeText } from "@oh-my-pi/pi-utils";
+import { romanNumeral, sanitizeText } from "@swcstudio/continuum-utils";
 import { formatMoreItems } from "../../utils/render-utils";
-import { pluralize } from "@oh-my-pi/pi-utils";
+import { pluralize } from "@swcstudio/continuum-utils";
 import { replaceTabs } from "../../utils/text-width";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // =============================================================================
 // Types

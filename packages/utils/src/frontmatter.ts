@@ -1,6 +1,6 @@
 import { truncate } from "./format";
 import * as logger from "./logger";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function stripLeadingHtmlComments(content: string): string {
 	const leading = /^(?:(?:\s*<!--[\s\S]*?-->)+)/.exec(content);

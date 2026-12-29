@@ -5,11 +5,11 @@
  * every regex compiles, every field a block reads is fed by a rule, and the
  * rules match the samples the author saw.
  */
-import { LineMatcher } from "@oh-my-pi/pi-natives";
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { isRecord, truncate } from "@oh-my-pi/pi-utils";
+import { LineMatcher } from "@swcstudio/continuum-natives";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import { isRecord, truncate } from "@swcstudio/continuum-utils";
 import { TOOL_CALL_MARK, TOOLS_SOURCE_ID } from "./types";
-import { type Break, BREAK, each, first as firstKernel, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How a field's values reduce to one number. */
 export type JobWidgetAgg = "last" | "first" | "min" | "max" | "mean" | "sum" | "count" | "rate" | "delta" | "change";
@@ -320,7 +320,7 @@ export function parseWidgetValue(text: string): number {
  * enable the dry run, which rejects:
  * - rules matching none of the non-empty samples (an empty widget);
  * - a field read as a number whose sample captures hold none;
- * - rules reading omp's {@link TOOL_CALL_MARK} lines of a subagent's tool
+ * - rules reading continuum's {@link TOOL_CALL_MARK} lines of a subagent's tool
  *   calls (counting or naming tool calls is activity, not progress).
  *
  * With `brief` (the job's command, task and hints) as well, a constant meter

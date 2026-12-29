@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { parseQueryTime, temporalBoost } from "@oh-my-pi/pi-mnemopi/core/beam/recall";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import { parseQueryTime, temporalBoost } from "@swcstudio/continuum-mnemopi/core/beam/recall";
 import { owned } from "./helpers/Umnemopi1";
 
 const QUERY_TIME = "2026-05-30T12:00:00.000Z";

@@ -36,7 +36,7 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 	let len = s.len();
 	let mut bslash = false;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= len {
 			return Some(());
 		}
@@ -59,7 +59,7 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 					// <n-m>, either number optional.
 					let open = i;
 					let mut j = i + 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(j < len && s[j].is_ascii_digit()) {
 							return Some(());
 						}
@@ -71,7 +71,7 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 						return None;
 					}
 					j += 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(j < len && s[j].is_ascii_digit()) {
 							return Some(());
 						}

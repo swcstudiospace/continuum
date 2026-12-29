@@ -1,7 +1,7 @@
-/** Late diagnostics (`card` `omp.diagnostics.late`): the edit/write diagnostics tree, capped while collapsed. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
+/** Late diagnostics (`card` `continuum.diagnostics.late`): the edit/write diagnostics tree, capped while collapsed. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
 import type { FileDiagnostics } from "../../tools/file-common";
 import { diagnosticsRows } from "../tools/file-common";
 import { paddedText, propsOf, termOf } from "./fill";
@@ -21,4 +21,4 @@ function paintLateDiagnostics(node: UiNode, cx: PaintContext): Block {
 	return { rows: paddedText(tree.join("\n"), cx.width) };
 }
 
-defineRolePainter("card", "omp.diagnostics.late", paintLateDiagnostics);
+defineRolePainter("card", "continuum.diagnostics.late", paintLateDiagnostics);

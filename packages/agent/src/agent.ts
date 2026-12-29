@@ -1,7 +1,7 @@
 /** Agent class that uses the agent-loop directly.
  * No transport abstraction - calls streamSimple via the loop.
  */
-import { eachAsync, first, firstAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
+import { eachAsync, first, firstAsync, unfold, unfoldAsync } from "@swcstudio/continuum-kernel";
 import { isPromise } from "node:util/types";
 import {
 	type ApiKey,
@@ -25,13 +25,13 @@ import {
 	type ToolChoice,
 	type ToolResultMessage,
 	type UserMessage,
-} from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import type { HarmonyAuditEvent } from "@oh-my-pi/pi-ai/utils/harmony-leak";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Laps, logger, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import type { Dialect } from "@swcstudio/continuum-ai/dialect";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { openAIResponsesReplaysNativeHistory } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import type { HarmonyAuditEvent } from "@swcstudio/continuum-ai/utils/harmony-leak";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Laps, logger, prompt } from "@swcstudio/continuum-utils";
 import {
 	AgentLoopError,
 	abortReasonText,
@@ -1105,7 +1105,7 @@ export class Agent {
 	configuredDialect(model: Model): Dialect | undefined {
 		return (
 			(this.#dialectResolver ? this.#dialectResolver(model) : this.#dialect) ??
-			resolveOwnedDialectFromEnv(Bun.env.PI_DIALECT)
+			resolveOwnedDialectFromEnv(Bun.env.CONTINUUM_DIALECT)
 		);
 	}
 
@@ -1118,7 +1118,7 @@ export class Agent {
 		this.#intentTracing = value;
 	}
 
-	/** The intent field's schema description this agent was built with (`PI_INTENT_DESC` still overrides it). */
+	/** The intent field's schema description this agent was built with (`CONTINUUM_INTENT_DESC` still overrides it). */
 	get intentDescription(): string | undefined {
 		return this.#intentDescription;
 	}

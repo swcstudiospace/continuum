@@ -1,8 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { deliveredImageSize, fitLongEdge, type ImageSize } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import { logger, Serial, Snowflake, untilAborted } from "@oh-my-pi/pi-utils";
+import {
+	deliveredImageSize,
+	fitLongEdge,
+	type ImageSize,
+} from "@swcstudio/continuum-catalog/compat/image-tokenization";
+import { logger, Serial, Snowflake, untilAborted } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../../utils/render-utils";
 import { resolveToCwd } from "../path-utils";
 import { ToolError } from "../tool-errors";
@@ -28,7 +32,7 @@ import { untilAbortedOrReleased } from "./op-timeouts";
 import type { PointerFrame, PointerSpace } from "./pointer-space";
 import type { RunOutput } from "./run-output";
 import type { ScreenshotLimits, ScreenshotResult, SessionSnapshot } from "./tab-protocol";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options accepted by tab.screenshot(). */
 export interface ScreenshotOptions {
@@ -420,7 +424,10 @@ export async function emitScreenshot(
 					session.browserScreenshotDir,
 					`${capture.inFrame ? "frame-screenshot" : "screenshot"}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, -1)}.${ext}`,
 				)
-			: path.join(os.tmpdir(), `${capture.inFrame ? "omp-frame-sshots" : "omp-sshots"}-${Snowflake.next()}.${ext}`));
+			: path.join(
+					os.tmpdir(),
+					`${capture.inFrame ? "continuum-frame-sshots" : "continuum-sshots"}-${Snowflake.next()}.${ext}`,
+				));
 	await Bun.write(dest, saved);
 	throwIfAborted(signal);
 	run.screenshots.push({ dest, mimeType, bytes: saved.length, width: resized.width, height: resized.height });
@@ -647,7 +654,7 @@ export function installAnnotationOverlayInPage(payload: {
 	const pageGlobal = globalThis as unknown as { document: AnnotationDocument };
 	const doc = pageGlobal.document;
 	const root = doc.createElement("div");
-	root.setAttribute("data-omp-screenshot-annotations", payload.token);
+	root.setAttribute("data-continuum-screenshot-annotations", payload.token);
 	root.style.cssText = "position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none";
 	payload.targets.forEach(target => {
 		const outline = doc.createElement("div");
@@ -666,7 +673,7 @@ export function installAnnotationOverlayInPage(payload: {
 export function removeAnnotationOverlayInPage(token: string): void {
 	const pageGlobal = globalThis as unknown as { document: AnnotationDocument };
 	const doc = pageGlobal.document;
-	doc.querySelector(`[data-omp-screenshot-annotations="${token}"]`)?.remove();
+	doc.querySelector(`[data-continuum-screenshot-annotations="${token}"]`)?.remove();
 }
 
 /** Install numbered annotation overlays and return an abort-aware cleanup function. */
@@ -675,7 +682,7 @@ export async function installScreenshotAnnotations(
 	targets: readonly ScreenshotAnnotationTarget[],
 	signal: AbortSignal | undefined,
 ): Promise<() => Promise<void>> {
-	const token = `omp-screenshot-${crypto.randomUUID()}`;
+	const token = `continuum-screenshot-${crypto.randomUUID()}`;
 	await untilAborted(signal, () => page.evaluate(installAnnotationOverlayInPage, { token, targets: [...targets] }));
 	return async () => {
 		await page.evaluate(removeAnnotationOverlayInPage, token).catch(() => undefined);
@@ -834,7 +841,7 @@ export async function emitScreenshotDiff(
 	const changed = diff.pixelChangeRatio > threshold;
 	const diffPath = opts.output
 		? resolveToCwd(opts.output, run.session.cwd)
-		: path.join(os.tmpdir(), `omp-screenshot-diff-${Snowflake.next()}.png`);
+		: path.join(os.tmpdir(), `continuum-screenshot-diff-${Snowflake.next()}.png`);
 	await Bun.write(diffPath, diff.png);
 	const resized = await resizeImage(
 		{ bytes: diff.png, mimeType: "image/png" },

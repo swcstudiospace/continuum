@@ -16,7 +16,7 @@ pub(crate) fn is_c_space(b: u8) -> bool {
 /// stops at anything else.
 pub(crate) fn atol(s: &[u8]) -> i64 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(i).is_some_and(|&b| is_c_space(b))) {
 			return Some(());
 		}
@@ -35,7 +35,7 @@ pub(crate) fn atol(s: &[u8]) -> i64 {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|b| b.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|b| b.is_ascii_digit()) {
 		Some(d) => {
 		n = n.saturating_mul(10).saturating_add(i64::from(d - b'0'));
 		i += 1;

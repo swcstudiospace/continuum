@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { throwIfAborted } from "../tools/tool-errors";
 import {
 	getActiveClients,
@@ -18,7 +18,7 @@ import {
 } from "./client";
 import { getConfig, getServersForFile, type LspConfig, type LspSourcePolicy } from "./config";
 import type { LspClient, ServerConfig } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * LSP actions that do not mutate the workspace or language-server state.

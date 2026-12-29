@@ -218,7 +218,7 @@ fn poll<T>(
 	mut attempt: impl FnMut() -> CoreResult<Option<T>>,
 	mut wait: impl FnMut(Duration) -> CoreResult<()>,
 ) -> CoreResult<T> {
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		remaining()?;
 		if let Some(value) = attempt()? {
 			return Ok(std::ops::ControlFlow::Break(Ok(value)));

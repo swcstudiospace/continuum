@@ -1,23 +1,23 @@
 //! N-API bindings for microphone capture and speaker playback.
 //!
 //! The engine — device discovery, format conversion, mixing, drain semantics —
-//! lives in `omp_voice::audio`; these classes adapt its mono `f32` contract to
-//! TypeScript callbacks and `Float32Array` buffers.
+//! lives in `continuum_voice::audio`; these classes adapt its mono `f32`
+//! contract to TypeScript callbacks and `Float32Array` buffers.
 
 use std::sync::Arc;
 
+use continuum_voice::{
+	audio::{
+		CaptureOpened, CaptureOptions, CaptureStream, PlaybackState, PlaybackStream, open_capture,
+	},
+	device,
+};
 use napi::{
 	Env, Error,
 	bindgen_prelude::{Float32Array, PromiseRaw, Result},
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_voice::{
-	audio::{
-		CaptureOpened, CaptureOptions, CaptureStream, PlaybackState, PlaybackStream, open_capture,
-	},
-	device,
-};
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -62,7 +62,7 @@ pub struct AudioDevices {
 /// `AudioCapture.open`'s `deviceId` and `LiveWebRtcPeer`'s `outputDeviceId`.
 #[napi]
 pub fn list_audio_devices() -> Result<AudioDevices> {
-	let list = |devices: omp_voice::VoiceResult<Vec<device::AudioDevice>>| {
+	let list = |devices: continuum_voice::VoiceResult<Vec<device::AudioDevice>>| {
 		devices
 			.map(|devices| devices.into_iter().map(AudioDevice::from).collect())
 			.map_err(Error::from_reason)

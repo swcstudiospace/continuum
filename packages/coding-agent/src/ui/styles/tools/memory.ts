@@ -1,11 +1,11 @@
 /** The `memory` look (retain, recall, reflect): a status head, then the memories or matched lines. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { MemoryTerm } from "../../tools/memory";
 import { expandHint, standaloneErrorRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Retained memories listed while collapsed. */
 const COLLAPSED_ITEMS = 8;

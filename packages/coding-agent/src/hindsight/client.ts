@@ -8,10 +8,10 @@
  * tests to spy on.
  */
 
-import { USER_AGENT, truncate, tryParseJson } from "@oh-my-pi/pi-utils";
+import { USER_AGENT, truncate, tryParseJson } from "@swcstudio/continuum-utils";
 import { isTimeoutError, withTimeoutSignal } from "../utils/fetch-timeout";
 import type { HindsightConfig } from "./config";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_USER_AGENT = USER_AGENT;
 /** Fallback deadlines (ms) applied when the caller supplies no override. */

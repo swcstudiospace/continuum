@@ -11,11 +11,11 @@
  * segments on its side (those with `min.w`) give up cells down to their
  * minimum, so a path or a title truncates before its neighbours vanish.
  */
-import type { TspExtent, TspSegProps } from "@oh-my-pi/pi-wire";
+import type { TspExtent, TspSegProps } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import { spaces, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "../paint";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Which groups a bar shows. */
 export type StatusGroups = "both" | "left" | "right";

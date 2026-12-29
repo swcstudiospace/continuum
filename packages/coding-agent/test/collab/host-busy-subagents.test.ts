@@ -5,10 +5,13 @@
  * fill it behind a slow guest's welcome and end the room.
  */
 import { afterEach, expect, it } from "bun:test";
-import type { CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { TASK_SUBAGENT_LIFECYCLE_CHANNEL, TASK_SUBAGENT_PROGRESS_CHANNEL } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import type { CollabFrame } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import {
+	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
+	TASK_SUBAGENT_PROGRESS_CHANNEL,
+} from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { cleanupCollab, collabEnded, drainUntil, hostFixture, startHost } from "../helpers/ucodingagen12";
 import { installInMemoryRelay } from "./helpers/in-memory-relay";
 import { instrumentRelay, makeSnapshot, waitFor } from "./helpers/throttled-host";

@@ -1,17 +1,17 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Dock HUD looks and behaviour the app corpus does not reach: overflowing
  * lists, click targets, maintenance rows, the folded todo, widget limits,
  * the editor gap, progress rows and the deferred preview.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createRoot, type JSXNode, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { setKeyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { createRoot, type JSXNode, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { type Block, paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { setKeyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import type { DownloadActivity } from "../../../src/downloads/activity";
 import type { ObservableSession } from "../../../src/task/session-observer-registry";
 import type { JobWidgetView } from "../../../src/tools/details/job-widget";

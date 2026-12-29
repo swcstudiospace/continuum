@@ -4,12 +4,12 @@
  * source highlighted in its file's language, and fitting file groups into a
  * row budget with a `… N more` summary.
  */
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode, supportsLanguage } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
-import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode, supportsLanguage } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { stripControl } from "@swcstudio/continuum-tui/text/sanitize";
+import { replaceTabs, truncate } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import {
 	type GroupedLinks,
 	type GroupedRow,
@@ -20,7 +20,7 @@ import {
 import { fileLink, uriLink } from "./file-common";
 import { statusIcon } from "./frame";
 import { pathText } from "./search";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** `… 3 more matches`. */
 export function moreText(count: number, noun: string): string {

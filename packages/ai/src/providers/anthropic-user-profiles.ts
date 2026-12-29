@@ -1,6 +1,6 @@
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { type } from "@oh-my-pi/omptype";
-import { resolveAnthropicApiVersion } from "@oh-my-pi/pi-catalog/compat/anthropic";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { type } from "@swcstudio/continuum-schema";
+import { resolveAnthropicApiVersion } from "@swcstudio/continuum-catalog/compat/anthropic";
 import { AnthropicHttpClient, type AnthropicClientOptions, type AnthropicRequestOptions } from "./anthropic-client";
 
 const USER_PROFILES_BETA = "user-profiles-2026-09-04";

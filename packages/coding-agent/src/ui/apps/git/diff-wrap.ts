@@ -1,6 +1,6 @@
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A half-open interval of display columns in the original line. */
 export interface WrapSpan {

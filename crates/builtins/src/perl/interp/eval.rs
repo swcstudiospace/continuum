@@ -71,7 +71,7 @@ impl Interp<'_> {
 		let mut cx = cx;
 		let mut pair = None;
 		let mut immediate_right = false;
-		let result = omp_continuum::unfold_async(async || -> ControlFlow<PResult<Ret>> {
+		let result = continuum_kernel::unfold_async(async || -> ControlFlow<PResult<Ret>> {
 			let at = self.depth;
 			if at > DEPTH_LIMIT - levels { return ControlFlow::Break(Err(self.die_msg("Deep recursion limit exceeded"))); }
 			if let Some(flow) = self.take_pending() { return ControlFlow::Break(Err(flow)); }
@@ -531,7 +531,7 @@ impl Interp<'_> {
 			ExprKind::List(items) => {
 				if cx == Cx::List {
 					let mut values = Vec::new();
-					let _: ControlFlow<()> = omp_continuum::each_async(items, async |operand| -> PResult<ControlFlow<()>> {
+					let _: ControlFlow<()> = continuum_kernel::each_async(items, async |operand| -> PResult<ControlFlow<()>> {
 						self.eval_async(operand, Cx::List).await?.append_to(&mut values);
 						Ok(ControlFlow::Continue(()))
 					})
@@ -539,7 +539,7 @@ impl Interp<'_> {
 					return Ok(Ret::Many(values));
 				}
 				let Some((last, earlier)) = items.split_last() else { return Ok(Ret::One(Value::Undef)); };
-				let _: ControlFlow<()> = omp_continuum::each_async(earlier, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(earlier, async |item| -> PResult<ControlFlow<()>> {
 					self.eval_async(item, Cx::Void).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -557,7 +557,7 @@ impl Interp<'_> {
 			ExprKind::Binary(..) | ExprKind::Call(..) | ExprKind::Conditional(..) => unreachable!("dispatched by eval_operation"),
 			ExprKind::CompareChain(first, rest) => {
 				let mut left = self.eval_scalar_async(first).await?;
-				let chain = omp_continuum::each_async(rest, async |(op, rhs)| -> PResult<ControlFlow<()>> {
+				let chain = continuum_kernel::each_async(rest, async |(op, rhs)| -> PResult<ControlFlow<()>> {
 					let right = self.eval_scalar_async(rhs).await?;
 					let v = self.binary_values(*op, &left, &right)?;
 					if !self.truthy(&v)? { return Ok(ControlFlow::Break(())); }
@@ -1039,14 +1039,14 @@ impl Interp<'_> {
 						if Rc::ptr_eq(&left, &right) { return Ok(true); }
 						let left = self.smart_elements(&left).await?;
 						if left.len() != items.len() { return Ok(false); }
-						let matched = omp_continuum::each_async(left.iter().zip(&items), async |(x, y)| -> PResult<ControlFlow<()>> {
+						let matched = continuum_kernel::each_async(left.iter().zip(&items), async |(x, y)| -> PResult<ControlFlow<()>> {
 							Ok(if self.smartmatch(x, y).await? { ControlFlow::Continue(()) } else { ControlFlow::Break(()) })
 						})
 						.await?;
 						Ok(matched.is_continue())
 					}
 					SmartOperand::Hash(h) => {
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(&items), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_exists(&h, item)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(&items), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_exists(&h, item)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 							Ok(std::ops::ControlFlow::Continue(()))
 						})? {
 							return value;
@@ -1054,7 +1054,7 @@ impl Interp<'_> {
 						Ok(false)
 					}
 					SmartOperand::Regexp => {
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(&items), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(item, a)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(&items), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(item, a)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 							Ok(std::ops::ControlFlow::Continue(()))
 						})? {
 							return value;
@@ -1063,7 +1063,7 @@ impl Interp<'_> {
 					}
 					_ if a.is_undef() => Ok(items.iter().any(Value::is_undef)),
 					_ => {
-						let found = omp_continuum::each_async(&items, async |item| -> PResult<ControlFlow<()>> {
+						let found = continuum_kernel::each_async(&items, async |item| -> PResult<ControlFlow<()>> {
 							Ok(if self.smartmatch(a, item).await? { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
 						})
 						.await?;
@@ -1077,7 +1077,7 @@ impl Interp<'_> {
 					Ok(x.len() == y.len() && x.iter().all(|k| y.contains(k)))
 				}
 				SmartOperand::Array(left) => {
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(self.smart_elements(&left).await?), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_exists(&right, &item)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(self.smart_elements(&left).await?), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_exists(&right, &item)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 						Ok(std::ops::ControlFlow::Continue(()))
 					})? {
 						return value;
@@ -1085,7 +1085,7 @@ impl Interp<'_> {
 					Ok(false)
 				}
 				SmartOperand::Regexp => {
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(self.hash_keys(&right)?), |key| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&Value::Str(key.to_pstr()), a)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(self.hash_keys(&right)?), |key| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&Value::Str(key.to_pstr()), a)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 						Ok(std::ops::ControlFlow::Continue(()))
 					})? {
 						return value;
@@ -1104,7 +1104,7 @@ impl Interp<'_> {
 						return self.truthy(&result);
 					}
 				};
-				let matched = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+				let matched = continuum_kernel::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					let result = self.call_sub_async(&cv, vec![new_sv(item)], Cx::Scalar).await?.scalar();
 					Ok(if self.truthy(&result)? { ControlFlow::Continue(()) } else { ControlFlow::Break(()) })
 				})
@@ -1113,7 +1113,7 @@ impl Interp<'_> {
 			}
 			SmartOperand::Regexp => match left {
 				SmartOperand::Array(arr) => {
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(self.smart_elements(&arr).await?), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&item, b)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(self.smart_elements(&arr).await?), |item| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&item, b)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 						Ok(std::ops::ControlFlow::Continue(()))
 					})? {
 						return value;
@@ -1121,7 +1121,7 @@ impl Interp<'_> {
 					Ok(false)
 				}
 				SmartOperand::Hash(h) => {
-					if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(self.hash_keys(&h)?), |key| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&Value::Str(key.to_pstr()), b)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
+					if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(self.hash_keys(&h)?), |key| -> PResult<std::ops::ControlFlow<_>> { if self.smart_regex(&Value::Str(key.to_pstr()), b)? { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 						Ok(std::ops::ControlFlow::Continue(()))
 					})? {
 						return value;
@@ -1252,7 +1252,7 @@ impl Interp<'_> {
 		let mut once = None;
 		let mut pieces = Vec::new();
 		let mut span = PStr::default();
-		let _: ControlFlow<()> = omp_continuum::each_async(parts, async |part| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(parts, async |part| -> PResult<ControlFlow<()>> {
 			match part {
 				QuotePart::Literal(s) => span.push(s),
 				QuotePart::Case(operation) => {
@@ -1302,7 +1302,7 @@ impl Interp<'_> {
 		let mut active = Vec::new();
 		let mut once = None;
 		pieces.into_iter().enumerate().for_each(|(ix, mut piece)| {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pending.peek().is_some_and(|(i, _)| *i == ix)) {
 					return Some(());
 				}

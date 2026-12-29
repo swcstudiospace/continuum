@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { logger, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { logger, removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import type { CustomTool, CustomToolContext } from "../../src/extensibility/custom-tools/types";
 import { bindPreparedExtensions, importExtensionModule } from "../../src/extensibility/extensions/loader";
@@ -67,7 +67,12 @@ async function untilLogged(logPath: string, frame: string, timeoutMs = 5_000): P
  * configurations share one server process, so a load on one would load on both.
  */
 function lazyLoader(name: string): MCPStdioServerConfig {
-	return { type: "stdio", command: process.execPath, args: [LAZY_LOADER_MCP], env: { OMP_TEST_MCP_SERVER: name } };
+	return {
+		type: "stdio",
+		command: process.execPath,
+		args: [LAZY_LOADER_MCP],
+		env: { CONTINUUM_TEST_MCP_SERVER: name },
+	};
 }
 
 /** Run every release, newest first; one that fails does not skip the others. */
@@ -93,7 +98,7 @@ describe("integrations thread service", () => {
 	let probe: IntegrationsProbe;
 
 	beforeEach(async () => {
-		dir = path.join(os.tmpdir(), `omp-integrations-thread-${Snowflake.next()}`);
+		dir = path.join(os.tmpdir(), `continuum-integrations-thread-${Snowflake.next()}`);
 		fs.mkdirSync(dir, { recursive: true });
 		frameLog = path.join(dir, "frames.log");
 		authStorage = createInMemoryAuthStorage();
@@ -311,7 +316,7 @@ describe("MCP tool views a worker opened on main", () => {
 	let manager: MCPManager;
 
 	beforeEach(async () => {
-		const created = path.join(os.tmpdir(), `omp-integrations-exit-${Snowflake.next()}`);
+		const created = path.join(os.tmpdir(), `continuum-integrations-exit-${Snowflake.next()}`);
 		fs.mkdirSync(created, { recursive: true });
 		dir = created;
 		releases.push(() => removeSyncWithRetries(created));

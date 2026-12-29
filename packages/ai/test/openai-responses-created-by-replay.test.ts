@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type as schemaType } from "@oh-my-pi/omptype";
-import { streamOpenAICodexResponses } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
+import { type as schemaType } from "@swcstudio/continuum-schema";
+import { streamOpenAICodexResponses } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
 import type {
 	AssistantMessage,
 	Context,
@@ -12,10 +12,10 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { createOpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai/utils";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { createOpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai/utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as piUtils from "@swcstudio/continuum-utils";
 import { endpoint, type ResponsesWireEvent, send, sse, textEvents } from "./fixtures/openai-responses-server";
 import { assistantMessage, captureRequest, responsesModel, toolResult, type WireItem } from "./helpers/tai4";
 

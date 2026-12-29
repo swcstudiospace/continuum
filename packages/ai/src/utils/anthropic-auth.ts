@@ -8,8 +8,8 @@
  * `authStorage.getApiKey("anthropic", sessionId)` first, then pass the result
  * through {@link buildAnthropicAuthConfig} for header/URL shaping.
  */
-import type { AnthropicCompat } from "@oh-my-pi/pi-catalog/types";
-import { $env } from "@oh-my-pi/pi-utils";
+import type { AnthropicCompat } from "@swcstudio/continuum-catalog/types";
+import { $env } from "@swcstudio/continuum-utils";
 import {
 	buildAnthropicHeaders,
 	mergeHeaders,

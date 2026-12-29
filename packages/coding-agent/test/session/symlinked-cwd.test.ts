@@ -2,8 +2,8 @@ import { afterEach, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
 
 let root: string | undefined;
 
@@ -16,7 +16,7 @@ afterEach(() => {
 // `/private/tmp/x`) is the same directory; adopting the recorded spelling made a later
 // ACP `session/load` with the runtime spelling fail its cwd check.
 it("keeps the runtime cwd spelling when a session was recorded under a symlink of it", async () => {
-	root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omp-symlinked-cwd-")));
+	root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "continuum-symlinked-cwd-")));
 	const real = path.join(root, "real");
 	const link = path.join(root, "link");
 	fs.mkdirSync(real);

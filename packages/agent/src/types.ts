@@ -20,8 +20,8 @@ import type {
 	ToolResultProviderMetadata,
 	TSchema,
 	UserContentBlock,
-} from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
+} from "@swcstudio/continuum-ai";
+import type { Dialect } from "@swcstudio/continuum-ai/dialect";
 
 /** The request an assistant message answers, for a hook that turns something the model wrote into an action. */
 export interface AssistantMessageRequest {
@@ -30,7 +30,7 @@ export interface AssistantMessageRequest {
 	/** The in-band dialect the request was rewritten into, if any. */
 	readonly dialect?: Dialect;
 }
-import type { HarmonyAuditEvent } from "@oh-my-pi/pi-ai/utils/harmony-leak";
+import type { HarmonyAuditEvent } from "@swcstudio/continuum-ai/utils/harmony-leak";
 import type { AgentRunCoverage, AgentRunSummary } from "./run-collector";
 import type { SentToolDefinitions } from "./sent-tool-definitions";
 import type { WireTools } from "./wire-tools";
@@ -263,7 +263,7 @@ export interface AgentToolCallingOptions {
 	 * then strips from arguments before executing tools.
 	 */
 	intentTracing?: boolean;
-	/** Schema description of the injected intent field; `PI_INTENT_DESC` overrides it. Default `concise intent`. */
+	/** Schema description of the injected intent field; `CONTINUUM_INTENT_DESC` overrides it. Default `concise intent`. */
 	intentDescription?: string;
 	/**
 	 * Strip tool descriptions (top-level + nested schema annotations) from the
@@ -576,7 +576,7 @@ export interface AgentLoopConfig extends SimpleStreamOptions, AgentToolCallingOp
 	 * - `false`: let the request finish and silently discard everything past the
 	 *   fabrication boundary (keeps the connection alive but pays for the tokens
 	 *   the model spends on the discarded tail).
-	 * Only meaningful when {@link dialect} (or `PI_DIALECT`) selects an
+	 * Only meaningful when {@link dialect} (or `CONTINUUM_DIALECT`) selects an
 	 * owned dialect; native tool calling never fabricates results in text.
 	 */
 	abortOnFabricatedToolResult?: boolean;
@@ -785,7 +785,7 @@ export interface ToolCallContext {
 	 * Settles once every earlier call of this batch that `matches` has finished; `undefined` when none does, so a
 	 * tool with nothing to wait for stays synchronous. The calls of one message start together, so a tool whose
 	 * result depends on an earlier call's effect waits here, e.g. a read for the shell commands before it
-	 * (`effectWaitsFor` in `@oh-my-pi/pi-ai` is the shared rule). Never rejects; race it against the call's abort
+	 * (`effectWaitsFor` in `@swcstudio/continuum-ai` is the shared rule). Never rejects; race it against the call's abort
 	 * signal.
 	 */
 	earlierSettled?(matches: (call: EarlierToolCall) => boolean): Promise<void> | undefined;
@@ -993,7 +993,7 @@ export interface AfterToolCallContext {
  *
  * @example
  * ```typescript
- * declare module "@oh-my-pi/agent" {
+ * declare module "@swcstudio/continuum-agent" {
  *   interface CustomAgentMessages {
  *     artifact: ArtifactMessage;
  *     notification: NotificationMessage;

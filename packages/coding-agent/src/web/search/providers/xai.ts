@@ -1,6 +1,6 @@
-import { type Api, type AuthStorage, type Model, withAuth } from "@oh-my-pi/pi-ai";
-import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@oh-my-pi/pi-ai/providers/xai-base-url";
-import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
+import { type Api, type AuthStorage, type Model, withAuth } from "@swcstudio/continuum-ai";
+import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@swcstudio/continuum-ai/providers/xai-base-url";
+import { buildModelProviderPriorityRank } from "@swcstudio/continuum-catalog/identity";
 import type { ModelRegistry } from "../../../config/model-registry";
 import { pickDefaultAvailableModel, resolveRoleChain } from "../../../config/model-resolver";
 import { roleCandidatePool } from "../../../config/model-roles";
@@ -16,7 +16,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Reasoning effort for xAI search and X reads: both are latency-sensitive, so
@@ -75,7 +75,7 @@ interface XAIResponsesUsage {
 	server_side_tool_usage_details?: { x_posts_fetched?: number; x_users_fetched?: number } | null;
 }
 
-/** Body of a non-streaming xAI Responses API reply, as far as omp reads it. */
+/** Body of a non-streaming xAI Responses API reply, as far as continuum reads it. */
 export interface XAIResponsesResponse {
 	id?: string;
 	model?: string;

@@ -5,7 +5,7 @@
  */
 
 /** Error-correction level: share of codewords that may be restored (~7/15/25/30 %). */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type QrLevel = "L" | "M" | "Q" | "H";
 

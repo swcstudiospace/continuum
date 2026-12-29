@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { fireworksNexusModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { fireworksNexusModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 
 const discover = (body: unknown) =>
 	fireworksNexusModelManagerOptions({

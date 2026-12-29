@@ -1,7 +1,7 @@
-import type { AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { invalidateMessageCache, MIN_PRUNE_TOKENS } from "@oh-my-pi/pi-agent-core/compaction";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
+import { invalidateMessageCache, MIN_PRUNE_TOKENS } from "@swcstudio/continuum-agent-core/compaction";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Tools whose output the advisor can get back by calling them again. Anything

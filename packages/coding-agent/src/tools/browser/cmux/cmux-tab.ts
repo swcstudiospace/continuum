@@ -1,4 +1,4 @@
-import { Snowflake, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { Snowflake, untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import { JsRuntime } from "../../../eval/js/shared/runtime";
 import { readImageHeaderDimensions } from "../../../utils/image-resize";
 import { resolveToCwd } from "../../path-utils";
@@ -125,7 +125,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface CmuxPageScreenshotOptions extends PageScreenshotOptions {
 	/** Scroll this selector into view before capturing the viewport. */
@@ -330,7 +330,7 @@ const findElement = spec => {
 		const scan = root => {
 			let found = null;
 			Array.from(root.querySelectorAll("*")).some(el => {
-				const issued = el[Symbol.for("omp.ariaRef")];
+				const issued = el[Symbol.for("continuum.ariaRef")];
 				if (issued && issued.ref === wanted && issued.document === document) found = el;
 				else if (el.shadowRoot) found = scan(el.shadowRoot);
 				return found !== null;
@@ -395,7 +395,7 @@ const setValue = (target, value, append = false) => {
 
 const RESPONSE_OBSERVER_SCRIPT = String.raw`
 (() => {
-	const key = "__ompCmuxResponses";
+	const key = "__continuumCmuxResponses";
 	if (globalThis[key]) return true;
 	const state = { nextId: 1, records: [] };
 	Object.defineProperty(globalThis, key, { value: state, configurable: true });
@@ -624,7 +624,7 @@ export class CmuxTab implements InProcessRunTab {
 
 	async a11y(options: BrowserA11yOptions = {}): Promise<BrowserA11yResult> {
 		const context = this.#requireRunContext("tab.a11y()");
-		const stateKey = `__ompA11y${Snowflake.next()}`;
+		const stateKey = `__continuumA11y${Snowflake.next()}`;
 		const key = JSON.stringify(stateKey);
 		const audit = buildA11yPageScript(options);
 		await this.#evalScript(`(() => {
@@ -964,7 +964,7 @@ export class CmuxTab implements InProcessRunTab {
 		const to = this.#pointerSpace.toViewport({ x, y, css: opts?.css });
 		await this.#evalScript(`(() => {
 			const point = ${JSON.stringify(to)};
-			globalThis.__ompMousePoint = point;
+			globalThis.__continuumMousePoint = point;
 			const target = document.elementFromPoint(point.x, point.y) || document.body;
 			target.dispatchEvent(new MouseEvent("mousemove", {
 				clientX: point.x,
@@ -1031,7 +1031,7 @@ export class CmuxTab implements InProcessRunTab {
 		if (!Number.isFinite(duration) || duration < 0) {
 			throw new ToolError("highlight duration must be a non-negative number");
 		}
-		const id = `omp-highlight-${crypto.randomUUID()}`;
+		const id = `continuum-highlight-${crypto.randomUUID()}`;
 		await this.#selectorAction(selector, "highlight", { id });
 		await untilAborted(this.#runContext?.signal, () => Bun.sleep(duration));
 		await this.#evalScript(`document.getElementById(${JSON.stringify(id)})?.remove()`);
@@ -1302,7 +1302,7 @@ export class CmuxTab implements InProcessRunTab {
 
 	async clearRequests(): Promise<void> {
 		await this.#installResponseObserver();
-		await this.#evalScript("(() => { globalThis.__ompCmuxResponses.records = []; return true; })()");
+		await this.#evalScript("(() => { globalThis.__continuumCmuxResponses.records = []; return true; })()");
 	}
 
 	async harStart(_options: { content?: HarContentPolicy } = {}): Promise<void> {
@@ -1405,7 +1405,7 @@ export class CmuxTab implements InProcessRunTab {
 
 	async clearConsole(): Promise<void> {
 		await this.#evalScript(
-			`${CMUX_CONSOLE_CAPTURE_SCRIPT}; globalThis.__ompConsoleCapture.entries = []; globalThis.__ompConsoleCapture.dropped = 0; true`,
+			`${CMUX_CONSOLE_CAPTURE_SCRIPT}; globalThis.__continuumConsoleCapture.entries = []; globalThis.__continuumConsoleCapture.dropped = 0; true`,
 		);
 	}
 
@@ -1706,7 +1706,7 @@ export class CmuxTab implements InProcessRunTab {
 		const serializedOptions = JSON.stringify(options);
 		const serialized = await this.#evalScript<string>(`(() => {
 			${CMUX_CONSOLE_CAPTURE_SCRIPT};
-			const state = globalThis.__ompConsoleCapture;
+			const state = globalThis.__continuumConsoleCapture;
 			const options = ${serializedOptions};
 			const since = Number.isFinite(options.since) ? Math.floor(options.since) : 0;
 			const limit = Number.isFinite(options.limit) ? Math.max(0, Math.floor(options.limit)) : 500;
@@ -1874,7 +1874,7 @@ export class CmuxTab implements InProcessRunTab {
 	#mouseTransitionScript(type: "mousedown" | "mouseup", button = "left"): string {
 		return `(() => {
 			const args = ${JSON.stringify({ type, button })};
-			const point = globalThis.__ompMousePoint || { x: 0, y: 0 };
+			const point = globalThis.__continuumMousePoint || { x: 0, y: 0 };
 			const target = document.elementFromPoint(point.x, point.y) || document.body;
 			const button = ({ left: 0, middle: 1, right: 2, back: 3, forward: 4 })[args.button] ?? 0;
 			target.dispatchEvent(new MouseEvent(args.type, {
@@ -2000,7 +2000,7 @@ export class CmuxTab implements InProcessRunTab {
 					const rect = element.getBoundingClientRect();
 					const overlay = document.createElement("div");
 					overlay.id = String(args.id);
-					overlay.dataset.ompHighlightOverlay = "";
+					overlay.dataset.continuumHighlightOverlay = "";
 					overlay.setAttribute("aria-hidden", "true");
 					overlay.setAttribute("role", "presentation");
 					overlay.inert = true;
@@ -2143,14 +2143,14 @@ export class CmuxTab implements InProcessRunTab {
 
 	async #responseCursor(): Promise<number> {
 		const value = await this.#evalScript<unknown>(
-			"(() => Math.max(0, ((globalThis.__ompCmuxResponses && globalThis.__ompCmuxResponses.nextId) || 1) - 1))()",
+			"(() => Math.max(0, ((globalThis.__continuumCmuxResponses && globalThis.__continuumCmuxResponses.nextId) || 1) - 1))()",
 		);
 		return numberFrom(value, 0);
 	}
 
 	async #responseRecordsAfter(id: number): Promise<CmuxResponseRecord[]> {
 		const value = await this.#evalScript<unknown>(
-			`(() => ((globalThis.__ompCmuxResponses && globalThis.__ompCmuxResponses.records) || []).filter(record => record.id > ${JSON.stringify(id)}))()`,
+			`(() => ((globalThis.__continuumCmuxResponses && globalThis.__continuumCmuxResponses.records) || []).filter(record => record.id > ${JSON.stringify(id)}))()`,
 		);
 		if (!Array.isArray(value)) return [];
 		const records: CmuxResponseRecord[] = [];

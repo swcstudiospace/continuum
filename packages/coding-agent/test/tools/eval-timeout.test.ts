@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, it, vi } from "bun:test";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import * as toolTimeouts from "@oh-my-pi/pi-coding-agent/tools/tool-timeouts";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import * as toolTimeouts from "@swcstudio/continuum-coding-agent/tools/tool-timeouts";
 import { headlessToolSession as toolSession } from "../helpers/ucodingagen7";
 
 const makeTool = () => new EvalTool(toolSession({ cwd: process.cwd(), getSessionSpawns: () => null }));
@@ -51,7 +51,7 @@ it("fails a tool call with non-serializable args inside the cell and keeps kerne
 	expect((await run(tool, "globalThis.__cloneProbe = 41; console.log('seeded');")).text).toContain("seeded");
 	const bad = await run(
 		tool,
-		'try { await __omp_call_tool__("read", { path: () => "x" }); } catch (error) { console.log("caught " + error.name); }',
+		'try { await __continuum_call_tool__("read", { path: () => "x" }); } catch (error) { console.log("caught " + error.name); }',
 	);
 	expect(bad.text).toContain("caught DataCloneError");
 	expect(bad.text).not.toContain("JS eval worker exited");

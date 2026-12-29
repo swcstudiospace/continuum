@@ -1,13 +1,13 @@
 import { expect, it, vi } from "bun:test";
-import { CliUsageError } from "@oh-my-pi/pi-coding-agent/cli/usage-error";
-import type { ForeignSessionStore } from "@oh-my-pi/pi-coding-agent/session/foreign-session-store";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { CliUsageError } from "@swcstudio/continuum-coding-agent/cli/usage-error";
+import type { ForeignSessionStore } from "@swcstudio/continuum-coding-agent/session/foreign-session-store";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { resumeThroughCli, writeSessionFile } from "./helpers/Ucodingagen27";
 
 const SCHEMA = ["--output-schema", '{"type":"object"}', "q"];
 
 it("refuses the native session picker in a schema launch with saved sessions", async () => {
-	using temp = TempDir.createSync("omp-schema-picker-");
+	using temp = TempDir.createSync("continuum-schema-picker-");
 	await writeSessionFile(temp, "existing-session");
 	const selectSession = vi.fn(async () => null);
 	const { stdout, thrown } = await resumeThroughCli(temp, undefined, selectSession, { extraArgs: SCHEMA });
@@ -19,7 +19,7 @@ it("refuses the native session picker in a schema launch with saved sessions", a
 }, 15_000);
 
 it("refuses the foreign import picker in a schema launch", async () => {
-	using temp = TempDir.createSync("omp-schema-foreign-picker-");
+	using temp = TempDir.createSync("continuum-schema-foreign-picker-");
 	const store: ForeignSessionStore = {
 		source: "claude",
 		list: async () => [

@@ -8,7 +8,7 @@ use std::{
 	time::Instant,
 };
 
-use omp_shell::{
+use continuum_shell::{
 	bash::syntax::{
 		Features, JsonDialect, NO_ALIASES, Offsets, Parser, PrintStyle, Program, print_list, to_json,
 	},
@@ -31,7 +31,7 @@ pub fn print(src: &[u8], argv0: &[u8], origin_is_command: bool) -> u8 {
 	let mut out = io::stdout().lock();
 	let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match parser.next_command() {
+		continuum_kernel::unfold(|| match parser.next_command() {
 			Some(res) => {
 				match res {
 					Ok(cc) => {
@@ -71,7 +71,7 @@ pub fn json(src: &[u8], dialect: Dialect) -> u8 {
 	let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
 	let mut commands = Vec::new();
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match parser.next_command() {
+		continuum_kernel::unfold(|| match parser.next_command() {
 			Some(res) => {
 				match res {
 					Ok(mut cc) => {
@@ -149,7 +149,7 @@ pub fn parse_corpus(path: &Path) -> u8 {
 			let start = Instant::now();
 			let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
 			let mut ok = true;
-			omp_continuum::unfold(|| match parser.next_command() {
+			continuum_kernel::unfold(|| match parser.next_command() {
 				Some(res) => {
 					match res {
 						Ok(cc) => parser.recycle(cc.tree),

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, isRecord, openSqliteReader } from "@oh-my-pi/pi-utils";
+import { isEnoent, isRecord, openSqliteReader } from "@swcstudio/continuum-utils";
 import type { AntigravityCliCheckpoint } from "../../types";
 import type { Ledger, LedgerEntry } from "./reconcile";
 import {
@@ -15,7 +15,7 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DIGEST = /^[0-9a-f]{64}$/;

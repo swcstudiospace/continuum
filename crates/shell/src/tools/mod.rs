@@ -15,9 +15,9 @@
 //!   the shell is torn down.
 //! - `setsid`: util-linux's options over the same detached tree; `-f` answers
 //!   at once and leaves the tree running.
-//! - `git` (with `PI_SMART_GIT` or `PI_GIT_GUARD`): the [`crate::git`] layers
-//!   on a worker thread, then the git binary found on `PATH`, by absolute path
-//!   so it never resolves back to the tool.
+//! - `git` (with `CONTINUUM_SMART_GIT` or `CONTINUUM_GIT_GUARD`): the
+//!   [`crate::git`] layers on a worker thread, then the git binary found on
+//!   `PATH`, by absolute path so it never resolves back to the tool.
 //! - `urlmap`: the session's URL mounts ([`crate::mounts`]), which live with
 //!   its filesystem rather than in any utility.
 //! - pi's extras that run command lines (`env`, `ifne`, `xargs`, `find`): the
@@ -89,13 +89,13 @@ const TOOLS: [(&str, ToolRef); 6] = [
 ];
 
 /// The switch that hands `nohup` to the system binary.
-const NOHUP_OFF: &str = "PI_DISABLE_NOHUP_BUILTIN";
+const NOHUP_OFF: &str = "CONTINUUM_DISABLE_NOHUP_BUILTIN";
 
 /// The switch that hands `setsid` to the system binary.
-const SETSID_OFF: &str = "PI_DISABLE_SETSID_BUILTIN";
+const SETSID_OFF: &str = "CONTINUUM_DISABLE_SETSID_BUILTIN";
 
 /// The switch that hands `timeout` to the system binary.
-const TIMEOUT_OFF: &str = "PI_DISABLE_TIMEOUT_BUILTIN";
+const TIMEOUT_OFF: &str = "CONTINUUM_DISABLE_TIMEOUT_BUILTIN";
 
 /// The commands pi adds to bash's own builtins, sorted.
 ///
@@ -103,10 +103,10 @@ const TIMEOUT_OFF: &str = "PI_DISABLE_TIMEOUT_BUILTIN";
 /// offers, in a shell whose starting environment turns on the switches `on`
 /// names ([`flag_on`] of their values). Not `git`, whose layers wrap the
 /// binary.
-/// omp's bash tool lists them to the model.
+/// continuum's bash tool lists them to the model.
 pub fn builtins(on: impl Fn(&str) -> bool) -> Vec<&'static str> {
 	let extras = ExtrasGate::from_switches(&on);
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut names: Vec<&'static str> = continuum_builtins::extras::extras()
 		.filter(|&(name, kind)| extras.allows(name, kind))
 		.map(|(name, _)| name)
 		.chain(["time", "urlmap"])
@@ -132,31 +132,31 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 	TOOLS
 		.iter()
 		.map(|&(name, _)| name)
-		.chain(omp_builtins::extras::extras().map(|(name, _)| name))
+		.chain(continuum_builtins::extras::extras().map(|(name, _)| name))
 }
 
 /// Which tools a session offers; fixed when the session starts, as pi
 /// registers its builtins once per shell.
 #[derive(Clone, Default)]
 pub struct ToolConfig {
-	/// `nohup` is the tool (off with `PI_DISABLE_NOHUP_BUILTIN`: the system
-	/// binary runs).
+	/// `nohup` is the tool (off with `CONTINUUM_DISABLE_NOHUP_BUILTIN`: the
+	/// system binary runs).
 	pub nohup:          bool,
-	/// `setsid` is the tool (off with `PI_DISABLE_SETSID_BUILTIN`: the
+	/// `setsid` is the tool (off with `CONTINUUM_DISABLE_SETSID_BUILTIN`: the
 	/// system binary runs).
 	pub setsid:         bool,
-	/// `timeout` is the tool (off with `PI_DISABLE_TIMEOUT_BUILTIN`: the
+	/// `timeout` is the tool (off with `CONTINUUM_DISABLE_TIMEOUT_BUILTIN`: the
 	/// system binary runs).
 	pub timeout:        bool,
 	/// The `git` layers on at the start; `git` is the binary when none is.
 	/// Each call reads the layers again from its own environment, so a
-	/// command can turn one off (`PI_GIT_GUARD=0 git …`).
+	/// command can turn one off (`CONTINUUM_GIT_GUARD=0 git …`).
 	pub git:            GitLayers,
 	/// The session's filesystem slot ([`VfsFs::filesystem`], read per call):
 	/// what pi's extras run on, and whose native paths in-process `git
 	/// worktree add` may touch. `None` when every path is native (`StdFs`).
 	pub vfs:            Option<VfsFs>,
-	/// pi's extras the shell offers (`PI_DISABLE_UUTILS_*`).
+	/// pi's extras the shell offers (`CONTINUUM_DISABLE_UUTILS_*`).
 	pub extras:         ExtrasGate,
 	/// Where pi's extras run, and with it the extras that run command lines;
 	/// without one those fail.
@@ -229,11 +229,11 @@ impl ToolConfig {
 	}
 
 	/// The filesystem extras started now run on.
-	pub fn filesystem(&self) -> omp_vfs::Fs {
+	pub fn filesystem(&self) -> continuum_vfs::Fs {
 		self
 			.vfs
 			.as_ref()
-			.map_or_else(omp_vfs::Fs::native, VfsFs::filesystem)
+			.map_or_else(continuum_vfs::Fs::native, VfsFs::filesystem)
 	}
 
 	/// Whether `path` is a plain host filesystem object.
@@ -564,7 +564,7 @@ impl Labels {
 	fn group(&self, label: u32) -> Vec<u32> {
 		let mut group = vec![label];
 		let mut at = 0;
-		omp_continuum::unfold(|| match group.get(at) {
+		continuum_kernel::unfold(|| match group.get(at) {
 			Some(&parent) => {
 				group.extend(
 					self
@@ -783,7 +783,7 @@ impl Out {
 	/// closed stderr loses the message, as it would for any command).
 	fn flush(&mut self, api: &mut ShellApi<'_, '_>) -> bool {
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::unfold(|| match self.0.front_mut() {
+			continuum_kernel::unfold(|| match self.0.front_mut() {
 				Some((fd, bytes)) => {
 					match api.write(*fd, bytes) {
 						IoPoll::Ready(Ok(n)) if n > 0 && n < bytes.len() => {
@@ -879,7 +879,7 @@ impl ToolCalls {
 		let now = cx.host.now_ns();
 		let ctl = shell.control();
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at >= self.active.len() {
 				return Some(());
 			}
@@ -974,7 +974,7 @@ mod tests {
 		assert_eq!(plain.lookup("sort".into()), None);
 		assert!(plain.native_extra("sort".into()).is_some());
 		let layered = config(&[
-			("PI_GIT_GUARD", "1"),
+			("CONTINUUM_GIT_GUARD", "1"),
 			(NOHUP_OFF, "true"),
 			(SETSID_OFF, "true"),
 			(TIMEOUT_OFF, "true"),
@@ -983,9 +983,9 @@ mod tests {
 		assert_eq!(layered.lookup("nohup".into()), None);
 		assert_eq!(layered.lookup("setsid".into()), None);
 		assert_eq!(layered.lookup("timeout".into()), None);
-		let off = config(&[("PI_SMART_GIT", "false"), ("PI_GIT_GUARD", "0")]);
+		let off = config(&[("CONTINUUM_SMART_GIT", "false"), ("CONTINUUM_GIT_GUARD", "0")]);
 		assert_eq!(off.lookup("git".into()), None);
-		let no_utils = config(&[("PI_DISABLE_UUTILS_BUILTINS", "1")]);
+		let no_utils = config(&[("CONTINUUM_DISABLE_UUTILS_BUILTINS", "1")]);
 		assert_eq!(no_utils.lookup("xargs".into()), None);
 		assert!(no_utils.native_extra("sort".into()).is_none());
 		assert_eq!(no_utils.lookup("timeout".into()), Some(TIMEOUT));
@@ -1001,19 +1001,19 @@ mod tests {
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.build()
 			.expect("runtime");
-		let candidates: Vec<&str> = omp_builtins::extras::extras()
+		let candidates: Vec<&str> = continuum_builtins::extras::extras()
 			.map(|(name, _)| name)
 			.chain(["time", "timeout", "nohup", "setsid", "urlmap"])
 			.collect();
 		for pairs in [
 			&[][..],
 			&[
-				("PI_DISABLE_UUTILS_BUILTINS", "1"),
+				("CONTINUUM_DISABLE_UUTILS_BUILTINS", "1"),
 				(NOHUP_OFF, "true"),
 				(SETSID_OFF, "true"),
 				(TIMEOUT_OFF, "true"),
 			],
-			&[("PI_DISABLE_UUTILS_DESTRUCTIVE", "1"), ("PI_DISABLE_MV_BUILTIN", "0")],
+			&[("CONTINUUM_DISABLE_UUTILS_DESTRUCTIVE", "1"), ("CONTINUUM_DISABLE_MV_BUILTIN", "0")],
 		] {
 			let env: Vec<(BString, BString)> =
 				pairs.iter().map(|&(k, v)| (k.into(), v.into())).collect();

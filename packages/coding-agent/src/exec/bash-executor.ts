@@ -4,7 +4,7 @@
  * Uses the embedded bash engine through native bindings for shell
  * execution.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	hasSeccompTracking,
 	type HeldProcess,
@@ -18,14 +18,14 @@ import {
 	type ShellFilesystem,
 	type ShellRunResult,
 	type ShellSpeech,
-} from "@oh-my-pi/pi-natives";
-import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { isShellTrace, type ShellTrace } from "@swcstudio/continuum-wire";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { formatOutputIncompleteNotice, formatTimeoutNotice } from "../tools/details/bash";
 import { formatRawOutputNotice } from "../tools/output-meta-format";
-import { $env } from "@oh-my-pi/pi-utils/env";
-import { isCmdShell, isExecutable, type ShellConfig } from "@oh-my-pi/pi-utils/procmgr";
-import { TerminalQueryResponder } from "@oh-my-pi/pi-utils/vterm";
+import { $env } from "@swcstudio/continuum-utils/env";
+import { isCmdShell, isExecutable, type ShellConfig } from "@swcstudio/continuum-utils/procmgr";
+import { TerminalQueryResponder } from "@swcstudio/continuum-utils/vterm";
 import { Settings } from "../config/settings";
 import type { MinimizedMeta } from "../tools/output-meta-format";
 import { type ArtifactAllocator, OutputSink, type OutputSummary } from "../tools/streaming-output";
@@ -60,23 +60,32 @@ import {
 	cfgShellPath,
 	type ShellMinimizerSettings,
 } from "./settings";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * Environment naming the agent session a command runs for: `PI_SESSION_ID` and
- * `PI_SESSION_FILE` (its transcript's absolute path). Every command omp runs
+ * Environment naming the agent session a command runs for: `CONTINUUM_SESSION_ID` and
+ * `CONTINUUM_SESSION_FILE` (its transcript's absolute path). Every command continuum runs
  * for a session carries it (bash tool calls and their services, eval `sh()`,
  * `!` commands, loop conditions, autoresearch runs, Git hooks run by the eval
  * `commit` helper), so programs such as
  * `ovnfs new` can tie what they create to the session. Both keys are always
- * set: an empty value replaces a stale one inherited from a parent omp
+ * set: an empty value replaces a stale one inherited from a parent continuum
  * process, since an env overlay cannot unset.
  */
 export function sessionShellEnv(session: { id?: string | null; file?: string | null }): {
-	PI_SESSION_ID: string;
-	PI_SESSION_FILE: string;
+	CONTINUUM_SESSION_ID: string;
+	CONTINUUM_SESSION_FILE: string;
+	PI_SESSION_ID: string; // rename:keep
+	PI_SESSION_FILE: string; // rename:keep
 } {
-	return { PI_SESSION_ID: session.id ?? "", PI_SESSION_FILE: session.file ?? "" };
+	const id = session.id ?? "";
+	const file = session.file ?? "";
+	return {
+		CONTINUUM_SESSION_ID: id,
+		CONTINUUM_SESSION_FILE: file,
+		PI_SESSION_ID: id, // rename:keep
+		PI_SESSION_FILE: file, // rename:keep
+	};
 }
 
 export interface BashExecutorOptions {
@@ -140,7 +149,7 @@ export interface BashExecutorOptions {
 	 */
 	streams?: PipeStreams;
 	/**
-	 * Receives the embedded shell's live trace of the command (omp-shell's
+	 * Receives the embedded shell's live trace of the command (continuum-shell's
 	 * `RunTrace` snapshot) while it changed, at the cadence of {@link pollRunTrace},
 	 * and once more after the run settles. The PTY path never calls it.
 	 */
@@ -661,7 +670,7 @@ export function releaseShellSessions(agentSessionKey: string | undefined): void 
  * Every live external the shells of an agent session hold, in or between runs (`&`/`nohup &`
  * jobs left running included), with whether the shell's `nohup` started it: its persistent
  * shells, its per-job `:async:` shells, and the shells retained for their background jobs.
- * Covers what the `OMP_BASH_SESSION` environment scan cannot see (macOS hides platform
+ * Covers what the `CONTINUUM_BASH_SESSION` environment scan cannot see (macOS hides platform
  * binaries' env), and tells the shell's `nohup` (which does not mask SIGHUP) apart.
  */
 export function heldShellProcesses(agentSessionKey: string | undefined): HeldProcess[] {
@@ -936,7 +945,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		options?.useUserShell === true &&
 		!bashShell &&
 		supportsAutoUserShell(shell) &&
-		$env.PI_NO_PTY !== "1" &&
+		$env.CONTINUUM_NO_PTY !== "1" &&
 		!isPersistentShellCdCommand(command);
 	const minimizer = options?.minimize === false ? undefined : buildMinimizerOptions(cfgShellMinimizer.get(settings));
 
@@ -1058,7 +1067,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	// The embedded shell reads its builtin switches from the session env; a
 	// different env also keys a separate persistent session.
 	const sessionEnv = options?.gitGuard
-		? { ...shellEnv, PI_GIT_GUARD: "1", PI_GIT_GUARD_OVNFS: options.ovnfs ?? "" }
+		? { ...shellEnv, CONTINUUM_GIT_GUARD: "1", CONTINUUM_GIT_GUARD_OVNFS: options.ovnfs ?? "" }
 		: shellEnv;
 	// Daemon-backed commands like ovnfs report over the touch channel even on Linux: the writes
 	// happen outside the invoking process tree. Only interpreter preloads are redundant with seccomp.
@@ -1160,7 +1169,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				timeoutTimer = setTimeout(onDeadline, nextMs);
 				return;
 			}
-			// Explicit timeouts are enforced inside omp-natives via `timeoutMs`.
+			// Explicit timeouts are enforced inside continuum-natives via `timeoutMs`.
 			// Give native cancellation time to flush pipeline output and drain the
 			// N-API bridge before this result-only watchdog gives up on the run.
 			if (!nativeOwnsTimeout) {
@@ -1189,7 +1198,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	try {
 		const hooks = preloadHooks ? touchHookEnv(await touchHookDir(), commandEnv) : undefined;
 		if (touchTracked) {
-			const step = commandEnv.PI_TOOL_CALL_ID || "bash";
+			const step = commandEnv.CONTINUUM_TOOL_CALL_ID || "bash";
 			touchRoute = await openDaemonTouch(`${step}:${++touchStepSeq}`);
 		}
 		if (userSignal?.aborted || runAbortController.signal.aborted) {
@@ -1207,7 +1216,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 					[TOUCH_SOCK_ENV]: touchRoute.sock,
 					[TOUCH_ID_ENV]: touchRoute.id,
 					[TOUCH_SYNC_ENV]: "0",
-					...(seccompTracking && options?.ovnfs ? { PI_TOUCH_OVNFS: options.ovnfs } : {}),
+					...(seccompTracking && options?.ovnfs ? { CONTINUUM_TOUCH_OVNFS: options.ovnfs } : {}),
 				}
 			: commandEnv;
 		if (controller && launch) {

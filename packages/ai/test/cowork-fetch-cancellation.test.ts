@@ -4,8 +4,8 @@ import * as http from "node:http";
 import * as https from "node:https";
 import * as net from "node:net";
 import * as zlib from "node:zlib";
-import { coworkFetch } from "@oh-my-pi/pi-ai/providers/cowork-fetch";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import { coworkFetch } from "@swcstudio/continuum-ai/providers/cowork-fetch";
+import * as AIError from "@swcstudio/continuum-ai/error";
 
 class StubClientRequest extends http.ClientRequest {
 	constructor() {
@@ -149,7 +149,7 @@ describe("coworkFetch abort before response headers", () => {
 // A `HEAD` response has no body, so nothing read the message: it never emitted
 // `close`, the abort listener stayed armed, and the connection prewarm's
 // `AbortSignal.timeout` later destroyed the finished request. Under Bun 1.4.6
-// that error lands on the pooled socket with no listener and kills `omp -p`.
+// that error lands on the pooled socket with no listener and kills `continuum -p`.
 describe("coworkFetch bodyless response", () => {
 	it("disarms the abort signal once the response has ended", async () => {
 		const message = new ManualIncomingMessage(new net.Socket());

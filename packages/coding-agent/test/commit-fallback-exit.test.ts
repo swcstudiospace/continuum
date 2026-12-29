@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { runAgenticCommit } from "@oh-my-pi/pi-coding-agent/commit/agentic";
-import * as agentModule from "@oh-my-pi/pi-coding-agent/commit/agentic/agent";
-import * as modelSelection from "@oh-my-pi/pi-coding-agent/commit/model-selection";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { runAgenticCommit } from "@swcstudio/continuum-coding-agent/commit/agentic";
+import * as agentModule from "@swcstudio/continuum-coding-agent/commit/agentic/agent";
+import * as modelSelection from "@swcstudio/continuum-coding-agent/commit/model-selection";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
 const NUMSTAT = [{ path: "src/a.ts", added: 1, removed: 0 }];
 let authStorage: AuthStorage | undefined;
@@ -47,7 +47,7 @@ afterEach(() => {
 	authStorage?.close();
 	authStorage = undefined;
 	vi.restoreAllMocks();
-	delete process.env.PI_COMMIT_TEST_FALLBACK;
+	delete process.env.CONTINUUM_COMMIT_TEST_FALLBACK;
 });
 
 describe("runAgenticCommit fallback signalling (issue #7835)", () => {
@@ -61,7 +61,7 @@ describe("runAgenticCommit fallback signalling (issue #7835)", () => {
 				summary: "fixed the thing",
 				warnings: [],
 			};
-			if (scenario === "forced") process.env.PI_COMMIT_TEST_FALLBACK = "true";
+			if (scenario === "forced") process.env.CONTINUUM_COMMIT_TEST_FALLBACK = "true";
 			else if (scenario === "agent throws") {
 				vi.spyOn(agentModule, "runCommitAgentSession").mockRejectedValue(new Error("model unreachable"));
 			} else {

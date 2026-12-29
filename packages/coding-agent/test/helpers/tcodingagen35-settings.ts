@@ -1,8 +1,8 @@
 import { afterEach, beforeEach } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./settings-test-state";
 

@@ -1,6 +1,6 @@
 /**
- * Terminal look of the HTML form dialog (`omp.ask.card`, look
- * `omp.html-form`): a box titled `Ask · N of M answered` (or the form's
+ * Terminal look of the HTML form dialog (`continuum.ask.card`, look
+ * `continuum.html-form`): a box titled `Ask · N of M answered` (or the form's
  * title; the countdown in parentheses) holding one column — every group in
  * order, the open field's group whole (legend, text, the open field's
  * controls, its other fields folded), the rest folded to their answers —
@@ -12,18 +12,18 @@
  * highlighted row in view and moving as little as it can. Collapsed (alt+h)
  * the card is one line.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { columnOf, type EditorRow, layoutText, rowOf } from "@oh-my-pi/pi-tui/term/painters/editor";
-import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
-import { mermaidRows } from "@oh-my-pi/pi-tui/text/markdown/mermaid";
-import { fitColumns, longestWord } from "@oh-my-pi/pi-tui/text/markdown/table";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Widget } from "@oh-my-pi/pi-tui/term/widgets";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { padTo, sliceCells, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { columnOf, type EditorRow, layoutText, rowOf } from "@swcstudio/continuum-tui/term/painters/editor";
+import { paintPicture } from "@swcstudio/continuum-tui/term/painters/image";
+import { mermaidRows } from "@swcstudio/continuum-tui/text/markdown/mermaid";
+import { fitColumns, longestWord } from "@swcstudio/continuum-tui/text/markdown/table";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { Widget } from "@swcstudio/continuum-tui/term/widgets";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { padTo, sliceCells, spaces, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import { chipColor } from "../../../atoms/format";
 import type { AtomDocument } from "../../composer/atom-doc";
 import type { ChoiceField, FormBlock, FormField, FormSpan } from "../../../tools/html-form/parse";
@@ -37,11 +37,11 @@ import { defineAskCardLook, pillChipsLine } from "../panels/ask-dialog";
 import { bindingGlyph, boxRows, termOf } from "../panels/common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { actionKey, formatKeyHint, formatKeyHints } from "../../keys/hints";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the dialog card. */
 export type HtmlFormLook = {
-	readonly look: "omp.html-form";
+	readonly look: "continuum.html-form";
 	readonly model: HtmlFormModel;
 	/** Box title in place of "Ask · N of M answered". */
 	readonly title?: string;
@@ -1137,4 +1137,4 @@ export function hiddenAskRow(cx: PaintContext, title: string, summary: string): 
 	return truncate(`${head} ${theme.fg("muted", truncate(summary, room, "…"))}${hint}`, cx.width, "…");
 }
 
-defineAskCardLook("omp.html-form", paintHtmlForm, wheelHtmlForm);
+defineAskCardLook("continuum.html-form", paintHtmlForm, wheelHtmlForm);

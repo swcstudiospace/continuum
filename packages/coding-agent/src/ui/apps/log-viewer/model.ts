@@ -4,16 +4,16 @@
  * terminal frame the list scrolls in. Every key, pointer and native event
  * runs through here; `version` changes whenever anything shown changes.
  */
-import { type Accessor, type Reactive, signal } from "@oh-my-pi/pi-tui";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { type Accessor, type Reactive, signal } from "@swcstudio/continuum-tui";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import { stripControl } from "@swcstudio/continuum-tui/text/sanitize";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import { formatKeyHint, formatKeyHints } from "../../keys/hints";
 import { ViewerFrameModel } from "../viewer-frame";
 import { LOG_CHUNK, LogEntries, logCopyPayload } from "./entries";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The session boundary row. */
 export const SESSION_BOUNDARY_WARNING = "### WARNING - Logs above are older than current session!";

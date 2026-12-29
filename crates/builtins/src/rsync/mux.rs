@@ -351,7 +351,7 @@ fn write_out(
 	count: bool,
 ) -> io::Result<()> {
 	let mut attempt = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(!bytes.is_empty()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -398,7 +398,7 @@ fn write_out(
 
 fn flush_out(inner: &mut dyn Write) -> io::Result<()> {
 	let mut attempt = 0;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		match inner.flush() {
 			Ok(()) => return Some(Ok(())),
 			Err(e) if is_retryable(&e) => {}
@@ -418,7 +418,7 @@ fn out_loop(
 	mut bw: Option<BwLimit>,
 	counters: &IoCounters,
 ) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let job = {
 			let o = lock(&pipe.state);
 			// Breaks with `None` once the pipe is closed and empty.
@@ -783,7 +783,7 @@ impl MuxWriter {
 		let mut next_check: Option<Instant> = None;
 		// Since when the output thread has been inside one write call.
 		let mut stuck_since: Option<Instant> = None;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<()>> {
 			{
 				// Short slices: input that arrives while output waits is read about
 				// as soon as upstream's poll would report it.
@@ -1105,7 +1105,7 @@ impl Write for MuxWriter {
 				// Upstream `write_bigbuf`: half-buffer pieces until the
 				// remainder is at most half a buffer plus 1 KiB.
 				let half = st.room() / 2;
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 					if !(rest.len() > half + 1024) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1519,7 +1519,7 @@ fn demux<'a>(sh: &'a RShared, guard: MutexGuard<'a, RState>) -> MutexGuard<'a, R
 fn reader_loop(sh: &RShared, mut inner: Box<dyn Read + Send>) {
 	let mut buf = vec![0u8; IO_BUFFER_SIZE];
 	let mut attempt = 0;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let want = {
 			let st = sh.lock();
 			// Breaks with `None` once the connection is closed.
@@ -1911,7 +1911,7 @@ impl MuxReader {
 		let mut next_check: Option<Instant> = None;
 		// Held between steps; each step owns it while it runs.
 		let mut held = Some(st);
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
 			let mut st = held.take().expect("every step that continues hands the lock back");
 			if st.mode == Mode::Mux {
 				st = demux(&sh, st);

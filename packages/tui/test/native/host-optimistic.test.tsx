@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `startHost` in a Tern pane (`TERM_PROGRAM=tern`): the surface opens natively
  * right after the driver starts, before the `hello` reply (a loaded machine
@@ -16,9 +16,9 @@ import {
 	signal,
 	startHost,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import { encodeTspJson } from "@oh-my-pi/pi-tui/native/apc";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-tui";
+import { encodeTspJson } from "@swcstudio/continuum-tui/native/apc";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 class Stdin extends EventEmitter {
 	readonly isTTY = true;
@@ -211,7 +211,7 @@ describe("startHost optimistic native start in a Tern pane", () => {
 
 describe("startHost in a plain terminal", () => {
 	it("keeps keys typed while the terminal is probed for the focused editor", async () => {
-		// A user typing as soon as omp starts: the keys arrive before any renderer listens.
+		// A user typing as soon as continuum starts: the keys arrive before any renderer listens.
 		const stdin = new Stdin();
 		const text = signal("");
 		let field!: UiNode;

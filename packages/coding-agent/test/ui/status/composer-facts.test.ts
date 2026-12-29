@@ -4,8 +4,8 @@
  * extras bar, the usage text and the model chip's label, wherever a stage shows them.
  */
 import { expect, test } from "bun:test";
-import { createRoot, isUiNode, signal } from "@oh-my-pi/pi-tui";
-import { corpusEnvironment, describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
+import { createRoot, isUiNode, signal } from "@swcstudio/continuum-tui";
+import { corpusEnvironment, describeTree } from "@swcstudio/continuum-tui/testing/corpus";
 import type { StatusLineSegmentOptions } from "../../../src/modes/view-model/status-line/types";
 import type { ComposerPendingCompaction } from "../../../src/ui/composer/composer";
 import { composerFacts } from "../../../src/ui/status/composer-facts";
@@ -47,11 +47,11 @@ test("the native composer cache fact describes the next message only when cache 
 			expect(warm).toMatchObject({
 				k: "seg",
 				key: "cache",
-				p: { role: "omp.composer.cache", side: "right", aria: warmHead, actions: { click: "status.cache" } },
+				p: { role: "continuum.composer.cache", side: "right", aria: warmHead, actions: { click: "status.cache" } },
 			});
 			expect(warm?.p?.hovercard).toMatchObject({
 				k: "col",
-				p: { role: "omp.composer.cache.card" },
+				p: { role: "continuum.composer.cache.card" },
 				c: [
 					{ k: "text", p: { text: warmHead } },
 					{ k: "text", p: { spans: [{ t: "Next message reads ~42 from cache", s: "muted" }] } },
@@ -87,7 +87,7 @@ test("the native composer cache fact describes the next message only when cache 
 			expect(cold?.p?.title).toBe("Not cached — expired\nNext message re-sends ~60");
 			expect(cold?.p?.hovercard).toMatchObject({
 				k: "col",
-				p: { role: "omp.composer.cache.card" },
+				p: { role: "continuum.composer.cache.card" },
 				c: [
 					{ k: "text", p: { spans: [{ t: "Not cached — expired", s: "warning" }] } },
 					{ k: "text", p: { spans: [{ t: "Next message re-sends ~60", s: "muted" }] } },

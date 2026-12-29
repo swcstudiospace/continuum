@@ -1,10 +1,10 @@
 // #8246: settle freezes only session-owned, non-persistent headless tabs.
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CmuxKind } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/rpc";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { acquireBrowser, holdBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import type { BrowserHandle } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CmuxKind } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/rpc";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { acquireBrowser, holdBrowser, releaseBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import type { BrowserHandle } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	cancelIdleCloseForOwner,
@@ -20,15 +20,15 @@ import {
 	runInTab,
 	setTabFrozenForTest,
 	unfreezeTabSessionForTest,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import type { PendingRun, TabSession } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import type { PendingRun, TabSession } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 function makeKind(socketSuffix: string): CmuxKind {
-	return { kind: "cmux", socketPath: `/tmp/omp-test-${socketSuffix}.sock`, surface: `surface-${socketSuffix}` };
+	return { kind: "cmux", socketPath: `/tmp/continuum-test-${socketSuffix}.sock`, surface: `surface-${socketSuffix}` };
 }
 
 function makeSession(cwd = "/tmp"): ToolSession {
@@ -438,7 +438,7 @@ describe("browser settle — lifecycle freeze via CDP", () => {
 			// No pre-attached surface: the tab owns its split, so the race
 			// below contends over one real teardown.
 			const browser = await acquireBrowser(
-				{ kind: "cmux", socketPath: "/tmp/omp-test-settle-join.sock" },
+				{ kind: "cmux", socketPath: "/tmp/continuum-test-settle-join.sock" },
 				{ cwd: "/tmp" },
 			);
 			await acquireTab("settle-join", browser, { timeoutMs: 1_000, ownerSessionId: "session-A" });
@@ -463,7 +463,7 @@ describe("browser settle — lifecycle freeze via CDP", () => {
 			// No pre-attached surface: each open mints an owned split, so
 			// the two generations land on distinct targets.
 			const cmux = await acquireBrowser(
-				{ kind: "cmux", socketPath: "/tmp/omp-test-settle-recreate.sock" },
+				{ kind: "cmux", socketPath: "/tmp/continuum-test-settle-recreate.sock" },
 				{ cwd: "/tmp" },
 			);
 			const first = await acquireTab("settle-gone", cmux, { timeoutMs: 1_000, ownerSessionId: "session-A" });
@@ -549,7 +549,7 @@ describe("browser settle — lifecycle freeze via CDP", () => {
 			120_000,
 		);
 
-		it("closes a persist tab in omp's own Chromium when its session ends", async () => {
+		it("closes a persist tab in continuum's own Chromium when its session ends", async () => {
 			const browser = await acquireBrowser({ kind: "headless", headless: true }, { cwd: process.cwd() });
 			if (!("browser" in browser)) throw new Error("Expected a Puppeteer browser");
 			const name = `settle-persist-end-${process.pid}`;

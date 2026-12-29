@@ -3,7 +3,7 @@
  * absent or empty (`null`) mapping means no overrides; any other non-mapping container is a config typo that would
  * otherwise silently disable every override.
  */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export function validateAgentSpotlightOverrides(value: unknown): Record<string, boolean> {
 	const overrides: Record<string, boolean> = {};

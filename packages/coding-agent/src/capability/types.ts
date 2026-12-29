@@ -16,7 +16,7 @@ export type ExtensionRootMode = "merge" | "explicit-only";
  * `--extension` roots (always active, user-level); `configured` is the live
  * `extensions:` setting (ambient, only in `merge` mode); `configuredLevel` is
  * its provenance as resolved by `Settings` (the authority, never re-derived
- * from `.omp` on disk); `mode` gates the ambient/installed sources.
+ * from `.continuum` on disk); `mode` gates the ambient/installed sources.
  */
 export interface EffectiveExtensionRoots {
 	explicit: readonly string[];
@@ -64,7 +64,7 @@ export interface LoadResult<T> {
  * A provider that can load items for a capability.
  */
 export interface Provider<T> {
-	/** Unique provider ID (e.g., "claude", "omp", "mcp-json", "agents-md") */
+	/** Unique provider ID (e.g., "claude", "continuum", "mcp-json", "agents-md") */
 	id: string;
 
 	/** Human-readable name for UI display (e.g., "Claude Code", "OpenAI Codex") */
@@ -76,7 +76,7 @@ export interface Provider<T> {
 	/**
 	 * Priority (higher = checked first, wins on conflicts).
 	 * Suggested ranges:
-	 *   100+ : Primary providers (omp, pi)
+	 *   100+ : Primary providers (continuum, pi)
 	 *   50-99: Tool-specific providers (claude, codex)
 	 *   1-49 : Shared standards (mcp-json, agents-md)
 	 */
@@ -150,7 +150,7 @@ export interface SourceMeta {
 	level: "user" | "project" | "native";
 	/**
 	 * Registry or CLI source that supplied a plugin root, when the provider
-	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
+	 * tracks it (currently `claude-plugins`: `"continuum"` for continuum's own registry,
 	 * `"plugin-dir"` for `--plugin-dir`).
 	 */
 	origin?: string;
@@ -160,13 +160,13 @@ export interface SourceMeta {
 	 * the extension package directory name, `skillshare` the package name).
 	 * Preferred by `skillNamespace` in `extensibility/skills.ts` over parsing
 	 * the item's path, since installed plugin caches
-	 * (`~/.omp/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
+	 * (`~/.continuum/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
 	 * put the version, not the plugin name, in the path segment owning `skills/`.
 	 */
 	pluginName?: string;
 	/**
 	 * Filesystem-resolved plugin root supplying this item. Body read paths
-	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in Markdown
+	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${CONTINUUM_PLUGIN_ROOT}` in Markdown
 	 * bodies with it, matching Claude Code's in-body resolution (#20165).
 	 */
 	pluginRoot?: string;

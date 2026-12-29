@@ -14,7 +14,7 @@
  * grant nothing. `task.perCallModelAllow`, when set, narrows the result to the
  * exact models it lists.
  */
-import type { Api, Model } from "@oh-my-pi/pi-ai";
+import type { Api, Model } from "@swcstudio/continuum-ai";
 import type { AgentSource } from "./task-details";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import type { ModelRegistry } from "../config/model-registry";
@@ -32,7 +32,7 @@ import {
 import { isKindRole } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { cfgTaskDisabledAgents, cfgTaskPerCallModelAllow } from "./settings";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A per-call model request could not be dispatched or restored. */
 export class PerCallModelError extends Error {

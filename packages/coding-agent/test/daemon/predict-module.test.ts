@@ -11,7 +11,7 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { TextPredictor } from "@oh-my-pi/pi-natives";
+import { TextPredictor } from "@swcstudio/continuum-natives";
 import type { ModuleClient, ModuleContext, ModuleUnit } from "../../src/daemon/module";
 import { predictModule } from "../../src/daemon/modules/predict";
 import { GLOBAL_SCOPE, type UnitSnapshot } from "../../src/daemon/protocol";
@@ -76,7 +76,7 @@ describe("daemon predict module", () => {
 	const open: ModuleUnit[] = [];
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-predict-module-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-predict-module-"));
 		// Empty-state engines would otherwise learn this machine's Claude Code / Codex prompts.
 		vi.spyOn(foreignHistory, "readForeignPrompts").mockResolvedValue([]);
 	});

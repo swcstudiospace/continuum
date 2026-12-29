@@ -12,7 +12,7 @@
  * session's lifetime — `newSession` resets the session in place without
  * re-running startup — so the controller needs no disposal.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import autolearnGuidance from "../prompts/system/autolearn-guidance.md" with { type: "text" };
 import autolearnGuidanceLearn from "../prompts/system/autolearn-guidance-learn.md" with { type: "text" };
@@ -20,7 +20,7 @@ import autolearnNudgeAutoContinue from "../prompts/system/autolearn-nudge-autoco
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 
 import { cfgAutolearnAutoContinue, cfgAutolearnEnabled, cfgAutolearnMinToolCalls } from "./settings";
-import { BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const AUTOLEARN_NUDGE_AUTOCONTINUE = autolearnNudgeAutoContinue.trim();
 

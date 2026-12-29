@@ -3,19 +3,19 @@
  * as coloured characters, then its question in bold over the rest of its text, centred on the face; the stamp
  * of the verdict a leaving card got; the tally once every card is decided.
  */
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { mermaidRows } from "@oh-my-pi/pi-tui/text/markdown/mermaid";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { BoxGlyphs, Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { hexToRgb, type RGB } from "@oh-my-pi/pi-utils/color";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { mermaidRows } from "@swcstudio/continuum-tui/text/markdown/mermaid";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { BoxGlyphs, Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { hexToRgb, type RGB } from "@swcstudio/continuum-utils/color";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import { cardTitle } from "../../../tools/html-form/data";
 import { type FormBlock, spansText, type SwipeCard } from "../../../tools/html-form/parse";
 import type { RgbaPixels } from "../../../utils/image-resize";
 import type { MediaState } from "../../forms/html-form/media";
 import type { SwipeDeckModel, Verdict } from "../../forms/html-form/swipe-model";
 import { ASPECT, type Face, type FaceCell, inkChar } from "./card-raster";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Columns between a face's edge and its content: the rim and a cell of margin. */
 const INSET_X = 2;

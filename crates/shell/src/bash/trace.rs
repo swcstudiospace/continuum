@@ -915,7 +915,7 @@ impl Inner {
 	/// single-operand lists), so flag the chain down to it as well.
 	fn background(&mut self, u: usize, mut id: usize) {
 		let unit = &mut self.units[u];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let node = &mut unit.nodes[id];
 			node.bg = true;
 			let (lo, hi) = (node.lo, node.hi);

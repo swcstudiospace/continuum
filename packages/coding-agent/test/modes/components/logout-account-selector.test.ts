@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
-import * as registry from "@oh-my-pi/pi-ai/registry";
-import * as authRules from "@oh-my-pi/pi-catalog/compat/auth";
-import type { LogoutAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/logout-account-selector";
-import { AuthStorage, type StoredAuthCredential } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { logoutCredential, toLogoutAccounts } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/logout";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import * as registry from "@swcstudio/continuum-ai/registry";
+import * as authRules from "@swcstudio/continuum-catalog/compat/auth";
+import type { LogoutAccount } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/logout-account-selector";
+import { AuthStorage, type StoredAuthCredential } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { logoutCredential, toLogoutAccounts } from "@swcstudio/continuum-coding-agent/slash-commands/helpers/logout";
+import { bubbleEvent, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { LogoutAccountSelector } from "../../../src/ui/overlays/pickers/logout-account-selector";
 import { findKind, mountOverlay } from "../../helpers/overlay-terminal";
 

@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout, vi } fr
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IpcConnection, IpcServer, Process } from "@oh-my-pi/pi-natives";
-import { procmgr, withTimeout } from "@oh-my-pi/pi-utils";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
+import { IpcConnection, IpcServer, Process } from "@swcstudio/continuum-natives";
+import { procmgr, withTimeout } from "@swcstudio/continuum-utils";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
 import { SESSION_LEASES_CAPABILITY } from "../../src/session/move-control";
 import { sessionDirForCwd } from "../../src/session/session-paths";
 import { daemonBuildId } from "../../src/daemon/build";
@@ -44,7 +44,7 @@ afterEach(async () => {
 	await harness.dispose();
 });
 
-/** Read per call: the harness points `OMP_DAEMON_DIR` at its own dir. */
+/** Read per call: the harness points `CONTINUUM_DAEMON_DIR` at its own dir. */
 function parentEnv(): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const name in process.env) {
@@ -170,13 +170,13 @@ it("a daemon declining a lease handoff does not block saving a session or moving
 		const source = path.join(root, "before");
 		const destination = path.join(root, "after");
 		await fs.mkdir(source);
-		const env = { ...parentEnv(), PI_CODING_AGENT_DIR: path.join(harness.dir, "profile") };
+		const env = { ...parentEnv(), CONTINUUM_CODING_AGENT_DIR: path.join(harness.dir, "profile") };
 		const writer = Bun.spawn(
 			[
 				process.execPath,
 				"-e",
 				`
-			import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+			import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 			const manager = SessionManager.create(process.argv[1]);
 			manager.appendCustomEntry("saved-on-old-daemon", { value: 42 });
 			await manager.ensureOnDisk();
@@ -210,7 +210,7 @@ it("a daemon declining a lease handoff does not block saving a session or moving
 		]);
 		expect(moved, stderr).toBe(0);
 		expect(stdout.trim()).toBe(destination);
-		const bucket = sessionDirForCwd(destination, getSessionsDir(env.PI_CODING_AGENT_DIR));
+		const bucket = sessionDirForCwd(destination, getSessionsDir(env.CONTINUUM_CODING_AGENT_DIR));
 		const file = (await fs.readdir(bucket)).find(name => name.endsWith(`_${id}.jsonl`));
 		if (!file) throw new Error(`Moved journal missing for ${id}`);
 		expect(await Bun.file(path.join(bucket, file)).text()).toContain("saved-on-old-daemon");
@@ -395,9 +395,9 @@ describe("daemon client", () => {
 	it("starts the daemon outside the spawning process's cwd and project dotenv", async () => {
 		// The shared daemon outlives its spawner and serves every project: holding a project dir as cwd
 		// blocks removing it on Windows, and that project's dotenv values would reach every service (#22264).
-		const project = await fs.mkdtemp(path.join(os.tmpdir(), "omp-proj-"));
+		const project = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-proj-"));
 		try {
-			await Bun.write(path.join(project, ".env"), "OMP_DAEMON_LAUNCH_PROBE=from-project-dotenv\n");
+			await Bun.write(path.join(project, ".env"), "CONTINUUM_DAEMON_LAUNCH_PROBE=from-project-dotenv\n");
 			const child = Bun.spawn([process.execPath, path.join(FIXTURES, "daemon-host-launch.ts")], {
 				cwd: project,
 				stdout: "pipe",

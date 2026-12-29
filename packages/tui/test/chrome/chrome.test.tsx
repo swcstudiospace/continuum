@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, test } from "bun:test";
-import { type KeyEvent, type UiEvent, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { widgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
+import { type KeyEvent, type UiEvent, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { widgetContext, widgetFor } from "@swcstudio/continuum-tui/term/widgets";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
 
 const env = staticEnvironment(PLAIN_THEME);
 

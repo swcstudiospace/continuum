@@ -2,12 +2,12 @@
 
 # Provider streaming internals
 
-This document explains how token/tool streaming is normalized in `@oh-my-pi/pi-ai`, then propagated through `@oh-my-pi/pi-agent-core` and `coding-agent` session events.
+This document explains how token/tool streaming is normalized in `@swcstudio/continuum-ai`, then propagated through `@swcstudio/continuum-agent-core` and `coding-agent` session events.
 
 ## End-to-end flow
 
 1. `streamSimple()` (`packages/ai/src/stream.ts`) resolves credentials, maps generic options, and dispatches to a provider stream function. Built-ins use the eagerly imported adapters in `packages/ai/src/providers/register-builtins.ts`; routing wrappers and extension-registered APIs have their own dispatch paths. Shared dispatch also applies provider in-flight limits, leaked-thinking healing, and thinking-loop guards.
-2. Provider stream functions translate provider-native stream events into the unified `AssistantMessageEvent` sequence. Built-ins include Anthropic, OpenAI Responses/Completions/Codex/Azure Responses, Google Gemini/Vertex, Bedrock Converse, Ollama, Cursor, Devin, Apple Foundation Models, and pi-native gateway transport, plus GitLab Duo, GitLab Duo Workflow, Kimi, and Synthetic wrappers. xAI Grok uses the shared OpenAI Responses path with catalog-level compat. OpenRouter defaults to Responses; `PI_OPENROUTER_RESPONSES=0` selects Chat Completions.
+2. Provider stream functions translate provider-native stream events into the unified `AssistantMessageEvent` sequence. Built-ins include Anthropic, OpenAI Responses/Completions/Codex/Azure Responses, Google Gemini/Vertex, Bedrock Converse, Ollama, Cursor, Devin, Apple Foundation Models, and pi-native gateway transport, plus GitLab Duo, GitLab Duo Workflow, Kimi, and Synthetic wrappers. xAI Grok uses the shared OpenAI Responses path with catalog-level compat. OpenRouter defaults to Responses; `CONTINUUM_OPENROUTER_RESPONSES=0` selects Chat Completions.
 3. Each provider pushes events into `AssistantMessageEventStream` (`packages/ai/src/utils/event-stream.ts`), which exposes:
    - async iteration for incremental updates
    - `result()` for the final `AssistantMessage`
@@ -15,7 +15,7 @@ This document explains how token/tool streaming is normalized in `@oh-my-pi/pi-a
 5. `agentLoop` (`packages/agent/src/agent-loop.ts`) consumes those events, updates in-flight assistant state, and emits `message_update` events carrying read-only snapshots of the assistant event and message. Open blocks are copied incrementally; finalized blocks are shared between snapshots.
 6. `AgentSession` (`packages/coding-agent/src/session/agent-session.ts`) subscribes to agent events, persists messages, drives extension hooks, and applies session behaviors (retry, compaction, TTSR, streaming-edit abort checks).
 
-## Unified stream contract in `@oh-my-pi/pi-ai`
+## Unified stream contract in `@swcstudio/continuum-ai`
 
 All providers emit the same shape (`AssistantMessageEvent` in `packages/ai/src/types.ts`):
 
@@ -267,9 +267,9 @@ Tool execution cancellation is separate from model stream cancellation:
 `packages/ai/src/utils/idle-iterator.ts` defaults both first-event and idle budgets
 to 300,000 ms. Caller `streamFirstEventTimeoutMs` / `streamIdleTimeoutMs` options
 win over environment values; `0` disables that watchdog. Generic transports use
-`PI_STREAM_IDLE_TIMEOUT_MS` (then the legacy OpenAI alias) and
-`PI_STREAM_FIRST_EVENT_TIMEOUT_MS`. OpenAI-family transports prefer
-`PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` and `PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS`.
+`CONTINUUM_STREAM_IDLE_TIMEOUT_MS` (then the legacy OpenAI alias) and
+`CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS`. OpenAI-family transports prefer
+`CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS` and `CONTINUUM_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS`.
 Without an OpenAI-specific first-event override, their first-event budget is
 floored at the resolved idle budget. Catalog compat can supply provider/model
 fallbacks, including unbounded first-event waits on local serving engines; a

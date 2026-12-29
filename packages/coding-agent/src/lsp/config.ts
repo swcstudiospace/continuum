@@ -8,7 +8,7 @@ import {
 	pathIsWithinLexical,
 	WhichCachePolicy,
 	type WhichOptions,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import type { ClaudePluginRoot } from "../discovery/helpers";
 import {
@@ -21,7 +21,7 @@ import { BiomeClient } from "./clients/biome-client";
 import { SwiftLintClient } from "./clients/swiftlint-client";
 import DEFAULTS from "./defaults.json" with { type: "json" };
 import type { ServerConfig } from "./types";
-import { type Returned, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface LspConfig {
 	servers: Record<string, ServerConfig>;
@@ -487,8 +487,8 @@ function marketplaceConfigSource(root: ClaudePluginRoot): ConfigFileSource<Norma
  *
  * Priority (highest to lowest):
  * 1. Project root: lsp.json/.lsp.json/lsp.yml/.lsp.yml/lsp.yaml/.lsp.yaml
- * 2. Project config dirs: .omp/lsp.*, .pi/lsp.*, .claude/lsp.* (+ hidden variants)
- * 3. User config dirs: ~/.omp/agent/lsp.*, ~/.pi/agent/lsp.*, ~/.claude/lsp.* (+ hidden variants)
+ * 2. Project config dirs: .continuum/lsp.*, .pi/lsp.*, .claude/lsp.* (+ hidden variants)
+ * 3. User config dirs: ~/.continuum/agent/lsp.*, ~/.pi/agent/lsp.*, ~/.claude/lsp.* (+ hidden variants)
  * 4. User home root: ~/lsp.*, ~/.lsp.*
  * 5. Auto-detect from project markers + available binaries
  *

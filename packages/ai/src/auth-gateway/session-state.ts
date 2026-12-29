@@ -6,7 +6,7 @@
  * sticky `strictToolsDisabled` / `fastModeDisabled` /
  * `replayUnsignedThinkingDisabled` flags and dropped-thinking-prefix set,
  * OpenAI's strict-tools and reasoning-effort fallbacks, Codex's WebSocket and
- * turn-state sessions. An in-process omp session owns that `Map` for its whole
+ * turn-state sessions. An in-process continuum session owns that `Map` for its whole
  * lifetime, so a grammar-too-large 400 or a fast-mode rejection costs one
  * wasted round-trip per session rather than one per turn.
  *
@@ -24,10 +24,10 @@
  * state an in-flight stream is still streaming through.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { resetAccountScopedProviderSessionState } from "../provider-session-state";
 import type { Api, Context, Message, Model, ProviderSessionState } from "../types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Retained logical sessions. Each entry is a handful of small provider records
@@ -198,7 +198,7 @@ function conversationKeys(request: AuthGatewaySessionStateRequest): string[] {
 /**
  * Chain one message into `seed`.
  *
- * Role + content only: omp re-stamps `timestamp` and provider metadata on
+ * Role + content only: continuum re-stamps `timestamp` and provider metadata on
  * every parsed message, so hashing those would break the chain on turn two of
  * every conversation. Each part's bulk string (text, thinking, base64 image
  * data) is hashed in place rather than re-serialized, and the part's remaining

@@ -1,8 +1,8 @@
 # Perl corpus: special-vars. Format and regeneration: crates/builtins/src/perl/tests.rs.
-env-child	$ENV{OMP_PERL_CORPUS_VALUE}='abc'; print qx{printf '%s\\n' "\$OMP_PERL_CORPUS_VALUE"};	abc␊
-env-delete	$ENV{OMP_PERL_CORPUS_VALUE}='abc'; delete $ENV{OMP_PERL_CORPUS_VALUE}; print exists $ENV{OMP_PERL_CORPUS_VALUE}?1:0,"\n";	0␊
-env-local	$ENV{OMP_PERL_CORPUS_VALUE}='old'; {local $ENV{OMP_PERL_CORPUS_VALUE}='new'; print $ENV{OMP_PERL_CORPUS_VALUE}} print "|$ENV{OMP_PERL_CORPUS_VALUE}\n";	new|old␊
-env-set	$ENV{OMP_PERL_CORPUS_VALUE}='abc'; print "$ENV{OMP_PERL_CORPUS_VALUE}\n";	abc␊
+env-child	$ENV{CONTINUUM_PERL_CORPUS_VALUE}='abc'; print qx{printf '%s\\n' "\$CONTINUUM_PERL_CORPUS_VALUE"};	abc␊
+env-delete	$ENV{CONTINUUM_PERL_CORPUS_VALUE}='abc'; delete $ENV{CONTINUUM_PERL_CORPUS_VALUE}; print exists $ENV{CONTINUUM_PERL_CORPUS_VALUE}?1:0,"\n";	0␊
+env-local	$ENV{CONTINUUM_PERL_CORPUS_VALUE}='old'; {local $ENV{CONTINUUM_PERL_CORPUS_VALUE}='new'; print $ENV{CONTINUUM_PERL_CORPUS_VALUE}} print "|$ENV{CONTINUUM_PERL_CORPUS_VALUE}\n";	new|old␊
+env-set	$ENV{CONTINUUM_PERL_CORPUS_VALUE}='abc'; print "$ENV{CONTINUUM_PERL_CORPUS_VALUE}\n";	abc␊
 errno-local	open my $f,'<','missing-file'; my $before=0+$!; {local $!=0; print 0+$!,'|'} print 0+$! == $before ?1:0,"\n";	0|1␊
 errno-number	open my $f,'<','missing-file'; print 0+$!,"\n";	2␊
 errno-truth	{local $!=0; print $!?1:0,'|'} open my $f,'<','missing-file'; print $!?1:0,"\n";	0|1␊

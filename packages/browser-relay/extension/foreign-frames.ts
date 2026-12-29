@@ -8,18 +8,18 @@
  * hidden: an inline menu sits over the controls below its field, and emptied it would cover them as a blank box.
  * A navigation Chrome had in flight when a frame was emptied can still commit after the blank document, so an emptied
  * frame is emptied again whenever it loads a document other than its blank one.
- * The relay asks for this only in a tab omp drives, so the user's other tabs keep their menus.
+ * The relay asks for this only in a tab continuum drives, so the user's other tabs keep their menus.
  */
 
 import { FOREIGN_FRAME_REFUSAL, type HiddenFrame } from "../../coding-agent/src/tools/browser/relay/protocol";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Waits before each retry: the emptied frames have to commit their blank document first. */
 const RETRY_DELAYS_MS = [50, 100, 200, 400];
 /** The sweep in flight per tab, which the refused commands of one burst share. */
 const sweeps = new Map<number, Promise<number>>();
 
-// The page as the function injected below sees it. Declared here rather than taken from the DOM lib: omp's own tests
+// The page as the function injected below sees it. Declared here rather than taken from the DOM lib: continuum's own tests
 // load this module into a program without it.
 /** An element the injected sweep walks. */
 interface PageElement {

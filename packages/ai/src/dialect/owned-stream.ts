@@ -16,7 +16,7 @@ import { editPayloadTools, restoreToolMarkup } from "../utils/tool-markup-defuse
 import { buildStringArgsResolver } from "./coercion";
 import { createInbandScanner, getDialectDefinition } from "./factory";
 import type { Dialect, InbandScanEvent, InbandScanner, InbandTool } from "./types";
-import { each, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function firstTokenIndex(text: string, tokens: readonly string[]): number {
 	let best = -1;

@@ -8,10 +8,13 @@
  * definition with `baseUrl` pointed at the forwarder and no credentials.
  */
 import * as path from "node:path";
-import { resolveConfigHeaders, resolveConfigValue } from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
-import { getAgentDir, isRecord } from "@oh-my-pi/pi-utils";
+import {
+	resolveConfigHeaders,
+	resolveConfigValue,
+} from "@swcstudio/continuum-coding-agent/config/resolve-config-value";
+import { getAgentDir, isRecord } from "@swcstudio/continuum-utils";
 import type { ForwarderConfig, ProviderRoutes } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Definition fields that carry credentials or routing the forwarder owns. */
 const HOST_ONLY_FIELDS: Record<string, true> = {
@@ -31,7 +34,7 @@ interface Upstream {
 	baseUrl: string;
 	headers: Record<string, string> | undefined;
 	apiKey: string | undefined;
-	/** Header the API key travels in, as omp's provider clients send it. */
+	/** Header the API key travels in, as continuum's provider clients send it. */
 	keyHeader: "authorization" | "x-api-key";
 }
 

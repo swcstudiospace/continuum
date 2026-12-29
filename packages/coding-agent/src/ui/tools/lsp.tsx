@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * LSP: the action as the title (`Diagnostics`, `Hover`, `References`), the
  * file (and line) as the target, the symbol as meta. Results: diagnostics as
@@ -7,13 +7,13 @@
  * Terminal look: `lsp` (`src/ui/styles/tools/lsp.ts`): `💡 LSP: hover a.ts:3
  * (retry)` then a per-action body.
  */
-import type { TspSpan, TspText, TspTone } from "@oh-my-pi/pi-wire";
+import type { TspSpan, TspText, TspTone } from "@swcstudio/continuum-wire";
 import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { fileHref } from "./file-common";
 import { countText, FileRow, inlineErrorView } from "./search-common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The args lsp shows; models may send `null` for an unused optional arg. */
 export interface LspArgs {
@@ -226,7 +226,7 @@ export const lspPresenter: ToolPresenter<LspArgs> = {
 				body: diagnostics.map((diagnostic, i) => {
 					const icon = SEVERITY_ICON[diagnostic.severity] ?? SEVERITY_ICON.info!;
 					return (
-						<row key={`d${i}`} role="omp.tool.diagnostic">
+						<row key={`d${i}`} role="continuum.tool.diagnostic">
 							<icon name={icon.name} tone={icon.tone} aria={diagnostic.severity} />
 							<text spans={[{ s: "mono muted", t: diagnostic.location }]} wrap="none" />
 							<text spans={[{ t: diagnostic.message }]} wrap="word" grow={1} />

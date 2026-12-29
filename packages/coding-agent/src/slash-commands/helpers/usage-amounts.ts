@@ -1,5 +1,5 @@
-import { resolveUsedFraction, type UsageLimit } from "@oh-my-pi/pi-ai/usage";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { resolveUsedFraction, type UsageLimit } from "@swcstudio/continuum-ai/usage";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Formatting for usage limits that carry an absolute amount but no fraction,

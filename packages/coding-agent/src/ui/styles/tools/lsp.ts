@@ -5,18 +5,18 @@
  * when expanded), hover as the highlighted signature with its docs (collapsed:
  * the first line and `… N more lines`), other answers as a tree of lines.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode, supportsLanguage } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { countNewlines } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode, supportsLanguage } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { countNewlines } from "@swcstudio/continuum-utils";
 import type { LspDiagnostic, LspLocationFile, LspTerm } from "../../tools/lsp";
 import { expandHint, hangingWrap, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, type TreeItem, treeRows } from "./search";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Diagnostics and answer lines listed while collapsed. */
 const COLLAPSED_DIAGNOSTICS = 3;

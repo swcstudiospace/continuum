@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Model, ProviderResponseMetadata } from "@oh-my-pi/pi-ai/types";
-import { normalizeProviderResponse, notifyProviderResponse } from "@oh-my-pi/pi-ai/utils/provider-response";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Model, ProviderResponseMetadata } from "@swcstudio/continuum-ai/types";
+import { normalizeProviderResponse, notifyProviderResponse } from "@swcstudio/continuum-ai/utils/provider-response";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { sseResponse, userContext } from "./helpers/uai9";
 
 describe("provider response metadata", () => {

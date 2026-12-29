@@ -31,7 +31,7 @@ import {
 } from "./jit";
 import { ASSERT, AT_START, CHAR, holds, MATCH, type Nfa, SPLIT } from "./nfa";
 import type { RegexStream } from "./stream";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Pseudo-class for the end of the text. */
 const END = -1;

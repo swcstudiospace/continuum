@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The plan review: the plan as an editable, commentable document beside its
  * Contents (while it has no comments), the decision dock (an Approve split
@@ -7,18 +7,18 @@
  * the note editor or the note chooser. Once a choice is committed the dock
  * gives way to a "submitting" spinner while the owner works.
  *
- * The terminal draws it as one fullscreen box (role look `omp.planReview`)
+ * The terminal draws it as one fullscreen box (role look `continuum.planReview`)
  * and drives it with keys: see {@link PlanReviewModel}.
  */
-import { computed, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspMenuItem } from "@oh-my-pi/pi-wire";
+import { computed, type JSXNode, type KeyEvent, type UiNode } from "@swcstudio/continuum-tui";
+import type { TspMenuItem } from "@swcstudio/continuum-wire";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
 import "../../styles/panels/plan-review";
 import { feedNoteEditor, type KeycapHint, KeycapHints } from "./common";
 import { annotationWhere } from "./plan-review-frame";
 import type { PlanReviewModel } from "./plan-review-model";
 import type { SheetAttributes } from "../sheet";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const UP_DOWN = [["up"], ["down"]];
 
@@ -27,7 +27,7 @@ const keysOf = (id: string): string[] => id.split("+");
 /** Tern's sheet: a large centered one titled by the plan's own title heading (the body never repeats it). */
 export function planReviewSheet(model: PlanReviewModel): SheetAttributes {
 	return {
-		role: "omp.overlay.planReview",
+		role: "continuum.overlay.planReview",
 		size: "lg",
 		anchor: "center",
 		head: () => {
@@ -55,10 +55,10 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 	});
 
 	const doc = () => (
-		<col key="body" role="omp.plan.body" grow={1}>
+		<col key="body" role="continuum.plan.body" grow={1}>
 			<doc
 				key="doc"
-				role="omp.plan.doc"
+				role="continuum.plan.doc"
 				text={() => (rev(), model.docText())}
 				edit
 				comment
@@ -91,7 +91,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 	const toc = () => (
 		<list
 			key="toc"
-			role="omp.plan.toc"
+			role="continuum.plan.toc"
 			actions={{ click: "select", dblclick: "activate" }}
 			selected={() => {
 				rev();
@@ -109,7 +109,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 							key={`h${index}`}
 							label={section.title || "(untitled)"}
 							value={count > 0 ? [{ s: "warning", t: `✎${count}` }] : undefined}
-							role={`omp.plan.toc.depth${section.level - model.tocBaseLevel}`}
+							role={`continuum.plan.toc.depth${section.level - model.tocBaseLevel}`}
 						/>
 					);
 				});
@@ -118,8 +118,8 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 	);
 
 	const dock = () => (
-		<row key="dock" role="omp.plan.dock" gap="sm" align="center">
-			<buttons key="approve" role="omp.plan.approve" variant="split">
+		<row key="dock" role="continuum.plan.dock" gap="sm" align="center">
+			<buttons key="approve" role="continuum.plan.approve" variant="split">
 				<button
 					key="main"
 					text={() => (rev(), model.hasFeedback && model.refine ? "Refine" : "Approve")}
@@ -150,7 +150,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 			{model.slider && model.slider.segments.length >= 2 && (
 				<menu
 					key="model"
-					role="omp.plan.model"
+					role="continuum.plan.model"
 					text={() => {
 						rev();
 						const active = model.slider!.segments[model.sliderIndex]!;
@@ -171,10 +171,10 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 				/>
 			)}
 			<spacer grow={1} />
-			{model.callbacks.onSave && <button key="save" role="omp.btn" text="Save" actions={{ click: "save" }} />}
+			{model.callbacks.onSave && <button key="save" role="continuum.btn" text="Save" actions={{ click: "save" }} />}
 			<button
 				key="cancel"
-				role="omp.btn"
+				role="continuum.btn"
 				text="Cancel"
 				keys={keysOf(model.cancelKey)}
 				actions={{ click: "cancel" }}
@@ -229,7 +229,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 	];
 
 	const feedback = () => (
-		<col key="feedback" role="omp.plan.feedback" gap="xs">
+		<col key="feedback" role="continuum.plan.feedback" gap="xs">
 			<text
 				key="annotateHead"
 				truncate="end"
@@ -246,7 +246,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 					];
 				}}
 			/>
-			<col role="omp.field">
+			<col role="continuum.field">
 				<editor
 					key="input"
 					text={() => (rev(), model.draft.text)}
@@ -275,7 +275,7 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 	const root = (
 		<col
 			gap="md"
-			term={() => ({ role: "omp.planReview", review: model, rev: rev() })}
+			term={() => ({ role: "continuum.planReview", review: model, rev: rev() })}
 			onKey={onKey}
 			onPaste={paste => {
 				feedNoteEditor(model, root, { paste });

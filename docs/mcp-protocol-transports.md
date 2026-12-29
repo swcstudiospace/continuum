@@ -7,7 +7,7 @@ How coding-agent speaks MCP: which revision, where each protocol concern lives, 
 ## Two hops
 
 ```
-session ── tunnel: NDJSON, MCP 2026-07-28 + omp/* ──► host unit ── upstream transport ──► server
+session ── tunnel: NDJSON, MCP 2026-07-28 + continuum/* ──► host unit ── upstream transport ──► server
 (client.ts, link.ts)                                  (endpoint.ts)  (stdio / http / sse)
 ```
 
@@ -30,16 +30,16 @@ Constants and helpers are in `src/mcp/protocol.ts`.
 
 ### Tunnel extensions
 
-Declared in `src/mcp/host/contract.ts`; the host strips `omp/*` `_meta` keys before anything reaches a server.
+Declared in `src/mcp/host/contract.ts`; the host strips `continuum/*` `_meta` keys before anything reaches a server.
 
 | Extension | Direction | Meaning |
 | --- | --- | --- |
-| `_meta["omp/cache"] = "stale-ok"` | request | answer from the store even past its TTL without starting the server; the host revalidates and notifies on change |
-| `_meta["omp/cache"] = "no-store"` | request | ask the server itself and leave the store untouched (connection tests, auth probes) |
-| `_meta["omp/stale"] = true` | result | the served entry was past its TTL |
-| `omp/status` | host → session | era, state (`idle`, `starting`, `running`, `failed`), pid, attached sessions, last exit |
-| `omp/restart` | session → host | stop the upstream now and clear its crash history |
-| `omp/roots` | session → host | the session's roots, for a handshake-era server's `roots/list` |
+| `_meta["continuum/cache"] = "stale-ok"` | request | answer from the store even past its TTL without starting the server; the host revalidates and notifies on change |
+| `_meta["continuum/cache"] = "no-store"` | request | ask the server itself and leave the store untouched (connection tests, auth probes) |
+| `_meta["continuum/stale"] = true` | result | the served entry was past its TTL |
+| `continuum/status` | host → session | era, state (`idle`, `starting`, `running`, `failed`), pid, attached sessions, last exit |
+| `continuum/restart` | session → host | stop the upstream now and clear its crash history |
+| `continuum/roots` | session → host | the session's roots, for a handshake-era server's `roots/list` |
 
 ### Errors
 
@@ -47,7 +47,7 @@ A server's JSON-RPC error passes through both hops with its code, message and da
 
 ### Deadlines, progress, abort
 
-`HostLink.request` applies the deadline: `OMP_MCP_TIMEOUT_MS`, else the server's `timeout`, else 10 minutes for `tools/call` (raised to a tool's own timeout argument plus 30 s) and 30 s otherwise; `0` disables. Without a configured timeout each progress notification restarts a tool call's deadline, up to one hour. `onProgress` adds `_meta.progressToken`; progress reaches only that request's callback. On abort or deadline the link rejects at once and sends `notifications/cancelled`; a pre-aborted request is never written. A subscription has a deadline only until it is acknowledged.
+`HostLink.request` applies the deadline: `CONTINUUM_MCP_TIMEOUT_MS`, else the server's `timeout`, else 10 minutes for `tools/call` (raised to a tool's own timeout argument plus 30 s) and 30 s otherwise; `0` disables. Without a configured timeout each progress notification restarts a tool call's deadline, up to one hour. `onProgress` adds `_meta.progressToken`; progress reaches only that request's callback. On abort or deadline the link rejects at once and sends `notifications/cancelled`; a pre-aborted request is never written. A subscription has a deadline only until it is acknowledged.
 
 Requests issued while the link is re-attaching wait for it. When the tunnel is lost, in-flight requests fail as non-retryable (`failure: "closed"`): they may have run.
 
@@ -122,7 +122,7 @@ For a handshake-era server the peer performs `initialize` (revision 2025-11-25, 
 | `tools/call`, `prompts/get`, `resources/read` | forwarded without modern-only `_meta` and MRTR fields |
 | `subscriptions/listen` | acknowledged with what the server's capabilities support; resource URIs become refcounted `resources/subscribe`/`unsubscribe`; the server's notifications are routed to matching subscriptions |
 
-Server requests are answered in the adapter: `ping` with `{}`, `roots/list` with the session's roots (`omp/roots`), anything else with `-32601`.
+Server requests are answered in the adapter: `ping` with `{}`, `roots/list` with the session's roots (`continuum/roots`), anything else with `-32601`.
 
 ## `json-rpc.ts`
 

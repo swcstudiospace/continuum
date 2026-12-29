@@ -84,7 +84,7 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
 - `await computer.display(id | "active" | "all")` returns a live display target with screenshot/zoom/input helpers and its own coordinate frame.
   - Full screenshots reselect `"active"`; later input/zoom stay pinned to that delivered frame.
   - Keyboard input refuses a focused window on another monitor.
-{% if ompTakeover %}
+{% if continuumTakeover %}
 - `holdKeys(keys, {duration})` and `holdMouse(x, y, {button?, duration, keys?})`
   hold input for 0–100 seconds and release it on every exit.
   `drag(points, {keys?, modifiers?})` supports Space-drag and other held-key gestures. Do not invent cross-call key-down/button-down state.
@@ -113,7 +113,7 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
       Keep working through background window input, and tell the user or your parent only about a step that needs foreground control.
     - `"unanswered"`: nobody answered before the confirmation expired, shortly before the call's timeout.
       Tell the user the step is waiting on their approval before asking again.
-{% if ompTakeover %}
+{% if continuumTakeover %}
   - It does not change delivery, which Continuum decides from the user's setting (below).
 {% else %}
   - It does not change delivery: omitted takeover stays background; only `takeover: true` takes over.
@@ -157,7 +157,7 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
   Window handles, screenshot frames, and AX refs persist across calls until `computer.close()`, which ends the session; the next call opens a new one.
 - `computer.capabilities()` reports native permissions and `applications`, `menus`, `heldInput`, `spaces`, and `globalEscape` support;
   unsupported operations fail explicitly.
-  - `globalEscape` means physical Escape anywhere stops takeover input ({% if ompTakeover %}input Continuum runs in takeover{% else %}`takeover: true`{% endif %}, held control, desktop-level input, raises, activating launches);
+  - `globalEscape` means physical Escape anywhere stops takeover input ({% if continuumTakeover %}input Continuum runs in takeover{% else %}`takeover: true`{% endif %}, held control, desktop-level input, raises, activating launches);
     without held control, background window input ignores the user's Escape, so they can keep working in their own app, and only the host interrupt stops it.
   - Once the user's Escape stops a call, every later `computer` call you make that turn fails before sending anything:
     stop using the computer and tell the user what you did and what remains.
@@ -202,7 +202,7 @@ await win.click(120, 48, button="right")
   on macOS it reaches that field or sends nothing and names what holds focus instead, while `win.type` goes wherever the window's focus is.
 - Remote screens (Screen Sharing, iPhone Mirroring) take background clicks, scrolls and keys like any window.
   - `type` there presses keys of the user's keyboard layout: text no key types (emoji, other scripts) throws `InvalidKey`, and takeover cannot fix that.
-  - Screen Sharing cannot get Shift, Option, Control or Command in the background; such text or shortcuts {% if ompTakeover %}run in takeover{% else %}throw `BackgroundUnavailable` (use takeover){% endif %}.
+  - Screen Sharing cannot get Shift, Option, Control or Command in the background; such text or shortcuts {% if continuumTakeover %}run in takeover{% else %}throw `BackgroundUnavailable` (use takeover){% endif %}.
     Its background keys also stop with `BackgroundUnavailable` while the user holds a modifier key or Caps Lock is on.
 - Pointer `x,y`: pixels in the MOST RECENT FULL screenshot of the SAME target.
   - `zoom` uses a rectangle in that frame and returns a detailed view without changing it; subsequent clicks still use the full screenshot, never zoom pixels.
@@ -219,7 +219,7 @@ await win.click(120, 48, button="right")
   - A relabelled-element refusal may instead name the one other candidate this read of the window found with the original role and label,
     even if the read was cut short by `maxDepth` or a node limit; unseen matches may exist.
   - Equal fields do not prove `eM` is the same control: check it before acting on it.
-{% if ompTakeover %}
+{% if continuumTakeover %}
 - Continuum, never you, decides whether an input call takes over (real pointer and keyboard input, which the user's Escape stops), from the user's setting;
   input helpers take no `takeover` option, and passing one throws with nothing sent. Never ask the user whether to take over.
   - The user's setting takes over input to a window in front of them, or every window and element input call;
@@ -240,7 +240,7 @@ await win.click(120, 48, button="right")
 {% endif %}
 - When the user's setting refuses takeover, it also refuses the calls below before anything is sent.
   Stay in the background: use AX, `win.menu` or another window route, or tell the user the step needs their screen.
-  - {% if not ompTakeover %}`takeover: true`, {% endif %}`raise()`, `apps.open(…, { activate: true })`, `apps.open(…, { reveal: true })`, `control.acquire`, desktop-root input
+  - {% if not continuumTakeover %}`takeover: true`, {% endif %}`raise()`, `apps.open(…, { activate: true })`, `apps.open(…, { reveal: true })`, `control.acquire`, desktop-root input
   - off macOS `el.focus()`
   - on macOS `perform("AXOpen")`, which can bring an Open panel's app forward
   - on macOS every call that opens a menu or names a `menu` item (right-click, Control-click, `perform("AXShowMenu")`, `menu:`,
@@ -251,7 +251,7 @@ await win.click(120, 48, button="right")
 - macOS background routes cover left-button drags and `holdMouse` that start on a slider, scroll bar, splitter or stepper,
   middle-button drags, modified clicks, right-clicks and scrolls.
   - A background `win.move` gives the app no hover, and a takeover move's hover ends before it returns. On a web page a plain click
-    often reaches a control shown only on hover; otherwise {% if ompTakeover %}press it through AX, or tell the user the step needs that window in front of them{% else %}click it with `{ takeover: true }`{% endif %}.
+    often reaches a control shown only on hover; otherwise {% if continuumTakeover %}press it through AX, or tell the user the step needs that window in front of them{% else %}click it with `{ takeover: true }`{% endif %}.
   - A background `el.click()` aims at an exposed part of a control whose center is covered. A scrolled-out element that offers scroll-into-view
     is scrolled into view once, checked again and clicked; otherwise nothing is clicked: scroll its view (or `el.perform("scrolltovisible")`
     when `el.actions()` lists it) and read the window again, or use `el.press()`. An error saying it may have scrolled means read again first.

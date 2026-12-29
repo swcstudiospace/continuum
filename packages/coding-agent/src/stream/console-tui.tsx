@@ -1,20 +1,28 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * `omp stream`'s console: the link status and channel, the viewer URL,
+ * `continuum stream`'s console: the link status and channel, the viewer URL,
  * audience and attached panes, the event log (chat, link and pane events;
  * the newest at the bottom), the chat input and the key hints.
  *
  * Enter sends chat (`/title <text>` retitles the stream, `/quit` stops it),
  * ↑/↓ recall sent lines, Ctrl+C stops the stream.
  */
-import { type Accessor, batch, type JSXNode, type KeyEvent, type Signal, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { StreamChatMessage, TspSpan } from "@oh-my-pi/pi-wire";
+import {
+	type Accessor,
+	batch,
+	type JSXNode,
+	type KeyEvent,
+	type Signal,
+	signal,
+	type UiNode,
+} from "@swcstudio/continuum-tui";
+import type { StreamChatMessage, TspSpan } from "@swcstudio/continuum-wire";
 import { runStandalone } from "../ui/apps/fullscreen";
 import { formatKeyHint, formatKeyHints } from "../ui/keys/hints";
 import { applyEdit, type LineValue } from "../ui/overlays/panels/common";
 import { replaceTabs } from "../utils/text-width";
 import type { StreamConsoleEvent, StreamMuxHost } from "./streamer";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const HISTORY_LIMIT = 50;
 /** Rows the console takes besides the log: header, details, input, hints. */
@@ -272,10 +280,10 @@ function ConsoleView(props: {
 		];
 	};
 	return (
-		<col role="omp.stream.console" onKey={key => c.key(key)}>
+		<col role="continuum.stream.console" onKey={key => c.key(key)}>
 			<text key="header" spans={header} wrap="none" truncate="end" />
 			<text key="details" spans={details} wrap="none" truncate="end" />
-			<col key="log" grow={1} role="omp.stream.log">
+			<col key="log" grow={1} role="continuum.stream.log">
 				{logRows}
 			</col>
 			<input
@@ -292,7 +300,7 @@ function ConsoleView(props: {
 			/>
 			{() =>
 				props.native() ? (
-					<row key="hint" gap="xs" align="center" role="omp.hint">
+					<row key="hint" gap="xs" align="center" role="continuum.hint">
 						<text spans={[{ s: "dim", t: "/title <text> · /quit ·" }]} />
 						<kbd keys={["up"]} />
 						<kbd keys={["down"]} />

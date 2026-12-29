@@ -831,7 +831,7 @@ impl Shell {
 		// it changed from it.
 		let base = cx.store.snapshot()?;
 		let mut procs = Vec::with_capacity(img.procs.len());
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(img.procs),
 			|p| -> Result<std::ops::ControlFlow<_>, RestoreError> {
 				let vpid = p.vpid;
@@ -924,7 +924,7 @@ impl Shell {
 					});
 				});
 				report.runs += vp.runs.len() as u32;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 					IntoIterator::into_iter(p.frames),
 					|f| -> Result<std::ops::ControlFlow<_>, RestoreError> {
 						let unit = match f.unit {

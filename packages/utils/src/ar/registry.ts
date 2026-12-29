@@ -24,7 +24,15 @@ import { readTar, readTarEntriesFromBuffer, readTarEntriesFromStream, sniffTar }
 import type { ArchiveFormat, ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
 import { readUnixAr, sniffUnixAr } from "./unix-ar";
 import { readZip, sniffZip } from "./zip";
-import { type Break, type Returned, BREAK, first, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Extensions recognized per format, lowercase, without the leading dot.

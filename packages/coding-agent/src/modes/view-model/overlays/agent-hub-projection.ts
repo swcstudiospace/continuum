@@ -1,7 +1,7 @@
 import type { AgentMetricsSummary, AgentRecordLike } from "../../../registry/agent-hub-types";
 import type { ObservableSession } from "../../../task/session-observer-registry";
 import { type AiuTotals, addCallAiu, callAiu } from "../../../session/aiu-billing";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type AgentMetrics = AgentMetricsSummary;
 

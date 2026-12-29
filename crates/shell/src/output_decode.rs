@@ -136,7 +136,7 @@ impl OutputDecoder {
 			bytes = rest;
 		}
 		{
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match xutf::decode(bytes) {
 					Ok(text) => {
 						out.push_str(text);
@@ -383,7 +383,7 @@ impl LineDecoder {
 		self.tail_kept = false;
 		let mut out = String::with_capacity(bytes.len());
 		{
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.held.is_empty() {
 					let ascii = bytes
 						.iter()
@@ -540,7 +540,7 @@ impl Utf8Shape {
 	fn of(mut bytes: &[u8]) -> Self {
 		let mut shape = Self { multibyte: 0, invalid: 0, cut_tail: false };
 		{
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let (valid, rest) = match xutf::decode(bytes) {
 					Ok(text) => (text, None),
 					Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
@@ -591,7 +591,7 @@ fn is_dbcs_lead(codepage: u32, byte: u8) -> bool {
 #[cfg(windows)]
 fn complete_acp_len(codepage: u32, bytes: &[u8], eof: bool) -> usize {
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(index < bytes.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

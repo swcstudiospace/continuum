@@ -2,9 +2,9 @@ import { assistant as replayedAssistant } from "./helpers/tai7";
 import { describe, expect, it } from "bun:test";
 import { gunzipSync } from "node:zlib";
 import { mockFetch } from "./helpers/fetch-mock";
-import { type DevinOptions, streamDevin } from "@oh-my-pi/pi-ai/providers/devin";
-import type { Context, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { type DevinOptions, streamDevin } from "@swcstudio/continuum-ai/providers/devin";
+import type { Context, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	type AssignModelRequest,
 	AssignModelRequestSchema,
@@ -20,9 +20,9 @@ import {
 	type ModelUsageStats,
 	ModelUsageStatsSchema,
 	StopReason,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import type { DevinCompat, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import type { DevinCompat, ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 const AUTH_PAYLOAD = toBinary(GetUserJwtResponseSchema, create(GetUserJwtResponseSchema, { userJwt: "user-jwt" }));
 

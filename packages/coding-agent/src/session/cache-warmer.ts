@@ -33,7 +33,7 @@
  * entry lives at least until the renewal lapses and the warmer holds its own
  * refreshes off.
  */
-import { wireModelKey } from "@oh-my-pi/pi-agent-core";
+import { wireModelKey } from "@swcstudio/continuum-agent-core";
 import {
 	type Api,
 	type AssistantMessage,
@@ -43,13 +43,13 @@ import {
 	resolveCacheRetention,
 	type SimpleStreamOptions,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import { claudeCacheKeepaliveHeldUntil } from "@oh-my-pi/pi-ai/providers/anthropic-cache-keepalive";
-import { type PromptCacheRefresh, promptCacheRefresh } from "@oh-my-pi/pi-catalog/compat/prompt-cache-refresh";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
+} from "@swcstudio/continuum-ai";
+import { claudeCacheKeepaliveHeldUntil } from "@swcstudio/continuum-ai/providers/anthropic-cache-keepalive";
+import { type PromptCacheRefresh, promptCacheRefresh } from "@swcstudio/continuum-catalog/compat/prompt-cache-refresh";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { isAnthropicOAuthToken } from "@swcstudio/continuum-catalog/utils";
 import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from "../extensibility/shared-events";
-import { type Break, type Returned, BREAK, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, forAwait, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult };
 
@@ -173,7 +173,7 @@ function supportsLongCacheRetention(model: Model<Api>): boolean {
  *
  * Mirrors the Anthropic provider's retention default (`getCacheControl`):
  * OAuth subscriber seats write 1h entries where the model supports them.
- * `resolveCacheRetention` keeps an explicit option or `PI_CACHE_RETENTION`
+ * `resolveCacheRetention` keeps an explicit option or `CONTINUUM_CACHE_RETENTION`
  * ahead of that fallback.
  */
 export function resolvePromptCacheTier(

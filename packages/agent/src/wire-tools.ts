@@ -1,6 +1,6 @@
-import type { Model, Tool } from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import { getUpstreamPin } from "@oh-my-pi/pi-catalog/models";
+import type { Model, Tool } from "@swcstudio/continuum-ai";
+import type { Dialect } from "@swcstudio/continuum-ai/dialect";
+import { getUpstreamPin } from "@swcstudio/continuum-catalog/models";
 
 /**
  * The tool half of a committed request head: the exact specs, standby specs, dialect and

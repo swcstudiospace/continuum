@@ -67,7 +67,7 @@ impl Version {
 		components.push(s[at..at + integer].to_owned());
 		at += integer;
 		let mut dots = 0;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			match b.get(at) {
 				Some(b'.') => {
 					let n = digits(at + 1);
@@ -200,7 +200,7 @@ fn alpha_part(s: &[u8], at: usize) -> Option<usize> {
 /// Consumes `(.DIGITS)*` greedily, returning the end and the count.
 fn dotted_parts(s: &[u8], mut at: usize) -> (usize, usize) {
 	let mut count = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(at) == Some(&b'.') && digit_run(s, at + 1) > 0) {
 			return Some(());
 		}
@@ -242,7 +242,7 @@ fn strict(s: &[u8]) -> bool {
 	if s.first() == Some(&b'v') {
 		let Some(mut at) = strict_integer(1) else { return false };
 		let mut count = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(s.get(at) == Some(&b'.')) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

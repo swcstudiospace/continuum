@@ -715,7 +715,7 @@ pub(crate) fn file_checksum(
 ) -> io::Result<Vec<u8>> {
 	let mut digest = FileDigest::new(kind, proto);
 	let mut buf = [0u8; 32 * 1024];
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match reader.read(&mut buf) {
 			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(n) => digest.update(&buf[..n]),
@@ -770,7 +770,7 @@ impl SumHead {
 			let max_blength = max_block_len(proto);
 			let mut c: i64 = 1;
 			let mut l = len >> 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(l != 0) {
 					return Some(());
 				}
@@ -783,7 +783,7 @@ impl SumHead {
 			} else {
 				// Largest multiple of 8 whose square does not exceed len.
 				let mut b: i64 = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(c >= 8) {
 						return Some(());
 					}
@@ -803,7 +803,7 @@ impl SumHead {
 		} else {
 			let mut bits = BLOCKSUM_BIAS;
 			let mut l = len >> 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(l != 0) {
 					return Some(());
 				}
@@ -812,7 +812,7 @@ impl SumHead {
 				None
 			});
 			let mut c = blength >> 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(c != 0 && bits != 0) {
 					return Some(());
 				}

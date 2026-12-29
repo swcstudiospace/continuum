@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/registry/oauth";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { DEFAULT_MODEL_PER_PROVIDER, PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models/descriptors";
-import { sakanaModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/registry/oauth";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import {
+	DEFAULT_MODEL_PER_PROVIDER,
+	PROVIDER_DESCRIPTORS,
+} from "@swcstudio/continuum-catalog/provider-models/descriptors";
+import { sakanaModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { listFetch, restoreEnvAfterEach, spec, withTempDir } from "./helpers/ucatalog2";
 
 restoreEnvAfterEach("SAKANA_API_KEY", "FUGU_API_KEY", "SAKANA_BASE_URL", "FUGU_BASE_URL");

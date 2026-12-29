@@ -667,7 +667,7 @@ impl Compiler<'_> {
 	}
 
 	fn skip_ws(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self
 				.src
 				.get(self.pos)
@@ -699,7 +699,7 @@ impl Compiler<'_> {
 			return first;
 		}
 		let mut items = vec![first, self.assign()];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.failed || !self.eat(b",", &[]) {
 				return Some(());
 			}
@@ -788,7 +788,7 @@ impl Compiler<'_> {
 		if self.src.get(self.pos) == Some(&b'[') {
 			let mut depth = 0;
 			let mut i = self.pos;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= self.src.len() {
 					return Some(());
 				}
@@ -857,7 +857,7 @@ impl Compiler<'_> {
 	fn or(&mut self) -> Node {
 		let first = self.and();
 		let mut rest = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.failed || !self.eat(b"||", &[]) {
 				return Some(());
 			}
@@ -874,7 +874,7 @@ impl Compiler<'_> {
 	fn and(&mut self) -> Node {
 		let first = self.bitor();
 		let mut rest = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.failed || !self.eat(b"&&", &[]) {
 				return Some(());
 			}
@@ -894,7 +894,7 @@ impl Compiler<'_> {
 	fn chain(&mut self, next: fn(&mut Self) -> Node, op: fn(&mut Self) -> Option<Bin>) -> Node {
 		let first = next(self);
 		let mut rest = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.failed {
 				return Some(());
 			}
@@ -1126,7 +1126,7 @@ fn strlong(tok: &[u8]) -> Result<i64, &'static str> {
 		foundbase = true;
 	}
 	let mut val: i64 = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tok.get(s) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match tok.get(s) {
 		Some(&c) => {
 			s += 1;
 			if c == b'#' {
@@ -1171,7 +1171,7 @@ fn strlong(tok: &[u8]) -> Result<i64, &'static str> {
 fn unescape(key: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(key.len());
 	let mut it = key.iter();
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(&c) => {
 			match (c, it.as_slice().first()) {
 				(b'\\', Some(&n)) => {
@@ -1197,7 +1197,7 @@ fn dquote_removal(text: &[u8]) -> BString {
 	}
 	let mut out = Vec::with_capacity(text.len());
 	let mut it = text.iter();
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(&c) => {
 			match c {
 				b'"' => {},
@@ -1332,7 +1332,7 @@ impl Walk<'_> {
 				}
 				// Square-and-multiply with wrapping, as bash's `ipow`.
 				let (mut r, mut b, mut e) = (1i64, base, exp);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if e <= 0 {
 						return Some(Ok(r));
 					}

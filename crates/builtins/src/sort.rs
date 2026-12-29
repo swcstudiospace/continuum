@@ -67,7 +67,7 @@ mod buffer_hint {
 //! Heuristics for determining buffer size for external sorting.
 use std::{ffi::OsString, path::Path};
 
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 
 // Heuristics to size the external sort buffer without overcommit memory.
 pub(crate) fn automatic_buffer_size(fs: &BlockingFs, files: &[OsString]) -> usize {
@@ -260,7 +260,7 @@ fn headroom_along(dir: &Path, top: &Path, files: &MemoryFiles) -> Option<u128> {
 	};
 	let mut smallest: Option<u128> = None;
 	let mut level = Some(dir);
-	omp_continuum::unfold(|| match level {
+	continuum_kernel::unfold(|| match level {
 		Some(dir) => {
 		// v2's "max" does not parse and so sets no limit; v1's "unlimited" is
 		// a huge number that never wins the minimum.
@@ -475,7 +475,7 @@ mod check {
 use std::{cmp::Ordering, ffi::OsStr, io::Read, iter, thread};
 
 use flume::{Receiver, Sender};
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 
 use super::{
 	AtomicOrdering, GlobalSettings, SortError, SortResult,
@@ -517,7 +517,7 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 
 	let mut prev_chunk: Option<Chunk> = None;
 	let mut line_idx = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match loaded_receiver.recv() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match loaded_receiver.recv() {
 		Ok(chunk) => {
 		line_idx += 1;
 		if let Some(prev_chunk) = prev_chunk.take() {
@@ -583,7 +583,7 @@ fn reader(
 	settings: &GlobalSettings,
 ) -> SortResult<()> {
 	let mut carry_over = vec![];
-	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match receiver.recv() {
+	continuum_kernel::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match receiver.recv() {
 		Ok(recycled_chunk) => {
 		if settings.cancel.load(AtomicOrdering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(()));
@@ -1094,7 +1094,7 @@ fn read_to_buffer<T: Read>(
 	if let Some(fill) = cut_at_budget(buffer, 0, filled, 0, separators, separator, budget) {
 		return Ok(fill);
 	}
-	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<Fill>> {
+	continuum_kernel::try_unfold(|| -> SortResult<std::ops::ControlFlow<Fill>> {
 		if cancel.load(AtomicOrdering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(Fill {
 				complete: 0,
@@ -1677,7 +1677,7 @@ pub fn custom_str_cmp(
 	let mut b_chars = b
 		.iter()
 		.filter(|&&c| filter_char(c, ignore_non_printing, ignore_non_dictionary));
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let a_char = a_chars.next();
 		let b_char = b_chars.next();
 		match (a_char, b_char) {
@@ -1909,7 +1909,7 @@ fn reader_writer<
 
 /// The function that is executed on the sorter thread.
 fn sorter(receiver: &Receiver<Chunk>, sender: &Sender<Chunk>, settings: &GlobalSettings) {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match receiver.recv() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match receiver.recv() {
 		Ok(mut payload) => {
 		if settings.cancel.load(AtomicOrdering::Relaxed) {
 			return Some(std::ops::ControlFlow::Break(()));
@@ -1961,7 +1961,7 @@ fn read_write_loop<I: WriteableTmpFile>(
 	let mut carry_over = vec![];
 	// kick things off with two reads
 	// Breaks once the whole input has been read.
-	let first_reads = omp_continuum::try_each(0..2, |_| -> SortResult<std::ops::ControlFlow<()>> {
+	let first_reads = continuum_kernel::try_each(0..2, |_| -> SortResult<std::ops::ControlFlow<()>> {
 		let should_continue = chunks::read(
 			&sender,
 			RecycledChunk::new(chunk_budget.min(DEFAULT_BUF_SIZE)),
@@ -1996,7 +1996,7 @@ fn read_write_loop<I: WriteableTmpFile>(
 
 	let mut sender_option = Some(sender);
 	let mut tmp_files = vec![];
-	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> SortResult<std::ops::ControlFlow<()>> {
 		let Ok(chunk) = receiver.recv() else {
 			return Ok(std::ops::ControlFlow::Break(()));
 		};
@@ -2062,7 +2062,7 @@ fn write_lines<T: Write>(lines: &[Line], writer: &mut T, separator: u8) {
 mod tests {
 	use std::io::{Cursor, Read};
 
-	use omp_vfs::BlockingFs;
+	use continuum_vfs::BlockingFs;
 
 	use super::*;
 
@@ -2211,7 +2211,7 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-use omp_vfs::{BlockingFs, File};
+use continuum_vfs::{BlockingFs, File};
 
 use super::{
 	AtomicOrdering, Compressor, GlobalSettings, Output, SortError, SortResult,
@@ -2439,7 +2439,7 @@ fn reader(
 	separator: u8,
 ) -> SortResult<()> {
 	let mut read_all = || -> SortResult<()> {
-		omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match recycled_receiver.recv() {
+		continuum_kernel::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match recycled_receiver.recv() {
 			Ok((file_idx, recycled_chunk)) => {
 			if settings.cancel.load(AtomicOrdering::Relaxed) {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -2521,7 +2521,7 @@ impl FileMerger<'_> {
 		// The readers stop at cancellation, which would pass for the end of
 		// the input and a merge that succeeded.
 		let cancelled = || settings.cancel.load(AtomicOrdering::Relaxed);
-		let written = omp_continuum::unfold(|| {
+		let written = continuum_kernel::unfold(|| {
 			if cancelled() {
 				return Some(Ok(()));
 			}
@@ -3253,7 +3253,7 @@ pub fn numeric_str_cmp((a, a_info): (&[u8], &NumInfo), (b, b_info): (&[u8], &Num
 		// walk the characters from the front until we find a difference
 		let mut a_chars = a.iter().copied().filter(u8::is_ascii_digit);
 		let mut b_chars = b.iter().copied().filter(u8::is_ascii_digit);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let a_next = a_chars.next();
 			let b_next = b_chars.next();
 			match (a_next, b_next) {
@@ -3458,7 +3458,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::{BlockingFs, File, OpenOptions, TempOptions};
+use continuum_vfs::{BlockingFs, File, OpenOptions, TempOptions};
 
 use super::{SortError, SortResult};
 
@@ -3505,7 +3505,7 @@ impl TmpDirWrapper {
 			self.init_tmp_dir()?;
 		}
 		let dir = self.temp_dir.as_deref().expect("temporary directory was created");
-		let path = omp_vfs::join_path(dir, Path::new(self.size.format_into(&mut NumBuffer::new())));
+		let path = continuum_vfs::join_path(dir, Path::new(self.size.format_into(&mut NumBuffer::new())));
 		let file = self
 			.fs
 			.open_with(&path, OpenOptions::new().write(true).create_new(true))
@@ -3554,7 +3554,7 @@ use ext_sort::ext_sort;
 use foldhash::{HashMap, SharedSeed, fast::FoldHasher};
 use icu_collator::CollatorBorrowed;
 use numeric_str_cmp::{NumInfo, NumInfoParseSettings, human_numeric_str_cmp, numeric_str_cmp};
-use omp_vfs::{BlockingFs, File, OpenOptions};
+use continuum_vfs::{BlockingFs, File, OpenOptions};
 use rand::{RngExt as _, rng};
 #[cfg(not(target_os = "wasi"))]
 use rayon::slice::ParallelSliceMut;
@@ -4403,7 +4403,7 @@ impl<'a> Line<'a> {
 						}
 
 						// include leading zeroes, a leading minus or a leading decimal point
-						omp_continuum::unfold(|| match self.line[initial_selection.start..selection.start].last() {
+						continuum_kernel::unfold(|| match self.line[initial_selection.start..selection.start].last() {
 							Some(b'-' | b'0' | b'.') => {
 							selection.start -= 1;
 							None
@@ -4685,7 +4685,7 @@ fn invalid_count_error(msg_key: &str, input: &str) -> SortError {
 fn parse_field_count<'a>(input: &'a str, msg_key: &str) -> SortResult<(usize, &'a str)> {
 	let bytes = input.as_bytes();
 	let mut idx = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(idx < bytes.len() && bytes[idx].is_ascii_digit()) {
 			return Some(());
 		}
@@ -4716,7 +4716,7 @@ fn parse_ordering_options<'a>(
 	let mut ignore_blanks = false;
 	let bytes = input.as_bytes();
 	let mut idx = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(idx < bytes.len()) {
 			return Some(());
 		}
@@ -5291,7 +5291,7 @@ where
 	let mut legacy_warnings = Vec::new();
 	let mut iter = args.into_iter().map(Into::into).peekable();
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(arg) = iter.next() else {
 			return Some(());
 		};
@@ -5368,7 +5368,7 @@ fn index_legacy_warnings(processed_args: &[OsString], legacy_warnings: &mut [Leg
 
 	let mut key_index = 0usize;
 	let mut i = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < processed_args.len()) {
 			return Some(());
 		}
@@ -5703,7 +5703,7 @@ fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
 	let mut out = Vec::with_capacity(argv.len() + 1);
 	let mut args = argv.into_iter();
 	out.extend(args.next());
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(arg) = args.next() else {
 			return Some(());
 		};
@@ -6420,7 +6420,7 @@ fn sort_by<'a>(unsorted: &mut Vec<Line<'a>>, settings: &GlobalSettings, line_dat
 	};
 	let stable = settings.stable || settings.unique;
 	// WASI has no threads (rayon's pool hits an unreachable trap there), and
-	// Windows leaves the global pool unavailable when omp-natives could not
+	// Windows leaves the global pool unavailable when continuum-natives could not
 	// safely configure it under commit pressure; both sort sequentially.
 	#[cfg(not(target_os = "wasi"))]
 	let sort_parallel = |unsorted: &mut Vec<Line<'a>>| {
@@ -6709,7 +6709,7 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 	let mut had_e_notation = false;
 	let mut had_decimal_pt = false;
 	let mut had_hex_notation: bool = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match char_indices.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match char_indices.next() {
 		Some((idx, &c)) => {
 		if had_hex_notation && c.is_ascii_hexdigit() {
 			return None;
@@ -6834,7 +6834,7 @@ fn salt_from_random_source(fs: &BlockingFs, path: &Path) -> SortResult<[u8; SALT
 	// freeze seed for --random-source
 	let mut hasher = FoldHasher::with_seed(1, SharedSeed::global_fixed());
 
-	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> {
 		let n = reader
 			.read(&mut buf)
 			.map_err(|error| SortError::ReadFailed { path: path.to_owned(), error })?;
@@ -6992,7 +6992,7 @@ fn print_sorted<'a, T: Iterator<Item = &'a Line<'a>>>(
 	let mut writer = output
 		.into_write()
 		.map_err(|error| SortError::WriteFailed { path: output_name.clone(), error })?;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(iter.enumerate()), |(index, line)| -> SortResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(iter.enumerate()), |(index, line)| -> SortResult<std::ops::ControlFlow<_>> {
 		// A result held in memory can be a gigabyte of lines.
 		if index.is_multiple_of(64 * 1024) && settings.cancel.load(AtomicOrdering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(Err(SortError::Cancelled)));
@@ -7379,7 +7379,7 @@ mod tests {
 	}
 
 	// Failure mode: collation used uucore's single collator, built from the
-	// omp process's locale, so `LC_ALL=sv_SE.UTF-8 sort` ordered text by the
+	// continuum process's locale, so `LC_ALL=sv_SE.UTF-8 sort` ordered text by the
 	// process locale (or by bytes) and `--debug` named the process locale.
 	#[test]
 	fn collation_follows_the_shell_locale() {

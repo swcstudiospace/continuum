@@ -16,7 +16,7 @@ import { type SSHHost, sshCapability } from "../capability/ssh";
 import type { LoadContext, LoadResult } from "../capability/types";
 import { expandTilde } from "../tools/path-utils";
 import { createSourceMeta } from "./helpers";
-import { BREAK, each, eachAsync, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, first } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "ssh-config";
 const DISPLAY_NAME = "OpenSSH Config";

@@ -1,11 +1,11 @@
 /** `edit` / `apply_patch` — file edits rendered as colored diffs. */
-import { visitSloppyHistory } from "@oh-my-pi/omp-stats/sloppy-history";
-import { patchInputDialect } from "@oh-my-pi/pi-utils/edit-input-paths";
+import { visitSloppyHistory } from "@swcstudio/continuum-stats/sloppy-history";
+import { patchInputDialect } from "@swcstudio/continuum-utils/edit-input-paths";
 import type { ReactNode } from "react";
 import { Badge, DiffBlock, InvalidArg, Kv, KvGrid, Note, Output, PathText, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Path from a hashline `[path#TAG]` / `[path]` header line, or null. */
 function headerPath(line: string): string | null {

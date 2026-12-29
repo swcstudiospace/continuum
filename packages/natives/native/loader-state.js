@@ -10,10 +10,10 @@ import { embeddedAddon } from "./embedded-addon.js";
 import { bindingsHaveReleaseIdentity, bindingsReleaseVersion, containsVersionStamp } from "./version-sentinel.js";
 
 /**
- * Native addon loader for `@oh-my-pi/pi-natives`.
+ * Native addon loader for `@swcstudio/continuum-natives`.
  *
  * Owns every step between "Node imports `native/index.js`" and "the right
- * `pi_natives.<platform>-<arch>*.node` is required, validated, and returned":
+ * `continuum_natives.<platform>-<arch>*.node` is required, validated, and returned":
  * platform detection, candidate-path resolution, on-disk staging from
  * `node_modules` (Windows update safety), embedded-addon extraction (Bun
  * standalone binaries), release-stamp validation, and the aggregated error
@@ -24,8 +24,8 @@ import { bindingsHaveReleaseIdentity, bindingsReleaseVersion, containsVersionSta
  * `scripts/gen-enums.ts`); everything else lives here so the pure helpers stay
  * unit-testable without triggering the side-effectful module-load path.
  *
- * Background (issue #823): `bun build --compile --define PI_COMPILED=true`
- * substitutes the bare identifier `PI_COMPILED`, NOT `process.env.PI_COMPILED`,
+ * Background (issue #823): `bun build --compile --define CONTINUUM_COMPILED=true`
+ * substitutes the bare identifier `CONTINUUM_COMPILED`, NOT `process.env.CONTINUUM_COMPILED`,
  * so a runtime read of the env var returns `undefined`. Older CommonJS loader
  * code also saw the original build-host absolute path in `__filename`; ESM
  * `import.meta.url` is rewritten to the bunfs URL. The embedded-addon
@@ -43,13 +43,13 @@ const SUPPORTED_PLATFORMS = [
 ];
 
 /**
- * Streaming startup marker, enabled by `PI_DEBUG_STARTUP`. Local copy of the
+ * Streaming startup marker, enabled by `CONTINUUM_DEBUG_STARTUP`. Local copy of the
  * pi-utils helper (this loader cannot depend on pi-utils). Synchronous on
  * purpose: extraction/dlopen hangs must still leave the `:start` marker.
  * @param {string} text
  */
 function startupMarker(text) {
-	if (!process.env.PI_DEBUG_STARTUP) return;
+	if (!process.env.CONTINUUM_DEBUG_STARTUP) return;
 	try {
 		fs.writeSync(2, `[startup] ${text}\n`);
 	} catch {
@@ -59,7 +59,7 @@ function startupMarker(text) {
 
 function getNativesDir() {
 	// Match pi-utils directory overrides without depending on pi-utils.
-	const override = process.env.PI_NATIVES_DIR?.trim();
+	const override = process.env.CONTINUUM_NATIVES_DIR?.trim();
 	if (override) {
 		let dir = override;
 		if (dir === "~") dir = os.homedir();
@@ -67,16 +67,22 @@ function getNativesDir() {
 		if (path.isAbsolute(dir)) return path.normalize(dir);
 	}
 	const xdgDataHome = process.env.XDG_DATA_HOME;
-	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, "omp"))) {
-		return path.join(xdgDataHome, "omp", "natives");
+	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, "continuum"))) {
+		return path.join(xdgDataHome, "continuum", "natives");
 	}
-	return path.join(os.homedir(), ".omp", "natives");
+	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, "omp"))) { // rename:keep
+		return path.join(xdgDataHome, "omp", "natives"); // rename:keep
+	}
+	// An existing legacy root stays in use: creating the current one here would hide its data.
+	const current = path.join(os.homedir(), ".continuum");
+	const legacy = path.join(os.homedir(), ".omp"); // rename:keep
+	return path.join(!fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current, "natives");
 }
 
 /**
  * Bun's install cache has no `node_modules` around a release copy, so
  * `require.resolve` cannot reach the platform leaf beside it: a version-pinned
- * sibling (`pi-natives-<tag>@<version>@@@N`) of the core package. Scan the core
+ * sibling (`continuum-natives-<tag>@<version>@@@N`) of the core package. Scan the core
  * package's scope directory for the leaf that holds the addon, matching the
  * running version (issue #8901).
  */
@@ -88,7 +94,7 @@ function findScopedLeafPackageDir(platformTag, addonFilename) {
 	} catch {
 		return null;
 	}
-	const leafName = `pi-natives-${platformTag}`;
+	const leafName = `continuum-natives-${platformTag}`;
 	const leaves = names.filter(name => name === leafName || name.startsWith(`${leafName}@${packageJson.version}@`));
 	const leaf = leaves.find(name => fs.existsSync(path.join(scopeDir, name, addonFilename)));
 	return leaf === undefined ? null : path.join(scopeDir, leaf);
@@ -97,7 +103,7 @@ function findScopedLeafPackageDir(platformTag, addonFilename) {
 function resolveLeafPackageDir(platformTag, addonFilename) {
 	try {
 		const require_ = createRequire(import.meta.url);
-		return path.dirname(require_.resolve(`@oh-my-pi/pi-natives-${platformTag}/package.json`));
+		return path.dirname(require_.resolve(`@swcstudio/continuum-natives-${platformTag}/package.json`));
 	} catch {
 		return findScopedLeafPackageDir(platformTag, addonFilename);
 	}
@@ -117,7 +123,7 @@ function resolveLeafPackageDir(platformTag, addonFilename) {
  */
 export function detectCompiledBinary({ embeddedAddon, env, importMetaUrl }) {
 	if (embeddedAddon) return true;
-	if (env && env.PI_COMPILED) return true;
+	if (env && env.CONTINUUM_COMPILED) return true;
 	if (typeof importMetaUrl === "string") {
 		if (importMetaUrl.includes("$bunfs")) return true;
 		if (importMetaUrl.includes("~BUN")) return true;
@@ -127,14 +133,14 @@ export function detectCompiledBinary({ embeddedAddon, env, importMetaUrl }) {
 }
 /**
  * Decide whether the loader should mirror the package's `native/<filename>.node`
- * into the per-version cache directory (`~/.omp/natives/<version>/`) before loading.
+ * into the per-version cache directory (`~/.continuum/natives/<version>/`) before loading.
  *
- * Windows-only safety net for `bun install -g` updates: when a previous `omp`
+ * Windows-only safety net for `bun install -g` updates: when a previous `continuum`
  * process is running, bun cannot overwrite the locked `.node` inside
- * `node_modules/@oh-my-pi/pi-natives/native/`, leaving an old binary next to a
+ * `node_modules/@swcstudio/continuum-natives/native/`, leaving an old binary next to a
  * newer `index.js` and producing `<sym> is not a function` crashes on the next
  * launch. Staging into the version-pinned cache:
- *   1. Gives every package version its own filesystem path, so concurrent omp
+ *   1. Gives every package version its own filesystem path, so concurrent continuum
  *      processes never collide on the same file.
  *   2. Makes the running process keep its handle on the cache copy, freeing bun
  *      to overwrite the `node_modules` copy on subsequent updates.
@@ -206,7 +212,7 @@ function isOlderReleaseVersion(candidate, current) {
 	return index !== -1 && candidateParts[index] < currentParts[index];
 }
 
-// A concurrently starting older OMP binary creates or refreshes this directory
+// A concurrently starting older CONTINUUM binary creates or refreshes this directory
 // before extracting its addon. Keep fresh directories long enough for that
 // startup to finish; a later launch can reclaim them once they are genuinely
 // stale.
@@ -366,7 +372,7 @@ function isEmbeddedAddonFileCurrent(targetPath, file) {
 
 /**
  * macOS attaches `com.apple.quarantine` to every file a quarantine-enabled
- * process writes, including `omp` when Chrome spawns it as the extension's
+ * process writes, including `continuum` when Chrome spawns it as the extension's
  * native messaging host, and Gatekeeper then judges the addon at `dlopen()`
  * (issue #22863). The bytes come from this signed executable, not a download,
  * so the attribute is dropped before the file is published. Best-effort: the
@@ -395,7 +401,7 @@ function zstdDecompressSync(data) {
 	if (typeof bunDecompress === "function") return bunDecompress(data);
 	if (typeof zlib.zstdDecompressSync === "function") return zlib.zstdDecompressSync(data);
 	throw new Error(
-		"Embedded pi_natives addon extraction requires zstd decompression support " +
+		"Embedded continuum_natives addon extraction requires zstd decompression support " +
 			"(Bun's zstdDecompressSync or Node.js >= 22.15 node:zlib.zstdDecompressSync).",
 	);
 }
@@ -616,14 +622,14 @@ export function validateLoadedBindings(ctx, bindings, candidate) {
 	if (isCompatiblePreSentinelNativeAddon(bindings, diskHasExpectedStamp)) return;
 	if (residentVersion && diskHasExpectedStamp) {
 		throw new Error(
-			`Loaded ${candidate}, which reports @oh-my-pi/pi-natives@${residentVersion}, but this loader is ` +
-				`@${ctx.packageVersion}. omp was upgraded to ${ctx.packageVersion} while this session was running; ` +
+			`Loaded ${candidate}, which reports @swcstudio/continuum-natives@${residentVersion}, but this loader is ` +
+				`@${ctx.packageVersion}. continuum was upgraded to ${ctx.packageVersion} while this session was running; ` +
 				`the ${residentVersion} addon is still resident in this process. Disk is already consistent — ` +
-				`restart omp to pick up ${ctx.packageVersion} (reinstalling changes nothing).`,
+				`restart continuum to pick up ${ctx.packageVersion} (reinstalling changes nothing).`,
 		);
 	}
 	throw new Error(
-		`Loaded ${candidate} but it reports ${residentVersion ? `@oh-my-pi/pi-natives@${residentVersion}` : "no release version"}, ` +
+		`Loaded ${candidate} but it reports ${residentVersion ? `@swcstudio/continuum-natives@${residentVersion}` : "no release version"}, ` +
 			`not the @${ctx.packageVersion} this loader expects. The .node file on disk is from a different ` +
 			"release than this loader — reinstall to re-sync.",
 	);
@@ -654,7 +660,7 @@ function describeLoadedAddon(bindings, candidate, ctx) {
 }
 
 /**
- * The addon behind this process's `@oh-my-pi/pi-natives` exports.
+ * The addon behind this process's `@swcstudio/continuum-natives` exports.
  * @returns {{ path: string; version: string | null; packageVersion: string; stale: boolean } | null}
  */
 export function nativeAddonStatus() {
@@ -738,15 +744,15 @@ export function missingNativeClass(symbolName, addon = loadedAddon) {
  */
 export function missingNativeExportMessage(symbolName, addon = loadedAddon) {
 	const rebuild = "rebuild it with `bun run build:native`";
-	if (!addon) return `@oh-my-pi/pi-natives does not export \`${symbolName}\`; ${rebuild}.`;
+	if (!addon) return `@swcstudio/continuum-natives does not export \`${symbolName}\`; ${rebuild}.`;
 	if (!addon.stale) {
-		return `@oh-my-pi/pi-natives export \`${symbolName}\` is missing from ${addon.path}; ${rebuild}.`;
+		return `@swcstudio/continuum-natives export \`${symbolName}\` is missing from ${addon.path}; ${rebuild}.`;
 	}
 	const loaded = addon.version
-		? `the @oh-my-pi/pi-natives@${addon.version} addon`
+		? `the @swcstudio/continuum-natives@${addon.version} addon`
 		: "an addon without a release stamp";
 	return (
-		`@oh-my-pi/pi-natives export \`${symbolName}\` is missing: ${addon.path} is ${loaded}, not ` +
+		`@swcstudio/continuum-natives export \`${symbolName}\` is missing: ${addon.path} is ${loaded}, not ` +
 		`@${addon.packageVersion} — ${rebuild}.`
 	);
 }
@@ -755,12 +761,12 @@ export function missingNativeExportMessage(symbolName, addon = loadedAddon) {
  * Install the addon's bounded Tokio runtime now that `dlopen` has returned and
  * the dynamic-loader lock is released. The Rust `#[module_init]` deliberately
  * does NOT build the runtime — spawning worker threads under the loader lock
- * deadlocks on some hosts — so it exposes `__ompInstallTokioRuntime` for the
+ * deadlocks on some hosts — so it exposes `__continuumInstallTokioRuntime` for the
  * loader to call once, before any async native runs. Best-effort: older addons
  * predating this export simply fall back to napi-rs's default runtime.
  */
 function installNativeTokioRuntime(bindings) {
-	const install = bindings.__ompInstallTokioRuntime;
+	const install = bindings.__continuumInstallTokioRuntime;
 	if (typeof install !== "function") return;
 	try {
 		install();
@@ -778,7 +784,7 @@ function installNativeTokioRuntime(bindings) {
  * predating the export link every grammar and need no directory.
  */
 function configureGrammarDir(bindings, nativesDir) {
-	const setGrammarDir = bindings.__ompSetGrammarDir;
+	const setGrammarDir = bindings.__continuumSetGrammarDir;
 	if (typeof setGrammarDir === "function") setGrammarDir(path.join(nativesDir, "grammars"));
 }
 
@@ -796,7 +802,7 @@ function compiledAddonPath(ctx) {
 function buildHelpMessage(ctx) {
 	if (ctx.isCompiledBinary) {
 		const targetPath = compiledAddonPath(ctx);
-		const downloadUrl = `https://github.com/can1357/oh-my-pi/releases/latest/download/${ctx.addonFilename}`;
+		const downloadUrl = `https://github.com/swcstudiospace/continuum/releases/latest/download/${ctx.addonFilename}`;
 		return (
 			`The compiled binary should extract:\n  ${targetPath}\n\n` +
 			`If missing, delete ${ctx.versionedDir} and re-run, or download manually:\n` +
@@ -804,7 +810,7 @@ function buildHelpMessage(ctx) {
 		);
 	}
 	return (
-		"If installed via npm/bun, try reinstalling: bun install @oh-my-pi/pi-natives\n" +
+		"If installed via npm/bun, try reinstalling: bun install @swcstudio/continuum-natives\n" +
 		"If developing locally, build with: bun --cwd=packages/natives run build\n" +
 		"Explicit targets: bun scripts/bazel-natives.ts <target> --dest packages/natives/native"
 	);
@@ -829,7 +835,7 @@ export function initLoaderContext(overrides = {}) {
 	const versionedDir = path.join(nativesDir, packageVersion);
 	const userDataDir =
 		platform === "win32"
-			? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "omp")
+			? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "continuum")
 			: path.join(os.homedir(), ".local", "bin");
 
 	const isCompiledBinary =
@@ -845,10 +851,10 @@ export function initLoaderContext(overrides = {}) {
 	// segment, so the path alone cannot tell it from a checkout (issue #8901).
 	const isWorkspaceLoad =
 		!isCompiledBinary &&
-		!packageJson.optionalDependencies?.[`@oh-my-pi/pi-natives-${platformTag}`] &&
+		!packageJson.optionalDependencies?.[`@swcstudio/continuum-natives-${platformTag}`] &&
 		!normalizedNativeDir.includes("\\node_modules\\") &&
 		!normalizedNativeDir.includes("/node_modules/");
-	const addonFilename = `pi_natives.${platformTag}.node`;
+	const addonFilename = `continuum_natives.${platformTag}.node`;
 	const leafPackageDir =
 		isCompiledBinary || isWorkspaceLoad
 			? null
@@ -905,7 +911,7 @@ const openedAddons = new Map();
  * Open one `.node` addon and return its exports, as `require` does for a
  * `.node` file. `process.dlopen` rather than `require`: Bun's `require` cannot
  * load any module from a path that contains `?` (it reads the path cut at the
- * `?`), and the addon's directory follows `HOME`, `PI_NATIVES_DIR` or the
+ * `?`), and the addon's directory follows `HOME`, `CONTINUUM_NATIVES_DIR` or the
  * install location, so it can hold one. `dlopen` takes the path as it is.
  *
  * Like `require`, it opens a file once and then returns the same exports:
@@ -925,7 +931,7 @@ export function openNativeAddon(candidate) {
 	return addonModule.exports;
 }
 
-const WASM_FILENAME = "pi_natives.wasm32-wasip1.wasm";
+const WASM_FILENAME = "continuum_natives.wasm32-wasip1.wasm";
 
 /**
  * Load the prebuilt WebAssembly addon synchronously when the caller forces the
@@ -935,14 +941,14 @@ const WASM_FILENAME = "pi_natives.wasm32-wasip1.wasm";
  * @returns {Record<string, unknown> | null}
  */
 function maybeLoadWasm(ctx, errors) {
-	const forced = process.env.PI_NATIVES_WASM === "1" || process.env.NAPI_RS_FORCE_WASI === "true";
+	const forced = process.env.CONTINUUM_NATIVES_WASM === "1" || process.env.NAPI_RS_FORCE_WASI === "true";
 	if (!forced) return null;
 	const wasmPath = path.join(import.meta.dir, WASM_FILENAME);
 	if (!fs.existsSync(wasmPath)) return null;
 	try {
 		startupMarker(`native:wasm:${WASM_FILENAME}`);
 		// Resolve lazily with a non-literal filename so Bun client bundles and
-		// compiled `omp` binaries package zero bytes of wasm.js / @emnapi/*.
+		// compiled `continuum` binaries package zero bytes of wasm.js / @emnapi/*.
 		const wasmLoaderPath = path.join(import.meta.dir, ["wasm", "js"].join("."));
 		const { initWasmSync } = createRequire(import.meta.url)(wasmLoaderPath);
 		const bindings = initWasmSync(fs.readFileSync(wasmPath));
@@ -1016,6 +1022,6 @@ export function loadNative() {
 	}
 	const details = errors.map(error => `- ${error}`).join("\n");
 	throw new Error(
-		`Failed to load pi_natives native addon for ${ctx.platformTag}.\n\nTried:\n${details}\n\n${buildHelpMessage(ctx)}`,
+		`Failed to load continuum_natives native addon for ${ctx.platformTag}.\n\nTried:\n${details}\n\n${buildHelpMessage(ctx)}`,
 	);
 }

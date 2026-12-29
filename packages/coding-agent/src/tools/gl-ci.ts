@@ -1,6 +1,6 @@
 import { scheduler } from "node:timers/promises";
-import type { AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult, AgentToolUpdateCallback } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 import { gitlab } from "../utils/gitlab";
 import type {
@@ -51,7 +51,7 @@ import { toGitlabIsoDateBound } from "./gl-search";
 import type { GitlabInput, GlBridgeApi, GlJobApi, GlMrApi, GlPipelineApi, GlPipelineSummaryApi } from "./gl-types";
 import type { ToolSession } from ".";
 import { throwIfAborted, ToolAbortError, ToolError } from "./tool-errors";
-import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const JOB_LOG_TAIL_DEFAULT = 200;
 const JOB_LOG_TAIL_MAX = 2000;

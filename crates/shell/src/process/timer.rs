@@ -70,7 +70,7 @@ impl Timers {
 fn run(shared: &Shared) {
 	let mut st = shared.state.lock();
 	// The thread serves timers for as long as the process runs.
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let Some(&Reverse((at, id))) = st.heap.peek() else {
 			shared.cv.wait(&mut st);
 			return None;

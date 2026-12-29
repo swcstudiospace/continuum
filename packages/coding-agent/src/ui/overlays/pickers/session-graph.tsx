@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * An unfolded session family drawn in Tern as a git-style commit graph: `el`
  * rows styled by `session-graph.css`, one lane per branch in Tern's git graph
@@ -6,8 +6,8 @@
  * fork's curve out of its parent's node into the lane it opens. Needs the
  * terminal to draw `el` and take program stylesheets (`styles`).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { installNativeStylesheet } from "@oh-my-pi/pi-tui/native/stylesheets";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { installNativeStylesheet } from "@swcstudio/continuum-tui/native/stylesheets";
 import {
 	type LaneWindow,
 	laneWindow,
@@ -106,9 +106,9 @@ function laneParts(
 }
 
 export function SessionGraph(props: SessionGraphProps): JSXNode {
-	installNativeStylesheet("omp-session-graph", css);
+	installNativeStylesheet("continuum-session-graph", css);
 	return (
-		<el key="graph-rows" tag="div" class="sg" role="omp.picker.sessions.graph">
+		<el key="graph-rows" tag="div" class="sg" role="continuum.picker.sessions.graph">
 			{() => {
 				const rows = props.rows();
 				const selected = props.selected();

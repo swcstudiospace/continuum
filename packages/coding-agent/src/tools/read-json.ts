@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Shell } from "@oh-my-pi/pi-natives";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Shell } from "@swcstudio/continuum-natives";
 import type { ReadToolDetails } from "./details/read";
 import {
 	DEFAULT_MAX_BYTES,
@@ -20,8 +20,8 @@ import {
 	parseImageMetadata,
 	sanitizeText,
 	TempDir,
-} from "@oh-my-pi/pi-utils";
-import { peekFile } from "@oh-my-pi/pi-utils/peek-file";
+} from "@swcstudio/continuum-utils";
+import { peekFile } from "@swcstudio/continuum-utils/peek-file";
 import type { ToolSession } from "../sdk";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { resolveArtifactSpillThreshold } from "./output-meta";
@@ -36,7 +36,7 @@ import {
 import { parseSel } from "./read-selector";
 import { throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A JSON name, including a backup or dated copy of one (`config.json.bak`, `data.jsonl~`). */
 const JSON_FILE_PATTERN = /\.(?:jsonl?|ndjson)(?:[.~][^/\\]*)?$/i;
@@ -324,7 +324,7 @@ async function runJq(
 	const { signal, stopAfterLines } = options;
 	throwIfAborted(signal);
 
-	const stderrPath = path.join(os.tmpdir(), `omp-jq-${crypto.randomUUID()}.err`);
+	const stderrPath = path.join(os.tmpdir(), `continuum-jq-${crypto.randomUUID()}.err`);
 	// `--` keeps filters such as `-.price` positional, even where jq would
 	// read them as options.
 	const command = `jq ${flags.join(" ")} -- ${quotePosixArgument(query)} ${quotePosixArgument(filePath)} 2>${quotePosixArgument(stderrPath)}`;
@@ -530,7 +530,7 @@ export async function readJson(
 
 	let queryOutput: string;
 	if ("content" in resolvedJsonPath) {
-		await using scratch = await TempDir.create("omp-read-json-");
+		await using scratch = await TempDir.create("continuum-read-json-");
 		const inputPath = scratch.join("input.json");
 		await Bun.write(inputPath, resolvedJsonPath.content);
 		queryOutput = await executeJsonQuery(inputPath, resolvedJsonPath.selector, signal);

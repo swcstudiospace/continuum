@@ -265,7 +265,7 @@ pub fn pushd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut nocd = false;
 	let mut rotate = None;
 	if !skipopt
-		&& let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.first() {
+		&& let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest.first() {
 			Some(word) => {
 				if is_option(word, b'n') {
 					nocd = true;

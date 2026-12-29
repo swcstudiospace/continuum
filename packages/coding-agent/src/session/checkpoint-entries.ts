@@ -1,11 +1,11 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { stringProperty } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import { stringProperty } from "@swcstudio/continuum-utils";
 import type { CompletedRewindState } from "../tools/checkpoint";
 import { toolCommandDispatches } from "../tools/tool-commands";
 import { REWIND_REPORT_MESSAGE_TYPE } from "./messages";
 import type { SessionEntry } from "./session-entries";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Extracts text from custom message content. */
 export function customMessageContentText(content: string | (TextContent | ImageContent)[]): string {

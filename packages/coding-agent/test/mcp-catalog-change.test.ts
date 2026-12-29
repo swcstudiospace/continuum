@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { snapshotMcpRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/mcp-runtime";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { createExtensionDashboardRuntime } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/dashboard-runtime";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { snapshotMcpRuntime } from "@swcstudio/continuum-coding-agent/extensibility/inventory/mcp-runtime";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { createExtensionDashboardRuntime } from "@swcstudio/continuum-coding-agent/modes/components/extensions/dashboard-runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ExtensionDashboardModel } from "../src/ui/overlays/panels/extensions-dashboard-model";
 import { PROMPT_NAME, RESOURCE_NAME, RESOURCE_URI, TOOL_NAME } from "./fixtures/delayed-catalog-mcp";
 
@@ -45,7 +45,7 @@ describe("MCP catalog-change after connect", () => {
 
 	beforeEach(() => {
 		resetSettingsForTest();
-		tmp = TempDir.createSync("omp-mcp-catalog-");
+		tmp = TempDir.createSync("continuum-mcp-catalog-");
 		workDir = tmp.path();
 		gate = tmp.join("release-catalog");
 		manager = new MCPManager(workDir);
@@ -93,7 +93,7 @@ describe("MCP catalog-change after connect", () => {
 			{
 				name: SERVER,
 				command: process.execPath,
-				_source: { provider: "native", providerName: "OMP", level: "user", path: workDir },
+				_source: { provider: "native", providerName: "CONTINUUM", level: "user", path: workDir },
 			},
 			manager,
 		);

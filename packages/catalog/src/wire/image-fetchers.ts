@@ -19,7 +19,7 @@
  */
 
 /** Vendor whose infrastructure performed an inbound fetch. */
-import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type ImageFetcherVendor = "openai" | "anthropic" | "xai" | "google";
 

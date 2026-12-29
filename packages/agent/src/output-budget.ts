@@ -1,7 +1,7 @@
-import { first, unfold } from "@oh-my-pi/pi-continuum";
-import type { Context, Model, Tool } from "@oh-my-pi/pi-ai";
-import { outputFitHeadway, stopsOutputAtContextWindow } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { stringifyJson } from "@oh-my-pi/pi-utils";
+import { first, unfold } from "@swcstudio/continuum-kernel";
+import type { Context, Model, Tool } from "@swcstudio/continuum-ai";
+import { outputFitHeadway, stopsOutputAtContextWindow } from "@swcstudio/continuum-catalog/compat/output-limits";
+import { stringifyJson } from "@swcstudio/continuum-utils";
 import { findRequestUsageAnchor, usageTailStart } from "./compaction/transcript-tokens";
 import type { Tokenizer } from "./tokenizer";
 

@@ -347,7 +347,7 @@ impl Snippet {
 		let rest = head(rest, rest.iter().position(|&c| c == 0).unwrap_or(rest.len()));
 		let mut i = 0;
 		let mut n = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < rest.len() && n < 10) {
 				return Some(());
 			}
@@ -972,7 +972,7 @@ fn zstrtol_underscore(
 	mut base: i32,
 	underscore: bool,
 ) -> Result<Strtol, MathError> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(is_inblank(at(s, i))) {
 			return Some(());
 		}
@@ -1008,7 +1008,7 @@ fn zstrtol_underscore(
 	let radix = base as u64;
 	let mut calc: u64 = 0;
 	let mut trunc: Option<usize> = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let c = at(s, i);
 		let digit = if base <= 10 {
 			(c >= b'0' && c < b'0' + base as u8).then(|| c - b'0')
@@ -1062,7 +1062,7 @@ fn zstrtol_underscore(
 fn strtod(s: &[u8]) -> (f64, usize) {
 	let mut i = 0;
 	let mut digits = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(s, i).is_ascii_digit()) {
 			return Some(());
 		}
@@ -1073,7 +1073,7 @@ fn strtod(s: &[u8]) -> (f64, usize) {
 	if at(s, i) == b'.' {
 		let mut j = i + 1;
 		let mut frac = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(s, j).is_ascii_digit()) {
 				return Some(());
 			}
@@ -1095,7 +1095,7 @@ fn strtod(s: &[u8]) -> (f64, usize) {
 			j += 1;
 		}
 		if at(s, j).is_ascii_digit() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at(s, j).is_ascii_digit()) {
 					return Some(());
 				}
@@ -1130,7 +1130,7 @@ fn mb_metacharlenconv(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut pos = i;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if at(s, pos) == 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1166,7 +1166,7 @@ fn mb_metacharlenconv(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32
 /// non-ASCII characters.
 fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 	if wide {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = at(s, i);
 			if c == 0 || tok::is_tok(c) {
 				return Some(());
@@ -1190,7 +1190,7 @@ fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 			None
 		});
 	} else {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = at(s, i);
 			let chr = if c == tok::META { at(s, i + 1) ^ 32 } else { c };
 			if !is_ident_byte(chr) {
@@ -1210,7 +1210,7 @@ fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 fn getkeystring_math(s: &[u8], mut i: usize, multibyte: bool) -> Option<(i64, usize)> {
 	let mut meta = 0u8;
 	let mut control = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if at(s, i) == 0 {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -1498,7 +1498,7 @@ impl Compiler {
 			return;
 		}
 		self.checkunary(self.mtok, optr);
-		let _ = omp_continuum::unfold(|| {
+		let _ = continuum_kernel::unfold(|| {
 			if self.prec_of(self.mtok) > pc {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1573,7 +1573,7 @@ impl Compiler {
 		if let Some(what) = what {
 			let src = shown.as_deref().unwrap_or(&self.src);
 			let mut p = mptr;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(is_inblank(at(src, p))) {
 					return Some(());
 				}
@@ -1619,7 +1619,7 @@ impl Compiler {
 	/// zsh `zzlex`: the next token.
 	fn zzlex(&mut self) -> Tok {
 		self.yyval = Lexed::Const(Number::Int(0));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = self.at(self.ptr);
 			self.ptr += 1;
 			match c {
@@ -1864,7 +1864,7 @@ impl Compiler {
 			func = open == b'(';
 			self.ptr += 1;
 			let mut l = 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.at(self.ptr) != 0 && l > 0) {
 					return Some(());
 				}
@@ -1916,7 +1916,7 @@ impl Compiler {
 				// A real octal constant: not a base (`08#77`, always
 				// decimal) nor a float.
 				let mut p2 = nptr;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.at(p2).is_ascii_digit() || self.at(p2) == b'_') {
 						return Some(());
 					}
@@ -1935,7 +1935,7 @@ impl Compiler {
 				nptr = p2;
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
 				return Some(());
 			}
@@ -1945,7 +1945,7 @@ impl Compiler {
 		if matches!(self.at(nptr), b'.' | b'e' | b'E') {
 			if self.at(nptr) == b'.' {
 				nptr += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
 						return Some(());
 					}
@@ -1958,7 +1958,7 @@ impl Compiler {
 				if self.at(nptr) == b'+' || is_dash(self.at(nptr)) {
 					nptr += 1;
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
 						return Some(());
 					}
@@ -2515,14 +2515,14 @@ impl<E: Env + ?Sized> Walk<'_, E> {
 			strs.push(BString::from(a));
 			a = &[];
 		} else {
-			omp_continuum::unfold(|| match a {
+			continuum_kernel::unfold(|| match a {
 				[b' ' | b'\t', rest @ ..] => {
 					a = rest;
 					None
 				},
 				_ => Some(()),
 			});
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, E::Error> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, E::Error> {
 				if at(a, 0) == 0 {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -2742,7 +2742,7 @@ pub fn convfloat_underscore(dval: f64, underscore: i32) -> String {
 	let b = s.as_bytes();
 	let mut i = usize::from(b.first() == Some(&b'-'));
 	let int_start = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < b.len() && b[i].is_ascii_digit()) {
 			return Some(());
 		}
@@ -2753,7 +2753,7 @@ pub fn convfloat_underscore(dval: f64, underscore: i32) -> String {
 	let mut ndigits_frac = 0;
 	if i < b.len() && b[i] == b'.' {
 		i += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < b.len() && b[i].is_ascii_digit()) {
 				return Some(());
 			}
@@ -2819,7 +2819,7 @@ fn convbase_parts(v: i64, base: i32, opts: Options) -> (String, usize, usize) {
 	let mut buf = [0u8; 64];
 	let mut pos = buf.len();
 	let mut rest = v.unsigned_abs();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let dig = (rest % radix) as u8;
 		pos -= 1;
 		if let Some(b) = buf.get_mut(pos) {

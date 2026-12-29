@@ -10,7 +10,7 @@
 //! is given, or when compilation dies (syntax error, missing module, a `die`
 //! in `BEGIN`). Never for a program read from stdin, nor once anything was
 //! read from stdin or written to stdout or stderr. Without a `PATH` perl, or
-//! with `OMP_PERL_FALLBACK=0` in the shell environment, the builtin reports
+//! with `CONTINUUM_PERL_FALLBACK=0` in the shell environment, the builtin reports
 //! its own error.
 
 use std::ffi::OsString;

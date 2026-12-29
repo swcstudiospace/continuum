@@ -25,7 +25,7 @@
 //! back in the checkpoint's rotate-half order), which
 //! `packages/coding-agent/src/predict/smollm-weights.ts` downloads; both
 //! decoders run those blocks as stored. macOS uses Metal when a GPU is
-//! available; `PI_SMOLLM_DEVICE=cpu|metal` overrides the choice.
+//! available; `CONTINUUM_SMOLLM_DEVICE=cpu|metal` overrides the choice.
 //!
 //! # Parity (research harness, `test-small`, KSR % at quiet / balanced / parity)
 //! A simulated typist replays 600 held-out history.db prompts through N-API;
@@ -42,8 +42,8 @@
 //!   submitted prompt: p50 21.5, p99 48.6); open 0.3 s, first query ~40 ms;
 //!   +250 MiB RSS. A single-token forward is ~2.3 ms at 700 cached tokens, and
 //!   a query averages ~3.9 of them (three alternatives for typed-past).
-//! - CPU (`PI_SMOLLM_DEVICE=cpu`, 8 workers): p50 16 ms, p99 80 ms, +160 MiB
-//!   RSS; ~1.7 ms per forward at short context, ~3.6 ms at 700 tokens.
+//! - CPU (`CONTINUUM_SMOLLM_DEVICE=cpu`, 8 workers): p50 16 ms, p99 80 ms, +160
+//!   MiB RSS; ~1.7 ms per forward at short context, ~3.6 ms at 700 tokens.
 //! - Weights: 145 MB `Q8_0` GGUF download (byte-identical to quantizing the
 //!   upstream bf16 checkpoint), ~145 MB resident.
 
@@ -123,7 +123,7 @@ pub fn open(config: &Config) -> anyhow::Result<Box<dyn Predictor>> {
 
 /// Load the weights onto Metal when available (macOS), else the CPU.
 fn load_decoder(weights: LlamaWeights<std::fs::File>) -> anyhow::Result<Box<dyn Decoder>> {
-	let requested = std::env::var("PI_SMOLLM_DEVICE").ok();
+	let requested = std::env::var("CONTINUUM_SMOLLM_DEVICE").ok();
 	#[cfg(target_os = "macos")]
 	if requested.as_deref() != Some("cpu") {
 		match candle_core::Device::new_metal(0) {
@@ -136,7 +136,7 @@ fn load_decoder(weights: LlamaWeights<std::fs::File>) -> anyhow::Result<Box<dyn 
 	}
 	anyhow::ensure!(
 		requested.as_deref() != Some("metal"),
-		"PI_SMOLLM_DEVICE=metal needs macOS with a Metal GPU"
+		"CONTINUUM_SMOLLM_DEVICE=metal needs macOS with a Metal GPU"
 	);
 	Ok(Box::new(CpuLlama::load(weights)?))
 }
@@ -254,7 +254,7 @@ impl Memory {
 		self.units += utf16_len(prompt) + 2;
 		self.recent.push_back(prompt.to_owned());
 		if self.units > MEMORY_MAX_UNITS {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.units > MEMORY_UNITS && self.recent.len() > 1) {
 					return Some(());
 				}

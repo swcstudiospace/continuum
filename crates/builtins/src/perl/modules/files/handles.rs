@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, rc::Rc};
 
-use omp_vfs::OpenOptions;
+use continuum_vfs::OpenOptions;
 
 use super::{failure, isa, one, temp};
 use crate::perl::{
@@ -437,7 +437,7 @@ fn getline(interp: &mut Interp<'_>, args: Vec<Sv>, all: bool) -> PResult<Ret> {
 		return result(interp, data, |value| value.map_or(Value::Undef, Value::Str));
 	}
 	let mut lines = Vec::new();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		if interp.is_cancelled() { return Some(std::ops::ControlFlow::Break(())); }
 		match io.borrow_mut().read_record_with_context(&sep, true) {
 			Ok(Some(line)) => lines.push(Value::Str(line)),

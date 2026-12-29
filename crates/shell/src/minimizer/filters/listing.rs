@@ -1185,7 +1185,7 @@ fn brace_delta(line: &str) -> i32 {
 	let mut in_str: Option<char> = None;
 	let mut chars = line.chars().peekable();
 	let mut prev = '\0';
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 			match in_str {
 				Some(q) => {
@@ -1254,7 +1254,7 @@ fn is_function_body_starter(trimmed: &str) -> bool {
 
 fn strip_leading_keywords(s: &str) -> &str {
 	let mut current = s;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let next = current
 			.strip_prefix("pub ")
 			.or_else(|| current.strip_prefix("pub(crate) "))
@@ -1310,7 +1310,7 @@ fn strip_python_bodies(input: &str) -> String {
 	let lines: Vec<&str> = input.lines().collect();
 	let mut out = String::with_capacity(input.len() / 2);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= lines.len() {
 			return Some(());
 		}
@@ -1325,7 +1325,7 @@ fn strip_python_bodies(input: &str) -> String {
 			out.push('\n');
 			i += 1;
 			let body_start = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= lines.len() {
 					return Some(());
 				}
@@ -1354,7 +1354,7 @@ fn strip_python_bodies(input: &str) -> String {
 			out.push('\n');
 			i += 1;
 			let mut stripped_any = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= lines.len() {
 					return Some(());
 				}

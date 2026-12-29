@@ -2,22 +2,22 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:te
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LocalProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as secrets from "@oh-my-pi/pi-coding-agent/secrets";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
-import { getSessionsDir, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
-import { getActiveProfile, getConfigRootDir, setProfile } from "@oh-my-pi/pi-utils/dirs";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { LocalProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/local-protocol";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import * as secrets from "@swcstudio/continuum-coding-agent/secrets";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { VibeSessionRegistry } from "@swcstudio/continuum-coding-agent/vibe/runtime";
+import { getSessionsDir, removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
+import { getActiveProfile, getConfigRootDir, setProfile } from "@swcstudio/continuum-utils/dirs";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -48,17 +48,17 @@ function restoreEnv(name: string, value: string | undefined): void {
 
 async function withTempConfigRoot<T>(run: () => Promise<T>): Promise<T> {
 	const originalProfile = getActiveProfile();
-	const originalConfigDir = process.env.PI_CONFIG_DIR;
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-	const configDirName = `.omp-sdk-session-${Snowflake.next()}`;
+	const originalConfigDir = process.env.CONTINUUM_CONFIG_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
+	const configDirName = `.continuum-sdk-session-${Snowflake.next()}`;
 	try {
-		process.env.PI_CONFIG_DIR = configDirName;
+		process.env.CONTINUUM_CONFIG_DIR = configDirName;
 		setProfile(undefined);
 		return await run();
 	} finally {
 		setProfile(undefined);
-		restoreEnv("PI_CONFIG_DIR", originalConfigDir);
-		restoreEnv("PI_CODING_AGENT_DIR", originalAgentDir);
+		restoreEnv("CONTINUUM_CONFIG_DIR", originalConfigDir);
+		restoreEnv("CONTINUUM_CODING_AGENT_DIR", originalAgentDir);
 		setProfile(originalProfile);
 		// Release the `<configRoot>/agent/models.db` cache so Windows can delete the root.
 		closeModelCache();
@@ -94,14 +94,14 @@ describe("createAgentSession session storage isolation", () => {
 		for (const tempDir of tempDirs.splice(0)) removeSyncWithRetries(tempDir);
 	});
 
-	/** Creates `<tmp>/project` (with `.omp/secrets.yml` when given) and returns session options rooted there. */
+	/** Creates `<tmp>/project` (with `.continuum/secrets.yml` when given) and returns session options rooted there. */
 	function setup(secretsYml?: string) {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `pi-sdk-session-isolation-${Snowflake.next()}-`));
 		tempDirs.push(tempDir);
 		const cwd = path.join(tempDir, "project");
 		const agentDir = path.join(tempDir, "agent");
-		fs.mkdirSync(path.join(cwd, ".omp"), { recursive: true });
-		if (secretsYml) fs.writeFileSync(path.join(cwd, ".omp", "secrets.yml"), secretsYml);
+		fs.mkdirSync(path.join(cwd, ".continuum"), { recursive: true });
+		if (secretsYml) fs.writeFileSync(path.join(cwd, ".continuum", "secrets.yml"), secretsYml);
 		const options = (extra: Partial<CreateAgentSessionOptions> = {}): CreateAgentSessionOptions => ({
 			...bareSessionOptions(),
 			cwd,
@@ -288,7 +288,10 @@ describe("createAgentSession session storage isolation", () => {
 			} finally {
 				await without.dispose();
 			}
-			fs.writeFileSync(path.join(cwd, ".omp", "secrets.yml"), `- type: plain\n  content: ${configuredSecret}\n`);
+			fs.writeFileSync(
+				path.join(cwd, ".continuum", "secrets.yml"),
+				`- type: plain\n  content: ${configuredSecret}\n`,
+			);
 			const withSecrets = (await createAgentSession(options())).session;
 			try {
 				expect(withSecrets.obfuscator?.obfuscate(configuredSecret)).not.toContain(configuredSecret);

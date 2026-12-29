@@ -1,9 +1,9 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
-import { dropReasoningDetailsEnvelopes } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { extractRetryHint, logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, UserContentBlock } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { raceWithSignal } from "@swcstudio/continuum-ai/utils/abort";
+import { dropReasoningDetailsEnvelopes } from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { extractRetryHint, logger } from "@swcstudio/continuum-utils";
 import { isEvalStateContext } from "../eval/state";
 import {
 	collectNativeReplayRegexSecretValues,
@@ -30,7 +30,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Upper bound for one advisor retry sleep, including a provider `Retry-After` hint. */
 const ADVISOR_RETRY_MAX_DELAY_MS = 30_000;

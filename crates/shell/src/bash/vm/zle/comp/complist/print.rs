@@ -252,7 +252,7 @@ pub fn metachar(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if p >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -399,7 +399,7 @@ pub fn nicewidth(s: &[u8], utf8: bool, print_eight: bool) -> i32 {
 	let mut i = 0;
 	let mut w = 0usize;
 	let mut eol = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= u.len() {
 			return Some(());
 		}
@@ -571,7 +571,7 @@ impl P<'_> {
 	/// zsh `doiscol(pos)`: the in-string colour changes at character
 	/// `pos`.
 	fn doiscol(&mut self, pos: i32) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.e.curissend < MAX_POS && pos > self.e.sendpos[self.e.curissend]) {
 				return Some(());
 			}
@@ -585,7 +585,7 @@ impl P<'_> {
 			}
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some((pi, pp)) = self.e.patcols else {
 				return Some(());
 			};
@@ -600,7 +600,7 @@ impl P<'_> {
 			if !fi {
 				let e = self.e.endpos[b];
 				let mut i = self.e.curissend;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < MAX_POS && self.e.sendpos[i] <= e) {
 						return Some(());
 					}
@@ -608,7 +608,7 @@ impl P<'_> {
 					None
 				});
 				let mut j = MAX_POS - 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if j <= i {
 						return Some(());
 					}
@@ -641,50 +641,51 @@ impl P<'_> {
 		let mut i = 0i32;
 		self.initiscol();
 		let mut idx = 0;
-		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
-			if idx >= p.len() {
-				return Ok(std::ops::ControlFlow::Break(None));
-			}
-			let mut chrlen = metachar(p, idx, self.e.multibyte).0.max(1);
-			self.doiscol(i);
-			i += 1;
-			cc += 1;
-			if p[idx] == b'\n' {
-				self.cleareol();
-				cc = 0;
-			}
-			if ml == self.c.list.mlend - 1 && cc % cols == cols - 1 {
-				return Ok(std::ops::ControlFlow::Break(Some(0)));
-			}
-			omp_continuum::unfold(|| {
-				if !(chrlen > 0 && idx < p.len()) {
-					return Some(());
+		if let Some(ask) =
+			continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+				if idx >= p.len() {
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				if p[idx] == META {
+				let mut chrlen = metachar(p, idx, self.e.multibyte).0.max(1);
+				self.doiscol(i);
+				i += 1;
+				cc += 1;
+				if p[idx] == b'\n' {
+					self.cleareol();
+					cc = 0;
+				}
+				if ml == self.c.list.mlend - 1 && cc % cols == cols - 1 {
+					return Ok(std::ops::ControlFlow::Break(Some(0)));
+				}
+				continuum_kernel::unfold(|| {
+					if !(chrlen > 0 && idx < p.len()) {
+						return Some(());
+					}
+					if p[idx] == META {
+						idx += 1;
+						chrlen -= 1;
+						self.e.out.push(at(p, idx) ^ 32);
+					} else {
+						self.e.out.push(p[idx]);
+					}
+					chrlen = chrlen.saturating_sub(1);
 					idx += 1;
-					chrlen -= 1;
-					self.e.out.push(at(p, idx) ^ 32);
-				} else {
-					self.e.out.push(p[idx]);
+					None
+				});
+				if cc % cols == 0 {
+					ml += 1;
 				}
-				chrlen = chrlen.saturating_sub(1);
-				idx += 1;
-				None
-			});
-			if cc % cols == 0 {
-				ml += 1;
-			}
-			if self.c.list.mscroll != 0 && cc % cols == 0 {
-				self.l().mrestlines -= 1;
-				if self.c.list.mrestlines == 0 {
-					let ask = self.asklistscroll(ml)?;
-					if ask != 0 {
-						return Ok(std::ops::ControlFlow::Break(Some(ask)));
+				if self.c.list.mscroll != 0 && cc % cols == 0 {
+					self.l().mrestlines -= 1;
+					if self.c.list.mrestlines == 0 {
+						let ask = self.asklistscroll(ml)?;
+						if ask != 0 {
+							return Ok(std::ops::ControlFlow::Break(Some(ask)));
+						}
 					}
 				}
-			}
-			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
 			return Ok(ask);
 		}
 		self.cleareol();
@@ -706,60 +707,61 @@ impl P<'_> {
 		}
 		let mut eol = false;
 		let mut at_ = 0;
-		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
-			if at_ >= u.len() {
-				return Ok(std::ops::ControlFlow::Break(None));
-			}
-			let (sp, mut width, wptr, cnt) =
-				nice_next(&u, at_, self.e.utf8, self.e.print_eight, &mut eol);
-			at_ += cnt;
-			if do_colors {
-				(0..cnt).for_each(|_| {
-					self.doiscol(i);
-					i += 1;
-				});
-			}
-			if let std::ops::ControlFlow::Break(ask) = omp_continuum::try_each(
-				sp.iter().enumerate(),
-				|(k, &nc)| -> R<std::ops::ControlFlow<i32>> {
-					if ml == self.c.list.mlend - 1 && col == cols - 1 {
-						self.l().mlprinted = ml - oml;
-						return Ok(std::ops::ControlFlow::Break(0));
-					}
-					self.e.out.push(nc);
-					if k < wptr {
-						col += 1;
-						width = width.saturating_sub(1);
-					} else {
-						if k + 1 < sp.len() {
-							return Ok(std::ops::ControlFlow::Continue(()));
+		if let Some(ask) =
+			continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+				if at_ >= u.len() {
+					return Ok(std::ops::ControlFlow::Break(None));
+				}
+				let (sp, mut width, wptr, cnt) =
+					nice_next(&u, at_, self.e.utf8, self.e.print_eight, &mut eol);
+				at_ += cnt;
+				if do_colors {
+					(0..cnt).for_each(|_| {
+						self.doiscol(i);
+						i += 1;
+					});
+				}
+				if let std::ops::ControlFlow::Break(ask) = continuum_kernel::try_each(
+					sp.iter().enumerate(),
+					|(k, &nc)| -> R<std::ops::ControlFlow<i32>> {
+						if ml == self.c.list.mlend - 1 && col == cols - 1 {
+							self.l().mlprinted = ml - oml;
+							return Ok(std::ops::ControlFlow::Break(0));
 						}
-						col += i32::try_from(width).unwrap_or(0);
-					}
-					if col > cols {
-						ml += 1;
-						if self.c.list.mscroll != 0 {
-							self.l().mrestlines -= 1;
-							if self.c.list.mrestlines == 0 {
-								let ask = self.asklistscroll(ml)?;
-								if ask != 0 {
-									self.l().mlprinted = ml - oml;
-									return Ok(std::ops::ControlFlow::Break(ask));
+						self.e.out.push(nc);
+						if k < wptr {
+							col += 1;
+							width = width.saturating_sub(1);
+						} else {
+							if k + 1 < sp.len() {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							col += i32::try_from(width).unwrap_or(0);
+						}
+						if col > cols {
+							ml += 1;
+							if self.c.list.mscroll != 0 {
+								self.l().mrestlines -= 1;
+								if self.c.list.mrestlines == 0 {
+									let ask = self.asklistscroll(ml)?;
+									if ask != 0 {
+										self.l().mlprinted = ml - oml;
+										return Ok(std::ops::ControlFlow::Break(ask));
+									}
 								}
 							}
+							col -= cols;
+							if do_colors {
+								self.e.out.extend_from_slice(b" \x08");
+							}
 						}
-						col -= cols;
-						if do_colors {
-							self.e.out.extend_from_slice(b" \x08");
-						}
-					}
-					Ok(std::ops::ControlFlow::Continue(()))
-				},
-			)? {
-				return Ok(std::ops::ControlFlow::Break(Some(ask)));
-			}
-			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					return Ok(std::ops::ControlFlow::Break(Some(ask)));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
 			return Ok(ask);
 		}
 		self.l().mlprinted = ml - oml;
@@ -906,7 +908,7 @@ impl P<'_> {
 		let len = filename.len();
 		if len > 2 {
 			let mut suf = len - 1;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if suf <= 1 {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -1009,7 +1011,7 @@ impl P<'_> {
 		let mut nc: Vec<u8> = Vec::new();
 		let mut p = 0;
 		if let Some(lines) =
-			omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+			continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
 				if p >= fmt.len() {
 					return Ok(std::ops::ControlFlow::Break(None));
 				}
@@ -1032,7 +1034,7 @@ impl P<'_> {
 					}
 					let arg: i32 = if fmt[p].is_ascii_digit() {
 						let st = p;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(p < fmt.len() && fmt[p].is_ascii_digit()) {
 								return Some(());
 							}
@@ -1146,7 +1148,7 @@ impl P<'_> {
 							if arg != 0 {
 								cc += arg;
 							}
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(p < fmt.len() && (fmt[p] != b'%' || at(&fmt, p + 1) != b'}')) {
 									return Some(());
 								}
@@ -1252,7 +1254,7 @@ impl P<'_> {
 							return Ok(std::ops::ControlFlow::Continue(()));
 						}
 						let mut left = len.max(1);
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(left > 0 && p < fmt.len()) {
 								return Some(());
 							}
@@ -1323,40 +1325,41 @@ impl P<'_> {
 		let cols = self.e.columns;
 		let mut col = 0;
 		let mut i = 0;
-		if let Some(ask) = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
-			if i >= s.len() {
-				return Ok(std::ops::ControlFlow::Break(None));
-			}
-			let c = if s[i] == META {
-				i += 1;
-				at(s, i) ^ 32
-			} else if is_tok(s[i]) {
-				i += 1;
-				return Ok(std::ops::ControlFlow::Continue(()));
-			} else {
-				s[i]
-			};
-			i += 1;
-			self.e.out.push(c);
-			if c == b'\n' {
-				self.cleareol();
-			}
-			if self.c.list.mscroll != 0 && {
-				col += 1;
-				col == cols || c == b'\n'
-			} {
-				ml += 1;
-				self.l().mrestlines -= 1;
-				if self.c.list.mrestlines == 0 {
-					let ask = self.asklistscroll(ml)?;
-					if ask != 0 {
-						return Ok(std::ops::ControlFlow::Break(Some(ask)));
-					}
+		if let Some(ask) =
+			continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<Option<i32>>> {
+				if i >= s.len() {
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				col = 0;
-			}
-			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+				let c = if s[i] == META {
+					i += 1;
+					at(s, i) ^ 32
+				} else if is_tok(s[i]) {
+					i += 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				} else {
+					s[i]
+				};
+				i += 1;
+				self.e.out.push(c);
+				if c == b'\n' {
+					self.cleareol();
+				}
+				if self.c.list.mscroll != 0 && {
+					col += 1;
+					col == cols || c == b'\n'
+				} {
+					ml += 1;
+					self.l().mrestlines -= 1;
+					if self.c.list.mrestlines == 0 {
+						let ask = self.asklistscroll(ml)?;
+						if ask != 0 {
+							return Ok(std::ops::ControlFlow::Break(Some(ask)));
+						}
+					}
+					col = 0;
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
 			return Ok(ask);
 		}
 		Ok(0)
@@ -1420,7 +1423,7 @@ impl P<'_> {
 		} else {
 			self.c.core.amatches
 		};
-		let jumped = omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+		let jumped = continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 			let Some(gid) = g else {
 				return Ok(std::ops::ControlFlow::Break(false));
 			};
@@ -1455,7 +1458,7 @@ impl P<'_> {
 				ml = self.c.list.lastml;
 				lastused = true;
 			}
-			if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+			if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 				if e >= nexpls || self.e.errflag {
 					return Ok(std::ops::ControlFlow::Break(false));
 				}
@@ -1557,7 +1560,7 @@ impl P<'_> {
 				}
 				if gflags & cgf::LINES != 0 {
 					let mut pp = 0;
-					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 						if pp >= ylist.len() {
 							return Ok(std::ops::ControlFlow::Break(false));
 						}
@@ -1578,7 +1581,7 @@ impl P<'_> {
 					let nc = glins;
 					let mut pp = 0usize;
 					let rows = gflags & cgf::ROWS != 0;
-					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 						if !(n != 0
 							&& {
 								let go = nl != 0;
@@ -1592,7 +1595,7 @@ impl P<'_> {
 						let mut i = gcols;
 						let mut mc = 0;
 						let mut pq = pp;
-						if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+						if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 							if !(n != 0
 								&& {
 									let go = i != 0;
@@ -1670,7 +1673,7 @@ impl P<'_> {
 					} else {
 						0
 					};
-					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 						if p >= nmatches {
 							return Ok(std::ops::ControlFlow::Break(false));
 						}
@@ -1757,7 +1760,7 @@ impl P<'_> {
 				} else {
 					compresult::skipnolist(self.c, gid, 0, showall)
 				};
-				if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+				if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 					if !(n != 0
 						&& {
 							let go = nl != 0;
@@ -1782,7 +1785,7 @@ impl P<'_> {
 					let mut i = gcols;
 					let mut mc = 0;
 					let mut q = p;
-					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 						if !(n != 0
 							&& {
 								let go = i != 0;
@@ -1819,7 +1822,7 @@ impl P<'_> {
 						n -= 1;
 						if n != 0 {
 							let mut j = if rows { 1 } else { nc };
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(j != 0 && q < nmatches) {
 									return Some(());
 								}
@@ -1833,7 +1836,7 @@ impl P<'_> {
 					})? {
 						return Ok(std::ops::ControlFlow::Break(true));
 					}
-					if omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+					if continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 						if i <= 0 {
 							return Ok(std::ops::ControlFlow::Break(false));
 						}
@@ -1859,7 +1862,7 @@ impl P<'_> {
 						}
 						if nl != 0 {
 							let mut j = if rows { gcols } else { 1 };
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(j != 0 && p < nmatches) {
 									return Some(());
 								}

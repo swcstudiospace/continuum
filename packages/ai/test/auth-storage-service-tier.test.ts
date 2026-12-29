@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { SERVICE_TIER_UNAVAILABLE_FEATURE, streamSimple } from "@oh-my-pi/pi-ai";
-import type { ApiKeyResolveContext } from "@oh-my-pi/pi-ai/auth-retry";
-import { type AuthApiKeyOptions, AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { openaiCodexUsageProvider } from "@oh-my-pi/pi-ai/usage/openai-codex";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { Context } from "@oh-my-pi/pi-ai/types";
-import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
+import { SERVICE_TIER_UNAVAILABLE_FEATURE, streamSimple } from "@swcstudio/continuum-ai";
+import type { ApiKeyResolveContext } from "@swcstudio/continuum-ai/auth-retry";
+import { type AuthApiKeyOptions, AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { openaiCodexUsageProvider } from "@swcstudio/continuum-ai/usage/openai-codex";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { Context } from "@swcstudio/continuum-ai/types";
+import type { UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
 import { withEnv } from "./helpers";
 
 const HOUR_MS = 60 * 60 * 1000;

@@ -10,7 +10,7 @@
 
 import type { Document, Node } from "@bgotink/kdl";
 import { getLocation, parse } from "@bgotink/kdl";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Compile-time rule failure, always carrying a `file:line` label. */
 export class CompatCompileError extends Error {

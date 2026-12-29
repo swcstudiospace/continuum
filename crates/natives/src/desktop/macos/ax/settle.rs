@@ -169,7 +169,7 @@ impl Changes for Watch {
 			// The mode lost its source, so the run loop cannot wait in it.
 			std::thread::sleep(timeout);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource) {
 				return Some(());
 			}

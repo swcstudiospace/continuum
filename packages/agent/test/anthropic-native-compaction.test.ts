@@ -1,7 +1,7 @@
 /** Anthropic on-demand compaction: prefix-only requests, signed replay and failure fallback. */
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
 import {
 	type CompactionPreparation,
 	compact,
@@ -17,9 +17,9 @@ import {
 	shouldUseAnthropicNativeCompaction,
 	shouldUseProviderNativeCompaction,
 	withAnthropicCompactionPreserveData,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import * as ai from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+} from "@swcstudio/continuum-agent-core/compaction";
+import * as ai from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import type {
 	AnthropicCompactionPayload,
 	AnthropicRequestControls,
@@ -28,12 +28,12 @@ import type {
 	Message,
 	Model,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage } from "./helpers";
 
 const NATIVE_SUMMARY = "## Goal\nAudit the handlers.\n\n## Next Steps\n1. Continue with chunk 11.";

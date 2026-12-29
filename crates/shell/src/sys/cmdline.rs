@@ -152,7 +152,7 @@ pub fn batch_command_line<A: AsRef<[u8]>>(
 	push_str(&mut out, "cmd.exe /e:ON /v:OFF /d /c \"\"");
 	push_str(&mut out, script);
 	out.push(u16::from(b'"'));
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(args),
 		|arg| -> Result<std::ops::ControlFlow<_>, CmdlineError> {
 			let arg = text(arg.as_ref().as_bstr())?;

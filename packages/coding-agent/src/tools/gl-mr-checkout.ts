@@ -1,8 +1,8 @@
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { IsoBackendKind, VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getWorktreeDir, hashPath } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { IsoBackendKind, VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getWorktreeDir, hashPath } from "@swcstudio/continuum-utils";
 import { parseGitUrl } from "../extensibility/plugins/git-url";
 import { redactUrlForLog } from "../utils/redact-url";
 import { withRepoLock } from "../utils/repo-lock";
@@ -40,7 +40,7 @@ import {
 import type { GitlabInput, GlMrApi, GlProjectApi } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolError } from "./tool-errors";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const MR_FETCH_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -258,7 +258,12 @@ async function checkoutMergeRequest(
 			const existingWorktree = existingWorktrees.find(entry => entry.branch === toLocalBranchRef(localBranch));
 			const configPrefix = `branch.${localBranch}.`;
 
-			const recordedProject = (await repository.configGet(`${configPrefix}ompMrProject`, signal))?.toLowerCase();
+			// Branches checked out by releases under the earlier name carry that spelling of the MR keys.
+			const recordedProject = (
+				(await repository.configGet(`${configPrefix}continuumMrProject`, signal)) ??
+				(await repository.configGet(`${configPrefix}ompMrProject`, signal))
+			) // rename:keep
+				?.toLowerCase();
 			if (recordedProject && recordedProject !== projectKey) {
 				throw new ToolError(
 					`Local branch ${localBranch} belongs to ${recordedProject}, not ${projectKey}; refusing to overwrite its MR metadata.`,
@@ -305,23 +310,23 @@ async function checkoutMergeRequest(
 			await repository.configSet(`${configPrefix}remote`, remote.name, signal);
 			await repository.configSet(`${configPrefix}merge`, `refs/heads/${sourceBranch}`, signal);
 			await repository.configSet(`${configPrefix}pushRemote`, remote.name, signal);
-			await repository.configSet(`${configPrefix}ompMrProject`, projectKey, signal);
+			await repository.configSet(`${configPrefix}continuumMrProject`, projectKey, signal);
 			if (expectedSourceProjectFull) {
 				await repository.configSet(
-					`${configPrefix}ompMrSourceProject`,
+					`${configPrefix}continuumMrSourceProject`,
 					expectedSourceProjectFull.toLowerCase(),
 					signal,
 				);
 			}
-			await repository.configSet(`${configPrefix}ompMrHeadRef`, sourceBranch, signal);
-			await repository.configSet(`${configPrefix}ompMrUrl`, mrWebUrl, signal);
+			await repository.configSet(`${configPrefix}continuumMrHeadRef`, sourceBranch, signal);
+			await repository.configSet(`${configPrefix}continuumMrUrl`, mrWebUrl, signal);
 			await repository.configSet(
-				`${configPrefix}ompMrIsCrossRepository`,
+				`${configPrefix}continuumMrIsCrossRepository`,
 				String(Boolean(isCrossRepository)),
 				signal,
 			);
 			await repository.configSet(
-				`${configPrefix}ompMrAllowCollaboration`,
+				`${configPrefix}continuumMrAllowCollaboration`,
 				String(Boolean(mr.allow_collaboration)),
 				signal,
 			);
@@ -445,13 +450,16 @@ export async function executeMrPush(
 	}
 
 	const configPrefix = `branch.${localBranch}.`;
+	const mrConfig = async (field: string) =>
+		(await repository.configGet(`${configPrefix}continuumMr${field}`, signal)) ??
+		(await repository.configGet(`${configPrefix}ompMr${field}`, signal)); // rename:keep
 	const [headRef, pushRemote, remote, mrUrl, recordedProject, recordedSourceProject] = await Promise.all([
-		repository.configGet(`${configPrefix}ompMrHeadRef`, signal),
+		mrConfig("HeadRef"),
 		repository.configGet(`${configPrefix}pushRemote`, signal),
 		repository.configGet(`${configPrefix}remote`, signal),
-		repository.configGet(`${configPrefix}ompMrUrl`, signal),
-		repository.configGet(`${configPrefix}ompMrProject`, signal),
-		repository.configGet(`${configPrefix}ompMrSourceProject`, signal),
+		mrConfig("Url"),
+		mrConfig("Project"),
+		mrConfig("SourceProject"),
 	]);
 	if (!headRef) {
 		throw new ToolError(`branch ${localBranch} has no MR push metadata; check it out via op: mr_checkout first`);

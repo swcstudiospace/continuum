@@ -9,8 +9,8 @@ import {
 	getInstallId,
 	setAgentDir,
 	setProfile,
-} from "@oh-my-pi/pi-utils/dirs";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
+} from "@swcstudio/continuum-utils/dirs";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
 import { saveEnv } from "./helpers/Uutils2";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,14 +22,14 @@ describe("getInstallId", () => {
 
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
-		restoreEnv = saveEnv("PI_CONFIG_DIR");
-		const slug = `omp-install-id-${Snowflake.next()}`;
+		restoreEnv = saveEnv("CONTINUUM_CONFIG_DIR");
+		const slug = `continuum-install-id-${Snowflake.next()}`;
 		tempRoot = path.join(os.tmpdir(), slug);
 		await fs.mkdir(tempRoot, { recursive: true });
-		// Point the resolver's config root at the temp dir. Using PI_CONFIG_DIR
+		// Point the resolver's config root at the temp dir. Using CONTINUUM_CONFIG_DIR
 		// keeps the parent equal to os.homedir() but flips the basename, so the
 		// install-id file lands inside our temp tree.
-		process.env.PI_CONFIG_DIR = path.relative(os.homedir(), tempRoot);
+		process.env.CONTINUUM_CONFIG_DIR = path.relative(os.homedir(), tempRoot);
 		setAgentDir(path.join(tempRoot, "agent"));
 		__resetInstallIdCacheForTests();
 	});

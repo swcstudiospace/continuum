@@ -1054,7 +1054,7 @@ pub fn compile_all(src: &[u8], mode: ModeId, features: crate::bash::syntax::Feat
 	let mut parser =
 		crate::bash::syntax::Parser::new(src, features, crate::bash::syntax::NO_ALIASES);
 	let mut units = Vec::new();
-	omp_continuum::unfold(|| match parser.next_command() {
+	continuum_kernel::unfold(|| match parser.next_command() {
 		Some(res) => {
 			units.push(match res {
 				Ok(cc) => {

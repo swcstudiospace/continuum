@@ -1,13 +1,13 @@
 /**
- * The session tree's terminal look (`term.look = "omp.tree"`): a framed
+ * The session tree's terminal look (`term.look = "continuum.tree"`): a framed
  * panel with the key help, the search field, a divider, then the visible
  * entries drawn with tree guides (`├─`/`└─` at forks, `│` down an open
  * branch), the active path bulleted, labels in brackets; the selected row
  * bold on the selection band behind a `›`. The label editor replaces the
  * rows while open.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import {
 	boxBottom,
 	boxRow,
@@ -18,10 +18,10 @@ import {
 	scrollbar,
 	scrollWindow,
 	sheetHit,
-} from "@oh-my-pi/pi-tui/term/painters/picker";
-import { padTo, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@swcstudio/continuum-tui/term/painters/picker";
+import { padTo, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { caretField } from "./common";
 import { canonicalKeyId } from "../../../config/keybindings/key-id";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
@@ -29,7 +29,7 @@ import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, keyLabels } from "../panels/common";
 import type { SessionGraphCell } from "../../../modes/view-model/overlays/session-families";
 import { graphRow, termLaneWindow } from "./fork-graph";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One visible entry. */
 export type TreeLookRow = {
@@ -50,7 +50,7 @@ export type TreeLookRow = {
 
 /** The look's term facts. */
 export type TreeLookTerm = PickerTerm & {
-	readonly look: "omp.tree";
+	readonly look: "continuum.tree";
 	readonly entries: readonly TreeLookRow[];
 	readonly field: { readonly text: string; readonly cursor: number };
 	readonly maxRows: number;
@@ -258,4 +258,4 @@ function paintTree(node: UiNode, cx: PaintContext): Block {
 	return { rows, hits: [sheetHit(node, width, rows.length), ...hits] };
 }
 
-definePickerLook("omp.tree", paintTree);
+definePickerLook("continuum.tree", paintTree);

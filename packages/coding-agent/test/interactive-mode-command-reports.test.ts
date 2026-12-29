@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { cfgSnapcompactSystemPrompt } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { jsx, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { withTimeout } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { cfgSnapcompactSystemPrompt } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { jsx, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { withTimeout } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 /** Whether `node` is `root` or inside it. */

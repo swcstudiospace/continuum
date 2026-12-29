@@ -2,7 +2,7 @@
  * Proxy stream function for apps that route LLM calls through a server.
  * The server manages auth and proxies requests to LLM providers.
  */
-import { forAwait } from "@oh-my-pi/pi-continuum";
+import { forAwait } from "@swcstudio/continuum-kernel";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -14,15 +14,15 @@ import {
 	type SimpleStreamOptions,
 	type StopReason,
 	type ToolCall,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	clearStreamingPartialJson,
 	kStreamingPartialJson,
 	type StreamingPartialJsonCarrier,
 	setStreamingPartialJson,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { parseToolCallArguments } from "@oh-my-pi/pi-ai/utils/tool-call-arguments";
-import { parseStreamingJsonThrottled, readSseJson } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import { parseToolCallArguments } from "@swcstudio/continuum-ai/utils/tool-call-arguments";
+import { parseStreamingJsonThrottled, readSseJson } from "@swcstudio/continuum-utils";
 
 // Event stream adapter for proxy SSE events
 export class ProxyMessageEventStream extends EventStream<AssistantMessageEvent, AssistantMessage> {

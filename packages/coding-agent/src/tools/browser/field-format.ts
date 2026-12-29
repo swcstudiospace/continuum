@@ -1,5 +1,5 @@
 /** A field value the page rewrote without changing what was asked for; see {@link isFormattedValue}. */
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface FormattedField {
 	requested: string;

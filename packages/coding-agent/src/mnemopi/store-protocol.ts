@@ -16,7 +16,7 @@ import type {
 	RecallResult,
 	RememberFacadeOptions,
 	RememberInput,
-} from "@oh-my-pi/pi-mnemopi";
+} from "@swcstudio/continuum-mnemopi";
 import type { RpcMethod } from "../thread/rpc";
 
 /** Exported-class kind of a bank the worker opened. */
@@ -59,7 +59,7 @@ export type MnemopiRecallOptions = RecallFacadeOptions & RecallEnhancedOptions;
 
 /** Calls the store worker serves. */
 export type MnemopiStoreApi = {
-	/** Liveness probe for `omp --smoke-test`. */
+	/** Liveness probe for `continuum --smoke-test`. */
 	ping: RpcMethod<[], "pong">;
 	/** Opens a bank; the result arrives on main as a {@link MnemopiBankProtocol} proxy. */
 	open: RpcMethod<[options: MnemopiOptions], object>;

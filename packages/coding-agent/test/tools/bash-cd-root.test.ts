@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as daemonClients from "@oh-my-pi/pi-coding-agent/daemon/client";
-import type { DaemonClient, DaemonOp } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import type { UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/daemon-types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as daemonClients from "@swcstudio/continuum-coding-agent/daemon/client";
+import type { DaemonClient, DaemonOp } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import type { UnitSnapshot } from "@swcstudio/continuum-coding-agent/daemon/daemon-types";
 import { toolSession } from "../helpers/ucodingagen7";
 
-const MARKER = "omp-bash-cd-root-marker";
+const MARKER = "continuum-bash-cd-root-marker";
 const FILESYSTEM_ROOT = path.resolve("/");
 
 function sessionFor(cwd: string): ToolSession {

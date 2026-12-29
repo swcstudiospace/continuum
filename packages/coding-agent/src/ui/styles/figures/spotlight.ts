@@ -1,4 +1,4 @@
-/** The Spotlight notice (`text` role `omp.tool.spotlight`) is native-only: the terminal draws nothing. */
-import { defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
+/** The Spotlight notice (`text` role `continuum.tool.spotlight`) is native-only: the terminal draws nothing. */
+import { defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
 
-defineRolePainter("text", "omp.tool.spotlight", () => EMPTY_BLOCK);
+defineRolePainter("text", "continuum.tool.spotlight", () => EMPTY_BLOCK);

@@ -257,12 +257,12 @@ fn replace_groups(section: &PatchSection) -> Result<Vec<ReplaceGroup>, EditError
 	let edits = section.edits()?;
 	let mut groups = Vec::new();
 	let mut cursor = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if cursor >= edits.len() {
 			return Some(());
 		}
 		let mut body = Vec::new();
-		omp_continuum::unfold(|| match edits.get(cursor) {
+		continuum_kernel::unfold(|| match edits.get(cursor) {
 			Some(Edit::Insert { text, replacement: true, .. }) => {
 				body.push(text.clone());
 				cursor += 1;
@@ -271,7 +271,7 @@ fn replace_groups(section: &PatchSection) -> Result<Vec<ReplaceGroup>, EditError
 			_ => Some(()),
 		});
 		let mut anchors = Vec::new();
-		omp_continuum::unfold(|| match edits.get(cursor) {
+		continuum_kernel::unfold(|| match edits.get(cursor) {
 			Some(Edit::Delete { anchor, .. }) => {
 				anchors.push(anchor.line);
 				cursor += 1;
@@ -524,7 +524,7 @@ fn possibly_cut_anchors(
 	let _ = (1u32..)
 		.zip(text.split('\n'))
 		.try_for_each(|(number, line)| {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if anchors.next_if(|&anchor| anchor < number).is_none() {
 					return Some(());
 				}

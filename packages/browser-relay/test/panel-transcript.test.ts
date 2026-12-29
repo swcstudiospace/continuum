@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import type { SessionEntry } from "@oh-my-pi/pi-wire";
+import type { SessionEntry } from "@swcstudio/continuum-wire";
 import type { TabContext } from "../extension/messages";
 import { describeStep, type StepDescription } from "../extension/panel/describe";
 import { parseTime } from "../extension/panel/schedule";
@@ -17,7 +17,7 @@ it("serializes escaped tab attachments for the agent and reads them back as chip
 		title: 'Fix "relay" <reconnect>',
 		viewport: { width: 1440, height: 900 },
 	} satisfies TabContext;
-	const other = { ...tab, tabId: 2, targetId: "PAGEab12.2", title: "omp", url: "https://omp.sh/" };
+	const other = { ...tab, tabId: 2, targetId: "PAGEab12.2", title: "continuum", url: "https://omp.sh/" };
 	const prompt = composePrompt([tabContextBlock(tab, tab.viewport), tabContextBlock(other, null)], "Compare these");
 	expect(prompt.split("\n").slice(0, 2)).toEqual([
 		'<chrome-tab target="PAGEab12.1" url="https://example.com/?a=1&amp;b=2" ' +

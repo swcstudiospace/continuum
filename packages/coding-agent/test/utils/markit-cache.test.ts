@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Markit } from "@oh-my-pi/pi-coding-agent/markit";
-import { convertBufferWithMarkit, convertFileWithMarkit } from "@oh-my-pi/pi-coding-agent/utils/markit";
-import { pruneMarkitConversionCache } from "@oh-my-pi/pi-coding-agent/utils/markit-cache";
-import { __resetDirsFromEnvForTests, getAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { Markit } from "@swcstudio/continuum-coding-agent/markit";
+import { convertBufferWithMarkit, convertFileWithMarkit } from "@swcstudio/continuum-coding-agent/utils/markit";
+import { pruneMarkitConversionCache } from "@swcstudio/continuum-coding-agent/utils/markit-cache";
+import { __resetDirsFromEnvForTests, getAgentDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { usePlatformEnv } from "../helpers/ucodingagen14";
 
-usePlatformEnv(["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "XDG_CACHE_HOME"]);
+usePlatformEnv(["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE", "XDG_CACHE_HOME"]);
 
 describe("document conversion cache", () => {
 	let tempDir: TempDir;

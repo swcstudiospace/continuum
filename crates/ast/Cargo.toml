@@ -1,5 +1,5 @@
 [package]
-name = "omp-ast"
+name = "continuum-ast"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,13 +18,13 @@ default = ["wasm"]
 wasm = ["tree-sitter/wasm"]
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 anyhow.workspace = true
 ast-grep-core.workspace = true
 futures.workspace = true
 phf.workspace = true
-omp-xfs.workspace = true
-omp-vfs.workspace = true
+continuum-xfs.workspace = true
+continuum-vfs.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

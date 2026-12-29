@@ -4,7 +4,7 @@
  */
 import type { JobWidgetTrend } from "../tools/details/job-widget";
 import type { JobWidgetBetter } from "./spec";
-import { BREAK, first as firstKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first as firstKernel } from "@swcstudio/continuum-kernel/unfold";
 
 const COMPACT_STEPS: readonly [number, string][] = [
 	[1e12, "T"],

@@ -1,10 +1,10 @@
-import { emit } from "@oh-my-pi/pi-continuum/generate";
-import { mapStream } from "@oh-my-pi/pi-utils/stream";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { decodeKiroCredential, kiroRuntimeBaseUrl } from "@oh-my-pi/pi-catalog/wire/kiro";
-import { kiroCliServiceHeaders } from "@oh-my-pi/pi-catalog/wire/kiro-cli";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
+import { emit } from "@swcstudio/continuum-kernel/generate";
+import { mapStream } from "@swcstudio/continuum-utils/stream";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { decodeKiroCredential, kiroRuntimeBaseUrl } from "@swcstudio/continuum-catalog/wire/kiro";
+import { kiroCliServiceHeaders } from "@swcstudio/continuum-catalog/wire/kiro-cli";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { readBoundedBody } from "@swcstudio/continuum-utils/bounded-json";
 import * as AIError from "../../error";
 import type {
 	AssistantMessage,
@@ -29,7 +29,7 @@ import { notifyProviderRetry, waitForRetry } from "../../utils/retry-wait";
 import { applyFinalizeResult } from "../assistant-stream";
 import { decodeEventStream, type EventStreamMessage } from "../aws-eventstream";
 import { transformKiroRequest } from "./transform";
-import { each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface KiroOptions extends SimpleStreamOptions {
 	/** A raw `ksk_…` key or the `encodeKiroCredential` string auth resolves for Kiro. */

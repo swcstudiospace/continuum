@@ -46,40 +46,40 @@
  */
 import { vi } from "bun:test";
 import type { FigureCell } from "../../src/ui/transcript/figures/svg";
-import { isSettingsInitialized, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import type { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPDroppedServer } from "@oh-my-pi/pi-coding-agent/mcp/transforms";
-import type { MCPServerConnection } from "@oh-my-pi/pi-coding-agent/mcp/types";
+import { isSettingsInitialized, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import type { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPDroppedServer } from "@swcstudio/continuum-coding-agent/mcp/transforms";
+import type { MCPServerConnection } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { AppFrame } from "../../src/modes/interactive/frame";
 import { TranscriptPresenter } from "../../src/modes/interactive/transcript";
-import { OAuthManualInputManager } from "@oh-my-pi/pi-coding-agent/modes/oauth-manual-input";
+import { OAuthManualInputManager } from "@swcstudio/continuum-coding-agent/modes/oauth-manual-input";
 import {
 	cfgDisplayRequestStatusDelaySeconds,
 	cfgTerminalShowImages,
 	type ToolActivityMode,
 	usageItems,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
 import type {
 	InteractiveModeContext,
 	PresentOptions,
 	StatusLineModel,
 	WorkingKind,
-} from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { ServedModelTracker } from "@oh-my-pi/pi-coding-agent/session/transcript/served-model-marker";
+} from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { ServedModelTracker } from "@swcstudio/continuum-coding-agent/session/transcript/served-model-marker";
 import { getAssistantMessageLinkTargets } from "../../src/session/transcript/link-targets";
 import type { BlockOptions, InputInterceptor, OverlayOptions } from "../../src/ui/shell";
 import type { OverlayHandle } from "../../src/ui/shell/overlays";
 import { ViewList } from "../../src/ui/shell/views";
-import type { StatusFacts, StatusLineSettings } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
-import { TokenRateMeter } from "@oh-my-pi/pi-coding-agent/utils/token-rate";
-import { type JSXNode, type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
-import type { RichText, RichTextNode } from "@oh-my-pi/pi-wire";
-import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import type { StatusFacts, StatusLineSettings } from "@swcstudio/continuum-coding-agent/ui/status/facts";
+import { TokenRateMeter } from "@swcstudio/continuum-coding-agent/utils/token-rate";
+import { type JSXNode, type KeyEvent, type Signal, signal } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
+import type { RichText, RichTextNode } from "@swcstudio/continuum-wire";
+import { createTestTerminal, type TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 
 type AnyFn = (...args: never[]) => unknown;
 

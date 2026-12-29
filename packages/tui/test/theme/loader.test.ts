@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { __resetDirsFromEnvForTests, getCustomThemesDir, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import {
+	__resetDirsFromEnvForTests,
+	getCustomThemesDir,
+	removeWithRetries,
+	setAgentDir,
+} from "@swcstudio/continuum-utils";
 import {
 	builtinThemes,
 	createTheme,
@@ -11,9 +16,9 @@ import {
 	loadThemeSync,
 	presetSymbols,
 	type ThemeJson,
-} from "@oh-my-pi/pi-tui/theme/index";
+} from "@swcstudio/continuum-tui/theme/index";
 
-const originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDirEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
 let tempAgentDir: string;
 
 beforeEach(async () => {
@@ -22,8 +27,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	if (originalAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+	if (originalAgentDirEnv === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
+	else process.env.CONTINUUM_CODING_AGENT_DIR = originalAgentDirEnv;
 	__resetDirsFromEnvForTests();
 	await removeWithRetries(tempAgentDir);
 });

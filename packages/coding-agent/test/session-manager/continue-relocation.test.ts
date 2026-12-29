@@ -3,12 +3,12 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { writeTerminalBreadcrumb } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { getTerminalId } from "@oh-my-pi/pi-coding-agent/utils/ttyid";
-import { getConfigRootDir, getTerminalSessionsDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { writeTerminalBreadcrumb } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { getTerminalId } from "@swcstudio/continuum-coding-agent/utils/ttyid";
+import { getConfigRootDir, getTerminalSessionsDir, setAgentDir } from "@swcstudio/continuum-utils";
 
 import { makeAssistantMessage } from "./helpers";
 
@@ -73,13 +73,13 @@ function ownedElsewhere(ownedId: string | undefined): FileSessionStorage {
 }
 
 describe("SessionManager.continueRecent relocation", () => {
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 	const originalTmuxPane = process.env.TMUX_PANE;
 
 	beforeEach(async () => {
 		// Force a deterministic, non-TTY terminal id so breadcrumb read/write is stable.
 		process.env.TMUX_PANE = "%relocation-test";
-		root = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-reloc-test-"));
+		root = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-reloc-test-"));
 		setAgentDir(root);
 		cwdA = path.join(root, "worktree-old");
 		cwdB = path.join(root, "worktree-new");
@@ -91,7 +91,7 @@ describe("SessionManager.continueRecent relocation", () => {
 		if (originalTmuxPane === undefined) delete process.env.TMUX_PANE;
 		else process.env.TMUX_PANE = originalTmuxPane;
 		setAgentDir(originalAgentDir ?? path.join(getConfigRootDir(), "agent"));
-		if (!originalAgentDir) delete process.env.PI_CODING_AGENT_DIR;
+		if (!originalAgentDir) delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		await fsp.rm(root, { recursive: true, force: true });
 	});
 
@@ -132,7 +132,7 @@ describe("SessionManager.continueRecent relocation", () => {
 				const oldFile = await persist(cwdA);
 				const storage = ownedElsewhere(await headerId(oldFile));
 				await leaveA(oldFile, "move");
-				// The omp that was running in the renamed directory still holds the session.
+				// The continuum that was running in the renamed directory still holds the session.
 				return { oldFile, from: cwdB, storage };
 			},
 		],

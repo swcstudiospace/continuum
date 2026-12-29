@@ -3,8 +3,8 @@
  * `services/preferences/tracked/pref_hash_calculator.cc`). Authenticators are HMACs over exactly these bytes, so a
  * difference of one escape character makes Chrome treat a written preference as tampered.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** JSON value accepted by {@link chromiumJson}. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };

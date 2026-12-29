@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, openSqliteReader } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { errorMessage, openSqliteReader } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../sdk";
 import type { ReadToolDetails } from "./details/read";
 import { applyListLimit } from "./list-limit";
@@ -17,7 +17,7 @@ import * as sqlite from "./sqlite-reader";
 import { DEFAULT_MAX_LINES, truncateHead } from "./streaming-output";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 interface ResolvedSqliteReadPath {
 	absolutePath: string;

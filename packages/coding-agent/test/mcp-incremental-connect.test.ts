@@ -4,13 +4,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
 import {
 	applyMcpToggleRuntime,
 	type MCPToggleSession,
-} from "@oh-my-pi/pi-coding-agent/modes/components/extensions/mcp-runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/components/extensions/mcp-runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { MANY_TOOL_COUNT, manyToolName } from "./fixtures/many-tools-mcp";
 
 const FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "many-tools-mcp.ts");
@@ -52,7 +52,7 @@ async function waitForTools(manager: MCPManager, servers: string[]): Promise<voi
 }
 
 describe("MCP incremental connectServers", () => {
-	const ENV = ["OMP_MCP_STARTUP_TIMEOUT_MS", "OMP_MCP_TIMEOUT_MS"] as const;
+	const ENV = ["CONTINUUM_MCP_STARTUP_TIMEOUT_MS", "CONTINUUM_MCP_TIMEOUT_MS"] as const;
 	const originalEnv = Object.fromEntries(ENV.map(key => [key, Bun.env[key]]));
 	let tmp: TempDir;
 	let workDir: string;
@@ -61,7 +61,7 @@ describe("MCP incremental connectServers", () => {
 
 	beforeEach(() => {
 		for (const key of ENV) delete Bun.env[key];
-		tmp = TempDir.createSync("omp-mcp-incremental-");
+		tmp = TempDir.createSync("continuum-mcp-incremental-");
 		workDir = tmp.path();
 		manager = new MCPManager(workDir);
 	});

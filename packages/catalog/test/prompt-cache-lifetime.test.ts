@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { spec } from "./helpers/ucatalog2";
 
-// Without a declared lifetime omp assumes 5 minutes and compacts a prompt these hosts still have cached.
+// Without a declared lifetime continuum assumes 5 minutes and compacts a prompt these hosts still have cached.
 test.each([
 	["openai", "gpt-5.6-sol", 1800],
 	["openai", "daybreak-blue-latest", 1800],

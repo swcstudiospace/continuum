@@ -7,7 +7,7 @@
  * replayed from session entries.
  */
 
-import { unfold } from "@oh-my-pi/pi-continuum";
+import { unfold } from "@swcstudio/continuum-kernel";
 import type {
 	AnthropicCompactionFiles,
 	AnthropicCompactionPayload,
@@ -17,15 +17,15 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	Usage,
-} from "@oh-my-pi/pi-ai";
-import { isBuiltinApi } from "@oh-my-pi/pi-ai/api-registry";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+} from "@swcstudio/continuum-ai";
+import { isBuiltinApi } from "@swcstudio/continuum-ai/api-registry";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import {
 	declaresAnthropicCompactionEndpoint,
 	supportsAnthropicCompaction,
 	supportsBedrockConverseCompaction,
-} from "@oh-my-pi/pi-ai/providers/anthropic-compaction";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/anthropic-compaction";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import { type InstrumentedChatSpanOptions, instrumentedCompleteSimple } from "../telemetry";
 import type { AgentMessage } from "../types";
 import anthropicCompactionInstructionsPrompt from "./prompts/anthropic-compaction-instructions.md" with { type: "text" };
@@ -276,7 +276,7 @@ export async function requestAnthropicNativeCompaction(
 ): Promise<AnthropicNativeCompactionResponse> {
 	// Pure compaction policy checks must not load the provider; only an actual request needs it.
 	const reasoning = isAnthropicMessagesModel(model)
-		? (await import("@oh-my-pi/pi-ai/providers/anthropic")).resolveAnthropicCompactionEffort(
+		? (await import("@swcstudio/continuum-ai/providers/anthropic")).resolveAnthropicCompactionEffort(
 				model,
 				request.context.messages,
 				request.reasoning,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { procmgr, TempDir } from "@oh-my-pi/pi-utils";
+import { procmgr, TempDir } from "@swcstudio/continuum-utils";
 import * as autoBackground from "../../src/async/auto-background";
 import { snapshotJobs } from "../../src/async/job-control";
 import { AsyncJobManager } from "../../src/async/job-manager";
@@ -103,7 +103,7 @@ describe("bash job widgets", () => {
 	}, 20_000);
 
 	it("keeps pipe-only text in the live widget but out of the saved wait result", async () => {
-		await using temp = await TempDir.create("omp-wait-widget-");
+		await using temp = await TempDir.create("continuum-wait-widget-");
 		const token = "dummy-pipe-token";
 		const cwd = await fs.realpath(temp.path());
 		await Bun.write(path.join(cwd, "token-file"), `${token}\n`);
@@ -155,7 +155,7 @@ describe("bash job widgets", () => {
 	// A command that redirects everything prints nothing of its own: without the file as a stream, a job
 	// inspector shows "no output" for as long as it runs, and its widget has no line to read.
 	it("offers the file a command redirects its output into as a stream, beside the running command's trace", async () => {
-		const temp = TempDir.createSync("omp-redirect-");
+		const temp = TempDir.createSync("continuum-redirect-");
 		try {
 			const dir = await fs.realpath(temp.path());
 			const job = await start(`cd '${dir}' && { printf 'round 1/3\\nround 2/3\\n'; sleep 30; } > bench.log 2>&1`);

@@ -4,10 +4,10 @@
  * only after the transcript rebuild (#6483).
  */
 import { describe, expect, it, vi } from "bun:test";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { createRoot } from "@oh-my-pi/pi-tui";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { createRoot } from "@swcstudio/continuum-tui";
 import * as treeSelectorModule from "../../../src/ui/overlays/pickers/tree-selector";
 import { useControllerEnv } from "../../helpers/ucodingagen14";
 

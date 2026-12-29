@@ -135,7 +135,7 @@ pub fn set_all(ex: &mut Expander<'_, '_>, value: PValue) -> X<()> {
 		PValue::Array(a) => {
 			let mut it = a.into_iter();
 			let mut out = Vec::new();
-			omp_continuum::unfold(|| match it.next() {
+			continuum_kernel::unfold(|| match it.next() {
 				Some(k) => {
 					out.push((k, it.next().unwrap_or_default()));
 					None

@@ -39,9 +39,9 @@ export {
 	type TranscriptPresentation,
 	type TranscriptPresenter,
 } from "./render-types";
-import type { type as ArkType } from "@oh-my-pi/omptype";
-import type * as TypeBox from "@oh-my-pi/omptype/typebox";
-import type * as zod from "@oh-my-pi/omptype/zod";
+import type { type as ArkType } from "@swcstudio/continuum-schema";
+import type * as TypeBox from "@swcstudio/continuum-schema/typebox";
+import type * as zod from "@swcstudio/continuum-schema/zod";
 import type {
 	AgentMessage,
 	AgentToolContext,
@@ -50,8 +50,8 @@ import type {
 	ThinkingLevel,
 	ToolApproval,
 	ToolLoadMode,
-} from "@oh-my-pi/pi-agent-core";
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core";
+import type { CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
 import type { ContextUsage } from "../../modes/view-model/status-line/types";
 import type { LoopConditionConfig } from "../../modes/view-model/status-line/loop";
 import type { LivePhase } from "../../modes/view-model/apps/live-visualizer";
@@ -77,15 +77,15 @@ import type {
 	TSchema,
 	UsageProvider,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@swcstudio/continuum-ai";
+import type { OAuthCredentials, OAuthLoginCallbacks } from "@swcstudio/continuum-ai/oauth/types";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import type { MouseTracking } from "@swcstudio/continuum-tui/driver/io";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import type { AutocompleteItem, AutocompleteProvider } from "../../autocomplete/autocomplete";
 import type { KeyId } from "../../config/keybindings/key-id";
-import type { logger as PiLogger } from "@oh-my-pi/pi-utils";
+import type { logger as PiLogger } from "@swcstudio/continuum-utils";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
 import type { ComposerDecorator, SubmitTransform } from "../../ui/composer/composer";
 import type { VimMode } from "../../ui/composer/vim";
@@ -517,7 +517,7 @@ export interface ExtensionUIContext {
 
 	/**
 	 * Ask the transcript presenters again for the blocks with these ids (`TranscriptBlock.id`)
-	 * and redraw those whose display changed. omp re-asks on its own only when a block's data
+	 * and redraw those whose display changed. continuum re-asks on its own only when a block's data
 	 * changes; call this when the presenter's own state changes (an `agent_end` handler marking a
 	 * run's calls done, say). A changed block with rows already in terminal scrollback replays the
 	 * transcript once. Interactive mode only; a no-op elsewhere.
@@ -1110,7 +1110,7 @@ export interface ExtensionContext {
 	 */
 	agent: ExtensionAgentIdentity;
 	/**
-	 * Whether the current project/workspace is trusted. OMP performs no
+	 * Whether the current project/workspace is trusted. CONTINUUM performs no
 	 * project-trust gating — project-level settings and extensions load
 	 * unconditionally — so this always returns `true`. Exposed for
 	 * compatibility with extensions authored against upstream Pi, whose
@@ -1234,11 +1234,11 @@ export interface ExtensionContext {
 	 * here; extensions written against that API (e.g. Plannotator) feature-detect this method to
 	 * decide whether project-local config is safe to load, and warn when it is absent.
 	 *
-	 * OMP has no equivalent per-directory trust gate: `.omp/extensions`, `.omp/config.yml`, and
+	 * CONTINUUM has no equivalent per-directory trust gate: `.continuum/extensions`, `.continuum/config.yml`, and
 	 * other project-local inputs are already discovered and loaded unconditionally (see
 	 * `docs/extension-loading.md`). This method exists for compatibility with that upstream surface
-	 * and always returns `true`, truthfully reflecting that OMP already trusts project-local inputs
-	 * by default -- it does not narrow or widen OMP's own security model.
+	 * and always returns `true`, truthfully reflecting that CONTINUUM already trusts project-local inputs
+	 * by default -- it does not narrow or widen CONTINUUM's own security model.
 	 */
 	isProjectTrusted(): boolean;
 }
@@ -2135,9 +2135,9 @@ export interface RegisteredCommand {
 /** What a `todo` tool call is about to change, as handed to {@link TodoBackendDefinition.apply}. */
 export interface TodoBackendChange {
 	op: Exclude<TodoOperation, "view">;
-	/** The list omp holds now. */
+	/** The list continuum holds now. */
 	previous: TodoPhase[];
-	/** The list omp commits if the backend accepts. */
+	/** The list continuum commits if the backend accepts. */
 	next: TodoPhase[];
 }
 
@@ -2149,7 +2149,7 @@ export interface TodoBackendApplyResult {
 }
 
 /**
- * A todo backend registered with `pi.registerTodoBackend()`. omp keeps the todo list; the backend
+ * A todo backend registered with `pi.registerTodoBackend()`. continuum keeps the todo list; the backend
  * the `todo.backend` setting selects is told about every change to it.
  */
 export interface TodoBackendDefinition {
@@ -2160,25 +2160,25 @@ export interface TodoBackendDefinition {
 	/** One line shown beside the label in Settings. */
 	description?: string;
 	/**
-	 * Called in the main session with the whole todo list after omp committed a change to it:
+	 * Called in the main session with the whole todo list after continuum committed a change to it:
 	 * a `todo` call, a `/todo` edit, RPC `set_todos`, `/new`, or a resume, rewind, branch, fork or
 	 * move to another session file that left another list or session id. An empty list is sent
-	 * only once omp has called a todo backend for this session; `/new`, a resume, a branch and a
+	 * only once continuum has called a todo backend for this session; `/new`, a resume, a branch and a
 	 * fork carry that over. Tasks carry `content` and `status` only.
 	 * A backend the user picks in Settings is sent the current list then, without a change.
 	 * One call runs at a time, and lists that change meanwhile collapse into the newest. A throw,
 	 * or no answer within the extension handler timeout, is reported as an extension error and
-	 * leaves omp's list as it is; the next change sends the whole list again, even while a call
-	 * omp gave up on is still running. A call still running when the session is disposed is given
+	 * leaves continuum's list as it is; the next change sends the whole list again, even while a call
+	 * continuum gave up on is still running. A call still running when the session is disposed is given
 	 * up after the `session_shutdown` handler timeout, without an error.
 	 */
 	replace(phases: TodoPhase[], ctx: ExtensionContext): void | Promise<void>;
 	/**
 	 * Optional veto, asked before the main session's model commits a change with a `todo` call,
 	 * eval cells included. Return `{ block: true, reason }` to refuse; a throw is an extension
-	 * error and fails the call without refusing it. omp commits `next` only on an accept within
+	 * error and fails the call without refusing it. continuum commits `next` only on an accept within
 	 * `min(10s, the extension handler timeout)` of an unchanged list. Writes here are tolerated:
-	 * omp resyncs through `replace` after every outcome. Full contract: `docs/extensions.md`.
+	 * continuum resyncs through `replace` after every outcome. Full contract: `docs/extensions.md`.
 	 */
 	apply?(
 		change: TodoBackendChange,
@@ -2203,7 +2203,7 @@ export type ExtensionServiceTier<Family extends ServiceTierFamily> = Family exte
 /**
  * What holds a keyboard chord, as reported by {@link ExtensionAPI.getShortcutConflict}.
  *
- * - `reserved`: omp keeps the chord; a shortcut on it is never bound.
+ * - `reserved`: continuum keeps the chord; a shortcut on it is never bound.
  * - `keybinding`: these keymap actions are bound to it in the main editor: `app.*` actions, which
  *   usually take the key first where they apply, and `tui.editor.*` / `tui.input.*` editing keys,
  *   which a shortcut on the chord would take over.
@@ -2233,10 +2233,10 @@ export interface ExtensionAPI {
 	/** Injected TypeBox shim for legacy `Type.Object(...)` parameter authoring. */
 	typebox: typeof TypeBox;
 
-	/** Injected omptype schema builder for extension tools. */
+	/** Injected continuum-schema schema builder for extension tools. */
 	arktype: typeof ArkType;
 
-	/** Injected Zod-compatible omptype builder for extension tools. */
+	/** Injected Zod-compatible continuum-schema builder for extension tools. */
 	zod: typeof zod;
 
 	/** Injected pi-coding-agent exports for accessing SDK utilities */
@@ -2418,7 +2418,7 @@ export interface ExtensionAPI {
 	 * What already holds `shortcut`, or `undefined` when it is free. Chords compare as the TUI matches
 	 * them (`alt+ctrl+x` is `ctrl+alt+x`; `?` also covers `shift+?`); this extension's own
 	 * registrations don't count. The first of `reserved`, `keybinding`, `extension` is reported.
-	 * Keybindings come from this session's TUI keymap (user remaps included), or omp's defaults
+	 * Keybindings come from this session's TUI keymap (user remaps included), or continuum's defaults
 	 * without a TUI.
 	 *
 	 * Throws while extensions are loading, so call it from a handler, not the factory. Shortcuts are
@@ -2467,7 +2467,7 @@ export interface ExtensionAPI {
 	 * Presenters are asked in extension load order, the first answer other than `undefined` wins;
 	 * a suspended extension's presenter is skipped. One that throws or answers anything but a
 	 * {@link TranscriptPresentation} (a Promise included) is reported once and draws the block in
-	 * full. Never mutate the block's `args` or `result`: they are omp's live objects. omp may ask
+	 * full. Never mutate the block's `args` or `result`: they are continuum's live objects. continuum may ask
 	 * again at any time (a transcript rebuild, a data change) and keeps no earlier answer: answer
 	 * from the block and the extension's own state only, keyed by block id rather than by run. A
 	 * block the user expanded is always drawn in full, and `display.toolActivity: hidden` still hides
@@ -2650,7 +2650,7 @@ export interface ExtensionAPI {
 	unregisterProvider(name: string): void;
 
 	/**
-	 * Whether this omp knows the rule directive `name`, for {@link ProviderConfig.rules}. Absent on
+	 * Whether this continuum knows the rule directive `name`, for {@link ProviderConfig.rules}. Absent on
 	 * versions before it: call it as `pi.supportsCatalogRule?.(name)`.
 	 */
 	supportsCatalogRule(name: string): boolean;
@@ -2892,7 +2892,7 @@ export interface ExtensionContextActions {
 	getPendingPlanReview?: () => PlanReviewRequestedEvent | undefined;
 	openPlanReview?: () => Promise<boolean>;
 	sessionModes?: ExtensionSessionModes;
-	/** The host's effective keymap, user remaps included; omitted outside the TUI, where omp's default keymap applies. */
+	/** The host's effective keymap, user remaps included; omitted outside the TUI, where continuum's default keymap applies. */
 	keybindings?: KeybindingsManager;
 	getContextUsage: () => ContextUsage | undefined;
 	compact: (instructionsOrOptions?: string | CompactOptions) => Promise<void>;

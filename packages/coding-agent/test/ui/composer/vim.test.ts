@@ -3,8 +3,8 @@
  * run against the composer. Expected results come from Vim 9.2 (`vim -Nu NONE`) for the same keys.
  */
 import { describe, expect, it } from "bun:test";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
 import { formatAtomChip } from "../../../src/atoms";
 import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
 import type { VimMode } from "../../../src/ui/composer";

@@ -13,7 +13,7 @@ import { persistedShellTrace } from "./shell-viz";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
@@ -22,8 +22,8 @@ import type {
 	ToolApprovalDecision,
 	ToolApprovalQuery,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	analyzeBashApproval,
 	type ApprovalAndClause,
@@ -34,9 +34,9 @@ import {
 	type ShellCommands,
 	ShellDeadline,
 	shellBuiltins,
-} from "@oh-my-pi/pi-natives";
-import { $which, isEnoent, logger, prompt, spillUrl } from "@oh-my-pi/pi-utils";
-import { $env } from "@oh-my-pi/pi-utils/env";
+} from "@swcstudio/continuum-natives";
+import { $which, isEnoent, logger, prompt, spillUrl } from "@swcstudio/continuum-utils";
+import { $env } from "@swcstudio/continuum-utils/env";
 import {
 	compileNotifyPattern,
 	FOREGROUND_WINDOW_MS,
@@ -80,7 +80,7 @@ import type { ToolSession } from ".";
 import { owningSessionId } from "./session-id";
 import { canToolAllowAvoidPrompt, truncateForPrompt } from "./approval";
 import type { BashInteractiveResult } from "./bash-interactive";
-import type { ShellTrace } from "@oh-my-pi/pi-wire";
+import type { ShellTrace } from "@swcstudio/continuum-wire";
 import { applyPatchShellInput } from "./bash-apply-patch";
 import { bashInterception } from "./bash-interceptor";
 import { rewriteGitWorktreeAdd } from "./bash-worktree-rewrite";
@@ -129,7 +129,7 @@ import { sessionShellSpeech } from "../tts/shell-speech";
 import { nativeShapingOff, shapeToolText, shapingExperiment } from "../spotlight";
 import { SPOTLIGHT_FULL_OUTPUT_MAX_BYTES } from "../spotlight/types";
 import type { SpotlightDetails } from "./details/spotlight";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const BASH_PATTERN_APPROVAL_VALUES = new Set(["allow", "deny", "prompt"]);
 
@@ -1211,7 +1211,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 
 	/** Whether `pty: true` can get a terminal: only an interactive UI hosts one. */
 	get #ptyAvailable(): boolean {
-		return this.session.hasUI && $env.PI_NO_PTY !== "1";
+		return this.session.hasUI && $env.CONTINUUM_NO_PTY !== "1";
 	}
 	readonly strict = true;
 
@@ -1303,7 +1303,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	 * Session identity for a command ({@link sessionShellEnv}), read when its
 	 * tool call starts, so `/fork`, `/new`, and `/resume` take effect on the next
 	 * call while a call already under way keeps the session it began in.
-	 * `PI_TOOL_CALL_ID` is the id this call runs under: the agent's call in the
+	 * `CONTINUUM_TOOL_CALL_ID` is the id this call runs under: the agent's call in the
 	 * transcript, or the eval tool bridge's own id for a call made from an eval
 	 * cell.
 	 */
@@ -1311,10 +1311,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const sessionId = owningSessionId(this.session) ?? "";
 		return {
 			...sessionShellEnv({ id: sessionId, file: this.session.getSessionFile() }),
-			// Membership tag for processes the call leaves running, scoped to this omp process
+			// Membership tag for processes the call leaves running, scoped to this continuum process
 			// (session-processes.ts).
 			[BASH_SESSION_ENV]: bashSessionTag(sessionId),
-			PI_TOOL_CALL_ID: toolCallId,
+			CONTINUUM_TOOL_CALL_ID: toolCallId,
+			PI_TOOL_CALL_ID: toolCallId, // rename:keep
 		};
 	}
 
@@ -1330,7 +1331,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		cwd: string,
 		signal: AbortSignal | undefined,
 	): Promise<{ env: Record<string, string>; script: string }> {
-		const dumpPath = path.join(os.tmpdir(), `omp-shell-env-${crypto.randomUUID()}`);
+		const dumpPath = path.join(os.tmpdir(), `continuum-shell-env-${crypto.randomUUID()}`);
 		const scriptPath = `${dumpPath}.sh`;
 		try {
 			const sessionKey = sessionId ?? "";
@@ -1391,7 +1392,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	): Promise<BashInteractiveResult> {
 		const seed = await this.#sessionSeed(run.sessionId, run.hostCwd, run.signal);
 		const script = run.mounts + seed.script;
-		const source = script ? path.join(os.tmpdir(), `omp-shell-seed-${crypto.randomUUID()}.sh`) : undefined;
+		const source = script ? path.join(os.tmpdir(), `continuum-shell-seed-${crypto.randomUUID()}.sh`) : undefined;
 		// Set from the pty's start callback; a holder keeps the type from narrowing to `undefined`.
 		const board: { entry?: BoardEntry } = {};
 		try {
@@ -2168,7 +2169,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				`\`${invokedCommand}\` runs only in the embedded shell and cannot run in a PTY; run it without \`pty\`.`,
 			);
 		}
-		// Models trained on Codex call the apply_patch tool as a shell command; omp ships no such
+		// Models trained on Codex call the apply_patch tool as a shell command; continuum ships no such
 		// program, so a patch given that way goes to the tool (through its own approval).
 		const shellPatch = applyPatchShellInput(command);
 		if (shellPatch !== undefined && !$which("apply_patch")) {
@@ -2307,7 +2308,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 
 		// A timeout of 0 is an explicit long-running-command contract: the user
-		// must still cancel the call or job, but OMP does not impose a deadline.
+		// must still cancel the call or job, but CONTINUUM does not impose a deadline.
 		// A positive `tools.maxTimeout` caps it like any other value (#21164).
 		const timeoutDisabled = rawTimeout === 0 && !(maxTimeout > 0);
 		const timeoutSec = timeoutDisabled

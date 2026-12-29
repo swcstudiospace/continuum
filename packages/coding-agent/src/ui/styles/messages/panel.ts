@@ -1,11 +1,11 @@
-/** Transcript containers: `omp.transcript` blocks set off by blank rows, `omp.activity` stacked, `omp.panel` sections. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
+/** Transcript containers: `continuum.transcript` blocks set off by blank rows, `continuum.activity` stacked, `continuum.panel` sections. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
 import { propsOf, termOf } from "./fill";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A block's rows; bare `text` and `md` blocks one cell in from both edges. */
 export function blockRows(cx: PaintContext, node: UiNode): readonly string[] {
@@ -62,7 +62,7 @@ function paintActivity(node: UiNode, cx: PaintContext): Block {
 function paintPanel(node: UiNode, cx: PaintContext): Block {
 	const rows: string[] = [""];
 	each(node.children(), child => {
-		if (propsOf<{ role: string }>(child).role === "omp.panel.footer") {
+		if (propsOf<{ role: string }>(child).role === "continuum.panel.footer") {
 			const footer = termOf<{ footer: string }>(child).footer ?? "";
 			rows.push(...wrap(replaceTabs(footer), cx.width));
 			return;
@@ -77,6 +77,6 @@ function paintPanel(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-defineRolePainter("col", "omp.transcript", paintTranscript);
-defineRolePainter("col", "omp.activity", paintActivity);
-defineRolePainter("col", "omp.panel", paintPanel);
+defineRolePainter("col", "continuum.transcript", paintTranscript);
+defineRolePainter("col", "continuum.activity", paintActivity);
+defineRolePainter("col", "continuum.panel", paintPanel);

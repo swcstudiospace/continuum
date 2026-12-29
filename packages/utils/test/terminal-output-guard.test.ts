@@ -142,14 +142,14 @@ describe("terminal output guard", () => {
 			],
 			{
 				BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-				OMP_LOGGER_TEST_NOW: "2026-09-22T17:00:00Z",
+				CONTINUUM_LOGGER_TEST_NOW: "2026-09-22T17:00:00Z",
 				TZ: "Asia/Singapore",
 			},
 		);
 		expect(report).toMatchObject({
-			startupFile: `omp.2026-09-23.${pid}.log`,
-			logPathBasename: `omp.2026-09-23.${pid}.log`,
-			currentFile: `omp.2026-09-24.${pid}.log`,
+			startupFile: `continuum.2026-09-23.${pid}.log`,
+			logPathBasename: `continuum.2026-09-23.${pid}.log`,
+			currentFile: `continuum.2026-09-24.${pid}.log`,
 		});
 
 		if (report.forced) {

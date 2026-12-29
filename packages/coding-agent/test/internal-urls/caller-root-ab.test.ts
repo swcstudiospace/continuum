@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { resetRegisteredArtifactDirsForTests } from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { AgentRegistry, type AgentRegistryApi, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { ensurePersistedRoster } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ShellFsOp } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { resetRegisteredArtifactDirsForTests } from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import {
+	AgentRegistry,
+	type AgentRegistryApi,
+	MAIN_AGENT_ID,
+} from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { ensurePersistedRoster } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ShellFsOp } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { resourceText } from "../helpers/resource-text";
 import { readText, sessionJsonl, userMessage } from "../helpers/ucodingagen8";
 

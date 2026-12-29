@@ -38,7 +38,7 @@ export const cfgBrowserRelay = register({
 		group: "Grep & Browser",
 		label: "Browser Relay",
 		description:
-			'Drive your own Chrome tabs through the Continuum browser relay. Install the extension once (`continuum browser-relay install`); its native host serves the relay while Chrome runs. Takes precedence over Browser CDP URL; set PI_BROWSER_RELAY=0 or PI_BROWSER_RELAY=1 to override, or PI_BROWSER_RELAY=only to make it the only browser (sessions started from the extension\'s side panel). Subagents skip it unless an open passes app: "relay" or the relay is the only browser.',
+			'Drive your own Chrome tabs through the Continuum browser relay. Install the extension once (`continuum browser-relay install`); its native host serves the relay while Chrome runs. Takes precedence over Browser CDP URL; set CONTINUUM_BROWSER_RELAY=0 or CONTINUUM_BROWSER_RELAY=1 to override, or CONTINUUM_BROWSER_RELAY=only to make it the only browser (sessions started from the extension\'s side panel). Subagents skip it unless an open passes app: "relay" or the relay is the only browser.',
 	},
 });
 
@@ -55,7 +55,7 @@ export const cfgBrowserRelayUrl = register({
 	},
 });
 
-/** Chromium browsers `omp browser-relay` can install into and restart, as `browser.relayBrowser` names them. */
+/** Chromium browsers `continuum browser-relay` can install into and restart, as `browser.relayBrowser` names them. */
 export const RELAY_BROWSER_IDS = [
 	"chrome",
 	"chrome-beta",
@@ -118,7 +118,7 @@ export const cfgBrowserCmux = register({
 		group: "Grep & Browser",
 		label: "cmux Browser",
 		description:
-			"Use cmux WKWebView surfaces for browser automation when a cmux socket is available (not for subagents). Set PI_BROWSER_CMUX=0 or PI_BROWSER_CMUX=1 to override.",
+			"Use cmux WKWebView surfaces for browser automation when a cmux socket is available (not for subagents). Set CONTINUUM_BROWSER_CMUX=0 or CONTINUUM_BROWSER_CMUX=1 to override.",
 	},
 });
 
@@ -131,7 +131,7 @@ export const cfgBrowserTern = register({
 		group: "Grep & Browser",
 		label: "Tern Browser",
 		description:
-			'Inside a Tern pane, open browser tabs as picture-in-pictures over Continuum\'s pane (native web view) instead of Continuum\'s own headless browser; falls back to that browser when no Tern window can host them. Subagents skip it unless an open passes app: "tern". An explicit app, the relay and Browser CDP URL take precedence; app "own" opts one open out. Set PI_BROWSER_TERN=0 or PI_BROWSER_TERN=1 to override.',
+			'Inside a Tern pane, open browser tabs as picture-in-pictures over Continuum\'s pane (native web view) instead of Continuum\'s own headless browser; falls back to that browser when no Tern window can host them. Subagents skip it unless an open passes app: "tern". An explicit app, the relay and Browser CDP URL take precedence; app "own" opts one open out. Set CONTINUUM_BROWSER_TERN=0 or CONTINUUM_BROWSER_TERN=1 to override.',
 	},
 });
 
@@ -144,7 +144,7 @@ export const cfgBrowserWebKit = register({
 		group: "Grep & Browser",
 		label: "WebKit Browser",
 		description:
-			'Open browser tabs in Continuum\'s own headless WebKit engine instead of managed Chromium when the engine is installed (Continuum downloads it to ~/.o2/lib/abkit before Chrome for Testing when no browser is installed; see Browser WebKit Path). Chromium still opens a visible browser where the engine ships no viewer, and tabs the engine fails to start; an explicit app, the relay, Browser CDP URL, Tern and cmux take precedence; app "chromium" opts one open out. Set PI_BROWSER_WEBKIT=0 or PI_BROWSER_WEBKIT=1 to override.',
+			'Open browser tabs in Continuum\'s own headless WebKit engine instead of managed Chromium when the engine is installed (Continuum downloads it to ~/.o2/lib/abkit before Chrome for Testing when no browser is installed; see Browser WebKit Path). Chromium still opens a visible browser where the engine ships no viewer, and tabs the engine fails to start; an explicit app, the relay, Browser CDP URL, Tern and cmux take precedence; app "chromium" opts one open out. Set CONTINUUM_BROWSER_WEBKIT=0 or CONTINUUM_BROWSER_WEBKIT=1 to override.',
 	},
 });
 
@@ -157,7 +157,7 @@ export const cfgBrowserWebKitPath = register({
 		group: "Grep & Browser",
 		label: "Browser WebKit Path",
 		description:
-			"Continuum's WebKit engine: its host executable, or an ABKit engine directory (which holds it as ABHost; ABHost.exe on Windows). If unset, Continuum runs the installed engine, ~/.o2/lib/abkit/ABHost (ABHost.exe on Windows). Supports ~. PI_BROWSER_WEBKIT_PATH overrides it.",
+			"Continuum's WebKit engine: its host executable, or an ABKit engine directory (which holds it as ABHost; ABHost.exe on Windows). If unset, Continuum runs the installed engine, ~/.o2/lib/abkit/ABHost (ABHost.exe on Windows). Supports ~. CONTINUUM_BROWSER_WEBKIT_PATH overrides it.",
 	},
 });
 

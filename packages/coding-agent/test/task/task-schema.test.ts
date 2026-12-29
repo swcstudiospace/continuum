@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { TaskTool, taskSchema } from "@oh-my-pi/pi-coding-agent/task";
-import { loadBundledAgents } from "@oh-my-pi/pi-coding-agent/task/agents";
-import { cfgTaskPerCallModel, cfgTaskPerCallModelAllow } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { getTaskSchema } from "@oh-my-pi/pi-coding-agent/task/types";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { TaskTool, taskSchema } from "@swcstudio/continuum-coding-agent/task";
+import { loadBundledAgents } from "@swcstudio/continuum-coding-agent/task/agents";
+import { cfgTaskPerCallModel, cfgTaskPerCallModelAllow } from "@swcstudio/continuum-coding-agent/task/settings";
+import { getTaskSchema } from "@swcstudio/continuum-coding-agent/task/types";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { mockDiscovery, taskSession } from "../helpers/Ucodingagen10";
 
 let taskSchemaSessionIndex = 0;

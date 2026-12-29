@@ -3,14 +3,14 @@
  * questions in an outcome-tinted frame, or the fallback text; nothing while the call waits (the ask panel holds
  * the form).
  */
-import { type Accessor, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { CellSize } from "@oh-my-pi/pi-tui/driver/images/fit";
-import { releaseBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { type Block, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { type Accessor, signal, type UiNode } from "@swcstudio/continuum-tui";
+import type { CellSize } from "@swcstudio/continuum-tui/driver/images/fit";
+import { releaseBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { type Block, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { paintPicture } from "@swcstudio/continuum-tui/term/painters/image";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import { truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { FormBlock, FormField, HtmlForm } from "../../../tools/html-form/parse";
 import { MAX_PICTURE_ROWS, standaloneSvg } from "../../forms/html-form/media";
 import type { AskTerm, AskTermAnswer } from "../../tools/ask";
@@ -29,7 +29,7 @@ import {
 	statusLine,
 } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
-import { drain, each } from "@oh-my-pi/pi-continuum/unfold";
+import { drain, each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Answer and note rows shown collapsed / expanded. */
 const COLLAPSED_ROWS = 3;
@@ -159,7 +159,7 @@ class DraftRaster {
 	}
 }
 
-const kRasters = Symbol("omp.ask.draftRasters");
+const kRasters = Symbol("continuum.ask.draftRasters");
 
 /** A streaming ask's tool node, holding its `<svg>` rasters by content key (`c<section>.<block>`, `k<card>.<block>`). */
 interface RasterHolder {

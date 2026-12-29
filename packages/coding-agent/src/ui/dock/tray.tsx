@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The tray (`tray` slot, native only): on a host whose `hello` advertises
  * `tray`, a row of live cards over the composer — one per subagent, and a
  * done card standing for finished agents without a card of their own — in
  * place of the HUD pills. Background jobs are not cards: the job lines
  * (`./jobs`) show them under the working row. Tern owns selection, paging
- * and motion; omp owns the words, the cards' order and which card is looked
+ * and motion; continuum owns the words, the cards' order and which card is looked
  * at closer (the peek).
  *
  * The cards are flat faces ({@link TrayItem}) the controller builds from the
@@ -15,8 +15,8 @@
  * colors it apart from agents at work.
  *
  * Cards stand in urgency order (`failed` → live → `done` → `stopped`, see
- * `buildTrayItems`). A failed card says why (`omp.tray.why`), and each carries
- * the actions its state offers as `omp.tray.acts` buttons ({@link cardActs});
+ * `buildTrayItems`). A failed card says why (`continuum.tray.why`), and each carries
+ * the actions its state offers as `continuum.tray.acts` buttons ({@link cardActs});
  * the ones only its menu offers ride on the card's `actions.menu`.
  *
  * Events: `tray.peek=<ref>` opens (or, empty, closes) the closer look —
@@ -26,10 +26,10 @@
  * host that shows no tray) go to {@link TrayModel.onAction}. A text terminal
  * draws nothing.
  */
-import { actionRef, For, type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
-import type { TspSpan, TspTrayMain, TspTrayStatus } from "@oh-my-pi/pi-wire";
+import { actionRef, For, type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
+import type { TspSpan, TspTrayMain, TspTrayStatus } from "@swcstudio/continuum-wire";
 import "../styles/dock";
-import { kbdKeys } from "@oh-my-pi/pi-tui/theme/keys";
+import { kbdKeys } from "@swcstudio/continuum-tui/theme/keys";
 import type { TapeView } from "./tape";
 
 /** Fields every card face has. */
@@ -148,7 +148,7 @@ export class TrayModel {
 	/** The card looked at closer, and (an agent's) detail. */
 	readonly peek = signal<string | undefined>(undefined);
 	readonly peekDetail = signal<TrayAgentDetail | undefined>(undefined);
-	/** The Tape (`omp.tape`) while it is open. */
+	/** The Tape (`continuum.tape`) while it is open. */
 	readonly tape = signal<TapeView | undefined>(undefined);
 	/** Every act but a peek the feed is not bound for, with its value (a card's ref, `<ref>:once`, `on`). */
 	onAction: ((act: string, ref: string) => void) | undefined;
@@ -238,7 +238,7 @@ export function ActButtons(props: { readonly acts: readonly TrayAct[]; readonly 
 	const shown = props.acts.filter(act => !act.menu);
 	return (
 		shown.length > 0 && (
-			<row key="acts" role={props.role ?? "omp.tray.acts"} gap="xs" align="center">
+			<row key="acts" role={props.role ?? "continuum.tray.acts"} gap="xs" align="center">
 				{shown.map(act => (
 					<button
 						key={act.key}
@@ -264,7 +264,7 @@ function Dot(props: { readonly status: TspTrayStatus; readonly waiting?: boolean
 	return (
 		<text
 			key="dot"
-			role="omp.tray.dot"
+			role="continuum.tray.dot"
 			spans={[
 				{
 					t: TRAY_GLYPHS[status],
@@ -284,9 +284,9 @@ function Clock(props: {
 }): JSXNode {
 	const age = Math.max(0, Math.round(props.duration ?? props.now - props.start));
 	return props.duration === undefined ? (
-		<elapsed key="time" role="omp.tray.time" age={age} format="short" />
+		<elapsed key="time" role="continuum.tray.time" age={age} format="short" />
 	) : (
-		<elapsed key="time" role="omp.tray.time" age={age} stopped={age} format="short" />
+		<elapsed key="time" role="continuum.tray.time" age={age} stopped={age} format="short" />
 	);
 }
 
@@ -297,7 +297,7 @@ function cardProps(item: TrayItem, acts: readonly TrayAct[]) {
 	const switchModel = item.item === "agent" && item.switchModel;
 	if (switchModel) menu.unshift({ id: `tray.model=${item.ref}`, label: "Switch model", danger: false });
 	return {
-		role: "omp.tray.card",
+		role: "continuum.tray.card",
 		item: item.item,
 		propRef: item.ref,
 		status: item.status,
@@ -317,7 +317,7 @@ function FleetLines(props: { readonly item: TrayAgentItem; readonly acts: readon
 	const item = props.item;
 	return [
 		item.status === "failed" && item.why !== "" && (
-			<text key="why" role="omp.tray.why" text={item.why} wrap="none" truncate="end" tone="error" />
+			<text key="why" role="continuum.tray.why" text={item.why} wrap="none" truncate="end" tone="error" />
 		),
 		<ActButtons acts={props.acts} />,
 	];
@@ -357,13 +357,23 @@ function DoingRow(props: { readonly item: TrayAgentItem }): JSXNode {
 	return (
 		<row
 			key="doing"
-			role="omp.tray.doing"
+			role="continuum.tray.doing"
 			gap="sm"
 			align="center"
 			tone={item.status === "failed" ? "error" : undefined}
 		>
-			<text key="call" role="omp.tray.call" spans={callSpans(item)} wrap="none" truncate="end" grow={1} shrink={1} />
-			{outcome.length > 0 && <text key="outcome" role="omp.tray.outcome" spans={outcome} wrap="none" shrink={0} />}
+			<text
+				key="call"
+				role="continuum.tray.call"
+				spans={callSpans(item)}
+				wrap="none"
+				truncate="end"
+				grow={1}
+				shrink={1}
+			/>
+			{outcome.length > 0 && (
+				<text key="outcome" role="continuum.tray.outcome" spans={outcome} wrap="none" shrink={0} />
+			)}
 		</row>
 	);
 }
@@ -373,24 +383,26 @@ function AgentCard(props: { readonly item: TrayAgentItem; readonly now: number }
 	const acts = cardActs(item);
 	return (
 		<col key={trayKey(item.key)} {...cardProps(item, acts)}>
-			<row key="head" role="omp.tray.head" gap="xs" align="center">
+			<row key="head" role="continuum.tray.head" gap="xs" align="center">
 				<Dot status={item.status} waiting={item.waiting} />
-				<text key="name" role="omp.tray.name" text={item.name} wrap="none" truncate="end" grow={1} />
-				{item.unread > 0 && <badge key="unread" role="omp.tray.unread" text={String(item.unread)} tone="warning" />}
+				<text key="name" role="continuum.tray.name" text={item.name} wrap="none" truncate="end" grow={1} />
+				{item.unread > 0 && (
+					<badge key="unread" role="continuum.tray.unread" text={String(item.unread)} tone="warning" />
+				)}
 				<Clock start={item.start} duration={item.duration} now={props.now} />
 				{item.tools !== undefined && (
-					<row key="tools" role="omp.tray.tools" align="center">
+					<row key="tools" role="continuum.tray.tools" align="center">
 						<text key="count" spans={[{ t: "/", s: "dim" }, { t: String(item.tools) }]} wrap="none" />
 						<icon key="icon" name="gear" tone="muted" />
 					</row>
 				)}
 			</row>
 			<DoingRow item={item} />
-			<row key="meta" role="omp.tray.meta" gap="sm" align="center">
+			<row key="meta" role="continuum.tray.meta" gap="sm" align="center">
 				{item.model !== "" && (
 					<text
 						key="model"
-						role="omp.tray.model"
+						role="continuum.tray.model"
 						text={item.model}
 						wrap="none"
 						truncate="end"
@@ -398,7 +410,7 @@ function AgentCard(props: { readonly item: TrayAgentItem; readonly now: number }
 						shrink={1}
 					/>
 				)}
-				{item.stats !== "" && <text key="stats" role="omp.tray.stats" text={item.stats} wrap="none" />}
+				{item.stats !== "" && <text key="stats" role="continuum.tray.stats" text={item.stats} wrap="none" />}
 			</row>
 			<FleetLines item={item} acts={acts} />
 		</col>
@@ -409,11 +421,11 @@ function DoneCard(props: { readonly item: TrayDoneItem }): JSXNode {
 	const item = props.item;
 	return (
 		<col key={trayKey(item.key)} {...cardProps(item, [])}>
-			<row key="head" role="omp.tray.head" gap="xs" align="center">
+			<row key="head" role="continuum.tray.head" gap="xs" align="center">
 				<Dot status="done" />
-				<text key="name" role="omp.tray.name" text={item.name} wrap="none" truncate="end" grow={1} />
+				<text key="name" role="continuum.tray.name" text={item.name} wrap="none" truncate="end" grow={1} />
 			</row>
-			<text key="doing" role="omp.tray.doing" spans={[{ t: item.names }]} wrap="none" truncate="end" />
+			<text key="doing" role="continuum.tray.doing" spans={[{ t: item.names }]} wrap="none" truncate="end" />
 		</col>
 	);
 }
@@ -476,7 +488,7 @@ function DoneEntry(props: { readonly entry: TrayDoneEntry }): JSXNode {
 	return (
 		<row
 			key={trayKey(entry.id)}
-			role="omp.tray.done.item"
+			role="continuum.tray.done.item"
 			propRef={entry.id}
 			status={entry.status}
 			gap="xs"
@@ -485,12 +497,20 @@ function DoneEntry(props: { readonly entry: TrayDoneEntry }): JSXNode {
 			actions={entry.openable ? { click: `tray.open=${entry.id}` } : undefined}
 		>
 			<Dot status={entry.status} />
-			<text key="name" role="omp.tray.name" text={entry.name} wrap="none" truncate="end" shrink={1} />
+			<text key="name" role="continuum.tray.name" text={entry.name} wrap="none" truncate="end" shrink={1} />
 			{entry.meta !== "" && (
-				<text key="meta" role="omp.tray.meta" spans={[{ t: entry.meta, s: "dim" }]} wrap="none" />
+				<text key="meta" role="continuum.tray.meta" spans={[{ t: entry.meta, s: "dim" }]} wrap="none" />
 			)}
 			{entry.line !== "" && (
-				<text key="line" role="omp.tray.line" text={entry.line} wrap="none" truncate="end" grow={1} shrink={1} />
+				<text
+					key="line"
+					role="continuum.tray.line"
+					text={entry.line}
+					wrap="none"
+					truncate="end"
+					grow={1}
+					shrink={1}
+				/>
 			)}
 		</row>
 	);
@@ -506,15 +526,24 @@ function Peek(props: {
 	let body: JSXNode;
 	if (item.item === "agent") {
 		body = [
-			detail?.task && <text key="task" role="omp.tray.peek.task" text={detail.task} wrap="none" truncate="end" />,
+			detail?.task && (
+				<text key="task" role="continuum.tray.peek.task" text={detail.task} wrap="none" truncate="end" />
+			),
 			detail && detail.tail.length > 0 && (
-				<col key="tail" role="omp.tray.tail">
+				<col key="tail" role="continuum.tray.tail">
 					{detail.tail.map((event, index) => (
-						<row key={String(index)} role="omp.tray.ev" state={event.state} gap="xs" align="center">
-							<text key="tool" role="omp.tray.ev.tool" text={event.tool} wrap="none" />
-							<text key="text" role="omp.tray.ev.text" text={event.text} wrap="none" truncate="end" grow={1} />
+						<row key={String(index)} role="continuum.tray.ev" state={event.state} gap="xs" align="center">
+							<text key="tool" role="continuum.tray.ev.tool" text={event.tool} wrap="none" />
+							<text
+								key="text"
+								role="continuum.tray.ev.text"
+								text={event.text}
+								wrap="none"
+								truncate="end"
+								grow={1}
+							/>
 							{event.age !== undefined && (
-								<elapsed key="time" role="omp.tray.time" age={Math.round(event.age)} format="short" />
+								<elapsed key="time" role="continuum.tray.time" age={Math.round(event.age)} format="short" />
 							)}
 						</row>
 					))}
@@ -524,21 +553,31 @@ function Peek(props: {
 	} else {
 		const earlier = item.count - item.entries.length;
 		body = (
-			<col key="done" role="omp.tray.done">
+			<col key="done" role="continuum.tray.done">
 				{item.entries.map(entry => (
 					<DoneEntry entry={entry} />
 				))}
-				{earlier > 0 && <text key="more" role="omp.tray.done.more" text={`+${earlier} earlier`} wrap="none" />}
+				{earlier > 0 && (
+					<text key="more" role="continuum.tray.done.more" text={`+${earlier} earlier`} wrap="none" />
+				)}
 			</col>
 		);
 	}
 	return (
-		<col key="peek" role="omp.tray.peek" propRef={item.ref}>
-			<row key="head" role="omp.tray.peek.head" gap="xs" align="center">
+		<col key="peek" role="continuum.tray.peek" propRef={item.ref}>
+			<row key="head" role="continuum.tray.peek.head" gap="xs" align="center">
 				<Dot status={item.status} />
-				<text key="name" role="omp.tray.name" text={item.name} wrap="none" truncate="end" shrink={1} />
+				<text key="name" role="continuum.tray.name" text={item.name} wrap="none" truncate="end" shrink={1} />
 				{meta !== "" && (
-					<text key="meta" role="omp.tray.peek.meta" text={meta} wrap="none" truncate="end" grow={1} shrink={1} />
+					<text
+						key="meta"
+						role="continuum.tray.peek.meta"
+						text={meta}
+						wrap="none"
+						truncate="end"
+						grow={1}
+						shrink={1}
+					/>
 				)}
 				{item.item !== "done" && <Clock start={item.start} duration={item.duration} now={props.now} />}
 				{peekButtons(item)}
@@ -572,7 +611,7 @@ export function Tray(props: { readonly model: TrayModel; readonly now?: () => nu
 	);
 	return (
 		<col
-			role="omp.tray"
+			role="continuum.tray"
 			hub
 			batch={() => model.items().length > 0 || undefined}
 			hidden={() => (model.items().length === 0 && peeked() === undefined) || undefined}

@@ -51,7 +51,7 @@ fn fields(payload: &[u8]) -> io::Result<(u8, &str, &[u8])> {
 }
 
 async fn read_some(stream: &platform::Stream, buf: &mut [u8]) -> io::Result<usize> {
-	omp_continuum::drive(buf, move |buf| async move {
+	continuum_kernel::drive(buf, move |buf| async move {
 		match stream.try_read(buf) {
 			Ok(0) => {
 				return std::ops::ControlFlow::Break(Err(io::ErrorKind::UnexpectedEof.into()));
@@ -71,7 +71,7 @@ async fn read_some(stream: &platform::Stream, buf: &mut [u8]) -> io::Result<usiz
 }
 
 async fn read_exact(stream: &platform::Stream, buf: &mut [u8]) -> io::Result<()> {
-	omp_continuum::drive(buf, move |buf| async move {
+	continuum_kernel::drive(buf, move |buf| async move {
 		if buf.is_empty() {
 			return std::ops::ControlFlow::Break(Ok(()));
 		}
@@ -107,7 +107,7 @@ async fn read_payload(stream: &platform::Stream, len: usize) -> io::Result<Vec<u
 }
 
 async fn write_all(stream: &platform::Stream, slices: &mut [IoSlice<'_>]) -> io::Result<()> {
-	omp_continuum::drive(slices, move |mut slices| async move {
+	continuum_kernel::drive(slices, move |mut slices| async move {
 		if slices.is_empty() {
 			return std::ops::ControlFlow::Break(Ok(()));
 		}

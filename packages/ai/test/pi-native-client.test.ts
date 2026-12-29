@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import type { BodyInit } from "bun";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamPiNative } from "@oh-my-pi/pi-ai/providers/pi-native-client";
-import { encodeStream } from "@oh-my-pi/pi-ai/providers/pi-native-server";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamPiNative } from "@swcstudio/continuum-ai/providers/pi-native-client";
+import { encodeStream } from "@swcstudio/continuum-ai/providers/pi-native-server";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -14,9 +14,9 @@ import type {
 	ModelSpec,
 	OptionsForApi,
 	ProviderResponseMetadata,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 function sseEventBytes(event: AssistantMessageEvent): Uint8Array {
 	return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
@@ -317,16 +317,16 @@ describe("streamPiNative event flow", () => {
 		await expect(native(silent, watchdog).result()).rejects.toThrow(/first event/);
 	});
 
-	it("uses PI_STREAM_FIRST_EVENT_TIMEOUT_MS for silent pi-native streams", async () => {
-		const previous = Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS;
-		Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = "20";
+	it("uses CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS for silent pi-native streams", async () => {
+		const previous = Bun.env.CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS;
+		Bun.env.CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS = "20";
 		try {
 			await expect(native(silent).result()).rejects.toThrow(/first event/);
 		} finally {
 			if (previous === undefined) {
-				delete Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS;
+				delete Bun.env.CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS;
 			} else {
-				Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = previous;
+				Bun.env.CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS = previous;
 			}
 		}
 	});

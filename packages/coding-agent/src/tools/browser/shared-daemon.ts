@@ -1,8 +1,8 @@
 /**
- * Shared automation Chromium supervised by the omp daemon: instead of every omp process launching (and sometimes
+ * Shared automation Chromium supervised by the continuum daemon: instead of every continuum process launching (and sometimes
  * orphaning) a private Chromium, the headless kind attaches to one daemon-supervised Chrome per project directory.
  * Every attached process holds a lease; the daemon stops Chrome shortly after the last lease goes, so Chrome never
- * outlives omp, while a daemon crash or upgrade keeps it. `open` is find-or-start in the daemon, so concurrent
+ * outlives continuum, while a daemon crash or upgrade keeps it. `open` is find-or-start in the daemon, so concurrent
  * acquisitions across processes converge on a single launch.
  */
 import * as fs from "node:fs/promises";
@@ -15,7 +15,7 @@ import {
 	logger,
 	sanitizeText,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { daemonClient } from "../../daemon/client";
 import type { UnitPolicy, UnitSnapshot } from "../../daemon/daemon-types";
 import { canonicalProjectDir } from "../../daemon/paths";
@@ -26,7 +26,7 @@ import { findProfileLockOwner, probeCdpStatus } from "./attach";
 import { discardOwnedProfileSessions, resolveSharedBrowserLaunchSpec, seedOwnedProfilePreferences } from "./launch";
 import type { SharedTargetScope } from "./orphan-registry";
 import { describeUnit, isLiveUnit, type UnitIdentity, UnitLease } from "./unit-lease";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Chrome prints this on stderr once the CDP listener is up; the daemon's ready check captures the line. */
 const READY_LOG_PATTERN = String.raw`DevTools listening on ws://\S+`;
@@ -41,7 +41,7 @@ const FRESH_ANSWER_RETRY_MS = 200;
 /** Lines of Chrome's output a failed start reports. */
 const OUTPUT_TAIL_LINES = 6;
 /**
- * Chrome dies shortly after the project's last omp client lets go (`hold: "leases"`). Detached, a daemon crash or
+ * Chrome dies shortly after the project's last continuum client lets go (`hold: "leases"`). Detached, a daemon crash or
  * upgrade leaves it running: the next daemon re-adopts it and stops it unless a returning client retakes a lease.
  */
 const SHARED_BROWSER_POLICY: Partial<UnitPolicy> = {
@@ -54,7 +54,7 @@ const SHARED_BROWSER_POLICY: Partial<UnitPolicy> = {
 /** Longest one client holds the profile claim through a cold start (ready and answer waits plus IPC slack). */
 const PROFILE_CLAIM_WAIT_MS = READY_TIMEOUT_MS + FRESH_ANSWER_WAIT_MS + 15_000;
 const PROFILE_CLAIM_RETRY_MS = 100;
-/** Grace given to Chrome to exit before the daemon kills it; matches `omp ps stop`. */
+/** Grace given to Chrome to exit before the daemon kills it; matches `continuum ps stop`. */
 const STOP_TIMEOUT_MS = 5_000;
 /** Hard bound on one post-cleanup reachability check (both probes and the stop), so its single-flight entry clears. */
 const HEALTH_CHECK_BUDGET_MS = 15_000;
@@ -66,12 +66,12 @@ const PROBE_ATTEMPT_CAP_MS = PROBE_TIMEOUT_MS + 1_500;
 /** Marker for a probe the cap abandoned, as opposed to a probe that failed on its own terms. */
 const PROBE_STALLED = "Shared browser probe did not settle";
 
-/** Daemon-supervised browser endpoint one omp process attached to. */
+/** Daemon-supervised browser endpoint one continuum process attached to. */
 export interface SharedBrowserEndpoint {
 	wsEndpoint: string;
 	/** The daemon-launched Chrome's process, which owns its windows on screen. */
 	pid?: number;
-	/** Unit key (`omp.browser.headless`/`omp.browser.headed`). */
+	/** Unit key (`continuum.browser.headless`/`continuum.browser.headed`). */
 	daemonName: string;
 	/** Canonical project directory of the unit's scope. */
 	projectDir: string;
@@ -81,7 +81,7 @@ export interface SharedBrowserEndpoint {
 
 /** Stable unit key of the shared automation browser. */
 export function sharedBrowserDaemonName(headless: boolean): string {
-	return headless ? "omp.browser.headless" : "omp.browser.headed";
+	return headless ? "continuum.browser.headless" : "continuum.browser.headed";
 }
 
 /** True for the project-shared browser units. */
@@ -179,7 +179,7 @@ export async function ensureSharedBrowser(opts: {
 		const started = await openShared(client, request, projectDir, launch.executablePath, replace, opts.signal);
 		if (!("reason" in started)) return started;
 		// A live instance on the profile refuses the new Chrome, which exits 21 (profile in use). The daemon adopts
-		// no Chromium it did not start, such as the one a pre-19.0 omp's per-project broker runs.
+		// no Chromium it did not start, such as the one a pre-19.0 continuum's per-project broker runs.
 		const holder = started.exited ? await findProfileLockOwner(userDataDir) : null;
 		if (holder) {
 			throw new ToolError(
@@ -301,7 +301,7 @@ async function stopUnit(
 }
 
 /**
- * Restart a project-shared browser for `omp ps`. The daemon's own restart would reopen every page the stopped process
+ * Restart a project-shared browser for `continuum ps`. The daemon's own restart would reopen every page the stopped process
  * had open, so this holds the profile claim, stops the unit, prepares the profile as for a cold start, then relaunches.
  */
 export async function restartSharedBrowser(unit: UnitSnapshot, signal?: AbortSignal): Promise<UnitSnapshot> {

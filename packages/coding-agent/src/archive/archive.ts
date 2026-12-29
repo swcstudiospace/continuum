@@ -9,7 +9,7 @@
 import * as path from "node:path";
 import { previewLine, shortenPath, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
-import { formatAge, formatCount, logger } from "@oh-my-pi/pi-utils";
+import { formatAge, formatCount, logger } from "@swcstudio/continuum-utils";
 import { type HistoryEntry, HistoryStorage } from "../session/history-storage";
 import { type WordQuery, wordQuery } from "../session/search-query";
 import { listSessionRecaps, listSessionTitles, type SessionRecap } from "../session/session-index";
@@ -32,7 +32,7 @@ import {
 	transcriptMatches,
 	transcriptSessionIds,
 } from "../session/transcript-index";
-import { type Break, BREAK, each, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forAwait, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A listed session. Times are ISO-8601. */
 export interface ArchiveSession {

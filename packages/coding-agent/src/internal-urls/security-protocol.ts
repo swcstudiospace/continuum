@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { isSettingsInitialized, settings } from "../config/settings";
 
 import securityDoc from "../prompts/internal-urls/security.md" with { type: "text" };
@@ -18,7 +18,7 @@ import type {
 	UrlCompletion,
 } from "./types";
 import { cfgSecurityEnabled } from "../tools/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type SecurityStoreResolver = (cwd: string, signal?: AbortSignal) => Promise<SecurityStore>;
 
@@ -138,7 +138,7 @@ export class SecurityProtocolHandler implements ProtocolHandler {
 				content: [
 					"# Security",
 					"",
-					"OMP-owned software-security analysis resources. The namespace is read-only; use explicit security commands or tools for mutations.",
+					"CONTINUUM-owned software-security analysis resources. The namespace is read-only; use explicit security commands or tools for mutations.",
 					"",
 					"- `security://scans` — list scans",
 					"",

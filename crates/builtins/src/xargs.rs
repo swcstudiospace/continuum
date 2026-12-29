@@ -350,7 +350,7 @@ impl Jobs {
 	fn spawn(&mut self, host: &mut Host, argv: Vec<OsString>) -> Result<(), CommandExecutionError> {
 		// A child may have finished while there was still a free slot (in
 		// particular with -P 0). Observe fatal outcomes before launching more.
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> { match RunningCommand::try_wait_any(&mut self.running) {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> { match RunningCommand::try_wait_any(&mut self.running) {
 			Some(status) => {
 			self.result.combine(command_outcome(status, &self.command)?);
 			Ok(std::ops::ControlFlow::Continue(()))
@@ -364,7 +364,7 @@ impl Jobs {
 			.spawn_command(ShellCommand::new(argv))
 			.map_err(|error| cannot_run(error, &self.command))?;
 		self.running.push(command);
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, CommandExecutionError> {
 			if !(self.running.len() >= self.limit) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -386,7 +386,7 @@ impl Jobs {
 	/// fatal error is reported only once all have finished.
 	fn finish(mut self) -> Result<CommandResult, CommandExecutionError> {
 		let mut outcome = Ok(());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!self.running.is_empty()) {
 				return Some(());
 			}
@@ -486,7 +486,7 @@ impl CommandBuilder<'_> {
 			let _ = host.stderr.flush();
 			let mut response = Vec::new();
 			let mut byte = [0_u8; 1];
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(host.stdin.read(&mut byte).unwrap_or(0) == 1) {
 					return Some(());
 				}
@@ -557,11 +557,11 @@ impl ArgumentReader for WhitespaceDelimitedArgumentReader {
 
 		let mut escape: Option<Escape> = None;
 		let mut i = 0;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if i == pending.len() {
 				pending.resize(4096, 0);
 				// Already hit the end of our buffer, so read in some more data.
-				let bytes_read = match omp_continuum::unfold(|| {
+				let bytes_read = match continuum_kernel::unfold(|| {
 					match self.rd.read(host, &mut pending[..]) {
 						Ok(bytes_read) => Some(std::ops::ControlFlow::Continue(bytes_read)),
 						Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
@@ -651,9 +651,9 @@ impl ByteDelimitedArgumentReader {
 
 impl ArgumentReader for ByteDelimitedArgumentReader {
 	fn next(&mut self, host: &mut Host) -> io::Result<Option<Argument>> {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let mut result = Vec::new();
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				if let Some(index) = self.pending.iter().position(|byte| *byte == self.delimiter) {
 					result.extend_from_slice(&self.pending[..index]);
 					self.pending.drain(..=index);
@@ -782,7 +782,7 @@ fn launch_commands(
 	let mut saw_input = false;
 
 	// Breaks with `true` at the end of input, `false` once cancelled.
-	let exhausted = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, XargsError> {
+	let exhausted = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, XargsError> {
 		let arg = match args.next(host) {
 			Ok(Some(arg)) => arg,
 			Ok(None) => return Ok(std::ops::ControlFlow::Break(true)),

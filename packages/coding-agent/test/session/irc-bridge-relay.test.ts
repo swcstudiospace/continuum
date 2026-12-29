@@ -1,15 +1,15 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { corpusEnvironment, describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { IrcBridge, type IrcBridgeHost } from "@oh-my-pi/pi-coding-agent/session/irc-bridge";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { Agent, AgentMessage } from "@swcstudio/continuum-agent-core";
+import { corpusEnvironment, describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { IrcBridge, type IrcBridgeHost } from "@swcstudio/continuum-coding-agent/session/irc-bridge";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -110,7 +110,7 @@ describe("IrcBridge with a streaming recipient", () => {
 			// A rebuilt transcript replays the stored steer through the same message path.
 			for (const block of [blocks[0], helpers.addMessageToChat(steer)[0]]) {
 				const card = JSON.stringify(describeTree(block.node, corpusEnvironment("dark"), 120));
-				expect(card).toContain('"role":"omp.irc.incoming"');
+				expect(card).toContain('"role":"continuum.irc.incoming"');
 				expect(card).toContain("Main");
 				expect(card).toContain(JSON.stringify(body).slice(1, -1));
 				expect(card).not.toContain("[Wait interrupted by message]");

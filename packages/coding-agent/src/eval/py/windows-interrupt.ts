@@ -11,10 +11,10 @@
  * in-process, which reaches the cell like a console Ctrl+C.
  */
 import { dlopen, FFIType } from "bun:ffi";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 
 /** Environment variable naming the event to the runner; `runner.py` reads and removes it at startup. */
-export const PYTHON_INTERRUPT_EVENT_ENV = "PI_PYTHON_INTERRUPT_EVENT";
+export const PYTHON_INTERRUPT_EVENT_ENV = "CONTINUUM_PYTHON_INTERRUPT_EVENT";
 
 /** Win32 `HANDLE`, passed as a pointer-sized integer; `0n` is a failed `CreateEventW`. */
 type Handle = bigint;

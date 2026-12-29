@@ -45,7 +45,7 @@ pub(super) fn capture(path: &Path, c: &mut Capture<'_>) -> VoiceResult<()> {
 	let mut stdin = helper.0.stdin.take();
 	let mut drain_by = None;
 	let mut buffer = [0u8; 8192];
-	return omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
 		let live = c.active()?;
 		if !live {
 			if c.wav.len() >= c.limit {

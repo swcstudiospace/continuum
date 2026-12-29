@@ -1,16 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { journalCompletion } from "@oh-my-pi/pi-coding-agent/session/model-usage-journal";
-import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { STEP_SUMMARY_PURPOSE } from "@oh-my-pi/pi-coding-agent/step-summary/step-summarizer";
-import { STEP_SUMMARY_MARKER } from "@oh-my-pi/pi-coding-agent/utils/caption";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { DEFAULT_USAGE_ITEMS, USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { journalCompletion } from "@swcstudio/continuum-coding-agent/session/model-usage-journal";
+import type { SessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { STEP_SUMMARY_PURPOSE } from "@swcstudio/continuum-coding-agent/step-summary/step-summarizer";
+import { STEP_SUMMARY_MARKER } from "@swcstudio/continuum-coding-agent/utils/caption";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import {
+	DEFAULT_USAGE_ITEMS,
+	USAGE_ITEMS,
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 

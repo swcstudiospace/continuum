@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { DEFAULT_SPINNER_INTERVAL_MS, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import "@oh-my-pi/pi-tui/term/painters/index";
-import { formatDuration } from "@oh-my-pi/pi-tui/term/painters/elapsed";
-import { type JsonLimits, jsonRows } from "@oh-my-pi/pi-tui/term/painters/json";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { DEFAULT_SPINNER_INTERVAL_MS, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import "@swcstudio/continuum-tui/term/painters/index";
+import { formatDuration } from "@swcstudio/continuum-tui/term/painters/elapsed";
+import { type JsonLimits, jsonRows } from "@swcstudio/continuum-tui/term/painters/json";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 const paint = (node: unknown, width: number, clock: { now?: number; spinnerInterval?: number } = {}): string[] =>

@@ -13,7 +13,7 @@ afterEach(async () => {
 
 /** Runs a fixture with `<outputPath> [logsDir]` appended to `args` and returns the module-cache snapshot it wrote. */
 async function runFixture(fixture: string, args: string[], withLogsDir: boolean): Promise<LoggerCacheSnapshot> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-logger-cache-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-logger-cache-"));
 	roots.push(root);
 	const outputPath = path.join(root, "result.json");
 	const logsDir = path.join(root, "logs");

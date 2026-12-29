@@ -1186,7 +1186,7 @@ async fn sink_errors_and_global_limits_fail_the_search() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn provider_url_trees_report_raw_relative_paths() {
-	let (_mem, vfs) = omp_vfs::testing::MemFs::with_files(&[
+	let (_mem, vfs) = continuum_vfs::testing::MemFs::with_files(&[
 		("mem://root/dir/a.txt", "before\nneedle one\n"),
 		("mem://root/dir/sub/b%20c.txt", "needle two\n"),
 		("mem://root/dir/skip.txt", "haystack\n"),
@@ -1218,23 +1218,23 @@ async fn provider_url_trees_report_raw_relative_paths() {
 
 /// A provider whose directories cannot be listed.
 #[derive(Debug)]
-struct Unlistable(Arc<omp_vfs::testing::MemFs>);
+struct Unlistable(Arc<continuum_vfs::testing::MemFs>);
 
 #[async_trait::async_trait]
-impl omp_vfs::FileSystem for Unlistable {
+impl continuum_vfs::FileSystem for Unlistable {
 	async fn open(
 		&self,
 		path: &Path,
-		options: &omp_vfs::OpenOptions,
-	) -> std::io::Result<omp_vfs::File> {
+		options: &continuum_vfs::OpenOptions,
+	) -> std::io::Result<continuum_vfs::File> {
 		self.0.open(path, options).await
 	}
 
-	async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+	async fn metadata(&self, path: &Path) -> std::io::Result<continuum_vfs::Metadata> {
 		self.0.metadata(path).await
 	}
 
-	async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+	async fn read_dir(&self, _path: &Path) -> std::io::Result<continuum_vfs::ReadDir> {
 		Err(std::io::ErrorKind::Unsupported.into())
 	}
 }
@@ -1243,8 +1243,8 @@ impl omp_vfs::FileSystem for Unlistable {
 /// budget, instead of reporting an empty tree.
 #[tokio::test(flavor = "multi_thread")]
 async fn unlistable_root_fails_the_search() {
-	let (mem, _) = omp_vfs::testing::MemFs::with_files(&[("mem://h/dir/a.txt", "needle\n")]);
-	let vfs = omp_vfs::Fs::new(Arc::new(Unlistable(mem)));
+	let (mem, _) = continuum_vfs::testing::MemFs::with_files(&[("mem://h/dir/a.txt", "needle\n")]);
+	let vfs = continuum_vfs::Fs::new(Arc::new(Unlistable(mem)));
 	let root = Path::new("mem://h/dir");
 	let fs = Fs::new(&vfs, root);
 	let engine = needle();

@@ -1,14 +1,14 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { AuthStorage, FetchImpl } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExecutorBackendResult } from "@oh-my-pi/pi-coding-agent/eval/backend";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { AuthStorage, FetchImpl } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExecutorBackendResult } from "@swcstudio/continuum-coding-agent/eval/backend";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 
 export function toolSession(cwd: string, overrides: Partial<ToolSession> = {}): ToolSession {
 	return {
@@ -131,7 +131,7 @@ export interface UploadSite {
 }
 
 export async function uploadSite(html: string, withLockedFile = false): Promise<UploadSite> {
-	const dir = await TempDir.create("omp-browser-upload-");
+	const dir = await TempDir.create("continuum-browser-upload-");
 	try {
 		for (const name of ["alpha", "beta"]) await Bun.write(dir.join(`${name}.txt`), name);
 		if (withLockedFile) {

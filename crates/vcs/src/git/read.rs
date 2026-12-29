@@ -69,7 +69,7 @@ impl GitRepo {
 
 	/// Return the default branch advertised by origin or upstream.
 	pub fn default_branch(&self) -> Result<Option<String>> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(["origin", "upstream"]),
 			|remote| -> Result<std::ops::ControlFlow<_>> {
 				let name = format!("refs/remotes/{remote}/HEAD");
@@ -770,7 +770,7 @@ impl GitRepo {
 				}
 				let mut out = Vec::new();
 				let mut fields = raw.split('\0');
-				omp_continuum::unfold(|| match fields.next() {
+				continuum_kernel::unfold(|| match fields.next() {
 					Some(sha) => {
 						if sha.is_empty() {
 							return None;
@@ -848,7 +848,7 @@ impl GitRepo {
 			.map(|p| p.trim_matches('/'))
 			.filter(|p| !p.is_empty());
 		let mut out = Vec::new();
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 			IntoIterator::into_iter(walk),
 			|item| -> Result<std::ops::ControlFlow<_>> {
 				if cancel.is_cancelled() {
@@ -878,7 +878,7 @@ impl GitRepo {
 					let mut parents = commit.parent_ids();
 					if let Some(first_parent) = parents.next() {
 						let mut treesame = false;
-						let _ = omp_continuum::try_each(
+						let _ = continuum_kernel::try_each(
 							IntoIterator::into_iter(std::iter::once(first_parent).chain(parents)),
 							|parent_id| -> Result<std::ops::ControlFlow<_>> {
 								let Ok(parent_commit) = repo.find_commit(parent_id) else {
@@ -1015,7 +1015,7 @@ impl GitRepo {
 		}
 		let mut out = Vec::new();
 		let repo = self.gix()?;
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.walk_commit_ids(rev, usize::MAX)?),
 			|id| -> Result<std::ops::ControlFlow<_>> {
 				let commit = repo
@@ -1267,7 +1267,7 @@ impl GitRepo {
 	pub fn submodule_paths(&self) -> Result<Vec<String>> {
 		let mut out = Vec::new();
 		let mut queue = VecDeque::from([(self.root().to_owned(), String::new())]);
-		omp_continuum::unfold(|| match queue.pop_front() {
+		continuum_kernel::unfold(|| match queue.pop_front() {
 			Some((root, prefix)) => {
 				IntoIterator::into_iter(parse_gitmodules(&root.join(".gitmodules"))).for_each(|path| {
 					let full = root.join(&path);
@@ -1345,7 +1345,7 @@ impl GitRepo {
 	) -> Result<Option<gix::objs::tree::Entry>> {
 		let mut tree = root;
 		let mut segments = rel.split('/').filter(|seg| !seg.is_empty()).peekable();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match segments.next() {
 					Some(seg) => {
@@ -1651,7 +1651,7 @@ impl GitRepo {
 	fn peel_symbolic(&self, value: Option<String>) -> Result<Option<String>> {
 		let mut value = value;
 		let mut seen = HashSet::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some(current) = value.take() else {
 				return Some(Ok(None));
 			};

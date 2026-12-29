@@ -19,9 +19,9 @@ import {
 	WebFetchRequestResponseSchema,
 	WebSearchRequestResponse_ApprovedSchema,
 	WebSearchRequestResponseSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { $env, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { frameConnectMessage } from "../connect-frame";
 
 const NOT_IMPLEMENTED_SUFFIX = "not implemented by this client";

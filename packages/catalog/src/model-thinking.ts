@@ -8,7 +8,7 @@
  */
 import { Effort, STANDARD_EFFORTS, type StandardEffort } from "./effort";
 import type { Api, Model, ModelSpec, ThinkingConfig } from "./types";
-import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default positive Google thinking budgets, shared by request sizing and unknown-model probes. */
 export const GOOGLE_THINKING_BUDGETS: Readonly<Record<StandardEffort, number>> = {

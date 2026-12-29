@@ -1,5 +1,5 @@
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The first node (depth-first, `node` included) passing `test`. */
 export function findNode(node: UiNode, test: (node: UiNode) => boolean): UiNode | undefined {

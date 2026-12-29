@@ -6,15 +6,15 @@
  * (`mux/notify.ts`), then written. Where the emulator only rings the bell, a
  * Linux desktop session also gets a D-Bus toast (`desktop-notify.ts`).
  *
- * `PI_NOTIFICATIONS=off|0|false` suppresses every notification, and nothing
+ * `CONTINUUM_NOTIFICATIONS=off|0|false` suppresses every notification, and nothing
  * is sent while the terminal is headless (tests, non-interactive runs).
  */
-import { isTerminalHeadless } from "@oh-my-pi/pi-utils/env";
+import { isTerminalHeadless } from "@swcstudio/continuum-utils/env";
 import type { NotifyProtocol } from "./caps/identity";
 import { sendDesktopNotification, shouldDeliverDesktopNotification } from "./desktop-notify";
 import type { Env } from "./mux/detect";
 import { routeMultiplexerNotification } from "./mux/notify";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * A structured notification. OSC 99 carries every field once the terminal
@@ -43,9 +43,9 @@ export interface NotificationTarget {
 	write(data: string): void;
 }
 
-/** Whether `PI_NOTIFICATIONS` turns notifications off. */
+/** Whether `CONTINUUM_NOTIFICATIONS` turns notifications off. */
 export function isNotificationSuppressed(env: Env): boolean {
-	const value = env.PI_NOTIFICATIONS;
+	const value = env.CONTINUUM_NOTIFICATIONS;
 	return value === "off" || value === "0" || value === "false";
 }
 
@@ -96,8 +96,8 @@ const OSC99_UNSAFE = /[\x00-\x1f\x7f\x80-\x9f]/u;
 const OSC99_MAX_PAYLOAD_BYTES = 2048;
 const OSC99_APP_NAME = "Continuum";
 // Kitty matches notification ids across its whole process, so ids carry a
-// per-process prefix: two omp sessions in one kitty must not replace each other's.
-const OSC99_ID_PREFIX = `omp-${crypto.randomUUID().slice(0, 8)}`;
+// per-process prefix: two continuum sessions in one kitty must not replace each other's.
+const OSC99_ID_PREFIX = `continuum-${crypto.randomUUID().slice(0, 8)}`;
 let nextOsc99Id = 1;
 
 function base64(value: string): string {

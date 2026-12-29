@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { git } from "../helpers/ucodingagen14";
 
 describe("git show byte stream", () => {
-	const repo = TempDir.createSync("omp-git-show-stream-");
+	const repo = TempDir.createSync("continuum-git-show-stream-");
 	const content = Buffer.from(`${Array.from({ length: 2_000 }, (_, index) => `line ${index} 🚀`).join("\n")}\n`);
 
 	beforeAll(async () => {

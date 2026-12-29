@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Views the extension UI controller mounts that need markup of their own. */
-import type { JSXNode, UiNode } from "@oh-my-pi/pi-tui";
+import type { JSXNode, UiNode } from "@swcstudio/continuum-tui";
 import "../../ui/styles/overlays/bare-sheet";
 import { SESSION_PAGE } from "./selector-views";
 
@@ -14,11 +14,11 @@ export function extensionOverlay(view: UiNode, fullscreen: boolean, native: bool
 	if (!native) {
 		// The view draws its own look: no frame, the screen's width, at the bottom edge.
 		return fullscreen ? (
-			<overlay key="extension" size="full" role="omp.sheet.bare">
+			<overlay key="extension" size="full" role="continuum.sheet.bare">
 				{view}
 			</overlay>
 		) : (
-			<overlay key="extension" anchor="bottom" role="omp.sheet.bare" term={{ width: "full" }}>
+			<overlay key="extension" anchor="bottom" role="continuum.sheet.bare" term={{ width: "full" }}>
 				{view}
 			</overlay>
 		);
@@ -26,7 +26,7 @@ export function extensionOverlay(view: UiNode, fullscreen: boolean, native: bool
 	if (view.kind === "overlay") return view;
 	if (fullscreen) {
 		return (
-			<overlay key="extension" size="full" role="omp.app.screen" page={SESSION_PAGE}>
+			<overlay key="extension" size="full" role="continuum.app.screen" page={SESSION_PAGE}>
 				{view}
 			</overlay>
 		);

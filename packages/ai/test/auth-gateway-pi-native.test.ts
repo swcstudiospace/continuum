@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
-import { noStoreErrorResponse } from "@oh-my-pi/pi-ai/auth-gateway/http";
-import { TUNNEL_MIN_BUN_VERSION } from "@oh-my-pi/pi-ai/providers/delta-tunnel-frame";
-import { encodeStream, parseRequest } from "@oh-my-pi/pi-ai/providers/pi-native-server";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+import { noStoreErrorResponse } from "@swcstudio/continuum-ai/auth-gateway/http";
+import { TUNNEL_MIN_BUN_VERSION } from "@swcstudio/continuum-ai/providers/delta-tunnel-frame";
+import { encodeStream, parseRequest } from "@swcstudio/continuum-ai/providers/pi-native-server";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -10,10 +10,10 @@ import type {
 	Context,
 	FetchImpl,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getAppName } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getAppName } from "@swcstudio/continuum-utils";
 import {
 	assistant,
 	eventsFor,

@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getEditStore } from "@oh-my-pi/pi-coding-agent/edit/store";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { quotePosixArgument } from "@oh-my-pi/pi-coding-agent/utils/shell-quote";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getEditStore } from "@swcstudio/continuum-coding-agent/edit/store";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { quotePosixArgument } from "@swcstudio/continuum-coding-agent/utils/shell-quote";
+import { Shell } from "@swcstudio/continuum-natives";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 let dir: string;
 let session: ToolSession;
@@ -25,7 +25,7 @@ async function readResult(selector: string): Promise<{ text: string; lineNumbers
 const read = async (selector: string) => (await readResult(selector)).text;
 
 beforeEach(async () => {
-	dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-read-selectors-"));
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-read-selectors-"));
 	evalTool = undefined;
 	session = {
 		cwd: dir,

@@ -33,7 +33,7 @@
  * Reference: https://docs.searxng.org/dev/search_api.html
  */
 
-import type { AuthStorage, FetchImpl } from "@oh-my-pi/pi-ai";
+import type { AuthStorage, FetchImpl } from "@swcstudio/continuum-ai";
 
 import type { Setting } from "../../../config/registry";
 import { isSettingsInitialized, settings } from "../../../config/settings";
@@ -56,7 +56,7 @@ import {
 	cfgSearxngSafesearch,
 	cfgSearxngToken,
 } from "../../settings";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 20;

@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { WhichCachePolicy } from "@oh-my-pi/pi-utils";
+import { WhichCachePolicy } from "@swcstudio/continuum-utils";
 import { ToolAbortError, throwIfAborted } from "../tools/tool-errors";
 import { resolveCommand } from "./config";
-import { each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Project type detection result */
 export interface ProjectType {

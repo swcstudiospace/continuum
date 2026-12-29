@@ -267,7 +267,7 @@ struct Accepting {
 /// `accept(2)` on `fd`, retried on `EINTR`; the new socket is
 /// close-on-exec.
 fn accept(fd: RawFd) -> io::Result<Accepted> {
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		// SAFETY: plain data; all-zero is a valid value.
 		let mut ss: libc::sockaddr_storage = unsafe { zeroed() };
 		let mut len = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
@@ -547,7 +547,7 @@ impl Sockets for NativeSockets {
 
 	fn send_urgent(&mut self, sock: OsHandle, data: &[u8]) -> io::Result<usize> {
 		let fd = raw(sock)?;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			// SAFETY: a valid buffer of `data.len()` bytes.
 			let n = unsafe { libc::send(fd, data.as_ptr().cast(), data.len(), libc::MSG_OOB) };
 			if n >= 0 {

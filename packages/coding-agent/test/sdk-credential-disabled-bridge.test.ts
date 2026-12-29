@@ -2,19 +2,22 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, type CredentialDisabledEvent, getOAuthProviders } from "@oh-my-pi/pi-ai";
-import * as oauthUtils from "@oh-my-pi/pi-ai/oauth";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionError, ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { CREDENTIAL_DISABLED_NOTICE_SOURCE } from "@oh-my-pi/pi-coding-agent/session/credential-disabled-notice";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { AuthStorage, type CredentialDisabledEvent, getOAuthProviders } from "@swcstudio/continuum-ai";
+import * as oauthUtils from "@swcstudio/continuum-ai/oauth";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionError, ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { CREDENTIAL_DISABLED_NOTICE_SOURCE } from "@swcstudio/continuum-coding-agent/session/credential-disabled-notice";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import {
 	bareSessionOptions,
 	initializeRunnerForTest,
@@ -101,7 +104,7 @@ describe("createAgentSession credential_disabled subscription", () => {
 		cwd: dirs.cwd,
 		agentDir: dirs.agentDir,
 		authStorage,
-		// An explicit models.json path keeps the developer's ~/.omp config out and skips background discovery.
+		// An explicit models.json path keeps the developer's ~/.continuum config out and skips background discovery.
 		modelRegistry: new ModelRegistry(authStorage, path.join(dirs.agentDir, "models.json")),
 		settings: Settings.isolated(),
 		extensions,

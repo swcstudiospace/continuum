@@ -1,5 +1,5 @@
-import { logger } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { logger } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import type { Settings } from "../config/settings";
 import type { CustomEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
@@ -24,17 +24,17 @@ import {
 	type SpotlightSession,
 	type SpotlightThinking,
 } from "./types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Schema description of the tool-call intent field `i` in experiment sessions. Spotlight ranks output against the
- * full intent, while the UI shows its brief label; `PI_INTENT_DESC` still overrides it.
+ * full intent, while the UI shows its brief label; `CONTINUUM_INTENT_DESC` still overrides it.
  */
 export const SPOTLIGHT_INTENT_DESCRIPTION: string = intentField.trim();
 
 /**
  * System-prompt guidance for `i` in experiment sessions (see {@link SPOTLIGHT_INTENT_DESCRIPTION});
- * `PI_INTENT_PROMPT` still overrides it.
+ * `CONTINUUM_INTENT_PROMPT` still overrides it.
  */
 export const SPOTLIGHT_INTENT_GUIDANCE: string = intentGuidance.trim();
 
@@ -221,7 +221,7 @@ export function startSpotlightExperiment(
 }
 
 /**
- * How `omp find` ranks filenames outside a session: Spotlight's handle when {@link spotlightAllowed} and
+ * How `continuum find` ranks filenames outside a session: Spotlight's handle when {@link spotlightAllowed} and
  * `spotlight.experiment.find` is on, else undefined (the judge ranks). Nothing is journaled, since no session exists.
  */
 export function standaloneFindSpotlight(settings: Settings): Pick<SpotlightSession, "client" | "thinking"> | undefined {

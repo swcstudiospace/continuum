@@ -158,7 +158,7 @@ By default, `continuum gc --apply` sweeps unreferenced blobs (`--blobs`), archiv
 
 ## Profiles, locations, and privacy
 
-Sessions are scoped by **profile** (`continuum --profile <name>`) and **working directory**. The default profile stores sessions under `~/.omp/agent/sessions/`; named profiles store them under `~/.omp/profiles/<name>/agent/sessions/`. Pass `--session-dir <path>` to store and resume sessions in a custom directory.
+Sessions are scoped by **profile** (`continuum --profile <name>`) and **working directory**. The default profile stores sessions under `~/.continuum/agent/sessions/`; named profiles store them under `~/.continuum/profiles/<name>/agent/sessions/`. Pass `--session-dir <path>` to store and resume sessions in a custom directory.
 
 Saved sessions can include source excerpts, tool output, file paths, and secrets printed by commands. Treat your session directory with the same care as source code and credentials.
 

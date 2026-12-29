@@ -164,7 +164,7 @@ impl Libei {
 					Duration::from_secs(5),
 					backend
 						.context
-						.handshake_tokio("omp-computer", ei::handshake::ContextType::Sender),
+						.handshake_tokio("continuum-computer", ei::handshake::ContextType::Sender),
 				)
 				.await
 			}))?
@@ -268,7 +268,7 @@ impl Libei {
 		runtime.block_on(async {
 			let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 			let mut drain_deadline = None;
-			omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
+			continuum_kernel::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 				control::check()?;
 				let until = drain_deadline.unwrap_or(deadline).min(deadline);
 				let tick = (tokio::time::Instant::now() + Duration::from_millis(10)).min(until);
@@ -401,8 +401,9 @@ impl Libei {
 			.ok_or_else(|| DesktopError::input_failed("libei event stream is unavailable"))?;
 		let runtime = self.runtime;
 		let result = runtime.block_on(async {
-			let settled =
-				omp_continuum::each_async(0..256, async |_| -> CoreResult<std::ops::ControlFlow<()>> {
+			let settled = continuum_kernel::each_async(
+				0..256,
+				async |_| -> CoreResult<std::ops::ControlFlow<()>> {
 					control::check()?;
 					match tokio::time::timeout(Duration::from_millis(1), events.next()).await {
 						Ok(Some(Ok(event))) => self.handle_event(event)?,
@@ -417,8 +418,9 @@ impl Libei {
 						Err(_) => return Ok(std::ops::ControlFlow::Break(())),
 					}
 					Ok(std::ops::ControlFlow::Continue(()))
-				})
-				.await?;
+				},
+			)
+			.await?;
 			if settled.is_break() {
 				return Ok(());
 			}
@@ -882,7 +884,7 @@ fn plan_typing(
 	text_device: Option<usize>,
 ) -> CoreResult<TypingPlan> {
 	let mut strokes = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(graphemes_str(text).flat_map(str::chars)),
 		|character| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;

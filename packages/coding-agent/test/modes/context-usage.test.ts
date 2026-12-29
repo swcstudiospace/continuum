@@ -1,16 +1,16 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	computeNonMessageBreakdown,
 	estimateToolSchemaTokens,
 	invalidateToolSchemaMetadata,
 	toolSchemaFragments,
-} from "@oh-my-pi/pi-coding-agent/session/context-usage";
+} from "@swcstudio/continuum-coding-agent/session/context-usage";
 import { applyToolProxy } from "../../src/extensibility/tool-proxy";
 
 const tokenizer = new Tokenizer();
 
-/** External arktype copies expose bind on callable schemas, unlike omptype. */
+/** External arktype copies expose bind on callable schemas, unlike continuum-schema. */
 function bindCapableSchema() {
 	return Object.assign((value: unknown) => value, {
 		toJsonSchema: () => ({ type: "object", properties: { a: { type: "string" } } }),

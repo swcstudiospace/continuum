@@ -1,6 +1,6 @@
 import { isReadableUrlPath, readSelectorRangeStart } from "./read";
 import type { OutputMeta } from "../output-meta-format";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Display metadata for fetch tool results. */
 export interface ReadUrlToolDetails {

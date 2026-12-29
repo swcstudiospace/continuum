@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as bundledCatalog from "@oh-my-pi/pi-catalog/models";
-import { anthropicModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as bundledCatalog from "@swcstudio/continuum-catalog/models";
+import { anthropicModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -78,7 +78,7 @@ it("fills the limits and image input no catalog has yet from /v1/models", async 
 	expect(models?.find(model => model.id === textOnly)).toMatchObject({ ...reported, input: ["text"] });
 	// models.dev lists this one without modalities or an output limit.
 	expect(models?.find(model => model.id === partial)).toMatchObject({ ...reported, contextWindow: 600_000 });
-	// Limits omp states itself, in a bundled row or a rule, outrank the endpoint's.
+	// Limits continuum states itself, in a bundled row or a rule, outrank the endpoint's.
 	const own = { contextWindow: 1_000_000, maxTokens: 128_000 };
 	expect(models?.find(model => model.id === bundled)).toMatchObject(own);
 	expect(buildModel(models!.find(model => model.id === ruled)!)).toMatchObject(own);

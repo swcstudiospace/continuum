@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { usageCacheIdentity } from "@oh-my-pi/pi-ai/auth/usage-cache";
-import { neuralwattUsageProvider } from "@oh-my-pi/pi-ai/usage/neuralwatt";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { usageCacheIdentity } from "@swcstudio/continuum-ai/auth/usage-cache";
+import { neuralwattUsageProvider } from "@swcstudio/continuum-ai/usage/neuralwatt";
 import { captureFetch, expectBearerProbe, loginAttempt } from "./helpers/uai9";
 
 const QUOTA_URL = "https://api.neuralwatt.com/v1/quota";

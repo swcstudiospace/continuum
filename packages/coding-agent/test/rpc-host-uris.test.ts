@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { RpcHostUriBridge } from "@oh-my-pi/pi-coding-agent/modes/rpc/host-uris";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { RpcHostUriBridge } from "@swcstudio/continuum-coding-agent/modes/rpc/host-uris";
 import type {
 	RpcHostUriCancelRequest,
 	RpcHostUriRequest,
 	RpcHostUriSchemeDefinition,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
 
 const router = InternalUrlRouter.instance();
 const bridges: RpcHostUriBridge[] = [];

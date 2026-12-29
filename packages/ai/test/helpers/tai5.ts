@@ -3,7 +3,7 @@ import { afterEach, beforeEach, vi } from "bun:test";
 import {
 	type OpenAICodexResponsesOptions,
 	streamOpenAICodexResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import type {
 	AssistantMessage,
 	Context,
@@ -11,17 +11,17 @@ import type {
 	Model,
 	ModelSpec,
 	ProviderSessionState,
-} from "@oh-my-pi/pi-ai/types";
-import { __resetProxyCache } from "@oh-my-pi/pi-ai/utils/proxy";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { __resetProxyCache } from "@swcstudio/continuum-ai/utils/proxy";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as piUtils from "@swcstudio/continuum-utils";
 
 export const TEST_INSTALLATION_ID = "00000000-0000-4000-8000-000000000001";
 export const CHATGPT_BACKEND = "https://chatgpt.com/backend-api";
 
 const PROXY_ENV_KEYS = [
-	"PI_PROXY",
-	"PI_PROXY_CODEX_PROXY_TEST",
+	"CONTINUUM_PROXY",
+	"CONTINUUM_PROXY_CODEX_PROXY_TEST",
 	"HTTPS_PROXY",
 	"https_proxy",
 	"ALL_PROXY",

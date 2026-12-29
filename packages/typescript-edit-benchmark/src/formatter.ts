@@ -4,7 +4,7 @@
 import * as path from "node:path";
 import * as prettier from "prettier";
 import { listFiles } from "./shared";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const PRETTIER_OPTIONS: prettier.Options = {
 	printWidth: 100,

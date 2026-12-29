@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createMockModel, type MockContent, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai/api-registry";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { createMockModel, type MockContent, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -13,10 +13,10 @@ import type {
 	ModelSpec,
 	ThinkingContent,
 	ToolCall,
-} from "@oh-my-pi/pi-ai/types";
-import { kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { wrapLeakedThinkingStream } from "@oh-my-pi/pi-ai/utils/leaked-thinking-stream";
+} from "@swcstudio/continuum-ai/types";
+import { kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { wrapLeakedThinkingStream } from "@swcstudio/continuum-ai/utils/leaked-thinking-stream";
 import {
 	GEMINI_HEADER_RUNAWAY_THRESHOLD,
 	GeminiHeaderRunDetector,
@@ -25,11 +25,11 @@ import {
 	THINKING_LOOP_ERROR_MARKER,
 	ThinkingLoopDetector,
 	withThinkingLoopGuard,
-} from "@oh-my-pi/pi-ai/utils/thinking-loop";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { isRetryableError } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/utils/thinking-loop";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { isRetryableError } from "@swcstudio/continuum-utils";
 import { sseResponse } from "./helpers/tai12";
 
 function context(): Context {

@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { formatTimeoutNotice } from "../tools/details/bash";
 import {
 	attachSessionOwner,
@@ -13,7 +13,7 @@ import {
 	settleSessionReset,
 	waitForPromiseWithCancellation,
 } from "./executor-base";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface KernelSessionRegistryOptions {
 	sessionId?: string;

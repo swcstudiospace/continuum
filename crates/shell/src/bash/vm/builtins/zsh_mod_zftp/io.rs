@@ -490,7 +490,7 @@ pub fn perform(
 				_ => 0,
 			};
 			let h = vp.fds.handle(*fd);
-			if omp_continuum::unfold(|| {
+			if continuum_kernel::unfold(|| {
 				if off >= data.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -523,7 +523,7 @@ pub fn perform(
 				unreachable!("set above");
 			};
 			let h = vp.fds.handle(*fd);
-			return omp_continuum::unfold(|| {
+			return continuum_kernel::unfold(|| {
 				let mut b = [0u8; 1];
 				let ch = match h.poll_read(tcx, &mut b) {
 					Poll::Ready(Ok(1)) => Some(b[0]),
@@ -807,7 +807,7 @@ impl Xfer {
 		} else {
 			(0, spec.tmout)
 		};
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<XferOut>, WaitKey> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<XferOut>, WaitKey> {
 			if self.out.done {
 				return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut self.out)));
 			}

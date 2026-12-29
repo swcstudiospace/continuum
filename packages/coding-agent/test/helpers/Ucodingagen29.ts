@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, spyOn } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { getAgentDir, getConfigRootDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { getAgentDir, getConfigRootDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 export function useMcpConfigFixture() {
 	let root: TempDir;
@@ -13,11 +13,11 @@ export function useMcpConfigFixture() {
 	const dirs = { project: "", agent: "" };
 	const fallbackAgentDir = path.join(getConfigRootDir(), "agent");
 	beforeEach(async () => {
-		root = await TempDir.create("omp-mcp-config-");
+		root = await TempDir.create("continuum-mcp-config-");
 		dirs.project = root.join("project");
 		dirs.agent = root.join("agent");
 		originalHome = process.env.HOME;
-		originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+		originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 		process.env.HOME = root.path();
 		const home = spyOn(os, "homedir").mockReturnValue(root.path());
 		restoreHome = () => home.mockRestore();
@@ -28,7 +28,7 @@ export function useMcpConfigFixture() {
 		restoreHome();
 		clearFsCache();
 		setAgentDir(originalAgentDir ?? fallbackAgentDir);
-		if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		if (originalAgentDir === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		if (originalHome === undefined) delete process.env.HOME;
 		else process.env.HOME = originalHome;
 		await root.remove();
@@ -74,10 +74,10 @@ const xdgPaths = ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STA
 export function isolatedCliEnv(home: string, ...extraUnset: string[]): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: "1" };
 	for (const key of [
-		"PI_CODING_AGENT_DIR",
-		"PI_CONFIG_DIR",
-		"OMP_PROFILE",
-		"PI_PROFILE",
+		"CONTINUUM_CODING_AGENT_DIR",
+		"CONTINUUM_CONFIG_DIR",
+		"CONTINUUM_PROFILE",
+		"CONTINUUM_PROFILE",
 		...xdgPaths,
 		...extraUnset,
 	]) {
@@ -91,17 +91,17 @@ export function useStatsSandbox(close: () => void, ...extraUnset: string[]): voi
 	let previousAgentDir: string;
 	let previousEnv: Array<[string, string | undefined]>;
 	beforeEach(() => {
-		temp = TempDir.createSync("omp-stats-sandbox-");
+		temp = TempDir.createSync("continuum-stats-sandbox-");
 		previousAgentDir = getAgentDir();
 		const keys = [
 			...xdgPaths.filter(key => key !== "XDG_CONFIG_HOME"),
-			"PI_CONFIG_DIR",
-			"PI_CODING_AGENT_DIR",
+			"CONTINUUM_CONFIG_DIR",
+			"CONTINUUM_CODING_AGENT_DIR",
 			...extraUnset,
 		];
 		previousEnv = keys.map(key => [key, process.env[key]]);
 		for (const key of keys) delete process.env[key];
-		process.env.PI_CONFIG_DIR = path.relative(os.homedir(), temp.join("config"));
+		process.env.CONTINUUM_CONFIG_DIR = path.relative(os.homedir(), temp.join("config"));
 		setAgentDir(temp.join("config", "agent"));
 	});
 	afterEach(() => {

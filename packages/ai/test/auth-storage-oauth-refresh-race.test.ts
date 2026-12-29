@@ -10,9 +10,9 @@ import {
 	type OAuthCredential,
 	SqliteAuthCredentialStore,
 	type StoredOAuthRefreshOptions,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
+} from "@swcstudio/continuum-ai/auth-storage";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
 import { removeWithRetries } from "../../utils/src/temp";
 import { withEnv } from "./helpers";
 

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The realtime-call panel: the call's voice as a wave, the user's streaming
  * transcript, then the phase (a spinner while the model works) beside the
@@ -8,11 +8,11 @@
  * pickers.
  *
  * The terminal draws a rounded box with a two-row spectrum animated by the
- * call's frame counter (the `omp.app.live` look); natively the host animates
+ * call's frame counter (the `continuum.app.live` look); natively the host animates
  * the wave meter, so the frame ticks leave the tree unchanged.
  */
-import type { JSXNode, KeyEvent } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode, KeyEvent } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { formatTooltipKey } from "../../keys/hints";
 import { ActionButton, IconButton, QuietButton } from "../../overlays/panels/common";
 import "../../styles/apps/live-visualizer/look";
@@ -87,15 +87,15 @@ export function LiveVisualizer(props: LiveVisualizerProps): JSXNode {
 			return <spinner key="working" label={[{ s: color, t: phase }]} tone={PHASE_TONES[phase]} />;
 		}
 		return (
-			<row key="phase" role="omp.app.live.phase" gap="xs" align="center">
-				<text role="omp.app.live.dot" spans={[{ s: color, t: PHASE_ICONS[phase] }]} />
+			<row key="phase" role="continuum.app.live.phase" gap="xs" align="center">
+				<text role="continuum.app.live.dot" spans={[{ s: color, t: PHASE_ICONS[phase] }]} />
 				<text spans={[{ s: color, t: phase }]} />
 			</row>
 		);
 	};
 	return (
 		<card
-			role="omp.app.live"
+			role="continuum.app.live"
 			tone={() => PHASE_TONES[model.phase()]}
 			term={() =>
 				({
@@ -110,7 +110,7 @@ export function LiveVisualizer(props: LiveVisualizerProps): JSXNode {
 		>
 			<meter
 				key="wave"
-				role="omp.app.live.wave"
+				role="continuum.app.live.wave"
 				value={() => meterValue(energy())}
 				style="wave"
 				size="lg"
@@ -118,13 +118,13 @@ export function LiveVisualizer(props: LiveVisualizerProps): JSXNode {
 			/>
 			<text
 				key="transcript"
-				role="omp.app.live.transcript"
+				role="continuum.app.live.transcript"
 				spans={() => [{ s: "accent", t: model.transcript() }] satisfies TspSpan[]}
 				wrap="none"
 				truncate="start"
 				hidden={() => model.transcript() === ""}
 			/>
-			<row key="actions" role="omp.actions" gap="sm" align="center">
+			<row key="actions" role="continuum.actions" gap="sm" align="center">
 				{status}
 				<spacer grow={1} />
 				{() =>
@@ -138,7 +138,7 @@ export function LiveVisualizer(props: LiveVisualizerProps): JSXNode {
 					) : undefined
 				}
 				{/* One item of the row, so a narrow pane wraps the call's controls together. */}
-				<row key="controls" role="omp.app.live.controls" gap="sm" align="center">
+				<row key="controls" role="continuum.app.live.controls" gap="sm" align="center">
 					<IconButton
 						nodeKey="mic"
 						name={LIVE_DEVICE_ICONS.input}

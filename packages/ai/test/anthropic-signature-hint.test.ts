@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { isThinkingPrefixBindingError } from "@oh-my-pi/pi-ai/error";
+import { isThinkingPrefixBindingError } from "@swcstudio/continuum-ai/error";
 import {
 	isInvalidThinkingSignatureError,
 	maybeAddReplayUnsignedThinkingHint,
-} from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { ModelSpec } from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/providers/anthropic";
+import type { ModelSpec } from "@swcstudio/continuum-ai/types";
 import { testModel } from "./helpers/uai2";
 
 /**

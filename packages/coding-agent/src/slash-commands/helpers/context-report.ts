@@ -1,7 +1,7 @@
 import { computeSessionContextBreakdownWithSavings } from "../../session/context-usage-runtime";
 import type { SlashCommandRuntime } from "../types";
 import { renderAsciiBar } from "../../modes/view-model/chrome/format";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Build the `/context` ACP-mode text. Tries the rich breakdown first

@@ -11,11 +11,11 @@
  * `enumNames` entry at its index in the spec's legacy enums — and the server's
  * `message` is drawn as the Markdown it was written as.
  */
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { fromJsonSchema, type } from "@oh-my-pi/omptype";
-import { untilAborted } from "@oh-my-pi/pi-utils";
-import { Lexer, type Token } from "@oh-my-pi/pi-utils/marked";
-import { decodeEntities } from "@oh-my-pi/pi-tui/text/markdown/inline";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { fromJsonSchema, type } from "@swcstudio/continuum-schema";
+import { untilAborted } from "@swcstudio/continuum-utils";
+import { Lexer, type Token } from "@swcstudio/continuum-utils/marked";
+import { decodeEntities } from "@swcstudio/continuum-tui/text/markdown/inline";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionFormDismissal,
@@ -24,7 +24,7 @@ import type {
 import type { HtmlFormData, HtmlFormValue } from "../tools/html-form/data";
 import type { MCPElicitFieldSchema, MCPElicitRequest, MCPElicitResult, MCPElicitValue } from "./protocol";
 import type { MCPElicitHandler } from "./types";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Label of a select's empty choice: no answer yet, or none for an optional field. */
 const NO_ANSWER_LABEL = "—";
@@ -374,9 +374,9 @@ function formMarkupOf(token: Token): string {
 
 /**
  * Inline Markdown as the markup the form dialect draws: the shared
- * `@oh-my-pi/pi-utils/marked` engine the transcript renders through, so
+ * `@swcstudio/continuum-utils/marked` engine the transcript renders through, so
  * emphasis, code spans, escapes and entities read the same in a form as in the
- * conversation. Only the omp-dialect extensions a form cannot draw (math,
+ * conversation. Only the continuum-dialect extensions a form cannot draw (math,
  * box-ruled breaks, bounded autolinks, strict strike) are left out, and no
  * server HTML is passed through.
  */

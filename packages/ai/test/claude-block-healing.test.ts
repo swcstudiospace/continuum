@@ -4,13 +4,13 @@ import {
 	type AuthCredentialStore,
 	AuthStorage,
 	type StoredAuthCredential,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import { UsageService } from "@oh-my-pi/pi-ai/auth/usage";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { AUTH_BLOCK_SCOPE, serviceTierBlockScope } from "@oh-my-pi/pi-ai/auth/blocks";
-import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { claudeRankingStrategy, parseClaudeUsagePayload } from "@oh-my-pi/pi-ai/usage/claude";
-import { claudeResetClearedBlockScopes } from "@oh-my-pi/pi-ai/usage/claude-reset";
+} from "@swcstudio/continuum-ai/auth-storage";
+import { UsageService } from "@swcstudio/continuum-ai/auth/usage";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { AUTH_BLOCK_SCOPE, serviceTierBlockScope } from "@swcstudio/continuum-ai/auth/blocks";
+import type { UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { claudeRankingStrategy, parseClaudeUsagePayload } from "@swcstudio/continuum-ai/usage/claude";
+import { claudeResetClearedBlockScopes } from "@swcstudio/continuum-ai/usage/claude-reset";
 
 function limit(id: string, windowId: string, usedFraction: number, resetsAt: number, tier?: string): UsageLimit {
 	return {

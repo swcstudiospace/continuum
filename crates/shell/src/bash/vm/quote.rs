@@ -64,7 +64,7 @@ fn printable_char(ch: &[u8]) -> bool {
 /// above 0x7f is non-printable).
 pub fn ansic_shouldquote(s: &[u8], utf8: bool) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -97,7 +97,7 @@ pub fn ansic(s: &[u8], utf8: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() * 2 + 3);
 	out.extend_from_slice(b"$'");
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

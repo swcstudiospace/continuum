@@ -7,7 +7,7 @@
  * turn is checkpointed into the session's BTW history sidecar, so the TUI and
  * RPC hosts read and continue the same topics.
  */
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import type { AgentSession } from "../../session/agent-session";
 import {
 	type BtwHistoryRecord,
@@ -21,7 +21,7 @@ import { beginBtwTurn, patchLatestBtwTurn, runBtwTurn } from "../../session/btw-
 import { sideTernExe } from "../../tools/side-tern";
 import { cfgBtwTernActions } from "../settings";
 import type { RpcBtwDeltaFrame, RpcBtwHistoryRecord, RpcBtwRecordFrame } from "./rpc-types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type RpcBtwOutputFrame =
 	| RpcBtwDeltaFrame

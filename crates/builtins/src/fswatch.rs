@@ -1,5 +1,5 @@
 //! The `fswatch` builtin: fswatch 1.22's command line and output on the
-//! shared watcher (`omp-xfs`), so it behaves alike wherever the shell runs.
+//! shared watcher (`continuum-xfs`), so it behaves alike wherever the shell runs.
 //!
 //! The watcher delivers batches on a thread of its own, where they are
 //! filtered and formatted; the body only writes what arrives, fires idle
@@ -19,7 +19,7 @@ use std::{
 };
 
 use clap::Parser;
-use omp_xfs::watch::{Backend, Batch, Config, Root, Watcher};
+use continuum_xfs::watch::{Backend, Batch, Config, Root, Watcher};
 
 use self::{
 	options::{EXIT_ERROR, Exit, FilterSpec, Options},
@@ -69,7 +69,7 @@ fn filter_line(line: &str) -> Option<Result<FilterSpec, ()>> {
 	};
 	// Trailing spaces go, unless a backslash escapes them.
 	let mut text = pattern.to_owned();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(text.len() > 1 && text.ends_with(' ')) {
 			return Some(());
 		}
@@ -110,7 +110,7 @@ fn command_filters(options: &Options) -> Vec<FilterSpec> {
 fn canonical(path: &Path) -> PathBuf {
 	let mut below = Vec::new();
 	let mut existing = path;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if let Ok(mut real) = std::fs::canonicalize(existing) {
 			real.extend(below.iter().rev());
 			return Some(real);
@@ -186,7 +186,7 @@ impl Fswatch {
 	) -> Result<(Watcher, Arc<Printer>, flume::Receiver<Report>, flume::Sender<Vec<u8>>), Exit> {
 		let mut filters = command_filters(options);
 		let reading = (options.filter_files.iter(), &mut filters, &mut *host);
-		omp_continuum::drive(reading, |(mut files, filters, host)| async move {
+		continuum_kernel::drive(reading, |(mut files, filters, host)| async move {
 			let Some(file) = files.next() else {
 				return std::ops::ControlFlow::Break(Ok(()));
 			};
@@ -271,7 +271,7 @@ impl Fswatch {
 			.then(|| Duration::try_from_secs_f64(options.latency * 1.1).unwrap_or(Duration::MAX));
 		let mut stdout = host.stdout_writer();
 		let (reports, printer, spare) = (&reports, &printer, &spare);
-		omp_continuum::drive((&mut stdout, host), |(stdout, host)| async move {
+		continuum_kernel::drive((&mut stdout, host), |(stdout, host)| async move {
 			let report = match idle {
 				Some(idle) => match tokio::time::timeout(idle, reports.recv_async()).await {
 					Ok(report) => report,

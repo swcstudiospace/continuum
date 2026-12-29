@@ -69,7 +69,7 @@ document.addEventListener("dragover", event => event.preventDefault());
 document.addEventListener("drop", event => event.preventDefault());
 </script>`;
 
-// A zone that reads the dropped file and leaves the page from a microtask, before omp's drop settles. An about:blank
+// A zone that reads the dropped file and leaves the page from a microtask, before continuum's drop settles. An about:blank
 // navigation needs no network, so it can commit and destroy the page's worlds before the drop's own task runs.
 const navigatingHtml = `<!doctype html>
 <div id="zone" style="padding:16px">Drop to upload</div>
@@ -83,7 +83,7 @@ zone.addEventListener("drop", event => {
 });
 </script>`;
 
-const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-upload-"));
+const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-browser-upload-"));
 await Bun.write(path.join(tempDir, "alpha.txt"), "alpha");
 const { server, url } = serveHtml({ "/navigating": navigatingHtml, "*": html });
 

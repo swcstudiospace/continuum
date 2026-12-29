@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { type SummaryResult, summarizeCodeAsync } from "@oh-my-pi/pi-natives";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { type SummaryResult, summarizeCodeAsync } from "@swcstudio/continuum-natives";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { isMarkdownPath } from "../utils/lang-from-path";
 import type { ToolSession } from "../sdk";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -28,7 +28,7 @@ export function isProseSummaryPath(filePath: string): boolean {
 	return isMarkdownPath(filePath) || path.extname(filePath).toLowerCase() === ".txt";
 }
 
-/** The editor's text of a file, unsaved changes included; `undefined` when omp must read the disk itself. */
+/** The editor's text of a file, unsaved changes included; `undefined` when continuum must read the disk itself. */
 export async function routeReadThroughBridge(session: ToolSession, absolutePath: string): Promise<string | undefined> {
 	const bridge = session.getClientBridge?.();
 	if (!bridge?.capabilities.readTextFile || !bridge.readTextFile) return undefined;

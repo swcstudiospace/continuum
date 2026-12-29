@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { closeLaunchedBrowser, launchHeadlessBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
+import { closeLaunchedBrowser, launchHeadlessBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
 import type { Browser, Page } from "puppeteer-core";
 import {
 	getSourcePuppeteerURLIfAvailable,

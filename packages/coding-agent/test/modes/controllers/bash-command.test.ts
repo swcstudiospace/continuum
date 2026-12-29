@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { BashPtyOptions, BashResult } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/contract";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { BashPtyOptions, BashResult } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/contract";
 import { printRows } from "../../../src/ui/print-rows";
 import "../../../src/ui/styles/transcript/exec-run";
 import { type ExecRun, ExecRunBlock } from "../../../src/ui/transcript/exec-run";
@@ -122,7 +122,7 @@ function createCwdContext(sourceDir: string, options: { streaming?: boolean; sho
 
 /** Runs `body` with a temp source directory holding a `child` directory. */
 async function withDirs(body: (sourceDir: string, childDir: string) => Promise<void>): Promise<void> {
-	const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-bash-cd-"));
+	const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-bash-cd-"));
 	const childDir = path.join(sourceDir, "child");
 	await fs.mkdir(childDir);
 	try {

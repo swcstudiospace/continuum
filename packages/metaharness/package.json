@@ -1,7 +1,7 @@
 {
   "type": "module",
   "private": true,
-  "name": "@oh-my-pi/pi-metaharness",
+  "name": "@swcstudio/continuum-metaharness",
   "version": "0.0.1",
   "description": "Unified benchmark runners plus Harbor run storage, REST/SSE APIs, and a live web dashboard",
   "homepage": "https://github.com/swcstudiospace/continuum",
@@ -32,14 +32,14 @@
     "bench:compaction": "bun src/compaction/cli.ts"
   },
   "dependencies": {
-    "@oh-my-pi/pi-agent-core": "catalog:",
-    "@oh-my-pi/pi-ai": "catalog:",
-    "@oh-my-pi/pi-catalog": "catalog:",
-    "@oh-my-pi/pi-coding-agent": "catalog:",
-    "@oh-my-pi/pi-continuum": "catalog:",
-    "@oh-my-pi/pi-natives": "catalog:",
-    "@oh-my-pi/pi-utils": "catalog:",
-    "@oh-my-pi/typescript-edit-benchmark": "workspace:*",
+    "@swcstudio/continuum-agent-core": "catalog:",
+    "@swcstudio/continuum-ai": "catalog:",
+    "@swcstudio/continuum-catalog": "catalog:",
+    "@swcstudio/continuum-coding-agent": "catalog:",
+    "@swcstudio/continuum-kernel": "catalog:",
+    "@swcstudio/continuum-natives": "catalog:",
+    "@swcstudio/continuum-utils": "catalog:",
+    "@swcstudio/continuum-typescript-edit-benchmark": "workspace:*",
     "e2b": "2.67.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

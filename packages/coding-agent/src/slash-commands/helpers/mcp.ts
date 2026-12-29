@@ -1,4 +1,4 @@
-import { errorMessage, getMCPConfigPath, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, getMCPConfigPath, logger } from "@swcstudio/continuum-utils";
 import { connectToServer, disconnectServer, listPrompts, listResources, listTools } from "../../mcp/client";
 import { isMcpServerEnabled, mcpServerOverrideLists } from "../../mcp/config";
 import {
@@ -31,7 +31,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface ParsedMcpAddArgs {
 	name?: string;
@@ -329,7 +329,7 @@ const RECONNECT_SUFFIX = {
  * `mcp/oauth-reauth.ts` (same browser flow, client-credential assembly, and
  * persistence policy as the TUI) presented as plain text.
  *
- * omp usually runs on the user's machine when driven over ACP, so opening the
+ * continuum usually runs on the user's machine when driven over ACP, so opening the
  * browser works like the TUI. No clipboard copy (OSC 52 would corrupt the ACP
  * JSON-RPC stream on stdout) and no manual-code input (ACP has no composer), so
  * the redirect must reach this machine's local callback server.

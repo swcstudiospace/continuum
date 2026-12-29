@@ -1,5 +1,5 @@
 import { literalOpeners } from "./markup";
-import { parseJsonWithRepair } from "@oh-my-pi/pi-utils";
+import { parseJsonWithRepair } from "@swcstudio/continuum-utils";
 import type { Message, ToolCall } from "../types";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 import { asRecord, mintToolCallId, parseCompleteToolName, scanToOpener } from "./coercion";
@@ -14,7 +14,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const TOOL_OPEN = "<tool_call>";
 const TOOL_CLOSE = "</tool_call>";

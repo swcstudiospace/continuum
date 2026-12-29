@@ -10,7 +10,7 @@
 import type { TitleIcons } from "./title-settings";
 import { normalizeGeneratedTitle } from "../tiny/text";
 import { canonicalNerdFontName, nerdFontGlyph } from "./nerd-font-glyphs";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The card that heads a card-form title. */
 export interface TitleCard {

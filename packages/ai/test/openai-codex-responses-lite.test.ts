@@ -5,15 +5,15 @@ import {
 	moveCodexInstructionsToInput,
 	transformRequestBody,
 	withCodexRoutingFieldsFirst,
-} from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
+} from "@swcstudio/continuum-ai/providers/openai-codex/request-transformer";
 import {
 	buildTransformedCodexRequestBody,
 	convertCodexResponsesMessages,
 	type OpenAICodexResponsesOptions,
 	streamOpenAICodexResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { resetOpenAICodexHistoryAfterCompaction } from "@oh-my-pi/pi-ai/providers/openai-codex-state";
-import { configureCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { resetOpenAICodexHistoryAfterCompaction } from "@swcstudio/continuum-ai/providers/openai-codex-state";
+import { configureCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
 import type {
 	AssistantMessageEvent,
 	CodexCompactionRequestContext,
@@ -21,9 +21,9 @@ import type {
 	Model,
 	ModelSpec,
 	ProviderSessionState,
-} from "@oh-my-pi/pi-ai/types";
-import { isOpenAIResponsesProgressEvent } from "@oh-my-pi/pi-ai/utils/websocket";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/types";
+import { isOpenAIResponsesProgressEvent } from "@swcstudio/continuum-ai/utils/websocket";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { createCodexModel } from "./helpers";
 import {
 	captureFetch,
@@ -274,17 +274,17 @@ describe("openai-codex Responses Lite input shaping", () => {
 	});
 
 	it("defaults normal inference to full Responses and keeps explicit options above the environment", async () => {
-		const previous = Bun.env.PI_CODEX_RESPONSES_LITE;
+		const previous = Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
 		const model = createCodexModel("gpt-5.6-terra", { useResponsesLite: true });
 		const transform = (options: CodexRequestOptions) =>
 			transformRequestBody({ model: model.id, instructions: "sys" }, model, options);
 		try {
-			delete Bun.env.PI_CODEX_RESPONSES_LITE;
+			delete Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
 			const defaultRequest = await transform({});
 			expect(defaultRequest.input?.[0]).toEqual(baseInstructions("sys"));
 			expect(defaultRequest.input?.some(item => item.type === "additional_tools")).toBe(false);
 
-			Bun.env.PI_CODEX_RESPONSES_LITE = "true";
+			Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "true";
 			const envOptIn = await transform({});
 			expect(envOptIn.instructions).toBeUndefined();
 			expect(envOptIn.input?.[0]?.type).toBe("additional_tools");
@@ -293,8 +293,8 @@ describe("openai-codex Responses Lite input shaping", () => {
 			expect(explicitOptOut.input?.[0]).toEqual(baseInstructions("sys"));
 			expect(explicitOptOut.input?.some(item => item.type === "additional_tools")).toBe(false);
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_CODEX_RESPONSES_LITE;
-			else Bun.env.PI_CODEX_RESPONSES_LITE = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+			else Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = previous;
 		}
 	});
 });
@@ -577,12 +577,12 @@ describe("openai-codex concurrent reasoning summaries", () => {
 	// Sequential-cutoff delivery is opt-in (it cancels in-flight summary sections).
 	let previousConcurrent: string | undefined;
 	beforeEach(() => {
-		previousConcurrent = Bun.env.PI_CODEX_CONCURRENT_SUMMARIES;
-		Bun.env.PI_CODEX_CONCURRENT_SUMMARIES = "1";
+		previousConcurrent = Bun.env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES;
+		Bun.env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES = "1";
 	});
 	afterEach(() => {
-		if (previousConcurrent === undefined) delete Bun.env.PI_CODEX_CONCURRENT_SUMMARIES;
-		else Bun.env.PI_CODEX_CONCURRENT_SUMMARIES = previousConcurrent;
+		if (previousConcurrent === undefined) delete Bun.env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES;
+		else Bun.env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES = previousConcurrent;
 	});
 
 	const summaryOptions = { reasoning: "medium", reasoningSummary: "detailed" } as const;
@@ -642,7 +642,7 @@ describe("openai-codex concurrent reasoning summaries", () => {
 		expect((await transform(legacy, summaryRequest)).stream_options).toBeUndefined();
 
 		// Opted out: the summary is still requested, only the delivery mode drops.
-		delete Bun.env.PI_CODEX_CONCURRENT_SUMMARIES;
+		delete Bun.env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES;
 		const optedOut = await transform(terra, summaryRequest);
 		expect(optedOut.stream_options).toBeUndefined();
 		expect(optedOut.reasoning?.summary).toBe("detailed");

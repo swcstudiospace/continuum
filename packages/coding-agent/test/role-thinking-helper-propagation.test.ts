@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import * as ai from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { generateCommitMessage } from "@oh-my-pi/pi-coding-agent/utils/commit-message-generator";
-import { generateSessionTitle } from "@oh-my-pi/pi-coding-agent/utils/title-generator";
+import * as ai from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { generateCommitMessage } from "@swcstudio/continuum-coding-agent/utils/commit-message-generator";
+import { generateSessionTitle } from "@swcstudio/continuum-coding-agent/utils/title-generator";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { getTestModel } from "./helpers/model-fixtures";
 

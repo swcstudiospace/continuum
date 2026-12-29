@@ -43,7 +43,7 @@ describe("Python runner request dispatch", () => {
 		await using runner = spawnRunner();
 		const status = async (id: string, code: string) => (await runner.cell(id, code)).at(-1)?.status;
 		expect(
-			await status("setup", "def sh(command):\n    return command.upper()\n__omp_register_sync_helpers(sh)"),
+			await status("setup", "def sh(command):\n    return command.upper()\n__continuum_register_sync_helpers(sh)"),
 		).toBe("ok");
 		// JS-style `await sh(...)` used to raise "'str' object can't be awaited".
 		expect(await status("awaited", 'assert await sh("ok") == "OK"')).toBe("ok");
@@ -80,7 +80,7 @@ describe("Python runner request dispatch", () => {
 			"from types import SimpleNamespace",
 			"seed = 41",
 			"gate = threading.Event()",
-			"__omp_tools__ = {'release': SimpleNamespace(fn=lambda: gate.set())}",
+			"__continuum_tools__ = {'release': SimpleNamespace(fn=lambda: gate.set())}",
 		].join("\n");
 		expect((await runner.cell("setup", setupCode)).at(-1)?.status).toBe("ok");
 
@@ -96,7 +96,7 @@ describe("Python runner request dispatch", () => {
 		runner.send({ id: "aborted", code: "seed = 0" });
 		runner.send({ id: "aborted", type: "interrupt" });
 		// A NUL byte makes `os.chdir` raise ValueError: a setup error (a missing cwd only warns).
-		runner.send({ id: "setup-err", code: "seed = 0", cwd: "/tmp/omp\u0000setup-err" });
+		runner.send({ id: "setup-err", code: "seed = 0", cwd: "/tmp/continuum\u0000setup-err" });
 		runner.send({ id: "setup-err", type: "interrupt" });
 		runner.send({ id: "release", type: "tool", op: "call", name: "release", args: {} });
 
@@ -128,9 +128,9 @@ describe("Python runner request dispatch", () => {
 
 	it("runs a cell whose session cwd no longer exists, with a warning", async () => {
 		await using runner = spawnRunner();
-		const frames = await runner.cell("gone", "print('ran')", { cwd: "/nonexistent/omp-missing-cwd" });
+		const frames = await runner.cell("gone", "print('ran')", { cwd: "/nonexistent/continuum-missing-cwd" });
 		expect(frames.find(frame => frame.type === "stderr")?.data).toContain(
-			"session cwd /nonexistent/omp-missing-cwd is unavailable",
+			"session cwd /nonexistent/continuum-missing-cwd is unavailable",
 		);
 		expect(stdoutOf(frames)).toContain("ran");
 		expect(frames.at(-1)).toMatchObject({ type: "done", status: "ok" });

@@ -62,12 +62,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 				let mut words = Vec::new();
 				let mut line = quoted.location.line;
 				let mut at = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at < quoted.bytes.len()) {
 						return Some(());
 					}
 					let start = at;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(quoted.bytes.get(at).is_some_and(|b| !b.is_ascii_whitespace())) {
 							return Some(());
 						} at += 1;
@@ -80,7 +80,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 							kind: ExprKind::String(self.pstr(&quoted.bytes[start..at])),
 						});
 					}
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(quoted.bytes.get(at).is_some_and(u8::is_ascii_whitespace)) {
 							return Some(());
 						}
@@ -231,7 +231,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		};
 		let tr = matches!(builtin, Builtin::Tr | Builtin::Y);
 		let mut modifiers = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.lex.source.get(self.lex.pos) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match self.lex.source.get(self.lex.pos) {
 			Some(&b) => {
 			if !b.is_ascii_alphabetic() { return Some(std::ops::ControlFlow::Continue(())); }
 			if !allowed.contains(&b) {
@@ -308,7 +308,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let mut bodies: Option<(usize, usize)> = None;
 		// Open `\U \L \F \Q` scopes; under `\Q` a pattern's `(?{` is quoted text, not code.
 		let mut case_scopes: Vec<CaseChange> = Vec::new();
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			let Some(&b) = bytes.get(at) else { return Ok(std::ops::ControlFlow::Break(())) };
 			if let Some((from, to)) = bodies && at >= from {
 				bodies = None;
@@ -502,7 +502,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let mut selected = matches!(&expr.kind, ExprKind::Select(..));
 		// Each subscript consumes the expression and hands back the longer one.
 		let mut pending = Some(expr);
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			let at = self.lex.pos;
 			let tail = source.get(at..).unwrap_or_default();
 			if let Some(rest) = tail.strip_prefix(b"->") {
@@ -569,7 +569,7 @@ fn add_lines(line: u32, bytes: &[u8]) -> u32 {
 fn collapse_backslashes(bytes: &[u8]) -> Vec<u8> {
 	let mut result = Vec::with_capacity(bytes.len());
 	let mut at = 0;
-	omp_continuum::unfold(|| match bytes.get(at) {
+	continuum_kernel::unfold(|| match bytes.get(at) {
 		Some(&b) => {
 		result.push(b);
 		at += if b == b'\\' && bytes.get(at + 1) == Some(&b'\\') { 2 } else { 1 };
@@ -581,7 +581,7 @@ fn collapse_backslashes(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn regex_comment_end(bytes: &[u8], mut at: usize) -> usize {
-	omp_continuum::unfold(|| match bytes.get(at) {
+	continuum_kernel::unfold(|| match bytes.get(at) {
 		Some(&b) => {
 		at += 1;
 		if b == b')' { return Some(()); }
@@ -652,7 +652,7 @@ impl PatternContext<'_> {
 		let mut seen = [0i32; 256];
 		let mut un_char: u8 = 255;
 		let mut i = start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < end) {
 				return Some(());
 			}
@@ -678,7 +678,7 @@ impl PatternContext<'_> {
 					else if b"rnftbxcav".contains(&next) { weight += 40; }
 					else if next.is_ascii_digit() {
 						weight += 40;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(b(i + 1).is_ascii_digit()) {
 								return Some(());
 							} i += 1;
@@ -697,7 +697,7 @@ impl PatternContext<'_> {
 						&& un_char.is_ascii_alphabetic() && b(i + 1).is_ascii_alphabetic()
 					{
 						let word = i;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(b(i).is_ascii_alphabetic()) {
 								return Some(());
 							} i += 1;
@@ -781,7 +781,7 @@ fn braced_escape(src: &[u8], begin: usize, radix: u32) -> Result<(u32, usize), S
 fn escape_digits(digits: &[u8], radix: u32, limit: usize) -> Option<(u32, usize)> {
 	let mut value = 0u32;
 	let mut n = 0;
-	let _ = omp_continuum::try_each(digits.iter().take(limit), |&b| -> Option<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(digits.iter().take(limit), |&b| -> Option<std::ops::ControlFlow<_>> {
 		if b == b'_' && limit == usize::MAX { n += 1; return Some(std::ops::ControlFlow::Continue(())); }
 		let Some(d) = char::from(b).to_digit(radix) else { return Some(std::ops::ControlFlow::Break(())); };
 		value = value.checked_mul(radix)?.checked_add(d)?;

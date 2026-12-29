@@ -1,6 +1,6 @@
-/** Editor surroundings: extension widget lines (`omp.widget.line`) and the editor gap (`omp.editor-gap`). */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+/** Editor surroundings: extension widget lines (`continuum.widget.line`) and the editor gap (`continuum.editor-gap`). */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import { paddedText, termOf } from "../messages/fill";
 
 function paintWidgetLine(node: UiNode, cx: PaintContext): Block {
@@ -16,5 +16,5 @@ function paintEditorGap(node: UiNode): Block {
 	return open?.() === false ? EMPTY_BLOCK : { rows: [""] };
 }
 
-defineRolePainter("text", "omp.widget.line", paintWidgetLine);
-defineRolePainter("col", "omp.editor-gap", paintEditorGap);
+defineRolePainter("text", "continuum.widget.line", paintWidgetLine);
+defineRolePainter("col", "continuum.editor-gap", paintEditorGap);

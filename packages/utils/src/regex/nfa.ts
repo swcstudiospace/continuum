@@ -25,7 +25,7 @@ import {
 	wordUnitSet,
 } from "./alphabet";
 import type { AssertKind, ParsedPattern, RegexNode } from "./parse";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Node kinds. */
 export const CHAR = 0;

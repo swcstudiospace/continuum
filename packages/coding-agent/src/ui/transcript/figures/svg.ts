@@ -7,10 +7,10 @@
  * terminal's device pixels per px, and padded with transparency to whole
  * cells so a terminal places it 1:1.
  */
-import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { oklabDistance, relativeLuminance } from "@oh-my-pi/pi-utils";
+import { rasterizeSvg } from "@swcstudio/continuum-natives";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { oklabDistance, relativeLuminance } from "@swcstudio/continuum-utils";
 import { accentAtHue } from "../../theme/accent-hue";
 import {
 	type Break,
@@ -21,7 +21,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** CSS px per terminal row. */
 export const PX_PER_ROW = 16;
@@ -191,7 +191,7 @@ const SERIES_MIN_DISTANCE = 0.1;
 /** Hues, evenly spaced, that derived series colors are tried at when the theme's own colors run out. */
 const DERIVED_HUES = 24;
 
-const kPalette = Symbol("omp.figure-palette");
+const kPalette = Symbol("continuum.figure-palette");
 
 /** The theme colors figure tokens (`var(--name)`) stand for, resolved once per theme. */
 export function figurePalette(theme: Theme): Readonly<Record<string, string>> {

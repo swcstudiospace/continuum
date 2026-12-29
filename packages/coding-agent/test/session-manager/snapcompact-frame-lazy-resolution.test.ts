@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as blobStore from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { getAgentDir, getBlobsDir, setAgentDir } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as blobStore from "@swcstudio/continuum-coding-agent/session/blob-store";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { getAgentDir, getBlobsDir, setAgentDir } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 
 import { makeAssistantMessage } from "./helpers";
 
@@ -41,18 +41,18 @@ function imageDataIn(value: unknown, found: string[] = []): string[] {
 describe("lazy snapcompact frame resolution", () => {
 	let tempDir: string;
 	const originalAgentDir = getAgentDir();
-	const originalAgentEnv = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
 
 	beforeEach(() => {
-		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-lazy-frames-"));
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-lazy-frames-"));
 		setAgentDir(path.join(tempDir, "agent"));
 	});
 
 	afterEach(() => {
 		vi.restoreAllMocks();
 		setAgentDir(originalAgentDir);
-		if (originalAgentEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalAgentEnv;
+		if (originalAgentEnv === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
+		else process.env.CONTINUUM_CODING_AGENT_DIR = originalAgentEnv;
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 

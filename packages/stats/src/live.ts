@@ -15,13 +15,13 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getSessionsDir, hasFsCode, isEacces, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { getSessionsDir, hasFsCode, isEacces, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { statSessionFiles, syncAllSessions } from "./aggregator";
 import { getDataVersion, getFileMtimes, initDb } from "./db";
 import { isExcludedTranscriptPath } from "./parser";
 import { getRollupStatus, refreshRollups } from "./rollup";
 import type { LiveStatus, LiveSyncStatus } from "./shared-types";
-import { drain, each } from "@oh-my-pi/pi-continuum/unfold";
+import { drain, each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Wait this long after the last transcript write before syncing it. */
 const WATCH_DEBOUNCE_MS = 800;
@@ -40,7 +40,7 @@ const VERSION_THROTTLE_MS = 1000;
  * otherwise spend most of its time serving refetches; the held-back bump lands when the sync ends.
  */
 const SYNCING_VERSION_THROTTLE_MS = 15_000;
-/** Delay before retrying a failed sync (typically a lock held by another omp process) or a transcript one skipped. */
+/** Delay before retrying a failed sync (typically a lock held by another continuum process) or a transcript one skipped. */
 const SYNC_RETRY_MS = 10_000;
 /** Minimum spacing of progress-only status events. */
 const PROGRESS_THROTTLE_MS = 150;
@@ -214,7 +214,7 @@ export class StatsLive {
 		} catch (error) {
 			logger.warn("Stats live sync failed", { error: String(error) });
 			this.#sync = { ...this.#sync, phase: "error", error: error instanceof Error ? error.message : String(error) };
-			// Usually lock contention with another omp process writing the same
+			// Usually lock contention with another continuum process writing the same
 			// database; committed batches are kept, so a retry resumes where it stopped.
 			if (this.#started) {
 				clearTimeout(this.#retryTimer ?? undefined);

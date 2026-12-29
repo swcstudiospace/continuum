@@ -1,8 +1,11 @@
 import { Database, type Statement } from "bun:sqlite";
 import { expect, it, spyOn } from "bun:test";
-import { resetEmbeddingProviderForTests, setEmbeddingProviderForTests } from "@oh-my-pi/pi-mnemopi/core/embeddings";
-import { Mnemopi } from "@oh-my-pi/pi-mnemopi/core/memory";
-import { currentLoopPhase, TempDir } from "@oh-my-pi/pi-utils";
+import {
+	resetEmbeddingProviderForTests,
+	setEmbeddingProviderForTests,
+} from "@swcstudio/continuum-mnemopi/core/embeddings";
+import { Mnemopi } from "@swcstudio/continuum-mnemopi/core/memory";
+import { currentLoopPhase, TempDir } from "@swcstudio/continuum-utils";
 import { environment, owned } from "./helpers/Umnemopi1";
 
 function watchSql() {

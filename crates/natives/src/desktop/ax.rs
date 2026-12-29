@@ -562,7 +562,7 @@ impl AxRegistry {
 	}
 
 	fn trim_to(&mut self, cap: usize) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.entries.len() <= cap {
 				return Some(());
 			}
@@ -946,7 +946,7 @@ fn walk_raw_with(
 		Writable::Unmarked
 	};
 	let mut children = Vec::new();
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		IntoIterator::into_iter(child_handles),
 		|child| -> CoreResult<std::ops::ControlFlow<_>> {
 			if let Some(child) = walk_raw_with(backend, child, depth + 1, in_web, state, read)? {
@@ -1621,7 +1621,7 @@ pub(super) fn structural_read(
 		.into_iter()
 		.map(|node| (node, None, 0))
 		.collect::<Vec<_>>();
-	if omp_continuum::try_unfold(
+	if continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match stack.pop() {
 				Some((node, parent, index)) => {
@@ -1763,7 +1763,7 @@ pub(super) fn query(
 	let limit = query.limit.unwrap_or(100).min(5_000) as usize;
 	let mut matched = Vec::new();
 	let mut stack = vec![tree];
-	omp_continuum::unfold(|| match stack.pop() {
+	continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			stack.extend(node.children.into_iter().rev());
 			let contains = |actual: Option<&str>, expected: Option<&String>| {
@@ -1888,7 +1888,7 @@ impl ReadIdentities {
 		let mut seen = HashSet::new();
 		let mut shared = HashSet::new();
 		let mut stack: Vec<_> = tree.into_iter().collect();
-		omp_continuum::unfold(|| match stack.pop() {
+		continuum_kernel::unfold(|| match stack.pop() {
 			Some(node) => {
 				stack.extend(&node.children);
 				if let Some(identity) = node.props.identity
@@ -1964,7 +1964,7 @@ fn row_print(row: &WalkNode) -> Option<u64> {
 fn rows_of(tree: &WalkNode) -> Vec<(&WalkNode, Option<u64>)> {
 	let mut rows = Vec::new();
 	let mut stack = vec![tree];
-	omp_continuum::unfold(|| match stack.pop() {
+	continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			if node.props.role == ROW {
 				rows.push((node, row_print(node)));
@@ -1983,7 +1983,7 @@ fn row_reading(row: &WalkNode) -> String {
 	let mut text = String::new();
 	let mut stack = vec![row];
 	let mut fields = 0;
-	if omp_continuum::unfold(|| match stack.pop() {
+	if continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			stack.extend(node.children.iter().rev());
 			if IntoIterator::into_iter(
@@ -2196,7 +2196,7 @@ pub fn refind_in(
 	};
 	let mut matches = Vec::new();
 	let mut stack: Vec<_> = tree.into_iter().collect();
-	omp_continuum::unfold(|| match stack.pop() {
+	continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			stack.extend(node.children);
 			if node.props.identity == Some(proof.identity) {
@@ -2243,7 +2243,7 @@ pub fn find_read_as(
 	let tree = walk_raw(backend, root, 0, false, &mut state)?;
 	let mut matches = Vec::new();
 	let mut stack: Vec<_> = tree.into_iter().collect();
-	omp_continuum::unfold(|| match stack.pop() {
+	continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			stack.extend(node.children);
 			// Identity-only failures do not hide a definite role/label match.
@@ -2489,7 +2489,7 @@ pub(super) fn connection_screen(
 		.rev()
 		.map(|h| (h, 1, None))
 		.collect();
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !(nodes.len() < 64) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

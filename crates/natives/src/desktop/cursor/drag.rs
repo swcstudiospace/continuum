@@ -154,7 +154,7 @@ impl Ramp {
 		Self(std::array::from_fn(|n| {
 			let u = n as f64 / 31.0;
 			let mut i = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < at.len() - 2 && u > at[i + 1]) {
 					return Some(());
 				}
@@ -596,7 +596,7 @@ impl Drag {
 
 	/// Drop corners whose whole segment lies past the trail's reach or life.
 	fn prune(&mut self, head: f64, now: Instant, reach: f64) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(next) = self.path.get(1)
 				&& next.arrived <= now
 				&& (now - next.arrived > LIFE || head - next.s > reach)

@@ -1,9 +1,9 @@
 // #19456: quota reports need the durable row ID for the session that actually consumed quota.
 import { afterEach, expect, it, vi } from "bun:test";
-import { AuthStorage, type StoredAuthCredential } from "@oh-my-pi/pi-ai/auth-storage";
-import type { UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { claudeUsageProvider } from "@oh-my-pi/pi-ai/usage/claude";
-import { logger } from "@oh-my-pi/pi-utils";
+import { AuthStorage, type StoredAuthCredential } from "@swcstudio/continuum-ai/auth-storage";
+import type { UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { claudeUsageProvider } from "@swcstudio/continuum-ai/usage/claude";
+import { logger } from "@swcstudio/continuum-utils";
 import { withEnv } from "./helpers";
 import { oauthCredential, seededAuthStore } from "./helpers/uai1";
 

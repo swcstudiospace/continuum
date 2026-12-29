@@ -1,5 +1,5 @@
 import { type ActNode, lineIndent, nestIndentedLines } from "../act/candidates";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Roles a user operates directly; the snapshot's `interactive` filter keeps these and the path to them. */
 export const INTERACTIVE_ROLES: Readonly<Record<string, true>> = Object.fromEntries(

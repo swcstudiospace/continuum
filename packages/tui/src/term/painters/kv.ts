@@ -3,11 +3,11 @@
  * the widest key and wraps each value beside its key; `inline` flows
  * `key value` pairs separated by ` · `, wrapping between pairs.
  */
-import type { TspKvProps } from "@oh-my-pi/pi-wire";
+import type { TspKvProps } from "@swcstudio/continuum-wire";
 import { visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { styledText } from "./layout";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Keys never take more than this share of the row in a grid. */
 const MAX_KEY_SHARE = 0.4;

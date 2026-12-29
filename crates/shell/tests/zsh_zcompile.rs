@@ -2,7 +2,7 @@
 //! 5.9 itself: every file of a corpus compiled by both gives the same dump
 //! (padding aside: zsh writes heap garbage after each program's strings)
 //! or the same failure, messages included. The corpus is zsh's own
-//! `Functions` and `Completion` trees (`$PI_ZSH_SRC`, default
+//! `Functions` and `Completion` trees (`$CONTINUUM_ZSH_SRC`, default
 //! `/work/.ref/zsh-5.9`) and the `*.zsh`/`*.zsh-theme` files of
 //! `~/powerlevel10k` and `~/.oh-my-zsh`, whichever exist. Every test is
 //! skipped (passes without checking) when `/bin/zsh` is not zsh 5.9.
@@ -105,7 +105,7 @@ fn corpus() -> Vec<String> {
 			}
 		}
 	}
-	let src = std::env::var("PI_ZSH_SRC").unwrap_or_else(|_| "/work/.ref/zsh-5.9".into());
+	let src = std::env::var("CONTINUUM_ZSH_SRC").unwrap_or_else(|_| "/work/.ref/zsh-5.9".into());
 	let mut files = Vec::new();
 	for sub in ["Functions", "Completion"] {
 		walk(&Path::new(&src).join(sub), &|_| true, &mut files);

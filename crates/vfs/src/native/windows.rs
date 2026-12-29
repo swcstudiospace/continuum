@@ -413,7 +413,7 @@ pub(crate) fn stat_fs(path: &Path) -> io::Result<StatFs> {
 
 pub(crate) fn fstat_fs(file: &fs::File) -> io::Result<StatFs> {
 	let mut buf = vec![0u16; MAX_PATH as usize + 1];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: `file` owns a valid handle; `buf` is writable for its length.
 		let len = unsafe {
 			GetFinalPathNameByHandleW(

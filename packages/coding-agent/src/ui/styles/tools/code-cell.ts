@@ -4,13 +4,13 @@
  * the cell's language icon, status, `[i/n]` index and title, tinted by state.
  * Shared by the read and eval looks.
  */
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode } from "@swcstudio/continuum-tui/text/highlight";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { expandHint, frameInner, frameRows, hangingWrap, statusIcon } from "./frame";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A cell's state. */
 export type CellStatus = "pending" | "running" | "warning" | "complete" | "error";

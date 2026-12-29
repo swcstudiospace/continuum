@@ -1,4 +1,4 @@
-import { unsetEnv } from "@oh-my-pi/pi-utils/unset-env";
+import { unsetEnv } from "@swcstudio/continuum-utils/unset-env";
 
 /** Environment variable carrying the per-terminal OSC 7577 token. */
 export const OSC_7577_TOKEN_ENV = "OSC7577_TOKEN";
@@ -25,7 +25,7 @@ export function captureProgramResumeToken(): string | undefined {
 
 /**
  * Returns the captured OSC 7577 token solely so an in-place `/restart` can
- * pass it to the replacement omp process sharing the same PTY.
+ * pass it to the replacement continuum process sharing the same PTY.
  */
 export function getProgramResumeToken(): string | undefined {
 	return token;

@@ -237,7 +237,7 @@ pub(crate) fn match_file(
 		let flength = sums.flength.min(len).max(0);
 		if sums.append_mode == 2 {
 			let mut j = CHUNK_SIZE as i64;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				if !(j < flength) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -268,7 +268,7 @@ pub(crate) fn match_file(
 		}
 	} else {
 		let mut j = m.last_match + CHUNK_SIZE as i64;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(j < len) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -377,7 +377,7 @@ impl Matcher<'_, '_> {
 
 	fn digest_span(&mut self, from: i64, n: i64) -> Result<(), RsyncError> {
 		let mut done = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(done < n) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -457,7 +457,7 @@ impl Matcher<'_, '_> {
 		}
 		let mut sum2 = [0u8; MAX_CSUM_LEN];
 		let mut steps: u32 = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			steps = steps.wrapping_add(1);
 			if steps.is_multiple_of(CANCEL_STRIDE) {
 				self.ctx.check_cancel()?;
@@ -478,7 +478,7 @@ impl Matcher<'_, '_> {
 				let mut done_csum2 = false;
 				let mut chain_len = 0u32;
 				let mut prev = Link::Head(bucket);
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 					if !(i >= 0) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -520,7 +520,7 @@ impl Matcher<'_, '_> {
 					}
 
 					if updating {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(aligned_offset < offset) {
 								return Some(());
 							}
@@ -699,7 +699,7 @@ impl<'d> Window<'d> {
 		// Skip (read and discard) data below the floor that was never needed.
 		if self.end() < self.floor {
 			let mut scratch = vec![0u8; self.read_size.min((self.floor - self.end()) as usize)];
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				if !(self.start < self.floor) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -718,7 +718,7 @@ impl<'d> Window<'d> {
 		let old = self.buf.len();
 		self.buf.resize(old + need, 0);
 		let mut got = old;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(got < old + need) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -740,7 +740,7 @@ impl<'d> Window<'d> {
 		if self.eof_fill || buf.is_empty() {
 			return Ok(0);
 		}
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			match self.src.read(buf) {
 				Ok(0) => {
 					self.status.get_or_insert_with(enodata);

@@ -1,7 +1,10 @@
 import { afterEach, expect, test, vi } from "bun:test";
-import * as natives from "@oh-my-pi/pi-natives";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
+import * as natives from "@swcstudio/continuum-natives";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
 
 afterEach(() => {
 	vi.restoreAllMocks();

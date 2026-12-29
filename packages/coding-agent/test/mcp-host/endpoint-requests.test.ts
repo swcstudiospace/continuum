@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createMCPJsonRpcError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import { MCP_NO_STORE, MCP_STALE_OK, mcpIdentity, OmpMeta } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import type { McpEndpoint } from "@oh-my-pi/pi-coding-agent/mcp/host/endpoint";
-import { cacheParamsKey, McpStore } from "@oh-my-pi/pi-coding-agent/mcp/host/store";
-import { MCPMeta } from "@oh-my-pi/pi-coding-agent/mcp/protocol";
+import { createMCPJsonRpcError } from "@swcstudio/continuum-coding-agent/mcp/errors";
+import {
+	MCP_NO_STORE,
+	MCP_STALE_OK,
+	mcpIdentity,
+	ContinuumMeta,
+} from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import type { McpEndpoint } from "@swcstudio/continuum-coding-agent/mcp/host/endpoint";
+import { cacheParamsKey, McpStore } from "@swcstudio/continuum-coding-agent/mcp/host/store";
+import { MCPMeta } from "@swcstudio/continuum-coding-agent/mcp/protocol";
 import { attachLink, ScriptedUpstreams, scriptedEndpoint, stdioSpec, type TestLink, until } from "./scripted";
 
-const STALE_OK = { [OmpMeta.cache]: MCP_STALE_OK };
+const STALE_OK = { [ContinuumMeta.cache]: MCP_STALE_OK };
 const IDENTITY = mcpIdentity(stdioSpec("scripted"));
 const LIST_CHANGED = { _meta: { [MCPMeta.subscriptionId]: "sub" } };
 
@@ -57,14 +62,14 @@ describe("McpEndpoint requests", () => {
 		expect(endpoint.pids()).toEqual([pid]);
 	});
 
-	it("sends upstream neither the link's progress token nor omp keys, and keeps the rest of _meta", async () => {
+	it("sends upstream neither the link's progress token nor continuum keys, and keeps the rest of _meta", async () => {
 		const link = attachLink(endpoint);
 		await link.call(1, "tools/call", { name: "alpha" }, { progressToken: 7, ...STALE_OK, traceparent: "00-ab" });
 		const sent = upstreams.last.calls.find(call => call.method === "tools/call");
 		const meta = sent?.params._meta;
 		expect(meta).toMatchObject({ traceparent: "00-ab", [MCPMeta.protocolVersion]: "2026-07-28" });
 		expect(meta).not.toHaveProperty("progressToken");
-		expect(meta).not.toHaveProperty(OmpMeta.cache);
+		expect(meta).not.toHaveProperty(ContinuumMeta.cache);
 	});
 
 	it("rejects a request without the required _meta and one for another protocol revision", async () => {
@@ -91,14 +96,14 @@ describe("McpEndpoint requests", () => {
 		link.request("sub", "subscriptions/listen", { notifications: { toolsListChanged: true } });
 
 		const stale = await link.call(1, "tools/list", {}, STALE_OK);
-		expect(stale).toMatchObject({ result: { tools: [{ name: "old" }], _meta: { [OmpMeta.stale]: true } } });
+		expect(stale).toMatchObject({ result: { tools: [{ name: "old" }], _meta: { [ContinuumMeta.stale]: true } } });
 		expect(upstreams.peers).toHaveLength(0);
 
 		gate.resolve();
 		expect((await listChanged(link)).params).toEqual(LIST_CHANGED);
 		const fresh = await link.call(2, "tools/list", {}, STALE_OK);
 		expect(fresh).toMatchObject({ result: { tools: [{ name: "alpha" }] } });
-		expect(fresh).not.toHaveProperty(["result", "_meta", OmpMeta.stale]);
+		expect(fresh).not.toHaveProperty(["result", "_meta", ContinuumMeta.stale]);
 	});
 
 	it("refetches a stale list before answering when the request carries no stale-ok hint", async () => {
@@ -232,10 +237,10 @@ describe("McpEndpoint requests", () => {
 				: undefined;
 		const link = attachLink(endpoint);
 
-		const live = await link.call(1, "resources/read", { uri: "file:///a" }, { [OmpMeta.cache]: MCP_NO_STORE });
+		const live = await link.call(1, "resources/read", { uri: "file:///a" }, { [ContinuumMeta.cache]: MCP_NO_STORE });
 		expect(live).toMatchObject({ result: { contents: [{ text: "live" }] } });
 		const sent = upstreams.last.calls.find(call => call.method === "resources/read");
-		expect(sent?.params._meta).not.toHaveProperty(OmpMeta.cache);
+		expect(sent?.params._meta).not.toHaveProperty(ContinuumMeta.cache);
 
 		const stored = await link.call(2, "resources/read", { uri: "file:///a" });
 		expect(stored).toMatchObject({ result: { contents: [{ text: "stored" }] } });
@@ -290,7 +295,7 @@ describe("McpEndpoint requests", () => {
 		link.request("sub", "subscriptions/listen", { notifications: { toolsListChanged: true } });
 
 		const stale = await link.call(1, "tools/list", { cursor: "p2" }, STALE_OK);
-		expect(stale).toMatchObject({ result: { tools: [{ name: "old" }], _meta: { [OmpMeta.stale]: true } } });
+		expect(stale).toMatchObject({ result: { tools: [{ name: "old" }], _meta: { [ContinuumMeta.stale]: true } } });
 		expect((await listChanged(link)).params).toEqual(LIST_CHANGED);
 	});
 });

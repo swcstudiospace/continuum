@@ -5,7 +5,7 @@
  * sessions and prompt text in the background, then matches from memory.
  */
 import * as fs from "node:fs";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	isEmptySession,
 	listIndexedSessions,
@@ -26,7 +26,7 @@ import {
 	rankedSourceResult,
 } from "../types";
 import { formatShortAge } from "./short-age";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_SESSION_ITEMS = 25;
 const CACHE_TTL_MS = 30_000;

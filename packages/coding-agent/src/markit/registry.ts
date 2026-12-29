@@ -1,18 +1,18 @@
 // Adapted from markit-ai (MIT). See ./NOTICE.
 import * as path from "node:path";
-import { toError } from "@oh-my-pi/pi-utils";
+import { toError } from "@swcstudio/continuum-utils";
 import { DocxConverter } from "./converters/docx";
 import { EpubConverter } from "./converters/epub";
 import { PdfConverter } from "./converters/pdf";
 import { PptxConverter } from "./converters/pptx";
 import { XlsxConverter } from "./converters/xlsx";
 import type { ConversionResult, Converter, MarkitOptions, StreamInfo } from "./types";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * In-house document → markdown engine (replaces the `markit-ai` package).
  *
- * Only the document converters omp routes are registered (pdf, docx, pptx,
+ * Only the document converters continuum routes are registered (pdf, docx, pptx,
  * xlsx, epub). The first converter whose `accepts()` returns true and whose
  * `convert()` succeeds wins.
  */

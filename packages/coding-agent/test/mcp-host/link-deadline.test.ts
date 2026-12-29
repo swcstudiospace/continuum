@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { MCPTransportError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import { encodeHostError } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { HostLink } from "@oh-my-pi/pi-coding-agent/mcp/link";
-import type { MCPProgress } from "@oh-my-pi/pi-coding-agent/tools/mcp-progress";
+import { MCPTransportError } from "@swcstudio/continuum-coding-agent/mcp/errors";
+import { encodeHostError } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { HostLink } from "@swcstudio/continuum-coding-agent/mcp/link";
+import type { MCPProgress } from "@swcstudio/continuum-coding-agent/tools/mcp-progress";
 import { rejectionOf, trackUnhandled } from "../helpers/rejection";
 import { FakeHost, type Message, metaOf, paramsOf, REMOTE_SPEC, settled, unauthorized } from "./link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 const CANCELLED = "notifications/cancelled";
 
 /**

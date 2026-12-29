@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `/debug raw-sse`: the raw provider stream. The page is the capture counters
  * over the SSE wire text (one `ansi` block that follows its tail until the
@@ -7,11 +7,11 @@
  *
  * The terminal shows the whole viewer in the bar's place: a framed,
  * scrolling stream with the counters above and the key hints below (the
- * `omp.debug.bar` look).
+ * `continuum.debug.bar` look).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { formatRawSseIsoTime, type RawSseSource } from "../../../debug/raw-sse-buffer";
 import { copyToClipboard } from "../../../utils/clipboard";
 import { formatTooltipKey } from "../../keys/hints";
@@ -19,14 +19,14 @@ import "../../styles/apps/raw-sse/look";
 import { type FullscreenShell, presentFullscreen } from "../fullscreen";
 import { RawSseViewerModel } from "./model";
 import { ActionButton } from "../../overlays/panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The docked bar (see the module docs). */
 export function RawSseViewer(props: { readonly model: RawSseViewerModel }): JSXNode {
 	const model = props.model;
 	return (
 		<col
-			role="omp.debug.bar"
+			role="continuum.debug.bar"
 			gap="sm"
 			term={{ viewer: model }}
 			onKey={key => model.key(key.id)}
@@ -43,12 +43,12 @@ export function RawSseViewer(props: { readonly model: RawSseViewerModel }): JSXN
 							key="status"
 							spans={[{ s: status.failed ? "error" : "success", t: status.text }]}
 							wrap="word"
-							role="omp.app.status"
+							role="continuum.app.status"
 						/>
 					)
 				);
 			}}
-			<row key="actions" role="omp.actions" gap="sm" align="center">
+			<row key="actions" role="continuum.actions" gap="sm" align="center">
 				<ActionButton
 					id="copy-raw"
 					label="Copy raw"
@@ -83,8 +83,8 @@ export function RawSseMain(props: { readonly model: RawSseViewerModel }): JSXNod
 				: { s: "muted", t: "waiting for first frame" },
 		);
 		return (
-			<row key="head" role="omp.app.head" gap="sm" align="center">
-				<text text="Raw provider stream" role="omp.app.title" />
+			<row key="head" role="continuum.app.head" gap="sm" align="center">
+				<text text="Raw provider stream" role="continuum.app.title" />
 				<text spans={stats} truncate="end" />
 			</row>
 		);
@@ -93,8 +93,8 @@ export function RawSseMain(props: { readonly model: RawSseViewerModel }): JSXNod
 		const snapshot = model.snapshot();
 		if (snapshot.records.length === 0) {
 			return (
-				<col key="empty" role="omp.app.empty" gap="xs" align="center">
-					<text text="No raw SSE frames captured yet" role="omp.app.empty-title" />
+				<col key="empty" role="continuum.app.empty" gap="xs" align="center">
+					<text text="No raw SSE frames captured yet" role="continuum.app.empty-title" />
 					<text
 						spans={[
 							{ s: "muted", t: "HTTP SSE providers populate this view while a model response is streaming." },
@@ -110,11 +110,13 @@ export function RawSseMain(props: { readonly model: RawSseViewerModel }): JSXNod
 				text += `${line}\n`;
 			});
 			if (record.kind === "event" && record.truncated) {
-				text += `${theme.fg("warning", `: omp-debug-event-truncated originalChars=${record.originalChars}`)}\n`;
+				text += `${theme.fg("warning", `: continuum-debug-event-truncated originalChars=${record.originalChars}`)}\n`;
 			}
 			text += "\n";
 		});
-		return <ansi key="stream" text={text} follow role="omp.debug.stream" max={{ h: 1 }} scroll={model.scroll} />;
+		return (
+			<ansi key="stream" text={text} follow role="continuum.debug.stream" max={{ h: 1 }} scroll={model.scroll} />
+		);
 	};
 	return [head, body];
 }
@@ -146,7 +148,7 @@ export async function presentRawSseViewer(
 				) : (
 					<RawSseViewer model={model} />
 				),
-			page: { role: "omp.debug", dock: 1 },
+			page: { role: "continuum.debug", dock: 1 },
 			focus: root => root.children().at(-1) ?? root,
 			done: done.promise,
 			dispose: () => model.dispose(),

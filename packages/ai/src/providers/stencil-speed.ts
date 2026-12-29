@@ -1,6 +1,6 @@
-import { STENCIL_SPEED_HEADER } from "@oh-my-pi/pi-wire";
+import { STENCIL_SPEED_HEADER } from "@swcstudio/continuum-wire";
 import { getPremiumServiceTierRequests, type Model, parseServiceTier, type ServiceTier, type Usage } from "../types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Apply only to a freshly merged request header map, never to the model or the tunnel upgrade. */
 export function applyStencilSpeedHeader(

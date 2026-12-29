@@ -11,7 +11,7 @@ A definition gives the work a name, fixed instructions, and a fixed set of tools
 
 ## Create your first agent
 
-Save this as `.omp/agents/api-reviewer.md` in your project:
+Save this as `.continuum/agents/api-reviewer.md` in your project:
 
 ```md
 ---
@@ -38,11 +38,11 @@ To check that Continuum found the file, run `/agents`. Press `Ctrl+R` there to r
 
 | Scope | Location | Use it for |
 |---|---|---|
-| Project | `.omp/agents/<name>.md` | Agents that belong to the repository and travel with it. |
-| User | `~/.omp/agent/agents/<name>.md` | Your own agents, in every project. |
+| Project | `.continuum/agents/<name>.md` | Agents that belong to the repository and travel with it. |
+| User | `~/.continuum/agent/agents/<name>.md` | Your own agents, in every project. |
 | Plugin | `agents/<name>.md` inside the plugin | Agents you distribute. See [Authoring extensions](/docs/extension-authoring#package-an-extension-as-a-plugin). |
 
-With a named profile, the user folder is `~/.omp/profiles/<name>/agent/agents/`. For the project folder, Continuum uses the nearest `.omp/agents` directory at or above the current directory.
+With a named profile, the user folder is `~/.continuum/profiles/<name>/agent/agents/`. For the project folder, Continuum uses the nearest `.continuum/agents` directory at or above the current directory.
 
 When two definitions share a name, the first one in this order wins:
 
@@ -188,8 +188,8 @@ The agent then returns an object that Continuum checks against the schema, inste
 Continuum ships with `task`, `sonic`, `scout`, `reviewer`, and `security-reviewer`. To copy their definitions to disk as a starting point:
 
 ```sh
-continuum agents unpack            # into ~/.omp/agent/agents
-continuum agents unpack --project  # into .omp/agents
+continuum agents unpack            # into ~/.continuum/agent/agents
+continuum agents unpack --project  # into .continuum/agents
 ```
 
 Add `--force` to overwrite files that exist. Delete the copies you do not change. Each one you keep replaces the bundled agent of the same name, and stops receiving updates.

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { initBeam } from "@oh-my-pi/pi-mnemopi/core/beam/schema";
-import { openDatabase } from "@oh-my-pi/pi-mnemopi/db";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { initBeam } from "@swcstudio/continuum-mnemopi/core/beam/schema";
+import { openDatabase } from "@swcstudio/continuum-mnemopi/db";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("repairs an obsolete FTS trigger and then opens without acquiring a write lock", () => {
 	using dir = TempDir.createSync();

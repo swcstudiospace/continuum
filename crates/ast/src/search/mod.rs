@@ -1,6 +1,6 @@
 //! Structural search and rewrite over files and in-memory sources.
 //!
-//! [`discover`] lists the candidate files below a root through omp-xfs's
+//! [`discover`] lists the candidate files below a root through continuum-xfs's
 //! walker; [`find`] streams each file's matches, [`find_page`] keeps one
 //! ordered page of matches across files, and [`rewrite`] stages replacements
 //! per file and writes them only after the whole pass succeeded.
@@ -35,13 +35,13 @@ use ast_grep_core::{
 	source::Edit,
 	tree_sitter::{LanguageExt, StrDoc},
 };
-use futures::{Stream, StreamExt, stream};
-use omp_vfs::Fs;
-use omp_xfs::{
+use continuum_vfs::Fs;
+use continuum_xfs::{
 	FileType, exec,
 	glob::Selector,
 	walk::{self, Action, WalkError},
 };
+use futures::{Stream, StreamExt, stream};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -196,7 +196,7 @@ pub struct Candidate {
 /// directory, [`Error::Root`] when it cannot be walked. Dropping the future
 /// cancels the walk.
 pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candidate>, Error> {
-	let root = omp_xfs::fs::canonical(fs, root.to_path_buf()).await;
+	let root = continuum_xfs::fs::canonical(fs, root.to_path_buf()).await;
 	let metadata = fs
 		.metadata(&root)
 		.await
@@ -206,7 +206,7 @@ pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candi
 		if lang.is_none() && SupportLang::from_path(&root).is_none() {
 			return Ok(Vec::new());
 		}
-		let display = omp_vfs::file_name(&root)
+		let display = continuum_vfs::file_name(&root)
 			.and_then(|name| name.to_str().map(str::to_string))
 			.unwrap_or_else(|| root.to_string_lossy().into_owned());
 		return Ok(vec![Candidate { path: root, display }]);
@@ -218,7 +218,7 @@ pub async fn discover(fs: &Fs, root: &Path, opts: &Discover) -> Result<Vec<Candi
 		)));
 	}
 
-	let walk_fs = omp_xfs::Fs::new(fs, &root);
+	let walk_fs = continuum_xfs::Fs::new(fs, &root);
 	let walk_opts = walk::Options {
 		hidden: opts.hidden,
 		gitignore: opts.gitignore,
@@ -452,7 +452,7 @@ impl Stream for Finder {
 
 	fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
 		let this = self.get_mut();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let scanned = match this.tasks.as_mut().poll_next(cx) {
 				Poll::Pending => return Some(Poll::Pending),
 				Poll::Ready(None) => return Some(Poll::Ready(None)),
@@ -905,7 +905,7 @@ pub async fn rewrite(
 			}
 			Ok(ControlFlow::Continue(()))
 		};
-		omp_continuum::drive((tasks, apply), |(mut tasks, mut apply)| async move {
+		continuum_kernel::drive((tasks, apply), |(mut tasks, mut apply)| async move {
 			let Some(rewritten) = tasks.next().await else {
 				return ControlFlow::Break(Ok(()));
 			};
@@ -919,7 +919,7 @@ pub async fn rewrite(
 	}
 
 	if rewrite.mode == Mode::Write {
-		omp_continuum::drive(files.iter(), |mut pending| async move {
+		continuum_kernel::drive(files.iter(), |mut pending| async move {
 			let Some(file) = pending.next() else {
 				return ControlFlow::Break(Ok(()));
 			};
@@ -1066,7 +1066,7 @@ pub fn rewrite_source(
 	load_grammar(language)?;
 	let mut warnings = Vec::new();
 	let mut rules = Vec::with_capacity(rewrite.rules.len());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(rewrite.rules),
 		|(pattern, template)| -> Result<std::ops::ControlFlow<_>, Error> {
 			check(cancel)?;
@@ -1325,7 +1325,7 @@ where
 		};
 		visit(candidate, language, source, output)
 	};
-	omp_continuum::drive((tasks, apply), |(mut tasks, mut apply)| async move {
+	continuum_kernel::drive((tasks, apply), |(mut tasks, mut apply)| async move {
 		let Some(scanned) = tasks.next().await else {
 			return ControlFlow::Break(Ok(()));
 		};

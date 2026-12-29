@@ -8,13 +8,13 @@
 //! A layer is on through a variable truthy in the session or process
 //! environment ([`GitLayers::from_env`]):
 //!
-//! - `PI_SMART_GIT`: `git worktree add` creates linked worktrees through
-//!   [`omp_vcs`], described below.
-//! - `PI_GIT_GUARD`: commands that discard or move work are refused in a
+//! - `CONTINUUM_SMART_GIT`: `git worktree add` creates linked worktrees through
+//!   [`continuum_vcs`], described below.
+//! - `CONTINUUM_GIT_GUARD`: commands that discard or move work are refused in a
 //!   checkout other sessions may share, and run after saving what they discard
 //!   in a worktree of one's own; see [`guard`].
 //!
-//! `git worktree add` checks out every file of the target commit. omp-vcs
+//! `git worktree add` checks out every file of the target commit. continuum-vcs
 //! instead copy-on-write clones the source checkout (APFS `clonefile`, Linux
 //! reflinks, Windows block cloning), registers the worktree metadata, and
 //! rewrites only the paths that differ from the target commit, so ignored build
@@ -39,7 +39,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vcs::{WorktreeAddOptions, WorktreeClone, git::GitRepo};
+use continuum_vcs::{WorktreeAddOptions, WorktreeClone, git::GitRepo};
 
 /// Exit status of a git `fatal:` error.
 pub const FATAL_EXIT: u8 = 128;
@@ -112,9 +112,10 @@ const LONG_OPTIONS: [&str; 10] = [
 /// Behavior the `git` builtin layers over the binary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GitLayers {
-	/// Serve `git worktree add` through copy-on-write clones (`PI_SMART_GIT`).
+	/// Serve `git worktree add` through copy-on-write clones
+	/// (`CONTINUUM_SMART_GIT`).
 	pub smart_worktree: bool,
-	/// Refuse commands that discard or move shared work (`PI_GIT_GUARD`).
+	/// Refuse commands that discard or move shared work (`CONTINUUM_GIT_GUARD`).
 	pub guard:          bool,
 }
 
@@ -122,8 +123,8 @@ impl GitLayers {
 	/// The layers `var` (an environment lookup) turns on ([`flag_on`]).
 	pub fn from_env<'a>(var: impl Fn(&str) -> Option<&'a str>) -> Self {
 		Self {
-			smart_worktree: flag_on(var("PI_SMART_GIT")),
-			guard:          flag_on(var("PI_GIT_GUARD")),
+			smart_worktree: flag_on(var("CONTINUUM_SMART_GIT").or_else(|| var("PI_SMART_GIT"))), /* rename:keep */
+			guard:          flag_on(var("CONTINUUM_GIT_GUARD").or_else(|| var("PI_GIT_GUARD"))), /* rename:keep */
 		}
 	}
 
@@ -162,7 +163,7 @@ impl AddRequest {
 	pub fn parse(args: &[String]) -> Option<Self> {
 		let mut args = args.iter();
 		let mut request = Self::default();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match args.next()?.as_str() {
 					"-C" => request.dirs.push(args.next()?.clone()),
@@ -194,7 +195,7 @@ impl AddRequest {
 		let (mut checkout, mut lock, mut orphan) = (true, false, false);
 		let mut reason = None;
 		let mut operands = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match args.next() {
 					Some(arg) => {
@@ -236,7 +237,7 @@ impl AddRequest {
 						} else if let Some(shorts) =
 							arg.strip_prefix('-').filter(|shorts| !shorts.is_empty())
 						{
-							if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+							if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 								shorts.char_indices(),
 								|(at, flag)| -> Option<std::ops::ControlFlow<_>> {
 									match flag {
@@ -279,7 +280,7 @@ impl AddRequest {
 		}
 
 		// git rejects these combinations; `--orphan` and `--no-checkout` leave
-		// states omp-vcs does not produce.
+		// states continuum-vcs does not produce.
 		let modes = usize::from(create_branch.is_some())
 			+ usize::from(reset_branch.is_some())
 			+ usize::from(request.detach);
@@ -297,8 +298,8 @@ impl AddRequest {
 	}
 
 	/// Creates the worktree in-process, or reports that git must. `native`
-	/// tells whether a path is a plain host filesystem object (omp-vfs
-	/// `Fs::is_native_local`): omp-vcs works on those only.
+	/// tells whether a path is a plain host filesystem object (continuum-vfs
+	/// `Fs::is_native_local`): continuum-vcs works on those only.
 	///
 	/// Planning and cloning are synchronous filesystem work: run it off the
 	/// shell's thread. It is not abandoned on cancellation: a
@@ -323,8 +324,13 @@ impl AddRequest {
 		}
 	}
 
-	/// Decides how omp-vcs reproduces this request; `None` hands it to git.
-	fn plan(self, cwd: &Path, native: &dyn Fn(&Path) -> bool) -> omp_vcs::Result<Option<Plan>> {
+	/// Decides how continuum-vcs reproduces this request; `None` hands it to
+	/// git.
+	fn plan(
+		self,
+		cwd: &Path,
+		native: &dyn Fn(&Path) -> bool,
+	) -> continuum_vcs::Result<Option<Plan>> {
 		// `-` and `@{…}` name branches through reflogs, which git expands itself.
 		if self.track == Some(true)
 			|| self
@@ -370,7 +376,7 @@ impl AddRequest {
 				.any(|entry| entry.branch.as_deref() == Some(full.as_str()))
 		};
 		let branch_exists = |branch: &str| repo.ref_exists(&format!("refs/heads/{branch}"));
-		// Whether creating a branch at `start` stays untracked, as omp-vcs
+		// Whether creating a branch at `start` stays untracked, as continuum-vcs
 		// creates it.
 		let untracked = |start: &str| match self.track {
 			Some(false) => Ok(true),
@@ -483,7 +489,7 @@ fn long_option(options: &[&'static str], spelled: &str) -> Option<(&'static str,
 pub enum Outcome {
 	/// Not reproducible in-process; the git binary runs instead.
 	External,
-	/// omp-vcs failed after starting; reported as a git `fatal:` error
+	/// continuum-vcs failed after starting; reported as a git `fatal:` error
 	/// ([`FATAL_EXIT`]).
 	Failed(String),
 	/// Created: print [`Created::report`], then run [`Created::hook_args`].
@@ -512,7 +518,7 @@ struct Plan {
 
 impl Plan {
 	/// Creates and optionally locks the worktree.
-	fn add(self) -> omp_vcs::Result<Created> {
+	fn add(self) -> continuum_vcs::Result<Created> {
 		self
 			.repo
 			.worktree_add(&self.path, &self.target, WorktreeAddOptions {
@@ -549,7 +555,7 @@ enum Preparing {
 	Detached,
 }
 
-/// A worktree omp-vcs created, awaiting git's report and hook.
+/// A worktree continuum-vcs created, awaiting git's report and hook.
 pub struct Created {
 	path:      PathBuf,
 	preparing: Preparing,
@@ -617,7 +623,7 @@ impl Created {
 
 /// Whether git creates a branch from `start` without upstream tracking,
 /// which is all `GitRepo::create_branch` does.
-fn creates_untracked_branch(repo: &GitRepo, start: &str) -> omp_vcs::Result<bool> {
+fn creates_untracked_branch(repo: &GitRepo, start: &str) -> continuum_vcs::Result<bool> {
 	if matches!(repo.config_get("branch.autoSetupMerge")?.as_deref(), Some("always" | "inherit")) {
 		return Ok(false);
 	}
@@ -629,12 +635,12 @@ fn creates_untracked_branch(repo: &GitRepo, start: &str) -> omp_vcs::Result<bool
 }
 
 /// A command-line switch when given, else the git boolean `key`.
-fn resolve_flag(repo: &GitRepo, flag: Option<bool>, key: &str) -> omp_vcs::Result<bool> {
+fn resolve_flag(repo: &GitRepo, flag: Option<bool>, key: &str) -> continuum_vcs::Result<bool> {
 	flag.map_or_else(|| config_true(repo, key), Ok)
 }
 
 /// Reads a git boolean; valueless and unparsable entries count as unset.
-fn config_true(repo: &GitRepo, key: &str) -> omp_vcs::Result<bool> {
+fn config_true(repo: &GitRepo, key: &str) -> continuum_vcs::Result<bool> {
 	Ok(repo.config_get(key)?.is_some_and(|value| {
 		matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "on")
 			|| value.parse::<i64>().is_ok_and(|number| number != 0)
@@ -655,7 +661,7 @@ fn vacant(path: &Path) -> bool {
 #[cfg(not(windows))]
 fn physical_path(path: &Path) -> Option<PathBuf> {
 	let mut tail = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(path.ancestors()),
 		|ancestor| -> Option<std::ops::ControlFlow<_>> {
 			if let Ok(real) = std::fs::canonicalize(ancestor) {
@@ -734,7 +740,7 @@ mod tests {
 		assert_eq!(parse("worktree add --end-of-options -wt"), Some(request("-wt")));
 	}
 
-	/// Every form below has behavior omp-vcs does not reproduce, or is an
+	/// Every form below has behavior continuum-vcs does not reproduce, or is an
 	/// error git must report itself.
 	#[test]
 	fn leaves_other_invocations_to_git() {
@@ -823,8 +829,8 @@ mod tests {
 	}
 
 	/// Runs `command` in a one-shot shell with the builtin layers whose
-	/// variables (`PI_SMART_GIT`, `PI_GIT_GUARD`) are in `layers` on, the
-	/// others off.
+	/// variables (`CONTINUUM_SMART_GIT`, `CONTINUUM_GIT_GUARD`) are in `layers`
+	/// on, the others off.
 	///
 	/// The shell exports the test process's environment, where any
 	/// `GIT_CONFIG*` variable would hand every `git` call to the binary and
@@ -847,13 +853,13 @@ mod tests {
 
 		let mut env: Vec<(BString, BString)> = std::env::vars_os()
 			.filter(|(name, _)| {
-				!["PI_SMART_GIT", "PI_GIT_GUARD", "PI_GIT_GUARD_OVNFS"]
+				!["CONTINUUM_SMART_GIT", "CONTINUUM_GIT_GUARD", "CONTINUUM_GIT_GUARD_OVNFS"]
 					.contains(&name.to_str().unwrap_or(""))
 			})
 			.map(|(k, v)| (BString::from(k.as_bytes()), BString::from(v.as_bytes())))
 			.collect();
-		env.push(("PI_GIT_GUARD_OVNFS".into(), "".into()));
-		for name in ["PI_SMART_GIT", "PI_GIT_GUARD"] {
+		env.push(("CONTINUUM_GIT_GUARD_OVNFS".into(), "".into()));
+		for name in ["CONTINUUM_SMART_GIT", "CONTINUUM_GIT_GUARD"] {
 			let on = if layers.contains(&name) { "1" } else { "0" };
 			env.push((name.into(), on.into()));
 		}
@@ -888,11 +894,11 @@ mod tests {
 
 	#[cfg(unix)]
 	async fn run(repo: &Path, command: &str) -> (Option<i32>, String) {
-		run_with(repo, command, &["PI_SMART_GIT"]).await
+		run_with(repo, command, &["CONTINUUM_SMART_GIT"]).await
 	}
 
-	/// Without `PI_SMART_GIT`, `git` is the plain binary: no clone, so the
-	/// ignored cache stays behind.
+	/// Without `CONTINUUM_SMART_GIT`, `git` is the plain binary: no clone, so
+	/// the ignored cache stays behind.
 	#[cfg(target_os = "macos")]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn worktree_add_is_plain_git_unless_opted_in() {

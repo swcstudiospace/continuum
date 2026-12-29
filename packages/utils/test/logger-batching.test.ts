@@ -11,7 +11,7 @@ let dir: string;
 let writeSpy: Mock<typeof fs.writeSync>;
 
 beforeEach(() => {
-	dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-logger-batching-"));
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-logger-batching-"));
 	writeSpy = spyOn(fs, "writeSync");
 });
 
@@ -113,7 +113,7 @@ test("RotatingFileSink batching rotates at maxBytes exactly as an unbatched sink
 		writeSpy.mockClear();
 		const sink = new RotatingFileSink({
 			directory,
-			filenamePrefix: "omp",
+			filenamePrefix: "continuum",
 			filenameSuffix: "1234",
 			maxBytes: 1_000,
 			maxFiles: 5,

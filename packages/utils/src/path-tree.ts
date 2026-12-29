@@ -10,8 +10,8 @@
  * token per path segment instead of one per file.
  */
 
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 const URL_LIKE_PATH_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 

@@ -201,7 +201,7 @@ impl Context {
 	/// canonical prefix: the deepest root above `path` that covers it.
 	fn locate(&self, path: &[u8]) -> Option<(u32, usize)> {
 		let mut candidate = path;
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			if let Some(&root) = self.prefixes.get(candidate) {
 				let below = &path[candidate.len()..];
 				let below = below.strip_prefix(b"/").unwrap_or(below);
@@ -267,7 +267,7 @@ impl Context {
 			return;
 		}
 		let mut bytes = path.to_bytes();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(bytes.len() > 1 && bytes.ends_with(b"/")) {
 				return Some(());
 			}
@@ -327,7 +327,7 @@ fn canonicalize(path: &Path, lenient: bool) -> io::Result<PathBuf> {
 	};
 	let mut rest = Vec::new();
 	let mut current = path;
-	let found = omp_continuum::unfold(|| {
+	let found = continuum_kernel::unfold(|| {
 		let (Some(parent), Some(name)) = (current.parent(), current.file_name()) else {
 			return Some(None);
 		};
@@ -416,7 +416,7 @@ impl Stream {
 		let mut infos = Vec::with_capacity(roots.len());
 		let mut prefixes = HashMap::with_capacity(roots.len());
 		let mut strings = Vec::with_capacity(roots.len());
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			roots.iter().enumerate(),
 			|(index, root)| -> io::Result<std::ops::ControlFlow<_>> {
 				let canonical = canonicalize(&root.path, timing.await_missing)
@@ -526,7 +526,7 @@ impl Stream {
 		}
 		// SAFETY: the label is NUL-terminated; a null attribute makes the queue
 		// serial.
-		let queue = unsafe { dispatch_queue_create(c"sh.omp.watch".as_ptr(), ptr::null()) };
+		let queue = unsafe { dispatch_queue_create(c"sh.continuum.watch".as_ptr(), ptr::null()) };
 		let mut this = Self { raw: stream, queue, context, started: false };
 		// SAFETY: `stream` and `queue` are live; the stream is scheduled before
 		// it starts.

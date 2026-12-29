@@ -1,11 +1,11 @@
 /** Shared inference request identity headers. */
 
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { OPENAI_HEADERS } from "@oh-my-pi/pi-catalog/wire/codex";
-import { APP_TITLE, APP_URL, CLIENT_IDENTITY, USER_AGENT } from "@oh-my-pi/pi-utils";
-import { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
-import { first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import type { CatalogPolicyInputs } from "@swcstudio/continuum-catalog/types";
+import { OPENAI_HEADERS } from "@swcstudio/continuum-catalog/wire/codex";
+import { APP_TITLE, APP_URL, CLIENT_IDENTITY, PARTNER_USER_AGENT, USER_AGENT } from "@swcstudio/continuum-utils";
+import { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from "@swcstudio/continuum-wire";
+import { first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options controlling provider and protocol inference headers. */
 export interface InferenceHeaderOptions {
@@ -129,7 +129,7 @@ function setHeader(headers: Record<string, string>, name: string, value: string)
 }
 
 /**
- * Project omp's identity and authoritative conversation id onto the headers
+ * Project continuum's identity and authoritative conversation id onto the headers
  * understood by the active inference protocol and host.
  */
 export function applyInferenceHeaders(headers: Record<string, string>, options: InferenceHeaderOptions): void {
@@ -145,6 +145,7 @@ export function applyInferenceHeaders(headers: Record<string, string>, options: 
 	if (options.provider === STREAM_AUTH_PROVIDER) {
 		// Stencil Cloud attributes usage per client; the session id rides the generic `x-session-id` below.
 		setHeaderIfAbsent(headers, STENCIL_CLIENT_HEADER, CLIENT_IDENTITY);
+		setHeaderIfAbsent(headers, "User-Agent", PARTNER_USER_AGENT);
 	}
 
 	const isOpenCode = backend === "opencode-go" || backend === "opencode-zen";
@@ -203,7 +204,7 @@ function isHeaderRecord(headers: RequestInit["headers"]): headers is Record<stri
 }
 
 /**
- * Return `init` with omp's process-wide inference User-Agent default applied.
+ * Return `init` with continuum's process-wide inference User-Agent default applied.
  * Any explicit header, including Anthropic and Codex OAuth fingerprints,
  * remains authoritative. Called per request by `transportFetch`.
  *

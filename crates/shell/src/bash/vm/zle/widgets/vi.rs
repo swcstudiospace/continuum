@@ -448,7 +448,7 @@ fn dovilinerange(ed: &mut Editor, r: &mut Range) -> bool {
 	let mut cs = i64::try_from(ed.cs).unwrap_or(i64::MAX);
 	let pos_of = |line: &[char], cs: i64| usize::try_from(cs).unwrap_or(0).min(line.len());
 	if n > 0 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(n > 0 && cs <= len) {
 				return Some(());
 			}
@@ -469,7 +469,7 @@ fn dovilinerange(ed: &mut Editor, r: &mut Range) -> bool {
 			utils::deccs(ed);
 		}
 	} else {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(n < 0 && cs >= 0) {
 				return Some(());
 			}
@@ -655,7 +655,7 @@ fn case_operator(zw: &mut Zw<'_, '_>, f: fn(char) -> char) -> WResult {
 		};
 		let ed = &mut *zw.ed;
 		let oldcs = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs >= c2 {
 				return Some(());
 			}
@@ -732,7 +732,7 @@ pub fn viindent(zw: &mut Zw<'_, '_>) -> WResult {
 			return WResult::Done(1);
 		}
 		let oldcs = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs > c2 + 1 {
 				return Some(());
 			}
@@ -769,7 +769,7 @@ pub fn viunindent(zw: &mut Zw<'_, '_>) -> WResult {
 			return WResult::Done(1);
 		}
 		let oldcs = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs >= c2 {
 				return Some(());
 			}

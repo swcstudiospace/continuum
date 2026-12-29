@@ -1558,14 +1558,14 @@ export declare class VcsRepo {
  * current-thread-only global pool that cannot steal work from later native
  * calls. Idempotent.
  */
-export declare function __ompInstallTokioRuntime(): void
+export declare function __continuumInstallTokioRuntime(): void
 
 /**
  * Points the addon at the directory holding downloaded wasm grammars
  * (`<dir>/<file>`). The loader (`native/loader-state.js`) calls this once
  * with `<natives dir>/grammars`; grammars then load lazily from it.
  */
-export declare function __ompSetGrammarDir(dir: string): void
+export declare function __continuumSetGrammarDir(dir: string): void
 
 /**
  * Release version stamped into this `.node` after linking.
@@ -3791,8 +3791,8 @@ export interface IpcConnectOptions {
  * Platform endpoint for `name` scoped to directory `dir`.
  *
  * Unix: `<dir>/<stem>.sock`; when that path does not fit `sun_path` (104 bytes
- * on macOS/BSD, 108 on Linux, including NUL), `/tmp/omp-<euid>/<hash16>.sock`.
- * Windows: `\\.\pipe\omp-<stem>-<hash16(lowercase(resolve(dir)))>`.
+ * on macOS/BSD, 108 on Linux, including NUL), `/tmp/omp-<euid>/<hash16>.sock`. // rename:keep
+ * Windows: `\\.\pipe\omp-<stem>-<hash16(lowercase(resolve(dir)))>`. // rename:keep
  * `stem` is `name` with every char outside `[A-Za-z0-9._-]` replaced by "_".
  * Pure and deterministic: every process computes the same endpoint.
  */
@@ -3843,7 +3843,7 @@ export declare enum IsoChangeKind {
 /**
  * Capture the changes between `lower` and `merged`.
  *
- * Uses [`omp_iso::IsolationBackend::diff`]'s default implementation —
+ * Uses [`continuum_iso::IsolationBackend::diff`]'s default implementation —
  * `git diff` when `merged/.git` exists, otherwise a mtime-skipped tree
  * walk. The backend selection only affects the lifecycle methods; diff
  * behaviour is uniform.
@@ -3903,7 +3903,7 @@ export interface IsoProbeResult {
 /**
  * Pick the best backend available right now.
  *
- * `preferred` is treated as a hint — see [`omp_iso::resolve`] for the exact
+ * `preferred` is treated as a hint — see [`continuum_iso::resolve`] for the exact
  * priority rules. Backend probes may spawn CLIs, so they run on the native
  * blocking pool.
  */
@@ -4465,7 +4465,7 @@ export interface MinimizerOptions {
    * Kill-switch to fall back to the pre-PR (legacy) filter behavior for
    * grep / find / pytest. When `Some(true)`, filters that opted into the
    * always-shrink Tier 1 / Tier 2 behavior skip the new code path. When
-   * `None`, defers to the `OMP_MINIMIZER_LEGACY_FILTERS` env var.
+   * `None`, defers to the `CONTINUUM_MINIMIZER_LEGACY_FILTERS` env var.
    */
   legacyFilters?: boolean
 }
@@ -5051,7 +5051,7 @@ export interface ReaderOptions {
   nowMs?: number
   /**
    * User-agent for site API requests that do not specify one; defaults to
-   * "omp".
+   * "continuum".
    */
   apiUserAgent?: string
   /** Remote readers in priority order. */
@@ -5225,7 +5225,7 @@ export declare function renderSnapcompactPng(text: string, options: SnapcompactR
  *
  * Drops the `\` after each `<<EOF &&` (or `||`, `|`, `|&`) so the
  * here-document body starts on the next line; `null` when nothing needs
- * repair or the result would not parse. omp's bash tool runs commands
+ * repair or the result would not parse. continuum's bash tool runs commands
  * through it.
  */
 export declare function repairHeredocContinuations(script: string): string | null
@@ -5267,8 +5267,8 @@ export declare function resolveSnapcompactFont(chars: string): Promise<number | 
 export declare function restoreConsoleInputMode(mode: number): boolean
 
 /**
- * Run the shell engine as a process shell in this process (`omp zsh`,
- * `omp bash`, `omp sh`).
+ * Run the shell engine as a process shell in this process (`continuum zsh`,
+ * `continuum bash`, `continuum sh`).
  *
  * `argv` is the shell's whole command line,
  * `argv[0]` naming it (`zsh`, `bash` or `sh` pick the dialect), as a real
@@ -5349,7 +5349,7 @@ export declare enum ShellAccess {
  * The commands the embedded shell adds to bash's own builtins, sorted.
  *
  * For a session started with `sessionEnv` over this process's environment,
- * whose `PI_DISABLE_*` switches gate them. omp's bash tool lists them to the
+ * whose `CONTINUUM_DISABLE_*` switches gate them. continuum's bash tool lists them to the
  * model.
  */
 export declare function shellBuiltins(sessionEnv?: Record<string, string>): Array<string>
@@ -5452,7 +5452,7 @@ export interface ShellFilesystem {
    * target of a redirection, once the command is done with it. Eligible
    * non-ignored host text files in Git worktrees are reported, at most
    * 4 MiB each. Spawned programs report writes through Linux syscall
-   * tracking or the shared daemon route (`PI_TOUCH_SOCK`, `PI_TOUCH_ID`)
+   * tracking or the shared daemon route (`CONTINUUM_TOUCH_SOCK`, `CONTINUUM_TOUCH_ID`)
    * exposed to interpreter hooks and cooperative commands such as ovnfs.
    */
   onFileChange?: (error: Error | null, change: ShellFileChange) => void
@@ -6287,7 +6287,7 @@ export interface TranscriptCall {
   /** The last 4,000 characters of the thinking and reply before the call. */
   reasoning?: string
   model?: string
-  /** omp version that recorded the call. */
+  /** continuum version that recorded the call. */
   version?: string
 }
 
@@ -6588,9 +6588,9 @@ export interface VcsCommitDetails {
 
 /** The session environment shared with shell tool calls. */
 export interface VcsCommitHookSession {
-  PI_SESSION_ID: string
-  PI_SESSION_FILE: string
-  PI_TOOL_CALL_ID: string
+  CONTINUUM_SESSION_ID: string
+  CONTINUUM_SESSION_FILE: string
+  CONTINUUM_TOOL_CALL_ID: string
 }
 
 /** Commit creation options. */

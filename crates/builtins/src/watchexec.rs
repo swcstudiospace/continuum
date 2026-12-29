@@ -1,7 +1,7 @@
 //! `watchexec`: run a command when watched files change, with the options,
 //! messages and event formats of watchexec 2.3.2.
 //!
-//! Changes come from the shared watcher ([`omp_xfs::watch`]): FSEvents on macOS,
+//! Changes come from the shared watcher ([`continuum_xfs::watch`]): FSEvents on macOS,
 //! inotify on Linux, `ReadDirectoryChangesW` on Windows, or a polling scan
 //! with `--poll`. Each batch is filtered on the watcher's thread (`--fs-events`,
 //! ignore files, `--ignore`, `--filter`, `--exts`), and what passes is gathered
@@ -30,7 +30,7 @@ use std::{
 
 use clap::{Parser, ValueEnum};
 use futures::future::BoxFuture;
-use omp_xfs::watch::{Backend, Config, Root, Watcher};
+use continuum_xfs::watch::{Backend, Config, Root, Watcher};
 
 use self::{
 	events::{Change, FsEvent},
@@ -195,7 +195,7 @@ fn parse_span(text: &str, unit: Duration) -> Result<TimeSpan, String> {
 	}
 	let mut span = Duration::ZERO;
 	let mut rest = text;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<TimeSpan>, String> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<TimeSpan>, String> {
 		rest = rest.trim_start();
 		if rest.is_empty() {
 			return Ok(std::ops::ControlFlow::Break(TimeSpan { span, unitless: false }));
@@ -672,7 +672,7 @@ fn attach_optional_values(argv: Vec<OsString>) -> Vec<OsString> {
 	let mut args = argv.into_iter();
 	out.extend(args.next());
 	let mut args = args.peekable();
-	omp_continuum::unfold(|| match args.next() {
+	continuum_kernel::unfold(|| match args.next() {
 		Some(arg) => {
 		let text = match arg.to_str() {
 			Some(text) if text != "--" && text != "-" && text.starts_with('-') => text,
@@ -755,7 +755,7 @@ fn split_words(line: &str) -> Vec<OsString> {
 	let mut started = false;
 	let mut quote = None;
 	let mut chars = line.chars();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match (quote, c) {
 			(Some(open), c) if c == open => quote = None,
@@ -1043,7 +1043,7 @@ impl Watchexec {
 		let fs = host.vfs();
 		let roots = Vec::with_capacity(named.len());
 		let fs = &fs;
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(named.into_iter(), host, roots),
 			move |(mut named, host, mut roots)| async move {
 				let Some((path, recursive)) = named.next() else {
@@ -1077,7 +1077,7 @@ impl Watchexec {
 			.var("WATCHEXEC_FILTER_FILES")
 			.map(|list| std::env::split_paths(list).collect::<Vec<_>>())
 			.unwrap_or_default();
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(self.filter_file.iter().chain(&from_env), host, filters),
 			|(mut files, host, mut filters)| async move {
 				let Some(file) = files.next() else {
@@ -1103,7 +1103,7 @@ impl Watchexec {
 	/// `@file`.
 	async fn filter_progs(&self, host: &mut Host) -> Result<Vec<String>, Fatal> {
 		let progs = Vec::with_capacity(self.filter_prog.len());
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(self.filter_prog.iter(), host, progs),
 			|(mut remaining, host, mut progs)| async move {
 				let Some(prog) = remaining.next() else {
@@ -1265,7 +1265,7 @@ impl Watchexec {
 		log.write(Log::INFO, format_args!("effective project origin path={:?}", filterer.origin()));
 		log.write(Log::INFO, format_args!("effective watched paths paths={roots:?}"));
 
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(plan.filter_progs.iter(), &mut *host),
 			|(mut progs, host)| async move {
 				let Some(prog) = progs.next() else {
@@ -1297,7 +1297,7 @@ impl Watchexec {
 			let messages = messages.clone();
 			let mut changes = Vec::new();
 			let mut expanded = Vec::new();
-			let sink = move |batch: io::Result<&omp_xfs::watch::Batch>| {
+			let sink = move |batch: io::Result<&continuum_xfs::watch::Batch>| {
 				let batch = match batch {
 					Ok(batch) => batch,
 					Err(error) => {
@@ -1435,7 +1435,7 @@ impl Session {
 			.then(|| Instant::now() + self.plan.delay_run);
 		let stdin_open = self.plan.stdin_quit;
 		let mut probe = [0u8; 4096];
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(&mut self, host, &mut probe, start_at, None::<Instant>),
 			move |(this, host, probe, mut start_at, mut act_at)| async move {
 				// `Break` carries the exit status.
@@ -1617,7 +1617,7 @@ impl Session {
 	/// event's JSON, and an event passes when every program's first output is
 	/// true.
 	async fn programs_pass(plan: &Plan, host: &mut Host, changes: Vec<Change>) -> Vec<Change> {
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(plan.filter_progs.iter(), host, changes),
 			move |(mut progs, host, changes)| async move {
 				let Some(prog) = progs.next() else {
@@ -1627,7 +1627,7 @@ impl Session {
 				let line = format!("jq -e {} >/dev/null{quiet}", quoted(&format!("first({prog})")));
 				let line = &line;
 				let kept = Vec::with_capacity(changes.len());
-				let kept = omp_continuum::drive(
+				let kept = continuum_kernel::drive(
 					(changes.into_iter(), &mut *host, kept),
 					move |(mut changes, host, mut kept)| async move {
 						let Some(change) = changes.next() else {

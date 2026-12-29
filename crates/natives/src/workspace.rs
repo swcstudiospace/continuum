@@ -138,20 +138,20 @@ impl WorkspaceResults {
 	}
 }
 
-fn workspace_tree_options(config: &WorkspaceConfig) -> omp_xfs::walk::TreeOptions {
-	omp_xfs::walk::TreeOptions {
+fn workspace_tree_options(config: &WorkspaceConfig) -> continuum_xfs::walk::TreeOptions {
+	continuum_xfs::walk::TreeOptions {
 		hidden: config.include_hidden,
 		gitignore: config.use_gitignore,
 		skip_git: config.prune_excluded_dirs,
 		skip_node_modules: config.prune_excluded_dirs,
-		follow: omp_xfs::walk::Follow::Never,
-		detail: omp_xfs::Detail::Full,
+		follow: continuum_xfs::walk::Follow::Never,
+		detail: continuum_xfs::Detail::Full,
 		// Entries past `max_depth` are walked only to find AGENTS.md, so they
 		// need names, not per-entry metadata syscalls.
 		detail_max_depth: Some(config.max_depth),
 		// File-level ignore rules must not hide AGENTS.md.
 		unignored_name: config.collect_agents_md.then_some(AGENTS_MD_FILENAME),
-		order: omp_xfs::walk::Order::Names,
+		order: continuum_xfs::walk::Order::Names,
 		emit_root: false,
 		min_depth: 1,
 		max_depth: Some(config.walk_max_depth),
@@ -175,22 +175,23 @@ fn is_excluded_workspace_entry(relative: &str, file_type: FileType, prune_dirs: 
 		.split('/')
 		.filter(|component| !component.is_empty())
 		.peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match components.next() {
-		Some(component) => {
-			if component == ".DS_Store" {
-				return Some(std::ops::ControlFlow::Break(true));
-			}
-			let is_final_component = components.peek().is_none();
-			if prune_dirs
-				&& EXCLUDED_DIR_SET.contains(component)
-				&& (!is_final_component || file_type == FileType::Dir)
-			{
-				return Some(std::ops::ControlFlow::Break(true));
-			}
-			None
-		},
-		_ => Some(std::ops::ControlFlow::Continue(())),
-	}) {
+	if let std::ops::ControlFlow::Break(value) =
+		continuum_kernel::unfold(|| match components.next() {
+			Some(component) => {
+				if component == ".DS_Store" {
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				let is_final_component = components.peek().is_none();
+				if prune_dirs
+					&& EXCLUDED_DIR_SET.contains(component)
+					&& (!is_final_component || file_type == FileType::Dir)
+				{
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
 		return value;
 	}
 	false
@@ -215,13 +216,13 @@ fn probe_agents_md_at_walk_limit(
 }
 
 async fn run_list_workspace(
-	fs: &omp_vfs::Fs,
+	fs: &continuum_vfs::Fs,
 	config: WorkspaceConfig,
 ) -> Result<ListWorkspaceResult> {
 	let mut results = WorkspaceResults::default();
 	let mut unreadable_directories = Vec::new();
-	let tree = omp_xfs::walk::Tree::new(
-		&omp_xfs::Fs::new(fs, &config.root),
+	let tree = continuum_xfs::walk::Tree::new(
+		&continuum_xfs::Fs::new(fs, &config.root),
 		&config.root,
 		&workspace_tree_options(&config),
 	)
@@ -229,7 +230,7 @@ async fn run_list_workspace(
 	.map_err(task::walk_failure)?;
 	// Breaks with the error that ends the scan, if one does.
 	let scan_config = &config;
-	let fatal = omp_continuum::drive(
+	let fatal = continuum_kernel::drive(
 		(tree, &mut results, &mut unreadable_directories),
 		move |(mut tree, results, unreadable_directories)| async move {
 			let config = scan_config;
@@ -237,7 +238,7 @@ async fn run_list_workspace(
 				return std::ops::ControlFlow::Break(None);
 			};
 			let prune = match event {
-				omp_xfs::walk::Event::Entry(entry) => {
+				continuum_xfs::walk::Event::Entry(entry) => {
 					let relative = String::from_utf8_lossy(entry.path);
 					let file_type = FileType::from(entry.file_type);
 					if is_excluded_workspace_entry(&relative, file_type, config.prune_excluded_dirs) {
@@ -267,7 +268,7 @@ async fn run_list_workspace(
 						false
 					}
 				},
-				omp_xfs::walk::Event::Error(error) => {
+				continuum_xfs::walk::Event::Error(error) => {
 					if config.report_directory_errors {
 						let relative = error
 							.path
@@ -331,35 +332,41 @@ pub fn list_workspace<'env>(
 	} = options;
 
 	let ct = task::CancelToken::new(timeout_ms, signal);
-	task::filesystem_future(env, "listWorkspace", ct, omp_vfs::Fs::native(), move |fs| async move {
-		let max_depth = max_depth as usize;
-		let collect_agents_md = collect_agents_md.unwrap_or(false);
-		let report_directory_errors = report_directory_errors.unwrap_or(false);
-		let walk_max_depth = if collect_agents_md {
-			max_depth.max(AGENTS_MD_MAX_DEPTH)
-		} else if report_directory_errors {
-			// A depth-0 walk never opens the root, so an unreadable root would
-			// resolve empty. Walk one level so its listing error surfaces; the
-			// returned entries stay bounded by `max_depth`.
-			max_depth.max(1)
-		} else {
-			max_depth
-		};
-		let root = omp_xfs::fs::resolve_dir(&fs, Path::new(&path))
+	task::filesystem_future(
+		env,
+		"listWorkspace",
+		ct,
+		continuum_vfs::Fs::native(),
+		move |fs| async move {
+			let max_depth = max_depth as usize;
+			let collect_agents_md = collect_agents_md.unwrap_or(false);
+			let report_directory_errors = report_directory_errors.unwrap_or(false);
+			let walk_max_depth = if collect_agents_md {
+				max_depth.max(AGENTS_MD_MAX_DEPTH)
+			} else if report_directory_errors {
+				// A depth-0 walk never opens the root, so an unreadable root would
+				// resolve empty. Walk one level so its listing error surfaces; the
+				// returned entries stay bounded by `max_depth`.
+				max_depth.max(1)
+			} else {
+				max_depth
+			};
+			let root = continuum_xfs::fs::resolve_dir(&fs, Path::new(&path))
+				.await
+				.map_err(task::walk_failure)?;
+			run_list_workspace(&fs, WorkspaceConfig {
+				root,
+				max_depth,
+				walk_max_depth,
+				include_hidden: hidden.unwrap_or(false),
+				use_gitignore: gitignore.unwrap_or(true),
+				prune_excluded_dirs: prune_excluded_dirs.unwrap_or(true),
+				collect_agents_md,
+				report_directory_errors,
+			})
 			.await
-			.map_err(task::walk_failure)?;
-		run_list_workspace(&fs, WorkspaceConfig {
-			root,
-			max_depth,
-			walk_max_depth,
-			include_hidden: hidden.unwrap_or(false),
-			use_gitignore: gitignore.unwrap_or(true),
-			prune_excluded_dirs: prune_excluded_dirs.unwrap_or(true),
-			collect_agents_md,
-			report_directory_errors,
-		})
-		.await
-	})
+		},
+	)
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
-import type { ApiKeyResolver } from "@oh-my-pi/pi-ai";
-import { isTranscriptionApi, transcribeAudio } from "@oh-my-pi/pi-ai/transcription";
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
+import type { ApiKeyResolver } from "@swcstudio/continuum-ai";
+import { isTranscriptionApi, transcribeAudio } from "@swcstudio/continuum-ai/transcription";
+import type { Api, Model } from "@swcstudio/continuum-catalog/types";
 import { openMicrophone } from "../utils/microphone";
 import type { ModelBrowserRegistry } from "../modes/view-model/overlays/model-browser";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { type RoleChainCandidate, resolveConfiguredModelPatterns, resolveRoleChain } from "../config/model-resolver";
 import { roleCandidatePool } from "../config/model-roles";

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `ast_grep`: a structural search. The head is `AST Grep <pattern>` with the
  * scope, counts and a `limit reached` warning; the body lists the matched
@@ -8,7 +8,7 @@
  *
  * Terminal look: `ast_grep` (`src/ui/styles/tools/ast-grep.ts`), fed by {@link AstGrepTerm}.
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { OutputMeta } from "../../tools/output-meta-format";
 import { ErrorText, NoteText } from "./agent-common";
 import type { ToolPresenter, ToolResult, ToolView } from "./contract";
@@ -23,7 +23,7 @@ import {
 } from "./grouped-output";
 import { registerToolPresenter } from "./registry";
 import { countText } from "./search-common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** ast-grep call args. */
 export interface AstGrepArgs {

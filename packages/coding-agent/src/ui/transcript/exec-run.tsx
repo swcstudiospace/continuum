@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A command or cell the user ran from the composer (`!cmd`, `$code`; `!!`/`$$`
  * when excluded from context), shown in the transcript as the agent's own
@@ -9,12 +9,20 @@
  * chunks, PTY bytes, completion, expand state); {@link ExecRunBlock} is its
  * node. The terminal look is `src/ui/styles/transcript/exec-run.ts`.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { type Accessor, computed, type JSXNode, type KeyEvent, type Signal, signal, untrack } from "@oh-my-pi/pi-tui";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspCardStatus, TspTone } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import {
+	type Accessor,
+	computed,
+	type JSXNode,
+	type KeyEvent,
+	type Signal,
+	signal,
+	untrack,
+} from "@swcstudio/continuum-tui";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspCardStatus, TspTone } from "@swcstudio/continuum-wire";
 import type { MinimizedMeta, TruncationMeta } from "../../tools/output-meta-format";
 import { formatArtifactErrorNotice, formatTruncationMetaNotice } from "../../tools/output-meta-format";
 import { formatMinimized, RunBox, RunFoot, RunInput, RunOutput, type RunState } from "../tools/run";
@@ -279,7 +287,7 @@ export function ExecRunBlock(props: { readonly run: ExecRun }): JSXNode {
 	}));
 	return (
 		<tool
-			role={shell ? "omp.bash" : "omp.eval"}
+			role={shell ? "continuum.bash" : "continuum.eval"}
 			name={run.kind}
 			title={title}
 			command={run.source}
@@ -304,14 +312,14 @@ export function ExecRunBlock(props: { readonly run: ExecRun }): JSXNode {
 					<RunBox nodeKey="run" tone={state === "failed" ? "error" : undefined}>
 						<RunInput
 							source={run.source}
-							role={shell ? "omp.tool.bash.command" : "omp.tool.eval.input"}
+							role={shell ? "continuum.tool.bash.command" : "continuum.tool.eval.input"}
 							lang={lang}
 							wrap={shell}
 						/>
 						{text.length > 0 && (
 							<RunOutput
 								output={text}
-								role={shell ? "omp.tool.bash.output" : "omp.tool.eval.output"}
+								role={shell ? "continuum.tool.bash.output" : "continuum.tool.eval.output"}
 								previewLines={OUTPUT_PREVIEW_LINES}
 							/>
 						)}

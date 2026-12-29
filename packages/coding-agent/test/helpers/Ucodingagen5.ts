@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { browserValue, managedChromiumSession, resultText, toolSession as baseToolSession } from "./ucodingagen7";
 
 export { browserValue, resultText };

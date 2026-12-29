@@ -1,13 +1,13 @@
 /**
- * `omp render-system`: the system prompt a fresh `omp` session in the current directory sends, printed as text, or
+ * `continuum render-system`: the system prompt a fresh `continuum` session in the current directory sends, printed as text, or
  * the prompts of its tools.
  *
  * Builds the session the way a launch does (settings, model scope, discovered SYSTEM/APPEND_SYSTEM files, skills,
  * rules, context files, extensions, MCP servers), lets MCP discovery and deferred extensions settle so their tools are
  * in the prompt, prints, and disposes the session. Nothing is persisted and nothing is sent to a model.
  */
-import { getProjectDir } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { getProjectDir } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
 import { initializeWithSettings } from "../discovery";
@@ -17,10 +17,10 @@ import type { AgentSession } from "../session/agent-session";
 import { toolSchemaFragments } from "../session/context-usage";
 import { SessionManager } from "../session/session-manager";
 import { parseArgs } from "./args";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RenderSystemCommandArgs {
-	/** Render what print mode (`omp -p`) sends instead of the interactive TUI's prompt. */
+	/** Render what print mode (`continuum -p`) sends instead of the interactive TUI's prompt. */
 	print: boolean;
 	/** Model selector the session starts on, as `--model` takes it; unset keeps the launch default. */
 	model?: string;
@@ -40,7 +40,7 @@ export interface RenderSystemCommandArgs {
 }
 
 /**
- * Run `omp render-system`: build a fresh session and write its system prompt blocks (or the requested tool prompts)
+ * Run `continuum render-system`: build a fresh session and write its system prompt blocks (or the requested tool prompts)
  * to stdout, a blank line apart. A `toolPrompts` name no active tool has fails with exit code 1.
  */
 export async function runRenderSystemCommand(cmd: RenderSystemCommandArgs): Promise<void> {

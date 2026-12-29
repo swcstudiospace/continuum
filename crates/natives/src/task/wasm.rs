@@ -2,7 +2,7 @@
 //!
 //! Keeps the same public surface as the native build (`CancelToken`,
 //! `AbortReason`, `Promise<T>`, `blocking`, `blocking_mapped`) without pulling
-//! in `omp-shell`, `omp-vfs`, Tokio, or the native profiler.
+//! in `continuum-shell`, `continuum-vfs`, Tokio, or the native profiler.
 
 use std::{
 	panic::{AssertUnwindSafe, catch_unwind},

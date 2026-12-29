@@ -1,12 +1,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { FileType, glob } from "@oh-my-pi/pi-natives";
+import { FileType, glob } from "@swcstudio/continuum-natives";
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
 	getBaseConfigRoot,
-	getConfigDirName,
 	getPluginsDir,
 	getProjectDir,
 	isEnoent,
@@ -15,9 +14,10 @@ import {
 	normalizePathForComparison,
 	parseFrontmatter,
 	pathIsWithin,
+	resolveConfigDirName,
 	relativePathWithinNormalizedRoot,
 	tryParseJson,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import type { ContextFile } from "../capability/context-file";
 import { invalidate as invalidateFsCache, readDirEntries, readFile } from "../capability/fs";
 import {
@@ -48,7 +48,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Project config directory of each config source.
@@ -430,7 +430,7 @@ export interface ScanSkillsFromDirOptions {
 	 */
 	includeSelf?: boolean;
 	/**
-	 * Registry/CLI origin of the plugin root supplying these skills (`omp`, `plugin-dir`),
+	 * Registry/CLI origin of the plugin root supplying these skills (`continuum`, `plugin-dir`),
 	 * forwarded to {@link SourceMeta.origin}.
 	 */
 	origin?: string;
@@ -861,8 +861,12 @@ async function readExtensionModuleManifest(
 	const content = await readFile(packageJsonPath);
 	if (!content) return null;
 
-	const pkg = tryParseJson<{ omp?: ExtensionModuleManifest; pi?: ExtensionModuleManifest }>(content);
-	const manifest = pkg?.omp ?? pkg?.pi;
+	const pkg = tryParseJson<{
+		continuum?: ExtensionModuleManifest;
+		omp?: ExtensionModuleManifest;
+		pi?: ExtensionModuleManifest;
+	}>(content); // rename:keep
+	const manifest = pkg?.continuum ?? pkg?.omp ?? pkg?.pi; // rename:keep
 	if (manifest && typeof manifest === "object") {
 		return manifest;
 	}
@@ -875,7 +879,7 @@ async function readExtensionModuleManifest(
  * Discovery rules:
  * 1. Direct files: `extensions/*.ts` or `*.js` → load
  * 2. Subdirectory with index: `extensions/<ext>/index.ts` or `index.js` → load
- * 3. Subdirectory with package.json: `extensions/<ext>/package.json` with "omp"/"pi" field → load declared paths
+ * 3. Subdirectory with package.json: `extensions/<ext>/package.json` with "continuum"/"pi" field → load declared paths
  *
  * No recursion beyond one level. Complex packages must use package.json manifest.
  * Uses native glob for fast filesystem scanning with gitignore support.
@@ -1000,7 +1004,7 @@ export interface ClaudePluginEntry {
 }
 
 /**
- * Plugin registry format (Claude Code `installed_plugins.json` shape, used by OMP's registries).
+ * Plugin registry format (Claude Code `installed_plugins.json` shape, used by CONTINUUM's registries).
  */
 export interface ClaudePluginsRegistry {
 	version: number;
@@ -1024,7 +1028,7 @@ export interface ClaudePluginRoot {
 	/** Whether this is a user or project scope plugin */
 	scope: "user" | "project";
 	/** Registry or explicit CLI source that supplied this root. */
-	origin: "omp" | "plugin-dir";
+	origin: "continuum" | "plugin-dir";
 }
 
 /**
@@ -1096,7 +1100,7 @@ export function getProjectDiscoveryCeilings(): ReadonlySet<string> {
 
 /** The current user's config roots are never project anchors. */
 export function isUserConfigRoot(root: string): boolean {
-	const configDir = normalizePathForComparison(path.join(root, SOURCE_PATHS.native.projectDir));
+	const configDir = normalizePathForComparison(path.join(root, resolveConfigDirName(root)));
 	return (
 		configDir === normalizePathForComparison(getBaseConfigRoot()) ||
 		configDir === normalizePathForComparison(path.dirname(getPluginsDir()))
@@ -1121,13 +1125,13 @@ export async function isForeignUserConfigRoot(root: string, configDirName: strin
  * Resolve the active project registry path by walking up from `cwd`.
  *
  * Walk order:
- * 1. Walk up from `cwd` looking for the nearest directory containing `.omp/`.
- *    The first match returns `<dir>/.omp/plugins/installed_plugins.json`.
- * 2. If no `.omp/` is found, rescan from `cwd` upward looking for `.git`.
- *    The git root is used as an anchor: `<gitRoot>/.omp/plugins/installed_plugins.json`.
+ * 1. Walk up from `cwd` looking for the nearest directory containing `.continuum/`.
+ *    The first match returns `<dir>/.continuum/plugins/installed_plugins.json`.
+ * 2. If no `.continuum/` is found, rescan from `cwd` upward looking for `.git`.
+ *    The git root is used as an anchor: `<gitRoot>/.continuum/plugins/installed_plugins.json`.
  * 3. Stop before home or a temporary root in either pass. If neither anchor is
  *    found below that ceiling, return `null` — no project context is active.
- * Inactive `.omp/agent/` layouts are skipped only above the nearest git root,
+ * Inactive `.continuum/agent/` layouts are skipped only above the nearest git root,
  * or throughout an unanchored walk, so repo-local agent directories stay project scope.
  *
  * This is the single source of truth for "active project root" used by install,
@@ -1160,13 +1164,13 @@ async function resolveProjectRegistryPath(cwd: string, ceilings: ReadonlySet<str
 		dir = parent;
 	});
 
-	// Existing .omp/ directories still win, even above the git root, except foreign user roots.
-	const configDirName = SOURCE_PATHS.native.projectDir;
+	// Existing .continuum/ directories still win, even above the git root, except foreign user roots.
 	let aboveGitRoot = nearestGitRoot === null;
 	dir = path.resolve(cwd);
 	{
 		const walked = await unfoldAsync(async (): Promise<Returned<string | null> | Break | undefined> => {
 			if (ceilings.has(normalizePathForComparison(dir))) return BREAK;
+			const configDirName = resolveConfigDirName(dir);
 			try {
 				const stat = await fs.promises.stat(path.join(dir, configDirName));
 				if (
@@ -1196,23 +1200,23 @@ function projectRegistryIn(configDir: string): string {
 	return path.join(configDir, "plugins", "installed_plugins.json");
 }
 
-/** `<root>/.omp`, unless only a pre-relocation project config dir holds install state (see {@link legacyProjectConfigDir}). */
+/** `<root>/.continuum`, unless only a pre-relocation project config dir holds install state (see {@link legacyProjectConfigDir}). */
 async function projectConfigDir(root: string): Promise<string> {
-	const current = path.join(root, SOURCE_PATHS.native.projectDir);
+	const current = path.join(root, resolveConfigDirName(root));
 	if (await hasProjectInstallState(current)) return current;
 	return (await legacyProjectConfigDir(root)) ?? current;
 }
 
 /**
- * Builds that joined `PI_CONFIG_DIR` onto the project root wrote project plugin
- * registries and skill manifests to `<root>/<PI_CONFIG_DIR>` instead of
- * `<root>/.omp`. Keep reading that directory while it is the only one with
+ * Builds that joined `CONTINUUM_CONFIG_DIR` onto the project root wrote project plugin
+ * registries and skill manifests to `<root>/<CONTINUUM_CONFIG_DIR>` instead of
+ * `<root>/.continuum`. Keep reading that directory while it is the only one with
  * install state, so those installs do not vanish. Only a directory inside
  * `root` that is not the user config root qualifies.
  */
 async function legacyProjectConfigDir(root: string): Promise<string | undefined> {
-	const name = getConfigDirName();
-	if (name === SOURCE_PATHS.native.projectDir) return undefined;
+	const name = process.env.CONTINUUM_CONFIG_DIR;
+	if (!name || name === CONFIG_DIR_NAME) return undefined;
 	const dir = path.join(root, name);
 	const relative = path.relative(root, dir);
 	if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
@@ -1235,11 +1239,11 @@ async function hasProjectInstallState(configDir: string): Promise<boolean> {
 }
 
 /**
- * Like resolveActiveProjectRegistryPath, but falls back to `<cwd>/.omp/plugins/installed_plugins.json`
- * when no project anchor (.omp/ or .git/) is found.
+ * Like resolveActiveProjectRegistryPath, but falls back to `<cwd>/.continuum/plugins/installed_plugins.json`
+ * when no project anchor (.continuum/ or .git/) is found.
  *
  * Use this when the caller accepts an explicit --scope project so that installing into a freshly
- * bootstrapped directory (no .omp/ or .git/ yet) works: writeInstalledPluginsRegistry auto-creates
+ * bootstrapped directory (no .continuum/ or .git/ yet) works: writeInstalledPluginsRegistry auto-creates
  * the directory tree on first write.
  *
  * Returns undefined when cwd is a discovery ceiling or user config root, so the
@@ -1249,8 +1253,8 @@ export async function resolveOrDefaultProjectRegistryPath(cwd: string): Promise<
 	const ceilings = getProjectDiscoveryCeilings();
 	const resolved = await resolveProjectRegistryPath(cwd, ceilings);
 	if (resolved) return resolved;
-	const configDirName = SOURCE_PATHS.native.projectDir;
-	// A cwd containing .omp/ at or below a git root already resolved above.
+	const configDirName = resolveConfigDirName(cwd);
+	// A cwd containing .continuum/ at or below a git root already resolved above.
 	if (
 		ceilings.has(normalizePathForComparison(cwd)) ||
 		isUserConfigRoot(cwd) ||
@@ -1287,15 +1291,15 @@ export function registerPluginCacheInvalidator(invalidator: () => void): void {
 
 /** The registry files {@link listClaudePluginRoots} reads for `home` and `cwd`. */
 async function resolvePluginRegistryFiles(home: string, cwd: string | undefined) {
-	const ompRegistryPath = path.join(getPluginsDir(home), "installed_plugins.json");
+	const continuumRegistryPath = path.join(getPluginsDir(home), "installed_plugins.json");
 	const projectPath = cwd ? await resolveActiveProjectRegistryPath(cwd) : null;
 	const resolvedProjectPath =
-		projectPath && normalizePathForComparison(projectPath) !== normalizePathForComparison(ompRegistryPath)
+		projectPath && normalizePathForComparison(projectPath) !== normalizePathForComparison(continuumRegistryPath)
 			? projectPath
 			: null;
-	const files = [ompRegistryPath];
+	const files = [continuumRegistryPath];
 	if (resolvedProjectPath) files.push(resolvedProjectPath);
-	return { ompRegistryPath, resolvedProjectPath, files };
+	return { continuumRegistryPath, resolvedProjectPath, files };
 }
 
 /**
@@ -1367,10 +1371,10 @@ export async function isSupersededPluginPath(filePath: string, home: string, cwd
 }
 
 /**
- * List installed plugin roots from ~/.omp/plugins/installed_plugins.json, the nearest project
+ * List installed plugin roots from ~/.continuum/plugins/installed_plugins.json, the nearest project
  * registry when present, and --plugin-dir roots.
  *
- * Results are cached per OMP registry and project registry.
+ * Results are cached per CONTINUUM registry and project registry.
  */
 export function listClaudePluginRoots(
 	home: string,
@@ -1381,8 +1385,8 @@ export function listClaudePluginRoots(
 
 /** {@link listClaudePluginRoots}; with `revalidate`, a cached result whose registry files changed is read again. */
 async function readPluginRoots(home: string, cwd: string | undefined, revalidate: boolean): Promise<PluginRootsResult> {
-	const { ompRegistryPath, resolvedProjectPath, files } = await resolvePluginRegistryFiles(home, cwd);
-	const cacheKey = `${ompRegistryPath}:${resolvedProjectPath ?? ""}`;
+	const { continuumRegistryPath, resolvedProjectPath, files } = await resolvePluginRegistryFiles(home, cwd);
+	const cacheKey = `${continuumRegistryPath}:${resolvedProjectPath ?? ""}`;
 	const cached = pluginRootsCache.get(cacheKey);
 	if (cached) {
 		if (!revalidate || !(await isStaleRootsEntry(cached))) return cached.result;
@@ -1400,7 +1404,7 @@ async function readPluginRoots(home: string, cwd: string | undefined, revalidate
 	// Cache the in-flight promise so concurrent callers share one computation.
 	const result = (async () => {
 		await signatures;
-		const loaded = await loadClaudePluginRoots(ompRegistryPath, resolvedProjectPath);
+		const loaded = await loadClaudePluginRoots(continuumRegistryPath, resolvedProjectPath);
 		await recordRegisteredPluginRoots(loaded.roots);
 		return loaded;
 	})();
@@ -1415,7 +1419,7 @@ async function readPluginRoots(home: string, cwd: string | undefined, revalidate
 }
 
 /**
- * Append a registry's enabled installs to `into` as OMP plugin roots, warning on malformed IDs and
+ * Append a registry's enabled installs to `into` as CONTINUUM plugin roots, warning on malformed IDs and
  * entries. `scope` pins every root's scope (else each entry's own, default user);
  * `dedupeInstallPaths` skips an installPath already listed under the same ID.
  */
@@ -1448,37 +1452,37 @@ function pushRegistryRoots(
 				version: entry.version || "unknown",
 				path: entry.installPath,
 				scope: options.scope ?? entry.scope ?? "user",
-				origin: "omp",
+				origin: "continuum",
 			});
 		});
 	});
 }
 
 async function loadClaudePluginRoots(
-	ompRegistryPath: string,
+	continuumRegistryPath: string,
 	resolvedProjectPath: string | null,
 ): Promise<PluginRootsResult> {
 	const roots: ClaudePluginRoot[] = [];
 	const warnings: string[] = [];
 	const projectRoots: ClaudePluginRoot[] = [];
 
-	// ── OMP installed plugins registry ───────────────────────────────────────
+	// ── CONTINUUM installed plugins registry ───────────────────────────────────────
 	// In production `home` is `os.homedir()`, so `getPluginsDir(home)` resolves to the
 	// same XDG-aware path the marketplace writer uses (reads and writes always agree).
 	// Tests pass a temp dir, which short-circuits the resolver for deterministic isolation.
-	// Computed before the cache lookup because isolated SDK homes select distinct OMP registries.
-	const ompContent = await readFile(ompRegistryPath);
-	if (ompContent) {
-		const ompRegistry = parseClaudePluginsRegistry(ompContent);
-		if (ompRegistry) {
-			pushRegistryRoots(ompRegistry, roots, warnings, { dedupeInstallPaths: true });
+	// Computed before the cache lookup because isolated SDK homes select distinct CONTINUUM registries.
+	const continuumContent = await readFile(continuumRegistryPath);
+	if (continuumContent) {
+		const continuumRegistry = parseClaudePluginsRegistry(continuumContent);
+		if (continuumRegistry) {
+			pushRegistryRoots(continuumRegistry, roots, warnings, { dedupeInstallPaths: true });
 		} else {
-			warnings.push(`Failed to parse Continuum plugin registry: ${ompRegistryPath}`);
+			warnings.push(`Failed to parse Continuum plugin registry: ${continuumRegistryPath}`);
 		}
 	}
 
-	// ── Project-scoped OMP registry ────────────────────────────────────────
-	// Loaded from the nearest .omp/plugins/installed_plugins.json relative to cwd.
+	// ── Project-scoped CONTINUUM registry ────────────────────────────────────────
+	// Loaded from the nearest .continuum/plugins/installed_plugins.json relative to cwd.
 	// Project entries take precedence over user entries for the same plugin ID.
 	if (resolvedProjectPath) {
 		const projectContent = await readFile(resolvedProjectPath);

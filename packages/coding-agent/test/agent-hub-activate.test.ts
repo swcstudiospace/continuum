@@ -6,28 +6,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, Usage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { createAgentHubRuntime } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, Usage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { createAgentHubRuntime } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
 import {
 	type AgentMetrics,
 	aggregateMetrics,
 	hubFallbackStatsSession,
 	hubRowMetrics,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub-projection";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry, type RegisterInput } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentRecordLike } from "@oh-my-pi/pi-coding-agent/registry/agent-hub-types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { visitEntriesFromFileStream } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { getBundledAgent } from "@oh-my-pi/pi-coding-agent/task/agents";
-import { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-hub-projection";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry, type RegisterInput } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentRecordLike } from "@swcstudio/continuum-coding-agent/registry/agent-hub-types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { visitEntriesFromFileStream } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { getBundledAgent } from "@swcstudio/continuum-coding-agent/task/agents";
+import { SessionObserverRegistry } from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { type HubProps, type MountedHub, mountAgentHub } from "./helpers/agent-hub";
 
 const AGENT_ID = "Worker";
@@ -202,7 +202,7 @@ describe("Agent hub Enter activation", () => {
 	});
 
 	it("lists persisted subagent session files and their nested lineage after restart", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-persisted-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-persisted-");
 		const { hub, agents } = await persistedHub(tempDir.path(), {
 			"Worker.jsonl": childJsonl("worker"),
 			"Worker/Child.jsonl": childJsonl("child"),
@@ -220,7 +220,7 @@ describe("Agent hub Enter activation", () => {
 	});
 
 	it("ranks restored subagents by recency rather than readdir order", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-persisted-order-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-persisted-order-");
 		// Alphabetical readdir order (Aaa, Bbb, Ccc) is the reverse of recency.
 		const ids = ["Aaa", "Bbb", "Ccc"];
 		const { hub } = await persistedHub(
@@ -234,7 +234,7 @@ describe("Agent hub Enter activation", () => {
 	});
 
 	it("stops persisted discovery when the Hub is disposed", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-disposed-scan-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-disposed-scan-");
 		const sessionFile = path.join(tempDir.path(), "main.jsonl");
 		await Bun.write(sessionFile, "");
 		await Bun.write(path.join(tempDir.path(), "main", "Worker.jsonl"), "");
@@ -248,7 +248,7 @@ describe("Agent hub Enter activation", () => {
 	});
 
 	it("restores saved task metadata, timestamps, model role, usage, spend, and tool totals", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-persisted-metadata-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-persisted-metadata-");
 		const lastActivity = new Date("2026-07-30T01:15:00.000Z");
 		const task =
 			"Complete the assignment below, thoroughly:\n\n# Target\nInspect dependency boundaries and report unsafe coupling.\n\n# Change\nRead the implementation.";
@@ -318,7 +318,7 @@ describe("Agent hub Enter activation", () => {
 
 	it("yields to a macrotask at the configured streaming threshold", async () => {
 		vi.useFakeTimers();
-		using tempDir = TempDir.createSync("omp-agent-hub-responsive-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-responsive-");
 		const sessionFile = path.join(tempDir.path(), "session.jsonl");
 		const entry = JSON.stringify({
 			type: "message",
@@ -357,7 +357,7 @@ describe("Agent hub Enter activation", () => {
 	});
 
 	it("does not generically revive active or tombstoned Vibe children copied by a post-exit fork", async () => {
-		using tempDir = TempDir.createSync("omp-agent-hub-vibe-fork-");
+		using tempDir = TempDir.createSync("continuum-agent-hub-vibe-fork-");
 		const manager = SessionManager.create(tempDir.path(), tempDir.path());
 		manager.appendModeChange("vibe");
 		const lifecycle = { version: 1, ownerId: "Main", parentSessionId: manager.getSessionId() };

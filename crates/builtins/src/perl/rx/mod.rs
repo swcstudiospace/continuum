@@ -151,7 +151,7 @@ impl Runtime {
 		let walk = |byte: &mut usize, chars: &mut usize| {
 			// Step over one character: its lead byte, then continuation bytes.
 			*byte += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bytes.get(*byte).is_some_and(|b| b & 0xC0 == 0x80)) {
 					return Some(());
 				} *byte += 1;
@@ -160,7 +160,7 @@ impl Runtime {
 			*chars += 1;
 		};
 		if to_bytes {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(chars < target && byte < bytes.len()) {
 					return Some(());
 				} walk(&mut byte, &mut chars);
@@ -170,7 +170,7 @@ impl Runtime {
 			let end = target.min(bytes.len());
 			// Malformed text: fall back to the decoder's own definition.
 			if std::str::from_utf8(&bytes[byte..end]).is_err() { return (end, s.byte_to_char(end)); }
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(byte < end) {
 					return Some(());
 				} walk(&mut byte, &mut chars);
@@ -273,7 +273,7 @@ fn snapshot(interp: &mut Interp<'_>, cell: &Sv, bytes: bool) -> Option<Rc<PStr>>
 }
 
 fn ungroup(mut expr: &Expr) -> &Expr {
-	omp_continuum::unfold(|| match &expr.kind {
+	continuum_kernel::unfold(|| match &expr.kind {
 		ExprKind::Group(inner) => { expr = inner;
 		None
 	}
@@ -284,7 +284,7 @@ fn ungroup(mut expr: &Expr) -> &Expr {
 
 fn scalar_place(mut expr: &Expr) -> bool {
 	let mut alternatives = Vec::new();
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		match &ungroup(expr).kind {
 			ExprKind::Variable(Sigil::Scalar, _) | ExprKind::Deref(Sigil::Scalar, _) => {},
 			ExprKind::Select(base, select, _) if matches!(select, Select::ArrayElement(_) | Select::HashElement(_)) => {
@@ -679,7 +679,7 @@ fn match_subject(interp: &mut Interp<'_>, regex: Rc<Regex>, target: Subject, lhs
 	let list = mode.cx == Cx::List && !mode.negate;
 	let mut out = Vec::new();
 	let mut last = None;
-	match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
 		let Some(caps) = search(interp, &regex, &source, cell.as_ref(), pos, mode.global, 0)? else {
 			if mode.global && !mode.keep_pos {
@@ -736,7 +736,7 @@ fn next_boundary(s: &PStr, at: usize) -> usize {
 	if s.utf8 && let Some(&head @ 0xc0..=0xff) = s.bytes.get(at) {
 		let width = if head == 0xff { 13 } else { head.leading_ones() as usize };
 		let limit = at.saturating_add(width);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(next < limit && s.bytes.get(next).is_some_and(|b| b & 0xc0 == 0x80)) {
 				return Some(());
 			} next += 1;
@@ -750,7 +750,7 @@ fn search(interp: &mut Interp<'_>, regex: &Rc<Regex>, subject: &Rc<PStr>, cell: 
 	let rewind = regex.g_rewind();
 	let mut start = if global { pos.at.saturating_sub(rewind.unwrap_or(usize::MAX)).max(floor) } else { floor };
 	if subject.utf8 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(subject.bytes.get(start).is_some_and(|b| b & 0xc0 == 0x80)) {
 				return Some(());
 			} start += 1;
@@ -758,7 +758,7 @@ fn search(interp: &mut Interp<'_>, regex: &Rc<Regex>, subject: &Rc<PStr>, cell: 
 		});
 	}
 	let g_anchor = regex.uses_g().then_some(pos.at);
-	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let opts = ExecOpts { not_empty_at_start: global && pos.empty && start == pos.at, g_anchor, ..ExecOpts::default() };
 		let found = actions::exec(interp, regex, subject, cell, start, opts)?;
 		let Some(caps) = found else { return Ok(std::ops::ControlFlow::Break(Ok(None))); };
@@ -816,7 +816,7 @@ fn substitute(interp: &mut Interp<'_>, regex: Rc<Regex>, target: Subject, lhs: O
 			let mut count = 0usize;
 			let mut span = (start, end);
 			// `Some` when the search stopped early: a search error, or `None` for cancellation.
-			let stopped = omp_continuum::unfold(|| {
+			let stopped = continuum_kernel::unfold(|| {
 				if let Some(sites) = &mut sites { sites.push(span); }
 				else if raw_bytes {
 					result.bytes.extend_from_slice(&source.bytes[cursor..span.0]);
@@ -836,7 +836,7 @@ fn substitute(interp: &mut Interp<'_>, regex: Rc<Regex>, target: Subject, lhs: O
 				} else {
 					let mut start = cursor;
 					if source.utf8 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(source.bytes.get(start).is_some_and(|b| b & 0xc0 == 0x80)) {
 								return Some(());
 							} start += 1;
@@ -906,7 +906,7 @@ fn substitute(interp: &mut Interp<'_>, regex: Rc<Regex>, target: Subject, lhs: O
 	let mut result = None::<PStr>;
 	let mut cursor = 0;
 	let mut count = 0;
-	match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
 		let caps = if let Some(first) = first_match.take() { first }
 			else if let Some(caps) = search(interp, &regex, &subject, cell.as_ref(), pos, count != 0, cursor)? { caps }
@@ -1111,7 +1111,7 @@ fn reset(interp: &mut Interp<'_>, expr: Option<&Expr>) -> PResult<Value> {
 
 fn reset_name(spec: &PStr, first: u32) -> bool {
 	let mut chars = spec.chars().peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(start) => {
 		let end = if chars.next_if_eq(&u32::from(b'-')).is_some() { chars.next().unwrap_or(start) } else { start };
 		if (start..=end).contains(&first) { return Some(std::ops::ControlFlow::Break(true)); }

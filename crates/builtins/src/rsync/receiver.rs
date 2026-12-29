@@ -38,7 +38,7 @@ use std::{
 	},
 };
 
-use omp_vfs::{File, Metadata};
+use continuum_vfs::{File, Metadata};
 
 use self::data::{Source, Target};
 use crate::rsync::{
@@ -496,7 +496,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 	/// The segment whose first index is `start` (segment starts strictly increase).
 	fn segment_starting_at(&self, start: i32) -> Option<usize> {
 		let (mut lo, mut hi) = (0, self.flists.len());
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(lo < hi) {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -616,7 +616,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		if let Some(progress) = &self.ctx.progress {
 			lock(progress).set_flist_eof(self.flists.is_eof());
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.pending = None;
 			let Some(item) = self.read_ndx_and_attrs(fr, input)? else {
 				if self.ndx_done()? {
@@ -672,8 +672,8 @@ impl<'a, 'b> Receiver<'a, 'b> {
 
 	/// read_ndx_and_attrs: the next file request, or None for NDX_DONE.
 	fn read_ndx_and_attrs(&mut self, fr: &mut FlistReceiver, input: &mut MuxReader) -> Result<Option<Item>, RsyncError> {
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
-			let wire = match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			let wire = match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				self.ctx.check_cancel()?;
 				let ndx = fr.ndx_codec().read(input).map_err(|e| self.ctx.stream_error(&e))?;
 				if ndx >= 0 {
@@ -1413,7 +1413,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 	/// Err((true, _)) when the copy failed, Err((false, _)) otherwise.
 	fn robust_rename(&self, from: &Loc, to: &Loc, partialptr: Option<&Loc>, mode: u32) -> Result<bool, (bool, io::Error)> {
 		let mut tries = 4;
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, (bool, io::Error)> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, (bool, io::Error)> {
 			let err = match to.tree.rename((&from.tree, &from.rel), &to.rel) {
 				Ok(()) => return Ok(std::ops::ControlFlow::Break(Ok(false))),
 				Err(err) => err,
@@ -1456,7 +1456,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		let dir = loc.parent();
 		let start = COUNTER.load(Ordering::Relaxed);
 		let mut counter = start;
-		let candidate = omp_continuum::unfold(|| {
+		let candidate = continuum_kernel::unfold(|| {
 			let candidate = dir.join(format!(".rsync{counter:03}"));
 			counter = if counter + 1 >= 1000 { 1 } else { counter + 1 };
 			(loc.tree.lstat(&candidate).is_err() || counter == start).then_some(candidate)
@@ -1486,7 +1486,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 			log.rsyserr(LogCode::ErrorXfer, err, &[&b"open "[..], &dst.full()].concat());
 		})?;
 		let mut buf = vec![0u8; 8 * 1024];
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if self.ctx.cancel.load(Ordering::Relaxed) {
 				return Some(std::ops::ControlFlow::Break(Err(RsyncError::cancelled_io())));
 			}
@@ -1613,7 +1613,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 		}
 		// Upstream io_flush(FULL_FLUSH) before reading the generator's batch stream.
 		self.sib.flush_all();
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let Some(batch) = self.batch.as_ref() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			let next = batch.next_ndx;
 			if next >= desired {
@@ -1651,7 +1651,7 @@ impl<'a, 'b> Receiver<'a, 'b> {
 
 	/// we_want_redo: is `desired` the next batched resend?
 	fn we_want_redo(&mut self, desired: i32) -> Result<bool, RsyncError> {
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let Some(batch) = self.batch.as_ref() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(false)))) };
 			let redo = batch.redo_ndx;
 			if redo >= desired {

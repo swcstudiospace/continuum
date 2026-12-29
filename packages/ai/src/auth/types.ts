@@ -115,7 +115,7 @@ export interface StoredCredentialBlock {
 /**
  * Identity slice of a disabled (soft-deleted) credential tombstone — cause and
  * account identity only, never token material. Surfaced so auto-disabled
- * accounts (e.g. an expired Anthropic OAuth grant) stay visible in `omp usage`
+ * accounts (e.g. an expired Anthropic OAuth grant) stay visible in `continuum usage`
  * instead of silently vanishing until the user notices missing quota.
  */
 export interface DisabledCredentialSummary {
@@ -357,7 +357,7 @@ export type AuthStorageOptions = {
 	usageLogger?: UsageLogger;
 	/**
 	 * Resolve a config value (API key, header value, etc.) to an actual value.
-	 * - coding-agent injects its resolveConfigValue (supports "!command" syntax via omp-natives)
+	 * - coding-agent injects its resolveConfigValue (supports "!command" syntax via continuum-natives)
 	 * - Default: checks environment variable first, then treats as literal
 	 */
 	configValueResolver?: (config: string) => Promise<string | undefined>;
@@ -400,8 +400,8 @@ export type AuthStorageOptions = {
 	 * so the TUI can show where a token came from (broker URL or local SQLite path).
 	 *
 	 * Examples:
-	 * - `"local ~/.omp/agent/agent.db"`
-	 * - `"broker http://omp.internal:8765"`
+	 * - `"local ~/.continuum/agent/agent.db"`
+	 * - `"broker http://continuum.internal:8765"`
 	 */
 	sourceLabel?: string;
 };
@@ -917,16 +917,16 @@ export interface SourcedCredential {
  * Lends OAuth logins that something else keeps fresh (a CLIProxyAPI server, a
  * vault) to one provider's pool; registered with {@link CredentialsApi.setSource}.
  * The logins rank, rotate, and get rate-limited like stored ones but live only
- * in this process: omp never persists them, never sends them to an auth broker,
+ * in this process: continuum never persists them, never sends them to an auth broker,
  * and never refreshes them. When a lent token nears expiry or the provider
- * rejects it, omp asks {@link CredentialSource.fetch} for the current one.
+ * rejects it, continuum asks {@link CredentialSource.fetch} for the current one.
  */
 export interface CredentialSource {
 	/** Every login the source lends now. Called on registration, every {@link CredentialSource.pollMs}, and on `credentials.revalidate()`. */
 	list(signal?: AbortSignal): Promise<SourcedCredential[]>;
 	/**
 	 * The source's current tokens for `key`, or `null` once it no longer lends
-	 * that login. A token equal to the one omp holds counts as no renewal.
+	 * that login. A token equal to the one continuum holds counts as no renewal.
 	 */
 	fetch(key: string, signal?: AbortSignal): Promise<SourcedOAuthCredential | null>;
 	/** Re-list interval in milliseconds; default 60 000. */
@@ -971,7 +971,7 @@ export interface CredentialsApi {
 	 * Force the backing store to revalidate its credential snapshot, then
 	 * reload. Remote broker stores re-fetch the snapshot; local stores are
 	 * always current, so only the reload runs. Callers that pair live
-	 * per-credential data with stored identities (`omp usage`) use this so a
+	 * per-credential data with stored identities (`continuum usage`) use this so a
 	 * disk-cached snapshot cannot misattribute fresh reports.
 	 */
 	revalidate(): Promise<void>;
@@ -1049,7 +1049,7 @@ export interface CredentialsApi {
 		disabledCause: string,
 	): "disabled" | "mismatch" | "missing";
 	/**
-	 * Disabled credential tombstones for display surfaces (`omp usage`,
+	 * Disabled credential tombstones for display surfaces (`continuum usage`,
 	 * broker `GET /v1/credentials/disabled`). Empty when the backing store
 	 * keeps no tombstones or the remote broker predates the endpoint.
 	 */

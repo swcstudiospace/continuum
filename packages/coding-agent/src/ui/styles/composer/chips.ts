@@ -1,6 +1,6 @@
 /**
- * The attachment band in the terminal (`row` role `omp.composer.chips` of
- * `card`s with role `omp.composer.chip`): a blank row, then cards of 12×4
+ * The attachment band in the terminal (`row` role `continuum.composer.chips` of
+ * `card`s with role `continuum.composer.chip`): a blank row, then cards of 12×4
  * cells inside a rounded border in the chip's color, two cells apart, as
  * many as fit. The top border carries the chip's token, the bottom one its
  * caption, both bold and centred. A text chip shows its first lines muted; an image or
@@ -9,15 +9,15 @@
  * card's borders), else its glyph. While its image still loads (a `progress`
  * child), the glyph over a bar filled as far as it is along.
  */
-import type { TspImageProps, TspMeterProps, TspProgressProps, TspSpan, TspText } from "@oh-my-pi/pi-wire";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { waveRows } from "@oh-my-pi/pi-tui/term/painters/meter";
-import { pictureRows } from "@oh-my-pi/pi-tui/term/painters/image";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import { replaceTabs, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { TspImageProps, TspMeterProps, TspProgressProps, TspSpan, TspText } from "@swcstudio/continuum-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { waveRows } from "@swcstudio/continuum-tui/term/painters/meter";
+import { pictureRows } from "@swcstudio/continuum-tui/term/painters/image";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import { replaceTabs, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { fileLink } from "../tools/file-common";
-import { type Break, BREAK, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal-only facts of a chip card (its `term` prop). */
 export type ChipCardTerm = {
@@ -151,5 +151,5 @@ function paintChips(node: UiNode, cx: PaintContext): Block {
 	return x === 0 ? EMPTY_BLOCK : { rows: ["", ...rows] };
 }
 
-defineRolePainter("row", "omp.composer.chips", paintChips);
-defineRolePainter("card", "omp.composer.chip", (node, cx) => ({ rows: paintCard(node, cx) }));
+defineRolePainter("row", "continuum.composer.chips", paintChips);
+defineRolePainter("card", "continuum.composer.chip", (node, cx) => ({ rows: paintCard(node, cx) }));

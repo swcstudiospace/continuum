@@ -10,8 +10,8 @@ import type {
 	ToolResultMessage,
 	Usage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { directoryIsEnterable, isRecord, parseJsonlLenient, sanitizeText } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { directoryIsEnterable, isRecord, parseJsonlLenient, sanitizeText } from "@swcstudio/continuum-utils";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { recordForeignSessionImport } from "./foreign-session-import";
 import {
@@ -38,7 +38,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface ClaudeHistoryMetadata {
 	firstMessage?: string;
@@ -519,7 +519,7 @@ function uniqueEntryId(base: string, used: Set<string>): string {
 	return id;
 }
 
-/** Imports Claude Code JSONL sessions into non-persistent OMP session managers. */
+/** Imports Claude Code JSONL sessions into non-persistent CONTINUUM session managers. */
 export class ClaudeSessionStore implements ForeignSessionStore {
 	readonly source = "claude";
 	readonly #root: string;

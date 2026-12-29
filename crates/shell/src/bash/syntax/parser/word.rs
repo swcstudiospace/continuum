@@ -264,7 +264,7 @@ impl<'s> Parser<'s> {
 		let mut split: Option<Box<AsgSplit>> = None;
 		let mut sub: Option<(usize, usize, Span)> = None;
 		let mut first = true;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			// A run of ordinary bytes in the current buffer.
 			if self.pos < self.buf.len() {
 				let buf: &'s [u8] = self.buf;
@@ -618,7 +618,7 @@ impl<'s> Parser<'s> {
 			b'\'' if !dq => {
 				self.bump();
 				let mut s = SmallBytes::new();
-				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 					let buf: &'s [u8] = self.buf;
 					let rest = buf.get(self.pos..).unwrap_or_default();
 					if let Some(n) = rest.iter().position(|&c| c == b'\'') {
@@ -660,7 +660,7 @@ impl<'s> Parser<'s> {
 	/// Consume a run of name characters (`[A-Za-z0-9_]`).
 	fn take_name(&mut self) -> SmallBytes {
 		let mut name = SmallBytes::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(c) = self.peek()
 				&& is_name_char(c)
 			{
@@ -686,7 +686,7 @@ impl<'s> Parser<'s> {
 		self.bump();
 		let text_lo = self.off();
 		let mut text = Vec::new();
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let Some(c) = self.peek() else {
 				return Some(std::ops::ControlFlow::Break(Err(unmatched_error(
 					self.eof_span(),
@@ -722,7 +722,7 @@ impl<'s> Parser<'s> {
 		}
 		let mut code = Vec::with_capacity(text.len());
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= text.len() {
 				return Some(());
 			}
@@ -769,7 +769,7 @@ impl<'s> Parser<'s> {
 		let mut depth = 0u32;
 		let mut lit_sq = false;
 		let mut sq_line = line;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			if self.pos < self.buf.len() {
 				let buf: &'s [u8] = self.buf;
 				let rest = &buf[self.pos..];
@@ -1031,7 +1031,7 @@ impl<'s> Parser<'s> {
 				let line = self.bash_line();
 				self.bump();
 				let mut raw = SmallBytes::new();
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					let Some(d) = self.peek() else {
 						return Some(std::ops::ControlFlow::Break(()));
 					};
@@ -1292,7 +1292,7 @@ impl<'s> Parser<'s> {
 			NameOwned::Var(self.take_name())
 		} else if c.is_ascii_digit() {
 			let mut n = 0u32;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if let Some(d) = self.peek()
 					&& d.is_ascii_digit()
 				{
@@ -1510,7 +1510,7 @@ fn arith_inner(text: &[u8]) -> Option<&[u8]> {
 	let mut depth = 0i32;
 	let mut quote = 0u8;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= text.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1550,7 +1550,7 @@ fn arith_inner(text: &[u8]) -> Option<&[u8]> {
 fn word_end_in_quote(rest: &[u8]) -> Option<usize> {
 	let mut i = rest.iter().position(|&c| c == b'\'')? + 1;
 	let mut depth = 0u32;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match rest.get(i) {
 				Some(&c) => {
@@ -1559,7 +1559,7 @@ fn word_end_in_quote(rest: &[u8]) -> Option<usize> {
 						b'\'' => i += rest.get(i + 1..)?.iter().position(|&c| c == b'\'')? + 1,
 						b'"' => {
 							i += 1;
-							omp_continuum::unfold(|| match rest.get(i) {
+							continuum_kernel::unfold(|| match rest.get(i) {
 								Some(&d) => {
 									if d == b'"' {
 										return Some(());
@@ -1608,7 +1608,7 @@ fn run_len(
 		return rest.iter().position(|&c| special(c)).unwrap_or(rest.len());
 	}
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest.get(i) {
 		Some(&c) => {
 			if c >= 0x80 {
 				let n = feat.char_len(c, rest.get(i + 1).copied().unwrap_or(0));

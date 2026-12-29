@@ -1,9 +1,9 @@
 //! Native crash diagnostics.
 //!
 //! Installs Rust-side panic and allocation-error hooks the first time the
-//! native module loads, so any crash inside `omp-natives` writes an actionable
-//! record (thread, payload, backtrace) to disk and to stderr before the host
-//! process exits.
+//! native module loads, so any crash inside `continuum-natives` writes an
+//! actionable record (thread, payload, backtrace) to disk and to stderr before
+//! the host process exits.
 //!
 //! Without these hooks, Bun receives only the bare
 //! `memory allocation of N bytes failed` line and aborts with no stack —
@@ -20,10 +20,11 @@
 //! - Backtraces are captured via [`Backtrace::force_capture`], so they work
 //!   regardless of `RUST_BACKTRACE`.
 //! - The crash log path mirrors the JS side (`packages/utils/src/dirs.ts`):
-//!   `$XDG_STATE_HOME/omp/logs/` on Linux / macOS when the user has migrated to
-//!   XDG (i.e. that directory already exists and `PI_CODING_AGENT_DIR` isn't
-//!   pointed somewhere custom), otherwise `<home>/<PI_CONFIG_DIR>/logs/`
-//!   (defaulting to `~/.omp/logs/`).
+//!   `$XDG_STATE_HOME/continuum/logs/` on Linux / macOS when the user has
+//!   migrated to XDG (i.e. that directory already exists and
+//!   `CONTINUUM_CODING_AGENT_DIR` isn't pointed somewhere custom), otherwise
+//!   `<home>/<CONTINUUM_CONFIG_DIR>/logs/` (defaulting to
+//!   `~/.continuum/logs/`).
 //! - This crate's own unit-test build writes to a per-user temp dir instead
 //!   (see `test_logs_dir`). The release addon a `bun test` process loads is not
 //!   a test build, so its crash reports still go to the path above while that
@@ -48,14 +49,19 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Default directory name for OMP's per-user state (overridable via
-/// `PI_CONFIG_DIR`, matching `packages/utils/src/dirs.ts`).
-const DEFAULT_CONFIG_DIR: &str = ".omp";
+/// Default directory name for CONTINUUM's per-user state (overridable via
+/// `CONTINUUM_CONFIG_DIR`, matching `packages/utils/src/dirs.ts`).
+const DEFAULT_CONFIG_DIR: &str = ".continuum";
+/// `DEFAULT_CONFIG_DIR` of earlier releases.
+const LEGACY_CONFIG_DIR: &str = ".omp"; // rename:keep
 
-/// App name used as the XDG-root subdirectory (`$XDG_STATE_HOME/omp/`),
+/// App name used as the XDG-root subdirectory (`$XDG_STATE_HOME/continuum/`),
 /// matching `APP_NAME` in `packages/utils/src/dirs.ts`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-const APP_NAME: &str = "omp";
+const APP_NAME: &str = "continuum";
+/// `APP_NAME` of earlier releases.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const LEGACY_APP_NAME: &str = "omp"; // rename:keep
 
 static INSTALL: Once = Once::new();
 static ALLOC_HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -143,7 +149,7 @@ fn blocking_task_panic_scope_active() -> bool {
 }
 
 fn panic_disposition() -> PanicDisposition {
-	if blocking_task_panic_scope_active() || omp_shell::panic_scope_active() {
+	if blocking_task_panic_scope_active() || continuum_shell::panic_scope_active() {
 		PanicDisposition::LoggedRecoverable
 	} else {
 		PanicDisposition::Fatal
@@ -209,8 +215,8 @@ fn report_header(kind: CrashKind) -> String {
 	let thread_name = thread::current().name().unwrap_or("<unnamed>").to_owned();
 	let now_ms = unix_millis();
 	let mut out = format!(
-		"omp-natives {kind} crash\npid:       {pid}\nthread:    {thread_name}\ntimestamp: {now_ms} \
-		 (unix ms)\n",
+		"continuum-natives {kind} crash\npid:       {pid}\nthread:    {thread_name}\ntimestamp: \
+		 {now_ms} (unix ms)\n",
 		kind = kind.as_str(),
 		pid = process::id(),
 	);
@@ -448,7 +454,7 @@ fn format_hex_usize(buf: &mut [u8; 18], mut value: usize) -> &[u8] {
 		pos -= 1;
 		buf[pos] = b'0';
 	} else {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if value == 0 {
 				return Some(());
 			}
@@ -531,8 +537,11 @@ fn persist(report: &str, kind: CrashKind, echo_stderr: bool) {
 		let _ = f.flush();
 		let _ = f.sync_data();
 		if echo_stderr {
-			let _ =
-				writeln!(std::io::stderr(), "omp-natives crash report written to {}", path.display());
+			let _ = writeln!(
+				std::io::stderr(),
+				"continuum-natives crash report written to {}",
+				path.display()
+			);
 		}
 	}
 }
@@ -554,9 +563,9 @@ fn crash_log_path(kind: CrashKind) -> Option<PathBuf> {
 fn test_logs_dir() -> PathBuf {
 	#[cfg(unix)]
 	// SAFETY: getuid takes no arguments and cannot fail.
-	let name = format!("pi-natives-test-logs-{}", unsafe { libc::getuid() });
+	let name = format!("continuum-natives-test-logs-{}", unsafe { libc::getuid() });
 	#[cfg(not(unix))]
-	let name = String::from("pi-natives-test-logs");
+	let name = String::from("continuum-natives-test-logs");
 	std::env::temp_dir().join(name)
 }
 
@@ -566,9 +575,20 @@ fn build_crash_log_path(dir: &Path, kind: CrashKind, pid: u32, now_ms: u128) -> 
 
 fn logs_dir() -> Option<PathBuf> {
 	let home = home_dir()?;
-	let config_override = std::env::var_os("PI_CONFIG_DIR");
+	let config_override = std::env::var_os("CONTINUUM_CONFIG_DIR");
 	let xdg_logs = xdg_state_logs_from_env(&home, config_override.as_deref());
 	Some(resolve_logs_dir(&home, config_override.as_deref(), xdg_logs))
+}
+
+/// The config directory name in force under `home`: the current one, unless
+/// only the legacy one exists (`resolveConfigDirName` in
+/// `packages/utils/src/dirs.ts`).
+pub(crate) fn default_config_dir_name(home: &Path) -> &'static str {
+	if !home.join(DEFAULT_CONFIG_DIR).exists() && home.join(LEGACY_CONFIG_DIR).exists() {
+		LEGACY_CONFIG_DIR
+	} else {
+		DEFAULT_CONFIG_DIR
+	}
 }
 
 fn resolve_logs_dir(
@@ -576,26 +596,27 @@ fn resolve_logs_dir(
 	config_dir_override: Option<&OsStr>,
 	xdg_state_logs: Option<PathBuf>,
 ) -> PathBuf {
-	// XDG takes precedence so users who migrated to `$XDG_STATE_HOME/omp/logs/`
-	// see native crash reports in the same directory the JS logger rotates.
+	// XDG takes precedence so users who migrated to
+	// `$XDG_STATE_HOME/continuum/logs/` see native crash reports in the same
+	// directory the JS logger rotates.
 	if let Some(p) = xdg_state_logs {
 		return p;
 	}
 	let config_dir = config_dir_override
 		.filter(|s| !s.is_empty())
-		.unwrap_or_else(|| OsStr::new(DEFAULT_CONFIG_DIR));
+		.unwrap_or_else(|| OsStr::new(default_config_dir_name(home)));
 	let base = config_root_dir(home, config_dir);
 	base.join("logs")
 }
 
 /// Compute the XDG-state logs dir if the runtime environment matches the
 /// JS-side eligibility rules in `packages/utils/src/dirs.ts`: linux/macos,
-/// `$XDG_STATE_HOME` set, `$XDG_STATE_HOME/omp` exists on disk, and
-/// `PI_CODING_AGENT_DIR` is unset or pointing at the default agent dir.
+/// `$XDG_STATE_HOME` set, `$XDG_STATE_HOME/continuum` exists on disk, and
+/// `CONTINUUM_CODING_AGENT_DIR` is unset or pointing at the default agent dir.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn xdg_state_logs_from_env(home: &Path, config_dir_override: Option<&OsStr>) -> Option<PathBuf> {
 	let default_agent_dir = default_agent_dir(home, config_dir_override);
-	let agent_override = std::env::var_os("PI_CODING_AGENT_DIR");
+	let agent_override = std::env::var_os("CONTINUUM_CODING_AGENT_DIR");
 	let xdg_state_home = std::env::var_os("XDG_STATE_HOME");
 	xdg_state_logs(
 		xdg_state_home.as_deref(),
@@ -612,14 +633,14 @@ fn xdg_state_logs_from_env(_home: &Path, _config_dir_override: Option<&OsStr>) -
 }
 
 /// Pure XDG-eligibility computation extracted for unit testing — no env
-/// reads, no fs reads. `omp_dir_exists` decides whether the candidate
-/// `<xdg_state_home>/omp` actually lives on disk.
+/// reads, no fs reads. `continuum_dir_exists` decides whether the candidate
+/// `<xdg_state_home>/continuum` actually lives on disk.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn xdg_state_logs(
 	xdg_state_home: Option<&OsStr>,
 	agent_dir_override: Option<&OsStr>,
 	default_agent_dir: &Path,
-	omp_dir_exists: impl FnOnce(&Path) -> bool,
+	continuum_dir_exists: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
 	if let Some(ov) = agent_dir_override.filter(|s| !s.is_empty()) {
 		// `path.resolve(value)` on the JS side: make absolute against cwd
@@ -631,17 +652,20 @@ fn xdg_state_logs(
 		}
 	}
 	let xdg = xdg_state_home.filter(|s| !s.is_empty())?;
-	let omp_dir = Path::new(xdg).join(APP_NAME);
-	if !omp_dir_exists(&omp_dir) {
-		return None;
+	let mut continuum_dir = Path::new(xdg).join(APP_NAME);
+	if !continuum_dir_exists(&continuum_dir) {
+		continuum_dir = Path::new(xdg).join(LEGACY_APP_NAME);
+		if !continuum_dir_exists(&continuum_dir) {
+			return None;
+		}
 	}
-	Some(omp_dir.join("logs"))
+	Some(continuum_dir.join("logs"))
 }
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn default_agent_dir(home: &Path, config_dir_override: Option<&OsStr>) -> PathBuf {
 	let config_dir = config_dir_override
 		.filter(|s| !s.is_empty())
-		.unwrap_or_else(|| OsStr::new(DEFAULT_CONFIG_DIR));
+		.unwrap_or_else(|| OsStr::new(default_config_dir_name(home)));
 	let base = config_root_dir(home, config_dir);
 	base.join("agent")
 }
@@ -713,7 +737,7 @@ mod tests {
 	fn alloc_report_contains_size_alignment_module_rvas_and_backtrace() {
 		let layout = Layout::from_size_align(7714, 8).unwrap();
 		let report = format_alloc_report(layout);
-		assert!(report.contains("omp-natives alloc crash"), "report missing header: {report}");
+		assert!(report.contains("continuum-natives alloc crash"), "report missing header: {report}");
 		assert!(report.contains("module:    "), "report missing module base header: {report}");
 		assert!(report.contains("(base 0x"), "report missing module hex base: {report}");
 		assert!(report.contains("size:      7714 bytes"), "report missing size: {report}");
@@ -785,74 +809,80 @@ mod tests {
 	}
 
 	#[test]
-	fn resolve_logs_dir_defaults_under_dot_omp() {
-		let dir = resolve_logs_dir(Path::new("/tmp/pi-natives-test-home"), None, None);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp/logs"));
+	fn resolve_logs_dir_defaults_under_dot_continuum() {
+		let dir = resolve_logs_dir(Path::new("/tmp/continuum-natives-test-home"), None, None);
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum/logs"));
 	}
 
 	#[test]
 	fn resolve_logs_dir_honors_relative_pi_config_dir() {
 		let dir = resolve_logs_dir(
-			Path::new("/tmp/pi-natives-test-home"),
-			Some(OsStr::new(".omp-dev")),
+			Path::new("/tmp/continuum-natives-test-home"),
+			Some(OsStr::new(".continuum-dev")),
 			None,
 		);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp-dev/logs"));
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum-dev/logs"));
 	}
 
 	#[test]
 	fn resolve_logs_dir_reroots_absolute_pi_config_dir_under_home() {
 		// JS resolves the config root via `path.join(os.homedir(),
-		// getConfigDirName())`, which never honors an absolute PI_CONFIG_DIR — it
-		// is always re-rooted under `$HOME` (and `..` components are normalized
-		// away).
+		// getConfigDirName())`, which never honors an absolute
+		// CONTINUUM_CONFIG_DIR — it is always re-rooted under `$HOME` (and `..`
+		// components are normalized away).
 		let dir = resolve_logs_dir(
-			Path::new("/tmp/pi-natives-test-home"),
-			Some(OsStr::new("/var/tmp/pi-natives-state")),
+			Path::new("/tmp/continuum-natives-test-home"),
+			Some(OsStr::new("/var/tmp/continuum-natives-state")),
 			None,
 		);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/var/tmp/pi-natives-state/logs"));
+		assert_eq!(
+			dir,
+			PathBuf::from("/tmp/continuum-natives-test-home/var/tmp/continuum-natives-state/logs")
+		);
 	}
 
 	#[test]
 	fn resolve_logs_dir_normalizes_parent_components_like_path_join() {
 		let dir = resolve_logs_dir(
-			Path::new("/tmp/pi-natives-test-home"),
-			Some(OsStr::new("nested/../.omp-dev")),
+			Path::new("/tmp/continuum-natives-test-home"),
+			Some(OsStr::new("nested/../.continuum-dev")),
 			None,
 		);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp-dev/logs"));
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum-dev/logs"));
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
 	fn xdg_state_logs_ignores_empty_agent_dir_override() {
-		// An empty PI_CODING_AGENT_DIR is "unset", not a divergent override; it
-		// must not disable XDG resolution.
+		// An empty CONTINUUM_CODING_AGENT_DIR is "unset", not a divergent
+		// override; it must not disable XDG resolution.
 		let dir = xdg_state_logs(
 			Some(OsStr::new("/xdg/state")),
 			Some(OsStr::new("")),
-			Path::new("/tmp/pi-natives-test-home/.omp/agent"),
+			Path::new("/tmp/continuum-natives-test-home/.continuum/agent"),
 			|_p| true,
 		);
-		assert_eq!(dir, Some(PathBuf::from("/xdg/state/omp/logs")));
+		assert_eq!(dir, Some(PathBuf::from("/xdg/state/continuum/logs")));
 	}
 
 	#[test]
 	fn resolve_logs_dir_ignores_empty_pi_config_dir() {
-		let dir =
-			resolve_logs_dir(Path::new("/tmp/pi-natives-test-home"), Some(OsStr::new("")), None);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp/logs"));
+		let dir = resolve_logs_dir(
+			Path::new("/tmp/continuum-natives-test-home"),
+			Some(OsStr::new("")),
+			None,
+		);
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum/logs"));
 	}
 
 	#[test]
 	fn resolve_logs_dir_prefers_xdg_when_provided() {
 		let dir = resolve_logs_dir(
-			Path::new("/tmp/pi-natives-test-home"),
+			Path::new("/tmp/continuum-natives-test-home"),
 			None,
-			Some(PathBuf::from("/xdg/state/omp/logs")),
+			Some(PathBuf::from("/xdg/state/continuum/logs")),
 		);
-		assert_eq!(dir, PathBuf::from("/xdg/state/omp/logs"));
+		assert_eq!(dir, PathBuf::from("/xdg/state/continuum/logs"));
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -861,19 +891,19 @@ mod tests {
 		let dir = xdg_state_logs(
 			Some(OsStr::new("/xdg/state")),
 			None,
-			Path::new("/tmp/pi-natives-test-home/.omp/agent"),
+			Path::new("/tmp/continuum-natives-test-home/.continuum/agent"),
 			|_p| true,
 		);
-		assert_eq!(dir, Some(PathBuf::from("/xdg/state/omp/logs")));
+		assert_eq!(dir, Some(PathBuf::from("/xdg/state/continuum/logs")));
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
-	fn xdg_state_logs_skipped_when_omp_dir_missing() {
+	fn xdg_state_logs_skipped_when_continuum_dir_missing() {
 		let dir = xdg_state_logs(
 			Some(OsStr::new("/xdg/state")),
 			None,
-			Path::new("/tmp/pi-natives-test-home/.omp/agent"),
+			Path::new("/tmp/continuum-natives-test-home/.continuum/agent"),
 			|_p| false,
 		);
 		assert_eq!(dir, None);
@@ -882,7 +912,7 @@ mod tests {
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
 	fn xdg_state_logs_skipped_when_xdg_state_home_unset_or_empty() {
-		let default_agent = Path::new("/tmp/pi-natives-test-home/.omp/agent");
+		let default_agent = Path::new("/tmp/continuum-natives-test-home/.continuum/agent");
 		assert_eq!(xdg_state_logs(None, None, default_agent, |_p| true), None);
 		assert_eq!(xdg_state_logs(Some(OsStr::new("")), None, default_agent, |_p| true), None);
 	}
@@ -890,12 +920,13 @@ mod tests {
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
 	fn xdg_state_logs_skipped_when_agent_dir_overridden() {
-		// `PI_CODING_AGENT_DIR` pointing elsewhere mirrors the JS `isDefault ===
-		// false` branch in `packages/utils/src/dirs.ts` and must disable XDG.
+		// `CONTINUUM_CODING_AGENT_DIR` pointing elsewhere mirrors the JS
+		// `isDefault === false` branch in `packages/utils/src/dirs.ts` and must
+		// disable XDG.
 		let dir = xdg_state_logs(
 			Some(OsStr::new("/xdg/state")),
 			Some(OsStr::new("/some/custom/agent")),
-			Path::new("/tmp/pi-natives-test-home/.omp/agent"),
+			Path::new("/tmp/continuum-natives-test-home/.continuum/agent"),
 			|_p| true,
 		);
 		assert_eq!(dir, None);
@@ -904,42 +935,46 @@ mod tests {
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
 	fn xdg_state_logs_honored_when_agent_override_matches_default() {
-		let default_agent = std::path::absolute(Path::new("./.omp/agent")).unwrap();
+		let default_agent = std::path::absolute(Path::new("./.continuum/agent")).unwrap();
 		let dir = xdg_state_logs(
 			Some(OsStr::new("/xdg/state")),
-			Some(OsStr::new("./.omp/agent")),
+			Some(OsStr::new("./.continuum/agent")),
 			&default_agent,
 			|_p| true,
 		);
-		assert_eq!(dir, Some(PathBuf::from("/xdg/state/omp/logs")));
+		assert_eq!(dir, Some(PathBuf::from("/xdg/state/continuum/logs")));
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
-	fn default_agent_dir_uses_dot_omp_by_default() {
-		let dir = default_agent_dir(Path::new("/tmp/pi-natives-test-home"), None);
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp/agent"));
+	fn default_agent_dir_uses_dot_continuum_by_default() {
+		let dir = default_agent_dir(Path::new("/tmp/continuum-natives-test-home"), None);
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum/agent"));
 	}
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	#[test]
 	fn default_agent_dir_respects_pi_config_dir() {
-		let dir =
-			default_agent_dir(Path::new("/tmp/pi-natives-test-home"), Some(OsStr::new(".omp-dev")));
-		assert_eq!(dir, PathBuf::from("/tmp/pi-natives-test-home/.omp-dev/agent"));
+		let dir = default_agent_dir(
+			Path::new("/tmp/continuum-natives-test-home"),
+			Some(OsStr::new(".continuum-dev")),
+		);
+		assert_eq!(dir, PathBuf::from("/tmp/continuum-natives-test-home/.continuum-dev/agent"));
 	}
 
 	#[test]
 	fn build_crash_log_path_tags_kind_and_pid() {
-		let dir = Path::new("/tmp/pi-natives-test-home/.omp/logs");
+		let dir = Path::new("/tmp/continuum-natives-test-home/.continuum/logs");
 		let panic_log = build_crash_log_path(dir, CrashKind::Panic, 4242, 1_700_000_000_000);
 		assert_eq!(
 			panic_log,
-			PathBuf::from("/tmp/pi-natives-test-home/.omp/logs/native-panic-4242-1700000000000.log")
+			PathBuf::from(
+				"/tmp/continuum-natives-test-home/.continuum/logs/native-panic-4242-1700000000000.log"
+			)
 		);
 		let alloc_log = build_crash_log_path(dir, CrashKind::Alloc, 99, 1);
 		assert_eq!(
 			alloc_log,
-			PathBuf::from("/tmp/pi-natives-test-home/.omp/logs/native-alloc-99-1.log")
+			PathBuf::from("/tmp/continuum-natives-test-home/.continuum/logs/native-alloc-99-1.log")
 		);
 	}
 
@@ -949,7 +984,9 @@ mod tests {
 		assert!(test_logs.starts_with(std::env::temp_dir()));
 		// SAFETY: getuid takes no arguments and cannot fail.
 		#[cfg(unix)]
-		assert!(test_logs.ends_with(format!("pi-natives-test-logs-{}", unsafe { libc::getuid() })));
+		assert!(
+			test_logs.ends_with(format!("continuum-natives-test-logs-{}", unsafe { libc::getuid() }))
+		);
 		for kind in [CrashKind::Panic, CrashKind::Alloc] {
 			let path = crash_log_path(kind).expect("a test build always has a crash log path");
 			assert_eq!(path.parent(), Some(test_logs.as_path()));

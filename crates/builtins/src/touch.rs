@@ -17,9 +17,9 @@ use clap::{
 use jiff::{Timestamp, ToSpan, Zoned, civil::Time, fmt::strtime, tz::TimeZone};
 #[cfg(unix)]
 use libc::O_NONBLOCK;
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 #[cfg(unix)]
-use omp_vfs::OpenOptions;
+use continuum_vfs::OpenOptions;
 use uucore::{display::Quotable, parser::shortcut_value_parser::ShortcutValueParser};
 
 use thiserror::Error as ThisError;
@@ -480,9 +480,9 @@ fn touch(
 	// (`UTIME_NOW`), which also lets a non-owner with write access update it.
 	// Times not being changed are left alone (`UTIME_OMIT`).
 	let (atime, mtime) = if opts.source == Source::Now && opts.date.is_none() {
-		(omp_vfs::FileTime::Now, omp_vfs::FileTime::Now)
+		(continuum_vfs::FileTime::Now, continuum_vfs::FileTime::Now)
 	} else {
-		let at = |time: Option<SystemTime>| time.map_or(omp_vfs::FileTime::Omit, omp_vfs::FileTime::At);
+		let at = |time: Option<SystemTime>| time.map_or(continuum_vfs::FileTime::Omit, continuum_vfs::FileTime::At);
 		(at(atime), at(mtime))
 	};
 
@@ -511,8 +511,8 @@ fn touch_file(
 	path: &Path,
 	is_stdout: bool,
 	opts: &Options,
-	atime: omp_vfs::FileTime,
-	mtime: omp_vfs::FileTime,
+	atime: continuum_vfs::FileTime,
+	mtime: continuum_vfs::FileTime,
 	host: &mut Host,
 ) -> Result<(), TouchError> {
 	let filename = if is_stdout { OsStr::new("-") } else { path.as_os_str() };
@@ -541,7 +541,7 @@ fn touch_file(
 			return Ok(());
 		}
 
-		if let Err(error) = fs.create(&resolved).and_then(omp_vfs::File::close) {
+		if let Err(error) = fs.create(&resolved).and_then(continuum_vfs::File::close) {
 			// A trailing separator denotes a directory, but `create` cannot
 			// create one.
 			let is_directory = path
@@ -614,14 +614,14 @@ fn update_times(
 	resolved: &Path,
 	is_stdout: bool,
 	opts: &Options,
-	atime: omp_vfs::FileTime,
-	mtime: omp_vfs::FileTime,
+	atime: continuum_vfs::FileTime,
+	mtime: continuum_vfs::FileTime,
 ) -> Result<(), TouchError> {
 	// When changing "only" atime or mtime, leave the other untouched
 	// (`UTIME_OMIT`).
 	let (atime, mtime) = match opts.change_times {
-		ChangeTimes::AtimeOnly => (atime, omp_vfs::FileTime::Omit),
-		ChangeTimes::MtimeOnly => (omp_vfs::FileTime::Omit, mtime),
+		ChangeTimes::AtimeOnly => (atime, continuum_vfs::FileTime::Omit),
+		ChangeTimes::MtimeOnly => (continuum_vfs::FileTime::Omit, mtime),
 		ChangeTimes::Both => (atime, mtime),
 	};
 
@@ -660,8 +660,8 @@ fn update_times(
 fn try_set_times_via_write_handle(
 	fs: &BlockingFs,
 	path: &Path,
-	atime: omp_vfs::FileTime,
-	mtime: omp_vfs::FileTime,
+	atime: continuum_vfs::FileTime,
+	mtime: continuum_vfs::FileTime,
 ) -> Option<std::io::Result<()>> {
 	let file = fs
 		.open_with(

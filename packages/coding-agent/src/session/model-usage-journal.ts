@@ -1,7 +1,7 @@
 /**
  * Journals off-transcript model calls (side channels: recaps, commit messages,
  * memory extraction, …) as `model_usage` entries, so their spend counts in
- * session totals and `omp stats`, and what they were sent and replied survives.
+ * session totals and `continuum stats`, and what they were sent and replied survives.
  *
  * No static prompt is ever written: the entry's `purpose` names it. Dynamic
  * text is written only while it is small ({@link COMPLETION_TEXT_MAX_CHARS});
@@ -14,12 +14,12 @@
  * journal?.(message, userPrompt);
  * ```
  */
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import { extractTextContent } from "../commit/utils";
 import type { CompletionRecord } from "./session-entries";
 import type { SessionManager } from "./session-manager";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Session journal surface that records off-transcript model calls; journal-only managers omit it. */
 export type ModelUsageLedger = Pick<SessionManager, "appendModelUsage" | "getSessionId" | "getLeafId">;

@@ -18,8 +18,8 @@
  *   values are not visible to main-side tool code); main sends its instance, which the worker mirrors.
  * - `modelRegistry`, `model`, `localProtocolOptions`, `autoApprove` cross as values/proxies.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../../config/model-registry";
 import { Settings } from "../../config/settings";
 import type { CustomToolContext } from "../../extensibility/custom-tools/types";
@@ -30,7 +30,7 @@ import type { SessionEntry, SessionHeader, SessionTreeNode, UsageStatistics } fr
 import type { ReadonlySessionManager } from "../../session/session-manager";
 import { isMainThread } from "../identity";
 import type { RpcCodec } from "../rpc";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Codec kind of {@link toolContextCodec}. */
 export const TOOL_CONTEXT_KIND = "custom-tool-context";

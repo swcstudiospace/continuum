@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { resolveAgentModelSelection } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { cfgEditMode } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { createAuthStorageSettingsSync } from "@oh-my-pi/pi-coding-agent/session/auth-broker-config";
-import { getRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/retry-fallback-chains";
-import { cfgRetryUsageReservePct } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { cfgTaskAgentModelOverrides } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { resolveAgentModelSelection } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { cfgEditMode } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { createAuthStorageSettingsSync } from "@swcstudio/continuum-coding-agent/session/auth-broker-config";
+import { getRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/retry-fallback-chains";
+import { cfgRetryUsageReservePct } from "@swcstudio/continuum-coding-agent/session/settings";
+import { cfgTaskAgentModelOverrides } from "@swcstudio/continuum-coding-agent/task/settings";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
@@ -58,7 +58,7 @@ describe("live routing config files", () => {
 
 	beforeEach(() => {
 		state = beginSettingsTest();
-		delete process.env.PI_CONFIG_FILES;
+		delete process.env.CONTINUUM_CONFIG_FILES;
 		tempDir = TempDir.createSync("pi-live-routing-");
 	});
 
@@ -180,15 +180,15 @@ describe("live routing config files", () => {
 	});
 
 	it("keeps a value this build cannot read at its last good value while the rest of the edit applies", async () => {
-		// A newer omp wrote an `edit.mode` this build lacks. Reading it would fall back to the
+		// A newer continuum wrote an `edit.mode` this build lacks. Reading it would fall back to the
 		// default and switch every running session's edit tool, rewriting its cached tool prefix.
-		delete process.env.PI_EDIT_VARIANT;
+		delete process.env.CONTINUUM_EDIT_VARIANT;
 		const file = tempDir.join("routing.yml");
 		await Bun.write(file, YAML.stringify({ ...routing("first"), edit: { mode: "replace" } }));
 		await start(file);
 		expect(cfgEditMode.get(settings)).toBe("replace");
 
-		await Bun.write(file, YAML.stringify({ ...routing("second"), edit: { mode: "from-a-newer-omp" } }));
+		await Bun.write(file, YAML.stringify({ ...routing("second"), edit: { mode: "from-a-newer-continuum" } }));
 		await waitForRole("second");
 		expect(cfgEditMode.get(settings)).toBe("replace");
 

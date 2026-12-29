@@ -5,7 +5,7 @@ import type { TabNavigation, TabSnapshot } from "../../../coding-agent/src/tools
 import type { Size, TabContext } from "../messages";
 import { ungroupRelayTab } from "./groups";
 import { pageTargetId } from "./identity";
-import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REMOVE_TAB_ATTEMPTS = 3;
 const REMOVE_TAB_RETRY_MS = 500;

@@ -371,7 +371,7 @@ pub fn push_source(
 /// positional parameters a `.` file with arguments replaced. Called by
 /// `pop_frame`.
 pub fn truncate(root: &mut state::Root, store: &mut dyn StateStore, vp: &mut Vproc, frames: usize) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if vp.calls.last().is_none_or(|c| c.depth as usize <= frames) {
 			return Some(());
 		}

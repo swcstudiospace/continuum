@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
-import { TRANSCRIPT_READ_CAP } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TRANSCRIPT_READ_CAP } from "@swcstudio/continuum-coding-agent/collab/host";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { AgentActivityIndex, activityRowsFromProgress } from "../src/activity";
 
 function messageEntry(id: string, timestamp: number, message: Record<string, unknown>): string {
@@ -515,7 +515,7 @@ describe("AgentActivityIndex", () => {
 	});
 
 	it.each([false, true])("keeps the first appended answer after a user-only tail (remote=%s)", async remote => {
-		using tmp = TempDir.createSync("omp-activity-tail-");
+		using tmp = TempDir.createSync("continuum-activity-tail-");
 		const user = messageEntry("u1", 1_000, { role: "user", content: "Do the task" });
 		const initial = `${user}\n`;
 		const appended = `${answer("a1", 2_000, `${" \n".repeat(5_000)}Visible answer`)}\n`;

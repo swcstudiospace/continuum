@@ -1,18 +1,21 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { shouldSendServiceTier } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { fetchCodexModels } from "@oh-my-pi/pi-catalog/discovery/codex";
-import { Effort, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { readModelCache, writeModelCache, writeModelCacheAsync } from "@oh-my-pi/pi-catalog/model-cache";
-import { createModelManager, resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getSupportedEfforts, getSupportedStandardEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type OpenAICodexAccount, openaiCodexModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/special";
-import { type Model, modelKind, type ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { getCodexClientVersion } from "@oh-my-pi/pi-catalog/wire/codex-version";
-import { resolveProviderModelReference } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+import { shouldSendServiceTier } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { fetchCodexModels } from "@swcstudio/continuum-catalog/discovery/codex";
+import { Effort, type StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import { readModelCache, writeModelCache, writeModelCacheAsync } from "@swcstudio/continuum-catalog/model-cache";
+import { createModelManager, resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getSupportedEfforts, getSupportedStandardEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import {
+	type OpenAICodexAccount,
+	openaiCodexModelManagerOptions,
+} from "@swcstudio/continuum-catalog/provider-models/special";
+import { type Model, modelKind, type ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { getCodexClientVersion } from "@swcstudio/continuum-catalog/wire/codex-version";
+import { resolveProviderModelReference } from "@swcstudio/continuum-coding-agent/config/model-resolver";
 import { card, modelSpec, withTempDir } from "./helpers/tcatalog2";
 
 type CodexSpec = ModelSpec<"openai-codex-responses">;

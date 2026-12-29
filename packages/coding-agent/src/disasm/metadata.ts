@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { ToolError } from "../tools/tool-errors";
 import { databaseOwner } from "./backend";
 import { parseFatSlices, selectSlice, type FatSelection } from "./store";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_TABLE_BYTES = 4 * 1024 * 1024;
 const MAX_ROWS = 8192;

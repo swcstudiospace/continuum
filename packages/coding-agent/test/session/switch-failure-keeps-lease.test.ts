@@ -1,6 +1,6 @@
 /**
  * When `AgentSession.switchSession` fails or is refused and rolls back to the current session, this process keeps its
- * ownership lease on that session with no gap in which another omp process could claim it:
+ * ownership lease on that session with no gap in which another continuum process could claim it:
  * - target with a missing or malformed header;
  * - refused switch to another project's session (both without `onCwdChange` and when `onCwdChange` returns `false`);
  * - target whose saved model cannot be restored;
@@ -19,18 +19,21 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager, type SessionPersistenceNotice } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { isSessionLeaseHeld } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import {
+	SessionManager,
+	type SessionPersistenceNotice,
+} from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { isSessionLeaseHeld } from "@swcstudio/continuum-coding-agent/session/session-storage";
 import { daemonClient } from "../../src/daemon/client";
 import { SESSION_LEASES_KIND, type SessionOwnerInfo } from "../../src/session/move-control";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const SESSION_STORAGE_MODULE = path.join(import.meta.dir, "../../src/session/session-storage.ts");
 
@@ -86,7 +89,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 
 	beforeAll(async () => {
 		daemon = await IsolatedDaemon.running();
-		shared = TempDir.createSync("omp-switch-lease-shared-");
+		shared = TempDir.createSync("continuum-switch-lease-shared-");
 		authStorage = await AuthStorage.create(path.join(shared.path(), "auth.db"));
 		modelRegistry = new ModelRegistry(authStorage, path.join(shared.path(), "models.yml"));
 	});
@@ -143,7 +146,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	}
 
 	it("keeps the lease when the target has a malformed header", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-malformed-");
+		const temp = TempDir.createSync("continuum-switch-lease-malformed-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -189,7 +192,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease when a switch to another project's session is refused without onCwdChange", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-cwd-");
+		const temp = TempDir.createSync("continuum-switch-lease-cwd-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -222,7 +225,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease when onCwdChange rejects a switch to another project's session", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-cwd-cb-");
+		const temp = TempDir.createSync("continuum-switch-lease-cwd-cb-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -255,7 +258,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease when the target's saved model cannot be restored", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-model-");
+		const temp = TempDir.createSync("continuum-switch-lease-model-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -290,7 +293,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease when a host's onModelFallback throws at the end of a switch to another session", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-fallback-");
+		const temp = TempDir.createSync("continuum-switch-lease-fallback-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -336,7 +339,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the previous session's lease once a switch to another valid session commits", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-commit-");
+		const temp = TempDir.createSync("continuum-switch-lease-commit-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -362,7 +365,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease across a same-session reload and releases it cleanly on dispose", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-reload-");
+		const temp = TempDir.createSync("continuum-switch-lease-reload-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -390,7 +393,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the lease when disposed while a refused switch waits in onCwdChange", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-dispose-rollback-");
+		const temp = TempDir.createSync("continuum-switch-lease-dispose-rollback-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -427,7 +430,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the lease when a failed switch to another project's session cannot change the cwd back", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-cwd-rollback-");
+		const temp = TempDir.createSync("continuum-switch-lease-cwd-rollback-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -476,7 +479,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the lease when a switch started by the failed switch's rollback holds the claim", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-cwd-rollback-nested-");
+		const temp = TempDir.createSync("continuum-switch-lease-cwd-rollback-nested-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -539,7 +542,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the lease when disposed while a same-session reload waits, then commits", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-dispose-reload-");
+		const temp = TempDir.createSync("continuum-switch-lease-dispose-reload-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const session = await createOwnedSession(cwd, path.join(cwd, "sessions"));
@@ -577,7 +580,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the previous session's lease when a switch nested in the committing switch commits first", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-nested-");
+		const temp = TempDir.createSync("continuum-switch-lease-nested-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");
@@ -614,7 +617,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("keeps the lease when a switch a reload started is refused after the reload commits", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-reload-nested-");
+		const temp = TempDir.createSync("continuum-switch-lease-reload-nested-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -674,7 +677,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("moves the next write to a sibling after a refused reload of a journal another writer replaced", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-replaced-");
+		const temp = TempDir.createSync("continuum-switch-lease-replaced-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -685,7 +688,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 		const currentFile = session.sessionFile!;
 		const ownedBefore = isSessionLeaseHeld(currentId);
 
-		// A writer that does not hold the lease (an older omp, an external tool) replaces the journal at the same path
+		// A writer that does not hold the lease (an older continuum, an external tool) replaces the journal at the same path
 		// with another valid session from another project.
 		const other = await storeTargetSession(otherCwd, path.join(temp.path(), "other-sessions"));
 		const replacement = await Bun.file(other.file).text();
@@ -724,7 +727,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("moves the next write to a sibling when a reload's nested switch found the journal replaced", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-replaced-nested-");
+		const temp = TempDir.createSync("continuum-switch-lease-replaced-nested-");
 		temps.push(temp);
 		const cwd = path.join(temp.path(), "project-a");
 		const otherCwd = path.join(temp.path(), "project-b");
@@ -777,7 +780,7 @@ describe("switchSession failure keeps the current session's lease", () => {
 	});
 
 	it("releases the draft lease a switch to an empty session file takes after the session was disposed", async () => {
-		const temp = TempDir.createSync("omp-switch-lease-dispose-draft-");
+		const temp = TempDir.createSync("continuum-switch-lease-dispose-draft-");
 		temps.push(temp);
 		const cwd = temp.path();
 		const sessionDir = path.join(cwd, "sessions");

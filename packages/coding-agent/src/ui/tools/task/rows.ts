@@ -9,9 +9,9 @@
  * sends them as spans (identity colours are terminal-only). Widths are
  * cells; `Infinity` leaves rows whole.
  */
-import { flattenLine, formatDuration, formatNumber, pluralize, sanitizeText } from "@oh-my-pi/pi-utils";
-import { toolIntentLabel, type TspSpan, type TspText } from "@oh-my-pi/pi-wire";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { flattenLine, formatDuration, formatNumber, pluralize, sanitizeText } from "@swcstudio/continuum-utils";
+import { toolIntentLabel, type TspSpan, type TspText } from "@swcstudio/continuum-wire";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type {
 	AgentProgress,
 	FindingDetails,
@@ -55,7 +55,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A run of text: theme span tokens, and the agent whose name colour it takes. */
 export interface Seg {

@@ -1,8 +1,8 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { stableStringifyJson } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { stableStringifyJson } from "@swcstudio/continuum-utils";
 import { type Goal } from "../tools/details/goal";
 import type { UsageStatistics } from "../session/session-entries";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface GoalModeState {
 	enabled: boolean;

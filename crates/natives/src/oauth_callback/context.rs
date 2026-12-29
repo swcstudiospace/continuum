@@ -132,7 +132,7 @@ impl Context {
 
 		let wait_result = (|| -> Result<std::process::ExitStatus> {
 			let mut poll_interval = COMMAND_POLL_INITIAL;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 				self.check()?;
 				let stdout_len = file_len(&stdout_path)?;
 				let stderr_len = file_len(&stderr_path)?;
@@ -222,7 +222,7 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>> {
 #[cfg(any(unix, test))]
 fn terminate_child_tree(child: &mut std::process::Child) {
 	if let Ok(pid) = i32::try_from(child.id())
-		&& let Some(process) = omp_shell::proctree::Process::from_pid(pid)
+		&& let Some(process) = continuum_shell::proctree::Process::from_pid(pid)
 	{
 		let _ = process.kill_tree(None);
 	}

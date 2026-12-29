@@ -5,7 +5,7 @@
  * pi-ai both consume these; URL matching is the one detection surface that
  * stays in code.
  */
-import { $env, logger } from "@oh-my-pi/pi-utils";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { hostMatchesUrl, isBedrockRouteUrl } from "../hosts";
 
 const OFFICIAL_ANTHROPIC_URL = "https://api.anthropic.com";
@@ -37,7 +37,7 @@ function isAnthropicApiVersion(value: string): value is AnthropicApiVersion {
 }
 
 /**
- * `anthropic-version` for a request to `baseUrl`. `PI_ANTHROPIC_API_VERSION`
+ * `anthropic-version` for a request to `baseUrl`. `CONTINUUM_ANTHROPIC_API_VERSION`
  * opts the official first-party API into a newer version; every other host
  * (Copilot, Bedrock, Foundry, Cloudflare, third-party compatibles) stays on
  * {@link LEGACY_ANTHROPIC_API_VERSION} because those deployments gate newer
@@ -46,12 +46,12 @@ function isAnthropicApiVersion(value: string): value is AnthropicApiVersion {
  */
 export function resolveAnthropicApiVersion(baseUrl?: string): AnthropicApiVersion {
 	if (!isOfficialAnthropicApiUrl(baseUrl)) return LEGACY_ANTHROPIC_API_VERSION;
-	const configured = $env.PI_ANTHROPIC_API_VERSION?.trim();
+	const configured = $env.CONTINUUM_ANTHROPIC_API_VERSION?.trim();
 	if (!configured) return LEGACY_ANTHROPIC_API_VERSION;
 	if (isAnthropicApiVersion(configured)) return configured;
 	if (warnedInvalidApiVersion !== configured) {
 		warnedInvalidApiVersion = configured;
-		logger.warn("anthropic: unsupported PI_ANTHROPIC_API_VERSION; using legacy version", {
+		logger.warn("anthropic: unsupported CONTINUUM_ANTHROPIC_API_VERSION; using legacy version", {
 			configured,
 			supported: ANTHROPIC_API_VERSIONS,
 			using: LEGACY_ANTHROPIC_API_VERSION,

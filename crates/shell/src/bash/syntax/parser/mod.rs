@@ -563,7 +563,7 @@ impl Parser<'_> {
 		self.raw_depth = 0;
 		self.arith_semis = None;
 		self.expand_aliases = true;
-		omp_continuum::unfold(|| match self.peek() {
+		continuum_kernel::unfold(|| match self.peek() {
 			Some(c) => {
 				self.bump();
 				if c == b'\n' {
@@ -647,7 +647,7 @@ fn sub_parse_list(
 	let mark = p.t.open();
 	let mut too_deep = depth >= MAX_NESTING;
 	let mut failed = too_deep;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if failed {
 			return Some(());
 		}

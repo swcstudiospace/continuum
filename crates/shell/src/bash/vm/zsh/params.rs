@@ -439,7 +439,7 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 		if lr.contains(PmFlags::LEFT) {
 			let mut t = 0;
 			if f.contains(PmFlags::RIGHT_Z) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(t < s.len() && s[t] == b'0') {
 						return Some(());
 					}
@@ -447,7 +447,7 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 					None
 				});
 			} else {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(t < s.len() && text::iblank(s[t])) {
 						return Some(());
 					}
@@ -457,7 +457,7 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 			}
 			let mut tend = t;
 			let mut t0 = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(t0 < fwidth && tend < s.len()) {
 					return Some(());
 				}
@@ -475,7 +475,7 @@ fn pad_and_case(pm: &Param, s: Vec<u8>, cbases: bool, mb: bool) -> Vec<u8> {
 				let mut valprefend = 0;
 				if f.contains(PmFlags::RIGHT_Z) {
 					let mut t = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(t < s.len() && text::iblank(s[t])) {
 							return Some(());
 						}
@@ -2466,7 +2466,7 @@ fn arrhashsetfn(ex: &mut Expander<'_, '_>, pm: &mut Param, val: Vec<Vec<u8>>, fl
 		ZHash::new()
 	};
 	let mut it = val.into_iter();
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(mut k) => {
 			let mut augment = false;
 			if k.first() == Some(&MARKER) {
@@ -3223,7 +3223,7 @@ pub(super) fn assignaparam_meta(
 			};
 			let mut nextind = 0usize;
 			let mut it = val.into_iter();
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					match it.next() {
 						Some(e) => {
@@ -3292,7 +3292,7 @@ pub(super) fn assignaparam_meta(
 			return v.setarrvalue(ex, full);
 		} else if v.pm.flags.type_bits() == PmFlags::HASHED {
 			let mut i = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if i >= val.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

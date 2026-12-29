@@ -2,8 +2,8 @@
  * Page-world instrumentation for Tern tabs: console and uncaught-error capture, a fetch/XHR observer with persistent
  * routes, and the JS-visible emulation overrides (geolocation, locale, offline) WKWebView has no native switch for. It
  * reports through `webkit.messageHandlers.stencil.postMessage(JSON)`; response bodies stay in the page (the last 200)
- * until omp asks for one. Running in the page's own world, pages can see (and tamper with) the wrappers. Navigations
- * and subresources are not observable from page script; omp adds navigation responses from Tern's `response` events.
+ * until continuum asks for one. Running in the page's own world, pages can see (and tamper with) the wrappers. Navigations
+ * and subresources are not observable from page script; continuum adds navigation responses from Tern's `response` events.
  */
 
 /** A persistent route as the page applies it: a URL regex, optionally limited to `fetch`/`xhr`. */
@@ -34,14 +34,14 @@ export interface TernCaptureConfig {
 }
 
 /** Name of the page-world global holding the capture state. */
-export const TERN_CAPTURE_GLOBAL = "__ompTernCapture";
+export const TERN_CAPTURE_GLOBAL = "__continuumTernCapture";
 
 /**
  * Source of a page function `(config) => void` that installs the capture in the current document (first call) or
  * swaps its configuration (later calls). No `eval`: page CSP never applies to it.
  */
 export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
-	const KEY = "__ompTernCapture";
+	const KEY = "__continuumTernCapture";
 	const existing = globalThis[KEY];
 	if (existing) {
 		const wasOffline = !!existing.config.emulation.offline;
@@ -72,7 +72,7 @@ export const TERN_CAPTURE_INSTALLER = String.raw`function (config) {
 		if (now - state.window > 1000) { state.window = now; state.budget = 0; }
 		if (++state.budget > 400) { state.dropped++; return; }
 		if (state.dropped) { message.dropped = state.dropped; state.dropped = 0; }
-		message.omp = "tern";
+		message.continuum = "tern";
 		message.doc = doc;
 		message.frame = framePath;
 		message.ts = now;

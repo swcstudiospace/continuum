@@ -20,7 +20,7 @@
  */
 
 import * as path from "node:path";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * A `pi_read` range composed onto the path as `read`'s inline `:raw:N+K`
@@ -62,7 +62,7 @@ function isReadRangeList(value: string): boolean {
 }
 
 /**
- * Whether a read path ends in an OMP line selector, including compound `raw`
+ * Whether a read path ends in an CONTINUUM line selector, including compound `raw`
  * forms. Cursor uses this only to describe the operation already executed by
  * the coding-agent read tool; the selector remains embedded in the path.
  */

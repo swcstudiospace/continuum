@@ -1,4 +1,4 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type {
 	ChangelogCategory,
 	CommitType,
@@ -7,7 +7,7 @@ import type {
 	ConventionalDetail,
 } from "../types";
 import commitTypesResource from "./resources/commit_types.json" with { type: "json" };
-import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Conventional commit types in llm-git's canonical classification order. */
 export const COMMIT_TYPE_ORDER: readonly CommitType[] = [

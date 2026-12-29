@@ -12,9 +12,9 @@
  * carry subsystem-specific message types — lives in the per-subsystem
  * `types.ts` files and is documented there.
  */
-import { type AgentMessage, isNonBlankContext, joinAdditionalContext } from "@oh-my-pi/pi-agent-core";
-import type { CompactionPreparation, CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantRetryRecovery, ToolResultMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
+import { type AgentMessage, isNonBlankContext, joinAdditionalContext } from "@swcstudio/continuum-agent-core";
+import type { CompactionPreparation, CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantRetryRecovery, ToolResultMessage, UserContentBlock } from "@swcstudio/continuum-ai";
 import type { Rule } from "../capability/rule";
 import type { Goal } from "../tools/details/goal";
 import type { GoalModeState } from "../goals/state";
@@ -649,7 +649,7 @@ export interface SessionBeforeShutdownResult {
 export interface SessionStopEventResult {
 	/** Continue the main session with additional context before settling */
 	continue?: boolean;
-	/** OMP-native model-visible context for the continuation */
+	/** CONTINUUM-native model-visible context for the continuation */
 	additionalContext?: string;
 	/** Claude/Codex-compatible block decision; maps to a continuation */
 	decision?: "block";

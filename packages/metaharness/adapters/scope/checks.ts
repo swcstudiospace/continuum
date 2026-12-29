@@ -16,8 +16,8 @@
  * docs edit neither needs verification nor resets one.
  */
 
-import { each, first } from "@oh-my-pi/pi-continuum/unfold";
-import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+import { each, first } from "@swcstudio/continuum-kernel/unfold";
+import { patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
 
 /** Work a command segment performs. `scan` = a search rooted at `/`, `~`, or a top-level system directory. */
 export type CheckKind = "test" | "typecheck" | "lint" | "build" | "install" | "run" | "scan";

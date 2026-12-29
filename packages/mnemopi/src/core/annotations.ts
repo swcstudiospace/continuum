@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import { dbPath } from "../config";
 import { closeQuietly, openDatabase, transaction } from "../db";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const ENTITY_STOP_WORD_VALUES = [
 	"assistant",

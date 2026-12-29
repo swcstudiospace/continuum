@@ -9,13 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getKeybindings, setKeybindings } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext, SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
+import { getKeybindings, setKeybindings } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext, SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
 import type { InputHarness } from "./helpers/input-harness";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import { createInputContext, fakeNode, nextCall } from "./helpers/tcodingagen16";
@@ -72,7 +72,7 @@ describe("InputController.handleLargePaste gate", () => {
 	it.each([0, 100])(
 		"saves a paste over 2000 lines straight to local:// without a menu (threshold %p)",
 		async threshold => {
-			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-paste-test-"));
 			try {
 				const payload = lines(2001);
 				const t = createContext({ threshold, artifactsDir: dir });
@@ -92,7 +92,7 @@ describe("InputController.handleLargePaste gate", () => {
 	);
 
 	it("uses paste.autoFileThreshold for the direct local:// cutoff", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-paste-test-"));
 		try {
 			const payload = lines(101);
 			const t = createContext({ threshold: 100, autoFileThreshold: 100, artifactsDir: dir });
@@ -116,7 +116,7 @@ describe("InputController.handleLargePaste gate", () => {
 	});
 
 	it("saves an in-band paste over 2000 lines to local:// instead of opening its menu", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-paste-test-"));
 		try {
 			const payload = lines(2001);
 			const t = createContext({ threshold: 100, artifactsDir: dir, wired: true });
@@ -202,7 +202,7 @@ describe("InputController.presentLargePasteMenu file attachment", () => {
 	});
 
 	it("saves the paste to local:// without overwriting an existing file, inserting a clean reference", async () => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-paste-test-"));
 		// resolveLocalRoot maps an artifacts dir to "<dir>/local"; the reference resolves there.
 		const saved = (name: string) => Bun.file(path.join(dir!, "local", name)).text();
 		await Bun.write(path.join(dir, "local", "paste-1.md"), "previous");
@@ -268,7 +268,7 @@ describe("InputController rich paste over the large-paste threshold", () => {
 	}
 
 	it("asks once for all of its text and holds an Enter until the saved file and the image are in the draft", async () => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rich-paste-test-"));
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rich-paste-test-"));
 		const t = createContext({ threshold: 50, artifactsDir: dir, wired: true });
 		const onInputCallback = vi.fn((_input: SubmittedUserInput) => {});
 		Object.assign(t.ctx, { onInputCallback });
@@ -292,7 +292,7 @@ describe("InputController rich paste over the large-paste threshold", () => {
 	});
 
 	it("saves a rich paste over 2000 lines to local:// without a menu, keeping its images", async () => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rich-paste-test-"));
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rich-paste-test-"));
 		const bigHead = lines(1001);
 		const bigTail = lines(1001);
 		const t = createContext({ threshold: 50, artifactsDir: dir, wired: true });
@@ -351,7 +351,7 @@ describe("InputController rich paste over the large-paste threshold", () => {
 		["a deleted chip stood before one the draft keeps", 2, 0, 2],
 		["the paste replaces the selected chip", 1, 1, 1],
 	])("numbers its image markers as their chips are when %s", async (_case, chips, select, expected) => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rich-paste-test-"));
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rich-paste-test-"));
 		const t = createContext({ threshold: 50, choice: "Attach as local file", artifactsDir: dir, wired: true });
 		t.editor.attachImage({ type: "image", data: picture, mimeType: "image/png" });
 		const firstChip = t.editor.text().length;
@@ -648,7 +648,7 @@ describe("InputController rich paste over the large-paste threshold", () => {
 		const t = createInputContext({ ctx: { settings: Settings.isolated({ "paste.largeMenuThreshold": 100 }) } });
 		let copied = picture;
 		const readImage = vi.fn(async () => ({ data: Buffer.from(copied, "base64"), mimeType: "image/png" }));
-		const readMacFileUrls = async () => [`file://${path.join(os.tmpdir(), "omp-missing-screenshot.png")}`];
+		const readMacFileUrls = async () => [`file://${path.join(os.tmpdir(), "continuum-missing-screenshot.png")}`];
 		new InputController(t.ctx, { readImage, readText: async () => "", readMacFileUrls }).setupKeyHandlers();
 		const both = Promise.withResolvers<void>();
 		let attached = 0;

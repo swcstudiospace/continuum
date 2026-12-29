@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { isReadOnlyAgent, TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import { loadBundledAgents } from "@oh-my-pi/pi-coding-agent/task/agents";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { repairDoubleEncodedJsonString, repairTaskParams } from "@oh-my-pi/pi-coding-agent/task/repair-args";
-import { parseFindingDetails } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { isReadOnlyAgent, TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import { loadBundledAgents } from "@swcstudio/continuum-coding-agent/task/agents";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import { repairDoubleEncodedJsonString, repairTaskParams } from "@swcstudio/continuum-coding-agent/task/repair-args";
+import { parseFindingDetails } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { headlessToolSession as toolSession } from "../helpers/ucodingagen7";
 
 const ENC = "one\\ntwo\\nthree";

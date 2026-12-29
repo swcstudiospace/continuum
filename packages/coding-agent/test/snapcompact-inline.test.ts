@@ -1,6 +1,6 @@
-import { SentImages } from "@oh-my-pi/pi-coding-agent/session/sent-images";
+import { SentImages } from "@swcstudio/continuum-coding-agent/session/sent-images";
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	Context,
@@ -9,11 +9,11 @@ import type {
 	Model,
 	TextContent,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import { getProviderHooks, setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai";
+import { getProviderHooks, setProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import toolResultNote from "../src/prompts/system/snapcompact-toolresult-note.md" with { type: "text" };
 import {
 	estimateInlineSavings,
@@ -21,9 +21,9 @@ import {
 	type SnapcompactInlineOptions,
 	SnapcompactInlineTransformer,
 	type SnapcompactSavingsSink,
-} from "@oh-my-pi/pi-coding-agent/session/snapcompact-inline";
-import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-coding-agent/session/snapcompact-inline";
+import type { ReadToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/read";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 /**

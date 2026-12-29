@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 
 use crate::host::{ChildEnv, Host, ShellPaths, StreamWriter, os_bytes_lossy};
 use crate::rsync::flists::lock;
@@ -299,7 +299,7 @@ impl SharedWrite {
 	}
 
 	fn retry<T>(&self, mut op: impl FnMut(&mut Box<dyn Write + Send>) -> io::Result<T>) -> io::Result<T> {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			match op(&mut lock(&self.0)) {
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
 					if self.1.load(Ordering::Relaxed) {
@@ -427,7 +427,7 @@ impl HostIo {
 /// (`host://abs/path`), so it stays a remote host spec.
 fn routes_locally(fs: &BlockingFs, p: &OsStr) -> bool {
 	let path = Path::new(p);
-	let Some(scheme) = omp_vfs::url_scheme(path) else { return false };
+	let Some(scheme) = continuum_vfs::url_scheme(path) else { return false };
 	if fs.is_native_local(path) || fs.symlink_metadata(path).is_ok() {
 		return true;
 	}
@@ -454,7 +454,7 @@ impl Watch {
 			.name("rsync-watch".into())
 			.spawn(move || {
 				let mut stop_at = stop_at;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(!flag.load(Ordering::Relaxed)) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -856,7 +856,7 @@ fn check_for_d_option_error(logger: &Logger, msg: &[u8]) {
 fn delete_excluded_position(argv: &[OsString], total: usize) -> usize {
 	let mut count = 0usize;
 	let mut i = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < argv.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1544,7 +1544,7 @@ fn connect_remote(
 				let mut line = Vec::new();
 				let mut r = stdin.clone();
 				let mut b = [0u8; 1];
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 					if !(r.read(&mut b)? == 1 && b[0] != b'\n') {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1763,7 +1763,7 @@ impl ClientRun<'_> {
 			if let Some(reader) = outcome.reader.as_mut() {
 				shared.abort.store(false, Ordering::Relaxed);
 				let mut buf = [0u8; 1024];
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(matches!(reader.read(&mut buf), Ok(n) if n > 0)) {
 						return Some(());
 					}
@@ -1896,7 +1896,7 @@ fn exit_tail(shared: &Shared, tail: Tail, code: i32, role: Role, from_peer: bool
 				w.set_timeout(Some(Duration::from_secs(60)));
 			}
 			let mut buf = [0u8; 1024];
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match r.read(&mut buf) {
 					Ok(0) => return Some(()),
 					Ok(_) => {}
@@ -2035,7 +2035,7 @@ fn server_main(io: &HostIo, opts: Options, local: Option<LocalServer>) -> i32 {
 			// connection first makes sure the client cannot wait on it.
 			*lock(&sink_writer) = None;
 			drop(streams);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(!io.cancel.load(Ordering::Relaxed)) {
 					return Some(());
 				}
@@ -2195,7 +2195,7 @@ fn server_main(io: &HostIo, opts: Options, local: Option<LocalServer>) -> i32 {
 	// reports `received SIGUSR1`). Wait for that stop so the order is upstream's.
 	if local_server && io.host_cancel.load(Ordering::Relaxed) {
 		let deadline = Instant::now() + Duration::from_secs(10);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!io.cancel.load(Ordering::Relaxed) && Instant::now() < deadline) {
 				return Some(());
 			}
@@ -2803,7 +2803,7 @@ fn sender_goodbye(ctx: &Ctx, r: &mut MuxReader, w: &mut MuxWriter, wcodec: &mut 
 	let io_err = |e: io::Error| ctx.stream_error(&e);
 	let mut rcodec = NdxCodec::new(ctx.proto);
 	let mut next = |r: &mut MuxReader, w: &mut MuxWriter, wcodec: &mut NdxCodec| -> Result<i32, RsyncError> {
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let ndx = rcodec.read(r).map_err(io_err)?;
 			if ndx == NDX_DEL_STATS {
 				read_del_stats(ctx, r)?;
@@ -2839,7 +2839,7 @@ fn receiver_goodbye(
 		return Ok(());
 	}
 	let io_err = |e: io::Error| ctx.stream_error(&e);
-	let ndx = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	let ndx = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let ndx = fr.ndx_codec().read(r).map_err(io_err)?;
 		if ndx == NDX_DEL_STATS {
 			read_del_stats(ctx, r)?;
@@ -2851,7 +2851,7 @@ fn receiver_goodbye(
 		return Err(invalid_end_packet(ndx, Role::Receiver));
 	}
 	if let Some(bg) = batch_gen {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let v = bg.read_int().map_err(io_err)?;
 			if v == NDX_DEL_STATS {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -2887,7 +2887,7 @@ fn forward_files_from(
 	let mut buf = vec![0u8; 32 * 1024];
 	let mut lastchar: u8 = 0;
 	let mut partial: Vec<u8> = Vec::new();
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 		if cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::cancelled()))));
 		}
@@ -2916,7 +2916,7 @@ fn forward_files_from(
 		}
 		let mut data: &[u8] = chunk;
 		if lastchar == 0 {
-			omp_continuum::unfold(|| match data.split_first() {
+			continuum_kernel::unfold(|| match data.split_first() {
 				Some((0, rest)) => {
 				data = rest;
 				None
@@ -2929,7 +2929,7 @@ fn forward_files_from(
 		}
 		let mut packed = Vec::with_capacity(data.len());
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < data.len()) {
 				return Some(());
 			}
@@ -2941,7 +2941,7 @@ fn forward_files_from(
 					lock(implied).add(&partial, false);
 				}
 				partial.clear();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < data.len() && data[i] == 0) {
 						return Some(());
 					}

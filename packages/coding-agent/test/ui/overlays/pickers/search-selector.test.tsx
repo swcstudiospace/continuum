@@ -5,8 +5,8 @@
  * "Load more…" row.
  */
 import { expect, test } from "bun:test";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import type {
 	ExtensionUISearchPage,
 	ExtensionUISearchSource,

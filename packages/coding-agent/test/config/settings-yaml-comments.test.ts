@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgThemeDark } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { getProjectAgentDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgThemeDark } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import { getProjectAgentDir } from "@swcstudio/continuum-utils";
 import { isMap, parseDocument } from "yaml";
 import { readYaml, useSettingsSandbox } from "../helpers/tcodingagen35-settings";
 
 // A hand-maintained config like the one in #11477: comments, a quoted scalar, blank lines, a list
 // level with its key, and a trailing newline.
-const HAND_WRITTEN = `# omp global config, hand maintained
+const HAND_WRITTEN = `# continuum global config, hand maintained
 # fallback ladder documented below
 modelRoles:
   default: anthropic/claude-fable-5-1:xhigh   # daily driver
@@ -36,7 +36,7 @@ describe("Settings config.yml comment preservation (#11477)", () => {
 		cfgThemeDark.set(settings, "titanium");
 		await settings.flush();
 
-		expect(readText()).toBe(`# omp global config, hand maintained
+		expect(readText()).toBe(`# continuum global config, hand maintained
 # fallback ladder documented below
 modelRoles:
   default: anthropic/claude-fable-5-1:xhigh # daily driver

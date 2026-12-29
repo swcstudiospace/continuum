@@ -388,7 +388,7 @@ describe("ProcessTerminalInput probe replies", () => {
 		],
 		[
 			"lets the user's sync-output override beat DECRQM",
-			{ env: { PI_NO_SYNC_OUTPUT: "1" } },
+			{ env: { CONTINUUM_NO_SYNC_OUTPUT: "1" } },
 			["\x1b[?2026;2$y"],
 			{ synchronizedOutput: false },
 		],
@@ -577,7 +577,7 @@ describe("ProcessTerminalInput probe replies", () => {
 		expect(h.received).toEqual([]);
 	});
 	it("marks TSP from the hello reply and still forwards it", () => {
-		const hello = '\x1b_tsp;q;{"q":"hello","v":[1],"app":"omp"}\x1b\\';
+		const hello = '\x1b_tsp;q;{"q":"hello","v":[1],"app":"continuum"}\x1b\\';
 		const h = begin({ hello });
 		expect(h.out()).toContain(`${hello}\x1b[c`);
 		h.bytes('\x1b_tsp;r;{"r":"hello","v":1,"term":"tern","kinds":[]}\x1b\\');
@@ -590,7 +590,7 @@ describe("ProcessTerminalInput probe replies", () => {
 	it("keeps Tern's profile only when the hello batch's reply comes before its DA1", async () => {
 		// An editor's xterm.js terminal launched from a Tern shell inherits TERM_PROGRAM=tern and Tern's kitty markers.
 		const env = { TERM_PROGRAM: "tern", TERM: "xterm-256color", COLORTERM: "truecolor", KITTY_WINDOW_ID: "1" };
-		const hello = '\x1b_tsp;q;{"q":"hello","v":[1],"app":"omp"}\x1b\\';
+		const hello = '\x1b_tsp;q;{"q":"hello","v":[1],"app":"continuum"}\x1b\\';
 		const facts = (input: ProcessTerminalInput) => [
 			input.identity.id,
 			input.identity.notify,
@@ -662,9 +662,9 @@ describe("ProcessTerminalInput input, resize, title and mouse", () => {
 	it("saves the title once, sanitizes it, and restores it on stop", async () => {
 		const h = begin();
 		h.writes.length = 0;
-		h.input.setTitle("omp\x1b]evil\x07 — work");
+		h.input.setTitle("continuum\x1b]evil\x07 — work");
 		h.input.setTitle("next");
-		expect(h.writes).toEqual(["\x1b[22;0t\x1b]0;omp]evil — work\x07", "\x1b]0;next\x07"]);
+		expect(h.writes).toEqual(["\x1b[22;0t\x1b]0;continuum]evil — work\x07", "\x1b]0;next\x07"]);
 		await h.input.stop();
 		expect(h.out()).toContain("\x1b[23;0t");
 	});
@@ -977,18 +977,18 @@ describe("ProcessTerminalInput terminal quirks", () => {
 		const sent = (env: Record<string, string>, tmux: ProcessInputOptions["tmux"] = () => null) =>
 			begin({ env, hello: HELLO, tmux }).out().includes(HELLO);
 		expect(sent({})).toBe(true);
-		expect(sent({ PI_TUI_NATIVE: "0" })).toBe(false);
+		expect(sent({ CONTINUUM_TUI_NATIVE: "0" })).toBe(false);
 		expect(sent({ TERM_PROGRAM: "tern", TERN_TSP: "0" })).toBe(false);
-		expect(sent({ TERN_TSP: "0", PI_TUI_NATIVE: "1" })).toBe(false);
+		expect(sent({ TERN_TSP: "0", CONTINUUM_TUI_NATIVE: "1" })).toBe(false);
 		expect(sent({ TERN_TSP: "1" })).toBe(true);
 		expect(sent({ STY: "1.pts" })).toBe(false);
-		expect(sent({ ZELLIJ: "0", PI_TUI_NATIVE: "1" })).toBe(true);
+		expect(sent({ ZELLIJ: "0", CONTINUUM_TUI_NATIVE: "1" })).toBe(true);
 		expect(sent({ DEVENV_RELOAD_FILE: "/tmp/r" })).toBe(false);
 		// A Tern pane trusts session markers only, not a multiplexer TERM it inherited.
 		expect(sent({ TERM_PROGRAM: "tern", TERM: "screen-256color" })).toBe(true);
 		expect(sent({ TERM_PROGRAM: "tern", HERDR_ENV: "1" })).toBe(false);
-		// tmux: only when the hosting terminal set `@tern-tsp`, whatever PI_TUI_NATIVE says.
-		expect(sent({ ...TMUX, PI_TUI_NATIVE: "1" })).toBe(false);
+		// tmux: only when the hosting terminal set `@tern-tsp`, whatever CONTINUUM_TUI_NATIVE says.
+		expect(sent({ ...TMUX, CONTINUUM_TUI_NATIVE: "1" })).toBe(false);
 		expect(sent(TMUX, args => (args.includes("@tern-tsp") ? "1\n" : null))).toBe(true);
 	});
 
@@ -1023,7 +1023,7 @@ describe("ProcessTerminalInput terminal quirks", () => {
 		expect(h.input.capabilities.glyphs).toBe(true);
 		expect(h.received).toEqual([]);
 		expect(begin({ env: TMUX }).out()).not.toContain("\x1b_25a1;");
-		expect(begin({ env: { PI_NO_GLYPH_PROTOCOL: "1" } }).out()).not.toContain("\x1b_25a1;");
+		expect(begin({ env: { CONTINUUM_NO_GLYPH_PROTOCOL: "1" } }).out()).not.toContain("\x1b_25a1;");
 	});
 });
 
@@ -1088,12 +1088,12 @@ describe("ProcessTerminalInput emoji presentation", () => {
 
 	it("switches WezTerm to Unicode 14 under a label and pops back to it on stop", () => {
 		const h = begin({ env: { WEZTERM_PANE: "0" } });
-		expect(h.writes[0]).toContain("\x1b]1337;UnicodeVersion=push omp\x1b\\\x1b]1337;UnicodeVersion=14\x1b\\");
+		expect(h.writes[0]).toContain("\x1b]1337;UnicodeVersion=push continuum\x1b\\\x1b]1337;UnicodeVersion=14\x1b\\");
 		// Its default Unicode 9 advances U+FE0F one cell; the pushed 14 advances it two.
 		expect(h.input.capabilities.emoji.vs16Wide).toBe(true);
 		h.writes.length = 0;
 		h.input.stop();
-		expect(h.out()).toContain("\x1b]1337;UnicodeVersion=pop omp\x1b\\");
+		expect(h.out()).toContain("\x1b]1337;UnicodeVersion=pop continuum\x1b\\");
 		expect(setup({ env: KITTY }).out()).not.toContain("UnicodeVersion");
 	});
 
@@ -1319,8 +1319,8 @@ describe("ProcessTerminalInput kitty file query", () => {
 
 	it.each([
 		["over SSH", { ...KITTY, SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" }],
-		["inside tmux", { ...KITTY, ...TMUX, PI_FORCE_IMAGE_PROTOCOL: "kitty" }],
-		["with PI_NO_KITTY_FILES=1", { ...KITTY, PI_NO_KITTY_FILES: "1" }],
+		["inside tmux", { ...KITTY, ...TMUX, CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty" }],
+		["with CONTINUUM_NO_KITTY_FILES=1", { ...KITTY, CONTINUUM_NO_KITTY_FILES: "1" }],
 		["without kitty graphics", {}],
 	])("is not asked %s", async (_name, env) => {
 		const h = await started({ env });

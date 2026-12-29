@@ -198,8 +198,8 @@ message.tool_calls = [
 ## Continuum / pi converter behavior
 
 The repository's `qwen3` dialect is an **owned in-band converter**. Select it
-with `tools.format: qwen3` in agent configuration or `PI_DIALECT=qwen3`.
-Selection is recomputed for each provider request. `PI_DIALECT` is a fallback
+with `tools.format: qwen3` in agent configuration or `CONTINUUM_DIALECT=qwen3`.
+Selection is recomputed for each provider request. `CONTINUUM_DIALECT` is a fallback
 when configuration resolves to no owned dialect, so unset it when choosing
 `native` to ensure provider-native calling.
 
@@ -216,7 +216,7 @@ The catalog's family-affinity helper maps model ids classified as `qwen` to
 simple substring check. The default `tools.format: auto` uses that fallback
 only when the model has `supportsTools: false`; otherwise it keeps native
 tools. For a Coder endpoint requiring its native XML protocol, set
-`tools.format: native`, unset `PI_DIALECT`, and configure the serving endpoint's
+`tools.format: native`, unset `CONTINUUM_DIALECT`, and configure the serving endpoint's
 `qwen3_xml` parser. `qwen3_xml` is not a Continuum-owned dialect or a valid
 `tools.format` value.
 

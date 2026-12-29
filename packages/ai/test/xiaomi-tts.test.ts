@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { ValidationError } from "@oh-my-pi/pi-ai/error";
-import { SpeechApiError, type SpeechRequest, synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { ValidationError } from "@swcstudio/continuum-ai/error";
+import { SpeechApiError, type SpeechRequest, synthesizeSpeech } from "@swcstudio/continuum-ai/speech";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const MODEL = getBundledModel("xiaomi", "mimo-v2.5-tts");
 const AUDIO = new Uint8Array([0x52, 0x49, 0x46, 0x46]);

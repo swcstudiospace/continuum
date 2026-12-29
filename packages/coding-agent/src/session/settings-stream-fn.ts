@@ -12,10 +12,10 @@
  * `providers.openrouterVariant`, breaking sticky routing and OpenRouter
  * response-cache hits across advisor calls.
  */
-import { fitOutputTokensToContextWindow, type StreamFn, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { type Model, providerHasInFlightLimit, type SimpleStreamOptions, streamSimple } from "@oh-my-pi/pi-ai";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import { serverSideFallbackModels } from "@oh-my-pi/pi-catalog/compat/server-side-fallback";
+import { fitOutputTokensToContextWindow, type StreamFn, Tokenizer } from "@swcstudio/continuum-agent-core";
+import { type Model, providerHasInFlightLimit, type SimpleStreamOptions, streamSimple } from "@swcstudio/continuum-ai";
+import { openAIResponsesReplaysNativeHistory } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import { serverSideFallbackModels } from "@swcstudio/continuum-catalog/compat/server-side-fallback";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { Settings } from "../config/settings";
 import { type AnthropicSlowModeLanes, anthropicSlowModeLanes } from "./anthropic-slow-mode";
@@ -54,7 +54,7 @@ import {
 	cfgTextVerbosity,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Apply each API's setting once; standard Responses preferences can only narrow it. */
 export function resolveWebsocketPreference(
@@ -185,7 +185,7 @@ export function createSettingsAwareStreamFn(
 					})
 				: undefined;
 		// Opt-in: storage keeps prompts and outputs on Meta's side. The setting
-		// also reads PI_MUSE_STORE_RESPONSES, which overrides it while set.
+		// also reads CONTINUUM_MUSE_STORE_RESPONSES, which overrides it while set.
 		const storeResponses =
 			streamOptions?.storeResponses ??
 			(model.provider === "muse-code" ? cfgProvidersMuseCodeStoreResponses.get(settings) : undefined);

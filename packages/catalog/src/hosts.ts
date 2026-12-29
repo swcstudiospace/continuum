@@ -11,7 +11,7 @@
  * parse the URL and compare the hostname themselves.
  */
 
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import {
 	type Break,
 	type Returned,
@@ -21,7 +21,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface HostClassSpec {
 	/** Provider ids that imply this host class regardless of baseUrl. */

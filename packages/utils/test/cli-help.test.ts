@@ -23,7 +23,7 @@ class BenchLikeCommand extends Command {
 }
 
 const bench = [{ name: "bench", load: async () => BenchLikeCommand }];
-const usage = "$ omp bench MODELS... [FLAGS]";
+const usage = "$ continuum bench MODELS... [FLAGS]";
 
 async function runCli(argv: string[], commands: CommandEntry[], channel: "stdout" | "stderr" = "stdout") {
 	const output: string[] = [];
@@ -33,7 +33,7 @@ async function runCli(argv: string[], commands: CommandEntry[], channel: "stdout
 		return true;
 	});
 	try {
-		await run({ bin: "omp", version: "0.0.0", argv, commands });
+		await run({ bin: "continuum", version: "0.0.0", argv, commands });
 		return { text: output.join(""), exitCode: process.exitCode };
 	} finally {
 		spy.mockRestore();
@@ -85,7 +85,7 @@ it("preserves constructable commands for custom help callbacks", async () => {
 	const commands = [{ name: "good", load: async () => GoodCommand, help: { description: "static summary" } }];
 	let received: Command | undefined;
 	await run({
-		bin: "omp",
+		bin: "continuum",
 		version: "0.0.0",
 		argv: ["--help"],
 		commands,

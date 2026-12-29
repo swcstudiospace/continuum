@@ -8,13 +8,13 @@
  *
  * The client half ({@link pingJudgmentDaemon}) lives here so both ends of the contract stay in one file.
  */
-import { type } from "@oh-my-pi/omptype";
-import { getJudgmentCacheDbPath, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { getJudgmentCacheDbPath, logger } from "@swcstudio/continuum-utils";
 import { runJudgmentMigrationWorker } from "../../judgment/cache-worker-client";
 import { daemonClient } from "../client";
 import type { DaemonModule } from "../module";
 import { DAEMON_DIR_ENV } from "../protocol";
-import { BREAK, eachAsync, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, first } from "@swcstudio/continuum-kernel/unfold";
 
 const KIND = "judgment";
 const VERSION = 1;

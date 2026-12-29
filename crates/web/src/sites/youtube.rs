@@ -234,7 +234,7 @@ fn captions(
 	mut next: usize,
 ) -> Option<Action> {
 	// Try manually authored English tracks in order before automatic ones.
-	let found = omp_continuum::unfold(|| {
+	let found = continuum_kernel::unfold(|| {
 		let url = tracks[next..].iter().find_map(|track| {
 			next += 1;
 			caption_url(track, automatic)

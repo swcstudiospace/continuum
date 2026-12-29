@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { anchoredRows, RESERVED_ROW } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import { createSurface, type Surface, type SurfaceTemplate, settle } from "@oh-my-pi/pi-tui/surface";
-import { TermBackend, type TermBackendOptions } from "@oh-my-pi/pi-tui/term/backend";
-import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
+import { signal, type UiNode } from "@swcstudio/continuum-tui";
+import { anchoredRows, RESERVED_ROW } from "@swcstudio/continuum-tui/driver/images/anchor";
+import { createSurface, type Surface, type SurfaceTemplate, settle } from "@swcstudio/continuum-tui/surface";
+import { TermBackend, type TermBackendOptions } from "@swcstudio/continuum-tui/term/backend";
+import { defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
 
 import { Vt } from "../driver-output/vt";
 import { FakeDriver, lines } from "../helpers/ttui1";

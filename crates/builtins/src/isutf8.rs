@@ -99,7 +99,7 @@ impl Utility for Isutf8 {
 				let verdict = match result {
 					// A cancelled provider operation is the shell abort itself,
 					// not an I/O failure of this operand.
-					Err(err) if omp_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
+					Err(err) if continuum_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
 					Err(err) => {
 						host.error(format!("{display}: {err}"), 2);
 						io_error = true;
@@ -195,7 +195,7 @@ fn validate(input: &mut impl Read, cancel: &Arc<AtomicBool>) -> io::Result<Verdi
 	let mut line = 1u64;
 	let mut chars_in_line = 0u64; // complete chars decoded on the current line
 
-	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if cancel.load(Ordering::Relaxed) {
 			return Ok(std::ops::ControlFlow::Break(Ok(Verdict::Cancelled)));
 		}

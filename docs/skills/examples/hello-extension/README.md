@@ -9,17 +9,17 @@ A minimal `continuum` extension that demonstrates the two most common authoring 
 **Option A — drop into user extensions directory:**
 
 ```
-cp -r . ~/.omp/agent/extensions/hello-extension
+cp -r . ~/.continuum/agent/extensions/hello-extension
 ```
 
 Restart `continuum`. You will see the startup notification immediately.
 
-With `continuum --profile <name>`, use `~/.omp/profiles/<name>/agent/extensions/hello-extension` under the default layout. `PI_CODING_AGENT_DIR` changes the default profile's agent directory, not a named profile's. Initialized XDG roots can change these locations.
+With `continuum --profile <name>`, use `~/.continuum/profiles/<name>/agent/extensions/hello-extension` under the default layout. `CONTINUUM_CODING_AGENT_DIR` changes the default profile's agent directory, not a named profile's. Initialized XDG roots can change these locations.
 
 **Option B — point the settings `extensions` array at it:**
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 extensions:
    - /path/to/hello-extension
 ```
@@ -40,4 +40,4 @@ After loading, type `/hello` or `/hello Ada` in the Continuum prompt. The comman
 - `pi.on("session_start", ...)` — session lifecycle hook
 - `pi.registerCommand(...)` — slash command registration
 - `ctx.ui.notify(...)` — user-facing notification
-- `package.json` with `omp.extensions` manifest field
+- `package.json` with `continuum.extensions` manifest field

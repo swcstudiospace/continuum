@@ -45,7 +45,7 @@ const COMMAND_STATE: u32 = 0x01;
 const KEY_ACTION_DOWN: u16 = 0;
 
 /// Writes the current layout's keyboard type and `uchr` data to a file.
-const HELPER: &[u8] = include_bytes!(env!("OMP_KEYMAP_DARWIN_HELPER"));
+const HELPER: &[u8] = include_bytes!(env!("CONTINUUM_KEYMAP_DARWIN_HELPER"));
 /// The helper's exit status for a layout without Unicode key layout data.
 const NO_LAYOUT_DATA: i32 = 3;
 const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -207,8 +207,8 @@ fn current_layout() -> CoreResult<Option<(u32, Vec<u32>)>> {
 	let failed = |error: &dyn std::fmt::Display| {
 		DesktopError::input_failed(format!("cannot read the keyboard layout: {error}"))
 	};
-	let directory = HelperDirectory::create("omp-keymap")?;
-	let executable = directory.write("omp-keymap-helper", HELPER, 0o700)?;
+	let directory = HelperDirectory::create("continuum-keymap")?;
+	let executable = directory.write("continuum-keymap-helper", HELPER, 0o700)?;
 	let output = directory.write("layout", &[], 0o600)?;
 	let mut child = Command::new(executable)
 		.arg(&output)
@@ -218,7 +218,7 @@ fn current_layout() -> CoreResult<Option<(u32, Vec<u32>)>> {
 		.spawn()
 		.map_err(|error| failed(&error))?;
 	let deadline = Instant::now() + HELPER_TIMEOUT;
-	let status = match omp_continuum::unfold(|| {
+	let status = match continuum_kernel::unfold(|| {
 		let polled = control::check().and_then(|()| {
 			if Instant::now() >= deadline {
 				return Err(DesktopError::timeout("the keyboard layout helper did not finish"));

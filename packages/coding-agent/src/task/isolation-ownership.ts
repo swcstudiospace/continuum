@@ -1,23 +1,39 @@
 /**
- * Ownership marker for task-isolation sandboxes under `~/.omp/wt/`.
+ * Ownership marker for task-isolation sandboxes under `~/.continuum/wt/`.
  *
  * Each isolation base dir (`ensureIsolation` in {@link ./worktree}) holds a
- * compact `m` mount plus this marker file naming the omp process that created
- * it. `omp worktree clear` consults the marker so it can distinguish a live
+ * compact `m` mount plus this marker file naming the continuum process that created
+ * it. `continuum worktree clear` consults the marker so it can distinguish a live
  * subagent's sandbox from a crashed run's leftover instead of deleting both.
  */
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
+import * as natives from "@swcstudio/continuum-natives";
 import { $ } from "bun";
 
 const { IsoBackendKind } = natives;
 
 /** Marker file written into a task-isolation base dir identifying its owner. */
-export const ISOLATION_OWNER_FILE = ".omp-isolation-owner.json";
+export const ISOLATION_OWNER_FILE = ".continuum-isolation-owner.json";
+// Markers of sandboxes made by earlier releases, which may still be running or mounted.
+const LEGACY_ISOLATION_OWNER_FILE = ".omp-isolation-owner.json"; // rename:keep
+const LEGACY_RETAINED_BACKEND_FILE = ".omp-retained-backend.json"; // rename:keep
+
+/** `dir/current`, or `dir/legacy` when only that one exists. */
+async function markerPath(dir: string, current: string, legacy: string): Promise<string> {
+	const file = path.join(dir, current);
+	if (await Bun.file(file).exists()) return file;
+	const old = path.join(dir, legacy);
+	return (await Bun.file(old).exists()) ? old : file;
+}
+
+/** The ownership marker of the sandbox at `baseDir`, under whichever name it was written. */
+export function isolationOwnerPath(baseDir: string): Promise<string> {
+	return markerPath(baseDir, ISOLATION_OWNER_FILE, LEGACY_ISOLATION_OWNER_FILE);
+}
 
 /** Recorded owner of a task-isolation sandbox. */
 export interface IsolationOwner {
-	/** PID of the omp process that created and owns the sandbox. */
+	/** PID of the continuum process that created and owns the sandbox. */
 	pid: number;
 	/** Task id the sandbox was materialised for. */
 	id: string;
@@ -68,7 +84,7 @@ let ownStartToken: Promise<string | null> | undefined;
  * Record the current process as owner of the sandbox rooted at `baseDir`.
  *
  * Written before the isolation backend materialises `m` so a concurrent
- * `omp worktree clear` never sees an owner-less sandbox mid-creation.
+ * `continuum worktree clear` never sees an owner-less sandbox mid-creation.
  */
 export async function writeIsolationOwner(baseDir: string, id: string): Promise<void> {
 	ownStartToken ??= processStartToken(process.pid);
@@ -78,7 +94,7 @@ export async function writeIsolationOwner(baseDir: string, id: string): Promise<
 }
 
 /**
- * Whether a live omp process still owns the sandbox at `baseDir`.
+ * Whether a live continuum process still owns the sandbox at `baseDir`.
  *
  * A missing or malformed marker means no verifiable owner — a crashed run or a
  * sandbox from before markers existed, both safe to reclaim. `process.kill(pid,
@@ -91,7 +107,7 @@ export async function writeIsolationOwner(baseDir: string, id: string): Promise<
 export async function hasLiveIsolationOwner(baseDir: string): Promise<boolean> {
 	let decoded: unknown;
 	try {
-		decoded = await Bun.file(path.join(baseDir, ISOLATION_OWNER_FILE)).json();
+		decoded = await Bun.file(await isolationOwnerPath(baseDir)).json();
 	} catch {
 		return false;
 	}
@@ -114,10 +130,10 @@ export async function hasLiveIsolationOwner(baseDir: string): Promise<boolean> {
 }
 
 /** Sidecar recording the native-teardown backend of a retained workspace. */
-export const RETAINED_BACKEND_FILE = ".omp-retained-backend.json";
+export const RETAINED_BACKEND_FILE = ".continuum-retained-backend.json";
 
 /**
- * Backends whose workspaces `omp worktree clear` must not remove with plain
+ * Backends whose workspaces `continuum worktree clear` must not remove with plain
  * recursive `rm`, but route through native `isoStop` teardown instead:
  * mounts (overlayfs, projfs), where `rm` destroys the preserved layer and
  * fails on the mountpoint, and Btrfs subvolumes, whose root is only removable
@@ -128,7 +144,7 @@ export const RETAINED_BACKEND_FILE = ".omp-retained-backend.json";
  *
  * Notably absent: ZFS clones also need dataset-aware teardown, but `isoStop`
  * locates the dataset by its recorded mountpoint property, which no longer
- * matches after the retain rename — that needs omp-iso mount-table support
+ * matches after the retain rename — that needs continuum-iso mount-table support
  * before a sidecar here could help.
  */
 export function needsNativeTeardown(backend: unknown): backend is number {
@@ -157,7 +173,7 @@ export async function writeRetainedBackend(baseDir: string, backend: number): Pr
  * today's removal behavior.
  */
 export async function readRetainedMountBackend(dir: string): Promise<number | undefined> {
-	const sidecar = path.join(dir, RETAINED_BACKEND_FILE);
+	const sidecar = await markerPath(dir, RETAINED_BACKEND_FILE, LEGACY_RETAINED_BACKEND_FILE);
 	if (!(await Bun.file(sidecar).exists())) return undefined;
 	const decoded: unknown = await Bun.file(sidecar).json();
 	if (typeof decoded !== "object" || decoded === null || !("backend" in decoded)) {

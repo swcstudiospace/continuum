@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentMessage, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentMessage, type AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import type { Dialect } from "@swcstudio/continuum-ai/dialect";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { Settings } from "../../src/config/settings";
 import { AgentSession } from "../../src/session/agent-session";
 import { SessionManager } from "../../src/session/session-manager";
@@ -13,9 +13,9 @@ import {
 	computeNonMessageBreakdown,
 	invalidateToolSchemaMetadata,
 	type SystemPromptSources,
-} from "@oh-my-pi/pi-coding-agent/session/context-usage";
+} from "@swcstudio/continuum-coding-agent/session/context-usage";
 import type { Skill } from "../../src/extensibility/skills";
-import type { ContextViewData } from "@oh-my-pi/pi-coding-agent/session/context-view-model";
+import type { ContextViewData } from "@swcstudio/continuum-coding-agent/session/context-view-model";
 
 const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 const sessions: AgentSession[] = [];

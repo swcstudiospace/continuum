@@ -1,17 +1,21 @@
 import * as path from "node:path";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * Recursively substitute ${CLAUDE_PLUGIN_ROOT} and ${OMP_PLUGIN_ROOT}
+ * Recursively substitute ${CLAUDE_PLUGIN_ROOT} and ${CONTINUUM_PLUGIN_ROOT}
  * with the actual plugin root path in strings, arrays, and plain objects.
  */
 // Use concatenation to avoid noTemplateCurlyInString lint rule on literal placeholder names
 const CLAUDE_VAR = "$" + "{CLAUDE_PLUGIN_ROOT}";
-const OMP_VAR = "$" + "{OMP_PLUGIN_ROOT}";
+const CONTINUUM_VAR = "$" + "{CONTINUUM_PLUGIN_ROOT}";
+const OMP_VAR = "$" + "{OMP_PLUGIN_ROOT}"; // rename:keep
 
 export function substitutePluginRoot<T>(value: T, rootPath: string): T {
 	if (typeof value === "string") {
-		return value.replaceAll(CLAUDE_VAR, rootPath).replaceAll(OMP_VAR, rootPath) as T;
+		return value
+			.replaceAll(CLAUDE_VAR, rootPath)
+			.replaceAll(CONTINUUM_VAR, rootPath)
+			.replaceAll(OMP_VAR, rootPath) as T; // rename:keep
 	}
 	if (Array.isArray(value)) {
 		return value.map(v => substitutePluginRoot(v, rootPath)) as T;

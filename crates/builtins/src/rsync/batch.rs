@@ -190,7 +190,7 @@ fn open_error(cwd: &Path, name: &[u8], err: &io::Error, code: i32, line: u32) ->
 /// supplies `--read-batch=-`.
 pub(crate) fn open_batch_files(
 	opts: &Options,
-	fs: &omp_vfs::BlockingFs,
+	fs: &continuum_vfs::BlockingFs,
 	cwd: &Path,
 	resolve: &dyn Fn(&Path) -> PathBuf,
 	stdin: &mut dyn FnMut() -> Box<dyn Read + Send>,
@@ -301,7 +301,7 @@ pub(crate) fn shell_script(
 	// Elide the operands, scanning both lists from the end.
 	let mut j = cooked.len();
 	let mut i = raw.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i > 1 && j > 0) {
 			return Some(());
 		}
@@ -313,7 +313,7 @@ pub(crate) fn shell_script(
 		None
 	});
 	let mut i = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < raw.len()) {
 			return Some(());
 		}
@@ -379,7 +379,7 @@ pub(crate) fn shell_script(
 
 /// Writes the replay script (created 0700 when the batch files were opened).
 pub(crate) fn write_shell_file(
-	fs: &omp_vfs::BlockingFs,
+	fs: &continuum_vfs::BlockingFs,
 	script: &Path,
 	text: &[u8],
 	batch_name: &OsString,

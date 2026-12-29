@@ -3,19 +3,19 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
+import type { EffectiveExtensionRoots } from "@swcstudio/continuum-coding-agent/capability/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins";
 import {
 	MarketplaceManager,
 	writeInstalledPluginsRegistry,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { printRows } from "@oh-my-pi/pi-coding-agent/ui/print-rows";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { loadSkills } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { printRows } from "@swcstudio/continuum-coding-agent/ui/print-rows";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { tuiSlash } from "../helpers/codingagen-29";
 
 // A session refreshes skills with its own effective roots, never the process-wide CLI injection
@@ -52,9 +52,9 @@ describe("/plugins live enable and disable", () => {
 	let lockPath: string;
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-plugins-slash-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-plugins-slash-"));
 		pluginsDir = path.join(root, "plugins");
-		lockPath = path.join(pluginsDir, "omp-plugins.lock.json");
+		lockPath = path.join(pluginsDir, "omp-plugins.lock.json"); // rename:keep
 		spyOn(piUtils, "getPluginsDir").mockReturnValue(pluginsDir);
 		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(lockPath);
 		spyOn(piUtils, "getMarketplacesRegistryPath").mockReturnValue(path.join(root, "marketplaces.json"));
@@ -98,7 +98,7 @@ describe("/plugins live enable and disable", () => {
 			await disabledInLock("example-npm");
 			await Bun.write(
 				path.join(packageDir, "package.json"),
-				JSON.stringify({ name: "example-npm", version: "1.0.0", omp: {} }),
+				JSON.stringify({ name: "example-npm", version: "1.0.0", continuum: {} }),
 			);
 			await Bun.write(path.join(packageDir, "skills", "plugin-skill", "SKILL.md"), skill("plugin-skill"));
 			return "example-npm";

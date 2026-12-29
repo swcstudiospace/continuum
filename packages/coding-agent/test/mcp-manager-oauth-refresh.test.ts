@@ -4,14 +4,14 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
-import { MCPOAuthLoginRequiredError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { analyzeAuthError } from "@oh-my-pi/pi-coding-agent/mcp/oauth-discovery";
-import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/oauth/types";
+import { MCPOAuthLoginRequiredError } from "@swcstudio/continuum-coding-agent/mcp/errors";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { analyzeAuthError } from "@swcstudio/continuum-coding-agent/mcp/oauth-discovery";
+import * as oauthFlow from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const ID = "mcp_oauth_test";
 const URL_ = "https://logfire.example.com/mcp";
@@ -207,7 +207,7 @@ describe("MCPManager shared SQLite OAuth refresh", () => {
 			refreshTokens: string[];
 		}) => Promise<void>,
 	): Promise<void> {
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-oauth-shared-refresh-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-oauth-shared-refresh-"));
 		const refreshTokens: string[] = [];
 		const tokenServer = Bun.serve({
 			hostname: "127.0.0.1",
@@ -289,7 +289,7 @@ describe("MCPManager shared SQLite OAuth refresh", () => {
 
 describe("MCPManager credential pool freshness", () => {
 	it("sends a login another process bound to the server URL, as `/mcp reauth` does for a definition-only server", async () => {
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-oauth-external-login-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-oauth-external-login-"));
 		const dbPath = path.join(tempDir, "agent.db");
 		const session = new AuthStorage(await SqliteAuthCredentialStore.open(dbPath));
 		const peer = new AuthStorage(await SqliteAuthCredentialStore.open(dbPath));

@@ -1,10 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { CatalogPolicyInputs, ResolvedOpenAICompat, ResolvedOpenAISharedCompat } from "@oh-my-pi/pi-catalog/types";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { carriesReasoning } from "@swcstudio/continuum-catalog/compat/reasoning-carry";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { preferredDialect } from "@swcstudio/continuum-catalog/identity";
+import { isRecord } from "@swcstudio/continuum-utils";
+import type {
+	CatalogPolicyInputs,
+	ResolvedOpenAICompat,
+	ResolvedOpenAISharedCompat,
+} from "@swcstudio/continuum-catalog/types";
 import { renderDemotedThinking } from "../dialect/demotion";
 import { ThinkingInbandScanner } from "../dialect/thinking";
 import type {
@@ -29,7 +33,7 @@ import {
 	type SyntheticUserCarrier,
 } from "../utils/block-symbols";
 import { dropReasoningDetailsEnvelopes } from "../utils/reasoning-source";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const enum ToolCallStatus {
 	/** A tool result has already been emitted for this tool call; later duplicates must be skipped. */
@@ -754,7 +758,7 @@ export function completionsSendsOwnThinking(
  *   blocks only under these flags; otherwise it drops them.
  * - the Responses wire replays reasoning items unless history is filtered, and
  *   hosts that require reasoning replay already receive id-less plaintext
- *   items from omp (the `requiresReasoningContent*` safety net). OpenRouter's
+ *   items from continuum (the `requiresReasoningContent*` safety net). OpenRouter's
  *   chat fallback shares the tool-call flag.
  * - Devin sends every turn's thinking in the prompt's `thinking` field.
  * Anthropic-format targets that accept unsigned thinking already read it via

@@ -8,18 +8,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/agent-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { resetRegisteredArtifactDirsForTests } from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as isolationRunner from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
-import type { TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { resetSettingsForTest } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/agent-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { resetRegisteredArtifactDirsForTests } from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import * as isolationRunner from "@swcstudio/continuum-coding-agent/task/isolation-runner";
+import type { TaskParams } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockDiscovery, taskResult, taskSession, testAgent } from "../helpers/Ucodingagen10";
 
 const AGENT = testAgent("worker");
@@ -76,7 +76,7 @@ afterEach(() => {
 
 describe("failed child evidence", () => {
 	it("hands the parent the finished child's exit status and readable artifact when the merge throws", async () => {
-		using tempDir = TempDir.createSync("omp-failed-child-");
+		using tempDir = TempDir.createSync("continuum-failed-child-");
 		mockDiscovery([AGENT]);
 		await initRepo(tempDir.path());
 		let artifactPath = "";
@@ -120,7 +120,7 @@ describe("failed child evidence", () => {
 		{ lane: "one child's merge throws", isolated: true },
 		{ lane: "both children finish", isolated: false },
 	])("marks a two-child call an error only when a child failed: $lane", async ({ isolated }) => {
-		using tempDir = TempDir.createSync("omp-failed-child-");
+		using tempDir = TempDir.createSync("continuum-failed-child-");
 		mockDiscovery([AGENT]);
 		await finishChildrenThenBreakMerge(tempDir.path());
 
@@ -139,7 +139,7 @@ describe("failed child evidence", () => {
 	});
 
 	it("marks a mixed call an error when its blocking child's merge throws", async () => {
-		using tempDir = TempDir.createSync("omp-failed-child-");
+		using tempDir = TempDir.createSync("continuum-failed-child-");
 		mockDiscovery([AGENT, BLOCKING_AGENT]);
 		await finishChildrenThenBreakMerge(tempDir.path());
 		const manager = new AsyncJobManager({ onJobComplete: () => {} });

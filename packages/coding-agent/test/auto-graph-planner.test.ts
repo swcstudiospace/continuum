@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
-import { type Answer, type Judge, type JudgmentRequest, type Questions, tokenUsage } from "@oh-my-pi/pi-ai";
+import { type Answer, type Judge, type JudgmentRequest, type Questions, tokenUsage } from "@swcstudio/continuum-ai";
 import {
 	candidateCharts,
 	chartQuestions,
 	chosenChart,
 	pickTableChart,
 	readingQuestions,
-} from "@oh-my-pi/pi-coding-agent/auto-graph/planner";
-import type { ChainJudge, JudgeKind } from "@oh-my-pi/pi-coding-agent/judgment";
-import { buildChart, planChart } from "@oh-my-pi/pi-coding-agent/auto-graph/chart-plan";
-import { analyzeTable } from "@oh-my-pi/pi-coding-agent/auto-graph/table-data";
-import type { TableChartRequest } from "@oh-my-pi/pi-coding-agent/session/transcript/table-chart";
+} from "@swcstudio/continuum-coding-agent/auto-graph/planner";
+import type { ChainJudge, JudgeKind } from "@swcstudio/continuum-coding-agent/judgment";
+import { buildChart, planChart } from "@swcstudio/continuum-coding-agent/auto-graph/chart-plan";
+import { analyzeTable } from "@swcstudio/continuum-coding-agent/auto-graph/table-data";
+import type { TableChartRequest } from "@swcstudio/continuum-coding-agent/session/transcript/table-chart";
 
 /** A smart-mode request for a table given as rows of cells, header first. */
 function request(rows: string[][]): TableChartRequest {
@@ -342,7 +342,7 @@ describe("candidateCharts", () => {
 
 	it("pairs two same-unit columns only as one quantity under two conditions", () => {
 		const shells = request([
-			["workload", "omp", "ksh93"],
+			["workload", "continuum", "ksh93"],
 			["string append", "70 ms", "335 ms"],
 			["substitution", "4.4 ms", "19 ms"],
 			["arrays", "153 ms", "2.8 s"],

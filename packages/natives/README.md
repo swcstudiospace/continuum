@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-natives
+# @swcstudio/continuum-natives
 
 Native Rust functionality via N-API.
 
@@ -24,7 +24,7 @@ Native previews, clipboard images and terminal graphics use Tern's headless libr
 ## Usage
 
 ```typescript
-import { encodeSixelAsync, grep, pdfToMarkdown } from "@oh-my-pi/pi-natives";
+import { encodeSixelAsync, grep, pdfToMarkdown } from "@swcstudio/continuum-natives";
 
 // Grep for a pattern
 const results = await grep({
@@ -64,7 +64,7 @@ background RGB changes.
 Use `renderHtml` to convert HTML you already have to Markdown or plain text without making network requests.
 
 ```typescript
-import { renderHtml } from "@oh-my-pi/pi-natives";
+import { renderHtml } from "@swcstudio/continuum-natives";
 
 const markdown = await renderHtml(html, {
 	baseUrl: "https://example.org/docs/",
@@ -105,7 +105,7 @@ emulator so its viewport matches the native PTY.
 ### Lazy Windows path helpers
 
 Import `expandWindowsLongPath` and `getWindowsShortPath` from
-`@oh-my-pi/pi-natives/path` when importing a module must not load the native addon.
+`@swcstudio/continuum-natives/path` when importing a module must not load the native addon.
 The addon loads only when a helper is called on Windows; other platforms preserve
 the input path without loading it. These helpers change long/8.3 spellings without
 resolving symlinks or junctions.
@@ -126,7 +126,7 @@ bun run check
 
 ## Architecture
 
-The release pipeline packages `@oh-my-pi/pi-natives` as a small core package plus
+The release pipeline packages `@swcstudio/continuum-natives` as a small core package plus
 generated platform-specific optional dependency packages (the releases on npm are
 upstream Oh My Pi's):
 
@@ -139,9 +139,9 @@ native/                  # Core loader files and local/CI native build outputs
   index.js               # Public native export surface
   loader-state.js        # Platform and addon resolution
   embedded-addon.js      # Null embed stub; binary builds replace it in memory
-  pi_natives.<platform>-<arch>.node          # Addon build output (local/CI artifact)
+  continuum_natives.<platform>-<arch>.node          # Addon build output (local/CI artifact)
 npm/<platform>-<arch>/   # Generated at publish time, not committed
-  package.json           # @oh-my-pi/pi-natives-<platform>-<arch>
+  package.json           # @swcstudio/continuum-natives-<platform>-<arch>
   *.node                 # Only that platform's addon binary
 ```
 

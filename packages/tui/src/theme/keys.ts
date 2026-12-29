@@ -10,7 +10,7 @@
 import type { SymbolSet } from "./contract";
 import type { SymbolPreset } from "./schema";
 import { presetSymbols } from "./symbols";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How keys read: the symbol preset and the platform whose modifier keycaps they name. */
 export interface KeyStyle {

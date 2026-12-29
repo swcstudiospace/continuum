@@ -12,7 +12,7 @@ mount targets), so in-container permissions apply exactly as on a Linux host,
 and the environment reports `mounted=False` so Harbor downloads the verifier
 dir after grading — in the agent environment and in separate verifier
 environments alike. `/logs/agent` and `/logs/artifacts` stay bind-mounted so
-the host keeps tailing `agent/omp.txt` live; the transfers Harbor issues for
+the host keeps tailing `agent/continuum.txt` live; the transfers Harbor issues for
 non-mounted environments are elided for paths whose host side is that same
 bind-mount source (copying a bind-mounted file onto itself truncates it).
 

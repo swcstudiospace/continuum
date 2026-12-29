@@ -169,7 +169,7 @@ fn times(interp: &mut Interp<'_>, _cx: Cx) -> PResult<Ret> {
 fn sleep(interp: &mut Interp<'_>, duration: Option<Duration>) -> PResult<u64> {
 	let start = Instant::now();
 	const STEP: Duration = Duration::from_millis(25);
-	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(Ok(start.elapsed().as_secs()))); }
 		let elapsed = start.elapsed();

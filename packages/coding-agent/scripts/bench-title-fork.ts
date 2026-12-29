@@ -41,10 +41,10 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AssistantMessage, completeSimple, type Model, type Usage } from "@oh-my-pi/pi-ai";
-import { type ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { parseConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { isEnoent, prompt } from "@oh-my-pi/pi-utils";
+import { type AssistantMessage, completeSimple, type Model, type Usage } from "@swcstudio/continuum-ai";
+import { type ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { parseConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { isEnoent, prompt } from "@swcstudio/continuum-utils";
 import { resolveRoleSelection } from "../src/config/model-resolver";
 import { roleCandidatePool } from "../src/config/model-roles";
 import { createAgentSession } from "../src/sdk";
@@ -54,7 +54,15 @@ import { SessionManager } from "../src/session/session-manager";
 import { preprocessTinyMessage } from "../src/tiny/message-preproc";
 import { normalizeGeneratedTitle } from "../src/tiny/text";
 import { shutdownTinyTitleClient } from "../src/tiny/title-client";
-import { type Break, BREAK, each, eachAsync, firstAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** The fork's title request when `--prompt` names none. */
 const DEFAULT_PROMPT = path.join(import.meta.dir, "bench-title-fork.md");
@@ -203,8 +211,8 @@ function parseArgs(argv: string[]): Config {
 	};
 	const home = (value: string): string => value.replace(/^~(?=$|\/)/, os.homedir());
 	return {
-		dbPath: home(get("--db") ?? "~/.omp/agent/history.db"),
-		sessionsDir: home(get("--sessions") ?? "~/.omp/agent/sessions"),
+		dbPath: home(get("--db") ?? "~/.continuum/agent/history.db"),
+		sessionsDir: home(get("--sessions") ?? "~/.continuum/agent/sessions"),
 		dir: home(get("--dir") ?? path.join(os.tmpdir(), "title-fork")),
 		count: Number(get("--count") ?? 500),
 		resample: argv.includes("--resample"),
@@ -762,7 +770,7 @@ function printReport(records: RunRecord[], glyphs?: string): void {
 async function main(): Promise<void> {
 	const config = parseArgs(Bun.argv.slice(2));
 	// The baseline is requested explicitly; keep skill prompts from starting a second one.
-	Bun.env.PI_NO_TITLE = "1";
+	Bun.env.CONTINUUM_NO_TITLE = "1";
 	await fs.mkdir(config.dir, { recursive: true });
 	const sample = await loadOrDrawSample(config);
 	const promptName = path.basename(config.promptPath, ".md");

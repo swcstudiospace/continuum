@@ -655,7 +655,7 @@ fn worker_thread<S: Stream>(
 		.map_err(|_| format!("WASAPI {} startup receiver was dropped", S::NAME))?;
 
 	let mut stream = Some(stream);
-	omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
 		// No stream: a stop arrived while the device was being reopened.
 		let Some(active) = &stream else {
 			return Ok(std::ops::ControlFlow::Break(Ok(())));
@@ -678,7 +678,7 @@ fn run_playback(
 	stop: &AtomicBool,
 	fill: &mut PlaybackFill,
 ) -> Result<(), RunError> {
-	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RunError> {
+	return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RunError> {
 		if stop.load(Ordering::Acquire) {
 			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
@@ -763,7 +763,7 @@ fn run_capture(
 	sink: &mut CaptureSink,
 ) -> Result<(), RunError> {
 	let silent = vec![0.0_f32; stream.base.buffer_size as usize];
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RunError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RunError> {
 		if stop.load(Ordering::Acquire) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -774,7 +774,7 @@ fn run_capture(
 
 		// Drains the packets of this event: `Break(Continue)` waits for the
 		// next event, `Break(Break)` ends the capture.
-		omp_continuum::try_unfold(
+		continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<()>>, RunError> {
 				if stop.load(Ordering::Acquire) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));

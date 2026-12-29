@@ -1,9 +1,9 @@
 /**
- * The `OMP_TUI_DEBUG` server: an NDJSON request/response socket (a Unix
+ * The `CONTINUUM_TUI_DEBUG` server: an NDJSON request/response socket (a Unix
  * socket, or a named pipe on Windows) through which the repository's `tui`
- * debug tool (`.omp/tools/tui.ts`) queries a running host and injects input.
+ * debug tool (`.continuum/tools/tui.ts`) queries a running host and injects input.
  *
- * {@link startHost} loads this module only when `OMP_TUI_DEBUG` names an
+ * {@link startHost} loads this module only when `CONTINUUM_TUI_DEBUG` names an
  * endpoint. Queries read what the host last rendered: the terminal
  * renderer's presented frames (`text`, `frame`), the surface tree (`tree`,
  * `values`, `doc`), and the TSP frames a native surface sent (`tsp`).
@@ -11,8 +11,8 @@
  * {@link InputDecoder}, and delivered to the driver's input listeners, so it
  * takes the path real input takes (interceptors, focus routing, `onKey`).
  */
-import { type IpcConnection, IpcServer } from "@oh-my-pi/pi-natives";
-import type { TspFrame } from "@oh-my-pi/pi-wire";
+import { type IpcConnection, IpcServer } from "@swcstudio/continuum-natives";
+import type { TspFrame } from "@swcstudio/continuum-wire";
 import { keypathOf, pathTo } from "../dispatch";
 import type { FramePlan, TerminalDriver } from "../driver/contract";
 import type { ProcessTerminalDriver } from "../driver/index";
@@ -33,7 +33,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** One node of a `tree` response. */
 export interface DebugTreeNode {

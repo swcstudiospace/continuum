@@ -6,13 +6,13 @@
  * `max` keeps the first items under a `… N more` row; `empty` shows when
  * there are none.
  */
-import type { TspItemProps, TspListProps, TspTone } from "@oh-my-pi/pi-wire";
+import type { TspItemProps, TspListProps, TspTone } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import { padTo, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import { styledText } from "./layout";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The one-row line of an item at `width`. */
 export function itemLine(theme: Theme, props: TspItemProps & { tone?: TspTone }, width: number): string {

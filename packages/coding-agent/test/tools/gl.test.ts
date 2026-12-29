@@ -2,22 +2,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { GlToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/gitlab";
-import { getCached, putCached, resetForTests as resetGithubCache } from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { GitlabTool } from "@oh-my-pi/pi-coding-agent/tools/gl";
-import { parseCanonicalGitlabProject } from "@oh-my-pi/pi-coding-agent/tools/gl-common";
-import { mrLocalBranchName } from "@oh-my-pi/pi-coding-agent/tools/gl-mr-checkout";
-import { toGitlabIsoDateBound } from "@oh-my-pi/pi-coding-agent/tools/gl-search";
-import { resetDefaultGitlabProjectMemoForTests } from "@oh-my-pi/pi-coding-agent/tools/glab-mr";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { gitlab } from "@oh-my-pi/pi-coding-agent/utils/gitlab";
-import { removeWithRetries, spillFileName } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { GlToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/gitlab";
+import {
+	getCached,
+	putCached,
+	resetForTests as resetGithubCache,
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { GitlabTool } from "@swcstudio/continuum-coding-agent/tools/gl";
+import { parseCanonicalGitlabProject } from "@swcstudio/continuum-coding-agent/tools/gl-common";
+import { mrLocalBranchName } from "@swcstudio/continuum-coding-agent/tools/gl-mr-checkout";
+import { toGitlabIsoDateBound } from "@swcstudio/continuum-coding-agent/tools/gl-search";
+import { resetDefaultGitlabProjectMemoForTests } from "@swcstudio/continuum-coding-agent/tools/glab-mr";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { gitlab } from "@swcstudio/continuum-coding-agent/utils/gitlab";
+import { removeWithRetries, spillFileName } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "../helpers/mock-scheduler-clock";
 
 const ENV: Record<string, string | undefined> = {
-	OMP_GITHUB_CACHE_DB: undefined,
+	CONTINUUM_GITHUB_CACHE_DB: undefined,
 	GITLAB_TOKEN: "test-token",
 	GITLAB_ACCESS_TOKEN: undefined,
 	OAUTH_TOKEN: undefined,
@@ -51,7 +55,7 @@ beforeEach(async () => {
 		savedEnv[key] = process.env[key];
 		setEnv(key, ENV[key]);
 	}
-	process.env.OMP_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
 	process.env.GLAB_CONFIG_DIR = tempDir;
 	resetGithubCache();
 	resetDefaultGitlabProjectMemoForTests();

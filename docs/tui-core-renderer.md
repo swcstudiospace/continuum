@@ -2,7 +2,7 @@
 
 # TUI core renderer — explicit history and viewport contract
 
-This document describes the terminal renderer contract of `@oh-my-pi/pi-tui`
+This document describes the terminal renderer contract of `@swcstudio/continuum-tui`
 (`packages/tui`). The relevant implementation lives in:
 
 - [`packages/tui/src/term/backend.ts`](../packages/tui/src/term/backend.ts) — the
@@ -275,7 +275,7 @@ terminal holds is unknown).
 
 A resize invalidates viewport geometry and repaints the viewport at the new
 width and height. After a settled resize the writer applies the scrollback
-policy (`tui.resizeScrollback`, `PI_TUI_RESIZE_SCROLLBACK`):
+policy (`tui.resizeScrollback`, `CONTINUUM_TUI_RESIZE_SCROLLBACK`):
 
 - `rebuild` clears native history and replays one current-width transcript;
 - `append` keeps native history and appends a current-width transcript on
@@ -296,8 +296,8 @@ the commit frontier and acknowledges only after the write returned.
 
 In-place resize (by default: Warp outside multiplexers/ConPTY, Herdr panes,
 and Herdr desktop terminals outside multiplexers and native Windows ConPTY; or
-forced with `PI_TUI_RESIZE_IN_PLACE=1`) skips resize replay and repaints once the drag
-settles. `PI_TUI_RESIZE_IN_PLACE=0` forces the borrowed-buffer path.
+forced with `CONTINUUM_TUI_RESIZE_IN_PLACE=1`) skips resize replay and repaints once the drag
+settles. `CONTINUUM_TUI_RESIZE_IN_PLACE=0` forces the borrowed-buffer path.
 See [runtime resize details](./tui-runtime-internals.md#resize).
 
 The renderer never probes the user's scroll position.
@@ -359,16 +359,16 @@ advertisement while consuming the reply bytes and preserving sentinel ownership.
 A missing DA1 attribute does not reject support reported by XTSMGRAPHICS.
 Selecting SIXEL from DA1 does not end a pending XTSMGRAPHICS query: its input
 consumer remains until the graphics reply arrives or the probe times out.
-Explicit `PI_FORCE_IMAGE_PROTOCOL` choices, including `none`/`off`, take priority;
+Explicit `CONTINUUM_FORCE_IMAGE_PROTOCOL` choices, including `none`/`off`, take priority;
 native TSP surfaces keep their own image transport.
 
 ### Native rendering (Tern Surface Protocol)
 
 `ProcessTerminal` also sends the TSP `hello` query (APC `tsp`) behind a `tsp`
-DA1 sentinel owner. `PI_TUI_NATIVE=0` or Tern's `TERN_TSP=0` (which outranks
-`PI_TUI_NATIVE=1`) disables it; multiplexers, devenv's
+DA1 sentinel owner. `CONTINUUM_TUI_NATIVE=0` or Tern's `TERN_TSP=0` (which outranks
+`CONTINUUM_TUI_NATIVE=1`) disables it; multiplexers, devenv's
 reloading shell (`DEVENV_RELOAD_FILE`: its terminal layer forwards DA1 but drops
-APC) and Bun tests skip it by default, while `PI_TUI_NATIVE=1` forces the probe
+APC) and Bun tests skip it by default, while `CONTINUUM_TUI_NATIVE=1` forces the probe
 (tmux still needs `@tern-tsp`). With `TERM_PROGRAM=tern` only a multiplexer's
 session marker counts, not a `screen*`/`tmux*` `TERM` alone, and the debug log
 records once why the pane stayed on rows. A supported-version
@@ -441,7 +441,7 @@ with an `e` message:
 ```
 
 `sf` must name a live surface and `id` its editable composer node (the
-`editor` descendant of the `omp.editor` role, normally `<component>.line/input`),
+`editor` descendant of the `continuum.editor` role, normally `<component>.line/input`),
 not the composer wrapper or its Send button. All three payload fields are
 required strings; surface and node ids must be nonempty. Malformed payloads,
 unknown or closed surfaces, and stale/noneditable node targets are ignored.
@@ -488,12 +488,12 @@ image environment settings.
 A Kitty transmit carries either the PNG as chunked base64 (`t=d`) or the
 canonical path of a file holding it (`t=f`, one command of a few hundred
 bytes). File transfer needs two things: the host installed blob files
-(`setBlobFiles` in `@oh-my-pi/pi-tui/native/blobs`; the coding agent backs
+(`setBlobFiles` in `@swcstudio/continuum-tui/native/blobs`; the coding agent backs
 them with its content-addressed blob store, converted non-PNG images
 included), and the terminal answered OK to a startup `a=q` query naming a
 1×1 PNG from them, fenced by DA1 alongside the cursor probe (after Ghostty's
 startup graphics hold). The query is never sent over SSH, inside a terminal
-multiplexer, without Kitty graphics, or with `PI_NO_KITTY_FILES=1`. An
+multiplexer, without Kitty graphics, or with `CONTINUUM_NO_KITTY_FILES=1`. An
 image's rows stay reserved until its file is found or written; an upload
 whose file went missing, changed size, or whose path exceeds one command
 sends the data instead.

@@ -111,10 +111,10 @@ selectors: CSS, or aria/… text/… xpath/… pierce/… label/… placeholder/
   - Unsupported APIs (`webmcp*`, `trace*`/`profile*`, WebKit `pdf`, some `emulate` options, CSS-transformed frames) or site quirks (DRM/speech) → reopen with `app: "chromium"`.
 
 ## Lifetime
-- `close()` closes omp-opened pages and releases borrowed/adopted tabs without closing them; `close({all: true})` releases only your tabs.
+- `close()` closes continuum-opened pages and releases borrowed/adopted tabs without closing them; `close({all: true})` releases only your tabs.
 - `kill: true` stops only browser processes this session spawned.
 - Idle non-relay tabs auto-freeze at turn settle and close on idle timeout; pass `persist: true` to keep one live across turns.
-- Relay tabs never freeze; omp-opened relay tabs close on session end unless `persist: true` (leaves tab in user's Chrome — pass ONLY for pages left for the user).
+- Relay tabs never freeze; continuum-opened relay tabs close on session end unless `persist: true` (leaves tab in user's Chrome — pass ONLY for pages left for the user).
 </instruction>
 
 <examples>

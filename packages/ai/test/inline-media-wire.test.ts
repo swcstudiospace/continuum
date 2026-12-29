@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { convertInteractionSteps } from "@oh-my-pi/pi-ai/providers/google-interactions";
-import { convertMessages as convertGoogle } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { convertMessages as convertCompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { NON_AUDIO_PLACEHOLDER } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import type { Api, Context, Model, UserContentBlock } from "@oh-my-pi/pi-ai/types";
+import { convertInteractionSteps } from "@swcstudio/continuum-ai/providers/google-interactions";
+import { convertMessages as convertGoogle } from "@swcstudio/continuum-ai/providers/google-shared";
+import { convertMessages as convertCompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { NON_AUDIO_PLACEHOLDER } from "@swcstudio/continuum-ai/providers/vision-guard";
+import type { Api, Context, Model, UserContentBlock } from "@swcstudio/continuum-ai/types";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 const AUDIO: UserContentBlock = { type: "audio", mimeType: "audio/mpeg", data: "QVVESU8=" };

@@ -1,6 +1,6 @@
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { formatDuration, logger, prompt } from "@oh-my-pi/pi-utils";
+import type { Agent } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import { formatDuration, logger, prompt } from "@swcstudio/continuum-utils";
 import type { AsyncJob, AsyncJobManagerApi } from "../async";
 import { heldShellProcesses } from "../exec/bash-executor";
 import { shellJobController } from "../exec/shell-job-controller";
@@ -10,7 +10,7 @@ import leftoverProcessesPrompt from "../prompts/system/leftover-processes.md" wi
 import type { ToolSession } from "../tools";
 import { canManageServices } from "../o2ctl/services";
 import type { SessionManager } from "./session-manager";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a service listing may hold up a yield or a dispose. */
 const SERVICE_LIST_TIMEOUT_MS = 5_000;
@@ -28,9 +28,9 @@ export interface LeftoverProcessHost {
 
 /**
  * Processes the session's bash calls left running (`cmd &`, `(cmd &)`, `nohup cmd &`) that this
- * omp process owns: its own, and those of an omp that ran the session and is gone. A reminder
+ * continuum process owns: its own, and those of an continuum that ran the session and is gone. A reminder
  * when the main agent yields, and cleanup at session end. Only interactive hosts scan; another
- * live omp holding the same session id never touches the first host's processes.
+ * live continuum holding the same session id never touches the first host's processes.
  */
 export class LeftoverProcessTracker {
 	readonly #host: LeftoverProcessHost;

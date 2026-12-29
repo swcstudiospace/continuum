@@ -233,7 +233,7 @@ def fetch_wiki(args) -> None:
     if WIKI.exists():
         seen |= {(r["lang"], r["title"]) for r in map(json.loads, filter(None, WIKI.read_text().split("\n")))}
     session = requests.Session()
-    session.headers["User-Agent"] = "omp-tokenizer-research/1.0 (https://github.com/can1357/oh-my-pi)"
+    session.headers["User-Agent"] = "continuum-tokenizer-research/1.0 (https://github.com/swcstudiospace/continuum)"
 
     def batch(lang):
         """Up to 20 random main-namespace intros (the extracts limit per request)."""

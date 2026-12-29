@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { ensurePersistedRoster } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { ensurePersistedRoster } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
 import type { BunFile } from "bun";
 import { cleanupTempDirs, tempDir } from "../helpers/tcodingagen38";
 
@@ -61,7 +61,7 @@ function captureUnhandledRejections(): () => string[] {
 
 /** Writes `files` (relative to a temp dir), records every directory a scan lists, and returns roster probes. */
 async function roster(files: Record<string, string>) {
-	const dir = await tempDir("omp-roster-");
+	const dir = await tempDir("continuum-roster-");
 	const at = (file: string) => path.join(dir, file);
 	for (const file in files) await Bun.write(at(file), files[file]);
 	const readdirs: string[] = [];

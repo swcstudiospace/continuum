@@ -1,5 +1,5 @@
-import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
-import { tryParseJson } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-catalog/types";
+import { tryParseJson } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { calculateOpenAIUsageAccounting } from "../providers/openai-shared";
 import { jsonBodyError, postSpeechRequest, SpeechApiError } from "./transport";

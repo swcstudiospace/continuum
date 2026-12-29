@@ -14,7 +14,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
-use omp_vfs::{FileTime, FileType, Metadata, Permissions};
+use continuum_vfs::{FileTime, FileType, Metadata, Permissions};
 
 use crate::rsync::{
 	time::system_time,
@@ -638,7 +638,7 @@ struct Scan<'a> {
 
 impl Scan<'_> {
 	fn number(&mut self, radix: u32) -> Option<u32> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.buf.get(self.pos).is_some_and(u8::is_ascii_whitespace)) {
 				return Some(());
 			}
@@ -658,7 +658,7 @@ impl Scan<'_> {
 		};
 		let start = self.pos;
 		let mut value = 0u32;
-		omp_continuum::unfold(|| match self.buf.get(self.pos).and_then(|&b| char::from(b).to_digit(radix)) {
+		continuum_kernel::unfold(|| match self.buf.get(self.pos).and_then(|&b| char::from(b).to_digit(radix)) {
 			Some(digit) => {
 			value = value.wrapping_mul(radix).wrapping_add(digit);
 			self.pos += 1;
@@ -1053,7 +1053,7 @@ mod tests {
 	}
 
 	fn tree(dir: &tempfile::TempDir) -> Tree {
-		Tree::open(&omp_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap()
+		Tree::open(&continuum_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap()
 	}
 
 	struct NoHooks;

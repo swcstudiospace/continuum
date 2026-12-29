@@ -13,10 +13,10 @@
  * headless paths and tests that never load a counter never open agent.db.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ComposerHintId } from "../modes/view-model/prompt/composer-hints";
 import { AgentStorage, decayFrecency, type UsageKind, type UsageStat } from "../session/agent-storage";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Process-wide usage stats for one {@link UsageKind}, keyed by `Name`. */
 export class UsageCounter<Name extends string = string> {

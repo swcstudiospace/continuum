@@ -1,14 +1,14 @@
 /**
- * The provider picker's terminal look (`term.look = "omp.oauth"`): a framed
+ * The provider picker's terminal look (`term.look = "continuum.oauth"`): a framed
  * list of providers, each `name ● logged in (source)` (a spinner while the
  * credential is checked), unavailable ones dim, the hovered row banded; the
  * search line (`Type to search` / `Search: query` with its caret), the empty
  * copy and the last activation's warning under it.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, Hit, PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import {
 	boxedSheet,
 	definePickerLook,
@@ -18,18 +18,18 @@ import {
 	pointer,
 	scrollbar,
 	scrollWindow,
-} from "@oh-my-pi/pi-tui/term/painters/picker";
-import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { padTo, truncate } from "@oh-my-pi/pi-tui/text/width";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-tui/term/painters/picker";
+import { nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import { spinnerFrame } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { padTo, truncate } from "@swcstudio/continuum-tui/text/width";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A provider's credential state as the row shows it. */
 export type OAuthRowStatus = "checking" | "invalid" | "valid" | "none";
 
 /** The look's term facts. */
 export type OAuthLookTerm = PickerTerm & {
-	readonly look: "omp.oauth";
+	readonly look: "continuum.oauth";
 	readonly title: string;
 	readonly maxRows: number;
 	readonly statuses: Readonly<Record<string, OAuthRowStatus>>;
@@ -128,4 +128,4 @@ function paintOAuth(node: UiNode, cx: PaintContext): Block {
 	return boxedSheet(node, theme, width, term.title, body, hits);
 }
 
-definePickerLook("omp.oauth", paintOAuth);
+definePickerLook("continuum.oauth", paintOAuth);

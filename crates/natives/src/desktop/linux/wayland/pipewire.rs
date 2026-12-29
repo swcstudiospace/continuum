@@ -326,7 +326,7 @@ const DMA_BUF_SYNC_ATTEMPTS: usize = 8;
 /// reads, no later than `deadline`. `DMA_BUF_IOCTL_SYNC` itself would
 /// otherwise wait on them without a timeout inside the capture loop.
 fn dma_buf_ready(fd: c_int, deadline: Instant) -> Option<()> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let remaining = deadline.saturating_duration_since(Instant::now());
 		if remaining.is_zero() {
 			return Some(None);
@@ -607,7 +607,7 @@ pub(super) fn parse_video_format(pod: &[u8]) -> Option<VideoFormat> {
 	let (mut format, mut size) = (None, None);
 	let mut linear_dma_buf = false;
 	let mut offset = 16;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if offset + 16 > end {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -863,7 +863,10 @@ mod tests {
 
 	#[test]
 	fn missing_library_names_the_soname() {
-		let error = load(c"libpipewire-omp-missing.so.0").err().unwrap();
-		assert!(error.starts_with("libpipewire-omp-missing.so.0 could not be loaded"), "{error}");
+		let error = load(c"libpipewire-continuum-missing.so.0").err().unwrap();
+		assert!(
+			error.starts_with("libpipewire-continuum-missing.so.0 could not be loaded"),
+			"{error}"
+		);
 	}
 }

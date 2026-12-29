@@ -2,22 +2,22 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	RPC_PLAN_APPROVE_OPTION,
 	RPC_PLAN_REFINE_OPTION,
 	RpcPlanController,
 	type RpcPlanApprovalRequest,
 	type RpcPlanSession,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-plan";
-import * as planFiles from "@oh-my-pi/pi-coding-agent/plan-mode/plan-files";
-import { resolvePlanFilePath } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-files";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { PlanProposalHandler } from "@oh-my-pi/pi-coding-agent/tools/resolve";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-plan";
+import * as planFiles from "@swcstudio/continuum-coding-agent/plan-mode/plan-files";
+import { resolvePlanFilePath } from "@swcstudio/continuum-coding-agent/plan-mode/plan-files";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { PlanProposalHandler } from "@swcstudio/continuum-coding-agent/tools/resolve";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { createTestSession, disposeTestSessions } from "./helpers/t-agent-session-7";
 
 /** One approval the controller asked the host to show, answered by the test. */
@@ -48,7 +48,7 @@ describe("RPC plan mode", () => {
 			writeDisabled?: boolean;
 		} = {},
 	) {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-plan-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-plan-"));
 		const sessionManager = SessionManager.inMemory(directory);
 		if (options.journaledPlan) sessionManager.appendModeChange("plan", { planFilePath: "local://PLAN.md" });
 		let planState: PlanModeState | undefined;

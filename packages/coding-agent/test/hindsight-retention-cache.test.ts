@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import type { HindsightMessage } from "@oh-my-pi/pi-coding-agent/hindsight/content";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import type { HindsightMessage } from "@swcstudio/continuum-coding-agent/hindsight/content";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import { hindsightConfig } from "./helpers/ucodingagen25";
 
 const sessionId = "test-session";

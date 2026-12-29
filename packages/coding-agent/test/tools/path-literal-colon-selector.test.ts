@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import {
 	expandPath,
 	probeLiteralPathExists,
 	resolveToCwd,
 	splitPathAndSelPreferringLiteral,
 	splitPathAndSelPreferringLiteralSync,
-} from "@oh-my-pi/pi-coding-agent/tools/path-utils";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { GrepOutputMode } from "@oh-my-pi/pi-natives";
-import * as nativePath from "@oh-my-pi/pi-natives/path";
-import { splitPathAndSel, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/path-utils";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { GrepOutputMode } from "@swcstudio/continuum-natives";
+import * as nativePath from "@swcstudio/continuum-natives/path";
+import { splitPathAndSel, TempDir } from "@swcstudio/continuum-utils";
 import { runGrepCommand } from "../../src/cli/grep-cli";
 import { GrepTool } from "../../src/tools/grep";
 import { initTheme } from "../../src/ui/theme/service";
@@ -29,7 +29,7 @@ function text(result: { content: Array<{ type: string; text?: string }> }): stri
 let temp: TempDir;
 let session: ToolSession;
 beforeEach(() => {
-	temp = TempDir.createSync("omp-colon-path-");
+	temp = TempDir.createSync("continuum-colon-path-");
 	session = {
 		cwd: temp.path(),
 		hasUI: false,

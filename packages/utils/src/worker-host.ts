@@ -1,15 +1,15 @@
 import { stripWindowsExtendedLengthPathPrefix } from "./path";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Prefix reserved for argv selectors dispatched by the shared CLI worker host. */
-export const WORKER_HOST_SELECTOR_PREFIX = "__omp_worker_";
+export const WORKER_HOST_SELECTOR_PREFIX = "__continuum_worker_";
 
 /**
- * Selector of a shell process: `omp __omp_worker_shell_process [options] -- <command>` runs one
+ * Selector of a shell process: `continuum __continuum_worker_shell_process [options] -- <command>` runs one
  * command in the embedded shell as a process of its own (a named service, a pty command). The
  * command is always the last argument, which is what a process listing shows for it.
  */
-export const SHELL_PROCESS_SELECTOR = "__omp_worker_shell_process";
+export const SHELL_PROCESS_SELECTOR = "__continuum_worker_shell_process";
 
 /** Whether an argv value selects a worker hosted by the shared CLI entrypoint. */
 export function isWorkerHostSelector(value: string | undefined): value is string {
@@ -18,7 +18,7 @@ export function isWorkerHostSelector(value: string | undefined): value is string
 
 /**
  * Main-module path declared by self-dispatching CLI entrypoints — entries
- * whose top-level argv handling routes hidden `__omp_*` worker selectors.
+ * whose top-level argv handling routes hidden `__continuum_*` worker selectors.
  * Worker spawn sites re-enter this module via `new Worker(entry, { argv })`,
  * so every distribution (source, npm bundle, compiled binary) needs exactly
  * one JavaScript entrypoint. Never set under `bun test`, SDK embedding, or

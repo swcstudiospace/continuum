@@ -8,7 +8,7 @@ import {
 	logger,
 	VERSION,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { writeFileAtomically } from "../../../utils/atomic-file";
 import {
 	defaultRelayExtensionDir,
@@ -21,10 +21,10 @@ import { discoverRelayEndpoints } from "./discovery";
 import { embeddedRelayExtensionBuild } from "./embedded-extension";
 import { isSourceCheckout } from "../../../cli/managed-install";
 import { refreshRelayNativeHost, relayLauncherHeldByAnother } from "./native-host-manifest";
-import { isOlderOmpVersion, type PanelInstall, RELAY_RECHECK_PATH } from "./protocol";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { isOlderContinuumVersion, type PanelInstall, RELAY_RECHECK_PATH } from "./protocol";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** Managed extension directory and the last asset version omp wrote there. */
+/** Managed extension directory and the last asset version continuum wrote there. */
 export interface RelayInstall {
 	dir: string;
 	ompVersion: string | null;
@@ -34,7 +34,7 @@ export interface RelayInstall {
 /** Shared install records plus the version that last synchronized the registry. */
 export interface RelayInstallRegistry {
 	installs: RelayInstall[];
-	/** `<omp version>+<extension build>` of the last complete sync; startup syncs again when it differs. */
+	/** `<continuum version>+<extension build>` of the last complete sync; startup syncs again when it differs. */
 	lastSynced?: string;
 }
 
@@ -88,7 +88,7 @@ function saveRegistry(registryFile: string, registry: RelayInstallRegistry): Pro
 	return writeFileAtomically(registryFile, `${JSON.stringify(registry, null, 2)}\n`);
 }
 
-/** Records that this omp just wrote `row`'s folder. */
+/** Records that this continuum just wrote `row`'s folder. */
 function markWritten(row: RelayInstall): void {
 	row.ompVersion = VERSION;
 	row.writtenAt = Date.now();
@@ -146,7 +146,7 @@ export async function readRelayInstallRegistry(
 	};
 }
 
-/** The omp version stamped in an install's manifest: null when the file is absent, "" when unstamped or unparsable. */
+/** The continuum version stamped in an install's manifest: null when the file is absent, "" when unstamped or unparsable. */
 async function readManifestVersion(file: string): Promise<string | null> {
 	try {
 		const data: unknown = await Bun.file(file).json();
@@ -229,7 +229,7 @@ export interface RelayInstallSyncOptions extends RelayInstallLocations {
 	mode?: "explicit" | "startup" | "relay";
 }
 
-/** Brings one install folder up to this omp's assets; returns whether the registry row changed. */
+/** Brings one install folder up to this continuum's assets; returns whether the registry row changed. */
 async function syncInstall(
 	row: RelayInstall,
 	mode: RelayInstallSyncOptions["mode"],
@@ -243,7 +243,7 @@ async function syncInstall(
 			return false;
 		}
 		const installed = await readManifestVersion(path.join(dir, "manifest.json"));
-		if (mode === "relay" && installed !== null && isOlderOmpVersion(VERSION, installed)) {
+		if (mode === "relay" && installed !== null && isOlderContinuumVersion(VERSION, installed)) {
 			results.push({ dir, status: "up to date", ompVersion: installed });
 			return false;
 		}
@@ -260,21 +260,21 @@ async function syncInstall(
 	}
 }
 
-/** Reconcile every known install with this omp's assets without recreating missing directories. */
+/** Reconcile every known install with this continuum's assets without recreating missing directories. */
 export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}): Promise<RelayInstallSyncResult[]> {
 	const { mode } = options;
 	const { registryFile, defaultDir } = resolveLocations(options);
 	const initial = await readRelayInstallRegistry(registryFile);
 	if (initial.installs.length === 0 && !(await Bun.file(path.join(defaultDir, "manifest.json")).exists())) return [];
-	// A source checkout is often temporary: merely starting omp from one must not point Chrome at it, or
-	// removing the checkout breaks the relay. `omp browser-relay install` or `sync` still hands it over.
+	// A source checkout is often temporary: merely starting continuum from one must not point Chrome at it, or
+	// removing the checkout breaks the relay. `continuum browser-relay install` or `sync` still hands it over.
 	if (mode === "startup" && isSourceCheckout() && (await relayLauncherHeldByAnother(path.dirname(registryFile)))) {
 		return [];
 	}
 	// Loaded at most once per sync, on the first folder written, and released when the sync returns.
 	let bundle: Promise<RelayExtensionBundle> | undefined;
 	const load = (): Promise<RelayExtensionBundle> => (bundle ??= loadRelayExtension());
-	// The files this omp writes: a source checkout changes the build, not the version. Builds carry the build id
+	// The files this continuum writes: a source checkout changes the build, not the version. Builds carry the build id
 	// beside the embedded asset, so only a source checkout loads here; one that never generated it fails here.
 	const stamp = `${VERSION}+${embeddedRelayExtensionBuild ?? (await load()).build}`;
 	if (mode === "startup" && initial.lastSynced === stamp) return [];
@@ -292,7 +292,7 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}): 
 					{ dir: path.dirname(registryFile) },
 				);
 				// A browser location the user cannot write does not heal between startups: it is reported once per
-				// omp build, not retried on each start. `omp browser-relay sync` always retries it.
+				// continuum build, not retried on each start. `continuum browser-relay sync` always retries it.
 				if (registry.lastSynced !== stamp && !results.some(result => result.status === "failed")) {
 					registry.lastSynced = stamp;
 					changed = true;

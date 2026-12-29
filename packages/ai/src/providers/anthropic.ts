@@ -1,25 +1,25 @@
-import { emit, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { mapStream } from "@oh-my-pi/pi-utils/stream";
+import { emit, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { mapStream } from "@swcstudio/continuum-utils/stream";
 import {
 	anthropicApiVersionAcceptsSamplingParams,
 	isAnthropicSigningProxyUrl,
 	isOfficialAnthropicApiUrl,
 	resolveAnthropicApiVersion,
-} from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { isKimiCodeEndpoint } from "@oh-my-pi/pi-catalog/compat/kimi-code";
-import { hostMatchesUrl, isVertexRawPredictUrl, modelMatchesHost } from "@oh-my-pi/pi-catalog/hosts";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+} from "@swcstudio/continuum-catalog/compat/anthropic";
+import { isKimiCodeEndpoint } from "@swcstudio/continuum-catalog/compat/kimi-code";
+import { hostMatchesUrl, isVertexRawPredictUrl, modelMatchesHost } from "@swcstudio/continuum-catalog/hosts";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	getSupportedStandardEfforts,
 	mapEffortToAnthropicAdaptiveEffort,
 	minimumSupportedEffort,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { calculateCost, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
-import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { calculateCost, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { isAnthropicOAuthToken } from "@swcstudio/continuum-catalog/utils";
+import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
 import {
 	$env,
 	$flag,
@@ -28,7 +28,7 @@ import {
 	parseStreamingJsonThrottled,
 	readSseEvents,
 	type ServerSentEvent,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import { renderDemotedThinking } from "../dialect/demotion";
 import * as AIError from "../error";
@@ -273,7 +273,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export {
 	applyClaudeToolPrefix,
@@ -4979,7 +4979,7 @@ export type AnthropicConversionOptions = {
 	compactionRequest?: AnthropicCompactionRequest;
 };
 
-/** Serialize omp {@link Message}s to Anthropic wire messages. */
+/** Serialize continuum {@link Message}s to Anthropic wire messages. */
 export function convertAnthropicMessages(
 	messages: Message[],
 	model: Model<"anthropic-messages">,

@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The in-flight request limits editor (`providers.maxInFlightRequests`): a provider list (each with its cap, plus
  * "Clear all limits" once any is set), then a number field for the picked provider. Shown by the settings window as
- * an `omp.prefs.editor` child (no page control fits a per-provider map); its keys are the program's.
+ * an `continuum.prefs.editor` child (no page control fits a per-provider map); its keys are the program's.
  */
-import { authPolicyFor, providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
+import { authPolicyFor, providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
 import type { SettingsHost } from "../../../config/settings-defs";
 import { editLine, type LineState } from "./line-edit";
 import { listKeyId, matchesSelectCancel } from "../../../config/keybindings/matchers";
@@ -49,7 +49,7 @@ function Field(props: {
 	hint: string;
 }): JSXNode {
 	return (
-		<col role="omp.form.field" gap="sm">
+		<col role="continuum.form.field" gap="sm">
 			<text spans={[{ s: "strong", t: props.label }]} />
 			<text spans={[{ s: "muted", t: props.description }]} />
 			{props.control}
@@ -191,7 +191,7 @@ export function createProviderLimitsEditor(
 						label="Max In-Flight Requests"
 						description="Select a provider, enter a positive number to cap concurrent LLM requests, or clear it to remove your limit (a plan limit still applies)."
 						control={
-							<col role="omp.select">
+							<col role="continuum.select">
 								<list
 									key="list"
 									empty="No items"

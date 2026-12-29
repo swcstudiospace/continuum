@@ -1,5 +1,5 @@
 /**
- * Standalone type definitions mirroring the Bun runtime APIs wrapped by `@oh-my-pi/pi-utils/bun`.
+ * Standalone type definitions mirroring the Bun runtime APIs wrapped by `@swcstudio/continuum-utils/bun`.
  * This file intentionally avoids importing `"bun"` or `"node:*"` so browser bundles stay portable.
  */
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { isGitHubCopilotPolicyDenial } from "@oh-my-pi/pi-ai/error";
-import { rewriteCopilotError } from "@oh-my-pi/pi-ai/utils/http-inspector";
+import { isGitHubCopilotPolicyDenial } from "@swcstudio/continuum-ai/error";
+import { rewriteCopilotError } from "@swcstudio/continuum-ai/utils/http-inspector";
 
 function errorWithStatus(status: number, message = `${status} Unauthorized`, code?: string) {
 	return Object.assign(new Error(message), { status, ...(code === undefined ? {} : { code }) });

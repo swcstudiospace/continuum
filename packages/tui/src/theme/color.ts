@@ -2,10 +2,10 @@
  * Theme colors → SGR at the terminal's color depth, plus the hex math theme
  * resolution needs (defaults, luminance, palette slots).
  */
-import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@oh-my-pi/pi-utils/color";
+import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@swcstudio/continuum-utils/color";
 import type { TerminalCapabilities } from "../driver/contract";
 import type { ColorValue } from "./schema";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How many colors the terminal shows: 24-bit, the xterm 256 palette, or the 16 ANSI colors. */
 export type ColorDepth = "truecolor" | "256" | "16";

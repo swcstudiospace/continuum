@@ -123,7 +123,7 @@ pub(crate) struct DaemonConfig<'a> {
 	pub password_file:           Option<&'a Path>,
 	/// `--early-input`.
 	pub early_input:             Option<&'a Path>,
-	pub fs:                      &'a omp_vfs::BlockingFs,
+	pub fs:                      &'a continuum_vfs::BlockingFs,
 	/// Skip the trusted-owner walk for operator files.
 	pub insecure_operator_files: bool,
 	/// The shell's environment (`USER`, `LOGNAME`, `RSYNC_PASSWORD`).
@@ -278,7 +278,7 @@ pub(crate) fn daemon_handshake(
 
 	let mut auth_digest = None;
 	// Ends with whether the server asked to exit.
-	let exited = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
+	let exited = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
 		let Some(line) = read_line(conn, role)? else {
 			return Err(startclient("rsync: didn't get server startup line"));
 		};
@@ -393,7 +393,7 @@ fn scan_int(s: &[u8]) -> Option<(i32, &[u8])> {
 	};
 	let digits = i;
 	let mut value: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|b| b.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|b| b.is_ascii_digit()) {
 		Some(d) => {
 		value = value.saturating_mul(10).saturating_add(i64::from(d - b'0'));
 		i += 1;
@@ -507,7 +507,7 @@ fn read_password_file(
 		let _ = meta;
 		let mut buf = vec![0u8; PASSWORD_MAX];
 		let mut len = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(len < buf.len()) {
 				return Some(());
 			}
@@ -559,7 +559,7 @@ fn send_early_input(
 	let len = usize::try_from(len).unwrap_or(BIGPATHBUFLEN);
 	let mut data = vec![0u8; len];
 	let mut got = 0;
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| {
 		if !(got < len) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -599,7 +599,7 @@ fn send(conn: &mut Connection, bytes: &[u8], role: Role) -> Result<(), RsyncErro
 fn read_line(conn: &mut Connection, role: Role) -> Result<Option<Vec<u8>>, RsyncError> {
 	let mut line = Vec::new();
 	let mut room = BIGPATHBUFLEN - 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if room == 0 {
 			return Some(Ok(None));
 		}
@@ -731,7 +731,7 @@ mod tests {
 		if proto >= 30 { (vec![OsString::from("-de.LsfxCIvu")], None) } else { (Vec::new(), None) }
 	}
 
-	fn base_cfg<'a>(args: &'a [OsString], fs: &'a omp_vfs::BlockingFs) -> DaemonConfig<'a> {
+	fn base_cfg<'a>(args: &'a [OsString], fs: &'a continuum_vfs::BlockingFs) -> DaemonConfig<'a> {
 		DaemonConfig {
 			user: Some("alice"),
 			args,
@@ -791,7 +791,7 @@ mod tests {
 			w.write_all(b"@RSYNCD: OK\n").unwrap();
 			(greeting, module, auth, rest(r))
 		});
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod/a mod/b"), OsString::from("mod"), OsString::from("-x")];
 		let env = |key: &str| (key == "RSYNC_PASSWORD").then(|| "s3cr3t pw".to_owned());
 		let cfg = DaemonConfig { args: &args, getenv: &env, ..base_cfg(&args, &fs) };
@@ -830,7 +830,7 @@ mod tests {
 			w.write_all(b"@RSYNCD: OK\n").unwrap();
 			(auth, rest(r))
 		});
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod/a")];
 		let env = |key: &str| (key == "RSYNC_PASSWORD").then(|| "s3cr3t pw".to_owned());
 		let cfg = DaemonConfig { getenv: &env, ..base_cfg(&args, &fs) };
@@ -852,7 +852,7 @@ mod tests {
 			w.write_all(b"@RSYNCD: OK\n").unwrap();
 			rest(r)
 		});
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod/a b")];
 		let split = |_: u32| (vec![OsString::from("-se.LsfxCIvu")], Some(1));
 		let cfg = DaemonConfig { server_args: &split, ..base_cfg(&args, &fs) };
@@ -867,7 +867,7 @@ mod tests {
 
 	#[test]
 	fn daemon_errors_and_exit() {
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("nomod")];
 		let run = |reply: &'static [u8], motd: bool| {
 			let (mut conn, daemon) = with_daemon(move |r, mut w| {
@@ -921,7 +921,7 @@ mod tests {
 
 	#[test]
 	fn leading_slash_module_is_refused_before_talking() {
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("/abs")];
 		let (mut conn, _server) = local_pair(Arc::new(AtomicBool::new(false)));
 		let (logger, ..) = test_logger();
@@ -931,7 +931,7 @@ mod tests {
 
 	#[test]
 	fn connect_deadline_maps_to_contimeout() {
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod")];
 		let (mut conn, server) = local_pair(Arc::new(AtomicBool::new(false)));
 		let cfg = DaemonConfig {
@@ -956,7 +956,7 @@ mod tests {
 
 	#[test]
 	fn io_timeout_during_handshake() {
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod")];
 		let (mut conn, _server) = local_pair(Arc::new(AtomicBool::new(false)));
 		let cfg = DaemonConfig { io_timeout: Some(Duration::from_millis(100)), ..base_cfg(&args, &fs) };
@@ -971,7 +971,7 @@ mod tests {
 	fn password_file_checks() {
 		use std::os::unix::fs::PermissionsExt;
 		let dir = tempfile::tempdir().unwrap();
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod")];
 		let pw = dir.path().join("pw");
 		std::fs::write(&pw, b"\nsecret\r\nignored").unwrap();
@@ -1023,7 +1023,7 @@ mod tests {
 			w.write_all(b"@ERROR: stop\n").unwrap();
 			(head, body, module)
 		});
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod")];
 		let cfg = DaemonConfig { early_input: Some(&early), ..base_cfg(&args, &fs) };
 		let (logger, ..) = test_logger();
@@ -1094,7 +1094,7 @@ mod tests {
 			crate::rsync::transport::connect_tcp(&cfg, &env, Arc::new(AtomicBool::new(false))).unwrap()
 		};
 
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let (logger, out, _) = test_logger();
 		let mut conn = connect(&logger);
 		let args = [OsString::new()];
@@ -1140,7 +1140,7 @@ mod tests {
 	fn cancellation_during_greeting_maps_to_signal() {
 		let cancel = Arc::new(AtomicBool::new(false));
 		let (mut conn, _server) = local_pair(Arc::clone(&cancel));
-		let fs = omp_vfs::BlockingFs::native();
+		let fs = continuum_vfs::BlockingFs::native();
 		let args = [OsString::from("mod")];
 		let flag = Arc::clone(&cancel);
 		std::thread::spawn(move || {

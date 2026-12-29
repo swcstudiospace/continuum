@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { seedModels } from "../compat/providers";
 import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
@@ -13,7 +13,7 @@ import {
 	iterateAsync,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const GITLAB_DEFAULT_BASE_URL = "https://gitlab.com";
 const GRAPHQL_PATH = "/api/graphql";
@@ -38,7 +38,7 @@ const AI_CHAT_AVAILABLE_MODELS_QUERY = `query lsp_aiChatAvailableModels($rootNam
   }
 }`;
 
-const ProjectRootNamespaceQuery = `query omp_gitlabDuoWorkflowProjectRootNamespace($fullPath: ID!) {
+const ProjectRootNamespaceQuery = `query continuum_gitlabDuoWorkflowProjectRootNamespace($fullPath: ID!) {
   project(fullPath: $fullPath) {
     namespace {
       id
@@ -180,7 +180,7 @@ export function buildGitLabDuoWorkflowModelSpec(
 		baseUrl: normalizedBaseUrl,
 		// The Duo Agent Platform path exposes no client-controllable thinking knob
 		// (Anthropic model params are server-fixed; see provider notes), so reasoning
-		// is off — this also hides OMP's thinking-effort selector for these models.
+		// is off — this also hides CONTINUUM's thinking-effort selector for these models.
 		reasoning: false,
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

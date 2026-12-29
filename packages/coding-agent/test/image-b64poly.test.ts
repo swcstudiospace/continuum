@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import "@oh-my-pi/pi-coding-agent/utils/image-resize";
+import "@swcstudio/continuum-coding-agent/utils/image-resize";
 
 // Runtimes that protect built-ins (Bun 1.5 `bun compile`) reject prototype writes at import time (#23507).
 it("leaves Buffer.prototype.toBase64 to the runtime", () => {

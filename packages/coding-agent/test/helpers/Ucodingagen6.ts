@@ -1,5 +1,5 @@
 import { afterEach, beforeEach } from "bun:test";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
 import { cleanUpBrowser as disposeBrowsers, managedChromiumSession as headlessChromiumSession } from "./ucodingagen7";
 
 export { disposeBrowsers, headlessChromiumSession };

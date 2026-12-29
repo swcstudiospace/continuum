@@ -10,20 +10,20 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getDaemonRuntimeDir, withTimeout } from "@oh-my-pi/pi-utils";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
+import { getDaemonRuntimeDir, withTimeout } from "@swcstudio/continuum-utils";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
 import {
 	forgetSharedTarget,
 	recordSharedTarget,
 	resetOrphanRegistryForTest,
 	type SharedTargetScope,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import * as registry from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import type { PuppeteerBrowserHandle } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { browserFetch } from "@oh-my-pi/pi-coding-agent/web/search/providers/browser-page";
+} from "@swcstudio/continuum-coding-agent/tools/browser/orphan-registry";
+import * as registry from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import type { PuppeteerBrowserHandle } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { browserFetch } from "@swcstudio/continuum-coding-agent/web/search/providers/browser-page";
 import type { Page } from "puppeteer-core";
 
-const DAEMON_NAME = "omp.browser.headless";
+const DAEMON_NAME = "continuum.browser.headless";
 const SEARCH_URL = "https://search.example/html?q=leak";
 const FINAL_URL = "https://search.example/html?q=leak&page=1";
 const RESULT_HTML = "<html><body><a class='result'>hit</a></body></html>";
@@ -35,7 +35,7 @@ const scopes: SharedTargetScope[] = [];
 /** Unique per-test scope; `afterEach` removes its registry dir even when a test fails. */
 function trackedScope(): SharedTargetScope {
 	const scope = {
-		projectDir: path.join("/tmp", `omp-search-leak-test-${crypto.randomUUID()}`),
+		projectDir: path.join("/tmp", `continuum-search-leak-test-${crypto.randomUUID()}`),
 		daemonName: DAEMON_NAME,
 	};
 	scopes.push(scope);

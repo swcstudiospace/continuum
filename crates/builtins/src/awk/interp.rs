@@ -118,7 +118,7 @@ enum Place {
 enum OutKind {
 	Stdout,
 	Stderr,
-	File(BufWriter<omp_vfs::File>),
+	File(BufWriter<continuum_vfs::File>),
 	/// `print | cmd`: collected, run when closed.
 	Pipe(Vec<u8>),
 }
@@ -262,8 +262,8 @@ fn split_spans(text: &[u8], sep: &FieldSep, newline_too: bool, spans: &mut Vec<(
 	match sep {
 		FieldSep::Space => {
 			let mut i = 0;
-			omp_continuum::unfold(|| {
-				omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < text.len() && is_blank(text[i])) {
 						return Some(());
 					}
@@ -274,7 +274,7 @@ fn split_spans(text: &[u8], sep: &FieldSep, newline_too: bool, spans: &mut Vec<(
 					return Some(());
 				}
 				let start = i;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < text.len() && !is_blank(text[i])) {
 						return Some(());
 					}
@@ -288,7 +288,7 @@ fn split_spans(text: &[u8], sep: &FieldSep, newline_too: bool, spans: &mut Vec<(
 		_ if text.is_empty() => {},
 		FieldSep::Chars(chars) if chars.is_empty() => {
 			let mut i = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < text.len()) {
 					return Some(());
 				}
@@ -322,7 +322,7 @@ fn split_spans(text: &[u8], sep: &FieldSep, newline_too: bool, spans: &mut Vec<(
 		FieldSep::Regex(regex) => {
 			let mut start = 0;
 			let mut pos = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pos <= text.len()) {
 					return Some(());
 				}
@@ -525,7 +525,7 @@ impl<'a> Interp<'a> {
 	async fn run_program(&mut self) -> R<()> {
 		let prog = self.prog;
 		let mut exited = false;
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::each_async(&prog.begin, async |block| {
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::each_async(&prog.begin, async |block| {
 			match self.exec_block(block).await {
 				Ok(_) => {},
 				Err(Stop::Exit) => {
@@ -548,7 +548,7 @@ impl<'a> Interp<'a> {
 				Err(stop) => return Err(stop),
 			}
 		}
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::each_async(&prog.end, async |block| {
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::each_async(&prog.end, async |block| {
 			match self.exec_block(block).await {
 				Ok(_) => {},
 				Err(Stop::Exit) => return std::ops::ControlFlow::Break(None),
@@ -564,11 +564,11 @@ impl<'a> Interp<'a> {
 
 	async fn main_loop(&mut self) -> R<()> {
 		let prog = self.prog;
-		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> R<std::ops::ControlFlow<()>> {
 			if !self.next_record()? {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			let flow = omp_continuum::each_async(prog.actions.iter().enumerate(), async |(index, action)| {
+			let flow = continuum_kernel::each_async(prog.actions.iter().enumerate(), async |(index, action)| {
 				match self.run_action(index, &action.pattern, action.body.as_deref()).await {
 					Ok(()) => std::ops::ControlFlow::Continue(()),
 					Err(Stop::Next) => std::ops::ControlFlow::Break(Ok(())),
@@ -650,7 +650,7 @@ impl<'a> Interp<'a> {
 	// ── Statements ──────────────────────────────────────────────────────
 
 	async fn exec_block(&mut self, stmts: &[Stmt]) -> R<Flow> {
-		let flow = omp_continuum::each_async(stmts, async |stmt| -> R<std::ops::ControlFlow<Flow>> {
+		let flow = continuum_kernel::each_async(stmts, async |stmt| -> R<std::ops::ControlFlow<Flow>> {
 			Ok(match self.exec(stmt).await? {
 				Flow::Normal => std::ops::ControlFlow::Continue(()),
 				flow => std::ops::ControlFlow::Break(flow),
@@ -686,7 +686,7 @@ impl<'a> Interp<'a> {
 		let immediate_body = self.immediate_block(body);
 		let immediate_cond = cond.is_some_and(|e| self.immediate(e));
 		let immediate_post = post.and_then(|s| self.immediate_stmt(s));
-		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
+		continuum_kernel::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
 			if let Some(cond) = cond
 				&& !(if immediate_cond { self.eval_fast_ok(cond) } else { self.eval(cond).await })?.truthy()
 			{
@@ -710,7 +710,7 @@ impl<'a> Interp<'a> {
 		let index = self.array_index(array.slot)?;
 		let keys: Vec<Bytes> = self.arrays[index].keys().cloned().collect();
 		let immediate_body = self.immediate_block(body);
-		let flow = omp_continuum::each_async(keys, async |key| -> R<std::ops::ControlFlow<Flow>> {
+		let flow = continuum_kernel::each_async(keys, async |key| -> R<std::ops::ControlFlow<Flow>> {
 			self.set_scalar(var.slot, Value::Str(key))?;
 			Ok(match loop_body!(self, body, immediate_body) {
 				Some(flow) => std::ops::ControlFlow::Break(flow),
@@ -728,7 +728,7 @@ impl<'a> Interp<'a> {
 	async fn exec_while(&mut self, cond: &Expr, body: &[Stmt]) -> R<Flow> {
 		let immediate_body = self.immediate_block(body);
 		let immediate_cond = self.immediate(cond);
-		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
+		continuum_kernel::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
 			if !(if immediate_cond { self.eval_fast_ok(cond) } else { self.eval(cond).await })?.truthy() {
 				return Ok(std::ops::ControlFlow::Break(Flow::Normal));
 			}
@@ -744,7 +744,7 @@ impl<'a> Interp<'a> {
 	async fn exec_do_while(&mut self, body: &[Stmt], cond: &Expr) -> R<Flow> {
 		let immediate_body = self.immediate_block(body);
 		let immediate_cond = self.immediate(cond);
-		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
+		continuum_kernel::unfold_async(async || -> R<std::ops::ControlFlow<Flow>> {
 			if let Some(flow) = loop_body!(self, body, immediate_body) {
 				return Ok(std::ops::ControlFlow::Break(flow));
 			}
@@ -861,7 +861,7 @@ impl<'a> Interp<'a> {
 		if args.is_empty() {
 			line.extend_from_slice(&self.record);
 		}
-		omp_continuum::each_async(args.iter().enumerate(), async |(index, arg)| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
+		continuum_kernel::each_async(args.iter().enumerate(), async |(index, arg)| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
 			if index > 0 {
 				line.extend_from_slice(&self.ofs);
 			}
@@ -892,7 +892,7 @@ impl<'a> Interp<'a> {
 		let format = self.eval_child(format).await?;
 		let format = self.to_str(&format);
 		let mut values = Vec::with_capacity(rest.len());
-		omp_continuum::each_async(rest, async |arg| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
+		continuum_kernel::each_async(rest, async |arg| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
 			values.push(self.eval_child(arg).await?);
 			Ok(std::ops::ControlFlow::Continue(()))
 		})
@@ -936,7 +936,7 @@ impl<'a> Interp<'a> {
 			(_, b"-" | b"/dev/stdout") => OutKind::Stdout,
 			(_, b"/dev/stderr") => OutKind::Stderr,
 			(_, path) => {
-				let mut options = omp_vfs::OpenOptions::new();
+				let mut options = continuum_vfs::OpenOptions::new();
 				if kind == Redirect::Append {
 					options.append(true);
 				} else {
@@ -1341,7 +1341,7 @@ impl<'a> Interp<'a> {
 			return Ok(self.to_str(&value));
 		}
 		let mut key = Vec::new();
-		omp_continuum::each_async(index.iter().enumerate(), async |(i, expr)| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
+		continuum_kernel::each_async(index.iter().enumerate(), async |(i, expr)| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
 			if i > 0 {
 				key.extend_from_slice(&self.subsep);
 			}
@@ -1428,7 +1428,7 @@ impl<'a> Interp<'a> {
 		// Parentheses add no place of their own; unwrap them here so the
 		// method never recurses into itself.
 		let mut expr = expr;
-		omp_continuum::unfold(|| match expr {
+		continuum_kernel::unfold(|| match expr {
 			Expr::Group(inner) => {
 			expr = inner;
 			None
@@ -1660,7 +1660,7 @@ impl<'a> Interp<'a> {
 	/// Reads the next record of the main input (the `ARGV` files, else
 	/// stdin), counting `NR` and `FNR`.
 	fn read_main(&mut self, out: &mut Vec<u8>) -> R<bool> {
-		omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+		continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 			if self.main.is_none() && !self.open_next_main()? {
 				return Ok(std::ops::ControlFlow::Break(false));
 			}
@@ -1695,7 +1695,7 @@ impl<'a> Interp<'a> {
 	/// the way; `false` once all are consumed.
 	fn open_next_main(&mut self) -> R<bool> {
 		let argv = self.prog.array_slot("ARGV");
-		omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
+		continuum_kernel::try_unfold(|| -> R<std::ops::ControlFlow<bool>> {
 			let argc = self.argc.num();
 			let argc = if argc.is_finite() && argc > 0.0 { argc.min(MAX_FIELD) as usize } else { 0 };
 			if self.argv_index >= argc {
@@ -2117,7 +2117,7 @@ fn substitute(regex: &AwkRegex, repl: &[u8], text: &[u8], global: bool) -> (Vec<
 	let mut count = 0;
 	let mut pos = 0;
 	let mut last_end = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pos <= text.len()) {
 			return Some(());
 		}
@@ -2137,7 +2137,7 @@ fn substitute(regex: &AwkRegex, repl: &[u8], text: &[u8], global: bool) -> (Vec<
 		out.extend_from_slice(&text[pos..start]);
 		let matched = &text[start..end];
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < repl.len()) {
 				return Some(());
 			}

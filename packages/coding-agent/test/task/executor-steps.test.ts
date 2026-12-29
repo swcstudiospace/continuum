@@ -2,17 +2,17 @@
  * Stepped spawns: the executor sends each step prompt only after the previous
  * one was delivered (a terminal `yield`, or without `yield` the final message),
  * returns the last step's result, reports each earlier step to the spawner, and
- * records progress `omp --restore` reads.
+ * records progress `continuum --restore` reads.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { FileEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { type ExecutorOptions, runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { readStepProgress } from "@oh-my-pi/pi-coding-agent/task/steps";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { FileEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { type ExecutorOptions, runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { readStepProgress } from "@swcstudio/continuum-coding-agent/task/steps";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
 import {
 	assistantStop,
 	childSessionDefaults,

@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { resolveConfigValue } from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resolveConfigValue } from "@swcstudio/continuum-coding-agent/config/resolve-config-value";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { runBun } from "./helpers/Ucodingagen30";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
 /**
- * `omp models ls/find` reads model metadata only: a `!command` API key must not run
+ * `continuum models ls/find` reads model metadata only: a `!command` API key must not run
  * while listing, yet request-time resolution of the same value still executes it (#18438).
  */
-describe("omp models command-backed credentials", () => {
+describe("continuum models command-backed credentials", () => {
 	it("lists configured providers without executing their !command API keys", async () => {
 		using dir = TempDir.createSync("models-command-key-");
 		const sentinel = dir.join("sentinel");
@@ -19,8 +19,8 @@ describe("omp models command-backed credentials", () => {
 
 		const result = await runBun([cliEntry, "models", "--json", "--no-extensions"], dir.path(), {
 			...process.env,
-			PI_CODING_AGENT_DIR: dir.join("agent"),
-			PI_TEST_RUNTIME: "1",
+			CONTINUUM_CODING_AGENT_DIR: dir.join("agent"),
+			CONTINUUM_TEST_RUNTIME: "1",
 			OPENAI_API_KEY: undefined,
 		});
 

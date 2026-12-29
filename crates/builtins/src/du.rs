@@ -21,7 +21,7 @@ use jiff::{
 	},
 	tz::TimeZone,
 };
-use omp_vfs::{FileId, Metadata};
+use continuum_vfs::{FileId, Metadata};
 use uucore::{
 	display::Quotable,
 	i18n::UEncoding,
@@ -498,7 +498,7 @@ impl Walker<'_> {
 	fn root(&mut self, operand: &[u8]) {
 		let mut len = operand.len();
 		if len > 2 && operand[len - 1] == b'/' {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(len > 1 && operand[len - 2] == b'/') {
 					return Some(());
 				}
@@ -528,7 +528,7 @@ impl Walker<'_> {
 			Entered::Leaf(_) => return,
 			Entered::Dir(frame) => vec![frame],
 		};
-		omp_continuum::unfold(|| match stack.last_mut() {
+		continuum_kernel::unfold(|| match stack.last_mut() {
 			Some(frame) => {
 			display.truncate(frame.display_len);
 			let Some((name, child_path)) = frame.children.next() else {
@@ -858,7 +858,7 @@ fn time_format(host: &Host, style: Option<&str>) -> Result<String, String> {
 			None | Some("locale") => "long-iso".to_owned(),
 			Some(style) if style.starts_with('+') => style.split('\n').next().unwrap_or_default().to_owned(),
 			Some(mut style) => {
-				omp_continuum::unfold(|| match style.strip_prefix("posix-") {
+				continuum_kernel::unfold(|| match style.strip_prefix("posix-") {
 					Some(rest) => {
 					style = rest;
 					None

@@ -5,9 +5,9 @@ import {
 	type ShakeApplicationItem,
 	type ShakeApplicationRegion,
 	stampShakeRewrite,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core/compaction";
+import { isRecord } from "@swcstudio/continuum-utils";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE, stripImagesFromMessage } from "./messages";
 import type { SessionEntry } from "./session-entries";
 import type { IdleCompactionMarkerInfo } from "./compaction/labels";
@@ -20,7 +20,7 @@ import {
 	TRUNCATION_NOTICE,
 } from "./session-persistence";
 import { SHAKE_DELTA_TYPE } from "./compaction/types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export { SHAKE_DELTA_TYPE };
 

@@ -4,7 +4,7 @@
  * after the first sends only what changed.
  */
 import * as zlib from "node:zlib";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { logger, postmortem } from "@swcstudio/continuum-utils";
 import {
 	decodeTunnelFrame,
 	encodeTunnelDeltaAsync,
@@ -35,7 +35,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A socket idle longer than this is closed; the server drops its anchor at the same age. */
 const IDLE_REUSE_MS = 5 * 60_000;

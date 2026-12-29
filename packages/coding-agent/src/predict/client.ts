@@ -7,9 +7,9 @@
  * holds a lease on it; every request is then a `call`. Failures never surface
  * to the editor: a query that cannot be answered shows no ghost text.
  */
-import type { PredictedWord } from "@oh-my-pi/pi-natives";
+import type { PredictedWord } from "@swcstudio/continuum-natives";
 import type { WordCompletionEngine, WordPredictionBackend } from "../modes/view-model/prompt/word-completion";
-import { getAgentDir, getHistoryDbPath, getPredictStateDir, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getHistoryDbPath, getPredictStateDir, logger } from "@swcstudio/continuum-utils";
 import { daemonClient } from "../daemon/client";
 import { type DaemonClient, GLOBAL_SCOPE } from "../daemon/protocol";
 import {
@@ -223,7 +223,7 @@ export function textPredictionBackend(method: WordCompletionEngine): WordPredict
 }
 
 /**
- * One completion with its confidence, for diagnostics such as `omp predict`.
+ * One completion with its confidence, for diagnostics such as `continuum predict`.
  * Unlike the editor backend, failures reject instead of degrading to no ghost text.
  */
 export function requestTextPrediction(
@@ -237,7 +237,7 @@ export function requestTextPrediction(
 
 /**
  * Release this process's lease on the unit (it keeps running for its idle
- * window). For short-lived commands such as `omp predict`; the composer keeps
+ * window). For short-lived commands such as `continuum predict`; the composer keeps
  * its lease for the process lifetime.
  */
 export function closeTextPrediction(): void {

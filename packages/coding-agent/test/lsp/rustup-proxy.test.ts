@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getOrCreateClient, sendRequest, shutdownAll } from "@oh-my-pi/pi-coding-agent/lsp/client";
-import type { ServerConfig } from "@oh-my-pi/pi-coding-agent/lsp/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getOrCreateClient, sendRequest, shutdownAll } from "@swcstudio/continuum-coding-agent/lsp/client";
+import type { ServerConfig } from "@swcstudio/continuum-coding-agent/lsp/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const FIXTURE = path.join(import.meta.dir, "..", "fixtures", "fake-lsp-server.ts");
 
@@ -22,7 +22,7 @@ describe.skipIf(process.platform === "win32")("rust-analyzer behind a rustup pro
 	beforeEach(async () => {
 		exported = process.env.RUSTUP_TOOLCHAIN;
 		delete process.env.RUSTUP_TOOLCHAIN;
-		dir = await TempDir.create("omp-lsp-rustup-");
+		dir = await TempDir.create("continuum-lsp-rustup-");
 		bin = path.join(await fs.realpath(dir.path()), "bin");
 		const server = path.join(dir.path(), "toolchain", "rust-analyzer");
 		await script(server, `exec '${process.execPath}' run '${FIXTURE}'`);

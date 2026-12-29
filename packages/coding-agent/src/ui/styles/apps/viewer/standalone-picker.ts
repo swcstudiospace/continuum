@@ -1,10 +1,10 @@
-/** `omp.standalone`: the standalone select prompt, the bare list rows plus the search line when it scrolls. */
-import { definePickerLook, paintPickerList, pickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+/** `continuum.standalone`: the standalone select prompt, the bare list rows plus the search line when it scrolls. */
+import { definePickerLook, paintPickerList, pickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 
 /** The look id of the standalone select prompt. */
-export const STANDALONE_LOOK = "omp.standalone";
+export const STANDALONE_LOOK = "continuum.standalone";
 
 definePickerLook(STANDALONE_LOOK, (node, cx) => {
 	const theme = cx.theme;

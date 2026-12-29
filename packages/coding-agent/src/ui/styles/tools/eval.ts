@@ -9,15 +9,15 @@
  *
  * Reads {@link EvalTerm}.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { jsonRows } from "@oh-my-pi/pi-tui/term/painters/json";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration, formatNumber, sanitizeText } from "@oh-my-pi/pi-utils";
-import { splitAroundViews } from "@oh-my-pi/pi-utils/view-split";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { jsonRows } from "@swcstudio/continuum-tui/term/painters/json";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/index";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration, formatNumber, sanitizeText } from "@swcstudio/continuum-utils";
+import { splitAroundViews } from "@swcstudio/continuum-utils/view-split";
 import { formatChangesOmitted } from "../../../tools/details/bash";
 import type { EvalStatusEvent } from "../../../tools/details/eval";
 import { formatArtifactErrorNotice, formatTruncationMetaNotice } from "../../../tools/output-meta-format";
@@ -31,7 +31,7 @@ import { resultPictures, withoutDrawnPlaceholders } from "./file-common";
 import { codeCellRows } from "./code-cell";
 import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, frameInner, PREVIEW_WINDOW_ROWS, toolIcon } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Status lines a collapsed cell shows. */
 const COLLAPSED_STATUS = 3;

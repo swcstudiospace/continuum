@@ -1,15 +1,15 @@
 import * as fs from "node:fs";
 import { MessageChannel, receiveMessageOnPort } from "node:worker_threads";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
+import { isBunTestRuntime } from "@swcstudio/continuum-utils/env";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { SESSION_LEASE_WORKER_ARG } from "../cli/worker-selectors";
 import { daemonDir, daemonEndpoint } from "../daemon/paths";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV, type DaemonClient } from "../daemon/protocol";
 import type * as LiveProjectMove from "./live-project-move";
 import { SESSION_LEASES_KIND, type MoveControl, type SessionOwnerInfo } from "./move-control";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type LeaseRequest =
 	| { method: "claim"; params: { profile: string; key: string; session?: SessionOwnerInfo } }

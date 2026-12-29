@@ -43,7 +43,7 @@ export interface CreateExperimentRequest {
 }
 
 import indexHtml from "./web/index.html";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 const PKG_DIR = path.resolve(import.meta.dir, "..");
@@ -444,7 +444,7 @@ export class ManagerServer {
 			benchmark,
 			jobName,
 			dataset,
-			agent: request.agent ?? "omp",
+			agent: request.agent ?? "continuum",
 			models: [request.model],
 			prewalk: request.prewalk,
 			config: { ...request },

@@ -1,7 +1,10 @@
-import { streamCursor } from "@oh-my-pi/pi-ai/providers/cursor";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { Api, Context, FetchImpl, Model, ModelSpec, UserMessage } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { streamCursor } from "@swcstudio/continuum-ai/providers/cursor";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { Api, Context, FetchImpl, Model, ModelSpec, UserMessage } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	AgentServerMessageSchema,
 	BidiAppendRequestSchema,
@@ -11,8 +14,8 @@ import {
 	InteractionUpdateSchema,
 	TextDeltaUpdateSchema,
 	TurnEndedUpdateSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 
 export function testModel<TApi extends Api>(
 	spec: Pick<ModelSpec<TApi>, "id" | "api" | "provider"> & Partial<ModelSpec<TApi>>,

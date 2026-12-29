@@ -1,15 +1,15 @@
 /**
- * Gateway clients request efforts in their own vocabulary: omp's reasoning-off
+ * Gateway clients request efforts in their own vocabulary: continuum's reasoning-off
  * sends `reasoning_effort: "minimal"` to a generic OpenAI-compatible endpoint,
  * which the gateway may resolve to a Claude model whose ladder starts at `low`.
  * The gateway must serve the nearest supported tier instead of failing.
  */
 import { describe, expect, it } from "bun:test";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ThinkingBudgets, ThinkingConfig } from "@oh-my-pi/pi-catalog/types";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ThinkingBudgets, ThinkingConfig } from "@swcstudio/continuum-catalog/types";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 import { anthropicChunks, type CapturedRequest, captureFetch, completionsChunks } from "./helpers/sse-capture";
 import { startGateway } from "./helpers/tai7";

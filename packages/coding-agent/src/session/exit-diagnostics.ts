@@ -1,10 +1,10 @@
-import { createSyntheticToolResultMessage, type AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { createSyntheticToolResultMessage, type AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
 import { type AsyncJobManagerApi, formatAsyncJobLabel } from "../async/job-manager";
 import { EVAL_STATE_CONTEXT_TYPE, isEvalStateContext } from "../eval/state";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const TOOL_EXECUTION_START_CUSTOM_TYPE = "tool_execution_start";
 export const SESSION_EXIT_CUSTOM_TYPE = "session_exit";
@@ -110,7 +110,7 @@ function readSessionExit(entry: SessionEntry): SessionExitData | undefined {
 }
 
 /**
- * Subagents `omp --restore` goes on with as background jobs, keyed by the id of the
+ * Subagents `continuum --restore` goes on with as background jobs, keyed by the id of the
  * parent's `task` call that spawned them. A restored turn whose cut-off batch holds
  * such a call must not replay it: the replay would spawn them a second time.
  */
@@ -202,7 +202,7 @@ export const INTERRUPTED_TURN_ERROR = "Previous Continuum process exited before 
 export interface InterruptedTurnOptions {
 	/**
 	 * The branch's writer is gone even without a `session_exit` after its tail (a
-	 * crash, SIGKILL or power loss records none): `omp --restore` says so.
+	 * crash, SIGKILL or power loss records none): `continuum --restore` says so.
 	 */
 	assumeExit?: boolean;
 }
@@ -225,7 +225,7 @@ interface UnfinishedTurn {
  * `message`) before or after the snapshot. A custom message after an answer with no
  * snapshot is not the tail, as before. A command the user ran (`!`, `$`) is never the
  * tail: it neither starts nor ends a turn, so a turn that had finished before it stays
- * finished (`!omp update` then `/restart` reruns nothing). A `/clear` boundary ends the
+ * finished (`!continuum update` then `/restart` reruns nothing). A `/clear` boundary ends the
  * scan like such a finished answer: earlier entries never form the tail.
  */
 function findTailIndex(entries: readonly SessionEntry[]): number {
@@ -356,7 +356,7 @@ function findUnfinishedTurn(
 }
 
 /** Error text of records persisted by upstream Oh My Pi, which shares the session store. */
-const UPSTREAM_INTERRUPTED_TURN_ERROR = "Previous OMP process exited before completing the turn.";
+const UPSTREAM_INTERRUPTED_TURN_ERROR = "Previous CONTINUUM process exited before completing the turn.";
 
 /** Whether `message` is the record exit recovery closed an unfinished turn with. */
 export function isInterruptedTurnAbort(message: AgentMessage): boolean {
@@ -412,7 +412,7 @@ function isFalseAbortAfterSnapshot(entries: readonly SessionEntry[], abortIndex:
 }
 
 /**
- * Whether `omp --restore` has a turn to go on with on this branch: one its last
+ * Whether `continuum --restore` has a turn to go on with on this branch: one its last
  * process left unfinished ({@link findUnfinishedTurn}, the exit assumed), or one exit
  * recovery already closed that nothing followed, not even a normal exit, unless that
  * abort only closed an idle eval snapshot ({@link isFalseAbortAfterSnapshot}).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { latexToUnicode } from "@oh-my-pi/pi-tui/text/latex";
+import { latexToUnicode } from "@swcstudio/continuum-tui/text/latex";
 
 const FG_RESET = "\x1b[39m";
 const BG_RESET = "\x1b[49m";

@@ -1,19 +1,19 @@
 /**
- * Identity of the omp build running in this process, stamped into session files so a
+ * Identity of the continuum build running in this process, stamped into session files so a
  * transcript records which code produced each entry.
  *
  * Installed builds (compiled binary, package install) record only their version. A source
  * checkout also records its commit and branch, because its version string stays the same
  * across unreleased commits.
  */
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { $env, isCompiledBinary, isRecord, logger, VERSION } from "@oh-my-pi/pi-utils";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { $env, isCompiledBinary, isRecord, logger, VERSION } from "@swcstudio/continuum-utils";
 import type { SessionEntry } from "./session-entries";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RuntimeIdentity {
-	/** omp package version. */
+	/** continuum package version. */
 	version: string;
 	/** Source checkout commit; absent for installed builds. */
 	commit?: string;
@@ -21,7 +21,7 @@ export interface RuntimeIdentity {
 	branch?: string;
 	/** Historical uncommitted-diff hash from older session entries; new entries omit it. */
 	diff?: string;
-	/** Free-form name from `OMP_BUILD_LABEL`. */
+	/** Free-form name from `CONTINUUM_BUILD_LABEL`. */
 	label?: string;
 }
 
@@ -42,7 +42,7 @@ function findSourceCheckout(): VcsGitRepo | null {
 /** Resolve the build stamp on first use so commands that write no session skip VCS reads. */
 function resolveRuntimeIdentity(): RuntimeIdentity {
 	if (current) return current;
-	const label = $env.OMP_BUILD_LABEL?.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_LENGTH);
+	const label = $env.CONTINUUM_BUILD_LABEL?.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_LENGTH);
 	current = { version: VERSION, label: label || undefined };
 	try {
 		const repo = findSourceCheckout();

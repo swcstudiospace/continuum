@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { AgentClientMessageSchema } from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { fromBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+import type { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { AgentClientMessageSchema } from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { fromBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 import { cursorConnectFrame, cursorTextFrame, cursorTurnEndedFrame, startCursorRunSse } from "./helpers/uai7";
 
 async function drain(response: AssistantMessageEventStream, onEvent?: (type: string) => void) {

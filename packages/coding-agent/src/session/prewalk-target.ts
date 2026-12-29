@@ -2,7 +2,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import { type ModelMatchPreferences, type ResolveCliModelResult, resolveCliModel } from "../config/model-resolver";
 import { parseModelString } from "../config/model-selector";
 import type { Prewalk } from "./agent-session";
-import { BREAK, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, firstAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Resolve prewalk with the same ordering before and after extension registration. */
 export async function resolvePrewalkTarget(

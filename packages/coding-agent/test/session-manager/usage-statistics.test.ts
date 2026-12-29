@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import type { Usage } from "@oh-my-pi/pi-catalog/types";
-import { buildSessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { resolveSessionLeafId } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Usage } from "@swcstudio/continuum-catalog/types";
+import { buildSessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { resolveSessionLeafId } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMsg, userMsg } from "../utilities";
 
 const usage = (fields: Partial<Usage> & { total?: number }): Usage => {
@@ -91,7 +91,7 @@ describe("SessionManager usage statistics", () => {
 	});
 
 	it("replays a dangling late-usage leaf to the newest real entry", async () => {
-		using tempDir = TempDir.createSync("omp-dangling-usage-leaf-");
+		using tempDir = TempDir.createSync("continuum-dangling-usage-leaf-");
 		const { session, owner, successor } = withSuccessor(SessionManager.create(tempDir.path(), tempDir.path()));
 		ingestUsage(session, owner, "removed-entry");
 		const entries = session.getEntries();

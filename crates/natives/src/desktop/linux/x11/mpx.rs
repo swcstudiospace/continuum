@@ -87,15 +87,15 @@ const KEY_SETTLE: Duration = Duration::from_millis(30);
 const WARM_UP_KEYCODE: u8 = 240 + X_KEYCODE_OFFSET;
 /// Gives clients time to process the hierarchy change after the warm-up.
 const WARM_UP_SETTLE: Duration = Duration::from_millis(120);
-/// Master names that encode an owner incarnation (see [`Owner`]). omp
+/// Master names that encode an owner incarnation (see [`Owner`]). continuum
 /// versions that removed pairs also remove every `v1.` master whose creator
 /// has died, which is now a held pair's normal state; new pairs are `v2.`.
-const OWNER_PREFIX: &str = "OMP MPX v2.";
+const OWNER_PREFIX: &str = "CONTINUUM MPX v2.";
 /// Two pairs leave room for real-device hotplug even after concurrent sessions.
 const MAX_PAIRS: usize = 2;
 /// Master pointer property naming the session that holds the pair.
 #[cfg(test)]
-const HOLDER_PROPERTY: &str = "_OMP_MPX_HOLDER";
+const HOLDER_PROPERTY: &str = "_CONTINUUM_MPX_HOLDER";
 /// How long a session's end waits for the server to drop its unplugged slaves.
 const UNPLUG_TIMEOUT: Duration = Duration::from_secs(1);
 /// Holder property value of a pair no session holds.
@@ -171,7 +171,7 @@ enum Seat {
 impl Seat {
 	fn describe(self) -> String {
 		match self {
-			Self::Ours => "on omp's master pair".to_owned(),
+			Self::Ours => "on continuum's master pair".to_owned(),
 			Self::Moved(Some(master)) => format!(
 				"attached to another master (device {master}), such as the user's core pointer or \
 				 keyboard"
@@ -288,8 +288,8 @@ impl Mpx {
 				// the fresh pointer: the case the probe is kept plugged for.
 				if slave == pointer_slave {
 					return Err(DesktopError::input_busy(
-						"omp's virtual pointer was re-registered with the X server during setup and its \
-						 device id went to the next pointer plugged",
+						"continuum's virtual pointer was re-registered with the X server during setup \
+						 and its device id went to the next pointer plugged",
 					));
 				}
 				pointer_slave = slave;
@@ -743,7 +743,7 @@ impl Mpx {
 	fn wait_releases(&self, device: u16, steps: &[KeyStep]) -> usize {
 		let deadline = Instant::now() + KEY_CONFIRM_TIMEOUT;
 		let mut order = ReleaseOrder::new(steps);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if order.done() || Instant::now() >= deadline {
 				return Some(());
 			}
@@ -781,7 +781,7 @@ impl Mpx {
 	/// untouched. Retried once: a freshly mapped toplevel can miss the first.
 	fn focus(&self, window: Window) -> CoreResult<()> {
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..2, |attempt| -> CoreResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..2, |attempt| -> CoreResult<std::ops::ControlFlow<_>> {
 				control::check()?;
 				if let Ok(cookie) =
 					self
@@ -881,7 +881,7 @@ impl Mpx {
 			self.keyboard.as_ref().map(|keyboard| Route {
 				slave:  keyboard.slave,
 				master: self.master_keyboard,
-				suffix: " uinput keyboard",
+				suffix: " uinput kbd",
 				device: "keyboard",
 			}),
 		]
@@ -1006,9 +1006,9 @@ impl Mpx {
 					&& seat != Seat::Ours
 				{
 					return std::ops::ControlFlow::Break(Err(DesktopError::input_failed(format!(
-						"omp's virtual {} left its master pair while this action ran (it is now {}), so \
-						 input sent after that may have reached the user's focused window or no window; \
-						 inspect the desktop before retrying",
+						"continuum's virtual {} left its master pair while this action ran (it is now \
+						 {}), so input sent after that may have reached the user's focused window or no \
+						 window; inspect the desktop before retrying",
 						route.device,
 						seat.describe()
 					))));
@@ -1058,7 +1058,7 @@ impl Mpx {
 	}
 
 	fn create_keyboard(&self) -> CoreResult<VirtualKeyboard> {
-		let device_name = format!("{} uinput keyboard", self.name);
+		let device_name = format!("{} uinput kbd", self.name);
 		let device = UInputDevice::keyboard(&device_name)?;
 		let slave = wait_for_slave(&self.conn, &device_name, DeviceType::SLAVE_KEYBOARD)?;
 		attach(&self.conn, slave, self.master_keyboard)?;
@@ -1142,7 +1142,7 @@ impl Mpx {
 
 	/// Discards queued events so a confirmation matches only new ones.
 	fn drain(&self) {
-		omp_continuum::unfold(|| match self.conn.poll_for_event() {
+		continuum_kernel::unfold(|| match self.conn.poll_for_event() {
 			Ok(Some(_)) => None,
 			_ => Some(()),
 		});
@@ -1157,7 +1157,7 @@ impl Mpx {
 		};
 		let deadline = Instant::now() + timeout;
 		let mut seen = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if seen >= count {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -1201,7 +1201,7 @@ impl Drop for Mpx {
 		// motion or release never lands at the park corner or under the next
 		// holder.
 		let pointer_name = format!("{}{}", self.name, pointer_suffix(self.probe.is_some()));
-		let keyboard_name = format!("{} uinput keyboard", self.name);
+		let keyboard_name = format!("{} uinput kbd", self.name);
 		let mut slaves = vec![(self.pointer_slave, pointer_name.as_str())];
 		if let Some(mut keyboard) = self.keyboard.take() {
 			keyboard.device.destroy();
@@ -1350,7 +1350,7 @@ const fn pointer_suffix(replugged: bool) -> &'static str {
 /// (attached to the core master, or floating).
 fn wait_for_slave(conn: &RustConnection, name: &str, type_: DeviceType) -> CoreResult<u16> {
 	let deadline = Instant::now() + SLAVE_BIND_TIMEOUT;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		if let Some(id) = query_devices(conn)?
 			.iter()
@@ -1411,7 +1411,7 @@ fn seat_of(info: Option<&XIDeviceInfo>, session: &str, route: &Route) -> Seat {
 
 fn route_lost(route: &Route, why: &str) -> DesktopError {
 	DesktopError::background_unavailable(format!(
-		"the background input route is lost: omp's virtual {} {why}; no input was sent",
+		"the background input route is lost: continuum's virtual {} {why}; no input was sent",
 		route.device
 	))
 }
@@ -1527,8 +1527,8 @@ fn claim_pair(
 			let Ok(pointer) = std::str::from_utf8(&info.name) else {
 				return;
 			};
-			// `v1.` pairs belong to older omp releases, which may still remove
-			// them: never taken, and not counted, or two left by killed old
+			// `v1.` pairs belong to older continuum releases, which may still
+			// remove them: never taken, and not counted, or two left by killed old
 			// processes would use up the cap until the X server exits.
 			if !pointer.starts_with(OWNER_PREFIX) {
 				return;
@@ -1670,7 +1670,7 @@ fn warp_master(
 /// gives a freed id to the next device plugged in.
 fn wait_unplugged(conn: &RustConnection, slaves: &[(u16, &str)]) -> bool {
 	let deadline = Instant::now() + UNPLUG_TIMEOUT;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Ok(devices) = query_devices(conn) else {
 			return Some(false);
 		};
@@ -1722,8 +1722,8 @@ fn write_holder(
 		.map_err(mpx_failed)
 }
 
-/// Whether a session of `current` may take a v2 pair. Older omp releases can
-/// remove v1 masters even while held, so those pairs are never adopted.
+/// Whether a session of `current` may take a v2 pair. Older continuum releases
+/// can remove v1 masters even while held, so those pairs are never adopted.
 /// Holders whose death cannot be proven keep their pair.
 fn is_claimable(
 	holder: Option<&[u8]>,
@@ -1855,11 +1855,12 @@ mod tests {
 		let owner = Owner { domain: u64::MAX, pid: u32::MAX, start: u64::MAX };
 		let pointer = format!("{} pointer", owner.master_name(u16::MAX));
 		assert_eq!(Owner::from_pointer_name(&pointer), Some(owner));
-		assert!(format!("{} uinput keyboard", owner.master_name(u16::MAX)).len() < 80);
-		assert_eq!(Owner::from_pointer_name("OMP MPX 4242.1 pointer"), None);
-		// omp versions that removed pairs reap dead creators' `v1.` masters.
-		assert!(!pointer.starts_with("OMP MPX v1."), "new pairs stay out of that reaper");
-		let legacy = pointer.replacen(OWNER_PREFIX, "OMP MPX v1.", 1);
+		assert!(format!("{} uinput kbd", owner.master_name(u16::MAX)).len() < 80);
+		assert_eq!(Owner::from_pointer_name("CONTINUUM MPX 4242.1 pointer"), None);
+		// continuum versions that removed pairs reap dead creators' `v1.`
+		// masters.
+		assert!(!pointer.starts_with("CONTINUUM MPX v1."), "new pairs stay out of that reaper");
+		let legacy = pointer.replacen(OWNER_PREFIX, "CONTINUUM MPX v1.", 1);
 		assert_eq!(Owner::from_pointer_name(&legacy), None, "v1 pairs are never adopted");
 	}
 
@@ -1898,12 +1899,13 @@ mod tests {
 		);
 		assert!(is_claimable(Some(peer.as_bytes()), &creator, Some(&OWNER), gone), "dead holder");
 		assert!(
-			!is_claimable(Some(b"OMP MPX 7.1"), &creator, Some(&OWNER), gone),
+			!is_claimable(Some(b"CONTINUUM MPX 7.1"), &creator, Some(&OWNER), gone),
 			"unidentifiable holder"
 		);
 		assert!(!is_claimable(Some(peer.as_bytes()), &creator, None, gone), "we cannot prove death");
-		// An older omp can remove v1 masters even while a new session holds them.
-		let legacy = creator.replacen(OWNER_PREFIX, "OMP MPX v1.", 1);
+		// An older continuum can remove v1 masters even while a new session holds
+		// them.
+		let legacy = creator.replacen(OWNER_PREFIX, "CONTINUUM MPX v1.", 1);
 		assert!(!is_claimable(None, &legacy, Some(&OWNER), gone), "dead v1 creator");
 		assert!(!is_claimable(Some(HOLDER_FREE), &legacy, Some(&OWNER), gone), "free v1 pair");
 		assert!(!is_claimable(None, &legacy, Some(&OWNER), live), "live v1 creator");
@@ -1923,9 +1925,9 @@ mod tests {
 	#[ignore = "needs an isolated X server"]
 	fn the_pair_pool_refuses_growth_at_its_limit_but_reuses_a_released_pair() {
 		let (conn, root, park) = display();
-		// Killed older omp processes can leave pairs that they may still reap.
-		// They must neither be adopted nor consume the new pool's slots.
-		for name in ["OMP MPX v1.pool-test-1", "OMP MPX v1.pool-test-2"] {
+		// Killed older continuum processes can leave pairs that they may still
+		// reap. They must neither be adopted nor consume the new pool's slots.
+		for name in ["CONTINUUM MPX v1.pool-test-1", "CONTINUUM MPX v1.pool-test-2"] {
 			if find_masters(&conn, name).is_err() {
 				add_master(&conn, name).unwrap();
 			}
@@ -2276,7 +2278,7 @@ mod tests {
 
 	#[test]
 	fn a_slave_counts_as_routed_only_on_its_own_master_under_its_own_name() {
-		let route = Route { slave: 12, master: 20, suffix: " uinput keyboard", device: "keyboard" };
+		let route = Route { slave: 12, master: 20, suffix: " uinput kbd", device: "keyboard" };
 		let info = |attachment, type_, enabled, name: &str| XIDeviceInfo {
 			deviceid: 12,
 			type_,
@@ -2285,8 +2287,8 @@ mod tests {
 			name: name.as_bytes().to_vec(),
 			classes: Vec::new(),
 		};
-		let ours = "OMP MPX v2.a uinput keyboard";
-		let seat = |info: XIDeviceInfo| seat_of(Some(&info), "OMP MPX v2.a", &route);
+		let ours = "CONTINUUM MPX v2.a uinput kbd";
+		let seat = |info: XIDeviceInfo| seat_of(Some(&info), "CONTINUUM MPX v2.a", &route);
 		assert_eq!(seat(info(20, DeviceType::SLAVE_KEYBOARD, true, ours)), Seat::Ours);
 		assert_eq!(
 			seat(info(3, DeviceType::SLAVE_KEYBOARD, true, ours)),
@@ -2296,18 +2298,18 @@ mod tests {
 		assert_eq!(seat(info(0, DeviceType::FLOATING_SLAVE, true, ours)), Seat::Moved(None));
 		assert_eq!(seat(info(0, DeviceType::FLOATING_SLAVE, false, ours)), Seat::Disabled);
 		assert_eq!(
-			seat(info(20, DeviceType::SLAVE_KEYBOARD, true, "OMP MPX v2.b uinput keyboard")),
+			seat(info(20, DeviceType::SLAVE_KEYBOARD, true, "CONTINUUM MPX v2.b uinput kbd")),
 			Seat::Gone,
 			"a later device under the freed id"
 		);
-		assert_eq!(seat_of(None, "OMP MPX v2.a", &route), Seat::Gone);
+		assert_eq!(seat_of(None, "CONTINUUM MPX v2.a", &route), Seat::Gone);
 		let pointer =
 			Route { slave: 12, master: 20, suffix: pointer_suffix(true), device: "pointer" };
-		let probe = format!("OMP MPX v2.a{}", pointer_suffix(false));
+		let probe = format!("CONTINUUM MPX v2.a{}", pointer_suffix(false));
 		assert_eq!(
 			seat_of(
 				Some(&info(20, DeviceType::SLAVE_POINTER, true, &probe)),
-				"OMP MPX v2.a",
+				"CONTINUUM MPX v2.a",
 				&pointer
 			),
 			Seat::Gone,
@@ -2460,7 +2462,7 @@ mod tests {
 
 	/// Root property whose change tells a [`move_on_first_event`] mover that
 	/// the call it watched has returned.
-	const MOVER_STOP: &[u8] = b"_OMP_TEST_MOVER_STOP";
+	const MOVER_STOP: &[u8] = b"_CONTINUUM_TEST_MOVER_STOP";
 
 	/// Another client, standing in for the server's re-enable: attaches
 	/// `slave` to `master` on the first raw event the slave sends, or returns

@@ -119,7 +119,7 @@ pub(super) fn combo_target(
 	// ComboBoxEx32 owns an ordinary combo (and edit) internally, but those
 	// descendants still need the extended control's unsupported notifications.
 	let mut ancestor = hwnd;
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| {
 		if !(!ancestor.is_null()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -315,7 +315,7 @@ pub(super) fn set_combo(
 			}
 			// Native combo documentation specifies SELENDOK before SELCHANGE:
 			// https://learn.microsoft.com/en-us/windows/win32/controls/about-combo-boxes
-			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(
+			if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(
 				IntoIterator::into_iter([CBN_SELENDOK, CBN_SELCHANGE]),
 				|code| -> CoreResult<std::ops::ControlFlow<_>> {
 					send(parent, WM_COMMAND, (id | (code << 16)) as usize, hwnd as isize)?;
@@ -1063,7 +1063,7 @@ mod tests {
 		};
 		// Keep the target and sender in one isolated child process, while
 		// their window procedures run on different threads.
-		const CHILD: &str = "PI_NATIVE_COMBO_TIMEOUT_CHILD";
+		const CHILD: &str = "CONTINUUM_NATIVE_COMBO_TIMEOUT_CHILD";
 		if std::env::var_os(CHILD).is_none() {
 			let output = std::process::Command::new(std::env::current_exe().unwrap())
 				.args(["--exact", "desktop::win32::value_write::tests::same_process_cross_thread_messages_are_unconfirmed", "--nocapture"])

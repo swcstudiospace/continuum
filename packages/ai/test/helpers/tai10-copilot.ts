@@ -1,6 +1,6 @@
-import type { Api, AssistantMessage, FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { COPILOT_API_HEADERS } from "@oh-my-pi/pi-catalog/wire/github-copilot";
+import type { Api, AssistantMessage, FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { COPILOT_API_HEADERS } from "@swcstudio/continuum-catalog/wire/github-copilot";
 import { jsonResponse } from "./uai5";
 
 export { jsonResponse };

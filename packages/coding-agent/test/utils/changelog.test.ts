@@ -5,8 +5,8 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { cfgStartupChangelogMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { TempDir, VERSION } from "@oh-my-pi/pi-utils";
+import { cfgStartupChangelogMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { TempDir, VERSION } from "@swcstudio/continuum-utils";
 import { lookup } from "../../src/config/registry";
 import { Settings } from "../../src/config/settings";
 import {
@@ -42,7 +42,7 @@ afterEach(async () => {
 	for (const dir of dirs.splice(0)) await dir.remove();
 });
 function agentDir(): string {
-	const dir = TempDir.createSync("omp-changelog-marker-");
+	const dir = TempDir.createSync("continuum-changelog-marker-");
 	dirs.push(dir);
 	return dir.path();
 }

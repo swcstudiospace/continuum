@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { handleRpcSteerSubagent } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { RpcSubagentRegistry } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-subagents";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { PromptDroppedError } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type SubagentLifecyclePayload, TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { handleRpcSteerSubagent } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { RpcSubagentRegistry } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-subagents";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { PromptDroppedError } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import {
+	type SubagentLifecyclePayload,
+	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
+} from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 type SentMessage = { id: string; text: unknown; streamingBehavior: unknown };
 
@@ -26,7 +29,7 @@ describe("handleRpcSteerSubagent", () => {
 		AgentRegistry.resetGlobalForTests();
 		AgentLifecycleManager.resetGlobalForTests();
 		sent = [];
-		tmp = TempDir.createSync("omp-rpc-steer-");
+		tmp = TempDir.createSync("continuum-rpc-steer-");
 		sessionDir = tmp.path();
 		ownSessionFile = path.join(sessionDir, "SubagentA.jsonl");
 		eventBus = new EventBus();

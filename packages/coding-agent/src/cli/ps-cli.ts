@@ -1,7 +1,7 @@
 /**
- * CLI handler for `omp ps`: inspect and control the per-user omp daemon's units.
+ * CLI handler for `continuum ps`: inspect and control the per-user continuum daemon's units.
  *
- * On a TTY a bare `omp ps` opens the interactive monitor; `--plain`, `--json`,
+ * On a TTY a bare `continuum ps` opens the interactive monitor; `--plain`, `--json`,
  * and non-TTY outputs print the static listing. Listing never starts the daemon
  * (it reads the store when none runs); actions go through the shared client,
  * which starts the daemon so it can re-adopt detached units before acting.
@@ -22,13 +22,21 @@ import {
 import { PsTop, PsTopModel } from "../ui/apps/ps-top";
 import { runStandalone } from "../ui/apps/fullscreen";
 import { type PsTopHost } from "../modes/view-model/apps/ps-top";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { closeDaemonClient, daemonClient, probeDaemon } from "../daemon/client";
 import type { DaemonClient, DaemonSignal, UnitSnapshot } from "../daemon/protocol";
 import { isSharedBrowserUnit, restartSharedBrowser } from "../tools/browser/shared-daemon";
 import { collectBoard, KILL_GRACE_MS, resolveUnit } from "./ps-data";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type PsAction = "list" | "info" | "logs" | "stop" | "kill" | "restart" | "send" | "mode";
 

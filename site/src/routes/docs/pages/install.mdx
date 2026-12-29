@@ -25,8 +25,6 @@ continuum
 
 `bun setup` puts `continuum` in Bun's global bin directory (`bun pm -g bin`, usually `~/.bun/bin`). Keep the clone: the command runs from it. Earlier versions also linked `omp` to the clone; `bun setup` removes that link.
 
-The installers and packages published for [Oh My Pi](https://github.com/can1357/oh-my-pi), the upstream project, install Oh My Pi, not Continuum.
-
 ### Verify the install
 
 ```sh
@@ -92,7 +90,7 @@ Remove the command, then delete your clone:
 rm "$(bun pm -g bin)/continuum"
 ```
 
-Continuum stores sessions, settings, credentials, caches, and created worktrees in `~/.omp` (or `$HOME/$PI_CONFIG_DIR`, plus `$XDG_*_HOME/omp` if you ran `continuum config init-xdg`). Removing the command and the clone keeps that state. Delete those directories too if you want to remove everything.
+Continuum stores sessions, settings, credentials, caches, and created worktrees in `~/.continuum` (or `$HOME/$CONTINUUM_CONFIG_DIR`, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`). Removing the command and the clone keeps that state. Delete those directories too if you want to remove everything.
 
 ## Terminal requirements
 

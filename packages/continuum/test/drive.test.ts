@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { drive } from "@oh-my-pi/pi-continuum/drive";
-import { type ContinuumEvent, type NodeState, PROPOSED, step } from "@oh-my-pi/pi-continuum/machine";
+import { drive } from "@swcstudio/continuum-kernel/drive";
+import { type ContinuumEvent, type NodeState, PROPOSED, step } from "@swcstudio/continuum-kernel/machine";
 
 type Count = { readonly phase: "count"; readonly n: number } | { readonly phase: "done"; readonly n: number };
 

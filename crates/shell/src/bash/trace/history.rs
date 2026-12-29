@@ -332,7 +332,7 @@ impl Journal {
 	}
 
 	fn trim(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.entries.len() > HISTORY_EVENTS
 				|| self.output_bytes > HISTORY_OUTPUT_BYTES
 				|| self.retained_bytes > HISTORY_BYTES)
@@ -387,7 +387,7 @@ impl Journal {
 				},
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let (valid, rest) = match xutf::decode(bytes) {
 				Ok(text) => (text, None),
 				Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
@@ -501,7 +501,7 @@ impl Journal {
 			});
 			return;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if bytes.is_empty() {
 				return Some(());
 			}
@@ -517,7 +517,7 @@ impl Journal {
 				&& text.len() < OUTPUT_CHUNK
 			{
 				let mut count = bytes.len().min(OUTPUT_CHUNK - text.len());
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(count != 0 && count < bytes.len() && bytes[count] & 0xc0 == 0x80) {
 						return Some(());
 					}
@@ -538,7 +538,7 @@ impl Journal {
 				return None;
 			}
 			let mut count = bytes.len().min(OUTPUT_CHUNK);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(count < bytes.len() && bytes[count] & 0xc0 == 0x80) {
 					return Some(());
 				}

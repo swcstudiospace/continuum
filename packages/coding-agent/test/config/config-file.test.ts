@@ -6,9 +6,9 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ConfigFile } from "@oh-my-pi/pi-coding-agent/config/config-file";
-import { getModelsConfigSchema } from "@oh-my-pi/pi-coding-agent/config/models-config-schema-bundle";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { ConfigFile } from "@swcstudio/continuum-coding-agent/config/config-file";
+import { getModelsConfigSchema } from "@swcstudio/continuum-coding-agent/config/models-config-schema-bundle";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 const API_KEY = "sk-live-secret";
 
@@ -21,7 +21,7 @@ describe("ConfigFile JSON → YAML migration", () => {
 	});
 
 	function legacyModelsDir() {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-config-migrate-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-config-migrate-"));
 		tempDirs.push(dir);
 		const legacy = JSON.stringify({ providers: { acme: { baseUrl: "https://api.acme.test/v1", apiKey: API_KEY } } });
 		fs.writeFileSync(path.join(dir, "models.json"), legacy, { encoding: "utf-8", mode: 0o600 });

@@ -273,7 +273,7 @@ impl Session {
 			return Err(changed());
 		}
 		let mut frame = window;
-		let _ = omp_continuum::try_each(0..32, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+		let _ = continuum_kernel::try_each(0..32, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 			let parent = c
 				.query_tree(frame)
 				.map_err(xerr)?
@@ -301,7 +301,7 @@ impl Session {
 		{
 			return Err(changed());
 		}
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(&tree.children[idx + 1..]),
 			|&w| -> CoreResult<std::ops::ControlFlow<_>> {
 				if Some(w) == surface {
@@ -350,7 +350,7 @@ impl Shown {
 		let c = &self.session.conn;
 		let msb = c.setup().image_byte_order == ImageOrder::MSB_FIRST;
 		let limit = c.maximum_request_bytes().min(2 * 1024 * 1024) - 32;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(frame.patches),
 			|mut patch| -> CoreResult<std::ops::ControlFlow<_>> {
 				let r = patch.rect;
@@ -630,9 +630,10 @@ mod tests {
 	}
 
 	#[test]
-	#[ignore = "set OMP_TEST_X11_DISPLAYS to two fresh, identically configured Xvfb + picom displays"]
+	#[ignore = "set CONTINUUM_TEST_X11_DISPLAYS to two fresh, identically configured Xvfb + picom \
+	            displays"]
 	fn only_a_live_cursor_is_exempt_from_canvas_occlusion() {
-		let servers = std::env::var("OMP_TEST_X11_DISPLAYS").unwrap();
+		let servers = std::env::var("CONTINUUM_TEST_X11_DISPLAYS").unwrap();
 		let (left, right) = servers.split_once(',').unwrap();
 		let (a, anchor_a) = target(left);
 		let (b, anchor_b) = target(right);

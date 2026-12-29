@@ -5,17 +5,17 @@ import {
 	type AgentLifecycleApi,
 	AgentLifecycleManager,
 	type PersistedSubagentReviverFactory,
-} from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
+} from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
 import {
 	type AgentRef,
 	AgentRegistry,
 	type AgentRegistryApi,
 	MAIN_AGENT_ID,
 	type RegisterInput,
-} from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 interface SessionStub {
 	session: AgentSession;
@@ -548,7 +548,7 @@ describe("AgentLifecycleManager", () => {
 	});
 
 	it("does not revive the next owner of an id that took over while a killed agent was reopening", async () => {
-		using tempDir = TempDir.createSync("omp-lifecycle-reopen-replaced-");
+		using tempDir = TempDir.createSync("continuum-lifecycle-reopen-replaced-");
 		const id = "ReplacedWhileReopening";
 		const sessionFile = path.join(tempDir.path(), `${id}.jsonl`);
 		await Bun.write(sessionFile, "");
@@ -588,7 +588,7 @@ describe("AgentLifecycleManager", () => {
 	});
 
 	it("a same-turn kill rejects the caller that cancelled the park, but a later call can revive", async () => {
-		using tempDir = TempDir.createSync("omp-lifecycle-kill-cancelled-park-");
+		using tempDir = TempDir.createSync("continuum-lifecycle-kill-cancelled-park-");
 		const id = "KillCancelledPark";
 		const original = gatedSessionStub();
 		const ref = registerIdleSub(id, original.session, path.join(tempDir.path(), `${id}.jsonl`));
@@ -755,7 +755,7 @@ describe("AgentLifecycleManager", () => {
 	});
 
 	it("tombstone release keeps a killed ref as terminal `aborted` so a persisted-subagent rescan cannot resurrect it", async () => {
-		using tempDir = TempDir.createSync("omp-lifecycle-tombstone-");
+		using tempDir = TempDir.createSync("continuum-lifecycle-tombstone-");
 		const rootSessionFile = path.join(tempDir.path(), "main.jsonl");
 		const workerId = "Killed-Sub";
 		const workerSessionFile = path.join(tempDir.path(), "main", `${workerId}.jsonl`);
@@ -791,7 +791,7 @@ describe("AgentLifecycleManager", () => {
 	});
 
 	it("ensureLive revives a killed agent from its transcript as a fresh generation", async () => {
-		using tempDir = TempDir.createSync("omp-lifecycle-reopen-");
+		using tempDir = TempDir.createSync("continuum-lifecycle-reopen-");
 		const rootSessionFile = path.join(tempDir.path(), "main.jsonl");
 		const workerId = "Reopen-Sub";
 		const workerSessionFile = path.join(tempDir.path(), "main", `${workerId}.jsonl`);
@@ -847,7 +847,7 @@ describe("AgentLifecycleManager", () => {
 	it.each([undefined, { refused: "it ran isolated" }])(
 		"a killed transcript no reviver can rebuild stays killed (%j)",
 		async refusal => {
-			using tempDir = TempDir.createSync("omp-lifecycle-reopen-refused-");
+			using tempDir = TempDir.createSync("continuum-lifecycle-reopen-refused-");
 			const sessionFile = path.join(tempDir.path(), "Refused-Sub.jsonl");
 			await Bun.write(sessionFile, "");
 			const killed = sub("Refused-Sub", { session: makeSessionStub().session, sessionFile, status: "running" });
@@ -862,7 +862,7 @@ describe("AgentLifecycleManager", () => {
 	);
 
 	it("tombstone release survives the dispose-path unregister racing the sidecar write (#10531)", async () => {
-		using tempDir = TempDir.createSync("omp-lifecycle-tombstone-race-");
+		using tempDir = TempDir.createSync("continuum-lifecycle-tombstone-race-");
 		const workerId = "Raced-Sub";
 		const workerSessionFile = path.join(tempDir.path(), `${workerId}.jsonl`);
 		await Bun.write(workerSessionFile, "");

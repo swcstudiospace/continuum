@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { loadHooks } from "@oh-my-pi/pi-coding-agent/extensibility/hooks/loader";
-import { ExtensionExitError, withHostGuard } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { loadHooks } from "@swcstudio/continuum-coding-agent/extensibility/hooks/loader";
+import { ExtensionExitError, withHostGuard } from "@swcstudio/continuum-coding-agent/extensibility/utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 describe("extension/hook loader process.exit guard (#3680)", () => {
 	let project: TempDir;
 
 	beforeEach(() => {
-		project = TempDir.createSync("omp-exit-guard-");
+		project = TempDir.createSync("continuum-exit-guard-");
 	});
 
 	afterEach(() => {
@@ -57,8 +57,8 @@ describe("extension/hook loader process.exit guard (#3680)", () => {
 				? 'process.kill(process.pid, "SIGINT");'
 				: 'void Promise.reject(new Error("probe fatal"));';
 		return runProbe(`
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { withHostGuard } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { withHostGuard } from "@swcstudio/continuum-coding-agent/extensibility/utils";
 postmortem.installProcessHandlers();
 
 postmortem.register("probe-cleanup", reason => {
@@ -122,8 +122,8 @@ void withHostGuard(async () => {
 
 	it("keeps postmortem.quit behind the extension exit guard", async () => {
 		const { exitCode, stdout, stderr } = await runProbe(`
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { withHostGuard } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { withHostGuard } from "@swcstudio/continuum-coding-agent/extensibility/utils";
 
 try {
 	await withHostGuard(() => postmortem.quit(37));
@@ -140,18 +140,18 @@ try {
 	it("exits cleanly on Ctrl+D while deferred extension loading guards process.exit", async () => {
 		const { exitCode, stdout, stderr } = await runProbe(`
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { withHostGuard } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { initTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { postmortem, TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { withHostGuard } from "@swcstudio/continuum-coding-agent/extensibility/utils";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { initTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import { postmortem, TempDir } from "@swcstudio/continuum-utils";
 
-const dir = TempDir.createSync("omp-deferred-quit-");
+const dir = TempDir.createSync("continuum-deferred-quit-");
 await Settings.init({ inMemory: true, cwd: dir.path() });
 initTheme();
 const auth = await AuthStorage.create(path.join(dir.path(), "auth.db"));
@@ -215,15 +215,15 @@ void withHostGuard(async () => {
 			// the native primitive.
 			const preload = writeModule(
 				"guard-init-preload.ts",
-				"globalThis.__ompNativeReallyExit = process.reallyExit;\n" +
+				"globalThis.__continuumNativeReallyExit = process.reallyExit;\n" +
 					'process.reallyExit = (() => { throw new Error("guarded during init"); });\n',
 			);
 			const { exitCode, stdout, stderr } = await runProbe(
 				`
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { postmortem } from "@swcstudio/continuum-utils";
 postmortem.installProcessHandlers();
 postmortem.register("probe", reason => process.stdout.write(\`cleanup:\${reason}\\n\`));
-process.reallyExit = globalThis.__ompNativeReallyExit;
+process.reallyExit = globalThis.__continuumNativeReallyExit;
 process.stdout.write("armed\\n");
 process.kill(process.pid, "SIGHUP");
 // Keep the real child event loop alive so the platform can deliver SIGHUP;
@@ -259,9 +259,9 @@ await Bun.sleep(10_000);
 
 	it("skips restoring stdin listeners when activeTerminalDriver() changes during withHostGuard", async () => {
 		const { exitCode, stdout, stderr } = await runProbe(`
-import { withHostGuard } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
-import { activeTerminalDriver, claimTerminal, releaseTerminal } from "@oh-my-pi/pi-tui/driver/session";
-import { ProcessTerminalInput } from "@oh-my-pi/pi-tui/driver/process/terminal-input";
+import { withHostGuard } from "@swcstudio/continuum-coding-agent/extensibility/utils";
+import { activeTerminalDriver, claimTerminal, releaseTerminal } from "@swcstudio/continuum-tui/driver/session";
+import { ProcessTerminalInput } from "@swcstudio/continuum-tui/driver/process/terminal-input";
 
 const fakeDriver = { stop: () => Promise.resolve() };
 

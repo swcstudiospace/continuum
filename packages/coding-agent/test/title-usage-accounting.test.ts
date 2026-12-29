@@ -1,30 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { ModelUsageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
+import { createMockModel, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { ModelUsageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 let session: AgentSession | undefined;
 let authStorage: AuthStorage | undefined;
-// Earlier full-suite files that boot main() in ACP/RPC mode set PI_NO_TITLE=1
+// Earlier full-suite files that boot main() in ACP/RPC mode set CONTINUUM_NO_TITLE=1
 // process-wide and never restore it; automatic titling gates on it.
 let previousNoTitle: string | undefined;
 
 beforeEach(() => {
-	previousNoTitle = Bun.env.PI_NO_TITLE;
-	delete Bun.env.PI_NO_TITLE;
+	previousNoTitle = Bun.env.CONTINUUM_NO_TITLE;
+	delete Bun.env.CONTINUUM_NO_TITLE;
 });
 
 afterEach(async () => {
-	if (previousNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-	else Bun.env.PI_NO_TITLE = previousNoTitle;
+	if (previousNoTitle === undefined) delete Bun.env.CONTINUUM_NO_TITLE;
+	else Bun.env.CONTINUUM_NO_TITLE = previousNoTitle;
 	vi.restoreAllMocks();
 	await session?.dispose();
 	authStorage?.close();

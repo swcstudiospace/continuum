@@ -53,7 +53,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_INPUT = "packages/coding-agent/src/prompts/system/system-prompt.md";
 const DEFAULT_MODEL = "anthropic/claude-sonnet-5.6";
@@ -496,8 +496,8 @@ export function makeOpenRouterRewriter(opts: OpenRouterOptions): RewriteChunk {
 						headers: {
 							Authorization: `Bearer ${opts.apiKey}`,
 							"Content-Type": "application/json",
-							"HTTP-Referer": "https://omp.sh/",
-							"X-Title": "omp",
+							"HTTP-Referer": "https://swcstudiospace.github.io/continuum/",
+							"X-Title": "Continuum",
 						},
 						body,
 					});

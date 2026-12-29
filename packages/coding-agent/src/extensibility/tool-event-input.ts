@@ -1,7 +1,7 @@
-import { isNonBlankContext } from "@oh-my-pi/pi-agent-core/tool-context";
+import { isNonBlankContext } from "@swcstudio/continuum-agent-core/tool-context";
 import { HL_FILE_PREFIX, HL_FILE_SUFFIX } from "../tools/hashline-format";
 import type { ToolCallEventResult } from "./shared-events";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const LEGACY_HASHLINE_FILE_PREFIX = "¶";
 const HASHLINE_FILE_TAG_RE = /#[0-9a-fA-F]{4}$/u;

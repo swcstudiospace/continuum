@@ -3,17 +3,17 @@
  * (deps, callbacks, live stats), the one-line summaries every view shares,
  * and the model catalogue the model picker browses.
  */
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model, UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import type { Accessor } from "@oh-my-pi/pi-tui";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model, UsageLimit, UsageReport } from "@swcstudio/continuum-ai";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import type { Accessor } from "@swcstudio/continuum-tui";
 import type {
 	AdvisorConfig,
 	AdvisorConfigScope,
 	AdvisorSyncBacklog,
 	WatchdogConfigDoc,
 } from "../../../advisor/advisor-config-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One live advisor's usage, as the session reports it. */
 export interface AdvisorConfigStat {

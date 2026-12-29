@@ -1,6 +1,6 @@
-import { type AgentMessage, ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, logger, toError } from "@oh-my-pi/pi-utils";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type AgentMessage, ASIDE_MESSAGE_COMMIT, ASIDE_MESSAGE_DISCARD } from "@swcstudio/continuum-agent-core";
+import { errorMessage, logger, toError } from "@swcstudio/continuum-utils";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Rejection message for a queued entry whose dispatcher's `isStale` dropped it. */
 export function yieldQueueStaleMessage(kind: string): string {

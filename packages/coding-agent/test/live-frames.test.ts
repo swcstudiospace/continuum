@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
-import { LiveFrames } from "@oh-my-pi/pi-coding-agent/exec/live-frames";
+import { LiveFrames } from "@swcstudio/continuum-coding-agent/exec/live-frames";
 
 beforeEach(() => {
 	vi.useFakeTimers();

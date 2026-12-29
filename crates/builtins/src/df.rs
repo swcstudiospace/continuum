@@ -274,7 +274,7 @@ const SCALES: [(&str, Scale); 5] = [
 /// spells powers of 1000 with `B` (`1K`, `1.6kB`, `512B`).
 fn block_header(bytes: u64, symbols: NumericSymbols) -> String {
 	let (mut q1000, mut q1024) = (bytes, bytes);
-	let (by_1000, by_1024) = omp_continuum::unfold(|| {
+	let (by_1000, by_1024) = continuum_kernel::unfold(|| {
 		let by_1000 = q1000.is_multiple_of(1000);
 		q1000 /= 1000;
 		let by_1024 = q1024.is_multiple_of(1024);
@@ -459,7 +459,7 @@ fn unescape_octal(text: &str) -> String {
 	let bytes = text.as_bytes();
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < bytes.len()) {
 			return Some(());
 		}
@@ -1087,7 +1087,7 @@ impl DfState {
 				Some(stat) => {
 					let last_seen = list.last.get(&Some(stat.dev)).copied();
 					let mut seen = last_seen;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if let Some(slot) = seen
 						&& !discard {
 						let (seen_index, next_same) = list.entries[slot];
@@ -1537,7 +1537,7 @@ fn find_mount_point(host: &mut Host, name: &OsStr, resolved: &Path, stat: Stat) 
 	};
 	let mut current = start;
 	let mut last = last;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let parent = current.parent().unwrap_or(&current).to_path_buf();
 		let parent_stat = match stat_path(host, &parent) {
 			Ok(stat) => stat,

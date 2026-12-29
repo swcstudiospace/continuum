@@ -4,11 +4,11 @@
  * (GPT-5.3-Codex-Spark) MUST surface as separate `UsageLimit` entries with `spark` in the id.
  */
 import { describe, expect, it } from "bun:test";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { usageResponseSchema } from "@oh-my-pi/pi-ai/auth-broker/wire-schemas";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { type UsageReport, usageReportSchema } from "@oh-my-pi/pi-ai/usage";
-import { codexRankingStrategy, openaiCodexUsageProvider } from "@oh-my-pi/pi-ai/usage/openai-codex";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { usageResponseSchema } from "@swcstudio/continuum-ai/auth-broker/wire-schemas";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { type UsageReport, usageReportSchema } from "@swcstudio/continuum-ai/usage";
+import { codexRankingStrategy, openaiCodexUsageProvider } from "@swcstudio/continuum-ai/usage/openai-codex";
 
 const CREDENTIAL = { type: "oauth", accessToken: "tok", accountId: "acct-1" } as const;
 const ACCOUNT_URLS = [
@@ -231,7 +231,7 @@ describe("openai-codex usage parser", () => {
 		expect(r.credits).toMatchObject({ includedUsageAllowed: false, funding: "credits" });
 	});
 
-	// `raw` never leaves the process (cache, broker, `omp usage --json`), so the report field is the only copy.
+	// `raw` never leaves the process (cache, broker, `continuum usage --json`), so the report field is the only copy.
 	it("keeps the exact balance, unreported values and the saved-reset count apart in a valid report", async () => {
 		const exact = await report({
 			...makePayload(),

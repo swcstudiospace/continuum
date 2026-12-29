@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { fullscreenMenuView } from "../../../../src/modes/controllers/selector-views";
 import { nativeShell } from "../../../helpers/native-shell";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { Effort } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import type { ModelBrowserSource } from "../../../../src/modes/view-model/overlays/model-browser";
 import {
 	AgentsHub,
@@ -41,7 +41,7 @@ function deps(variant: "normal" | "empty" | "error"): AgentsHubDeps {
 			systemPrompt: "Do dev things",
 			source: "project",
 			disabled: false,
-			filePath: "/home/u/.omp/agents/dev.md",
+			filePath: "/home/u/.continuum/agents/dev.md",
 		},
 		{
 			name: "scout",
@@ -92,7 +92,7 @@ function deps(variant: "normal" | "empty" | "error"): AgentsHubDeps {
 			onText(' "code-reviewer" …');
 			return SPEC;
 		},
-		saveAgent: async () => "/home/u/.omp/agents/code-reviewer.md",
+		saveAgent: async () => "/home/u/.continuum/agents/code-reviewer.md",
 	};
 }
 

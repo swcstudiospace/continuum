@@ -1,12 +1,12 @@
-import { logger } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { logger } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { getEnvApiKey } from "../env-api-key";
 import type { AuthCredential, OAuthCredential, SessionRestrictionLease, SessionsApi } from "./types";
 import type { AuthCredentialStore } from "./store";
 import type { CredentialPool } from "./pool";
 import type { KeyOverrides } from "./cascade";
 import { resolveCredentialIdentityKey } from "./sqlite-credential-store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Prefix for persisted session-to-credential affinity. */
 export const SESSION_STICKY_CACHE_PREFIX = "session:sticky:";
@@ -69,7 +69,7 @@ export type AccountSwitchReason =
 	| "accounts-changed"
 	/** Another request moved the session while this one was choosing. */
 	| "concurrent-request"
-	/** `sessions.pin` named another account: the user chose it, or omp matched a side session to its main session. */
+	/** `sessions.pin` named another account: the user chose it, or continuum matched a side session to its main session. */
 	| "pinned";
 
 /** The account a session's dropped pin named, kept until the next selection records its replacement. */

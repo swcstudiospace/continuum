@@ -8,10 +8,10 @@ use std::{
 use anyhow::Result;
 /// Current state of a process reference.
 ///
-/// Defined in `omp-builtins` alongside the process-table snapshots its process
-/// builtins read, and re-exported here so this module — and `omp-natives`
-/// through it — keeps one status type for both concerns.
-pub use omp_builtins::ProcessStatus;
+/// Defined in `continuum-builtins` alongside the process-table snapshots its
+/// process builtins read, and re-exported here so this module — and
+/// `continuum-natives` through it — keeps one status type for both concerns.
+pub use continuum_builtins::ProcessStatus;
 
 use crate::cancel::CancelToken;
 
@@ -25,7 +25,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use continuum_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -211,7 +211,7 @@ mod platform {
 		}
 
 		pub fn status(&self) -> ProcessStatus {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut pollfd =
 					libc::pollfd { fd: self.pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
 				// SAFETY: `pollfd` points to one initialized `pollfd` element, and
@@ -343,7 +343,7 @@ mod platform {
 		ptr,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use continuum_builtins::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -591,7 +591,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use continuum_builtins::proc_sys as sys;
 	use smallvec::SmallVec;
 
 	use super::ProcessStatus;
@@ -1113,7 +1113,7 @@ async fn wait_for_exit(
 	}
 
 	let poll_interval = Duration::from_millis(50);
-	omp_continuum::drive((ct, Duration::ZERO), |(ct, mut elapsed)| async move {
+	continuum_kernel::drive((ct, Duration::ZERO), |(ct, mut elapsed)| async move {
 		if timeout.is_some_and(|limit| elapsed >= limit) {
 			return std::ops::ControlFlow::Break(Ok(false));
 		}
@@ -1670,7 +1670,7 @@ mod tests {
 
 	/// The variable that lets [`a_thread_that_forked_a_sleep`] run.
 	#[cfg(target_os = "linux")]
-	const FORKING_THREAD: &str = "PI_SHELL_TEST_FORKING_THREAD";
+	const FORKING_THREAD: &str = "CONTINUUM_SHELL_TEST_FORKING_THREAD";
 
 	/// A child is listed in the `children` file of the thread that forked
 	/// it. When that thread exits between the thread list and the read of

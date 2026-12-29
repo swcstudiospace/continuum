@@ -3,8 +3,8 @@
  * an InMemorySpanExporter.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { agentLoop } from "@oh-my-pi/pi-agent-core/agent-loop";
+import { type } from "@swcstudio/continuum-schema";
+import { agentLoop } from "@swcstudio/continuum-agent-core/agent-loop";
 import {
 	type ChatUsageEvent,
 	type CostEstimatorContext,
@@ -15,22 +15,22 @@ import {
 	GenAIAttr,
 	GenAIOperation,
 	OpenAIAttr,
-	OmpGenAIAttr,
+	ContinuumGenAIAttr,
 	SemconvAttr,
 	recordHandoff,
 	recordManualChatTelemetry,
 	resolveTelemetry,
 	type TelemetryHookContext,
-} from "@oh-my-pi/pi-agent-core/telemetry";
-import type { AgentLoopConfig, AgentMessage, AgentTool, StreamFn } from "@oh-my-pi/pi-agent-core/types";
-import type { AssistantMessageEvent, Message, Usage } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core/telemetry";
+import type { AgentLoopConfig, AgentMessage, AgentTool, StreamFn } from "@swcstudio/continuum-agent-core/types";
+import type { AssistantMessageEvent, Message, Usage } from "@swcstudio/continuum-ai";
 import {
 	createMockModel,
 	type MockModel,
 	type MockModelOptions,
 	type MockResponse,
-} from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { InMemorySpanExporter, type ReadableSpan, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
@@ -136,7 +136,7 @@ describe("agent-loop OTEL instrumentation", () => {
 		expect(exporter.getFinishedSpans()).toHaveLength(0);
 	});
 
-	it("emits invoke_agent → chat hierarchy with OTEL and omp.gen_ai extension attributes", async () => {
+	it("emits invoke_agent → chat hierarchy with OTEL and continuum.gen_ai extension attributes", async () => {
 		const usage = { input: 12, output: 34, cacheRead: 5, cacheWrite: 7, totalTokens: 58, reasoningTokens: 11 };
 		const { chat } = await run(
 			[{ content: ["hello"], usage }],
@@ -159,7 +159,7 @@ describe("agent-loop OTEL instrumentation", () => {
 			[GenAIAttr.AgentName]: "researcher",
 			[GenAIAttr.AgentDescription]: "test-agent",
 			[GenAIAttr.ConversationId]: "conv-42",
-			[OmpGenAIAttr.AgentStepCount]: 1,
+			[ContinuumGenAIAttr.AgentStepCount]: 1,
 		});
 		expect(chat?.attributes).toMatchObject({
 			[GenAIAttr.OperationName]: GenAIOperation.Chat,
@@ -169,14 +169,14 @@ describe("agent-loop OTEL instrumentation", () => {
 			[GenAIAttr.RequestTemperature]: 0.7,
 			[GenAIAttr.RequestTopP]: 0.95,
 			[GenAIAttr.RequestPresencePenalty]: 0.1,
-			[OmpGenAIAttr.AgentStepNumber]: 0,
+			[ContinuumGenAIAttr.AgentStepNumber]: 0,
 			[GenAIAttr.RequestStream]: true,
 			[GenAIAttr.OutputType]: "text",
 			[GenAIAttr.ResponseModel]: "mock-model",
 			[GenAIAttr.ResponseFinishReasons]: ["stop"],
 			[GenAIAttr.UsageInputTokens]: 24,
 			[GenAIAttr.UsageOutputTokens]: 34,
-			[OmpGenAIAttr.UsageTotalTokens]: 58,
+			[ContinuumGenAIAttr.UsageTotalTokens]: 58,
 			[GenAIAttr.UsageCacheReadInputTokens]: 5,
 			[GenAIAttr.UsageCacheCreationInputTokens]: 7,
 			[GenAIAttr.UsageReasoningOutputTokens]: 11,
@@ -273,8 +273,8 @@ describe("agent-loop OTEL instrumentation", () => {
 			[GenAIAttr.ToolDescription]: "echoes input",
 		});
 		expect(toolSpan.status.code).toBe(SpanStatusCode.UNSET);
-		// omp.gen_ai.agent.step.count counts chat completions
-		expect(invoke.attributes[OmpGenAIAttr.AgentStepCount]).toBe(2);
+		// continuum.gen_ai.agent.step.count counts chat completions
+		expect(invoke.attributes[ContinuumGenAIAttr.AgentStepCount]).toBe(2);
 	});
 
 	it("sanitizes thrown exception names, messages, and stacks before export", async () => {
@@ -401,7 +401,7 @@ describe("agent-loop OTEL instrumentation", () => {
 		expect(JSON.parse(chat?.attributes[GenAIAttr.SystemInstructions] as string)).toEqual([
 			{ type: "text", content: "sys-as-string" },
 		]);
-		const request = JSON.parse(chat?.attributes[OmpGenAIAttr.RequestMessages] as string) as { role: string }[];
+		const request = JSON.parse(chat?.attributes[ContinuumGenAIAttr.RequestMessages] as string) as { role: string }[];
 		expect(request.filter(message => message.role === "system")).toHaveLength(1);
 	});
 
@@ -411,9 +411,9 @@ describe("agent-loop OTEL instrumentation", () => {
 			{ telemetry: { captureMessageContent: "summary" } },
 			{ systemPrompt: ["sys-instruction"] },
 		);
-		const request = JSON.parse(chat?.attributes[OmpGenAIAttr.RequestMessages] as string) as { role: string }[];
+		const request = JSON.parse(chat?.attributes[ContinuumGenAIAttr.RequestMessages] as string) as { role: string }[];
 		expect(request.map(message => message.role)).toEqual(["system", "user"]);
-		expect(JSON.parse(chat?.attributes[OmpGenAIAttr.ResponseText] as string)).toEqual(["hi back"]);
+		expect(JSON.parse(chat?.attributes[ContinuumGenAIAttr.ResponseText] as string)).toEqual(["hi back"]);
 		expect(chat?.attributes[GenAIAttr.InputMessages]).toBeUndefined();
 		expect(chat?.attributes[GenAIAttr.OutputMessages]).toBeUndefined();
 	});
@@ -431,9 +431,9 @@ describe("agent-loop OTEL instrumentation", () => {
 			},
 		});
 
-		expect(chat?.attributes[OmpGenAIAttr.CostEstimatedUsd]).toBeCloseTo(0.0105, 6);
-		expect(chat?.attributes[OmpGenAIAttr.CostInputUsd]).toBeCloseTo(0.003, 6);
-		expect(chat?.attributes[OmpGenAIAttr.CostOutputUsd]).toBeCloseTo(0.0075, 6);
+		expect(chat?.attributes[ContinuumGenAIAttr.CostEstimatedUsd]).toBeCloseTo(0.0105, 6);
+		expect(chat?.attributes[ContinuumGenAIAttr.CostInputUsd]).toBeCloseTo(0.003, 6);
+		expect(chat?.attributes[ContinuumGenAIAttr.CostOutputUsd]).toBeCloseTo(0.0075, 6);
 		expect(events).toHaveLength(1);
 		expect(events[0]?.cost).toEqual({
 			usd: expect.closeTo(0.0105, 6),
@@ -512,9 +512,9 @@ describe("agent-loop OTEL instrumentation", () => {
 		});
 		// Cache read/write cost is only part of the estimated total.
 		expect(chat?.attributes).toMatchObject({
-			[OmpGenAIAttr.CostEstimatedUsd]: 1.1,
-			[OmpGenAIAttr.CostInputUsd]: 0.11,
-			[OmpGenAIAttr.CostOutputUsd]: 0.22,
+			[ContinuumGenAIAttr.CostEstimatedUsd]: 1.1,
+			[ContinuumGenAIAttr.CostInputUsd]: 0.11,
+			[ContinuumGenAIAttr.CostOutputUsd]: 0.22,
 		});
 	});
 
@@ -549,8 +549,8 @@ describe("agent-loop OTEL instrumentation", () => {
 		const { chat } = await run([{ content: ["ok"] }], {
 			telemetry: { costEstimator: () => ({ unavailable: "unsupported_tier" }), onChatUsage },
 		});
-		expect(chat?.attributes[OmpGenAIAttr.CostUnavailableReason]).toBe("unsupported_tier");
-		expect(chat?.attributes[OmpGenAIAttr.CostEstimatedUsd]).toBeUndefined();
+		expect(chat?.attributes[ContinuumGenAIAttr.CostUnavailableReason]).toBe("unsupported_tier");
+		expect(chat?.attributes[ContinuumGenAIAttr.CostEstimatedUsd]).toBeUndefined();
 		expect(events[0]?.cost).toEqual({ unavailable: "unsupported_tier" });
 	});
 
@@ -635,8 +635,8 @@ describe("agent-loop OTEL instrumentation", () => {
 		});
 		expect(findSpan("handoff main → specialist")?.attributes).toMatchObject({
 			[GenAIAttr.OperationName]: GenAIOperation.Handoff,
-			[OmpGenAIAttr.HandoffFromAgentName]: "main",
-			[OmpGenAIAttr.HandoffToAgentName]: "specialist",
+			[ContinuumGenAIAttr.HandoffFromAgentName]: "main",
+			[ContinuumGenAIAttr.HandoffToAgentName]: "specialist",
 			[GenAIAttr.ConversationId]: "conv-1",
 		});
 	});
@@ -668,11 +668,11 @@ describe("agent-loop OTEL instrumentation", () => {
 		const span = findSpan("chat mock-model");
 		expect(span?.attributes).toMatchObject({
 			[GenAIAttr.ConversationId]: "manual-conv",
-			[OmpGenAIAttr.AgentStepNumber]: 7,
-			[OmpGenAIAttr.UsageTotalTokens]: 17,
-			[OmpGenAIAttr.CostEstimatedUsd]: 0.02,
+			[ContinuumGenAIAttr.AgentStepNumber]: 7,
+			[ContinuumGenAIAttr.UsageTotalTokens]: 17,
+			[ContinuumGenAIAttr.CostEstimatedUsd]: 0.02,
 		});
-		expect(JSON.parse(span?.attributes[OmpGenAIAttr.ResponseText] as string)).toEqual(["manual ok"]);
+		expect(JSON.parse(span?.attributes[ContinuumGenAIAttr.ResponseText] as string)).toEqual(["manual ok"]);
 	});
 
 	it("lets explicit captureMessageContent win over the cached env value", () => {
@@ -771,7 +771,7 @@ describe("classifyGatewayResponseCacheStatus", () => {
 	});
 });
 
-describe("omp.gen_ai.gateway.* span attributes", () => {
+describe("continuum.gen_ai.gateway.* span attributes", () => {
 	it("auto-stamps gateway attributes only from known headers and still invokes onResponse", async () => {
 		const seen: Record<string, string>[] = [];
 		const { chat, mock } = await run(
@@ -790,18 +790,18 @@ describe("omp.gen_ai.gateway.* span attributes", () => {
 
 		expect(seen.map(headers => headers["x-litellm-call-id"])).toEqual(["ll-call-abc"]);
 		expect(chat?.attributes).toMatchObject({
-			[OmpGenAIAttr.GatewayName]: "litellm",
-			[OmpGenAIAttr.GatewayCallId]: "ll-call-abc",
-			[OmpGenAIAttr.GatewayRoutedTo]: "anthropic/claude-sonnet-4-7",
-			[OmpGenAIAttr.GatewayEndpoint]: mock.baseUrl,
+			[ContinuumGenAIAttr.GatewayName]: "litellm",
+			[ContinuumGenAIAttr.GatewayCallId]: "ll-call-abc",
+			[ContinuumGenAIAttr.GatewayRoutedTo]: "anthropic/claude-sonnet-4-7",
+			[ContinuumGenAIAttr.GatewayEndpoint]: mock.baseUrl,
 		});
 
 		// Headers with no known gateway pattern stamp nothing.
 		exporter.reset();
 		const plain = await run([{ content: ["ok"], responseHeaders: { "x-request-id": "rid-1" } }]);
-		expect(plain.chat?.attributes[OmpGenAIAttr.GatewayName]).toBeUndefined();
-		expect(plain.chat?.attributes[OmpGenAIAttr.GatewayCallId]).toBeUndefined();
-		expect(plain.chat?.attributes[OmpGenAIAttr.GatewayEndpoint]).toBeUndefined();
+		expect(plain.chat?.attributes[ContinuumGenAIAttr.GatewayName]).toBeUndefined();
+		expect(plain.chat?.attributes[ContinuumGenAIAttr.GatewayCallId]).toBeUndefined();
+		expect(plain.chat?.attributes[ContinuumGenAIAttr.GatewayEndpoint]).toBeUndefined();
 	});
 
 	it("stamps response_cache.status from cf-aig-cache-status without prompt-cache attrs", async () => {
@@ -815,7 +815,7 @@ describe("omp.gen_ai.gateway.* span attributes", () => {
 		};
 		const { chat } = await run([{ content: ["ok"], responseHeaders }], { telemetry: { onChatUsage } });
 
-		expect(chat?.attributes[OmpGenAIAttr.GatewayResponseCacheStatus]).toBe("hit");
+		expect(chat?.attributes[ContinuumGenAIAttr.GatewayResponseCacheStatus]).toBe("hit");
 		// Response replay must not invent provider prompt-cache token counters.
 		expect(chat?.attributes[GenAIAttr.UsageCacheReadInputTokens]).toBe(0);
 		expect(chat?.attributes[GenAIAttr.UsageCacheCreationInputTokens]).toBe(0);

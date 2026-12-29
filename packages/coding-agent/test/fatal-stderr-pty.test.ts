@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { Terminal as VirtualTerminal } from "@oh-my-pi/pi-utils/vterm";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Terminal as VirtualTerminal } from "@swcstudio/continuum-utils/vterm";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -16,7 +16,7 @@ function terminalLines(terminal: VirtualTerminal): (string | undefined)[] {
 
 describe.skipIf(process.platform === "win32")("fatal stderr terminal handoff", () => {
 	it("closes the native surface and consumes its outstanding ack before reporting a fatal rejection", async () => {
-		using homeDir = TempDir.createSync("omp-fatal-tern-");
+		using homeDir = TempDir.createSync("continuum-fatal-tern-");
 		const home = homeDir.path();
 		const closed = Promise.withResolvers<void>();
 		let output = "";
@@ -129,15 +129,14 @@ exit "$code"`;
 					// Real-terminal contract: shed test-runtime markers so the fixture's ProcessTerminal paints.
 					env: {
 						...process.env,
-						OMP_TUI_DEBUG: undefined,
-						PI_TEST_RUNTIME: undefined,
+						CONTINUUM_TUI_DEBUG: undefined,
+						CONTINUUM_TEST_RUNTIME: undefined,
 						BUN_ENV: undefined,
 						NODE_ENV: undefined,
 						// Bun's PTY and the VT parser lack native TSP surfaces; a Tern parent must not turn rows into APC.
 						TERM: "xterm-256color",
 						TERM_PROGRAM: undefined,
-						OMP_TUI_NATIVE: "0",
-						PI_TUI_NATIVE: "0",
+						CONTINUUM_TUI_NATIVE: "0",
 					},
 					terminal,
 				});

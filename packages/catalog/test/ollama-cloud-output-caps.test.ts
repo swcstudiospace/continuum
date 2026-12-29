@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { ollamaCloudModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/ollama";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { ollamaCloudModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/ollama";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 import { modelSpec, ollamaChat, ollamaHost } from "./helpers/tcatalog2";
 
 const cloudModel: Model<"ollama-chat"> = {

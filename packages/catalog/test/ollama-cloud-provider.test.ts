@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, Context, Tool } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { ollamaCloudModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/ollama";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { AssistantMessage, Context, Tool } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { ollamaCloudModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/ollama";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 import { modelSpec, ollamaChat, ollamaHost } from "./helpers/tcatalog2";
 
 const originalApiKey = Bun.env.OLLAMA_CLOUD_API_KEY;

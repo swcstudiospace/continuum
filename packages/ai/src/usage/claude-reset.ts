@@ -1,4 +1,4 @@
-import { extractRetryHint } from "@oh-my-pi/pi-utils/fetch-retry";
+import { extractRetryHint } from "@swcstudio/continuum-utils/fetch-retry";
 import type { UsageReport, UsageResetCredit, UsageResetCredits } from "../usage";
 import { isUsageLimitReached } from "../auth/usage-report";
 import { claudeRankingStrategy, claudeReportCoversSharedGates, parseClaudeUsagePayload } from "./claude";
@@ -11,7 +11,7 @@ import {
 	claudeOAuthBaseUrls,
 	DEFAULT_CLAUDE_OAUTH_BASE_URL,
 } from "./claude-api";
-import { type Returned, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, firstAsync, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const CEDAR_PROGRAM = "cedar_ember";
 const JUNIPER_PROGRAM = "juniper_tide";

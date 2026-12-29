@@ -8,12 +8,12 @@ import type {
 	OAuthAccess,
 	OAuthAccessResolution,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { streamSimple } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
+import { streamSimple } from "@swcstudio/continuum-ai";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { SPINNER_FRAMES } from "../modes/view-model/theme/symbols";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import {
 	formatModelString,
 	getModelMatchPreferences,
@@ -25,7 +25,7 @@ import { Settings } from "../config/settings";
 import { installDaemonProviderSlotBroker } from "../daemon/modules/provider-slots";
 import { type BenchOutputDeps, createDefaultBenchRuntime, drainBenchStream, resolveBenchOutput } from "./bench-runtime";
 import dryBalanceBenchPrompt from "../prompts/dry-balance-bench.md" with { type: "text" };
-import { type Returned, each, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, firstAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_SAMPLE_COUNT = 100;
 const DEFAULT_CONCURRENCY = 32;

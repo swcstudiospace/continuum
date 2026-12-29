@@ -368,7 +368,7 @@ fn entry_name(node: Node<'_>, source: &[u8]) -> Option<String> {
 					return std::ops::ControlFlow::Continue(());
 				};
 				// `int *f(void)`: the name sits inside nested declarators.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					match child
 						.child_by_field_name("declarator")
 						.or_else(|| child.child_by_field_name("name"))

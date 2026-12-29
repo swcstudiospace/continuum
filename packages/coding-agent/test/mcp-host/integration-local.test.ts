@@ -9,11 +9,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { isAlive, waitFor } from "../fixtures/daemon-harness";
 import { TOOL_NAME as LEGACY_TOOL, TOOL_RESULT as LEGACY_RESULT } from "../fixtures/instructions-mcp";
 import { LOG_ENV } from "../fixtures/modern-mcp";
@@ -41,7 +41,7 @@ describe("MCP through the in-process host", () => {
 	const pids = new Set<number>();
 
 	beforeEach(async () => {
-		cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-local-")));
+		cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-local-")));
 		logFile = path.join(cwd, "requests.jsonl");
 	});
 

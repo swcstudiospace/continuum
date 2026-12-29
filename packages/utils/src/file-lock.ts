@@ -6,8 +6,8 @@
  */
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { FileLock as NativeFileLock } from "@oh-my-pi/pi-natives";
-import { type Break, type Returned, BREAK, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { FileLock as NativeFileLock } from "@swcstudio/continuum-natives";
+import { type Break, type Returned, BREAK, iterateAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Controls bounded waiting when an advisory file lock is contended. */
 export interface FileLockOptions {

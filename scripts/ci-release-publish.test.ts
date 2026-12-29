@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type PackageSpec, waitUntilServed } from "./ci-release-publish.ts";
 
-const leaf: PackageSpec = { name: "@oh-my-pi/pi-natives-darwin-arm64", version: "19.4.7" };
+const leaf: PackageSpec = { name: "@swcstudio/continuum-natives-darwin-arm64", version: "19.4.7" };
 
 interface FakeRegistry {
 	url: string;

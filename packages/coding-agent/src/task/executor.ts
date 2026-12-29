@@ -9,19 +9,19 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
+import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@swcstudio/continuum-agent-core";
 import {
 	AgentBusyError,
 	extractIntent,
 	recordHandoff,
 	resolveTelemetry,
 	telemetrySessionId,
-} from "@oh-my-pi/pi-agent-core";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@oh-my-pi/pi-ai";
-import { SERVICE_TIER_FAMILIES } from "@oh-my-pi/pi-ai/types";
-import { isCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { isShellTrace, type ShellTrace, type TspTapeCommand } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-agent-core";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import type { Api, AssistantMessageEvent, Model, ServiceTierByFamily, ToolCall, Usage } from "@swcstudio/continuum-ai";
+import { SERVICE_TIER_FAMILIES } from "@swcstudio/continuum-ai/types";
+import { isCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { isShellTrace, type ShellTrace, type TspTapeCommand } from "@swcstudio/continuum-wire";
 import {
 	flattenLine,
 	isRecord,
@@ -32,7 +32,7 @@ import {
 	pushLoopPhase,
 	sanitizeText,
 	untilAborted,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import {
 	ASYNC_JOB_MANAGER_SHUTDOWN_REASON,
 	AsyncJobError,
@@ -242,7 +242,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type { YieldItem } from "./task-details";
 
@@ -716,7 +716,7 @@ export interface ExecutorOptions {
 	preloadedPreparedExtensions?: readonly PreparedExtension[];
 	/**
 	 * Parent's discovered custom-tool source paths. Forwarded to skip the
-	 * `.omp/tools/` FS scan in the subagent; the subagent then re-binds each
+	 * `.continuum/tools/` FS scan in the subagent; the subagent then re-binds each
 	 * tool against its own `CustomToolAPI` (cwd, exec, pushPendingAction, UI).
 	 */
 	preloadedCustomToolPaths?: ToolPathWithSource[];
@@ -1949,7 +1949,7 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 		const session = activeSession;
 		if (!session) return Promise.resolve();
 		// A process shutdown cuts the turn off instead of stopping it: label it as
-		// interrupted so `omp --restore` (and `/restart`) goes on with it.
+		// interrupted so `continuum --restore` (and `/restart`) goes on with it.
 		const options = abortReason === "shutdown" ? { reason: INTERRUPTED_TURN_ERROR } : undefined;
 		activeSessionAbortPromise ??= session.abort(options).catch(error => {
 			logger.debug("Subagent session abort cleanup failed", {
@@ -4716,7 +4716,7 @@ export async function finalizeSubagentLifecycle(args: {
 	// a kept-alive agent with a reviver stays resumable like a finished one.
 	// Manager shutdown also preserves the transcript, but disposes and unregisters
 	// the process-local session (restorable as parked); its exit is recorded as a
-	// process exit, so `omp --restore` goes on with the turn the shutdown cut off.
+	// process exit, so `continuum --restore` goes on with the turn the shutdown cut off.
 	// An explicit kill (Agent Hub, RPC `cancel_subagent`, collab, vibe) publishes
 	// the `aborted` tombstone before the run observes its abort, and stays terminal.
 	const resumableAbort =
@@ -4792,7 +4792,7 @@ export interface FollowUpTurnOptions {
 	message: string;
 	/**
 	 * Go on with the turn the previous process left unfinished instead of sending
-	 * `message` (`omp --restore`: {@link AgentSession.restoreInterruptedTurn}).
+	 * `message` (`continuum --restore`: {@link AgentSession.restoreInterruptedTurn}).
 	 */
 	restore?: boolean;
 	/** With {@link restore}: the interrupted run's step progress; its unsent prompts follow the restored turn. */
@@ -4892,7 +4892,7 @@ export async function runFollowUpTurnOnThisThread(options: FollowUpTurnOptions):
 
 /**
  * Attaches the monitor that drives `session`'s run, and leaves the continuations the session schedules meanwhile
- * (retries, `omp --restore`'s resumed turn) to that monitor instead of its IRC wake observer. Returns the detach.
+ * (retries, `continuum --restore`'s resumed turn) to that monitor instead of its IRC wake observer. Returns the detach.
  */
 function attachDrivingMonitor(monitor: SubagentRunMonitor, session: AgentSession): () => void {
 	const detach = monitor.attach(session);

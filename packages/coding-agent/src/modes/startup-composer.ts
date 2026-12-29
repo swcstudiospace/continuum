@@ -4,12 +4,12 @@
  * (welcome card, composer) shows at once and typing lands in the composer.
  * Submitting waits for the interactive mode, which adopts the started frame.
  */
-import { untrack } from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import type { InputEvent, TerminalDriverOptions } from "@oh-my-pi/pi-tui/driver/index";
-import { getProjectDir } from "@oh-my-pi/pi-utils/dirs";
-import { exitProcess } from "@oh-my-pi/pi-utils/postmortem";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { untrack } from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import type { InputEvent, TerminalDriverOptions } from "@swcstudio/continuum-tui/driver/index";
+import { getProjectDir } from "@swcstudio/continuum-utils/dirs";
+import { exitProcess } from "@swcstudio/continuum-utils/postmortem";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { configOverlayPaths, readConfigOverlay } from "../config/config-overlays";
 import { initTheme } from "../ui/theme/service";
 import { composerBorderColor } from "./interactive/border-color";
@@ -18,7 +18,7 @@ import { type StartupCache, type StartupPreferences, sharedStartupCache } from "
 import { predictedStatusLine, type StatusPrediction } from "./interactive/status-prediction";
 import { ownStartupFrame } from "./startup-frame";
 import type { ComposerThemePreferences } from "./view-model/prompt/composer-cache";
-import { type Returned, each, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The preferences a frame starts with when nothing is cached. */
 const STARTUP_DEFAULTS: StartupPreferences = {
@@ -54,7 +54,7 @@ export function beginStartupComposer(options: PrepaintComposerOptions = {}): voi
 }
 
 /**
- * Whether the config overlays (`PI_CONFIG_FILES`, then the `--config` `files`) leave the cached first
+ * Whether the config overlays (`CONTINUUM_CONFIG_FILES`, then the `--config` `files`) leave the cached first
  * frame valid: none sets a setting declared `prepaint`, nor a scalar at a group holding one (legacy
  * `theme: <name>` migrates into `theme.dark`). An unreadable overlay fails the launch, so nothing
  * paints before its error.

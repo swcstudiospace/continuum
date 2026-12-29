@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
-import type { ChatUsageEvent } from "@oh-my-pi/pi-agent-core";
+import type { ChatUsageEvent } from "@swcstudio/continuum-agent-core";
 import type {
 	Api,
 	AssistantMessage,
@@ -11,12 +11,12 @@ import type {
 	Model,
 	NoulQuestion,
 	ScoreQuestion,
-} from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { cfgJudgmentAttemptTimeoutMs, cfgModelRoles } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { cfgJudgmentAttemptTimeoutMs, cfgModelRoles } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	ChainJudge,
 	hasNativeJudge,
@@ -25,14 +25,14 @@ import {
 	journalJudgmentUsage,
 	nativeJudgeRejection,
 	onJudgeRejection,
-} from "@oh-my-pi/pi-coding-agent/judgment";
-import type { ModelUsageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { tinyModelClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
-import { FindTool, isFindEnabled } from "@oh-my-pi/pi-coding-agent/tools/jfind";
-import * as imageResize from "@oh-my-pi/pi-coding-agent/utils/image-resize";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/judgment";
+import type { ModelUsageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { tinyModelClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
+import { FindTool, isFindEnabled } from "@swcstudio/continuum-coding-agent/tools/jfind";
+import * as imageResize from "@swcstudio/continuum-coding-agent/utils/image-resize";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
@@ -1062,7 +1062,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("is not cached", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-cache-");
+			using tempDir = TempDir.createSync("continuum-judgment-cache-");
 			const cache = JudgmentCache.open(path.join(tempDir.path(), "judgment-cache.db"));
 			try {
 				const { spy } = servedBy(ONLINE.id, { provider: ONLINE.provider, model: ONLINE.id });
@@ -1083,7 +1083,7 @@ describe("ChainJudge", () => {
 		};
 
 		it("falls back past an out-of-range noul answer without caching it, journaling its billed usage", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-noul-range-");
+			using tempDir = TempDir.createSync("continuum-judgment-noul-range-");
 			using cache = openCache(tempDir);
 			// $1000/M input tokens: the rejected 8-token reply bills $0.008.
 			const priced = { ...JEV_PREVIEW, cost: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } as Model<Api>;
@@ -1107,7 +1107,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("answers repeated questions from the cache and sends only the unanswered ones", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-cache-");
+			using tempDir = TempDir.createSync("continuum-judgment-cache-");
 			const dbPath = path.join(tempDir.path(), "judgment-cache.db");
 			const cache = JudgmentCache.open(dbPath);
 			// $1000/M input tokens: 10 tokens per question bill $0.01 each.
@@ -1158,7 +1158,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("keeps a __proto__ question id as an own answer through a cache miss and a cache hit", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-proto-");
+			using tempDir = TempDir.createSync("continuum-judgment-proto-");
 			const cache = JudgmentCache.open(path.join(tempDir.path(), "judgment-cache.db"));
 			const { judge } = setup([JEV_PREVIEW]);
 			const sent: string[][] = [];
@@ -1184,7 +1184,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("keeps a __proto__ question id as an own answer when the cache read throws", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-proto-read-");
+			using tempDir = TempDir.createSync("continuum-judgment-proto-read-");
 			const dbPath = path.join(tempDir.path(), "judgment-cache.db");
 			const cache = JudgmentCache.open(dbPath);
 			// Dropping the table makes the prepared lookup read fail inside lookup()'s try block.
@@ -1210,7 +1210,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("journals a native judgment by reference: state id, headline answers, and cached count", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-journal-");
+			using tempDir = TempDir.createSync("continuum-judgment-journal-");
 			const dbPath = path.join(tempDir.path(), "judgment-cache.db");
 			const cache = JudgmentCache.open(dbPath);
 			const { judge } = setup([JEV_PREVIEW]);
@@ -1282,7 +1282,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("shares TypeSafe Jev image cache entries across ignored detail values", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-typesafe-image-cache-");
+			using tempDir = TempDir.createSync("continuum-judgment-typesafe-image-cache-");
 			using cache = openCache(tempDir);
 			const model = {
 				...JEV_PREVIEW,
@@ -1320,7 +1320,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("keys native answer caching by ordered image digests and detail without persisting payloads", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-image-cache-");
+			using tempDir = TempDir.createSync("continuum-judgment-image-cache-");
 			const dbPath = path.join(tempDir.path(), "judgment-cache.db");
 			const cache = JudgmentCache.open(dbPath);
 			const identity = (images: ImageContent[]) =>
@@ -1364,7 +1364,7 @@ describe("ChainJudge", () => {
 		});
 
 		it("rejects malformed image aliases before serving native cached answers", async () => {
-			using tempDir = TempDir.createSync("omp-judgment-image-cache-validation-");
+			using tempDir = TempDir.createSync("continuum-judgment-image-cache-validation-");
 			using cache = openCache(tempDir);
 			const { judge } = setup([OPENAI_DECISIONS]);
 			const request = { state: "same", questions: VISIBLE, images: [IMAGE_TWO] };

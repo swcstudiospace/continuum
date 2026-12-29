@@ -24,7 +24,7 @@ Compat flags are resolved in two phases:
 
 1. **Catalog build time**: `buildModel` (`packages/catalog/src/build.ts`) calls `resolveModelPolicy(spec)` (`packages/catalog/src/compat/resolve.ts`). Later layers override earlier ones: per-API defaults → endpoint detection → the KDL cascade in `packages/catalog/src/compat/rules/` → sparse `spec.compat` overrides and final fixups. Model identity, compat, thinking metadata, and catalog corrections resolve together; `compat/openai.ts` now only contains the first-party xAI effort-remap helper.
    If a `whenThinking` policy applies (explicit override, direct DeepSeek reasoning, or a gateway rule), a **complete alternate resolved compat object** is pre-built as `compat.whenThinking`.
-   OpenRouter is a pseudo-API: the resolver merges the full chat-completions view with the Responses-only fields into `ResolvedOpenRouterCompat`. Runtime dispatch defaults to Responses; `PI_OPENROUTER_RESPONSES=0` selects Chat Completions.
+   OpenRouter is a pseudo-API: the resolver merges the full chat-completions view with the Responses-only fields into `ResolvedOpenRouterCompat`. Runtime dispatch defaults to Responses; `CONTINUUM_OPENROUTER_RESPONSES=0` selects Chat Completions.
 2. **Request time** (`packages/ai/src/providers/openai-shared.ts`): `resolveOpenAICompatPolicy(model, options)` combines the resolved compat with per-request options (`reasoning`, `disableReasoning`, `toolChoice`, …) into an `OpenAICompatPolicy` with `reasoning`, `tools`, `messages`, and `stream` sub-policies. When thinking is active and `whenThinking` exists, the policy **pointer-swaps** to the pre-built variant — no per-request merge or allocation of an alternate compat object:
 
    ```ts
@@ -159,7 +159,7 @@ Types: `OpenAICompat` / `ResolvedOpenAISharedCompat` in `packages/catalog/src/ty
 | `supportsObfuscationOptOut`            | Official OpenAI                                                     | Allows `stream_options: { include_obfuscation: false }`                                                                                                                                                                                                                               |
 
 Stateful chaining precedence is the call's `statefulResponses` option, then
-`PI_OPENAI_STATEFUL`, then `compat.statefulResponses`, then
+`CONTINUUM_OPENAI_STATEFUL`, then `compat.statefulResponses`, then
 `compat.officialEndpoint`. The environment enables chaining for `1`, `y`, `yes`,
 `true`, or `on` (all-lowercase or all-uppercase) and disables it for any other non-empty value;
 unset or empty preserves the model default. The compat key
@@ -243,7 +243,7 @@ All providers start from the same neutral wire schema — `toolWireSchema(tool)`
 
 ### OpenAI Responses (`providers/openai-responses.ts`)
 
-- **Schemas**: `sanitizeSchemaForOpenAIResponses` + `adaptSchemaForStrict`, with Moonshot normalization and root-union handling when required by compat. Supports function tools, freeform **custom tools**, and native **computer tools** (`model.supportsComputerUse`). Wire: flat `{ type: "function", name, description, parameters, strict? }`. An author's explicit `strict: false` is retained only when the transport's strict-field gate permits it; `PI_NO_STRICT` bypasses strict enforcement.
+- **Schemas**: `sanitizeSchemaForOpenAIResponses` + `adaptSchemaForStrict`, with Moonshot normalization and root-union handling when required by compat. Supports function tools, freeform **custom tools**, and native **computer tools** (`model.supportsComputerUse`). Wire: flat `{ type: "function", name, description, parameters, strict? }`. An author's explicit `strict: false` is retained only when the transport's strict-field gate permits it; `CONTINUUM_NO_STRICT` bypasses strict enforcement.
 - **Streaming**: `response.output_item.added` → `response.function_call_arguments.delta` / `response.custom_tool_call_input.delta` → `response.output_item.done`. Tool call ids are composite `callId|itemId` (`normalizeResponsesToolCallId`).
 - **Results**: `function_call_output` and `custom_tool_call_output` items pair with calls by `call_id` (the `callId` half of the composite). Their `output` is either a string or an array of canonical `input_text` and `input_image` blocks. Vision-capable models keep tool-result images inside that array instead of creating synthetic user messages; models without image input receive a text placeholder. Auth-gateway parsing also accepts legacy `output_text`, `text`, and `refusal` blocks, decodes inline data-image URLs into image content, and retains remote image URLs or OpenAI image file IDs as references. File IDs require a Responses-compatible upstream because other provider transports cannot resolve them. `input_file` remains supported for request messages but is rejected in tool outputs until canonical tool results can replay its bytes and references losslessly. Stateful `previous_response_id` chaining defaults on for official OpenAI endpoints and otherwise requires opt-in; it sends only the input suffix when the saved baseline matches.
 

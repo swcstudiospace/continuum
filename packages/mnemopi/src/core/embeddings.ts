@@ -1,10 +1,10 @@
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import { mkdirSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as nodePath from "node:path";
-import { type ApiKey, getOpenRouterHeaders, withAuth } from "@oh-my-pi/pi-ai";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { hostMatchesUrl } from "@oh-my-pi/pi-catalog/hosts";
+import { type ApiKey, getOpenRouterHeaders, withAuth } from "@swcstudio/continuum-ai";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { hostMatchesUrl } from "@swcstudio/continuum-catalog/hosts";
 import {
 	$env,
 	$flag,
@@ -13,8 +13,8 @@ import {
 	getFastembedCacheDir,
 	logger,
 	withLoopPhase,
-} from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { EmbeddingModel, FlagEmbedding } from "fastembed";
 import { loadFastembed, withEmbedSessionBudget } from "./fastembed-runtime";
 import {
@@ -33,7 +33,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type { EmbeddingOutput } from "./runtime-options";
 export { cosineSimilarity } from "./vector-math";

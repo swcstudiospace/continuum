@@ -1,10 +1,10 @@
 import { getAgentDir } from "./dirs";
 
-/** Inherited by child processes, so a nested omp or a worker cannot regain trust. */
-const UNTRUSTED_PROJECT_ENV = "OMP_UNTRUSTED_PROJECT";
+/** Inherited by child processes, so a nested continuum or a worker cannot regain trust. */
+const UNTRUSTED_PROJECT_ENV = "CONTINUUM_UNTRUSTED_PROJECT";
 
 /**
- * Whether files in the project may configure omp. When false, every reader of project-level
+ * Whether files in the project may configure continuum. When false, every reader of project-level
  * settings, prompts, extensions, tools and server definitions MUST act as if they do not exist.
  */
 export function isProjectTrusted(): boolean {

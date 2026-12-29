@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, getOAuthProviders } from "@oh-my-pi/pi-ai";
-import { unregisterOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import { getProviderHooks, setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { getAgentDir, getPluginsDir, getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
-import { __resetDirsFromEnvForTests } from "@oh-my-pi/pi-utils/dirs";
+import { AuthStorage, getOAuthProviders } from "@swcstudio/continuum-ai";
+import { unregisterOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import { getProviderHooks, setProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { getAgentDir, getPluginsDir, getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
+import { __resetDirsFromEnvForTests } from "@swcstudio/continuum-utils/dirs";
 import { runAuthBrokerCommand } from "../../src/cli/auth-broker-cli";
 import { gatewayRoutableModels } from "../../src/cli/auth-gateway-cli";
 import { ModelRegistry } from "../../src/config/model-registry";
@@ -26,10 +26,17 @@ let restoreEnv: () => void;
 
 /** Points the user config root, and so the ambient extensions and plugins, at an empty temp directory. */
 beforeEach(() => {
-	dir = TempDir.createSync("omp-auth-services-broken-");
-	restoreEnv = saveEnv(["PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "XDG_DATA_HOME"]);
-	for (const key of ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "XDG_DATA_HOME"]) delete process.env[key];
-	process.env.PI_CONFIG_DIR = path.relative(os.homedir(), dir.join("config"));
+	dir = TempDir.createSync("continuum-auth-services-broken-");
+	restoreEnv = saveEnv([
+		"CONTINUUM_CONFIG_DIR",
+		"CONTINUUM_CODING_AGENT_DIR",
+		"CONTINUUM_PROFILE",
+		"CONTINUUM_PROFILE",
+		"XDG_DATA_HOME",
+	]);
+	for (const key of ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE", "XDG_DATA_HOME"])
+		delete process.env[key];
+	process.env.CONTINUUM_CONFIG_DIR = path.relative(os.homedir(), dir.join("config"));
 	__resetDirsFromEnvForTests();
 	resetSettingsForTest();
 });
@@ -72,7 +79,7 @@ async function installGoodAndBad(): Promise<string> {
 	return root;
 }
 
-/** The logins `omp auth-broker list` offers. */
+/** The logins `continuum auth-broker list` offers. */
 async function brokerLogins(extensions?: string[]): Promise<string[]> {
 	if (extensions === undefined) {
 		const configPath = path.join(getAgentDir(), "config.yml");
@@ -87,7 +94,7 @@ async function brokerLogins(extensions?: string[]): Promise<string[]> {
 	return (JSON.parse(listed) as { id: string }[]).map(provider => provider.id);
 }
 
-/** The models the gateway routes, its registry loaded with the options `omp auth-gateway serve` passes. */
+/** The models the gateway routes, its registry loaded with the options `continuum auth-gateway serve` passes. */
 async function gatewayModels(extensions?: string[]): Promise<string[]> {
 	const storage = await AuthStorage.create(":memory:");
 	try {
@@ -382,7 +389,7 @@ test.each([
 	const project = getProjectDir();
 	try {
 		setProjectDir(dir.path());
-		await Bun.write(dir.join(".omp", "plugin-overrides.json"), overrides);
+		await Bun.write(dir.join(".continuum", "plugin-overrides.json"), overrides);
 		clearClaudePluginRootsCache();
 		expect(await brokerLogins()).toContain(PROVIDER);
 		expect(await gatewayModels()).toContain(MODEL);
@@ -407,10 +414,10 @@ test("the broker skips an extension provider registered without a config and loa
 test.each([
 	["malformed JSON", "{ not json"],
 	["no object", "null"],
-	["a manifest that is no object", JSON.stringify({ version: "1.0.0", omp: "ext.ts" })],
+	["a manifest that is no object", JSON.stringify({ version: "1.0.0", continuum: "ext.ts" })],
 	[
 		"a feature whose extensions are no list",
-		JSON.stringify({ version: "1.0.0", omp: { features: { extra: { default: true, extensions: 1 } } } }),
+		JSON.stringify({ version: "1.0.0", continuum: { features: { extra: { default: true, extensions: 1 } } } }),
 	],
 ])("both auth services skip a plugin whose package.json holds %s and load its siblings", async (_label, manifest) => {
 	const root = await installGoodAndBad();
@@ -420,6 +427,7 @@ test.each([
 });
 
 test.each(["package.json", "omp-plugins.lock.json"])(
+	// rename:keep
 	"both auth services start without the plugins of a root whose %s is malformed",
 	async file => {
 		const root = await installGoodAndBad();

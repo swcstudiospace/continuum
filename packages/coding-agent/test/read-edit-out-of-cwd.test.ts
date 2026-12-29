@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { cfgEditMode } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { cfgReadSummarizeEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { cfgEditMode } from "@swcstudio/continuum-coding-agent/edit/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { cfgReadSummarizeEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const PUT_ALPHA = "PUT 1-1:\n+ALPHA\n";
 const applyPatch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch", ""].join("\n");
@@ -69,7 +69,7 @@ describe("read → edit round-trip for out-of-cwd files", () => {
 	});
 
 	it("round-trips a home-relative path through read and edit", async () => {
-		const homeFile = path.join(await tempDir(os.homedir(), ".omp-read-edit-"), "settings.txt");
+		const homeFile = path.join(await tempDir(os.homedir(), ".continuum-read-edit-"), "settings.txt");
 		await Bun.write(homeFile, "alpha\nbeta\n");
 		const header = await readHeader(`~/${path.relative(os.homedir(), homeFile)}`);
 		const result = await hashlineEdit(`${header}\n${PUT_ALPHA}`);

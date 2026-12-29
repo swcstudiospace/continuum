@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
+import { Process } from "@swcstudio/continuum-natives";
+import { isBunTestRuntime } from "@swcstudio/continuum-utils/env";
 import {
 	$which,
 	compareVersions,
@@ -17,9 +17,9 @@ import {
 	untilAborted,
 	WhichCachePolicy,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
-import type * as BrowsersNs from "@oh-my-pi/pi-utils/browsers";
-import { chromeUserAgent } from "@oh-my-pi/pi-utils/headers";
+} from "@swcstudio/continuum-utils";
+import type * as BrowsersNs from "@swcstudio/continuum-utils/browsers";
+import { chromeUserAgent } from "@swcstudio/continuum-utils/headers";
 import type { BunFile } from "bun";
 import type {
 	Browser,
@@ -59,7 +59,7 @@ import {
 	killTreeOnce,
 	probeCdpResponse,
 } from "./attach";
-import { type Returned, each, eachAsync, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, firstAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export const DEFAULT_VIEWPORT = { width: 1365, height: 768, deviceScaleFactor: 1.25 };
 
@@ -196,7 +196,7 @@ export function isPuppeteerTargetClose(error: unknown): boolean {
 }
 
 /**
- * Build Puppeteer's `TimeoutError` for a deadline omp enforces in place of one of Puppeteer's waits.
+ * Build Puppeteer's `TimeoutError` for a deadline continuum enforces in place of one of Puppeteer's waits.
  * Its `name` stays "TimeoutError" in release builds: back/forward/reload pass this error to the agent's cell as is.
  */
 export function puppeteerTimeoutError(message: string): Error {
@@ -331,7 +331,7 @@ async function debuggerEndpointOf(browserURL: string): Promise<string | undefine
 }
 
 /**
- * The connection's root session, which answers browser-level `Target.*` commands. The omp relay serves
+ * The connection's root session, which answers browser-level `Target.*` commands. The continuum relay serves
  * those but exposes no attachable browser target, so `browser.target().createCDPSession()` fails there.
  */
 export function browserConnection(browser: Browser): Connection {
@@ -385,7 +385,7 @@ export function loadedNetworkConditions(): Readonly<Record<string, NetworkCondit
 let browsersModule: typeof BrowsersNs | undefined;
 async function loadBrowsers(): Promise<typeof BrowsersNs> {
 	if (!browsersModule) {
-		browsersModule = await import("@oh-my-pi/pi-utils/browsers");
+		browsersModule = await import("@swcstudio/continuum-utils/browsers");
 	}
 	return browsersModule;
 }
@@ -405,7 +405,7 @@ async function loadBrowsers(): Promise<typeof BrowsersNs> {
  * preference and fall back to Chrome for Testing, except where Chrome for
  * Testing ships no build (linux/arm64): there a missing system Chromium is a
  * tool error naming what to install. The managed browser is
- * cached under ~/.omp/puppeteer (getPuppeteerDir). Returns undefined when
+ * cached under ~/.continuum/puppeteer (getPuppeteerDir). Returns undefined when
  * platform detection fails (puppeteer default resolution takes over).
  * Exported so real-browser tests can probe launchability and skip on hosts
  * missing Chrome's system libraries.
@@ -575,12 +575,12 @@ async function currentStableChrome(cacheDir: string): Promise<string | undefined
 	}
 }
 
-/** This host's Chrome for Testing cache under ~/.omp/puppeteer. */
+/** This host's Chrome for Testing cache under ~/.continuum/puppeteer. */
 interface ManagedChromium {
 	browsers: typeof BrowsersNs;
 	platform: BrowsersNs.BrowserPlatform;
 	cacheDir: string;
-	/** Build the bundled puppeteer-core pins: the oldest one omp updates to. */
+	/** Build the bundled puppeteer-core pins: the oldest one continuum updates to. */
 	pinned: string;
 	/** Builds on disk whose executable exists, newest first. */
 	installed: string[];
@@ -627,7 +627,7 @@ function managedExecutable({ browsers, cacheDir, platform }: ManagedChromium, bu
 
 /**
  * Delete installed builds older than `current` that no process runs, and download staging a dead install left
- * behind. A build still running (another omp session's browser) stays until a later launch finds it idle.
+ * behind. A build still running (another continuum session's browser) stays until a later launch finds it idle.
  */
 async function pruneChromeBuilds(managed: ManagedChromium, current: string): Promise<void> {
 	await eachAsync(managed.installed, async buildId => {
@@ -693,9 +693,9 @@ async function updateManagedChromium(managed: ManagedChromium, current: string):
 
 let managedChromiumPromise: Promise<string | undefined> | undefined;
 /**
- * Chrome for Testing under ~/.omp/puppeteer; undefined when platform detection fails.
+ * Chrome for Testing under ~/.continuum/puppeteer; undefined when platform detection fails.
  *
- * A session launches the newest installed build and keeps it: a pinned build ages with the omp release and runs
+ * A session launches the newest installed build and keeps it: a pinned build ages with the continuum release and runs
  * pages with publicly known renderer bugs, so newer Stable releases are downloaded in the background and taken up
  * by the next session. Only the first install downloads before launch. Older builds are deleted once no process
  * runs them.
@@ -869,7 +869,7 @@ async function readChromiumVersion(executablePath: string): Promise<string | und
 }
 
 /**
- * `--user-agent` switch carrying the desktop Chrome user agent omp presents (Linux hosts present
+ * `--user-agent` switch carrying the desktop Chrome user agent continuum presents (Linux hosts present
  * Windows, as {@link resolveUserAgentOverride} does). Shared and service workers ignore CDP user
  * agent overrides and would otherwise report `HeadlessChrome`. Empty for Edge, whose user agent
  * names Edge, and for executables whose version is unknown.
@@ -1003,9 +1003,9 @@ export interface LaunchHeadlessResult {
 	/** Browser-level WebSocket endpoint for other CDP clients, such as tab workers. */
 	wsEndpoint: string;
 	/**
-	 * OMP-owned temporary Chromium profile directory to remove after the browser
+	 * CONTINUUM-owned temporary Chromium profile directory to remove after the browser
 	 * process tree exits, or `undefined` when the caller supplied its own
-	 * `--user-data-dir` (which OMP must not delete).
+	 * `--user-data-dir` (which CONTINUUM must not delete).
 	 */
 	userDataDir?: string;
 }
@@ -1088,7 +1088,7 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 	let userDataDir: string | undefined;
 	let profileDir = findUserDataDirInArgs(launchArgs);
 	if (!profileDir) {
-		userDataDir = await createOwnedProfile("omp-chrome-profile-", () => browser);
+		userDataDir = await createOwnedProfile("continuum-chrome-profile-", () => browser);
 		profileDir = userDataDir;
 		launchArgs.push(`--user-data-dir=${userDataDir}`);
 	}
@@ -1140,9 +1140,9 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 
 /**
  * Close a browser {@link launchHeadlessBrowser} started, and remove its profile
- * folder when omp owns it.
+ * folder when continuum owns it.
  *
- * With an omp-owned `userDataDir` a graceful shutdown saves nothing that
+ * With an continuum-owned `userDataDir` a graceful shutdown saves nothing that
  * survives, so the process tree is killed outright. That also
  * spares builds whose graceful shutdown never finishes (observed: Chrome for
  * Testing 150 on macOS 27 outlives both `Browser.close` and SIGTERM) the close
@@ -1201,7 +1201,7 @@ async function readActivePort(file: BunFile): Promise<string | undefined> {
 }
 
 /**
- * Pin automation-safe preferences in a Chromium profile OMP owns. Password leak
+ * Pin automation-safe preferences in a Chromium profile CONTINUUM owns. Password leak
  * detection answers a password form submit with a tab-modal "Change your
  * password" dialog; while it is open Chromium drops `Input.dispatchMouseEvent`
  * input for the tab, and a hidden browser offers no way to close it. A page's
@@ -1239,7 +1239,7 @@ async function writeOwnedProfilePreferences(file: string): Promise<void> {
 	printing.enabled = false;
 	prefs.profile = profile;
 	prefs.printing = printing;
-	const staged = `${file}.omp-${process.pid}`;
+	const staged = `${file}.continuum-${process.pid}`;
 	try {
 		await Bun.write(staged, JSON.stringify(prefs));
 		await fs.promises.rename(staged, file);
@@ -1250,11 +1250,11 @@ async function writeOwnedProfilePreferences(file: string): Promise<void> {
 }
 
 /**
- * Discard Chromium's session-restore state in a persistent profile OMP owns.
+ * Discard Chromium's session-restore state in a persistent profile CONTINUUM owns.
  * When the first window of a new Chromium process opens, it reopens every page
  * recorded in `Default/Sessions`, however the previous process exited. On the
  * project-shared browser that resurrects whatever was open when its
- * predecessor stopped or was killed, and no omp process owns those pages:
+ * predecessor stopped or was killed, and no continuum process owns those pages:
  * target ownership dies with the browser instance, so neither idle-close nor
  * the orphan reaper ever closes them. Call this before a Chromium process
  * starts on the profile. Best-effort: a failure is logged and never blocks the
@@ -1339,7 +1339,7 @@ export async function createOwnedProfile(prefix: string, running: () => Browser 
 }
 
 /**
- * Remove an OMP-owned headless Chromium profile directory, tolerating the brief
+ * Remove an CONTINUUM-owned headless Chromium profile directory, tolerating the brief
  * window on Windows in which Chromium (or an orphaned browser subprocess) still
  * holds the profile lock. The shared temp remover centralizes retry handling
  * for EBUSY/EPERM/ENOTEMPTY; if the directory is still busy afterwards we warn
@@ -1727,7 +1727,7 @@ function buildStealthInjectionScript(scripts: readonly string[] = STEALTH_PATCH_
 				const Page_Function_toString = Function.prototype.toString;
 				const Page_FunctionToStringDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString");
 				const Page_Proxy = Proxy;
-				const Page_registryKey = Symbol.for("omp.stealth.registry");
+				const Page_registryKey = Symbol.for("continuum.stealth.registry");
 				const Page_WeakMap = WeakMap;
 				const Page_WeakMap_get = Page_WeakMap.prototype.get;
 				const Page_WeakMap_set = Page_WeakMap.prototype.set;

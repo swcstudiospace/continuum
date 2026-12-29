@@ -8,15 +8,15 @@ import {
 	imageDecodeFailureReason,
 } from "./image-input";
 import * as path from "node:path";
-import type { Context, ImageContent, Message, Model, ProviderPayload, TextContent } from "@oh-my-pi/pi-ai";
-import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { $which, isRecord, logger, readImageMetadata } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { Context, ImageContent, Message, Model, ProviderPayload, TextContent } from "@swcstudio/continuum-ai";
+import { rasterizeSvg } from "@swcstudio/continuum-natives";
+import { $which, isRecord, logger, readImageMetadata } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { noteBlobSourceFile } from "../session/blob-store";
 import { resolveReadPath } from "../tools/path-utils";
 import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize";
 import { decodeStillImageJpeg, VideoError } from "./video";
-import { BREAK, eachAsync, iterateAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, iterateAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Largest edge rasterized from SVG before it enters the image pipeline. */
 const SVG_IMAGE_MAX_EDGE_PX = 2048;
@@ -166,7 +166,7 @@ export interface LoadImageInputOptions {
 	maxBytes?: number;
 	resolvedPath?: string;
 	detectedMimeType?: string;
-	/** Force non-WebP output (e.g. for Ollama). Leave unset to honor `OMP_NO_WEBP`. */
+	/** Force non-WebP output (e.g. for Ollama). Leave unset to honor `CONTINUUM_NO_WEBP`. */
 	excludeWebP?: boolean;
 }
 
@@ -177,7 +177,7 @@ export interface LoadImageAttachmentInputOptions {
 	uri: string;
 	autoResize: boolean;
 	maxBytes?: number;
-	/** Force non-WebP output (e.g. for Ollama). Leave unset to honor `OMP_NO_WEBP`. */
+	/** Force non-WebP output (e.g. for Ollama). Leave unset to honor `CONTINUUM_NO_WEBP`. */
 	excludeWebP?: boolean;
 }
 

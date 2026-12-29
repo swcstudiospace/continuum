@@ -287,7 +287,7 @@ impl WordDecoder {
 		let mut in_dquote = false;
 		let mut prev_bnull = false;
 
-		let _ = omp_continuum::unfold(|| {
+		let _ = continuum_kernel::unfold(|| {
 			if i >= bytes.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -942,7 +942,7 @@ impl SegmentCollector {
 		let mut i = 0usize;
 		let mut quotes = QuoteState::new(in_heredoc);
 
-		let _ = omp_continuum::unfold(|| {
+		let _ = continuum_kernel::unfold(|| {
 			if i >= bytes.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -953,7 +953,7 @@ impl SegmentCollector {
 			if b == b'`' {
 				let start = i + 1;
 				let mut j = start;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if j >= bytes.len() {
 						return Some(());
 					}
@@ -1063,7 +1063,7 @@ impl SegmentCollector {
 fn unescape_backtick(bytes: &[u8], in_dquote: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(());
 		}
@@ -1168,7 +1168,7 @@ fn zsh_has_nested_sub(bytes: &[u8]) -> bool {
 fn find_matching_delim(bytes: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
 	let mut depth = 1usize;
 	let mut quotes = QuoteState::new(false);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(None);
 		}

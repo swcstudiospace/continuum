@@ -14,7 +14,7 @@
 
 import type { Database, Statement } from "bun:sqlite";
 import * as path from "node:path";
-import { getStatsDbPath, workerHostEntry } from "@oh-my-pi/pi-utils";
+import { getStatsDbPath, workerHostEntry } from "@swcstudio/continuum-utils";
 import { getTimeRangeConfig } from "./aggregator";
 import { initDb } from "./db";
 import { classifyAgentType } from "./parser";
@@ -74,7 +74,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const CHARS_PER_TOKEN = 4;
 /** A request whose prompt is under this share of the previous request's follows a compaction. */
@@ -2059,13 +2059,13 @@ export async function getSpotlightDashboardStats(
 
 /**
  * A fresh Spotlight worker: through the CLI entry with its argv selector when the process started from one (source
- * `cli.ts`, the npm bundle, the compiled binary), else this package's worker module (standalone `omp-stats`, tests,
+ * `cli.ts`, the npm bundle, the compiled binary), else this package's worker module (standalone `continuum-stats`, tests,
  * SDK embedding).
  */
 function createSpotlightWorker(): Worker {
 	const hostEntry = workerHostEntry();
 	if (hostEntry) {
-		return new Worker(hostEntry, { type: "module", argv: ["__omp_worker_stats_spotlight"] });
+		return new Worker(hostEntry, { type: "module", argv: ["__continuum_worker_stats_spotlight"] });
 	}
 	return new Worker(new URL("./spotlight-worker.ts", import.meta.url).href, { type: "module" });
 }
@@ -2116,7 +2116,7 @@ export async function buildSpotlightDashboardJson(
 }
 
 /**
- * Smoke test for `omp --smoke-test`: spawns a Spotlight worker, pings it, and asserts the pong, so install-method CI
+ * Smoke test for `continuum --smoke-test`: spawns a Spotlight worker, pings it, and asserts the pong, so install-method CI
  * catches a worker that fails to load from the compiled binary or npm bundle.
  */
 export async function smokeTestSpotlightWorker({ timeoutMs = 5_000 }: { timeoutMs?: number } = {}): Promise<void> {

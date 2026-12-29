@@ -8,7 +8,7 @@ import {
 	sendDesktopNotification,
 	shouldDeliverDesktopNotification,
 } from "../../src/driver/desktop-notify";
-import * as utils from "@oh-my-pi/pi-utils";
+import * as utils from "@swcstudio/continuum-utils";
 
 const LINUX_ENV = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
 
@@ -31,7 +31,7 @@ describe("hasLinuxDesktopSession", () => {
 
 it("delivers only in a Linux desktop session without opt-out", () => {
 	expect(shouldDeliverDesktopNotification(LINUX_ENV, "linux")).toBe(true);
-	expect(shouldDeliverDesktopNotification({ ...LINUX_ENV, PI_NO_DESKTOP_NOTIFY: "1" }, "linux")).toBe(false);
+	expect(shouldDeliverDesktopNotification({ ...LINUX_ENV, CONTINUUM_NO_DESKTOP_NOTIFY: "1" }, "linux")).toBe(false);
 	expect(shouldDeliverDesktopNotification(LINUX_ENV, "darwin")).toBe(false);
 	expect(shouldDeliverDesktopNotification({}, "linux")).toBe(false);
 });
@@ -97,7 +97,7 @@ describe("buildDesktopNotifyCommand", () => {
 	});
 
 	it("produces a freedesktop Notify call for gdbus including the urgency hint byte", () => {
-		expect(buildDesktopNotifyCommand(gdbus, { title: "omp", body: "ping", urgency: "low" })).toEqual([
+		expect(buildDesktopNotifyCommand(gdbus, { title: "continuum", body: "ping", urgency: "low" })).toEqual([
 			"/usr/bin/gdbus",
 			"call",
 			"--session",
@@ -110,7 +110,7 @@ describe("buildDesktopNotifyCommand", () => {
 			"Continuum",
 			"0",
 			"",
-			"omp",
+			"continuum",
 			"ping",
 			"[]",
 			'{"urgency": <byte 0>}',

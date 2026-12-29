@@ -13,8 +13,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Database } from "bun:sqlite";
-import { type PredictedWord, TextPredictor } from "@oh-my-pi/pi-natives";
-import { isEnoent, isRecord, logger, openSqliteReader } from "@oh-my-pi/pi-utils";
+import { type PredictedWord, TextPredictor } from "@swcstudio/continuum-natives";
+import { isEnoent, isRecord, logger, openSqliteReader } from "@swcstudio/continuum-utils";
 import { blendPredictions } from "../../predict/blend";
 import { readForeignPrompts } from "../../predict/foreign-history";
 import {
@@ -29,7 +29,7 @@ import {
 import { smolLmWeightsReady } from "../../predict/smollm-weights";
 import type { DaemonModule, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
-import { BREAK, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Bumped on incompatible changes to {@link TextPredictOpenParams},

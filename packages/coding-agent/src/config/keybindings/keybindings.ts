@@ -2,9 +2,9 @@
  * The resolved keymap: every action's default chords, overridden action by
  * action by the user's `keybindings.yml`, matched against pi-tui key events.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { setWidgetKeymap, type WidgetAction, type WidgetKeymap } from "@oh-my-pi/pi-tui/term/keymap";
-import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { setWidgetKeymap, type WidgetAction, type WidgetKeymap } from "@swcstudio/continuum-tui/term/keymap";
+import { getAgentDir } from "@swcstudio/continuum-utils/dirs";
 import { KEYBINDINGS, type Keybinding } from "./app-keybindings";
 import {
 	type KeybindingsConfig,
@@ -15,7 +15,7 @@ import {
 } from "./config-file";
 import { canonicalKeyId, type KeyId } from "./key-id";
 import type { KeybindingDefinition } from "./tui-keybindings";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** A chord the user bound to more than one action. */
 export interface KeybindingConflict {

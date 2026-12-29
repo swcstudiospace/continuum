@@ -7,9 +7,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:t
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import { InputController } from "../../src/modes/controllers/input-controller";
@@ -36,7 +36,7 @@ import { statusSegs } from "../../src/ui/status/status-line";
 import type { FocusProbe, FocusProbeGlobals } from "../fixtures/focus-view-worker";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 import { mirrorOf as mirrorOfSession, useAgentGlobals, waitFor } from "../helpers/t-coding-agen-34";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -56,7 +56,7 @@ afterEach(() => {
 
 /** Main registry the worker sessions are built over (their worker registry mirrors it). */
 async function mainRegistry(): Promise<ModelRegistry> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-focus-view-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-focus-view-"));
 	const modelsPath = path.join(dir, "models.json");
 	await Bun.write(modelsPath, JSON.stringify({ providers: {} }));
 	const authStorage = await AuthStorage.create(":memory:");

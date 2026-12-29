@@ -1,15 +1,15 @@
 /**
- * Self-contained ambient declarations for the subset of the Bun runtime used by oh-my-pi.
+ * Self-contained ambient declarations for the subset of the Bun runtime used by continuum.
  *
  * Include this file (directly, via `/// <reference path="..." />`, or through the
- * `@oh-my-pi/pi-utils/bun/global` export) in non-Bun TypeScript projects that do not
+ * `@swcstudio/continuum-utils/bun/global` export) in non-Bun TypeScript projects that do not
  * install `@types/bun`. None of the declarations below import `"bun"`, `"node:*"`, or
  * `@types/bun`; the only ambient globals required are ECMAScript plus DOM (`File`, `Blob`,
  * `ReadableStream`, `Request`, `Response`, `URL`, `WebSocket`, event types).
  *
  * The `"bun"`, `"bun:sqlite"`, `"bun:ffi"`, and `"bun:jsc"` virtual modules are declared here
  * so application code can keep its normal imports while bundlers alias them to the shims in
- * `@oh-my-pi/pi-utils/bun/shims/*` or the polyfill in `@oh-my-pi/pi-utils/bun/polyfill`.
+ * `@swcstudio/continuum-utils/bun/shims/*` or the polyfill in `@swcstudio/continuum-utils/bun/polyfill`.
  */
 
 interface BunRuntimeGlobal {

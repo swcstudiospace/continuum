@@ -13,12 +13,17 @@
  * scrollback) and the still look strike them at once. Errors use the error
  * frame and tint.
  */
-import { isSettled, type UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { branchRows, checklistItemText, isClosedItem, phaseTitleRow } from "@oh-my-pi/pi-tui/term/painters/checklist";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspChecklistItem, TspChecklistProps } from "@oh-my-pi/pi-wire";
+import { isSettled, type UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import {
+	branchRows,
+	checklistItemText,
+	isClosedItem,
+	phaseTitleRow,
+} from "@swcstudio/continuum-tui/term/painters/checklist";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspChecklistItem, TspChecklistProps } from "@swcstudio/continuum-wire";
 import {
 	TODO_STRIKE_FRAME_MS,
 	TODO_STRIKE_HOLD_FRAMES,
@@ -28,7 +33,7 @@ import {
 import { nodePlain, stillMark } from "./agent-common";
 import { frameRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Open items a collapsed phase shows. */
 const COLLAPSED_ITEMS = 8;

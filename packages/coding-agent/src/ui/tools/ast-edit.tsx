@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `ast_edit`: structural rewrites. The call heads with the rewrite pattern
  * (or `N rewrites`) and the scope. A result heads like edit: one file by its
@@ -9,8 +9,8 @@
  * Terminal look: `ast_edit` (`src/ui/styles/tools/ast-edit.ts`), fed by {@link AstEditTerm}.
  */
 
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { OutputMeta } from "../../tools/output-meta-format";
 import { ErrorText, NoteText } from "./agent-common";
 import type { ToolHead, ToolPresenter, ToolResult, ToolView } from "./contract";
@@ -19,7 +19,7 @@ import { displayPath } from "./file-common";
 import { type GroupedLinks, groupedLinks, keptGroupedLines, ParseIssues, walkGroupedOutput } from "./grouped-output";
 import { registerToolPresenter } from "./registry";
 import { countText } from "./search-common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** ast-edit call args, as the model sent them: the presenter checks `ops`/`paths` are arrays before use. */
 export interface AstEditArgs {
@@ -158,7 +158,7 @@ function FileSection(props: { readonly file: FileChanges; readonly stream?: bool
 	if (file.added) head.push({ s: "ins", t: ` +${file.added}` });
 	if (file.removed) head.push({ s: "del", t: ` \u2212${file.removed}` });
 	return (
-		<section key={file.path} head={head} role="omp.tool.ast_edit.file">
+		<section key={file.path} head={head} role="continuum.tool.ast_edit.file">
 			<FileDiff file={file} stream={props.stream} />
 		</section>
 	);
@@ -172,7 +172,7 @@ function ScopeStats(props: { readonly details: AstEditDetails | undefined }): JS
 	if (details?.filesSearched) parts.push(`searched ${countText(details.filesSearched, "file")}`);
 	if (details?.limitReached) parts.push("limit reached; narrow path");
 	if (parts.length === 0) return undefined;
-	return <text spans={[{ s: "muted", t: parts.join(" · ") }]} wrap="word" role="omp.tool.stats" />;
+	return <text spans={[{ s: "muted", t: parts.join(" · ") }]} wrap="word" role="continuum.tool.stats" />;
 }
 
 export const astEditPresenter: ToolPresenter<AstEditArgs, AstEditDetails> = {
@@ -281,7 +281,7 @@ export const astEditPresenter: ToolPresenter<AstEditArgs, AstEditDetails> = {
 			...(limitReached ? { tone: "warning" as const } : {}),
 			body: [
 				pattern !== undefined && (
-					<text spans={[{ s: "code", t: pattern }]} lines={1} truncate="end" role="omp.tool.context" />
+					<text spans={[{ s: "code", t: pattern }]} lines={1} truncate="end" role="continuum.tool.context" />
 				),
 				...(changes.length > 0 ? changes : [<NoteText message={kept.join("\n")} />]),
 				issues,

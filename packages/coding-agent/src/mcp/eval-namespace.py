@@ -1,9 +1,9 @@
 # Installs one MCP eval namespace; `eval-namespaces.ts` appends the call binding its global.
 # Each method runs its session tool through the `__mcp__` bridge op, which applies the tool's own
 # approval, maps its content to a value, and raises on a tool error. Groups nest as `<ns>.<group>.<method>`.
-def _omp_mcp_namespace(name, methods, groups):
+def _continuum_mcp_namespace(name, methods, groups):
     _bridge = _bridge_call
-    _to_thread = _omp_asyncio.to_thread
+    _to_thread = _continuum_asyncio.to_thread
 
     def _method(tool, label, method):
         async def _call(args=None, /, **kwargs):

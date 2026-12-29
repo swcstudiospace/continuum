@@ -4,7 +4,7 @@
  */
 
 /** Highlight language → the extensions (or extension-less basenames) that select it. */
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const LANGUAGES: Readonly<Record<string, readonly string[]>> = {
 	typescript: ["ts", "cts", "mts"],

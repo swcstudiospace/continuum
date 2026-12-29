@@ -2,21 +2,21 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { UserMessage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { BUILTIN_MODE_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-modes";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgSkillful } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { UserMessage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { BUILTIN_MODE_SLASH_COMMANDS } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-modes";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgSkillful } from "@swcstudio/continuum-coding-agent/session/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
-const SKILL_DIR = path.join(".omp", "skills", "test-skill");
+const SKILL_DIR = path.join(".continuum", "skills", "test-skill");
 const userMessage = (content: string): UserMessage => ({ role: "user", content, timestamp: Date.now() });
 const promptText = (s: AgentSession) => s.agent.state.systemPrompt.join("\n");
 const notices = (s: AgentSession) =>

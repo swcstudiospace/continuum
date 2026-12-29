@@ -2,15 +2,15 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Personality } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { buildSystemPrompt } from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import type { Personality } from "@swcstudio/continuum-coding-agent/session/settings";
+import { buildSystemPrompt } from "@swcstudio/continuum-coding-agent/system-prompt";
+import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 // Distinctive line from the bundled default preset (prompts/system/personalities/default.md).
 const DEFAULT_PRESET_MARKER = "Evidence-first terse engineer";
 const OVERRIDE = "Follow ASD-STE100 Simplified Technical English for all responses.";
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 
 let tempDir = "";
 let tempAgentDir = "";

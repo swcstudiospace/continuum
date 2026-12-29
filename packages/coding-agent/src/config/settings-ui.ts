@@ -22,9 +22,9 @@ import { cfgAuthUnpausedProviders } from "./model-settings";
 import { cfgSpotlightExperimentEnabled } from "../spotlight/settings";
 import { cfgLspLocalBinaries, cfgLspProjectConfig, cfgLspWorkspaceDiagnostics } from "../lsp/settings";
 import { cfgToolsTextToolCalls } from "../session/context-settings";
-import { nativeRendering } from "@oh-my-pi/pi-tui";
-import { terminalCapabilities } from "@oh-my-pi/pi-tui/driver/session";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { nativeRendering } from "@swcstudio/continuum-tui";
+import { terminalCapabilities } from "@swcstudio/continuum-tui/driver/session";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Condition over the global settings; hidden (false) until they are initialized. */
 function whenSettings(test: (settings: Settings) => boolean): () => boolean {

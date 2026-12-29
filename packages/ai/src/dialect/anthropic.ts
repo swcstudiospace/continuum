@@ -1,5 +1,5 @@
 import { literalOpeners, type MarkupOpener } from "./markup";
-import { escapeXmlText, parseJsonWithRepair } from "@oh-my-pi/pi-utils";
+import { escapeXmlText, parseJsonWithRepair } from "@swcstudio/continuum-utils";
 import type { ToolCall } from "../types";
 import dialectPrompt from "./anthropic.md" with { type: "text" };
 import { buildArgShapes, buildStringArgsResolver, mintToolCallId } from "./coercion";
@@ -19,7 +19,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_PARTIAL_TAG_LENGTH = 256;
 const MAX_PARAMETER_VALUE_LENGTH = 1_000_000;

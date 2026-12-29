@@ -1,7 +1,7 @@
-/** The relay extension's files as omp installs them, and the checks that let a relay rewrite an installed copy in place. */
+/** The relay extension's files as continuum installs them, and the checks that let a relay rewrite an installed copy in place. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getBrowserRelayDir, isEnoent } from "@oh-my-pi/pi-utils";
+import { getBrowserRelayDir, isEnoent } from "@swcstudio/continuum-utils";
 import { replaceFileAtomically } from "../../../utils/atomic-file";
 import { embeddedRelayExtensionZstPath } from "./embedded-extension";
 import {
@@ -10,7 +10,7 @@ import {
 	stampRelayExtensionManifest,
 	stampRelayExtensionScript,
 } from "./protocol";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** The unstamped extension files, binary ones base64-encoded, as packages/browser-relay/scripts/build-extension.ts writes them. */
 export interface RelayExtensionBundle {
@@ -25,7 +25,7 @@ const GENERATED_EXTENSION = path.join(import.meta.dir, "extension.generated.json
 let loading: Promise<RelayExtensionBundle> | undefined;
 
 /**
- * The extension this omp installs: the embedded zstd asset in builds, `extension.generated.json` in a source checkout.
+ * The extension this continuum installs: the embedded zstd asset in builds, `extension.generated.json` in a source checkout.
  * Coalesces concurrent loads without pinning the ~2 MiB bundle after callers finish.
  * @throws Error naming `bun run gen:relay-extension` when a source checkout has not generated the extension.
  */
@@ -58,7 +58,7 @@ type ExtensionFiles = Record<string, string | Buffer> & {
 };
 
 /**
- * The extension files `omp browser-relay install` writes, stamped with the installing omp's version.
+ * The extension files `continuum browser-relay install` writes, stamped with the installing continuum's version.
  * @throws Error when the extension is missing (see {@link loadRelayExtension}) or lacks its manifest or service worker.
  */
 export async function relayExtensionFiles(
@@ -82,7 +82,7 @@ export async function relayExtensionFiles(
 	return files;
 }
 
-/** Where `omp browser-relay install` puts the extension without `--dir` (~/.omp/browser-relay/extension). */
+/** Where `continuum browser-relay install` puts the extension without `--dir` (~/.continuum/browser-relay/extension). */
 export function defaultRelayExtensionDir(): string {
 	return path.join(getBrowserRelayDir(), "extension");
 }

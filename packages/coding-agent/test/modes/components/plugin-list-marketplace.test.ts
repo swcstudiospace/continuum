@@ -1,17 +1,17 @@
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins";
 import {
 	type InstalledPluginSummary,
 	MarketplaceManager,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { createPluginSettingsHost } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/settings-host";
-import type { InstalledPlugin } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
-import type { PluginSettingsHost } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/plugin-settings";
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { createPluginSettingsHost } from "@swcstudio/continuum-coding-agent/extensibility/plugins/settings-host";
+import type { InstalledPlugin } from "@swcstudio/continuum-coding-agent/extensibility/plugins/types";
+import type { PluginSettingsHost } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/plugin-settings";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	createPluginSettings,
 	type PluginSettingsCallbacks,
@@ -173,11 +173,11 @@ describe("marketplace plugin detail", () => {
 	it("exposes the enable toggle and metadata, with home-relative paths shortened to ~", async () => {
 		noRuntime();
 		const home = os.homedir();
-		const installPath = `${home}/.omp/cache/plugins/plugin@mkt`;
+		const installPath = `${home}/.continuum/cache/plugins/plugin@mkt`;
 		const plugin = marketplace("plugin@mkt", { gitCommitSha: "abc1234", enabled: false, installPath });
 		await withPage({ start: { kind: "mkt", plugin } }, async page => {
-			const text = await page.until("~/.omp/cache/plugins/plugin@mkt");
-			for (const shown of ["Enabled", "0.4.2", "abc1234", "user", "~/.omp/cache/plugins/plugin@mkt"]) {
+			const text = await page.until("~/.continuum/cache/plugins/plugin@mkt");
+			for (const shown of ["Enabled", "0.4.2", "abc1234", "user", "~/.continuum/cache/plugins/plugin@mkt"]) {
 				expect(text).toContain(shown);
 			}
 			expect(text).not.toContain(home);
@@ -190,11 +190,11 @@ describe("marketplace plugin detail", () => {
 		const previousHome = process.env.HOME;
 		delete process.env.HOME;
 		try {
-			const installPath = `${home}/.omp/cache/plugins/plugin@mkt`;
+			const installPath = `${home}/.continuum/cache/plugins/plugin@mkt`;
 			const plugin = marketplace("plugin@mkt", { installPath });
 			await withPage({ start: { kind: "mkt", plugin } }, async page => {
-				const text = await page.until("~/.omp/cache/plugins/plugin@mkt");
-				expect(text).toContain("~/.omp/cache/plugins/plugin@mkt");
+				const text = await page.until("~/.continuum/cache/plugins/plugin@mkt");
+				expect(text).toContain("~/.continuum/cache/plugins/plugin@mkt");
 				expect(text).not.toContain(home);
 			});
 		} finally {
@@ -204,7 +204,7 @@ describe("marketplace plugin detail", () => {
 	});
 
 	it("renders and updates settings from the marketplace runtime package", async () => {
-		const runtime = npm("omp-commit", {
+		const runtime = npm("continuum-commit", {
 			manifest: { version: "1.0.0", settings: { mainBranchProtection: { type: "boolean", default: true } } },
 		});
 		spies.push(spyOn(PluginManager.prototype, "getPlugin").mockResolvedValue(runtime));
@@ -215,12 +215,12 @@ describe("marketplace plugin detail", () => {
 				changes.push([name, key, value]);
 			}),
 		);
-		await withPage({ start: { kind: "mkt", plugin: marketplace("omp-commit@market") } }, async page => {
+		await withPage({ start: { kind: "mkt", plugin: marketplace("continuum-commit@market") } }, async page => {
 			expect(await page.until("mainBranchProtection")).toContain("true");
 			page.press("down");
 			page.press("space", " ");
 			await Promise.resolve();
-			expect(changes).toEqual([["omp-commit", "mainBranchProtection", false]]);
+			expect(changes).toEqual([["continuum-commit", "mainBranchProtection", false]]);
 		});
 	});
 });

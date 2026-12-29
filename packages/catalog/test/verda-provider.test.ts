@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { verdaModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { verdaModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl, ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 const BASE_URL = "https://inference.verda.com/v1";
 
@@ -70,7 +70,7 @@ describe("Verda provider support", () => {
 	});
 
 	test("live discovery is the project's roster and merges the documented rows", async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-verda-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-verda-"));
 		const calls: Array<{ url: string; authorization: string | null }> = [];
 		const { models } = await resolveProviderModels(
 			{
@@ -93,7 +93,7 @@ describe("Verda provider support", () => {
 	});
 
 	test("a second project key never reads the first project's cached roster", async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-verda-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-verda-"));
 		const cacheDbPath = path.join(tempDir, "shared.db");
 		const projectA = await resolveProviderModels(
 			{ ...verdaModelManagerOptions({ apiKey: "key-a", fetch: rosterFetch(["kimi-k3-1-pro"]) }), cacheDbPath },

@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@oh-my-pi/pi-wire";
+import type { AgentEvent } from "@swcstudio/continuum-wire";
 import type {
 	ManualCompactionEndEvent,
 	ManualCompactionStartEvent,

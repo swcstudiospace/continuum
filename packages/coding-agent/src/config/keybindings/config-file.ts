@@ -6,14 +6,14 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getActiveProfile, getProfileRootDir } from "@oh-my-pi/pi-utils/dirs";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { stringifyYamlConfig } from "@oh-my-pi/pi-utils/yaml-config";
+import { getActiveProfile, getProfileRootDir } from "@swcstudio/continuum-utils/dirs";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { stringifyYamlConfig } from "@swcstudio/continuum-utils/yaml-config";
 import { JSONC, YAML } from "bun";
 import { KEYBINDINGS, type Keybinding } from "./app-keybindings";
 import type { KeyId } from "./key-id";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Action id → the chord or chords the user bound it to (`undefined` keeps the default). */
 export type KeybindingsConfig = Record<string, KeyId | KeyId[] | undefined>;

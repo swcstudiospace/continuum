@@ -19,7 +19,7 @@ import {
 } from "./reactive";
 import { jsx } from "./element";
 import type { JSXNode } from "./types";
-import { type Break, BREAK, each as eachKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each as eachKernel, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A child that is either a node, or a function building it from the narrowed value. */
 type Branch<T> = JSXNode | ((value: T) => JSXNode);

@@ -69,7 +69,7 @@ pub(crate) trait Input: Read {
 	/// side work) for as long as it asks to be called again (see
 	/// [`MuxReader::read_idle`]).
 	fn read_idle(&mut self, buf: &mut [u8], idle: IdleWork<'_>) -> io::Result<usize> {
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(!self.data_ready()? && idle()?) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -137,7 +137,7 @@ pub(crate) trait Source {
 	/// The write-direction ndx codec of this connection.
 	fn ndx_codec(&mut self) -> &mut NdxCodec;
 	/// Opens the source of `ndx` (confined to its root).
-	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)>;
+	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(continuum_vfs::File, continuum_vfs::Metadata)>;
 	/// --remove-source-files after MSG_SUCCESS.
 	fn remove_source(&mut self, ndx: i32, flists: &Flists, dest: Option<(u64, u64)>) -> Result<(), RsyncError>;
 	/// The xattr cache the file list was sent with.
@@ -163,7 +163,7 @@ impl Source for Scanner {
 		Scanner::ndx_codec(self)
 	}
 
-	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)> {
+	fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(continuum_vfs::File, continuum_vfs::Metadata)> {
 		Scanner::open_file(self, ndx, flists)
 	}
 
@@ -365,7 +365,7 @@ impl Sender<'_> {
 			ctx.logger.rprintf(LogCode::Info, b"send_files starting\n");
 		}
 
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			self.drain_peer(src, peer)?;
 			if ctx.inc_recurse {
@@ -498,7 +498,7 @@ impl Sender<'_> {
 			old_total: self.old_total,
 			enabled: ctx.inc_recurse && !self.flists.is_eof(),
 		};
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let wire = self.codec_in.read(&mut input).map_err(RsyncError::from_stream)?;
 			if wire == NDX_DONE {
 				return Ok(std::ops::ControlFlow::Break(Ok(None)));
@@ -602,7 +602,7 @@ impl Sender<'_> {
 
 	/// MSG_SUCCESS (remove-source-files) and MSG_NO_SEND (forwarded) from the peer.
 	fn drain_peer(&mut self, src: &mut dyn Source, peer: &flume::Receiver<Msg>) -> Result<(), RsyncError> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match peer.try_recv() {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match peer.try_recv() {
 			Ok(msg) => {
 			match msg.code {
 				MSG_SUCCESS => self.successful_send(src, &msg.payload)?,
@@ -1010,7 +1010,7 @@ impl Sender<'_> {
 }
 
 /// Size of a device opened for --copy-devices (upstream get_device_size: seek to end).
-fn device_size(file: &mut omp_vfs::File) -> u64 {
+fn device_size(file: &mut continuum_vfs::File) -> u64 {
 	let size = file.seek(SeekFrom::End(0)).unwrap_or(0);
 	let _ = file.seek(SeekFrom::Start(0));
 	size

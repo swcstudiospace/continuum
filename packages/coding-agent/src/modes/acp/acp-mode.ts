@@ -1,7 +1,7 @@
 import * as stream from "node:stream";
 import { inspect } from "node:util";
-import { CLI_NAME, getLogsDir, postmortem } from "@oh-my-pi/pi-utils";
-import { AgentSideConnection, ndJsonStream, type Stream } from "@oh-my-pi/pi-utils/acp";
+import { CLI_NAME, getLogsDir, postmortem } from "@swcstudio/continuum-utils";
+import { AgentSideConnection, ndJsonStream, type Stream } from "@swcstudio/continuum-utils/acp";
 import type { ExtensionUIContext } from "../../extensibility/extensions/types";
 import type { AgentSession } from "../../session/agent-session";
 import { AcpAgent } from "./acp-agent";
@@ -72,7 +72,7 @@ function formatConsoleArgs(args: unknown[]): string {
 
 /** Serves ACP over stdio until the peer disconnects, then awaits session teardown before exit. */
 export async function runAcpMode(createSession: AcpSessionFactory, initialSession?: AgentSession): Promise<void> {
-	// Humans who run `omp acp` by hand see a silent process and assume it is
+	// Humans who run `continuum acp` by hand see a silent process and assume it is
 	// broken (stdout is the JSON-RPC transport, so nothing may be printed
 	// there). When stdin is a TTY no ACP client is attached — say so on stderr
 	// before the transport starts.

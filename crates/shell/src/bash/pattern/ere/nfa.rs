@@ -98,7 +98,7 @@ impl Prog {
 
 		// Post-order numbering (a group lowers to `open body close`).
 		let mut stack: Vec<(Id, bool)> = root.into_iter().map(|r| (r, false)).collect();
-		omp_continuum::unfold(|| match stack.pop() {
+		continuum_kernel::unfold(|| match stack.pop() {
 			Some((id, visited)) => {
 				let node = tnodes[id];
 				if !visited {
@@ -146,7 +146,7 @@ impl Prog {
 
 		// Successors, top-down (glibc's `calc_next` and `link_nfa_nodes`).
 		let mut stack: Vec<(Id, usize)> = root.into_iter().map(|r| (r, end)).collect();
-		omp_continuum::unfold(|| match stack.pop() {
+		continuum_kernel::unfold(|| match stack.pop() {
 			Some((id, next)) => {
 				let node = tnodes[id];
 				let first_or = |child: Option<Id>| child.map_or(next, |child| first[child]);

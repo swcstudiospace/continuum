@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import type { AutocompleteItem } from "../autocomplete/autocomplete";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import type { ExtensionContext, ExtensionFactory } from "../extensibility/extensions";
 import { shouldShowDashboard } from "../ui/apps/autoresearch/model";
 import commandResumeTemplate from "./command-resume.md" with { type: "text" };
@@ -27,7 +27,7 @@ import { createRunExperimentTool } from "./tools/run-experiment";
 import { createUpdateNotesTool } from "./tools/update-notes";
 import type { AutoresearchRuntime, PendingRunSummary } from "./types";
 import type { ExperimentResult } from "./tool-details";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const EXPERIMENT_TOOL_NAMES = ["init_experiment", "run_experiment", "log_experiment", "update_notes"];
 const EXPERIMENT_TOOLS = new Set(EXPERIMENT_TOOL_NAMES);

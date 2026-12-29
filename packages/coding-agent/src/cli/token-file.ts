@@ -4,8 +4,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
-import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import { isEnoent } from "@swcstudio/continuum-utils";
+import { withFileLock } from "@swcstudio/continuum-utils/file-lock";
 import { writeFileAtomically } from "../utils/atomic-file";
 
 /** Read a token file; `null` when it is missing or blank. */

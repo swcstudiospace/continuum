@@ -1,9 +1,9 @@
 /**
- * Unattended `omp browser-relay install` into real Chrome profiles: build the install record Chrome would write for
+ * Unattended `continuum browser-relay install` into real Chrome profiles: build the install record Chrome would write for
  * "Load unpacked", write it with authenticators, and restart the browser it was taken from.
  */
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	type ChromiumBrowser,
 	lastUsedProfile,
@@ -15,7 +15,7 @@ import type { RelayBrowserPreference } from "../../settings";
 import { unpackedExtensionId } from "../extension-files";
 import type { JsonValue } from "./canonical-json";
 import { registerUnpackedExtension } from "./secure-store";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Browser and profile whose preferences an unattended install can update. */
 export interface ChromeInstallTarget {

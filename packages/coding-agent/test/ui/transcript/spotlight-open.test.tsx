@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The Spotlight notice opens its sheet: a notice with an original carries the `spotlight` action and
  * activates its opener; the transcript mounts it after a shaped result's card, and the terminal draws
  * none of it.
  */
 import { describe, expect, it } from "bun:test";
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@swcstudio/continuum-tui";
 import type { SpotlightDetails } from "../../../src/tools/details/spotlight";
 import { SpotlightNotice } from "../../../src/ui/transcript/figures/spotlight";
 import { createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
@@ -60,11 +60,11 @@ describe("transcript Spotlight notices", () => {
 			cwd: "/",
 		});
 		pending.updateResult({ content: [{ type: "text", text: "a\nb" }], details: {} }, false, "c1");
-		expect(find(pending.block.node, "omp.tool.spotlight")).toBeUndefined();
+		expect(find(pending.block.node, "continuum.tool.spotlight")).toBeUndefined();
 		const plain = renderTranscript(ctx);
 
 		pending.updateResult({ content: [{ type: "text", text: "a\nb" }], details: { spotlight: SHAPED } }, false, "c1");
-		expect(find(pending.block.node, "omp.tool.spotlight")).toBeDefined();
+		expect(find(pending.block.node, "continuum.tool.spotlight")).toBeDefined();
 		expect(renderTranscript(ctx)).toEqual(plain);
 	});
 });

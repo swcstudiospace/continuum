@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	DefaultPackageManager,
 	DefaultResourceLoader,
 	createAgentSession as legacyCreateAgentSession,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-coding-agent-shim";
-import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
+} from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-coding-agent-shim";
+import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
 import { useFixtureDirs } from "../helpers/tcodingagen27";
 
 // Issue #4567: subagent-spawning pi extensions hand a `DefaultResourceLoader` to
 // `createAgentSession({ resourceLoader })`; the shim must translate its state (notably
 // `noExtensions`) into SDK options or the subagent re-discovers and reloads its caller.
-const mkTempCwd = useFixtureDirs("omp-legacy-default-resource-loader-");
+const mkTempCwd = useFixtureDirs("continuum-legacy-default-resource-loader-");
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -29,7 +29,7 @@ const disabledDiscovery = (dir: string) => ({
 	noContextFiles: true,
 });
 
-it("DefaultPackageManager.resolve() enumerates configured extension paths through OMP discovery (#5658)", async () => {
+it("DefaultPackageManager.resolve() enumerates configured extension paths through CONTINUUM discovery (#5658)", async () => {
 	const tmp = await mkTempCwd({ "project/configured-extension.ts": "export default function () {}\n" });
 	const cwd = path.join(tmp, "project");
 	const extensionPath = path.join(cwd, "configured-extension.ts");

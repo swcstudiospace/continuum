@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import { type AgentLifecycleApi, AgentLifecycleManager } from "../../registry/agent-lifecycle";
 import {
 	type AgentRef,
@@ -12,7 +12,7 @@ import { type AgentViewSession, hasOpenRun, isAgentViewSession } from "../../ses
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { sameMessageContent, sessionMessagePersistenceKey } from "../../session/turn-persistence";
 import type { InteractiveModeContext } from "../types";
-import { each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Whether a rebuild's own reads of the session already show `event`, the `arrival`-th it emitted. */
 type ShownByRebuild = (event: AgentSessionEvent, arrival: number) => boolean;

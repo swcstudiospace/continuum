@@ -16,7 +16,7 @@ use clap::{
 	builder::{PossibleValue, ValueParser},
 	parser::ValueSource,
 };
-use omp_vfs::{FileType, Metadata, child_path, is_virtual_path, normalize_lexically, parent_path};
+use continuum_vfs::{FileType, Metadata, child_path, is_virtual_path, normalize_lexically, parent_path};
 use thiserror::Error;
 use uucore::{display::Quotable, parser::shortcut_value_parser::ShortcutValueParser};
 
@@ -42,7 +42,7 @@ macro_rules! prompt_yes {
 fn read_yes(host: &mut Host) -> bool {
 	let mut byte = [0u8; 1];
 	let mut first = None;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match host.stdin.read(&mut byte) {
 			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Err(_) => return Some(std::ops::ControlFlow::Break(false)),
@@ -216,7 +216,7 @@ thread_local! {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn is_dataless_directory(path: &Path, metadata: &omp_vfs::Metadata) -> bool {
+pub(super) fn is_dataless_directory(path: &Path, metadata: &continuum_vfs::Metadata) -> bool {
 	metadata.native().is_some_and(|metadata| is_dataless(path, metadata.st_flags()))
 }
 
@@ -261,7 +261,7 @@ pub(super) fn remove_dataless_operand(
 	host: &mut Host,
 	resolved: &Path,
 	path: &Path,
-	metadata: &omp_vfs::Metadata,
+	metadata: &continuum_vfs::Metadata,
 	options: &Options,
 ) -> bool {
 	if !prompt_dir_with_mode(host, path, metadata.permissions().mode() as libc::mode_t, options) {
@@ -510,7 +510,7 @@ fn verify_id(fd: DirFd, id: (u64, u64)) -> std::io::Result<DirFd> {
 	if (info.device(), info.inode()) == id {
 		Ok(fd)
 	} else {
-		Err(omp_vfs::not_a_directory())
+		Err(continuum_vfs::not_a_directory())
 	}
 }
 
@@ -564,7 +564,7 @@ pub fn safe_remove_dir_recursive_impl(
 	// until memory runs out, since descriptors let the walk pass PATH_MAX.
 	let mut ancestors = HashSet::from([(dev, ino)]);
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if host.is_cancelled() {
 			return Some(true);
 		}
@@ -1888,7 +1888,7 @@ mod tests {
 	#[cfg(unix)]
 	#[derive(Debug)]
 	struct FaultFs {
-		native: omp_vfs::BlockingFs,
+		native: continuum_vfs::BlockingFs,
 		path:   std::path::PathBuf,
 		fault:  FsFault,
 		errno:  i32,
@@ -1897,23 +1897,23 @@ mod tests {
 
 	#[cfg(unix)]
 	#[async_trait::async_trait]
-	impl omp_vfs::FileSystem for FaultFs {
-		async fn open(&self, path: &Path, options: &omp_vfs::OpenOptions) -> std::io::Result<omp_vfs::File> {
+	impl continuum_vfs::FileSystem for FaultFs {
+		async fn open(&self, path: &Path, options: &continuum_vfs::OpenOptions) -> std::io::Result<continuum_vfs::File> {
 			self.native.open_with(path, options)
 		}
 
-		async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+		async fn metadata(&self, path: &Path) -> std::io::Result<continuum_vfs::Metadata> {
 			self.native.metadata(path)
 		}
 
-		async fn symlink_metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+		async fn symlink_metadata(&self, path: &Path) -> std::io::Result<continuum_vfs::Metadata> {
 			if path == self.path && matches!(self.fault, FsFault::Lookup) {
 				return Err(std::io::Error::from_raw_os_error(self.errno));
 			}
 			self.native.symlink_metadata(path)
 		}
 
-		async fn read_dir(&self, path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+		async fn read_dir(&self, path: &Path) -> std::io::Result<continuum_vfs::ReadDir> {
 			if path == self.path {
 				match self.fault {
 					FsFault::ReadDir => return Err(std::io::Error::from_raw_os_error(self.errno)),
@@ -1921,7 +1921,7 @@ mod tests {
 						return Err(std::io::Error::from_raw_os_error(self.errno));
 					},
 					FsFault::ReadDirEntry => {
-						return Ok(omp_vfs::ReadDir::from_entries([Err(std::io::Error::from_raw_os_error(self.errno))]));
+						return Ok(continuum_vfs::ReadDir::from_entries([Err(std::io::Error::from_raw_os_error(self.errno))]));
 					},
 					_ => {},
 				}
@@ -1951,14 +1951,14 @@ mod tests {
 		errno: i32,
 	) -> (i32, String) {
 		let provider = FaultFs {
-			native: omp_vfs::BlockingFs::native(),
+			native: continuum_vfs::BlockingFs::native(),
 			path: cwd.join(path),
 			fault,
 			errno,
 			probed: AtomicBool::new(false),
 		};
 		let (mut host, capture) = Host::for_test(Rm::NAME, stdin, cwd);
-		host.set_test_filesystem(omp_vfs::Fs::new(std::sync::Arc::new(provider)).blocking());
+		host.set_test_filesystem(continuum_vfs::Fs::new(std::sync::Arc::new(provider)).blocking());
 		let code = Rm::try_parse_from(std::iter::once("rm").chain(args.iter().copied()))
 			.unwrap()
 			.run(&mut host);
@@ -2131,7 +2131,7 @@ mod tests {
 	/// Isolate process-wide resource limits from the other libtest threads.
 	#[cfg(target_os = "linux")]
 	fn own_process() -> bool {
-		const OWN_PROCESS: &str = "OMP_BUILTINS_RM_TEST_OWN_PROCESS";
+		const OWN_PROCESS: &str = "CONTINUUM_BUILTINS_RM_TEST_OWN_PROCESS";
 		let current = std::thread::current();
 		let test = current
 			.name()
@@ -2297,14 +2297,14 @@ mod tests {
 		// or follow the link; rm must reject a successful open by identity.
 		let open_error = if replacement == "symlink" {
 			match DirFd::open(&other, SymlinkBehavior::NoFollow) {
-				Ok(_) => omp_vfs::not_a_directory(),
+				Ok(_) => continuum_vfs::not_a_directory(),
 				Err(error) => {
 					assert!(matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)), "{error}");
 					error
 				},
 			}
 		} else {
-			omp_vfs::not_a_directory()
+			continuum_vfs::not_a_directory()
 		};
 		let ignored = flags == "-rf" && open_error.raw_os_error() == Some(libc::ENOTDIR);
 		let (mut host, capture) = Host::for_test(Rm::NAME, "", cwd.path());

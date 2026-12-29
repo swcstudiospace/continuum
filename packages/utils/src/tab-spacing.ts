@@ -1,11 +1,11 @@
 /**
  * Default tab width (display / tab expansion) and per-file width from `.editorconfig`.
- * Mirrors former `omp-natives` `indent` + `text` default-tab-width behavior (no N-API).
+ * Mirrors former `continuum-natives` `indent` + `text` default-tab-width behavior (no N-API).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isFsError } from "./fs-error";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const MIN_TAB_WIDTH = 1;
 export const MAX_TAB_WIDTH = 16;

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamOllama } from "@oh-my-pi/pi-ai/providers/ollama";
-import type { Context, Model } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamOllama } from "@swcstudio/continuum-ai/providers/ollama";
+import type { Context, Model } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 import { modelFixture, ndjson, userContext } from "./helpers/uai9";
 
 const model: Model<"ollama-chat"> = modelFixture({

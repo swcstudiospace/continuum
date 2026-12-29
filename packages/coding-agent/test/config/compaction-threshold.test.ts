@@ -2,22 +2,22 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getProjectAgentDir } from "@oh-my-pi/pi-utils";
+import { resolveThresholdTokens } from "@swcstudio/continuum-agent-core/compaction";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getProjectAgentDir } from "@swcstudio/continuum-utils";
 import {
 	matchModelCompactionThreshold,
 	parseCompactionPointInput,
 	validateAgentCompactionThresholdOverrides as validate,
-} from "@oh-my-pi/pi-coding-agent/config/compaction-threshold";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgCompactionModelThresholds as modelThresholds } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+} from "@swcstudio/continuum-coding-agent/config/compaction-threshold";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgCompactionModelThresholds as modelThresholds } from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	resolveModelCompactionSettings as resolve,
 	setModelCompactionPoint as setPoint,
-} from "@oh-my-pi/pi-coding-agent/session/model-compaction-threshold";
-import { compactionThresholdSettings, createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { cfgTaskAgentCompactionThresholdOverrides as agentOverrides } from "@oh-my-pi/pi-coding-agent/task/settings";
+} from "@swcstudio/continuum-coding-agent/session/model-compaction-threshold";
+import { compactionThresholdSettings, createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
+import { cfgTaskAgentCompactionThresholdOverrides as agentOverrides } from "@swcstudio/continuum-coding-agent/task/settings";
 
 const OVERRIDES = "task.agentCompactionThresholdOverrides";
 const tiers = { standard: 272_000, extended: 1_050_000 };
@@ -27,7 +27,7 @@ const terra = (contextWindow: number, extra: object = {}) =>
 const overridesYaml = (value: unknown) => JSON.stringify({ task: { agentCompactionThresholdOverrides: value } });
 
 async function withConfigDirs(run: (dirs: { root: string; agentDir: string; cwd: string }) => Promise<void>) {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-compaction-threshold-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-compaction-threshold-"));
 	const agentDir = path.join(root, "agent");
 	const cwd = path.join(root, "project");
 	await fs.mkdir(agentDir, { recursive: true });

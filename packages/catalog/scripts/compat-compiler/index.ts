@@ -13,7 +13,7 @@ import { compileCascade } from "./compile-cascade";
 import { compileEndpointTypes, compileProviders } from "./compile-providers";
 import { compileTaxonomy } from "./compile-taxonomy";
 import { CompatCompileError } from "./kdl-reader";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export { CompatCompileError } from "./kdl-reader";
 

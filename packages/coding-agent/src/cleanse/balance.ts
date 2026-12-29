@@ -1,5 +1,5 @@
 import type { CleanseDiagnostic, CleanseFileIssues, CleanseSeverity } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SEVERITY_WEIGHT: Record<CleanseSeverity, number> = {
 	error: 5,

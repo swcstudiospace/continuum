@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
 // Exercise the published formatter subpath that existing extensions still import.
-import { formatKey, kbdKeys, setKeyHintPlatform } from "@oh-my-pi/pi-coding-agent/ui/keys/format";
+import { formatKey, kbdKeys, setKeyHintPlatform } from "@swcstudio/continuum-coding-agent/ui/keys/format";
 import {
 	actionHintSpans,
 	actionKey,
@@ -13,13 +13,13 @@ import {
 	formatTooltipKey,
 	keyHintSpans,
 	keyLabel,
-} from "@oh-my-pi/pi-coding-agent/ui/keys/hints";
-import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
-import { loadThemeJsonSync, loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatKeyCaps, formatKeys, formatKeyTwice, keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
-import { ThemeSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
-import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
+} from "@swcstudio/continuum-coding-agent/ui/keys/hints";
+import type { SymbolPreset } from "@swcstudio/continuum-tui/theme/schema";
+import { loadThemeJsonSync, loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatKeyCaps, formatKeys, formatKeyTwice, keyStyleOf } from "@swcstudio/continuum-tui/theme/keys";
+import { ThemeSymbols } from "@swcstudio/continuum-tui/theme/symbols";
+import { createTheme } from "@swcstudio/continuum-tui/theme/theme";
 
 const original = currentTheme();
 const usePreset = (preset: SymbolPreset): void => setCurrentTheme(loadThemeSync("dark", { symbolPreset: preset }));

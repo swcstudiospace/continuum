@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as vm from "node:vm";
-import type { Api, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Api, ImageContent, Model } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import { JAVASCRIPT_PRELUDE_SOURCE } from "../../src/eval/js/shared/prelude";
@@ -218,7 +218,7 @@ describe("eval judge() bridge", () => {
 	});
 
 	it("passes local and embedded images to vision chat as real image blocks", async () => {
-		using tempDir = TempDir.createSync("omp-eval-judge-image-");
+		using tempDir = TempDir.createSync("continuum-eval-judge-image-");
 		await Bun.write(tempDir.join("local.png"), Buffer.from(IMAGE_ONE.data, "base64"));
 		const embeddedImage: ImageContent = { ...IMAGE_TWO, detail: "original" };
 		const { prompts } = captureCompletions("tests: yes");
@@ -248,7 +248,7 @@ describe("eval judge() bridge", () => {
 			error: "invalid judgment image source",
 		},
 	])("rejects without network calls when $name", async ({ vision, images, error }) => {
-		using tempDir = TempDir.createSync("omp-eval-judge-bad-image-");
+		using tempDir = TempDir.createSync("continuum-eval-judge-bad-image-");
 		await Bun.write(tempDir.join("broken.png"), "not an image");
 		const complete = vi.spyOn(ai, "completeSimple").mockResolvedValue(reply("tests: yes"));
 		const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network request"));
@@ -305,7 +305,7 @@ describe("eval js judge() prelude", () => {
 	it("awaits to the structured answers and forwards image options to the bridge", async () => {
 		const calls: Array<{ name: string; args: unknown }> = [];
 		const sandbox: Record<string, unknown> = {
-			__omp_call_tool__: async (name: string, args: unknown) => {
+			__continuum_call_tool__: async (name: string, args: unknown) => {
 				calls.push({ name, args });
 				if (name === "__judge__") return { answers: { ok: { type: "bool", bool: 1 } }, model: "p/smol" };
 				throw new Error(`unexpected bridge call ${name}`);

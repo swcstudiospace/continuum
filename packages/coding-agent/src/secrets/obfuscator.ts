@@ -1,5 +1,5 @@
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { buildLiteralDetector, compileLiteralTest } from "@oh-my-pi/pi-utils/regex/literal-test";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import { buildLiteralDetector, compileLiteralTest } from "@swcstudio/continuum-utils/regex/literal-test";
 import { SECRET_ID_RE } from "./id";
 import { isReservedWireReferenceBase } from "../atoms/wire-reference";
 import {
@@ -54,7 +54,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types

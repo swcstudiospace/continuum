@@ -27,7 +27,7 @@ function localDayBefore(base: Date, daysAgo: number): string {
 
 /** Runs a short-lived process that logs one record into `logsDir` and closes its sink; returns its pid. */
 async function runInvocation(logsDir: string): Promise<number> {
-	const probePath = path.join(await tempDir("omp-logger-probe-"), "probe.ts");
+	const probePath = path.join(await tempDir("continuum-logger-probe-"), "probe.ts");
 	await Bun.write(
 		probePath,
 		`import { info, setTransports } from ${JSON.stringify(loggerModuleUrl)};
@@ -49,28 +49,28 @@ async function writeAged(logsDir: string, name: string, mtimeSec?: number): Prom
 
 describe("multiprocess file logging", () => {
 	it("prunes completed PID namespaces across short-lived invocations", async () => {
-		const logsDir = await tempDir("omp-logger-retention-");
+		const logsDir = await tempDir("continuum-logger-retention-");
 		// macOS process identifiers are far below these values, so the fixtures are deterministically completed
 		// rather than briefly lingering as zombies.
 		const exitedPids = [9_000_001, 9_000_002];
 		const seedPid = await runInvocation(logsDir);
 		const seedDate = (await fs.readdir(logsDir))
 			.find(name => name.endsWith(`.${seedPid}.log`))
-			?.match(/^omp\.(\d{4}-\d{2}-\d{2})\./)?.[1];
+			?.match(/^continuum\.(\d{4}-\d{2}-\d{2})\./)?.[1];
 		if (!seedDate) throw new Error("probe did not create a dated log");
 		const baseDate = new Date(`${seedDate}T12:00:00`);
 		const retainedNames: string[] = [];
 		const expiredNames: string[] = [];
 		for (const pid of exitedPids) {
 			for (let daysAgo = -1; daysAgo <= 5; daysAgo++) {
-				const name = `omp.${localDayBefore(baseDate, daysAgo)}.${pid}.log`;
+				const name = `continuum.${localDayBefore(baseDate, daysAgo)}.${pid}.log`;
 				await writeAged(logsDir, name, 2);
 				(daysAgo > 0 && daysAgo < 5 ? retainedNames : expiredNames).push(name);
 			}
-			const rolloverName = `omp.${localDayBefore(baseDate, 0)}.${pid}.log.1`;
+			const rolloverName = `continuum.${localDayBefore(baseDate, 0)}.${pid}.log.1`;
 			await writeAged(logsDir, rolloverName, 2);
 			retainedNames.push(rolloverName);
-			await Bun.write(path.join(logsDir, `.omp.${pid}-audit.json`), "{}");
+			await Bun.write(path.join(logsDir, `.continuum.${pid}-audit.json`), "{}");
 		}
 
 		await runInvocation(logsDir);
@@ -86,23 +86,23 @@ describe("multiprocess file logging", () => {
 	});
 
 	it("ages out legacy shared daily logs and hash-named audits past the retention window", async () => {
-		const logsDir = await tempDir("omp-logger-legacy-");
+		const logsDir = await tempDir("continuum-logger-legacy-");
 		const day = (daysAgo: number) => localDayBefore(new Date(), daysAgo);
 		const expired = [
-			`omp.${day(30)}.log`,
-			`omp.${day(30)}.log.1`,
-			`omp.${day(30)}.log.gz`,
-			`omp.${day(30)}.log.2.gz`,
+			`continuum.${day(30)}.log`,
+			`continuum.${day(30)}.log.1`,
+			`continuum.${day(30)}.log.gz`,
+			`continuum.${day(30)}.log.2.gz`,
 		];
 		const expiredAudit = ".0123456789abcdef0123456789abcdef01234567-audit.json";
 		const retained = [
-			`omp.${day(1)}.log`,
-			`omp.${day(1)}.log.gz`,
+			`continuum.${day(1)}.log`,
+			`continuum.${day(1)}.log.gz`,
 			".fedcba9876543210-audit.json",
-			`omp.${day(0)}.${process.pid}.log`,
-			`omp.${day(0)}.${process.pid}.log.1`,
-			`omp.${day(30)}.${process.pid}.log`,
-			`.omp.${process.pid}-audit.json`,
+			`continuum.${day(0)}.${process.pid}.log`,
+			`continuum.${day(0)}.${process.pid}.log.1`,
+			`continuum.${day(30)}.${process.pid}.log`,
+			`.continuum.${process.pid}-audit.json`,
 		];
 		for (const name of [...expired, ...retained]) await writeAged(logsDir, name);
 		await writeAged(logsDir, expiredAudit, (Date.now() - 30 * 24 * 60 * 60 * 1000) / 1000);

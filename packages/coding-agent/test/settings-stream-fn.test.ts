@@ -1,32 +1,32 @@
 import { describe, expect, it } from "bun:test";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
 import {
 	type AssistantMessage,
 	type Context,
 	type Model,
 	type SimpleStreamOptions,
 	streamSimple,
-} from "@oh-my-pi/pi-ai";
-import { AuthGatewayTunnel, AuthGatewayTunnelSocket } from "@oh-my-pi/pi-ai/auth-gateway";
-import { isContextOverflow } from "@oh-my-pi/pi-ai/error";
-import { TUNNEL_MIN_BUN_VERSION, TUNNEL_SUBPROTOCOL } from "@oh-my-pi/pi-ai/providers/delta-tunnel-frame";
-import { configureProviderStoreResponses } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { bindEffects } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-ai";
+import { AuthGatewayTunnel, AuthGatewayTunnelSocket } from "@swcstudio/continuum-ai/auth-gateway";
+import { isContextOverflow } from "@swcstudio/continuum-ai/error";
+import { TUNNEL_MIN_BUN_VERSION, TUNNEL_SUBPROTOCOL } from "@swcstudio/continuum-ai/providers/delta-tunnel-frame";
+import { configureProviderStoreResponses } from "@swcstudio/continuum-ai/providers/openai-responses-state";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { bindEffects } from "@swcstudio/continuum-coding-agent/config/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	cfgProvidersKimiApiFormat,
 	cfgProvidersMuseCodeStoreResponses,
 	cfgThinkingBudgetsLow,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
+} from "@swcstudio/continuum-coding-agent/session/settings";
 import {
 	createSettingsAwareStreamFn,
 	resolveWebsocketPreference,
-} from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
+} from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
 
 /** Settings whose global (persisted) layer holds `storeResponses`; a runtime override would outrank the env var. */
 function persistedStore(value: boolean | undefined): Settings {
@@ -444,9 +444,9 @@ describe("createSettingsAwareStreamFn", () => {
 			env: string | undefined,
 			send: (options: SimpleStreamOptions) => Promise<unknown>,
 		): Promise<unknown> {
-			const previous = process.env.PI_MUSE_STORE_RESPONSES;
-			if (env === undefined) delete process.env.PI_MUSE_STORE_RESPONSES;
-			else process.env.PI_MUSE_STORE_RESPONSES = env;
+			const previous = process.env.CONTINUUM_MUSE_STORE_RESPONSES;
+			if (env === undefined) delete process.env.CONTINUUM_MUSE_STORE_RESPONSES;
+			else process.env.CONTINUUM_MUSE_STORE_RESPONSES = env;
 			try {
 				const bodies: Array<Record<string, unknown>> = [];
 				const fetch = (async (_url: unknown, init?: RequestInit) => {
@@ -456,8 +456,8 @@ describe("createSettingsAwareStreamFn", () => {
 				await send({ apiKey: museCredential, fetch });
 				return bodies[0]?.store;
 			} finally {
-				if (previous === undefined) delete process.env.PI_MUSE_STORE_RESPONSES;
-				else process.env.PI_MUSE_STORE_RESPONSES = previous;
+				if (previous === undefined) delete process.env.CONTINUUM_MUSE_STORE_RESPONSES;
+				else process.env.CONTINUUM_MUSE_STORE_RESPONSES = previous;
 			}
 		}
 
@@ -470,7 +470,7 @@ describe("createSettingsAwareStreamFn", () => {
 		it.each([
 			["stays off by default", undefined, undefined, false],
 			["stores when the setting is on", true, undefined, true],
-			["lets PI_MUSE_STORE_RESPONSES=1 override the setting", false, "1", true],
+			["lets CONTINUUM_MUSE_STORE_RESPONSES=1 override the setting", false, "1", true],
 		] as const)("%s", async (_label, stored, env, expected) => {
 			expect(await wireStore(env, viaSession(persistedStore(stored), museModel))).toBe(expected);
 		});

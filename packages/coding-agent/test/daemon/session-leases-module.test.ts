@@ -1,6 +1,6 @@
 import { expect, it, setSystemTime } from "bun:test";
 import { setImmediate } from "node:timers/promises";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "../helpers/rejection";
 import type { ModuleClient, ModuleContext, ModuleTunnel } from "../../src/daemon/module";
 import { SessionLeasesModule } from "../../src/daemon/modules/session-leases";
@@ -368,7 +368,7 @@ it("keeps a lost connection's claims for its live process alone until the grace 
 });
 
 it("hands live claims to the next daemon image for their process to take back, once", async () => {
-	using dir = TempDir.createSync("omp-session-leases-");
+	using dir = TempDir.createSync("continuum-session-leases-");
 	const context = { stateDir: dir.path() } as ModuleContext;
 	const before = fixture();
 	await before.module.init(context);

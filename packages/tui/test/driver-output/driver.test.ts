@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { InputEvent, TerminalCapabilities, TerminalDriver } from "@oh-my-pi/pi-tui/driver/contract";
-import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
-import type { ScreenSwitch, TerminalIdentity, TerminalInput, TerminalPort } from "@oh-my-pi/pi-tui/driver/io";
-import { ALT_LEAVE, AUTOWRAP_ON, CURSOR_SHOW, STREAM_RESET } from "@oh-my-pi/pi-tui/driver/output/ansi";
-import { streamSink, type StreamSink } from "@oh-my-pi/pi-tui/driver/output/sink";
-import { jamoWidth, setJamoWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { InputEvent, TerminalCapabilities, TerminalDriver } from "@swcstudio/continuum-tui/driver/contract";
+import { createTerminalDriver } from "@swcstudio/continuum-tui/driver/index";
+import type { ScreenSwitch, TerminalIdentity, TerminalInput, TerminalPort } from "@swcstudio/continuum-tui/driver/io";
+import { ALT_LEAVE, AUTOWRAP_ON, CURSOR_SHOW, STREAM_RESET } from "@swcstudio/continuum-tui/driver/output/ansi";
+import { streamSink, type StreamSink } from "@swcstudio/continuum-tui/driver/output/sink";
+import { jamoWidth, setJamoWidth } from "@swcstudio/continuum-tui/text/width";
 import { KittyTerminal } from "kitty-vt-wasm";
 
 import { terminalCapabilities } from "../helpers/Utui1";
@@ -329,9 +329,14 @@ describe("createTerminalDriver terminal quirks", () => {
 		};
 		const replays: Record<string, boolean | undefined> = {};
 		for (const [name, [identity, env]] of Object.entries(cases)) {
-			const { driver } = await setup(identity, {}, { ...env, PI_TUI_RESIZE_SCROLLBACK: "rebuild" }, driver => {
-				driver.onReplay(() => {});
-			});
+			const { driver } = await setup(
+				identity,
+				{},
+				{ ...env, CONTINUUM_TUI_RESIZE_SCROLLBACK: "rebuild" },
+				driver => {
+					driver.onReplay(() => {});
+				},
+			);
 
 			replays[name] = driver.replaysOnResize?.();
 			await driver.stop();

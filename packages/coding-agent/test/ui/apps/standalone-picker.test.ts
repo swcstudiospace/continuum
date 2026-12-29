@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { TspPickerAction, TspPickerItem } from "@oh-my-pi/pi-wire";
+import type { TspPickerAction, TspPickerItem } from "@swcstudio/continuum-wire";
 import { nativeShell } from "../../helpers/native-shell";
-import { isUiNode } from "@oh-my-pi/pi-tui";
+import { isUiNode } from "@swcstudio/continuum-tui";
 import { firstOfKind } from "../../../src/modes/controllers/selector-views";
 import { StandaloneSelect, StandaloneSelectModel } from "../../../src/ui/apps";
 

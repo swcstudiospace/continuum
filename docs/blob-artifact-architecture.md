@@ -47,7 +47,7 @@ Artifact types live in this directory:
 - subagent output files: `<outputId>.md` (for `agent://`), directly in the session directory
 - subagent session JSONL sidecars: `<outputId>.jsonl` when task execution receives an artifacts directory
 
-The spill root is `resolveLocalRoot()`: `<session-dir>/local`, except that Windows paths of 180+ characters fall back to `$TMPDIR/omp-local/<sessionId>`. A session without a session file (`--no-session`) spills to `$TMPDIR/omp-local/<sessionId>` on disk; there are no in-memory artifacts.
+The spill root is `resolveLocalRoot()`: `<session-dir>/local`, except that Windows paths of 180+ characters fall back to `$TMPDIR/continuum-local/<sessionId>`. A session without a session file (`--no-session`) spills to `$TMPDIR/continuum-local/<sessionId>` on disk; there are no in-memory artifacts.
 
 Subagents adopt the parent `ArtifactManager`; parent and subagent tree share one `local://` root and one numeric spill ID space.
 
@@ -83,7 +83,7 @@ Spills are ordinary `local://` files: writable, listed, and completed like any o
 
 ### Agent output IDs (`agent://`)
 
-`AgentOutputManager` allocates IDs from the requested name, cleaned to `A-Za-z0-9_-` (a name that cleans to nothing gets a generated one), used as is the first time and suffixed (`-2`, `-3`, …) only when repeated; repeats are found without regard to letter case. Nested outputs use a dot-qualified parent prefix (for example `Parent.Child`). Initialization scans both `.md` outputs and `.jsonl` child-session files so resume cannot clobber either; a nested manager scans the folder of its parent's children (the parent's session file without `.jsonl`). The advisor transcript stem and pinned-HUD toggle sentinel are reserved, and for an ID without a parent prefix so is each fixed entry of the session folder (`local`, `btw-history`, `annotation-drafts`, `blobs`, `changes`, `mcp`, `url-search`, listed in `session/artifacts-dir-entries.ts`). An ID without a parent prefix also never takes a Windows device name such as `CON` or `NUL`, in any letter case (`isWindowsReservedBasename` in `@oh-my-pi/pi-utils`); such a request gets a numbered ID such as `CON-2`.
+`AgentOutputManager` allocates IDs from the requested name, cleaned to `A-Za-z0-9_-` (a name that cleans to nothing gets a generated one), used as is the first time and suffixed (`-2`, `-3`, …) only when repeated; repeats are found without regard to letter case. Nested outputs use a dot-qualified parent prefix (for example `Parent.Child`). Initialization scans both `.md` outputs and `.jsonl` child-session files so resume cannot clobber either; a nested manager scans the folder of its parent's children (the parent's session file without `.jsonl`). The advisor transcript stem and pinned-HUD toggle sentinel are reserved, and for an ID without a parent prefix so is each fixed entry of the session folder (`local`, `btw-history`, `annotation-drafts`, `blobs`, `changes`, `mcp`, `url-search`, listed in `session/artifacts-dir-entries.ts`). An ID without a parent prefix also never takes a Windows device name such as `CON` or `NUL`, in any letter case (`isWindowsReservedBasename` in `@swcstudio/continuum-utils`); such a request gets a numbered ID such as `CON-2`.
 
 ## Persistence dataflow
 
@@ -240,7 +240,7 @@ When the destination artifact directory already exists — for example, a sessio
 | Spill file not found (`local://<id>.log`)                 | Throws `Local file not found`                                                                            |
 | Whole `local://` resolution exceeds 1 MiB                 | Returns a notice; `locate`-based reads and search remain available                                       |
 | OutputSink artifact writer init fails                     | Continues with bounded in-memory output only                                                             |
-| Session without a session file (`saveArtifact`)           | Spills to `$TMPDIR/omp-local/<sessionId>` on disk                                                        |
+| Session without a session file (`saveArtifact`)           | Spills to `$TMPDIR/continuum-local/<sessionId>` on disk                                                        |
 | Artifact directory already exists at the move destination | Directories merged; an entry whose name or artifact id is taken stays at the source and is logged (warn) |
 
 ## Binary blob externalization vs text-output artifacts

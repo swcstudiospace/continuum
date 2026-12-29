@@ -1,11 +1,11 @@
 /**
- * CLI handler for `omp debug <action> <pid>`: run a debug action on a live omp
+ * CLI handler for `continuum debug <action> <pid>`: run a debug action on a live continuum
  * process through the SIGUSR2 file protocol (`../debug/debug-request`).
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, isPidAlive } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { isEnoent, isPidAlive } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import {
 	type DebugAction,
 	type DebugResult,
@@ -17,13 +17,13 @@ import {
 	validateProfileSeconds,
 } from "../debug/debug-request";
 import { writeFileAtomically } from "../utils/atomic-file";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Wait for a non-profile action, and beyond the window for `profile`, when `--timeout` is not given. */
 const DEFAULT_TIMEOUT_SECONDS = 60;
 const POLL_MS = 100;
 
-/** Parsed `omp debug` invocation. */
+/** Parsed `continuum debug` invocation. */
 export interface DebugCommandArgs {
 	action: DebugAction;
 	pid: string | undefined;
@@ -32,7 +32,7 @@ export interface DebugCommandArgs {
 	json: boolean;
 }
 
-/** Run `omp debug`; failures print to stderr and set exit code 1. */
+/** Run `continuum debug`; failures print to stderr and set exit code 1. */
 export async function runDebugCommand(args: DebugCommandArgs): Promise<void> {
 	try {
 		const result = await requestDebugAction(args);
@@ -52,7 +52,7 @@ export async function runDebugCommand(args: DebugCommandArgs): Promise<void> {
 
 /**
  * Write the request, signal `pid`, and wait for its result; throws on a bad target or timeout.
- * `pid` is signalled only when it advertises the handler (`checkDebugTarget`); `dir` defaults to `~/.omp/debug`.
+ * `pid` is signalled only when it advertises the handler (`checkDebugTarget`); `dir` defaults to `~/.continuum/debug`.
  */
 export async function requestDebugAction(args: DebugCommandArgs, dir?: string): Promise<DebugResult> {
 	const pid = Number(args.pid);

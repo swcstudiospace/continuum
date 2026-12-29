@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
 import { HookEditor } from "../../../../src/ui/overlays/panels/hook-dialogs";
 import { nativeShell } from "../../../helpers/native-shell";

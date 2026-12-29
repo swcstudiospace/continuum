@@ -4,25 +4,28 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CustomEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/client";
-import { type CalledToolResult, shapeCalledTool } from "@oh-my-pi/pi-coding-agent/spotlight/index";
-import { SpotlightExperiment, type SpotlightExperimentOptions } from "@oh-my-pi/pi-coding-agent/spotlight/session";
-import { readArtifactText } from "@oh-my-pi/pi-coding-agent/spotlight/sink";
-import { SPOTLIGHT_ENTRY } from "@oh-my-pi/pi-coding-agent/spotlight/types";
-import { StencilCredential } from "@oh-my-pi/pi-coding-agent/stencil/credential";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { ToolSecretBoundary } from "@oh-my-pi/pi-coding-agent/tools/context";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { WebSearchTool } from "@oh-my-pi/pi-coding-agent/web/search";
-import * as provider from "@oh-my-pi/pi-coding-agent/web/search/provider";
-import type { SearchResponse } from "@oh-my-pi/pi-coding-agent/web/search/types";
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CustomEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SpotlightClient } from "@swcstudio/continuum-coding-agent/spotlight/client";
+import { type CalledToolResult, shapeCalledTool } from "@swcstudio/continuum-coding-agent/spotlight/index";
+import {
+	SpotlightExperiment,
+	type SpotlightExperimentOptions,
+} from "@swcstudio/continuum-coding-agent/spotlight/session";
+import { readArtifactText } from "@swcstudio/continuum-coding-agent/spotlight/sink";
+import { SPOTLIGHT_ENTRY } from "@swcstudio/continuum-coding-agent/spotlight/types";
+import { StencilCredential } from "@swcstudio/continuum-coding-agent/stencil/credential";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { ToolSecretBoundary } from "@swcstudio/continuum-coding-agent/tools/context";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { WebSearchTool } from "@swcstudio/continuum-coding-agent/web/search";
+import * as provider from "@swcstudio/continuum-coding-agent/web/search/provider";
+import type { SearchResponse } from "@swcstudio/continuum-coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 import { asGlobalFetch } from "../../helpers/fetch-mock";
 import { rejectionOf } from "../../helpers/rejection";

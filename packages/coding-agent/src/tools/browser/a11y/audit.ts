@@ -1,6 +1,6 @@
 import type { Frame, Page } from "puppeteer-core";
 import axeSource from "axe-core/axe.min.js" with { type: "text" };
-import { each, eachAsync, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options accepted by the browser accessibility audit helper. */
 export interface BrowserA11yOptions {

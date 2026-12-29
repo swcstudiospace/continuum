@@ -1,10 +1,10 @@
 import { afterEach, expect, it } from "bun:test";
-import { BROKER_CALLBACK_PORT_ENV } from "@oh-my-pi/pi-ai/registry/engine/oauth-code";
-import { remoteLoginSshArgs, runAuthBrokerCommand } from "@oh-my-pi/pi-coding-agent/cli/auth-broker-cli";
+import { BROKER_CALLBACK_PORT_ENV } from "@swcstudio/continuum-ai/registry/engine/oauth-code";
+import { remoteLoginSshArgs, runAuthBrokerCommand } from "@swcstudio/continuum-coding-agent/cli/auth-broker-cli";
 import { captureStdout } from "./helpers/t-coding-agen-41";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
-const env = "PI_ANTHROPIC_OAUTH_CALLBACK_PORT";
+const env = "CONTINUUM_ANTHROPIC_OAUTH_CALLBACK_PORT";
 const original = process.env[env];
 afterEach(() => restoreEnvValue(env, original));
 

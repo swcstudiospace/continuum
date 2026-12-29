@@ -14,9 +14,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { type GeneratedProvider, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { type Api, type Model, modelKind } from "@oh-my-pi/pi-catalog/types";
+import { roleDefaultModels } from "@swcstudio/continuum-catalog/compat/behavior";
+import { type GeneratedProvider, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { type Api, type Model, modelKind } from "@swcstudio/continuum-catalog/types";
 import {
 	expandTilde,
 	getAgentDbPath,
@@ -31,9 +31,9 @@ import {
 	MAIN_CONFIG_FILENAMES,
 	pathIsWithinLexical,
 	procmgr,
-} from "@oh-my-pi/pi-utils";
-import { pollFile } from "@oh-my-pi/pi-natives/file-poll";
-import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+} from "@swcstudio/continuum-utils";
+import { pollFile } from "@swcstudio/continuum-natives/file-poll";
+import { withFileLock } from "@swcstudio/continuum-utils/file-lock";
 import { JSONC, YAML } from "bun";
 import { configOverlayPaths, readConfigOverlay } from "./config-overlays";
 import { invalidate as invalidateCapabilityFsCache } from "../capability/fs";
@@ -44,7 +44,7 @@ import { AgentStorage, type AgentStorageApi } from "../session/agent-storage";
 import { type CompactionMethod, DEFAULT_COMPACTION_METHOD_ORDER } from "../session/compaction";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { isRegisteredSearchEngine } from "../web/search/provider";
-import { stringifyYamlConfig } from "@oh-my-pi/pi-utils/yaml-config";
+import { stringifyYamlConfig } from "@swcstudio/continuum-utils/yaml-config";
 import { reconcileYamlConfig } from "./yaml-reconcile";
 import {
 	type AnySetting,
@@ -83,7 +83,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -497,7 +497,7 @@ function settingsGroupOnlyPrefixes(): Readonly<Record<string, true>> {
 /**
  * Drop entries from capability-provided project settings whose non-object
  * value would shadow an entire settings group. A leaf like `"tui": "fullscreen"`
- * would deep-merge over omp's `tui` group, silently replacing every `tui.*`
+ * would deep-merge over continuum's `tui` group, silently replacing every `tui.*`
  * setting for sessions rooted in that project. Values at schema leaves,
  * unknown keys, and well-formed nested objects pass through unchanged.
  */
@@ -909,9 +909,9 @@ export class Settings {
 	#configFiles: string[] = [];
 	/** Global settings from config.yml/config.yaml */
 	#global: RawSettings = {};
-	/** Project settings from .omp/config.yml etc */
+	/** Project settings from .continuum/config.yml etc */
 	#project: RawSettings = {};
-	/** Last successfully loaded native .omp/config.yml contents. */
+	/** Last successfully loaded native .continuum/config.yml contents. */
 	#projectFileSettings: RawSettings = {};
 	/** Logical config paths whose malformed targets were moved aside. */
 	#quarantinedYamlTargets = new Map<string, string>();
@@ -1820,7 +1820,7 @@ export class Settings {
 		this.#syncConfigPolls();
 	}
 
-	/** Drain debounced writes before journals and their workspace are handed to `omp mv`. */
+	/** Drain debounced writes before journals and their workspace are handed to `continuum mv`. */
 	async freezeProjectWrites(): Promise<void> {
 		this.#projectWritesFrozen = true;
 		try {
@@ -2066,7 +2066,7 @@ export class Settings {
 
 	/**
 	 * Keeps, in a re-read layer `fresh`, the value the `live` layer holds for each setting whose new
-	 * on-disk value this build cannot read (an enum value a newer omp added, a wrong type) while its
+	 * on-disk value this build cannot read (an enum value a newer continuum added, a wrong type) while its
 	 * old value was readable. Reading an unreadable value falls back to the default, so a config
 	 * written for another version would otherwise move a running session to a value neither config
 	 * chose — and rebuild every tool description and prompt derived from it, losing the session's
@@ -2111,7 +2111,7 @@ export class Settings {
 
 	/**
 	 * Re-scope this instance to a new working directory *in place*: reload the
-	 * project layer (`.omp/config.yml` etc.) from `cwd`, re-resolve
+	 * project layer (`.continuum/config.yml` etc.) from `cwd`, re-resolve
 	 * path-scoped settings against it, and notify listeners (and process-wide
 	 * effects: theme, symbols, …) of every value the new scope changes. Global
 	 * settings and runtime overrides are preserved.
@@ -2244,7 +2244,7 @@ export class Settings {
 	}
 
 	/**
-	 * Raw project settings layer (`.omp/config.yml`, `.omp/settings.json`),
+	 * Raw project settings layer (`.continuum/config.yml`, `.continuum/settings.json`),
 	 * deep-cloned. Companion to {@link getGlobalSettings} for the legacy
 	 * pi `SettingsManager` shim's `getProjectSettings()`; an {@link overlay}
 	 * likewise reports its parent's layer under its own.
@@ -2281,7 +2281,7 @@ export class Settings {
 	/**
 	 * Provenance of the effective `extensions` array for extension-root
 	 * sub-discovery. `"project"` only when a project settings provider owns it
-	 * (`.omp/config.yml` or `.omp/settings.json`, both merged into the project
+	 * (`.continuum/config.yml` or `.continuum/settings.json`, both merged into the project
 	 * layer) and no higher user-level layer (a `--config` overlay or a runtime
 	 * override) replaces it; otherwise `"user"`.
 	 * Callers pass this into {@link EffectiveExtensionRoots.configuredLevel} so
@@ -3919,7 +3919,7 @@ export class Settings {
 		}
 		delete raw["providers.parallelFetch"];
 
-		// `providers.stencilDeltaTunnel` became `providers.deltaTunnel` once auth gateways joined the omp
+		// `providers.stencilDeltaTunnel` became `providers.deltaTunnel` once auth gateways joined the continuum
 		// pass on the tunnel. An explicit new key wins; the old one (nested or quoted-dotted) is dropped.
 		const legacyTunnel = providersObj?.stencilDeltaTunnel ?? raw["providers.stencilDeltaTunnel"];
 		if (providersObj) delete providersObj.stencilDeltaTunnel;
@@ -4023,7 +4023,7 @@ export class Settings {
 					!("bankId" in hindsightObj) &&
 					typeof agentName === "string" &&
 					agentName.trim().length > 0 &&
-					agentName !== "omp"
+					agentName !== "continuum"
 				) {
 					hindsightObj.bankId = agentName;
 				}

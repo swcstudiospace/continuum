@@ -2,11 +2,11 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AuthCredential } from "@oh-my-pi/pi-ai";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { KimiProvider, searchKimi } from "@oh-my-pi/pi-coding-agent/web/search/providers/kimi";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import type { AuthCredential } from "@swcstudio/continuum-ai";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { KimiProvider, searchKimi } from "@swcstudio/continuum-coding-agent/web/search/providers/kimi";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { isolateEnv } from "../helpers/Ucodingagen6";
 
 isolateEnv([

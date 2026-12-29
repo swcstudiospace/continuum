@@ -2,16 +2,16 @@
  * #9106: validate marketplace packages omitted from the runtime list.
  */
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { runPluginCommand } from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
-import type { InstalledPluginSummary } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import type { InstalledPlugin } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
+import { runPluginCommand } from "@swcstudio/continuum-coding-agent/cli/plugin-cli";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
+import type { InstalledPluginSummary } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { MarketplaceManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import type { InstalledPlugin } from "@swcstudio/continuum-coding-agent/extensibility/plugins/types";
 
 describe("plugin config validate", () => {
 	function plugin(path: string, values: string[]): InstalledPlugin {
 		return {
-			name: "omp-commit",
+			name: "continuum-commit",
 			version: "2.0.0",
 			path,
 			manifest: { version: "2.0.0", settings: { splitMode: { type: "enum", values, default: values[0] } } },
@@ -26,9 +26,9 @@ describe("plugin config validate", () => {
 		["user", "bogus"],
 		["project", "legacy"],
 	] as const)("reports invalid values against the active %s marketplace schema", async (scope, splitMode) => {
-		const active = plugin(`/cache/${scope}/omp-commit`, ["auto", "manual"]);
+		const active = plugin(`/cache/${scope}/continuum-commit`, ["auto", "manual"]);
 		const summary: InstalledPluginSummary = {
-			id: "omp-commit@market",
+			id: "continuum-commit@market",
 			scope,
 			entries: [
 				{
@@ -42,7 +42,7 @@ describe("plugin config validate", () => {
 		};
 		const log = spyOn(console, "log").mockImplementation(() => {});
 		spyOn(console, "error").mockImplementation(() => {});
-		const legacy = plugin("/user/omp-commit", ["legacy"]);
+		const legacy = plugin("/user/continuum-commit", ["legacy"]);
 		spyOn(PluginManager.prototype, "list").mockResolvedValue(scope === "project" ? [legacy] : []);
 		spyOn(MarketplaceManager.prototype, "listInstalledPlugins").mockResolvedValue([summary]);
 		spyOn(PluginManager.prototype, "getPlugin").mockImplementation(async (_name, options) => {
@@ -54,7 +54,7 @@ describe("plugin config validate", () => {
 		await runPluginCommand({ action: "config", args: ["validate"], flags: { json: true } });
 		expect(JSON.parse(log.mock.calls.flat().map(String).join("\n"))).toMatchObject({
 			valid: false,
-			errors: [expect.objectContaining({ plugin: "omp-commit", key: "splitMode" })],
+			errors: [expect.objectContaining({ plugin: "continuum-commit", key: "splitMode" })],
 		});
 	});
 });

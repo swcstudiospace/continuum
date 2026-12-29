@@ -1,8 +1,8 @@
 /**
- * OpenAI's public GPT-Live dialect, as Stencil Cloud's live socket speaks it, adapted to omp's
+ * OpenAI's public GPT-Live dialect, as Stencil Cloud's live socket speaks it, adapted to continuum's
  * Frameless Bidi events ({@link LiveServerEvent}) and messages ({@link LiveClientMessage}).
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	type LiveClientMessage,
 	type LiveInitialItem,
@@ -42,7 +42,7 @@ export type StencilSessionStart = {
 	transport: { type: "webrtc"; sdp: string };
 };
 
-/** Public GPT-Live client events omp sends. */
+/** Public GPT-Live client events continuum sends. */
 export type PublicLiveClientMessage =
 	| { type: "session.commentary.append"; delegation_id: string | null; content: string }
 	| { type: "session.close" };
@@ -136,10 +136,10 @@ export function parseStencilStartReply(payload: unknown): StencilStartReply {
 	return { type: "created", sdp };
 }
 
-/** The public client event carrying `message`; omp messages without one throw. */
+/** The public client event carrying `message`; continuum messages without one throw. */
 export function toPublicLiveMessage(message: LiveClientMessage): PublicLiveClientMessage {
 	switch (message.type) {
-		// Every append omp makes is meant for the voice to relay, so all of them are commentary.
+		// Every append continuum makes is meant for the voice to relay, so all of them are commentary.
 		case "delegation.context.append":
 			return {
 				type: "session.commentary.append",
@@ -160,7 +160,7 @@ export function toPublicLiveMessage(message: LiveClientMessage): PublicLiveClien
 }
 
 /**
- * Turns the public server events into omp's. Public transcripts are bare fragments without turns, and a
+ * Turns the public server events into continuum's. Public transcripts are bare fragments without turns, and a
  * delegation carries no task text, so this keeps the open turn of each role.
  *
  * GPT-Live is full duplex: the voice starts answering while the user's last words are still being
@@ -177,7 +177,7 @@ export class PublicLiveAdapter {
 	/** The user's last finished turn: the request of the next delegation. */
 	#lastUserTurn = "";
 
-	/** omp's events for one server event, in order. */
+	/** continuum's events for one server event, in order. */
 	receive(payload: unknown): LiveServerEvent[] {
 		const event = parseRecord(payload);
 		if (!event || typeof event.type !== "string") return [];

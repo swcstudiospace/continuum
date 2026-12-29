@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { type SlashCommand, slashCommandCapability } from "@oh-my-pi/pi-coding-agent/capability/slash-command";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
-import { commandPreview } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/inspector-model";
-import { applyFilter } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/state-manager";
-import type { Extension } from "@oh-my-pi/pi-coding-agent/extensibility/inventory/types";
-import { loadSlashCommands } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { type SlashCommand, slashCommandCapability } from "@swcstudio/continuum-coding-agent/capability/slash-command";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
+import { commandPreview } from "@swcstudio/continuum-coding-agent/extensibility/inventory/inspector-model";
+import { applyFilter } from "@swcstudio/continuum-coding-agent/extensibility/inventory/state-manager";
+import type { Extension } from "@swcstudio/continuum-coding-agent/extensibility/inventory/types";
+import { loadSlashCommands } from "@swcstudio/continuum-coding-agent/extensibility/slash-commands";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
 const restoreTheme = currentTheme();
@@ -32,7 +32,7 @@ function dashboardCommand(command: SlashCommand): Extension {
 }
 
 describe("OpenCode and Claude slash-command frontmatter", () => {
-	const dirs = useDiscoveryDirs("omp-provider-commands-");
+	const dirs = useDiscoveryDirs("continuum-provider-commands-");
 
 	// OpenCode strips parsed frontmatter from the content; Claude keeps it raw and resolves it through commandPreview.
 	test.each([

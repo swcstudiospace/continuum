@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { VibeSessionRegistry } from "@swcstudio/continuum-coding-agent/vibe/runtime";
 
 import { finishedVibeRun, vibeParent } from "../helpers/Ucodingagen20";
 

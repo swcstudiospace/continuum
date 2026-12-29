@@ -180,7 +180,7 @@ impl PipeChild {
 	/// error once the invocation is cancelled, leaving the still-running child to the Host.
 	pub fn status(&self, block: bool) -> Option<io::Result<i32>> {
 		let mut pause = Duration::from_micros(200);
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			{
 				let Ok(mut state) = self.state.try_borrow_mut() else {
 					return Some(block.then(|| Err(io::Error::from_raw_os_error(libc::EBUSY))));
@@ -191,7 +191,7 @@ impl PipeChild {
 					} else if !block || state.running.is_empty() {
 						return Some(None);
 					} else if state.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-						return Some(Some(Err(omp_vfs::cancelled())));
+						return Some(Some(Err(continuum_vfs::cancelled())));
 					}
 				}
 				if let Some(r) = state.status {
@@ -218,10 +218,10 @@ const REAP_POLL: Duration = Duration::from_millis(5);
 pub(in crate::perl) fn wait_cancellable(child: RunningCommand, cancel: &AtomicBool) -> io::Result<CommandStatus> {
 	let mut running = vec![child];
 	let mut pause = Duration::from_micros(200);
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if let Some(result) = RunningCommand::try_wait_any(&mut running) { return Some(result); }
 		if running.is_empty() { return Some(Err(io::ErrorKind::NotFound.into())); }
-		if cancel.load(Ordering::Relaxed) { return Some(Err(omp_vfs::cancelled())); }
+		if cancel.load(Ordering::Relaxed) { return Some(Err(continuum_vfs::cancelled())); }
 		std::thread::sleep(pause);
 		pause = (pause * 2).min(REAP_POLL);
 		None

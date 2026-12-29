@@ -4,7 +4,7 @@
  * ones nobody owns.
  */
 import { parseColorSpec, type Rgb } from "../caps/color";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type TerminalReply =
 	/** DA1 `CSI ? attrs c`: the sentinel every probe batch ends with. */

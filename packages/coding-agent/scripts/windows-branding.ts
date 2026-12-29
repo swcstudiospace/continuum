@@ -1,5 +1,5 @@
 import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Identity stamped over Bun's into a Windows executable; fields follow Bun's `compile.windows` options. */
 export interface WindowsBranding {

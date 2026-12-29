@@ -1,6 +1,6 @@
 /**
- * Framed extension and hook messages (`card` roles `omp.custom`,
- * `omp.hook`): a rounded outline in the border
+ * Framed extension and hook messages (`card` roles `continuum.custom`,
+ * `continuum.hook`): a rounded outline in the border
  * color around a `customMessageBg` fill, one row and one cell of padding
  * inside; the bold `customMessageLabel` type tag (with its glyph) and a blank
  * row, then the body as Markdown in `customMessageText`, folded to its first
@@ -10,16 +10,16 @@
  * cell in from the left, like other transcript text; a rows object (`canvas`)
  * keeps the full width, flush at the left edge.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspMarkdownProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { renderMarkdownFrame } from "@swcstudio/continuum-tui/text/markdown/index";
+import { spaces, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspMarkdownProps } from "@swcstudio/continuum-wire";
 import { terminalPaddingX } from "../terminal-padding";
 import { fillRow, propsOf, termOf } from "./fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface FrameTerm {
 	glyph?: string;
@@ -96,13 +96,13 @@ function paintFrameCustom(node: UiNode, cx: PaintContext): Block {
 	return { rows: block.rows };
 }
 
-each(["omp.custom", "omp.hook"], role => {
+each(["continuum.custom", "continuum.hook"], role => {
 	defineRolePainter("card", role, paintFrameCard);
 	defineRolePainter("col", role, paintFrameCustom);
 });
-defineRolePainter("col", "omp.custom.delegation", paintFrameCustom);
+defineRolePainter("col", "continuum.custom.delegation", paintFrameCustom);
 
-defineRolePainter("row", "omp.user.spoken", (node, cx): Block => {
+defineRolePainter("row", "continuum.user.spoken", (node, cx): Block => {
 	if (cx.width <= 0) return EMPTY_BLOCK;
 	const margin = Math.min(terminalPaddingX(), Math.floor((cx.width - 1) / 2));
 	const available = cx.width - 2 * margin;

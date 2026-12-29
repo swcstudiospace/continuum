@@ -147,7 +147,7 @@ pub(super) fn surface(
 	// network tables. This detects reconnection even if caption, XID and process
 	// survive.
 	let mut sockets = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(
 			fs::read_dir(format!("/proc/{pid}/fd"))
 				.map_err(|_| unsupported())?

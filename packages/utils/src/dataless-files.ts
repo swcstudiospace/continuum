@@ -8,9 +8,9 @@
  * downloads or fails at once with `EDEADLK` ("Resource deadlock avoided"). The
  * system default is off. Terminal.app turns it on, but a terminal or session
  * daemon started as a launchd job without `MaterializeDatalessFiles` passes
- * the off policy to every shell and to omp.
+ * the off policy to every shell and to continuum.
  *
- * {@link materializeDatalessFiles} turns it on for omp and every process it
+ * {@link materializeDatalessFiles} turns it on for continuum and every process it
  * spawns afterwards.
  */
 import { ffi } from "./bun/builtin";

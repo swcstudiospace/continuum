@@ -1,6 +1,6 @@
 //! `hashline` mode: `[path#TAG]` sections of line-anchored ops.
-//! Port of the `@oh-my-pi/hashline` engine package plus the coding-agent
-//! runner (`edit/hashline/*`).
+//! Port of the `@swcstudio/continuum-hashline` engine package plus the
+//! coding-agent runner (`edit/hashline/*`).
 
 pub mod apply;
 pub mod block;
@@ -115,7 +115,7 @@ fn strip_path_noise(value: &str) -> String {
 fn header_parts(input: &str) -> Vec<(String, usize, usize)> {
 	let mut headers = Vec::new();
 	let mut search = input;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if search.is_empty() {
 			return Some(());
 		}

@@ -15,13 +15,13 @@
  * native trees through the picker helpers ({@link ModelBrowserState.pickerItems},
  * {@link ModelBrowserState.pickerOrder}) or the row facts.
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { batch, type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
-import { sanitizeText, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspPickerGroup, TspPickerItem, TspText } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { batch, type KeyEvent, type Signal, signal } from "@swcstudio/continuum-tui";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
+import { sanitizeText, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspPickerGroup, TspPickerItem, TspText } from "@swcstudio/continuum-wire";
 import {
 	buildSearchAffinity,
 	formatCostDetail,
@@ -54,14 +54,14 @@ import {
 	tieredPerf,
 	thinkingDotToken,
 } from "../../../modes/view-model/overlays/model-browser";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { fuzzyHits, fuzzyRank } from "../../../utils/fuzzy";
 import type { ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { editLine, type LineState } from "../settings/line-edit";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { providerIconsRevision } from "../../../config/provider-icons";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The rule between the Recent block and the rest. */
 export const SEPARATOR = Object.freeze({ separator: true as const });

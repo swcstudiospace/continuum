@@ -14,7 +14,7 @@ import {
 	SearchSalient,
 	shortSha,
 } from "./forge";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SUCCESS_CONCLUSIONS: Record<string, true> = { success: true, neutral: true, skipped: true };
 const FAILURE_CONCLUSIONS: Record<string, true> = {

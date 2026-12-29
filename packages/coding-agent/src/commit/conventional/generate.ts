@@ -24,7 +24,7 @@ import { renderConventionalPrompt } from "./prompts";
 import { extractScopeCandidates, ScopeAnalyzer } from "./scope";
 import { codePointLength, sliceCodePoints } from "./text";
 import { isPastTenseFirstWord, repairSummaryTense, validateCommitMessage, validateSummaryQuality } from "./validation";
-import { type Break, type Returned, BREAK, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Repository context supplied to analysis and final project-scope validation. */
 export interface ConventionalGenerationContext {

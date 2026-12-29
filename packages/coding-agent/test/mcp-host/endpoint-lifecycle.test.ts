@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { MCPTransportError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { MCPTransportError } from "@swcstudio/continuum-coding-agent/mcp/errors";
 import {
 	decodeHostError,
 	MCP_HOST_ERROR_CODE,
 	MCP_RESTART_METHOD,
 	MCP_ROOTS_METHOD,
 	mcpIdentity,
-} from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import type { McpEndpoint } from "@oh-my-pi/pi-coding-agent/mcp/host/endpoint";
-import { McpStore } from "@oh-my-pi/pi-coding-agent/mcp/host/store";
-import type { JsonRpcError } from "@oh-my-pi/pi-coding-agent/mcp/types";
+} from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import type { McpEndpoint } from "@swcstudio/continuum-coding-agent/mcp/host/endpoint";
+import { McpStore } from "@swcstudio/continuum-coding-agent/mcp/host/store";
+import type { JsonRpcError } from "@swcstudio/continuum-coding-agent/mcp/types";
 import {
 	attachLink,
 	type Message,
@@ -133,7 +133,7 @@ describe("McpEndpoint upstream lifecycle", () => {
 		const endpoint = unit({ idleMs: 20, era: "legacy" });
 		const link = attachLink(endpoint);
 		await link.call(1, "tools/list");
-		await link.call(2, "resources/read", { uri: "file:///a" }, { "omp/cache": "no-store" });
+		await link.call(2, "resources/read", { uri: "file:///a" }, { "continuum/cache": "no-store" });
 		const first = upstreams.last;
 		await until(() => first.listens.length === 1, "the host's subscription");
 		link.clear();
@@ -203,12 +203,15 @@ describe("McpEndpoint upstream lifecycle", () => {
 		expect(upstreams.peers).toHaveLength(2);
 	});
 
-	it("refuses to start after five crashes until omp/restart clears the guard", async () => {
+	it("refuses to start after five crashes until continuum/restart clears the guard", async () => {
 		scriptCrashAndSlow();
 		const link = attachLink(unit());
 		for (let attempt = 1; attempt <= 5; attempt++) {
 			hostError(await link.call(attempt, "tools/call", { name: "crash" }));
-			await until(() => link.named("omp/status").some(m => JSON.stringify(m.params).includes('"failed"')), "failed");
+			await until(
+				() => link.named("continuum/status").some(m => JSON.stringify(m.params).includes('"failed"')),
+				"failed",
+			);
 			link.clear();
 		}
 		expect(upstreams.startAttempts).toBe(5);
@@ -247,7 +250,7 @@ describe("McpEndpoint upstream lifecycle", () => {
 		expect(decoded.message).toContain("30 ms");
 	});
 
-	it("restarts on omp/restart: stops the process, drops stored lists, and the next request starts another", async () => {
+	it("restarts on continuum/restart: stops the process, drops stored lists, and the next request starts another", async () => {
 		const endpoint = unit();
 		const link = attachLink(endpoint);
 		await link.call(1, "tools/list");

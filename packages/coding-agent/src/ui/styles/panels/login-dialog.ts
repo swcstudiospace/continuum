@@ -4,16 +4,16 @@
  * with nothing before or after them, so a terminal selection of the link
  * copies only the URL.
  */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { inputLine } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { inputLine } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import type { LoginPiece } from "../../overlays/panels/login-dialog";
 import { boxRows, termOf } from "./common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const link = (url: string, text: string) => `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
 
-defineRolePainter("col", "omp.login", (node, cx): Block => {
+defineRolePainter("col", "continuum.login", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 6 || cx.height === 0) return EMPTY_BLOCK;
 	const inner = cx.width - 4;

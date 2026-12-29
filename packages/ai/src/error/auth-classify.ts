@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
+import { extractHttpStatusFromError } from "@swcstudio/continuum-utils";
 import { ProviderHttpError } from "./classes";
 import {
 	classify,
@@ -104,7 +104,7 @@ export function isAnthropicOAuthOrganizationDenial(provider: string, error: unkn
 export function isAuthRetryableError(error: unknown): boolean {
 	if (error instanceof OAuthError && error.kind === "token-refresh") return true;
 	const { status, message } = upstreamFailure(error);
-	// The provider switched off omp's own client: every account and every fresh
+	// The provider switched off continuum's own client: every account and every fresh
 	// token fails identically, so refresh and rotation only burn requests.
 	if (isClientAccessDisabledMessage(message)) return false;
 	if (isUsageLimit(error)) return true;

@@ -9,7 +9,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const MIN_LITERAL_WEIGHT = 1024;
 // State 0 is the root. A 16-bit state id lets each sparse edge pack a code unit and target.

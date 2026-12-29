@@ -4,9 +4,9 @@
 
 import { type HeapStats, heapStats } from "bun:jsc";
 import type { Profiler } from "node:inspector";
-import { holdLoopSampling } from "@oh-my-pi/pi-tui/diag/loop-sampler";
+import { holdLoopSampling } from "@swcstudio/continuum-tui/diag/loop-sampler";
 import { isRegExpFrame, REGEXP_FRAME } from "../utils/cpuprofile";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CpuProfile {
 	data: string;

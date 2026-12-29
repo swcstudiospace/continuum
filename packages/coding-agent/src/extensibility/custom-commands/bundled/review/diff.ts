@@ -1,6 +1,6 @@
 import type { ReviewDiffFile, ReviewDiffRow } from "../annotate/annotation-types";
 import { parseGitDiffSectionPaths } from "../../../../utils/git-diff-paths";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ExcludedReviewFile {
 	path: string;

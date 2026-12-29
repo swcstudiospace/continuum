@@ -386,7 +386,7 @@ pub fn drive<T>(
 	base: u32,
 	mut op: impl FnMut(&mut Steps<'_>) -> Result<T, Pending>,
 ) -> Result<T, WaitKey> {
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 		let res = {
 			let look = |p: &Probe| probe::cached(sc, p).cloned();
 			let mut steps = Steps::new(&look, base);
@@ -413,7 +413,7 @@ fn drive_hist<T>(
 	base: u32,
 	mut op: impl FnMut(Hist, &mut Steps<'_>) -> Result<T, Pending>,
 ) -> Result<Result<T, StoreError>, WaitKey> {
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 		let mut h = match Hist::take(&k.root, cx.store, vp) {
 			Ok(h) => h,
 			Err(e) => return Ok(std::ops::ControlFlow::Break(Ok(Err(e)))),

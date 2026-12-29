@@ -11,8 +11,8 @@ import {
 	setRunActivity,
 	setRunStatus,
 	settleStartupRun,
-} from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import * as titleGenerator from "@oh-my-pi/pi-coding-agent/utils/title-generator";
+} from "@swcstudio/continuum-coding-agent/utils/run-status";
+import * as titleGenerator from "@swcstudio/continuum-coding-agent/utils/title-generator";
 import { captureTerminalWrites } from "./helpers/Ucodingagen27";
 
 // OSC 7501 Program Status Protocol reports, as the terminal parses them:

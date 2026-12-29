@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A run of consecutive `read` calls shown as one transcript block.
  *
@@ -20,10 +20,18 @@
  * Terminal look: `read-group` (`src/ui/styles/transcript/read-group.ts`), fed by {@link ReadGroupTerm}.
  */
 import * as path from "node:path";
-import { type Accessor, batch, computed, type JSXNode, type Signal, signal, structural } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { isUrlLikePath, sanitizeText, splitUrlScheme } from "@oh-my-pi/pi-utils";
-import type { TspCardStatus, TspPropNode, TspSpan, TspText, TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
+import {
+	type Accessor,
+	batch,
+	computed,
+	type JSXNode,
+	type Signal,
+	signal,
+	structural,
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { isUrlLikePath, sanitizeText, splitUrlScheme } from "@swcstudio/continuum-utils";
+import type { TspCardStatus, TspPropNode, TspSpan, TspText, TspTone, TspToolProps } from "@swcstudio/continuum-wire";
 import type { RequestUsage } from "../../modes/view-model/overlays/usage-row";
 import { usageMetrics } from "../overlays/panels/usage-row";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
@@ -44,7 +52,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A read's state in the group. */
 export type ReadStatus = "pending" | "success" | "warning" | "error";
@@ -390,9 +398,9 @@ export interface ReadGroupOptions {
 
 type ReadArgs = { readonly path?: unknown; readonly file_path?: unknown; readonly raw?: unknown };
 
-const kSourceArgs = Symbol("omp.readArgs");
-const kSourceResult = Symbol("omp.readResult");
-const kProjection = Symbol("omp.readProjection");
+const kSourceArgs = Symbol("continuum.readArgs");
+const kSourceResult = Symbol("continuum.readResult");
+const kProjection = Symbol("continuum.readProjection");
 
 interface GroupEntry extends ReadEntry {
 	readonly [kSourceArgs]: ReadArgs;
@@ -949,7 +957,7 @@ function FileRow(props: { readonly row: SummaryRow }): JSXNode {
 				? [{ s: "muted", t: `corrected from ${shortenPath(corrected)}` }]
 				: undefined;
 	return (
-		<row key={row.targetPath} role="omp.tool.file" tone={tone} hovercard={rowPeek(row)}>
+		<row key={row.targetPath} role="continuum.tool.file" tone={tone} hovercard={rowPeek(row)}>
 			<icon name={status === "error" ? "x-circle" : filePath.endsWith("/") ? "folder" : "file"} tone={tone} />
 			<text spans={spans} lines={1} truncate="middle" shrink={1} title={error ?? filePath} />
 			{conflicts ? <badge text={`${conflicts} conflict${conflicts === 1 ? "" : "s"}`} /> : undefined}
@@ -972,7 +980,12 @@ function rowPeek(row: SummaryRow): TspPropNode | undefined {
 
 function UsageText(props: { readonly usage: ReadUsageRow; readonly nodeKey: string }): JSXNode {
 	return (
-		<text propKey={props.nodeKey} spans={[{ s: "dim", t: usageLine(props.usage) }]} wrap="word" role="omp.usage" />
+		<text
+			propKey={props.nodeKey}
+			spans={[{ s: "dim", t: usageLine(props.usage) }]}
+			wrap="word"
+			role="continuum.usage"
+		/>
 	);
 }
 
@@ -1007,7 +1020,7 @@ function Preview(props: { readonly entry: ReadEntry; readonly group: ReadGroup }
 			<text
 				key="more"
 				spans={[{ s: "muted", t: `${hidden} more line${hidden === 1 ? "" : "s"}` }]}
-				role="omp.tool.stats"
+				role="continuum.tool.stats"
 			/>
 		),
 	];
@@ -1070,7 +1083,7 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 			collapsible={prop("collapsible")}
 			collapsed={prop("collapsed")}
 			preview={prop("preview")}
-			role="omp.tool.read"
+			role="continuum.tool.read"
 			at={prop("at")}
 			target={prop("target")}
 			targetKind={prop("targetKind")}
@@ -1145,7 +1158,7 @@ function groupView(
 					meta: [...(head.meta ?? []), [{ s: "muted", t: `— ${gist}` }]],
 				};
 				if (gist !== full) {
-					body.push(<text spans={[{ s: "error", t: full }]} wrap="word" role="omp.tool.error" />);
+					body.push(<text spans={[{ s: "error", t: full }]} wrap="word" role="continuum.tool.error" />);
 					collapsible = true;
 				}
 			}
@@ -1389,7 +1402,7 @@ export function ReadGroupBlock(props: { readonly group: ReadGroup }): Accessor<J
 			);
 		});
 		return (
-			<col role="omp.tool.read" at={() => group.entries()[0]?.timestamp} hidden={hidden}>
+			<col role="continuum.tool.read" at={() => group.entries()[0]?.timestamp} hidden={hidden}>
 				{children}
 			</col>
 		);

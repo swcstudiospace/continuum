@@ -58,7 +58,7 @@ impl Interp<'_> {
 				let mut path = FxHashSet::default();
 				let mut result = Vec::new();
 				let mut pending = vec![(Rc::<str>::from(class), true)];
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pending.pop() {
 					Some((name, entering)) => {
 					if !entering { path.remove(&name); return None; }
 					if path.contains(&name) { return Some(std::ops::ControlFlow::Break(Err(format!("Recursive inheritance detected in package '{name}'")))); }
@@ -93,7 +93,7 @@ impl Interp<'_> {
 			})?;
 			lines.push((parents, 0));
 			let mut result = vec![class.clone()];
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				lines.retain(|(line, pos)| *pos < line.len());
 				if lines.is_empty() { return Some(std::ops::ControlFlow::Continue(())); }
 				let candidate = lines.iter().find_map(|(line, pos)| {
@@ -312,14 +312,14 @@ impl Interp<'_> {
 	fn drain_objects(&mut self, global: bool) -> PResult<()> {
 		let mut ready = Vec::new();
 		let mut rounds = 0;
-		return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			self.objects.retain(|_, r| {
 				if global || count_ref(r) == 1 { ready.push(r.clone()); false } else { true }
 			});
 			if ready.is_empty() { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 			rounds += 1;
 			if rounds > 2048 { return Ok(std::ops::ControlFlow::Break(Err(self.die_msg("Recursive object destruction")))); }
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match ready.pop() {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match ready.pop() {
 				Some(object) => {
 				let Some(class) = object.blessed() else { return Ok(std::ops::ControlFlow::Continue(())); };
 				let destroy = self.method_lookup(&class, "DESTROY", false).map_err(|err| self.die_msg(err))?;
@@ -454,13 +454,13 @@ pub(super) fn version_parts(value: &Value) -> Option<(PStr, Vec<u64>)> {
 			return value;
 		}
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(parts.len() < 3) {
 			return Some(());
 		} parts.push(0);
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(parts.len() > 3 && parts.last() == Some(&0)) {
 			return Some(());
 		} parts.pop();

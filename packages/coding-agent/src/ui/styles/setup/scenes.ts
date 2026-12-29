@@ -3,15 +3,15 @@
  * intro, a blank row, then the scene's controls; every body is cut to the
  * rows the wizard gives it (`term.maxLines`).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext, roleOf } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { padTo, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspInputProps, TspText, TspTextProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext, roleOf } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { padTo, spaces, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspInputProps, TspText, TspTextProps } from "@swcstudio/continuum-wire";
 import { selectRows } from "../forms/field";
 import type { ComposerShapePreviewLook } from "../../overlays/composer-shape-preview";
 import { composerShapePreviewRows, previewStatus } from "../overlays/composer-shape-preview";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of a scene body. */
 export type SceneTerm = { readonly maxLines?: number };
@@ -25,7 +25,7 @@ export function sceneChildRows(node: UiNode, cx: PaintContext): string[] {
 		const props = node.props() as TspTextProps;
 		return wrap(styledText(cx.theme, props.spans ?? props.text ?? ""), cx.width).map(row => padTo(row, cx.width));
 	}
-	if (roleOf(node) === "omp.select") return selectRows(cx.theme, node, cx.width);
+	if (roleOf(node) === "continuum.select") return selectRows(cx.theme, node, cx.width);
 	return [...cx.paint(node, cx.width).rows];
 }
 
@@ -57,15 +57,15 @@ function paintChoiceScene(node: UiNode, cx: PaintContext): Block {
 	return { rows: clip(rows, node) };
 }
 
-defineRolePainter("col", "omp.setup.glyph", paintChoiceScene);
-defineRolePainter("col", "omp.setup.updates", paintChoiceScene);
+defineRolePainter("col", "continuum.setup.glyph", paintChoiceScene);
+defineRolePainter("col", "continuum.setup.updates", paintChoiceScene);
 
 /**
  * Composer scene: intro, the live preview (the shape and its status line at the
  * paint width), then the list. The preview is the first thing given up when the
  * rows run short.
  */
-defineRolePainter("col", "omp.setup.composer", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.composer", (node, cx): Block => {
 	const [intro, list, preview] = node.children();
 	const introRows = intro ? sceneChildRows(intro, cx) : [];
 	const listRows = list ? sceneChildRows(list, cx) : [];
@@ -178,7 +178,7 @@ const MIN_LIST_ROWS = 5;
  * Theme scene: intro and hint, the live preview, then the list (or the
  * loading line). Short of rows, the preview goes first, then the list shrinks.
  */
-defineRolePainter("col", "omp.setup.theme", (node, cx): Block => {
+defineRolePainter("col", "continuum.setup.theme", (node, cx): Block => {
 	const [intro, preview, ...rest] = node.children();
 	const introRows: string[] = [];
 	each(intro?.children() ?? [], line => {
@@ -192,7 +192,7 @@ defineRolePainter("col", "omp.setup.theme", (node, cx): Block => {
 			if (child.kind === "spinner") {
 				const label = (child.props() as { label?: TspText }).label;
 				tail.push(truncate(styledText(cx.theme, label), cx.width));
-			} else if (roleOf(child) === "omp.select") tail.push(...fittedListRows(child, cx, room));
+			} else if (roleOf(child) === "continuum.select") tail.push(...fittedListRows(child, cx, room));
 			else tail.push(...sceneChildRows(child, cx));
 		});
 		return tail;
@@ -200,7 +200,7 @@ defineRolePainter("col", "omp.setup.theme", (node, cx): Block => {
 	const max = ((node.props() as { term?: SceneTerm }).term ?? {}).maxLines;
 	const full = [...introRows, "", ...previewRows, "", ...tailRows(undefined)];
 	if (max === undefined || full.length <= max) return { rows: clip(full, node) };
-	const select = rest.find(child => roleOf(child) === "omp.select");
+	const select = rest.find(child => roleOf(child) === "continuum.select");
 	const withPreview = introRows.length + 1 + previewRows.length + 1;
 	const rows =
 		select && max - withPreview >= Math.min(listCount(select), MIN_LIST_ROWS)

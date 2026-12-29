@@ -10,8 +10,8 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { isEnoent, isRecord } from "@swcstudio/continuum-utils";
 import { readForeignJsonRecords } from "./foreign-session-jsonl";
 import { emptyForeignUsage, type ForeignSessionInfo, type ForeignSessionStore } from "./foreign-session-store";
 import { ForeignToolTranslator } from "./foreign-tools";
@@ -32,7 +32,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface CodexThreadRow {
 	id: string;
@@ -659,7 +659,7 @@ function rollback(records: ConvertedRecord[], turns: number): void {
 	}
 }
 
-/** Imports locally stored OpenAI Codex sessions into OMP's in-memory session format. */
+/** Imports locally stored OpenAI Codex sessions into CONTINUUM's in-memory session format. */
 export class CodexSessionStore implements ForeignSessionStore {
 	/** Foreign-session source discriminator. */
 	readonly source = "codex";
@@ -745,7 +745,7 @@ export class CodexSessionStore implements ForeignSessionStore {
 		return sessions;
 	}
 
-	/** Converts one Codex rollout into a non-persistent OMP session. */
+	/** Converts one Codex rollout into a non-persistent CONTINUUM session. */
 	async load(info: ForeignSessionInfo): Promise<SessionManager> {
 		if (info.source !== "codex") throw new Error(`Cannot load ${info.source} session with CodexSessionStore`);
 		let records: Record<string, unknown>[];

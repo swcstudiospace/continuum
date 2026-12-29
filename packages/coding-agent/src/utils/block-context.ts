@@ -1,7 +1,7 @@
-import { enclosingBlockBoundaries, warmBlockParse } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+import { enclosingBlockBoundaries, warmBlockParse } from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
 import { ensureGrammar } from "./grammars";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const OPEN_TO_CLOSE: Record<string, string> = {
 	"(": ")",

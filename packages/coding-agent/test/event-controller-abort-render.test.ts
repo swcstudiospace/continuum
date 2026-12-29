@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { resolveAssistantErrorPresentation } from "@oh-my-pi/pi-coding-agent/session/transcript/transcript-render-helpers";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import { resolveAssistantErrorPresentation } from "@swcstudio/continuum-coding-agent/session/transcript/transcript-render-helpers";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, useEventControllerEnv } from "./helpers/t-coding-agen-1";
 

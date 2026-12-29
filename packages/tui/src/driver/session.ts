@@ -8,8 +8,8 @@
  * land inside a frame's escape sequence; without one they go straight to
  * stdout and identity comes from the environment.
  */
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { releaseTerminalOutput } from "@oh-my-pi/pi-utils/terminal-output-guard";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import { releaseTerminalOutput } from "@swcstudio/continuum-utils/terminal-output-guard";
 import { type DetectedTerminal, detectTerminal } from "./caps/detect";
 import type { TerminalCapabilities } from "./contract";
 import type { ProcessTerminalDriver } from "./index";

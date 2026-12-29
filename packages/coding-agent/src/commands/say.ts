@@ -8,9 +8,9 @@
  * one WAV. The first run downloads the configured local model into the cache.
  */
 
-import { getProjectDir } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { getProjectDir } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { sayHelp as commandHelp } from "../cli/command-help";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
@@ -23,7 +23,7 @@ import { resolveLocalSpeechModelId } from "../tts/vocalizer";
 import { encodeWav } from "../tts/wav";
 
 import { cfgTtsLocalSpeed, cfgTtsLocalVoice } from "../tts/settings";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 export default class Say extends Command {
 	static description = commandHelp.description;

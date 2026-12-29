@@ -1,12 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { getEditStore } from "@oh-my-pi/pi-coding-agent/edit/store";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { cfgEditMode } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { getEditStore } from "@swcstudio/continuum-coding-agent/edit/store";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { cfgEditMode } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function createSession(cwd: string): ToolSession {
 	return {

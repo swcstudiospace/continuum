@@ -12,7 +12,7 @@ import {
 	TOOL_RESULT_ADDITIONAL_CONTEXT,
 	type ToolResultWithAdditionalContext,
 	validateAgentToolArguments,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type {
 	CursorExecFrameContext,
 	CursorMcpCall,
@@ -24,7 +24,7 @@ import type {
 	CursorExecHandlers as ICursorExecHandlers,
 	ToolEffect,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	cursorRawReadPath,
 	omitUndefinedArgs,
@@ -37,9 +37,9 @@ import {
 	piReadPathHasRange,
 	piTimeout,
 	shellDeadlineSeconds,
-} from "@oh-my-pi/pi-ai/providers/cursor-pi-args";
-import { editDiffString } from "@oh-my-pi/pi-natives";
-import { isEnoent, sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/cursor-pi-args";
+import { editDiffString } from "@swcstudio/continuum-natives";
+import { isEnoent, sanitizeText, untilAborted } from "@swcstudio/continuum-utils";
 import { cfgJudgmentAttemptTimeoutMs } from "./config/model-settings";
 import type { Settings } from "./config/settings";
 import type { ContinuumJournal } from "./continuum/journal";
@@ -68,7 +68,7 @@ import { cfgToolInterceptorEnabled, cfgToolInterceptorRules } from "./tools/sett
 import { checkToolInterception, formatInterceptionDenyReason } from "./tools/tool-interceptor";
 import type { EditToolDetails } from "./tools/details/edit";
 import type { TodoPhase, TodoStatus } from "./tools/details/todo";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Phase used for Cursor-owned tasks with no local phase grouping. */
 const CURSOR_TODO_PHASE = "Tasks";

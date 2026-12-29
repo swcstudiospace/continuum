@@ -8,7 +8,7 @@ This reference describes Continuum's implemented converter, not MiniMax's provid
 
 ## Selection and request conversion
 
-Set the format explicitly in `~/.omp/agent/config.yml` or a project/overlay config:
+Set the format explicitly in `~/.continuum/agent/config.yml` or a project/overlay config:
 
 ```yaml
 tools:
@@ -17,7 +17,7 @@ tools:
 
 `tools.format: minimax` forces this owned dialect for the session. In `auto` mode, Continuum keeps provider-native tool calling unless the selected model explicitly has `supportsTools: false`; for a MiniMax-family model id, that fallback resolves to `minimax`. See [`tools.format`](../settings.md#tools-and-approvals).
 
-`PI_DIALECT=minimax` also selects it when configuration resolves to no owned
+`CONTINUUM_DIALECT=minimax` also selects it when configuration resolves to no owned
 dialect. Unset that environment variable when choosing `native`: the agent
 uses it as a fallback even when `tools.format` resolves to native tools.
 Dialect resolution runs for each provider request.

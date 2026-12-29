@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "bun:test";
 import http2 from "node:http2";
-import { type CursorOptions, buildGrpcRequest, streamCursor } from "@oh-my-pi/pi-ai/providers/cursor";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, Message, Model, SimpleStreamOptions, ToolResultMessage } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { type CursorOptions, buildGrpcRequest, streamCursor } from "@swcstudio/continuum-ai/providers/cursor";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type {
+	AssistantMessage,
+	Message,
+	Model,
+	SimpleStreamOptions,
+	ToolResultMessage,
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	type AgentClientMessage,
 	AgentClientMessageSchema,
@@ -30,9 +36,9 @@ import {
 	ToolCallSchema,
 	ToolCallStartedUpdateSchema,
 	TurnEndedUpdateSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { create, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { create, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 
 type RunRequest = Extract<AgentClientMessage["message"], { case: "runRequest" }>["value"];
 type ConversationState = NonNullable<RunRequest["conversationState"]>;
@@ -442,7 +448,7 @@ describe("Cursor server records", () => {
 		const result = await streamTurn([answerFetches], "kimi-k3", {}, [firstUser, assistant, toolResult, secondUser]);
 
 		expect(result.stopReason).toBe("stop");
-		// Default system prompt, the user message omp builds, then the server's
+		// Default system prompt, the user message continuum builds, then the server's
 		// records; the paired tool result is not rebuilt beside them.
 		expect(root).toHaveLength(2 + SPAN.length);
 		expect(root.slice(2)).toEqual(SPAN_IDS);

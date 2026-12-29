@@ -4,7 +4,7 @@
  */
 import type { KeyEvent, PasteEvent, UiEvent } from "./events";
 import type { UiNode } from "./node";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * The nodes from a region root down to `target` (inclusive), searching

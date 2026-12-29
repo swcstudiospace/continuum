@@ -117,12 +117,12 @@ ASI <key>=<value>
 
 ## The results store
 
-`OMP_AUTORESEARCH_DB_DIR` **relocates the directory holding a local SQLite file. It does not select a backend.** `resolveAutoresearchPaths` in `autoresearch/storage.ts` is the only code that reads the variable, and the only thing it does is join the override directory with the project key instead of the default root. There is no driver registry and no remote option: `AutoresearchStorage` is a concrete class over `bun:sqlite`, reached through `openAutoresearchStorage` and `openAutoresearchStorageIfExists`.
+`CONTINUUM_AUTORESEARCH_DB_DIR` **relocates the directory holding a local SQLite file. It does not select a backend.** `resolveAutoresearchPaths` in `autoresearch/storage.ts` is the only code that reads the variable, and the only thing it does is join the override directory with the project key instead of the default root. There is no driver registry and no remote option: `AutoresearchStorage` is a concrete class over `bun:sqlite`, reached through `openAutoresearchStorage` and `openAutoresearchStorageIfExists`.
 
 **Set it to an absolute path with no surrounding whitespace.** The value is passed straight to `path.join`: unlike the neighbouring overrides in the environment-variable reference it is not trimmed, `~` is not expanded, and it need not be absolute. Three other spellings, each measured against this code:
 
 - A **relative** value such as `bench-db` puts the database and the artifact directory in the same tree under the process working directory, and a later process finds them.
-- A value beginning with a **literal tilde** does the same under a directory named `~`; nothing is created at the home-expanded path. In a shell that takes `OMP_AUTORESEARCH_DB_DIR='~/bench-db'`, since an unquoted `~/bench-db` is expanded before Continuum sees it.
+- A value beginning with a **literal tilde** does the same under a directory named `~`; nothing is created at the home-expanded path. In a shell that takes `CONTINUUM_AUTORESEARCH_DB_DIR='~/bench-db'`, since an unquoted `~/bench-db` is expanded before Continuum sees it.
 - A **leading space** separates the two halves of the open, because trimming turns an otherwise-relative path into an absolute one. `mkdirSync` creates the directory under a path component that is a single space, while SQLite opens the whitespace-trimmed path: with no directory there the open fails with `unable to open database file`; with one, it succeeds there instead. The database then sits at the trimmed path while `storage.projectDir` keeps the space, so run logs and the database land in different trees, and `fs.existsSync(dbPath)` — the probe in `openAutoresearchStorageIfExists` — finds nothing. The two hooks and `run_experiment`, `log_experiment` and `update_notes` then behave as though no experiment existed, which is worse than it sounds: the hooks hand the agent the Phase 1 setup prompt, and the obedient next step is `init_experiment`, which goes through `openAutoresearchStorage` instead. That has no existence probe, so it opens the trimmed path, finds the stored session through `getActiveSessionForBranch`, skips the harness requirement, and **rewrites the goal, cap, scope, off-limits, constraints and metric definition of the experiment that was already there**, abandoning any pending run. `/autoresearch clear` likewise finds that session through `getActiveSession` and closes it, and resets the worktree when the conditions in [Clearing](#clearing) are met. Either call repopulates the cache under the untrimmed key, so the probing readers find the database again for the rest of that process.
 
 No validation rejects any of these values and nothing reports the divergence, so treat the third as a defect rather than a quirk.
@@ -134,7 +134,7 @@ Layout, per Git repository root (or the working directory when there is no repos
 | `<dir>/<project-key>.db` | The SQLite database: sessions and runs. |
 | `<dir>/<project-key>/runs/NNNN/benchmark.log` | Captured output of run `NNNN`, zero-padded to four digits. |
 
-`<dir>` is `OMP_AUTORESEARCH_DB_DIR` when set, otherwise the `autoresearch` subdirectory of Continuum's state root — `~/.omp/autoresearch` by default, but a named profile or an existing XDG state root moves it (`getAutoresearchDbPath`, `getAutoresearchProjectDir` in `packages/utils/src/dirs.ts`). The encoding is not collision-free for pathological roots (`/a/b` and `/a-b` collide) and is fixed by compatibility with existing state.
+`<dir>` is `CONTINUUM_AUTORESEARCH_DB_DIR` when set, otherwise the `autoresearch` subdirectory of Continuum's state root — `~/.continuum/autoresearch` by default, but a named profile or an existing XDG state root moves it (`getAutoresearchDbPath`, `getAutoresearchProjectDir` in `packages/utils/src/dirs.ts`). The encoding is not collision-free for pathological roots (`/a/b` and `/a-b` collide) and is fixed by compatibility with existing state.
 
 Other properties of the store a caller should know:
 
@@ -142,7 +142,7 @@ Other properties of the store a caller should know:
 - **One database per effective state root and repository root, shared by every session on it.** Sessions are distinguished inside it by the Git branch recorded on the row; `getActiveSessionForBranch` returns the most recent open session for the current branch, treating "no branch" on both sides as a match. Two sessions on the *same* branch and root therefore drive the *same* stored session. `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout = 5000` are set; within one process a module-level cache keyed by database path hands both sessions the same `AutoresearchStorage` instance. Nothing beyond that arbitrates between concurrent sessions, and the subsystem makes no concurrency guarantee.
 - **The schema is created, never migrated.** The tables are `CREATE TABLE IF NOT EXISTS`. The constructor reads `PRAGMA user_version` and raises it to `SCHEMA_VERSION` when it is lower, leaving a higher version untouched; that read decides only whether to stamp, and nothing branches on an older value. There is no upgrade path today, so a future column would have to be additive or handled by new code.
 - **Deletion never happens here.** Closing a session sets `closed_at`; abandoning a pending run sets `abandoned_at`; flagging a run sets `flagged`. Rows and run logs accumulate until removed by hand.
-- **The storage module is exported; its schema is not a contract.** `@oh-my-pi/pi-coding-agent/autoresearch/storage` is a package export, so `AutoresearchStorage` and its `listRuns` / `listLoggedRuns` readers can be imported rather than opening the file by hand. Nothing versions that schema for outside consumers, though — `user_version` is only ever raised to the current value, never used to migrate — so treat both the class and the table shape as moving targets.
+- **The storage module is exported; its schema is not a contract.** `@swcstudio/continuum-coding-agent/autoresearch/storage` is a package export, so `AutoresearchStorage` and its `listRuns` / `listLoggedRuns` readers can be imported rather than opening the file by hand. Nothing versions that schema for outside consumers, though — `user_version` is only ever raised to the current value, never used to migrate — so treat both the class and the table shape as moving targets.
 
 ### Tables
 
@@ -165,7 +165,7 @@ Both tables use the SQLite rowid alias `id`. Run ids are the user-visible run nu
 
 ## See also
 
-- [`OMP_AUTORESEARCH_DB_DIR`](./environment-variables.md) — the directory override, in the environment-variable reference.
+- [`CONTINUUM_AUTORESEARCH_DB_DIR`](./environment-variables.md) — the directory override, in the environment-variable reference.
 - [Sessions](./session.md) — the `autoresearch-control` session entry this mode records and replays.
 - [Extensions](./extensions.md) and [Hooks](./hooks.md) — the `before_agent_start` / `agent_end` machinery the loop is built on.
 - [Slash command internals](./slash-command-internals.md) — how `/autoresearch` is dispatched.

@@ -9,7 +9,7 @@
  * when it goes. Payloads, bodies and `sum` are never logged.
  */
 import * as zlib from "node:zlib";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	decodeTunnelDeltaAsync,
 	decodeTunnelFrame,
@@ -27,7 +27,7 @@ import {
 	TUNNEL_TURN_HEADERS,
 } from "../providers/delta-tunnel-frame";
 import type { AuthGatewayClientScope } from "./clients";
-import { type Break, BREAK, each, first, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Limits a tunnel announces in `HELLO` and enforces. */
 export interface AuthGatewayTunnelLimits {

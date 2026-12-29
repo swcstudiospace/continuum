@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getAgentDir, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+import { getAgentDir, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
+import { CliUsageError } from "@swcstudio/continuum-utils/cli";
 import { handleSkillList, runSkillsCommand } from "../../src/cli/skill-list";
 import { resetSettingsForTest } from "../../src/config/settings";
 import { AgentStorage } from "../../src/session/agent-storage";
@@ -16,10 +16,10 @@ let originalAgentDir: string;
 
 beforeEach(async () => {
 	originalAgentDir = getAgentDir();
-	tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "omp-skill-list-home-"));
+	tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-skill-list-home-"));
 	directory = path.join(tempHome, "project");
 	spyOn(os, "homedir").mockReturnValue(tempHome);
-	setAgentDir(path.join(tempHome, ".omp", "agent"));
+	setAgentDir(path.join(tempHome, ".continuum", "agent"));
 });
 
 afterEach(async () => {
@@ -101,14 +101,14 @@ describe("handleSkillList", () => {
 		for (const root of ["first", "second"])
 			await writeSkill(path.join(directory, root), "calendar", `${root} calendar.`);
 		await Bun.write(
-			path.join(directory, ".omp", "config.yml"),
+			path.join(directory, ".continuum", "config.yml"),
 			"skills:\n  customDirectories:\n    - first\n    - second\n",
 		);
 
 		const { code, stdout, stderr } = await list(directory, false);
 
 		expect(code).toBe(0);
-		// `omp skill list | cut -f1` must see skill rows only.
+		// `continuum skill list | cut -f1` must see skill rows only.
 		const rows = stdout.split("\n").filter(Boolean);
 		expect(rows).toContain("calendar\tfirst calendar.");
 		for (const row of rows) expect(row).toMatch(/^[^\t]+\t/);
@@ -135,7 +135,7 @@ describe("handleSkillList", () => {
 			["alpha", true],
 			["beta", false],
 		]);
-		await Bun.write(path.join(directory, ".omp", "config.yml"), "skills:\n  manualSkills: []\n");
+		await Bun.write(path.join(directory, ".continuum", "config.yml"), "skills:\n  manualSkills: []\n");
 		expect(await hidden()).toEqual([
 			["alpha", false],
 			["beta", false],

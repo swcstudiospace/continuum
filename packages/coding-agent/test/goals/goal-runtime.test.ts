@@ -4,10 +4,10 @@ import {
 	goalTokenDelta,
 	renderGoalPrompt,
 	renderTrustedObjective,
-} from "@oh-my-pi/pi-coding-agent/goals/runtime";
-import type { GoalModeState, GoalRuntimeEvent, GoalTokenUsage } from "@oh-my-pi/pi-coding-agent/goals/state";
-import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
-import { escapeXmlText } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/goals/runtime";
+import type { GoalModeState, GoalRuntimeEvent, GoalTokenUsage } from "@swcstudio/continuum-coding-agent/goals/state";
+import type { Goal } from "@swcstudio/continuum-coding-agent/tools/details/goal";
+import { escapeXmlText } from "@swcstudio/continuum-utils";
 
 function usage(overrides: Partial<GoalTokenUsage> = {}): GoalTokenUsage {
 	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...overrides };

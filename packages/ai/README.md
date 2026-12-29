@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-ai
+# @swcstudio/continuum-ai
 
 Unified LLM API with automatic model discovery, provider configuration, token and cost tracking, and simple context persistence and hand-off to other models mid-session.
 
@@ -90,13 +90,13 @@ Unified LLM API with automatic model discovery, provider configuration, token an
 
 ## Installation
 
-Continuum does not publish to npm: `@oh-my-pi/pi-ai`, `@oh-my-pi/pi-catalog` on the npm registry are upstream Oh My Pi's. Use these packages from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on them through the root catalog:
+Continuum does not publish to npm. Use these packages from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on them through the root catalog:
 
 ```json
 {
 	"dependencies": {
-		"@oh-my-pi/pi-ai": "catalog:",
-		"@oh-my-pi/pi-catalog": "catalog:"
+		"@swcstudio/continuum-ai": "catalog:",
+		"@swcstudio/continuum-catalog": "catalog:"
 	}
 }
 ```
@@ -104,13 +104,13 @@ Continuum does not publish to npm: `@oh-my-pi/pi-ai`, `@oh-my-pi/pi-catalog` on 
 ## Quick Start
 
 ```typescript
-import { stream, complete, Context, Tool, type } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { stream, complete, Context, Tool, type } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // Look up a model from the bundled catalog
 const model = getBundledModel("openai", "gpt-4o-mini");
 
-// Define tools with omptype schemas for type safety and validation
+// Define tools with continuum-schema schemas for type safety and validation
 const tools: Tool[] = [
 	{
 		name: "get_time",
@@ -229,12 +229,12 @@ for (const block of response.content) {
 
 ## Tools
 
-Tools enable LLMs to interact with external systems. Omptype schemas provide type-safe definitions, runtime validation, and JSON Schema conversion for providers.
+Tools enable LLMs to interact with external systems. Continuum-schema schemas provide type-safe definitions, runtime validation, and JSON Schema conversion for providers.
 
 ### Defining Tools
 
 ```typescript
-import { type Tool, type } from "@oh-my-pi/pi-ai";
+import { type Tool, type } from "@swcstudio/continuum-ai";
 
 const weatherTool: Tool = {
 	name: "get_weather",
@@ -352,12 +352,12 @@ for await (const event of s) {
 
 ### Validating Tool Arguments
 
-When using `agentLoop`, tool arguments are automatically validated against their omptype schemas before execution. Validation failures are returned to the model as tool results so it can retry.
+When using `agentLoop`, tool arguments are automatically validated against their continuum-schema schemas before execution. Validation failures are returned to the model as tool results so it can retry.
 
 When implementing your own tool execution loop with `stream()` or `complete()`, use `validateToolCall` to validate arguments before passing them to your tools:
 
 ```typescript
-import { stream, validateToolCall, Tool } from "@oh-my-pi/pi-ai";
+import { stream, validateToolCall, Tool } from "@swcstudio/continuum-ai";
 
 const tools: Tool[] = [weatherTool, calculatorTool];
 const s = stream(model, { messages, tools });
@@ -411,8 +411,8 @@ Models with vision capabilities can process images. You can check if a model sup
 
 ```typescript
 import * as fs from "node:fs";
-import { complete } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const model = getBundledModel("openai", "gpt-4o-mini");
 
@@ -451,8 +451,8 @@ Many models support thinking/reasoning capabilities where they can show their in
 ### Unified Interface (streamSimple/completeSimple)
 
 ```typescript
-import { streamSimple, completeSimple } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamSimple, completeSimple } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // Many models across providers support thinking/reasoning
 const model = getBundledModel("anthropic", "claude-sonnet-4-5");
@@ -494,8 +494,8 @@ for (const block of response.content) {
 For fine-grained control, use the provider-specific options:
 
 ```typescript
-import { complete } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // OpenAI Reasoning (o1, o3, gpt-5)
 const openaiModel = getBundledModel("openai", "gpt-5-mini");
@@ -584,8 +584,8 @@ If the provider discards partial output by returning an error message with empty
 The abort signal allows you to cancel in-progress requests. Aborted requests have `stopReason === 'aborted'`:
 
 ```typescript
-import { stream } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { stream } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const model = getBundledModel("openai", "gpt-4o-mini");
 
@@ -686,7 +686,7 @@ A **provider** offers models through a specific API. For example:
 ### Querying Providers and Models
 
 ```typescript
-import { getBundledProviders, getBundledModels, getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { getBundledProviders, getBundledModels, getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // Get all bundled providers
 const providers = getBundledProviders();
@@ -714,7 +714,7 @@ You can create custom models for local inference servers or custom endpoints.
 For local Ollama, `OLLAMA_API_KEY` is optional and mainly needed for authenticated/self-hosted gateways. `ollama` remains the local OpenAI-compatible runtime integration.
 
 ```typescript
-import { Model, stream } from "@oh-my-pi/pi-ai";
+import { Model, stream } from "@swcstudio/continuum-ai";
 
 // Example: local Ollama using the OpenAI-compatible API
 const ollamaModel: Model<"openai-completions"> = {
@@ -839,8 +839,8 @@ When messages from one provider are sent to a different provider, the library au
 ### Example: Multi-Provider Conversation
 
 ```typescript
-import { complete, Context } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete, Context } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // Start with Claude
 const claude = getBundledModel("anthropic", "claude-sonnet-4-5");
@@ -887,8 +887,8 @@ This enables flexible workflows where you can:
 The `Context` object can be easily serialized and deserialized using standard JSON methods, making it simple to persist conversations, implement chat history, or transfer contexts between services:
 
 ```typescript
-import { Context, complete } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { Context, complete } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // Create and use a context
 const context: Context = {
@@ -923,8 +923,8 @@ const continuation = await complete(newModel, restored);
 The library supports browser environments. You must pass the API key explicitly since environment variables are not available in browsers:
 
 ```typescript
-import { complete } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 // API key must be passed explicitly in browser
 const model = getBundledModel("anthropic", "claude-haiku-4-5-20251001");
@@ -1033,7 +1033,7 @@ const response = await complete(model, context, {
 ### Checking Environment Variables
 
 ```typescript
-import { getEnvApiKey } from "@oh-my-pi/pi-ai";
+import { getEnvApiKey } from "@swcstudio/continuum-ai";
 
 // Check if an API key is set in environment variables
 const key = getEnvApiKey("openai"); // checks OPENAI_API_KEY
@@ -1083,8 +1083,8 @@ export GOOGLE_APPLICATION_CREDENTIALS="/path/to/service-account.json"
 ```
 
 ```typescript
-import { complete } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 (async () => {
 	const model = getBundledModel("google-vertex", "gemini-3.8-flash");
@@ -1130,7 +1130,7 @@ import {
 	refreshOAuthToken, // (provider, credentials) => new credentials
 	getOAuthApiKey, // (provider, credentialsMap) => { newCredentials, apiKey } | null
 	type OAuthCredentials,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 
 const provider = getProviderDefinition("openai-codex");
 const credentials = await provider?.login?.({
@@ -1141,7 +1141,7 @@ const credentials = await provider?.login?.({
 ### Login Flow Example
 
 ```typescript
-import { getProviderDefinition } from "@oh-my-pi/pi-ai";
+import { getProviderDefinition } from "@swcstudio/continuum-ai";
 import * as fs from "node:fs";
 
 const credentials = await getProviderDefinition("github-copilot")?.login?.({
@@ -1165,8 +1165,8 @@ fs.writeFileSync("credentials.json", JSON.stringify(auth, null, 2));
 Use `getOAuthApiKey()` to get an API key, automatically refreshing if expired:
 
 ```typescript
-import { complete, getOAuthApiKey } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete, getOAuthApiKey } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import * as fs from "node:fs";
 
 // Load your stored credentials

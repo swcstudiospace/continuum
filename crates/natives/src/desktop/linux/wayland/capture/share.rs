@@ -215,7 +215,7 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
 	let pw = listener.pw;
 	// Only the newest of the buffers waiting is kept; the rest, and the one
 	// held before, go back to the producer.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `stream` is live while its listener is registered.
 		let buffer = unsafe { (pw.pw_stream_dequeue_buffer)(listener.stream) };
 		if buffer.is_null() {
@@ -362,7 +362,7 @@ fn serve(
 ) {
 	let mut idle_since = now();
 	let mut pending: Option<Pending> = None;
-	omp_continuum::try_unfold(|| -> std::ops::ControlFlow<()> {
+	continuum_kernel::try_unfold(|| -> std::ops::ControlFlow<()> {
 		if let Err(why) = feed.pump(TURN) {
 			pending
 				.take()
@@ -467,7 +467,7 @@ impl Live {
 		};
 		let (requests, inbox) = flume::unbounded::<FrameRequest>();
 		let spawned = thread::Builder::new()
-			.name("omp-screencast".to_owned())
+			.name("continuum-screencast".to_owned())
 			.spawn({
 				let session = Arc::clone(&session);
 				move || {
@@ -524,7 +524,7 @@ impl Live {
 		{
 			return Ok(None);
 		}
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			check()?;
 			match answer.recv_timeout(TURN) {
 				Ok(frame) => return Ok(std::ops::ControlFlow::Break(frame.map(Some))),
@@ -589,7 +589,7 @@ impl KeptShare {
 		// A stream can close between the check and the request; the second
 		// turn opens a new one.
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..2, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..2, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 				let live = match self.live.take() {
 					Some(live) if !live.closed() => live,
 					_ => open()?,

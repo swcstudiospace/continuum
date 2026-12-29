@@ -17,8 +17,8 @@
  * });
  * ```
  */
-import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
-import { logger } from "@oh-my-pi/pi-utils";
+import { authProviders } from "@swcstudio/continuum-catalog/compat/auth";
+import { logger } from "@swcstudio/continuum-utils";
 import type {
 	AuthCredentialStore,
 	CredentialRefreshLeaseFence,
@@ -39,7 +39,7 @@ import type { OAuthCredentials } from "../registry/oauth/types";
 import type { Provider } from "../types";
 import type { ClientUsageIdentity, ObservedUsageEntry, UsageReport } from "../usage";
 import { AuthBrokerUnservedProviderError, type RemoteAuthCredentialStore } from "./remote-store";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Providers whose logins never reach the broker: their refresh token is bound to a key that stays on this machine. */
 const DEVICE_BOUND_PROVIDERS: readonly string[] = authProviders()

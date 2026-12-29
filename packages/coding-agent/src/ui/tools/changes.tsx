@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `changes`: the files one bash run or eval cell changed outside the edit tools, as one card
  * (`session/transcript/file-change-calls.ts` groups only large batches). Folded, the head
@@ -8,9 +8,9 @@
  * Terminal look: `changes` (`src/ui/styles/tools/changes.ts`), fed by {@link ChangesTerm}.
  */
 import * as path from "node:path";
-import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import { isRecord, sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import {
 	changedPaths,
 	type FileChangeDispatch,
@@ -153,7 +153,7 @@ function changesView(args: FileChangesArgs, state: ToolViewState): ToolView {
 			);
 		})
 	) : (
-		<row role="omp.tool.files" gap="xs" wrap>
+		<row role="continuum.tool.files" gap="xs" wrap>
 			{files.map(file => (
 				<ChangeChip file={file} />
 			))}

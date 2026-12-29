@@ -1,4 +1,4 @@
-//! `omp_shell::process`: the engine as a process shell.
+//! `continuum_shell::process`: the engine as a process shell.
 //!
 //! [`main`] takes a shell's command line (`zsh [zsh options] …`,
 //! `bash [GNU long option] [option] …`, `sh …`; `argv[0]`'s base name picks
@@ -9,8 +9,8 @@
 //! descriptors by [`NativeHost`].
 //!
 //! Two callers: the `obash` binary (a standalone process; it adds its test
-//! modes on top of the pieces here) and `omp zsh|bash|sh`, which runs the
-//! shell inside Bun through omp-natives' `runShellMain`
+//! modes on top of the pieces here) and `continuum zsh|bash|sh`, which runs the
+//! shell inside Bun through continuum-natives' `runShellMain`
 //! ([`ProcessOptions::embedded`]). Embedded, the shell shares its process
 //! with a runtime that owns signal handlers and descriptors: see
 //! [`ProcessOptions::embedded`] for what changes.
@@ -55,7 +55,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProcessOptions {
 	/// The shell runs inside another runtime's process (Bun, for
-	/// `omp zsh`), which keeps running or exits after [`main`] returns:
+	/// `continuum zsh`), which keeps running or exits after [`main`] returns:
 	///
 	/// - signals: of HUP, INT, QUIT, TERM, PIPE, ALRM, TSTP, TTIN, TTOU, CHLD,
 	///   WINCH and CONT, those the runtime caught with a handler (and `SIGPIPE`,
@@ -823,7 +823,7 @@ pub fn drive(
 ) -> i32 {
 	let mut parker = Parker::new();
 	let mut callouts = Callouts::new(&parker);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		NativeHost::dispatch_signals(&shell.control(), root);
 		callouts.poll(shell, host, store);
 		match shell.step(&mut Cx { host: &mut *host, store: &mut *store }, Budget::default()) {
@@ -847,7 +847,7 @@ pub fn wait_runnable(parker: &mut Parker, shell: &Shell, root: Vpid, callouts: &
 	let ctl = shell.control();
 	let waker = parker.waker().clone();
 	let mut cx = Context::from_waker(&waker);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		NativeHost::dispatch_signals(&ctl, root);
 		if ctl.poll_runnable(&mut cx).is_ready() || callouts.rung() {
 			return Some(());

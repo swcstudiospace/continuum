@@ -16,8 +16,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use continuum_xfs::{Detail, FileType, Fs, walk};
 use futures::StreamExt;
-use omp_xfs::{Detail, FileType, Fs, walk};
 
 struct Args {
 	mode:   String,
@@ -94,7 +94,7 @@ async fn parallel(args: &Args, mut list: Option<&mut Vec<String>>) -> usize {
 	.await
 	.expect("walk");
 	let mut files = 0;
-	omp_continuum::unfold_async(async || match walked.next().await {
+	continuum_kernel::unfold_async(async || match walked.next().await {
 		Some(batch) => {
 			files += batch.items.len();
 			if let Some(list) = &mut list {
@@ -122,7 +122,7 @@ async fn tree(args: &Args, mut list: Option<&mut Vec<String>>) -> usize {
 		.await
 		.expect("tree");
 	let mut files = 0;
-	omp_continuum::unfold_async(async || match tree.next().await {
+	continuum_kernel::unfold_async(async || match tree.next().await {
 		Some(event) => {
 			if let walk::Event::Entry(entry) = event
 				&& entry.file_type == FileType::File
@@ -166,7 +166,7 @@ async fn main() {
 	}
 	let files = run(&args, None).await;
 	let mut timings = Vec::with_capacity(args.iters);
-	omp_continuum::for_each_async(0..args.iters, async |_| {
+	continuum_kernel::for_each_async(0..args.iters, async |_| {
 		let started = Instant::now();
 		black_box(run(&args, None).await);
 		timings.push(started.elapsed());

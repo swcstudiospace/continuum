@@ -3,11 +3,11 @@
  * comments on). The terminal draws the Markdown and lists the comments under
  * it: each quoted excerpt with its note.
  */
-import type { TspDocProps } from "@oh-my-pi/pi-wire";
+import type { TspDocProps } from "@swcstudio/continuum-wire";
 import { renderMarkdown } from "../../text/markdown";
 import { truncate, wrap } from "../../text/width";
 import { definePainter, EMPTY_BLOCK } from "../paint";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 definePainter("doc", (node, cx) => {
 	const props = node.props() as TspDocProps;

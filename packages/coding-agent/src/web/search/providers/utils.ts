@@ -1,17 +1,17 @@
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { mapOpenAIReasoningEffort } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { mapOpenAIReasoningEffort } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
 import { type ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { concreteThinkingLevel, toReasoningEffort } from "../../../thinking/levels";
-import { readBoundedBody } from "@oh-my-pi/pi-utils/bounded-json";
-import { debug } from "@oh-my-pi/pi-utils/logger";
+import { readBoundedBody } from "@swcstudio/continuum-utils/bounded-json";
+import { debug } from "@swcstudio/continuum-utils/logger";
 import type { AgentStorageApi } from "../../../session/agent-storage";
 import { DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS, SearchProviderError } from "../../../web/search/types";
 import { SEARCH_PROVIDER_LABELS, type SearchProviderId, type SearchSource } from "../types";
 import { decodeBody } from "../../response-body";
 import { formatQuery, type QuerySyntax, type StructuredQuery } from "../query";
 import { dateToAgeSeconds } from "../utils";
-import { type Returned, BREAK, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Search for an API credential by checking an env-derived key first,

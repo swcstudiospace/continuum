@@ -151,7 +151,7 @@ async function discoverAvailable(models: AvailableModelsResponse_ModelDetails[])
 }
 
 async function createTempCachePath(): Promise<string> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cursor-cache-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-cursor-cache-"));
 	tempDirs.push(dir);
 	return path.join(dir, "models.db");
 }

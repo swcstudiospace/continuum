@@ -3,8 +3,8 @@
  *
  * Agents are embedded at build time via Bun's import with { type: "text" }.
  */
-import { Effort } from "@oh-my-pi/pi-ai";
-import { parseFrontmatter, prompt, SourceParseError } from "@oh-my-pi/pi-utils";
+import { Effort } from "@swcstudio/continuum-ai";
+import { parseFrontmatter, prompt, SourceParseError } from "@swcstudio/continuum-utils";
 import { parseAgentFields } from "../discovery/helpers";
 // Embed agent markdown files at build time
 import agentFrontmatterTemplate from "../prompts/agents/frontmatter.md" with { type: "text" };
@@ -16,7 +16,7 @@ import { AUTO_THINKING } from "../thinking/levels";
 
 import type { AgentSource } from "./task-details";
 import type { AgentDefinition } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface AgentFrontmatter {
 	name: string;

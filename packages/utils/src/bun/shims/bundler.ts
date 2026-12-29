@@ -6,12 +6,12 @@
 /** Virtual module specifiers covered by the browser shims. */
 export const BUN_VIRTUAL_MODULES = ["bun", "bun:sqlite", "bun:ffi", "bun:jsc"] as const;
 
-/** Mapping from virtual Bun specifier to its `@oh-my-pi/pi-utils` shim subpath. */
+/** Mapping from virtual Bun specifier to its `@swcstudio/continuum-utils` shim subpath. */
 export const bunShimMap: Record<(typeof BUN_VIRTUAL_MODULES)[number], string> = {
-	bun: "@oh-my-pi/pi-utils/bun/shims/bun",
-	"bun:sqlite": "@oh-my-pi/pi-utils/bun/shims/sqlite",
-	"bun:ffi": "@oh-my-pi/pi-utils/bun/shims/ffi",
-	"bun:jsc": "@oh-my-pi/pi-utils/bun/shims/jsc",
+	bun: "@swcstudio/continuum-utils/bun/shims/bun",
+	"bun:sqlite": "@swcstudio/continuum-utils/bun/shims/sqlite",
+	"bun:ffi": "@swcstudio/continuum-utils/bun/shims/ffi",
+	"bun:jsc": "@swcstudio/continuum-utils/bun/shims/jsc",
 };
 
 /** Arguments passed to an esbuild/Bun.build `onResolve` callback. */

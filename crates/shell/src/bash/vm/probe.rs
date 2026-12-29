@@ -150,7 +150,7 @@ pub fn perform(
 			Poll::Ready(st) => ProbeResult::Stat(st),
 			Poll::Pending => return Err(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }),
 		},
-		Probe::StatAll { paths, ends } => match omp_continuum::unfold(|| {
+		Probe::StatAll { paths, ends } => match continuum_kernel::unfold(|| {
 			let done = sc.io().zsh().stats.len();
 			let Some(path) = paths.get(done) else {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -284,33 +284,35 @@ pub fn perform(
 				let limit = k.engine.config().input_limit;
 				let input = &mut sc.io().input;
 				let mut reads = 0;
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
-					if reads == READS_PER_TURN {
-						return Err(yield_turn(&tcx, WaitKey::Read { fd }));
-					}
-					reads += 1;
-					let mut buf = [0u8; 8192];
-					match handle.poll_read(&mut tcx, &mut buf) {
-						Poll::Ready(Ok(0)) => {
-							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Ok(
-								BString::from(std::mem::take(input)),
-							))));
-						},
-						Poll::Ready(Ok(n)) if input.len() + n > limit => {
-							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
-								input_too_large(input, limit),
-							))));
-						},
-						Poll::Ready(Ok(n)) => input.extend_from_slice(&buf[..n]),
-						Poll::Ready(Err(e)) => {
-							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
-								BString::from(diag::strerror(&e).as_bytes()),
-							))));
-						},
-						Poll::Pending => return Err(WaitKey::Read { fd }),
-					}
-					Ok(std::ops::ControlFlow::Continue(()))
-				})?
+				continuum_kernel::try_unfold(
+					|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
+						if reads == READS_PER_TURN {
+							return Err(yield_turn(&tcx, WaitKey::Read { fd }));
+						}
+						reads += 1;
+						let mut buf = [0u8; 8192];
+						match handle.poll_read(&mut tcx, &mut buf) {
+							Poll::Ready(Ok(0)) => {
+								return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Ok(
+									BString::from(std::mem::take(input)),
+								))));
+							},
+							Poll::Ready(Ok(n)) if input.len() + n > limit => {
+								return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
+									input_too_large(input, limit),
+								))));
+							},
+							Poll::Ready(Ok(n)) => input.extend_from_slice(&buf[..n]),
+							Poll::Ready(Err(e)) => {
+								return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
+									BString::from(diag::strerror(&e).as_bytes()),
+								))));
+							},
+							Poll::Pending => return Err(WaitKey::Read { fd }),
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?
 			} else {
 				match read_file(&mut tcx, cx, sc, path, max, k.engine.config().input_limit) {
 					Poll::Ready(polled) => ProbeResult::Bytes(polled),
@@ -471,10 +473,13 @@ pub fn perform(
 			let input = &mut sc.io.get_or_insert_with(Box::default).input;
 			let lines = (*lines).max(1) as usize;
 			// Delimiters read so far.
-			#[expect(clippy::naive_bytecount, reason = "bytecount is not a omp-shell dependency")]
+			#[expect(
+				clippy::naive_bytecount,
+				reason = "bytecount is not a continuum-shell dependency"
+			)]
 			let mut seen = delim.map_or(0, |d| input.iter().filter(|&&c| c == d).count());
 			let mut reads = 0;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
 				let done_len = nchars.is_some_and(|n| input.len() >= n);
 				let done_delim = delim.is_some() && seen >= lines;
 				if done_len || done_delim {
@@ -707,7 +712,7 @@ fn read_file(
 	// The bytes so far, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
 	let mut reads = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match &mut sc.live {
 			Live::None => {
 				input.clear();
@@ -912,7 +917,7 @@ pub fn path_search(
 	let Some(search) = sc.io.as_mut().and_then(|io| io.search.as_mut()) else {
 		return Search::NotFound;
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(path) = search.cands.get(search.idx) else {
 			if !executable_only && let Some(i) = search.nonexec.take() {
 				search.idx = i;

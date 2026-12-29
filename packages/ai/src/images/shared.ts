@@ -1,13 +1,19 @@
-import type { FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
-import { STENCIL_PROVIDER } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { base64ImageDataFailureReason, isRecord, parseImageMetadata, USER_AGENT } from "@oh-my-pi/pi-utils";
+import type { FetchImpl, Model, Usage } from "@swcstudio/continuum-catalog/types";
+import { STENCIL_PROVIDER } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import {
+	base64ImageDataFailureReason,
+	isRecord,
+	parseImageMetadata,
+	PARTNER_USER_AGENT,
+	USER_AGENT,
+} from "@swcstudio/continuum-utils";
 import type { ApiKey } from "../auth-retry";
 import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { applyInferenceHeaders } from "../providers/inference-headers";
 import type { ImageContent } from "../types";
 import type { GeneratedImage, ImageInput } from "./types";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export class ImageApiError extends AIError.ProviderHttpError {
 	override readonly name = "ImageApiError";
@@ -113,7 +119,7 @@ export async function postJson(options: {
 					...(await requestHeaders(options.model, options.sessionId, options.signal)),
 					Authorization: `Bearer ${key}`,
 					"Content-Type": "application/json",
-					"User-Agent": USER_AGENT,
+					"User-Agent": options.model.provider === STENCIL_PROVIDER ? PARTNER_USER_AGENT : USER_AGENT,
 				},
 				body: JSON.stringify(options.body),
 				signal: options.signal,
@@ -141,7 +147,7 @@ export async function postMultipart(options: {
 				headers: {
 					...(await modelHeaders(options.model, options.signal)),
 					Authorization: `Bearer ${key}`,
-					"User-Agent": USER_AGENT,
+					"User-Agent": options.model.provider === STENCIL_PROVIDER ? PARTNER_USER_AGENT : USER_AGENT,
 				},
 				body: options.body,
 				signal: options.signal,

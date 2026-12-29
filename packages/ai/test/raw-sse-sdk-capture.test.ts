@@ -1,11 +1,11 @@
 import { expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { AnthropicMessagesClientLike } from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import { streamAzureOpenAIResponses } from "@oh-my-pi/pi-ai/providers/azure-openai-responses";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, Model, RawSseEvent, StreamOptions } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { AnthropicMessagesClientLike } from "@swcstudio/continuum-ai/providers/anthropic-client";
+import { streamAzureOpenAIResponses } from "@swcstudio/continuum-ai/providers/azure-openai-responses";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, Model, RawSseEvent, StreamOptions } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { anthropicSonnet, mockRequest, textEvents } from "./helpers/tai10-anthropic";
 import { sse } from "./helpers/tai10-copilot";
 import { gpt4oMini } from "./helpers/tai8";

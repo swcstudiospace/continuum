@@ -2,10 +2,10 @@
  * Shared utilities for the Google Generative AI and Vertex AI providers.
  */
 
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import { scheduler } from "node:timers/promises";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { fetchWithRetry, readSseJson, type SseEventObserver } from "@oh-my-pi/pi-utils";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { fetchWithRetry, readSseJson, type SseEventObserver } from "@swcstudio/continuum-utils";
 import { renderDemotedThinking } from "../dialect/demotion";
 import { ThinkingFenceStripper } from "../dialect/thinking-fence-strip";
 import * as AIError from "../error";
@@ -63,7 +63,15 @@ import {
 	sendsVideoInputOnWire,
 } from "./vision-guard";
 import { assertStreamSucceeded, failStream, finishStream } from "./assistant-stream";
-import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type {
 	Content,
@@ -119,7 +127,7 @@ export interface GoogleSharedStreamOptions extends StreamOptions {
 	/**
 	 * Caller-owned Google context-cache resource name for GenerateContent.
 	 * Passed through opaquely as the wire `cachedContent` field on
-	 * `google-generative-ai` and `google-vertex` only. OMP does not create,
+	 * `google-generative-ai` and `google-vertex` only. CONTINUUM does not create,
 	 * refresh, validate model/project/location compatibility, or delete the
 	 * resource — callers own that lifecycle.
 	 *

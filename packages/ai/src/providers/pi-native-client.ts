@@ -1,7 +1,7 @@
 /**
  * Client half of the pi-native auth-gateway protocol.
  *
- * Dispatches a {@link streamSimple}-shaped request to an `omp auth-gateway`
+ * Dispatches a {@link streamSimple}-shaped request to an `continuum auth-gateway`
  * via `POST /v1/pi/stream`, reads the SSE event stream back, and pushes the
  * parsed events into a local {@link AssistantMessageEventStream} — the same
  * stream type every other provider client produces. Callers downstream of
@@ -11,13 +11,13 @@
  *
  * Activated when a {@link Model} has `transport: "pi-native"` set; the
  * dispatch hook lives in `streamSimple()` (see `../stream.ts`). Used by
- * containerized omp deployments (such as robomp slots) that
+ * containerized continuum deployments (such as robomp slots) that
  * route every LLM call through a credential-holding sidecar so the slot
  * itself stays credential-free.
  */
 import * as os from "node:os";
-import { supportsOutputTokenLimit } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { getAppName, getInstallId, readSseJson } from "@oh-my-pi/pi-utils";
+import { supportsOutputTokenLimit } from "@swcstudio/continuum-catalog/compat/output-limits";
+import { getAppName, getInstallId, readSseJson } from "@swcstudio/continuum-utils";
 import { WIRE_OPTION_KEYS } from "../auth-gateway/caller-options";
 import * as AIError from "../error";
 import type {
@@ -38,7 +38,7 @@ import {
 } from "../utils/idle-iterator";
 import { notifyProviderResponse } from "../utils/provider-response";
 import { createInitialAssistantMessage } from "./assistant-stream";
-import { BREAK, each, first, forAwait, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first, forAwait, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const PI_NATIVE_STREAM_IDLE_TIMEOUT_ERROR = "pi-native stream stalled while waiting for the next event";
 const PI_NATIVE_STREAM_FIRST_EVENT_TIMEOUT_ERROR = "pi-native stream timed out while waiting for the first event";
@@ -147,7 +147,7 @@ function buildHeaders(model: Model<Api>, apiKey: string | undefined): Record<str
 }
 
 /**
- * Stream a turn through an `omp auth-gateway` over the pi-native protocol.
+ * Stream a turn through an `continuum auth-gateway` over the pi-native protocol.
  *
  * The returned {@link AssistantMessageEventStream} receives each parsed
  * `AssistantMessageEvent` verbatim from the gateway; the terminal `done` /

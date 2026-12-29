@@ -1,5 +1,5 @@
 /**
- * The worker's link to the omp relay: one long-lived native messaging port to the omp native host
+ * The worker's link to the continuum relay: one long-lived native messaging port to the continuum native host
  * ({@link NATIVE_HOST}), which serves the relay for this browser or joins the one another browser's host serves. Over
  * it run the hello, RPC dispatch, `input` pushes, and extension → relay calls.
  *
@@ -34,10 +34,10 @@ import {
 import { RelayCalls } from "./calls";
 import { ensureBrowserSession, ensureInstanceId } from "./identity";
 import { snapshot } from "./tabs";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * The omp version that installed this script, declared by the line the installer puts above it
+ * The continuum version that installed this script, declared by the line the installer puts above it
  * (`stampRelayExtensionScript`); undeclared in an unstamped build. Read from the script, not the manifest:
  * after the files change, a Chrome restart re-reads manifest.json but keeps running the old service worker.
  */

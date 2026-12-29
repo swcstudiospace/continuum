@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { type AuthGatewayClient, hashAuthGatewayToken, parseAuthGatewayClients } from "@oh-my-pi/pi-ai/auth-gateway";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { THINKING_BINDING_CONTROLS_BETA } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { streamPiNative } from "@oh-my-pi/pi-ai/providers/pi-native-client";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import type { Api, FetchImpl, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { clearCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import {
+	type AuthGatewayClient,
+	hashAuthGatewayToken,
+	parseAuthGatewayClients,
+} from "@swcstudio/continuum-ai/auth-gateway";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { THINKING_BINDING_CONTROLS_BETA } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { streamPiNative } from "@swcstudio/continuum-ai/providers/pi-native-client";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import type { Api, FetchImpl, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { anthropicChunks, completionsChunks } from "./helpers/sse-capture";
 import { type Gateway, startGateway } from "./helpers/tai7";
 

@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { errorMessage, isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord, tryParseJson } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
-import { BREAK, each, returning, unfold, drain } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, returning, unfold, drain } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;

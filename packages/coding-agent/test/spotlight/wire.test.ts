@@ -2,42 +2,46 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentMessage, AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { ReadArgsSchema } from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { resolveToolCallIntent } from "@oh-my-pi/pi-coding-agent/job-widgets/intent";
-import type { CustomEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { AgentStorageApi } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { createSpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import { SpotlightClient, spotlightAccess } from "@oh-my-pi/pi-coding-agent/spotlight/client";
-import { type CalledToolResult, shapeCalledTool } from "@oh-my-pi/pi-coding-agent/spotlight/index";
-import { buildCallContext, callSummary } from "@oh-my-pi/pi-coding-agent/spotlight/context";
-import { RecordingScorer } from "@oh-my-pi/pi-coding-agent/spotlight/scorer";
-import { readArtifactText } from "@oh-my-pi/pi-coding-agent/spotlight/sink";
+import type { AgentMessage, AgentTool, AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { ReadArgsSchema } from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CursorExecHandlers } from "@swcstudio/continuum-coding-agent/cursor";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { resolveToolCallIntent } from "@swcstudio/continuum-coding-agent/job-widgets/intent";
+import type { CustomEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { AgentStorageApi } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { createSpotlightClient } from "@swcstudio/continuum-coding-agent/spotlight/access";
+import { SpotlightClient, spotlightAccess } from "@swcstudio/continuum-coding-agent/spotlight/client";
+import { type CalledToolResult, shapeCalledTool } from "@swcstudio/continuum-coding-agent/spotlight/index";
+import { buildCallContext, callSummary } from "@swcstudio/continuum-coding-agent/spotlight/context";
+import { RecordingScorer } from "@swcstudio/continuum-coding-agent/spotlight/scorer";
+import { readArtifactText } from "@swcstudio/continuum-coding-agent/spotlight/sink";
 import {
 	SpotlightExperiment,
 	type SpotlightExperimentOptions,
 	startSpotlightExperiment,
-} from "@oh-my-pi/pi-coding-agent/spotlight/session";
-import { countTokens, SHAPE_INTENT_PROBE, SHAPE_PROBE } from "@oh-my-pi/pi-coding-agent/spotlight/shape/shape";
-import { SPOTLIGHT_ENTRY } from "@oh-my-pi/pi-coding-agent/spotlight/types";
-import { StencilCredential } from "@oh-my-pi/pi-coding-agent/stencil/credential";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { reasonShows, type SpotlightReason, spotlightDetails } from "@oh-my-pi/pi-coding-agent/tools/details/spotlight";
-import { formatOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { CLIENT_IDENTITY, removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/spotlight/session";
+import { countTokens, SHAPE_INTENT_PROBE, SHAPE_PROBE } from "@swcstudio/continuum-coding-agent/spotlight/shape/shape";
+import { SPOTLIGHT_ENTRY } from "@swcstudio/continuum-coding-agent/spotlight/types";
+import { StencilCredential } from "@swcstudio/continuum-coding-agent/stencil/credential";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import {
+	reasonShows,
+	type SpotlightReason,
+	spotlightDetails,
+} from "@swcstudio/continuum-coding-agent/tools/details/spotlight";
+import { formatOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { CLIENT_IDENTITY, removeWithRetries } from "@swcstudio/continuum-utils";
 import { asGlobalFetch, mockFetch } from "../helpers/fetch-mock";
 
 const tmpDirs: string[] = [];
@@ -410,7 +414,7 @@ describe("Spotlight request transport", () => {
 		});
 	});
 
-	it("names omp and the live session on each ranking, and no session outside one", async () => {
+	it("names continuum and the live session on each ranking, and no session outside one", async () => {
 		const sent: Headers[] = [];
 		const credential = new StencilCredential();
 		vi.spyOn(credential, "resolve").mockResolvedValue("test-token");
@@ -462,7 +466,7 @@ describe("Spotlight request transport", () => {
 	});
 });
 
-/** Cloud's refusals of an account that omp must not meet again on every ranking. */
+/** Cloud's refusals of an account that continuum must not meet again on every ranking. */
 const ACCOUNT_REFUSALS = [
 	{ status: 403, error: "waitlisted", message: "This Stencil account does not have Stencil Cloud access yet." },
 	{ status: 402, error: "plan_required", message: "An active omp pass plan is required to use this endpoint." },
@@ -501,7 +505,7 @@ describe("spotlight access denial", () => {
 			}
 			await client.probeAccess();
 			expect(sent).toHaveLength(1);
-			expect(sent[0]).toStartWith("omp/");
+			expect(sent[0]).toStartWith("omp/"); // rename:keep
 			expect(denied).toEqual([refusal.message]);
 
 			token = "admitted-account";
@@ -512,7 +516,7 @@ describe("spotlight access denial", () => {
 });
 
 describe("spotlight access verdicts in agent.db", () => {
-	/** agent.db's cache table as another omp process sees it: rows expire at their `expiresAtSec`. */
+	/** agent.db's cache table as another continuum process sees it: rows expire at their `expiresAtSec`. */
 	const agentDb = () => {
 		const rows = new Map<string, { value: string; expiresAtSec: number }>();
 		const open = () =>

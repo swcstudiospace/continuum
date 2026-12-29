@@ -15,7 +15,7 @@
  * `ASYNC_JOB_MANAGER_SHUTDOWN_REASON` to a plain sentinel and
  * {@link fromWireReason} maps it back on the receiving thread.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { JobWidgetView } from "../../tools/details/job-widget";
 import {
 	ASYNC_JOB_MANAGER_SHUTDOWN_REASON,
@@ -245,7 +245,7 @@ export type AsyncJobManagerProtocol = {
 	widgetForget: RpcMethod<[jobId: string], void>;
 };
 
-const SHUTDOWN_SENTINEL_KEY = "__ompAsyncJobManagerShutdown";
+const SHUTDOWN_SENTINEL_KEY = "__continuumAsyncJobManagerShutdown";
 
 /** Abort reason as it can cross: the shutdown symbol becomes a sentinel, other symbols their description. */
 export function toWireReason(reason: unknown): unknown {

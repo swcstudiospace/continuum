@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { defaultTripleDbPath, TripleStore } from "@oh-my-pi/pi-mnemopi/core/triples";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { defaultTripleDbPath, TripleStore } from "@swcstudio/continuum-mnemopi/core/triples";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { owned as closing, environment as env } from "./helpers/Umnemopi1";
 
 describe("TripleStore default data-directory handling", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { liveAfterGc } from "../helpers/gc";
 import { assistantMsg, userMsg } from "../utilities";
 

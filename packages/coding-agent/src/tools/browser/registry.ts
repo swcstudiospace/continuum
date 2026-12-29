@@ -1,5 +1,12 @@
 import * as path from "node:path";
-import { errorMessage, isCompiledBinary, logger, postmortem, untilAborted, workerHostEntry } from "@oh-my-pi/pi-utils";
+import {
+	errorMessage,
+	isCompiledBinary,
+	logger,
+	postmortem,
+	untilAborted,
+	workerHostEntry,
+} from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import type { Browser, ConnectOptions } from "puppeteer-core";
 import { ToolAbortError, ToolError } from "../tool-errors";
@@ -41,7 +48,7 @@ import { TernSocketClient } from "./tern/wire";
 import type { UnitLease } from "./unit-lease";
 import { WebKitHost } from "./webkit/host";
 import type { WebKitKind } from "./webkit/kind";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type PuppeteerBrowserKind =
 	| {
@@ -72,7 +79,7 @@ export interface PuppeteerBrowserHandle extends BrowserHandleCommon {
 	cdpUrl?: string;
 	/** The browser's main process, which owns its windows on screen; unknown for connected endpoints and the relay. */
 	pid?: number;
-	/** OMP-owned temp Chromium profile directory removed on dispose (process-local headless launches). */
+	/** CONTINUUM-owned temp Chromium profile directory removed on dispose (process-local headless launches). */
 	userDataDir?: string;
 	/** Daemon unit backing this handle; dispose disconnects instead of closing, kill routes to the daemon. */
 	sharedDaemon?: { name: string; projectDir: string };
@@ -94,7 +101,7 @@ export interface TernBrowserHandle extends BrowserHandleCommon {
 	tern: TernSocketClient;
 }
 
-/** omp's own WebKit host process (started and stopped with the handle), whose web views are this handle's tabs. */
+/** continuum's own WebKit host process (started and stopped with the handle), whose web views are this handle's tabs. */
 export interface WebKitBrowserHandle extends BrowserHandleCommon {
 	kind: WebKitKind;
 	webkit: WebKitHost;
@@ -127,7 +134,7 @@ function hasExited(subprocess: Subprocess): boolean {
 	return subprocess.exitCode !== null || (subprocess.signalCode ?? null) !== null;
 }
 
-/** An application omp spawned whose last tab closed without `kill`: still omp's to reattach to and to terminate. */
+/** An application continuum spawned whose last tab closed without `kill`: still continuum's to reattach to and to terminate. */
 interface ParkedSpawnedApp {
 	subprocess: Subprocess;
 	cdpUrl: string;
@@ -241,7 +248,7 @@ export interface AcquireBrowserOptions {
 	cwd: string;
 	viewport?: { width: number; height: number; deviceScaleFactor?: number };
 	signal?: AbortSignal;
-	/** Ask a relay served by an older omp to restart from the installed one. Default true. */
+	/** Ask a relay served by an older continuum to restart from the installed one. Default true. */
 	restartRelay?: boolean;
 }
 
@@ -322,7 +329,7 @@ export function normalizeConnectedCdpUrl(rawCdpUrl: string): string {
 	return cdpUrl;
 }
 
-/** Connect puppeteer to a CDP endpoint with omp's protocol timeout and no viewport override. */
+/** Connect puppeteer to a CDP endpoint with continuum's protocol timeout and no viewport override. */
 async function connectCdp(endpoint: Pick<ConnectOptions, "browserURL" | "browserWSEndpoint">): Promise<Browser> {
 	return await connectPuppeteer(await loadPuppeteer(), {
 		...endpoint,
@@ -360,8 +367,8 @@ const RELAY_FAILURES: Partial<Record<RelayWaitOutcome, (cdpUrl: string) => strin
 
 async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Promise<PuppeteerBrowserHandle> {
 	if (!kind.cdpUrl) {
-		// Discovery found no live relay, which omp cannot tell apart from Chrome being closed, the extension missing or
-		// its native host failing; every repair stays listed. A launcher that cannot run is the one cause omp can see.
+		// Discovery found no live relay, which continuum cannot tell apart from Chrome being closed, the extension missing or
+		// its native host failing; every repair stays listed. A launcher that cannot run is the one cause continuum can see.
 		const launcher = relayNativeHostLauncher();
 		const noLauncher = (await canRunRelayNativeHostLauncher(launcher))
 			? ""
@@ -371,7 +378,7 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 		);
 	}
 	const cdpUrl = normalizeConnectedCdpUrl(kind.cdpUrl);
-	// The omp extension's native host serves the relay while Chrome runs; nothing here starts it.
+	// The continuum extension's native host serves the relay while Chrome runs; nothing here starts it.
 	const { windowsInstance } = kind;
 	let outcome = await waitForRelayExtension(cdpUrl, opts.signal, { windowsInstance });
 	if (windowsInstance !== undefined && outcome !== "ready") {
@@ -383,7 +390,7 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 					: "the Windows relay or Chrome extension is incompatible";
 		throw new ToolError(`Cannot connect to the Windows Continuum browser relay at ${cdpUrl}: ${reason}.`);
 	}
-	// A host from an older omp keeps serving across upgrades. Restart an incompatible one from the installed omp,
+	// A host from an older continuum keeps serving across upgrades. Restart an incompatible one from the installed continuum,
 	// and a compatible older one only while no CDP client uses it; an older one that stays is still usable.
 	if ((outcome === "outdated-relay" || outcome === "idle-older-relay") && opts.restartRelay !== false) {
 		const idleOnly = outcome === "idle-older-relay";
@@ -474,9 +481,9 @@ async function openBrowserHandle(kind: BrowserKind, opts: AcquireBrowserOptions)
 		case "webkit":
 			return { key, kind, webkit: await WebKitHost.launch(kind.path, kind.viewer, opts.signal), refCount: 0 };
 		case "headless": {
-			// Every real omp process (anything with a CLI worker host) MUST use the project-shared daemon-supervised
+			// Every real continuum process (anything with a CLI worker host) MUST use the project-shared daemon-supervised
 			// Chromium: per-process launches produced launch storms and orphaned process trees. The process-local launch
-			// survives only for hosts that cannot spawn the omp daemon (bun test, SDK embedding without a CLI entry).
+			// survives only for hosts that cannot spawn the continuum daemon (bun test, SDK embedding without a CLI entry).
 			if (isCompiledBinary() || workerHostEntry() !== null) return await openSharedHeadlessHandle(kind, opts);
 			const { browser, wsEndpoint, userDataDir } = await launchHeadlessBrowser({
 				headless: kind.headless,
@@ -521,7 +528,7 @@ function disconnect(handle: PuppeteerBrowserHandle, which: string): void {
 async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserOptions): Promise<void> {
 	if ("client" in handle) return handle.client.close();
 	if ("tern" in handle) return handle.tern.close();
-	// The WebKit host is omp's own process whoever asked: it stops with its last tab, `kill` or not.
+	// The WebKit host is continuum's own process whoever asked: it stops with its last tab, `kill` or not.
 	if ("webkit" in handle) return await handle.webkit.close();
 	const kind = handle.kind.kind;
 	if (kind === "headless" && handle.sharedDaemon) {
@@ -554,7 +561,7 @@ async function disposeBrowserHandle(handle: BrowserHandle, opts: ReleaseBrowserO
 		await gracefulKillTreeOnce(subprocess.pid);
 		return;
 	}
-	// Left running for reattach, but still omp's: its session's end or process exit terminates it (issue #15953).
+	// Left running for reattach, but still continuum's: its session's end or process exit terminates it (issue #15953).
 	if (cdpUrl) parkSpawnedApp(handle.key, { subprocess, cdpUrl, ownerId: opts.ownerId });
 	else await gracefulKillTreeOnce(subprocess.pid);
 }
@@ -588,7 +595,7 @@ async function openSharedHeadlessHandle(
 				: null,
 			protocolTimeout: BROWSER_PROTOCOL_TIMEOUT_MS,
 		});
-		// Attaching is the natural point to sweep targets left by omp processes that died without teardown; detached so
+		// Attaching is the natural point to sweep targets left by continuum processes that died without teardown; detached so
 		// a slow reap never delays the open (issue #10022).
 		void reapOrphanSharedTargets(browser, { projectDir: shared.projectDir, daemonName: shared.daemonName });
 		return puppeteerHandle(kind, browser, {

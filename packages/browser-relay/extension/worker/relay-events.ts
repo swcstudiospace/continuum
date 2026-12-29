@@ -11,7 +11,7 @@ import { onForeignFramesHidden } from "../foreign-frames";
 import { attachmentEnded } from "./attachments";
 import { broadcastRelayEvent } from "./relay";
 import { snapshot } from "./tabs";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Pairs the downloads driven tabs' pages report with Chrome's download items. */
 const downloads = new DownloadPairing();

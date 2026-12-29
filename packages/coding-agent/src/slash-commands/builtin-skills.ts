@@ -1,4 +1,4 @@
-import { errorMessage, pluralize } from "@oh-my-pi/pi-utils";
+import { errorMessage, pluralize } from "@swcstudio/continuum-utils";
 import {
 	deleteManagedSkill,
 	getManagedSkillsDir,
@@ -23,7 +23,7 @@ import { shortenPath } from "../utils/render-utils";
 import { clearSubmittedText } from "./helpers/draft";
 import { parseSubcommand } from "./helpers/parse";
 import type { SlashCommandSpec } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const USAGE = [
 	"Skill registry (skills.omp.sh) commands:",

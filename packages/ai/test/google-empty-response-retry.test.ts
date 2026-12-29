@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import { streamGoogleVertex } from "@oh-my-pi/pi-ai/providers/google-vertex";
-import type { AssistantMessageEvent, Context } from "@oh-my-pi/pi-ai/types";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import { streamGoogleVertex } from "@swcstudio/continuum-ai/providers/google-vertex";
+import type { AssistantMessageEvent, Context } from "@swcstudio/continuum-ai/types";
 import { geminiModel, userMessage } from "./helpers/uai7";
 
 // A Gemini turn that finishes with `finishReason: STOP` but carries only an empty text part —

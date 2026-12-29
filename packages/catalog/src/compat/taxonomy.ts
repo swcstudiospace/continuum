@@ -8,7 +8,7 @@
  * with token byte length as tiebreak; equal cross-class or cross-family ranks
  * throw unless classification is `lenient` (discovery normalization).
  */
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { Effort } from "../effort";
 import { globMatch } from "./cascade";
 import { formatRevision, parseRevisionPrefix } from "./revision";
@@ -22,7 +22,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Two classes, families, or reviewed override patterns tie for one model id. */
 export class AmbiguousIdentityError extends Error {

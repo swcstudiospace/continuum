@@ -257,7 +257,7 @@ impl StreamSide {
 			decoded.extend(completed.unwrap_or(REPLACEMENT_CHARACTER).encode_utf16());
 			bytes = rest;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let (valid, rest) = match xutf::decode(bytes) {
 				Ok(text) => (text, None),
 				Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
@@ -332,7 +332,7 @@ impl DiffStreamState {
 
 	fn update_stable_common(&mut self) {
 		let available = self.old.line_ends.len().min(self.new.line_ends.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.stable_common < available
 				&& self.old.line(self.stable_common) == self.new.line(self.stable_common))
 			{
@@ -525,7 +525,7 @@ fn read_file_into_stream(
 	}
 
 	let mut buffer = vec![0u8; 64 * 1024];
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 		cancel.heartbeat()?;
 		let read = file.read(&mut buffer).map_err(|error| {
 			Error::from_reason(format!("Failed to read streamed file {}: {error}", path.display()))

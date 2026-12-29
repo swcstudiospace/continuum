@@ -1,7 +1,7 @@
-import { type } from "@oh-my-pi/omptype";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type } from "@swcstudio/continuum-schema";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const recentCommitsSchema = type({
 	"count?": type("1 <= number <= 50").describe("commit count"),

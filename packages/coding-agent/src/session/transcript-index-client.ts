@@ -1,10 +1,10 @@
 /**
  * Runs transcript index syncs on a worker thread: the first sync reads every
  * transcript, far too long for any event loop that serves others. The daemon's
- * `transcripts` module holds one {@link TranscriptIndexer} for every omp
+ * `transcripts` module holds one {@link TranscriptIndexer} for every continuum
  * process; a process the daemon cannot serve holds its own.
  */
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { TRANSCRIPT_INDEX_WORKER_ARG } from "../cli/worker-selectors";
 import type { TranscriptSyncResult } from "./transcript-index";
 import type {
@@ -12,7 +12,7 @@ import type {
 	TranscriptIndexWorkerOutbound,
 	TranscriptSyncTarget,
 } from "./transcript-index-worker";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SMOKE_TEST_TIMEOUT_MS = 30_000;
 
@@ -123,7 +123,7 @@ function spawnWorker(): Worker {
 		: new Worker(new URL("./transcript-index-worker.ts", import.meta.url).href, { type: "module" });
 }
 
-/** `omp --smoke-test` probe: spawn the thread through the CLI host, ping, expect `pong`. */
+/** `continuum --smoke-test` probe: spawn the thread through the CLI host, ping, expect `pong`. */
 export async function smokeTestTranscriptIndexWorker({
 	timeoutMs = SMOKE_TEST_TIMEOUT_MS,
 }: {

@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import type { OAuthCredential, RemoteOAuthCredential } from "@oh-my-pi/pi-ai/auth/types";
+import { type } from "@swcstudio/continuum-schema";
+import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import type { OAuthCredential, RemoteOAuthCredential } from "@swcstudio/continuum-ai/auth/types";
 import {
 	AuthBrokerClient,
 	type AuthBrokerServerHandle,
@@ -14,10 +14,10 @@ import {
 	type SnapshotResponse,
 	startAuthBroker,
 	type UsageResponse,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { snapshotResponseSchema } from "@oh-my-pi/pi-ai/auth-broker/wire-schemas";
-import { serializeCredential } from "@oh-my-pi/pi-ai/auth/sqlite-credential-store";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { snapshotResponseSchema } from "@swcstudio/continuum-ai/auth-broker/wire-schemas";
+import { serializeCredential } from "@swcstudio/continuum-ai/auth/sqlite-credential-store";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
 import type {
 	UsageAmount,
 	UsageLimit,
@@ -25,8 +25,8 @@ import type {
 	UsageReport,
 	UsageScope,
 	UsageWindow,
-} from "@oh-my-pi/pi-ai/usage";
-import * as claudeUsage from "@oh-my-pi/pi-ai/usage/claude";
+} from "@swcstudio/continuum-ai/usage";
+import * as claudeUsage from "@swcstudio/continuum-ai/usage/claude";
 
 function requireLimit(report: UsageReport, id: string): UsageLimit {
 	const limit = report.limits.find(candidate => candidate.id === id);

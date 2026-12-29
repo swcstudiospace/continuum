@@ -8,13 +8,13 @@
  *   the job settled after the call's result, and draws the files it changed where the record lands.
  */
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import { type AgentKind, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgEditModelVariants } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { agentTranscriptSource } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import { type AgentKind, AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { fullscreenMenuView, transcriptFocus } from "../src/modes/controllers/selector-views";
 import "../src/ui/tools";
 import { AgentTranscriptViewer } from "../src/ui/overlays/panels/agent-transcript-viewer";
@@ -26,7 +26,7 @@ import { ZERO_USAGE } from "./helpers/agent-session-9";
 import { mountLayer } from "./helpers/layer-terminal";
 
 const AGENT_ID = "Main/agent";
-const tempDir = TempDir.createSync("omp-transcript-viewer-");
+const tempDir = TempDir.createSync("continuum-transcript-viewer-");
 const teardown: Array<() => void> = [];
 beforeEach(async () => {
 	resetSettingsForTest();

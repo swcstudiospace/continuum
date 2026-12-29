@@ -1,8 +1,9 @@
 //! Shared-checkout guard layered into the `git` builtin.
 //!
-//! Opt-in: active only when `PI_GIT_GUARD` is truthy in the session or process
-//! environment (the coding agent sets it from its `bash.gitGuard` setting).
-//! `PI_GIT_GUARD_OVNFS` supplies the ovnfs command for separate-checkout hints.
+//! Opt-in: active only when `CONTINUUM_GIT_GUARD` is truthy in the session or
+//! process environment (the coding agent sets it from its `bash.gitGuard`
+//! setting). `CONTINUUM_GIT_GUARD_OVNFS` supplies the ovnfs command for
+//! separate-checkout hints.
 //!
 //! Agents sharing one checkout lose work when one of them runs a git command
 //! that discards uncommitted changes or moves HEAD. The guard judges every
@@ -46,7 +47,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vcs::git::GitRepo;
+use continuum_vcs::git::GitRepo;
 
 use super::is_git_repo_location_var;
 use crate::ascii::{starts_with_ignore_case, strip_prefix_ignore_case};
@@ -57,7 +58,7 @@ pub const REFUSED_EXIT: u8 = 1;
 /// Ref whose reflog records uncommitted changes before a command in a
 /// one-agent checkout discards them. Git expires entries other than the
 /// latest with every reflog (`gc.reflogExpireUnreachable`, 30 days).
-const DISCARDED_REF: &str = "refs/omp/discarded";
+const DISCARDED_REF: &str = "refs/continuum/discarded";
 
 /// Where to take a command the guard refuses in a shared checkout.
 const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [<branch>]) it \
@@ -941,7 +942,7 @@ impl<'a> Invocation<'a> {
 		let mut redirected = false;
 		let mut recurse = None;
 		let mut at = 0;
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Self>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Self>> {
 			let arg = args.get(at)?;
 			at += 1;
 			match arg.as_str() {
@@ -1017,7 +1018,7 @@ fn scan(sub: Sub, args: &[String]) -> Vec<Arg<'_>> {
 	let mut scanned = Vec::new();
 	let mut options = true;
 	let mut args = args.iter();
-	omp_continuum::unfold(|| match args.next() {
+	continuum_kernel::unfold(|| match args.next() {
 		Some(arg) => {
 			if arg == "--" {
 				scanned.extend(args.by_ref().map(|arg| Arg::Pathspec(arg)));
@@ -1419,7 +1420,7 @@ fn is_whole_tree_positive(spec: &str) -> bool {
 	} else {
 		spec
 	};
-	omp_continuum::unfold(|| match rest.strip_prefix("./") {
+	continuum_kernel::unfold(|| match rest.strip_prefix("./") {
 		Some(tail) => {
 			rest = tail;
 			None
@@ -1810,7 +1811,7 @@ mod tests {
 
 	#[cfg(unix)]
 	async fn guarded(repo: &Path, command: &str) -> (Option<i32>, String) {
-		run_with(repo, command, &["PI_GIT_GUARD"]).await
+		run_with(repo, command, &["CONTINUUM_GIT_GUARD"]).await
 	}
 
 	/// The guard sees the command as the shell runs it, so an expanded
@@ -1835,7 +1836,7 @@ mod tests {
 		assert_eq!(git(&repo, &["stash", "list"]), "");
 
 		// Off unless asked for, also beside the worktree layer.
-		let (code, output) = run_with(&repo, "git stash -q", &["PI_SMART_GIT"]).await;
+		let (code, output) = run_with(&repo, "git stash -q", &["CONTINUUM_SMART_GIT"]).await;
 		assert_eq!(code, Some(0), "{output}");
 		assert_eq!(std::fs::read_to_string(repo.join("tracked.txt")).expect("read"), "tracked\n");
 	}
@@ -2068,7 +2069,7 @@ mod tests {
 			(&repo, "cd \"$EMPTY\"; git reset -q --keep topic", "git worktree add"),
 			(
 				&repo,
-				"PI_GIT_GUARD_OVNFS=/opt/ovnfs git checkout tracked.txt",
+				"CONTINUUM_GIT_GUARD_OVNFS=/opt/ovnfs git checkout tracked.txt",
 				"'/opt/ovnfs' new --name <name>",
 			),
 			(&clone, "git checkout tracked.txt", "git worktree add"),
@@ -2105,7 +2106,7 @@ mod tests {
 	#[cfg(unix)]
 	#[tokio::test(flavor = "multi_thread")]
 	async fn ovnfs_checkout_marker_is_repo_local_and_preserves_discarded_changes() {
-		const CHILD: &str = "PI_GUARD_TEST_GLOBAL_HOME";
+		const CHILD: &str = "CONTINUUM_GUARD_TEST_GLOBAL_HOME";
 		if std::env::var_os(CHILD).is_none() {
 			// Give the child its own actual global config, without changing this
 			// test process's environment or another test's Git configuration.
@@ -2238,7 +2239,7 @@ mod tests {
 		git(&bare, &["worktree", "add", "-q", &worktree.to_string_lossy(), "main"]);
 		std::fs::write(worktree.join("tracked.txt"), "mine\n").expect("edit");
 		let (code, output) =
-			guarded(&worktree, "PI_GIT_GUARD_OVNFS=ovnfs git checkout tracked.txt").await;
+			guarded(&worktree, "CONTINUUM_GIT_GUARD_OVNFS=ovnfs git checkout tracked.txt").await;
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
 		assert!(output.contains("'ovnfs' new --name <name>"), "{output}");
 		assert!(output.contains("--rev <rev>"), "{output}");
@@ -2268,8 +2269,8 @@ mod tests {
 		git(&repo, &["worktree", "add", "-q", "-b", "topic", &worktree.to_string_lossy()]);
 		git(&worktree, &["merge", "-q", "--no-commit", "--no-ff", "side"]);
 		std::fs::write(worktree.join("tracked.txt"), "mine\n").expect("edit");
-		let lock = repo.join(".git/refs/omp/discarded.lock");
-		std::fs::create_dir_all(lock.parent().expect("refs/omp")).expect("refs/omp");
+		let lock = repo.join(".git/refs/continuum/discarded.lock");
+		std::fs::create_dir_all(lock.parent().expect("refs/continuum")).expect("refs/continuum");
 		std::fs::write(&lock, "").expect("stale lock");
 
 		let (code, output) = guarded(&worktree, "git restore tracked.txt").await;

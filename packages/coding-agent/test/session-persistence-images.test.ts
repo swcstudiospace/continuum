@@ -1,18 +1,23 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { BlobStore, isBlobRef, lazyImageDataSync, parseBlobRef } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import type { CompactionEntry, SessionMessageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { resolveBlobRefsInEntries } from "@oh-my-pi/pi-coding-agent/session/session-loader";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import {
+	BlobStore,
+	isBlobRef,
+	lazyImageDataSync,
+	parseBlobRef,
+} from "@swcstudio/continuum-coding-agent/session/blob-store";
+import type { CompactionEntry, SessionMessageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { resolveBlobRefsInEntries } from "@swcstudio/continuum-coding-agent/session/session-loader";
 import {
 	forgetExternalizedBlobs,
 	prepareEntryForPersistence,
-} from "@oh-my-pi/pi-coding-agent/session/session-persistence";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { Archive } from "@oh-my-pi/snapcompact";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-coding-agent/session/session-persistence";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { Archive } from "@swcstudio/continuum-snapcompact";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { assistantMsg } from "./utilities";
 
 type Frame = Archive["frames"][number];

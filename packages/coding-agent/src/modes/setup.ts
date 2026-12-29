@@ -4,9 +4,9 @@
  * standalone startup splash as fullscreen apps, and binds the scenes to the
  * application's settings, theme service and model registry.
  */
-import { type JSXNode, jsx, type PageProps, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { terminalCapabilities } from "@oh-my-pi/pi-tui/driver/session";
-import { getAgentDir, VERSION } from "@oh-my-pi/pi-utils";
+import { type JSXNode, jsx, type PageProps, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { terminalCapabilities } from "@swcstudio/continuum-tui/driver/session";
+import { getAgentDir, VERSION } from "@swcstudio/continuum-utils";
 import { canSelfUpdate } from "../cli/update-cli";
 import { cfgDisabledProviders, cfgModelRoleStorage } from "../config/model-settings";
 import type { Settings } from "../config/settings";
@@ -49,14 +49,14 @@ import {
 	type SetupSceneSelectionOptions,
 	setupWizardAllowed,
 } from "./view-model/setup/wizard";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type { SetupScene } from "../ui/setup/types";
 export * from "./default-changes";
 export { ALL_SCENES, CURRENT_SETUP_VERSION, defaultChangePromptsAllowed, setupWizardAllowed };
 
 /** The setup page (wizard and startup splash) as Tern draws it: a screen of its own role, all `main`. */
-const SETUP_PAGE: PageProps = { role: "omp.app.setup" };
+const SETUP_PAGE: PageProps = { role: "continuum.app.setup" };
 
 /** Animation clock of the setup screens (ms). */
 const SETUP_FRAME_MS = 33;
@@ -73,7 +73,7 @@ const TERMINAL_ONLY_SCENES: Record<string, true> = {
 
 /** Scenes whose question only applies on some installs. */
 const SCENE_APPLIES: Record<string, () => boolean | Promise<boolean>> = {
-	// A terminal serving Glyph Protocol draws omp's icons without a Nerd Font.
+	// A terminal serving Glyph Protocol draws continuum's icons without a Nerd Font.
 	"glyph-mode": () => !terminalCapabilities().glyphs,
 	// Self-update is not offered in a source checkout or a package-manager install.
 	"auto-update": () => canSelfUpdate(),

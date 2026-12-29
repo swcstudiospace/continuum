@@ -8,7 +8,7 @@
  */
 import { UiNode } from "./node";
 import { type Accessor, structural } from "./reactive";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Part = UiNode | Accessor<readonly UiNode[]>;
 

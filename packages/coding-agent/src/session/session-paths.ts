@@ -12,13 +12,21 @@ import {
 	resolveEquivalentPath,
 	isTestOnRealAgentDir,
 	stripWindowsExtendedLengthPrefix,
-} from "@oh-my-pi/pi-utils/dirs";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+} from "@swcstudio/continuum-utils/dirs";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import type { Settings } from "../config/settings";
 import { worktreeFamily } from "../worktree/worktrees";
 import type { SessionStorage } from "./session-storage";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const migratedSessionRoots = new Set<string>();
 const migratingSessionRoots = new Map<string, Promise<void>>();
@@ -582,13 +590,13 @@ function isFoundByManagedScan(file: string): boolean {
  * absolute path. Best-effort — a failure here must never break session
  * creation.
  *
- * `sessionFile` may be relative (e.g. `--session .omp-sessions/work`); it is
+ * `sessionFile` may be relative (e.g. `--session .continuum-sessions/work`); it is
  * resolved against the recorded `cwd`, matching how the breadcrumb stores it.
  */
 function recordCustomSessionFile(cwd: string, sessionFile: string, scope: CustomSessionFileScope | undefined): void {
 	if (scope?.remoteStorage) return;
 	// Suites' temp transcripts would otherwise pile up as dangling markers in the real registry,
-	// which `omp mv` and gc scan in full.
+	// which `continuum mv` and gc scan in full.
 	if (isTestOnRealAgentDir()) return;
 	try {
 		const resolvedSessionFile = path.resolve(cwd, sessionFile);

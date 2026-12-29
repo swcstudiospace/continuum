@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The `snapcompact.shape` preview: what the highlighted variant resolves to (for `auto`, per the active model), the
  * full-frame geometry and cost, and a zoomed sample page rendered once per variant (the terminal draws a notice).
  */
-import { type Accessor, type JSXNode, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { type Accessor, type JSXNode, type Signal, signal } from "@swcstudio/continuum-tui";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import "../../styles/panels/snapcompact-shape-preview";
 import sampleDoc from "./snapcompact-sample.md" with { type: "text" };
-import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Edge of the rasterized sample page (px): a small page ≈ a zoomed crop. */
 const SAMPLE_EDGE_PX = 128;
@@ -127,7 +127,7 @@ export function SnapcompactShapePreview(props: SnapcompactShapePreviewProps): JS
 	};
 	return (
 		<col
-			role="omp.preview.snapcompact-shape"
+			role="continuum.preview.snapcompact-shape"
 			gap="sm"
 			term={() => ({ graphics: props.graphics ?? false, state: view().sample().state })}
 		>

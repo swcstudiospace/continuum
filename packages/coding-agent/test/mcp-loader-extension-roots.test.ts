@@ -2,16 +2,16 @@ import { expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { discoverAndLoadMCPTools } from "@oh-my-pi/pi-coding-agent/mcp/loader";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import "@oh-my-pi/pi-coding-agent/discovery";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { discoverAndLoadMCPTools } from "@swcstudio/continuum-coding-agent/mcp/loader";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { setAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import "@swcstudio/continuum-coding-agent/discovery";
 import { beginSettingsTest, restoreEnvValue, restoreSettingsTestState } from "./helpers/settings-test-state";
 
 test("discovers MCP servers from session-provided extension roots", async () => {
-	using dir = TempDir.createSync("omp-mcp-loader-");
+	using dir = TempDir.createSync("continuum-mcp-loader-");
 	const state = beginSettingsTest();
 	clearClaudePluginRootsCache();
 	clearFsCache();
@@ -23,7 +23,7 @@ test("discovers MCP servers from session-provided extension roots", async () => 
 		restoreEnvValue("HOME", home);
 		restoreEnvValue("CLAUDE_CONFIG_DIR", undefined);
 		vi.spyOn(os, "homedir").mockReturnValue(home);
-		setAgentDir(dir.join("home", ".omp", "agent"));
+		setAgentDir(dir.join("home", ".continuum", "agent"));
 		await Bun.write(
 			dir.join("extension", ".mcp.json"),
 			JSON.stringify({ mcpServers: { extensionserver: { command: "extension-mcp" } } }),

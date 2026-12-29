@@ -1,16 +1,16 @@
 import { spyOn } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, agentPauseGate, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { cfgPowerSleepPrevention } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import * as power from "@oh-my-pi/pi-coding-agent/session/power-assertion-backend";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, agentPauseGate, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { cfgPowerSleepPrevention } from "@swcstudio/continuum-coding-agent/session/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
+import * as power from "@swcstudio/continuum-coding-agent/session/power-assertion-backend";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const events: Array<[string, string | null]> = [];
@@ -54,7 +54,7 @@ const agent = new Agent({
 	streamFn: (m, c, o) => mock.stream(m, c, o),
 });
 const settings = Settings.isolated({ "compaction.enabled": false, "power.sleepPrevention": "idle" });
-using tempDir = TempDir.createSync("omp-power-pause-");
+using tempDir = TempDir.createSync("continuum-power-pause-");
 const session = new AgentSession({
 	agent,
 	sessionManager: SessionManager.inMemory(),

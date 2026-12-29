@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Sign in: connect one or more providers. Picking is the provider sheet
  * (`OAuthSelector` as a setup sheet); signing in is the login dialog, shown
@@ -6,13 +6,13 @@
  * scene never advances on its own: Escape on the sheet leaves it, reading
  * "Continue" once a sign-in succeeded.
  */
-import { PASTE_CODE_LOGIN_PROVIDERS } from "@oh-my-pi/pi-ai";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import { batch, computed, type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
-import type { TspText } from "@oh-my-pi/pi-wire";
-import { getAgentDbPath } from "@oh-my-pi/pi-utils/dirs";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { PASTE_CODE_LOGIN_PROVIDERS } from "@swcstudio/continuum-ai";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import { batch, computed, type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
+import type { TspText } from "@swcstudio/continuum-wire";
+import { getAgentDbPath } from "@swcstudio/continuum-utils/dirs";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { LoginDialog, LoginDialogState } from "../../overlays/panels/login-dialog";
 import { OAuthSelector, type OAuthSelectorSheet } from "../../overlays/pickers/oauth-selector";
 import { findNode } from "../../node-tree";
@@ -21,10 +21,10 @@ import type { SignInLine, SignInTerm } from "../../styles/setup/sign-in";
 import type { SetupScene } from "../types";
 import { keyLabel } from "./choice";
 import { actionKeyId } from "../../keys/hints";
-import { formatKey } from "@oh-my-pi/pi-tui/theme/keys";
+import { formatKey } from "@swcstudio/continuum-tui/theme/keys";
 
 const SCENE_TITLE = "Sign in to your providers";
-const SHEET_ROLE = "omp.setup.sheet";
+const SHEET_ROLE = "continuum.setup.sheet";
 
 /**
  * The key that leaves the scene, glyph plus spelled-out name (`⎋ (Esc)`): sign-in
@@ -176,7 +176,7 @@ export const signInScene: SetupScene = {
 		) as JSXNode;
 
 		const term = (): SignInTerm => ({
-			role: "omp.setup.sign-in",
+			role: "continuum.setup.sign-in",
 			maxLines: context.maxLines(),
 			intro: dialog() === undefined && showIntro(),
 			lines: dialog() === undefined ? lines() : [],
@@ -195,7 +195,7 @@ export const signInScene: SetupScene = {
 				findNode(body, node => {
 					if (node.kind === "picker") return true;
 					const role = (node.props() as { role?: string }).role;
-					return role === "omp.login" || role === "omp.overlay.login";
+					return role === "continuum.login" || role === "continuum.overlay.login";
 				}),
 			dispose: () => lifetime.abort(),
 		};

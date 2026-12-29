@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * What a turn's `read` calls showed the agent, on a native host: the images as a grid of
- * thumbnails (`omp.reads.images`), each named at its foot, shown larger in its hover card
- * (`omp.reads.peek`) and in the lightbox on a click, stepping through the grid; other files (a
+ * thumbnails (`continuum.reads.images`), each named at its foot, shown larger in its hover card
+ * (`continuum.reads.peek`) and in the lightbox on a click, stepping through the grid; other files (a
  * PDF, a model) as attachment chips that open them, else previews by path. An image file shows
  * from the file, sharp at any zoom, whatever the model got: a downscaled copy, an SVG's
  * rasterization, or nothing at all (a resumed session). A file read twice shows once.
@@ -12,17 +12,17 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { type JSXNode, nativeSupports, untrack } from "@oh-my-pi/pi-tui";
-import { getBlob, registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { TspPropNode } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { type JSXNode, nativeSupports, untrack } from "@swcstudio/continuum-tui";
+import { getBlob, registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { isRecord } from "@swcstudio/continuum-utils";
+import type { TspPropNode } from "@swcstudio/continuum-wire";
 import { readMediaPath } from "../../../session/transcript/tool-execution";
 import { type ImageHeaderDimensions, readImageHeaderDimensions } from "../../../utils/image-resize";
 import { shortenPath } from "../../../utils/render-utils";
 import type { ToolResultMedia } from "./assistant-message";
 import { imageBlob, InlineMedia, openableImage } from "./image";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** An image a read returned, keyed in the turn; `path` is the file read, if one stands behind it. */
 interface Picture {
@@ -44,7 +44,7 @@ export function ReadGallery(props: {
 		return fileLooks.get(id);
 	};
 	return (
-		<col key={props.nodeKey} role="omp.reads" gap="sm">
+		<col key={props.nodeKey} role="continuum.reads" gap="sm">
 			{() => {
 				const pictures: Picture[] = [];
 				const files: { key: string; path: string }[] = [];
@@ -69,12 +69,12 @@ export function ReadGallery(props: {
 				});
 				return untrack(() => [
 					pictures.length > 0 ? (
-						<row key="images" role="omp.reads.images" wrap>
+						<row key="images" role="continuum.reads.images" wrap>
 							{pictures.map(Thumbnail)}
 						</row>
 					) : undefined,
 					files.length > 0 ? (
-						<row key="files" role="omp.reads.files" gap="sm" wrap>
+						<row key="files" role="continuum.reads.files" gap="sm" wrap>
 							{files.map(file => FileShown(file.key, file.path))}
 						</row>
 					) : undefined,
@@ -124,7 +124,7 @@ function Thumbnail(picture: Picture): JSXNode {
 	return (
 		<image
 			key={picture.key}
-			role="omp.reads.image"
+			role="continuum.reads.image"
 			blob={look.blob}
 			w={look.size?.width}
 			h={look.size?.height}
@@ -159,7 +159,7 @@ function lookOf(image: ImageContent, file: string | undefined): Look {
 function peek(look: Look, file: string | undefined): TspPropNode {
 	return {
 		k: "col",
-		p: { role: "omp.reads.peek" },
+		p: { role: "continuum.reads.peek" },
 		c: [
 			{ k: "image", p: { blob: look.blob, w: look.size?.width, h: look.size?.height, alt: look.name } },
 			{ k: "text", p: { text: file ? shortenPath(file) : look.name, truncate: "middle" } },

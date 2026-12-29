@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import { streamAppleFoundationModels } from "@oh-my-pi/pi-ai/providers/apple-foundation-models";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import * as natives from "@oh-my-pi/pi-natives";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import { streamAppleFoundationModels } from "@swcstudio/continuum-ai/providers/apple-foundation-models";
+import type { AssistantMessage } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import * as natives from "@swcstudio/continuum-natives";
 import { BEDROCK_TEST_CONTEXT, bedrockEvent, bedrockTestModel } from "./helpers/bedrock-stream";
 import { testModel } from "./helpers/uai2";
 

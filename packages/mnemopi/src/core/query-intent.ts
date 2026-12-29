@@ -1,4 +1,4 @@
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type QueryIntentCategory = "temporal" | "factual" | "entity" | "preference" | "procedural" | "general";
 

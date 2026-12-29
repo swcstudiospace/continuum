@@ -83,7 +83,7 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 	let field = if vals.len() > 1 { interp.output_field_sep() } else { None };
 	let record = record_separator(interp, b);
 	if !check_writable(interp, &io, b.name()) { return Ok(one(Value::Undef)); }
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(single.into_iter().chain(vals).enumerate(), |(i, val)| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(single.into_iter().chain(vals).enumerate(), |(i, val)| -> PResult<std::ops::ControlFlow<_>> {
 		if i != 0 && let Some(s) = &field && !write(interp, &io, s, b.name())? { return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Undef)))); }
 		if val.is_undef() { warn_on(interp, "uninitialized", || format!("Use of uninitialized value in {}", b.name())); }
 		let s = if let Value::Str(s) = val { s } else { interp.stringify(&val)? };
@@ -147,7 +147,7 @@ fn select(interp: &mut Interp<'_>, call: &Call, cx: Cx) -> PResult<Ret> {
 		},
 		[r, w, e, timeout] => {
 			let mut sets = Vec::with_capacity(3);
-			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter([r, w, e]), |expr| -> PResult<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter([r, w, e]), |expr| -> PResult<std::ops::ControlFlow<_>> {
 				let (dest, val) = if matches!(expr.kind, ExprKind::Variable(..) | ExprKind::Deref(..) | ExprKind::Select(..) | ExprKind::Group(..)) {
 					let sv = interp.eval_lvalue(expr)?;
 					let val = interp.read_sv(&sv)?;
@@ -213,7 +213,7 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 		(0..used).try_for_each(|i| -> Result<(), PollError> {
 			let bytes: [u8; 3] = std::array::from_fn(|k| sets.get(k).and_then(|s| s.mask.as_ref()).and_then(|m| m.get(i)).copied().unwrap_or(0));
 			let mut bits = bytes[0] | bytes[1] | bytes[2];
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
 				if !(bits != 0) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -235,7 +235,7 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 			PollFd::new(fd.as_fd(), *flag)
 		}).collect();
 		let start = Instant::now();
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, PollError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, PollError> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled.into())))); }
 			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(libc::EINTR).into())))); }
 			let remaining = timeout.map_or(Duration::MAX, |d| d.saturating_sub(start.elapsed()));
@@ -272,7 +272,7 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 			return Err(io::Error::from(io::ErrorKind::Unsupported).into());
 		}
 		let start = Instant::now();
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled.into()))); }
 			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(libc::EINTR).into()))); }
 			let remaining = timeout.map_or(Duration::MAX, |d| d.saturating_sub(start.elapsed()));

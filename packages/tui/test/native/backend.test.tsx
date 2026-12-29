@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, it } from "bun:test";
 import {
 	createSurface,
@@ -14,20 +14,20 @@ import {
 	signal,
 	type UiEvent,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import { CONPTY_CHUNK_BYTES } from "@oh-my-pi/pi-tui/driver/output/sink";
-import { parseTspApc } from "@oh-my-pi/pi-tui/native/apc";
+} from "@swcstudio/continuum-tui";
+import { CONPTY_CHUNK_BYTES } from "@swcstudio/continuum-tui/driver/output/sink";
+import { parseTspApc } from "@swcstudio/continuum-tui/native/apc";
 import {
 	NativeBackend,
 	type NativeBackendOptions,
 	RESYNC_INTERVAL_MS,
 	STALLED_ACK_MS,
-} from "@oh-my-pi/pi-tui/native/backend";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { installNativeStylesheet } from "@oh-my-pi/pi-tui/native/stylesheets";
-import { BLOB_REPLY_MS, TspConnection } from "@oh-my-pi/pi-tui/native/connection";
-import { setLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
-import type { TspEvent, TspOp } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui/native/backend";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { installNativeStylesheet } from "@swcstudio/continuum-tui/native/stylesheets";
+import { BLOB_REPLY_MS, TspConnection } from "@swcstudio/continuum-tui/native/connection";
+import { setLinkSchemes } from "@swcstudio/continuum-tui/term/painters/md";
+import type { TspEvent, TspOp } from "@swcstudio/continuum-wire";
 import { FakeTern, type FakeTernOptions, ManualClock, type ModelDocument, sha256 } from "./fake-tern";
 
 interface Harness {
@@ -165,7 +165,7 @@ describe("native handshake", () => {
 		const tern = new FakeTern({ apc: 512, credits: 3, features: ["blobs"], kinds: ["col", "text"] });
 		const pending = TspConnection.connect(tern, { clock: new ManualClock(), ver: "9" });
 		expect(tern.sent("q")).toEqual([
-			{ q: "hello", v: [1], app: "omp", features: ["edit", "undo", "send"], ver: "9" },
+			{ q: "hello", v: [1], app: "continuum", features: ["edit", "undo", "send"], ver: "9" },
 		]);
 		tern.pump();
 		const connection = (await pending)!;
@@ -1716,7 +1716,7 @@ describe("native events", () => {
 	});
 
 	it("edits a focused editor from raw keys and pastes, as Tern forwards them", async () => {
-		// Tern leaves an omp editor's editing to the program: typed keys arrive raw, not as `edit` events.
+		// Tern leaves an continuum editor's editing to the program: typed keys arrive raw, not as `edit` events.
 		const text = signal("");
 		let field!: UiNode;
 		const h = await mount(() => ({ dock: selfEditing(text, n => (field = n)) }));

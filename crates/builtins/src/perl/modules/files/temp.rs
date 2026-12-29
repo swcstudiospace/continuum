@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, path::{Path, PathBuf}, rc::Rc};
 
-use omp_vfs::{File, Metadata, TempOptions};
+use continuum_vfs::{File, Metadata, TempOptions};
 
 use super::{cwd, export_tag, failure, isa, one, os, path_value, paths};
 use crate::perl::{
@@ -197,7 +197,7 @@ fn create(interp: &mut Interp<'_>, spec: &Spec, kind: Kind) -> PResult<(PStr, Pa
 			if safety < 1 { return Ok(()); }
 			let path = fs.canonicalize(&parent)?;
 			std::iter::successors(Some(path.as_path()), |&dir| {
-				if safety >= 2 { omp_vfs::parent_path(dir) } else { None }
+				if safety >= 2 { continuum_vfs::parent_path(dir) } else { None }
 			})
 			.try_for_each(|dir| -> io::Result<()> {
 				let meta = fs.metadata(dir)?;

@@ -18,7 +18,7 @@ pub fn forward_char(ed: &mut Editor) -> i32 {
 		return negated(ed, backward_char);
 	}
 	let mut n = ed.zmod.mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(ed.cs < ed.line.len() && n > 0) {
 			return Some(());
 		}
@@ -35,7 +35,7 @@ pub fn backward_char(ed: &mut Editor) -> i32 {
 		return negated(ed, forward_char);
 	}
 	let mut n = ed.zmod.mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(ed.cs > 0 && n > 0) {
 			return Some(());
 		}
@@ -74,7 +74,7 @@ pub fn beginning_of_line(ed: &mut Editor) -> i32 {
 				return std::ops::ControlFlow::Break(0);
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
 				return Some(());
 			}
@@ -108,7 +108,7 @@ pub fn end_of_line(ed: &mut Editor) -> i32 {
 				return std::ops::ControlFlow::Break(Some(0));
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
 				return Some(());
 			}
@@ -145,7 +145,7 @@ pub fn beginningoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 	}
 	let ed = &mut *zw.ed;
 	let mut n = mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if n == 0 {
 			return Some(());
 		}
@@ -160,7 +160,7 @@ pub fn beginningoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 				return Some(());
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
 				return Some(());
 			}
@@ -193,7 +193,7 @@ pub fn endoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 	let vicmd = utils::invicmdmode(zw.ed);
 	let ed = &mut *zw.ed;
 	let mut n = mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if n == 0 {
 			return Some(());
 		}
@@ -211,7 +211,7 @@ pub fn endoflinehist(zw: &mut Zw<'_, '_>) -> WResult {
 				return Some(());
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
 				return Some(());
 			}

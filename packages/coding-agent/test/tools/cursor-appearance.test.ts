@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { builtinThemes } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
+import { builtinThemes } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { createTheme } from "@swcstudio/continuum-tui/theme/theme";
 import { MAIN_AGENT_ID } from "../../src/registry/agent-hub-types";
 import { cursorAppearance, cursorSlot } from "../../src/tools/cursor-appearance";
 

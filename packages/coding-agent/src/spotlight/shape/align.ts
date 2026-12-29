@@ -4,7 +4,7 @@
  */
 
 /** A gap the line cap left (`…[+N chars: line K]`). A Git path can have a second one, around the changed directory. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CAPPED = / …\[\+[\d,]+ chars: line \d+\]/;
 /** How far past the last match a capped line's original is looked for. */

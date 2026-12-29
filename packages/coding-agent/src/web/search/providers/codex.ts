@@ -4,24 +4,39 @@
  * Uses the configured Codex Responses transport for proxy/API-key setups and
  * the official ChatGPT backend for OAuth logins.
  */
-import { type Api, type AuthStorage, type FetchImpl, type Model, withAuth, withOAuthAccess } from "@oh-my-pi/pi-ai";
-import { resolveCodexResponsesUrl } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+import {
+	type Api,
+	type AuthStorage,
+	type FetchImpl,
+	type Model,
+	withAuth,
+	withOAuthAccess,
+} from "@swcstudio/continuum-ai";
+import { resolveCodexResponsesUrl } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import {
 	applyCodexResidencyHeader,
 	CODEX_BASE_URL,
 	getCodexAccountId,
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
-} from "@oh-my-pi/pi-catalog/wire/codex";
-import { getCodexClientVersion } from "@oh-my-pi/pi-catalog/wire/codex-version";
-import { readSseJson, USER_AGENT } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/wire/codex";
+import { getCodexClientVersion } from "@swcstudio/continuum-catalog/wire/codex-version";
+import { readSseJson, USER_AGENT } from "@swcstudio/continuum-utils";
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
 import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery } from "../query";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, searchReasoningEffort, withHardTimeout } from "./utils";
-import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_INSTRUCTIONS =
 	"You are a helpful assistant with web search capabilities. Search the web to answer the user's question accurately and cite your sources.";

@@ -5,7 +5,7 @@ import { assertArchiveMemberSizeField, assertEntryCount, assertIndexSize } from 
 import { assertArchivePathBytes, assertArchivePathString, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource, readWholeArchive } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const LEGACY_DECODER = new TextDecoder("windows-1252");
 // WHATWG maps the "utf-16" label to the UTF-16LE decoder used by LZH name extensions.

@@ -11,7 +11,7 @@ import {
 	isEnoent,
 	logger,
 	normalizePathForComparison,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { JSONC } from "bun";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { loadExtensions } from "../extensions/loader";
@@ -36,7 +36,7 @@ import type {
 	PluginSettingSchema,
 	ProjectPluginOverrides,
 } from "./types";
-import { type Returned, BREAK, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, eachAsync, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // =============================================================================
 // Validation
@@ -135,7 +135,7 @@ async function readBunLockResolution(name: string): Promise<string | undefined> 
 
 /**
  * Pre-install state of `node_modules/<name>`, restored by rollback. A linked
- * package (`omp plugin link`) is kept as its link target: copying the link
+ * package (`continuum plugin link`) is kept as its link target: copying the link
  * would recreate an ordinary symlink, which EPERMs on Windows outside
  * developer mode, while `bun install` replaces the link without writing
  * through it.
@@ -160,7 +160,8 @@ interface MarketplaceTarget {
 interface RuntimePackageJson {
 	name?: unknown;
 	version: string;
-	omp?: PluginManifest;
+	continuum?: PluginManifest;
+	omp?: PluginManifest; // rename:keep
 	pi?: PluginManifest;
 }
 
@@ -319,7 +320,9 @@ export class PluginManager {
 		}
 
 		const name = typeof pluginPkg.name === "string" && pluginPkg.name.length > 0 ? pluginPkg.name : fallbackName;
-		const manifest: PluginManifest = pluginPkg.omp || pluginPkg.pi || { version: pluginPkg.version };
+		const manifest: PluginManifest = pluginPkg.continuum ||
+			pluginPkg.omp ||
+			pluginPkg.pi || { version: pluginPkg.version }; // rename:keep
 		manifest.version = pluginPkg.version;
 		const runtimeState = config.plugins[name] || {
 			version: pluginPkg.version,
@@ -423,7 +426,7 @@ export class PluginManager {
 			return { kind: "link", actualName, packagePath, target };
 		}
 
-		const backupRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-plugin-backup-"));
+		const backupRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-plugin-backup-"));
 		const backupPath = path.join(backupRoot, "package");
 		try {
 			await fs.promises.cp(packagePath, backupPath, { recursive: true, verbatimSymlinks: true });
@@ -674,7 +677,13 @@ export class PluginManager {
 			}
 
 			const pkgPath = path.join(getPluginsNodeModules(), actualName, "package.json");
-			let pkg: { name: string; version: string; omp?: PluginManifest; pi?: PluginManifest };
+			let pkg: {
+				name: string;
+				version: string;
+				continuum?: PluginManifest;
+				omp?: PluginManifest;
+				pi?: PluginManifest;
+			}; // rename:keep
 			try {
 				pkg = await Bun.file(pkgPath).json();
 			} catch (err) {
@@ -683,7 +692,7 @@ export class PluginManager {
 				}
 				throw err;
 			}
-			const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
+			const manifest: PluginManifest = pkg.continuum || pkg.omp || pkg.pi || { version: pkg.version }; // rename:keep
 			manifest.version = pkg.version;
 
 			// Resolve enabled features
@@ -869,10 +878,10 @@ export class PluginManager {
 
 	/**
 	 * Resolve a plugin from the active project plugin root
-	 * (`<anchor>/.omp/plugins`). Project npm/link/marketplace installs all record
+	 * (`<anchor>/.continuum/plugins`). Project npm/link/marketplace installs all record
 	 * their runtime state and `node_modules` symlink there — invisible to the
 	 * user-root lookup — so this reads the project's own `package.json`
-	 * dependencies plus `omp-plugins.lock.json`, and resolves the package from
+	 * dependencies plus `omp-plugins.lock.json`, and resolves the package from // rename:keep
 	 * the project `node_modules`. Returns undefined when there is no active
 	 * project, when it coincides with the user root, or when the package is not
 	 * installed there.
@@ -887,7 +896,7 @@ export class PluginManager {
 		if (normalizePathForComparison(projectRoot) === normalizePathForComparison(getPluginsDir())) return undefined;
 		const [projectDeps, projectConfig] = await Promise.all([
 			this.#readDeps(path.join(projectRoot, "package.json")),
-			this.#readRuntimeConfigAt(path.join(projectRoot, "omp-plugins.lock.json")),
+			this.#readRuntimeConfigAt(path.join(projectRoot, "omp-plugins.lock.json")), // rename:keep
 		]);
 		if (!this.#collectInstalledNames(projectDeps, projectConfig).has(name)) return undefined;
 		return this.#resolvePlugin(name, path.join(projectRoot, "node_modules", name), projectConfig, projectOverrides);
@@ -932,7 +941,13 @@ export class PluginManager {
 		const absolutePath = path.resolve(this.#cwd, localPath);
 
 		const pkgFilePath = path.join(absolutePath, "package.json");
-		let pkg: { name?: string; version: string; omp?: PluginManifest; pi?: PluginManifest };
+		let pkg: {
+			name?: string;
+			version: string;
+			continuum?: PluginManifest;
+			omp?: PluginManifest;
+			pi?: PluginManifest;
+		}; // rename:keep
 		try {
 			pkg = await Bun.file(pkgFilePath).json();
 		} catch (err) {
@@ -959,7 +974,7 @@ export class PluginManager {
 
 		await linkPluginDirectory(absolutePath, linkPath);
 
-		const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
+		const manifest: PluginManifest = pkg.continuum || pkg.omp || pkg.pi || { version: pkg.version }; // rename:keep
 		manifest.version = pkg.version;
 
 		// Add to runtime config
@@ -1206,7 +1221,13 @@ export class PluginManager {
 				}
 			}
 
-			let pluginPkg: { version: string; description?: string; omp?: PluginManifest; pi?: PluginManifest };
+			let pluginPkg: {
+				version: string;
+				description?: string;
+				continuum?: PluginManifest;
+				omp?: PluginManifest;
+				pi?: PluginManifest;
+			}; // rename:keep
 			try {
 				pluginPkg = await Bun.file(pluginPkgPath).json();
 			} catch (err) {
@@ -1300,15 +1321,15 @@ export class PluginManager {
 				}
 			}
 
-			const hasManifest = !!(pluginPkg.omp || pluginPkg.pi);
-			const manifest: PluginManifest | undefined = pluginPkg.omp || pluginPkg.pi;
+			const hasManifest = !!(pluginPkg.continuum || pluginPkg.omp || pluginPkg.pi); // rename:keep
+			const manifest: PluginManifest | undefined = pluginPkg.continuum || pluginPkg.omp || pluginPkg.pi; // rename:keep
 
 			checks.push({
 				name: `plugin:${name}`,
 				status: hasManifest ? "ok" : "warning",
 				message: hasManifest
 					? `v${pluginPkg.version}${pluginPkg.description ? ` - ${pluginPkg.description}` : ""}`
-					: `v${pluginPkg.version} - No omp/pi manifest (not a Continuum plugin)`,
+					: `v${pluginPkg.version} - No continuum/pi manifest (not a Continuum plugin)`,
 			});
 
 			// Check tools path exists if specified
@@ -1336,7 +1357,7 @@ export class PluginManager {
 			}
 
 			// Check extension entries exist and, when opted in for an enabled plugin, load them: an
-			// omp upgrade can break an extension that passed install validation.
+			// continuum upgrade can break an extension that passed install validation.
 			const plugin = await this.#resolvePlugin(name, pluginPath, config, projectOverrides);
 			if (plugin) {
 				const load = options.loadExtensions === true && plugin.enabled;

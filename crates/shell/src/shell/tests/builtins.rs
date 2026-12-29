@@ -288,9 +288,9 @@ async fn env_keeps_non_utf8_assignment_bytes() {
 	};
 	let mut session = create_session(&config).await.expect("create_session");
 	for (operands, entry) in [
-		("\"PI_PROBE=$v\"", &b"PI_PROBE=a\xffb"[..]),
-		("-i \"PI_PROBE=$v\"", b"PI_PROBE=a\xffb"),
-		("-u HOME \"PI_PROBE=$v\"", b"PI_PROBE=a\xffb"),
+		("\"CONTINUUM_PROBE=$v\"", &b"CONTINUUM_PROBE=a\xffb"[..]),
+		("-i \"CONTINUUM_PROBE=$v\"", b"CONTINUUM_PROBE=a\xffb"),
+		("-u HOME \"CONTINUUM_PROBE=$v\"", b"CONTINUUM_PROBE=a\xffb"),
 		("\"PI-PROBE=$v\"", b"PI-PROBE=a\xffb"),
 		("\"PI_$v=1\"", b"PI_a\xffb=1"),
 	] {
@@ -307,7 +307,9 @@ async fn env_keeps_non_utf8_assignment_bytes() {
 		let probes: Vec<_> = environ
 			.split(|&byte| byte == 0)
 			.filter(|var| {
-				var.starts_with(b"PI_PROBE") || var.starts_with(b"PI-PROBE") || var.starts_with(b"PI_a")
+				var.starts_with(b"CONTINUUM_PROBE")
+					|| var.starts_with(b"PI-PROBE")
+					|| var.starts_with(b"PI_a")
 			})
 			.map(|var| var.escape_ascii().to_string())
 			.collect();
@@ -380,11 +382,11 @@ async fn command_v_iterates_all_operands() {
 	let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Every utility `omp-builtins` offers must actually be dispatchable in
+/// Every utility `continuum-builtins` offers must actually be dispatchable in
 /// process, under the name it is registered as.
 ///
-/// The registry (`omp_builtins::extras::extras()`, its
-/// [`omp_builtins::extras::ExtraKind::Utility`] rows) maps a name to an
+/// The registry (`continuum_builtins::extras::extras()`, its
+/// [`continuum_builtins::extras::ExtraKind::Utility`] rows) maps a name to an
 /// implementation, and each renders its help from its own `clap` command.
 /// Wiring a name to the wrong module — easy to do, since the
 /// mapping is written by hand — still compiles and still runs; the only
@@ -518,8 +520,8 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"xdg-open",
 		"yes",
 	];
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
-		.filter(|(_, kind)| matches!(kind, omp_builtins::extras::ExtraKind::Utility { .. }))
+	let mut names: Vec<&'static str> = continuum_builtins::extras::extras()
+		.filter(|(_, kind)| matches!(kind, continuum_builtins::extras::ExtraKind::Utility { .. }))
 		.map(|(name, _)| name)
 		.collect();
 	names.sort_unstable();
@@ -567,13 +569,13 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 }
 
 /// Every process builtin pi offers must be installed and dispatch in
-/// process: `omp-builtins`' process extras and the engine tools `nohup` and
-/// `timeout` (`src/tools`).
+/// process: `continuum-builtins`' process extras and the engine tools `nohup`
+/// and `timeout` (`src/tools`).
 ///
-/// `omp_builtins::extras` maps each name to a struct by hand, so a mis-wire
-/// compiles and runs — and with `PATH` emptied there is no binary to silently
-/// fall back to, which is the failure this catches. Each command gets an
-/// invocation that is benign but must reach the builtin: exit 127 means the
+/// `continuum_builtins::extras` maps each name to a struct by hand, so a
+/// mis-wire compiles and runs — and with `PATH` emptied there is no binary to
+/// silently fall back to, which is the failure this catches. Each command gets
+/// an invocation that is benign but must reach the builtin: exit 127 means the
 /// name never resolved.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_process_builtin_is_installed_and_dispatches() {
@@ -622,9 +624,9 @@ async fn every_process_builtin_is_installed_and_dispatches() {
 	// `kill` is the engine's own intrinsic (with pi's refusal policy), so it
 	// is checked alongside but not listed here even when the table carries it.
 	let tools = ["nohup", "timeout"];
-	let mut registered: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut registered: Vec<&'static str> = continuum_builtins::extras::extras()
 		.filter(|(name, kind)| {
-			*name != "kill" && !matches!(kind, omp_builtins::extras::ExtraKind::Utility { .. })
+			*name != "kill" && !matches!(kind, continuum_builtins::extras::ExtraKind::Utility { .. })
 		})
 		.map(|(name, _)| name)
 		.collect();
@@ -1579,8 +1581,8 @@ async fn uutils_find_display_and_actions_split_paths() {
 	// TUI's terminal — and must see the shell's exported environment.
 	session
 		.run_test(
-			"export PI_EXEC_ENV=zed; find . -name keep.log -exec sh -c 'echo \"$PI_EXEC_ENV $1\"' sh \
-			 {} ';' > cap.txt",
+			"export CONTINUUM_EXEC_ENV=zed; find . -name keep.log -exec sh -c 'echo \
+			 \"$CONTINUUM_EXEC_ENV $1\"' sh {} ';' > cap.txt",
 			&params,
 		)
 		.await
@@ -1626,7 +1628,10 @@ async fn uutils_xargs_and_env_run_external_programs() {
 	assert_eq!(read("xargs.txt"), "x:a\n", "xargs should run the external sh");
 
 	session
-		.run_test("env PI_ENV_PROBE=ok sh -c 'echo \"$PI_ENV_PROBE\"' > env.txt", &params)
+		.run_test(
+			"env CONTINUUM_ENV_PROBE=ok sh -c 'echo \"$CONTINUUM_ENV_PROBE\"' > env.txt",
+			&params,
+		)
 		.await
 		.expect("env");
 	assert_eq!(read("env.txt"), "ok\n", "env should run the external sh");
@@ -1804,9 +1809,10 @@ async fn uutils_sed_substitutes_streams_and_edits_in_place() {
 /// trace attribute (`-t`).
 #[tokio::test(flavor = "multi_thread")]
 async fn declare_readonly_listing_does_not_require_trace() {
-	let (result, output) =
-		execute_captured("readonly OMP_DECLARE_RO=1; declare -r | grep -c OMP_DECLARE_RO".into())
-			.await;
+	let (result, output) = execute_captured(
+		"readonly CONTINUUM_DECLARE_RO=1; declare -r | grep -c CONTINUUM_DECLARE_RO".into(),
+	)
+	.await;
 	assert_eq!(result.exit_code, Some(0), "{output}");
 	assert_eq!(output.trim(), "1");
 }
@@ -2224,14 +2230,14 @@ async fn uutils_builtins_respect_disable_env() {
 		assert!(is_session_builtin(&mut default, name).await, "{name} registered by default");
 	}
 
-	let mut all_off = create_session(&session_with(&[("PI_DISABLE_UUTILS_BUILTINS", "1")]))
+	let mut all_off = create_session(&session_with(&[("CONTINUUM_DISABLE_UUTILS_BUILTINS", "1")]))
 		.await
 		.expect("create_session");
 	for name in ["head", "rg", "rm"] {
 		assert!(!is_session_builtin(&mut all_off, name).await, "kill-switch drops {name}");
 	}
 
-	let mut rm_off = create_session(&session_with(&[("PI_DISABLE_RM_BUILTIN", "1")]))
+	let mut rm_off = create_session(&session_with(&[("CONTINUUM_DISABLE_RM_BUILTIN", "1")]))
 		.await
 		.expect("create_session");
 	assert!(!is_session_builtin(&mut rm_off, "rm").await, "rm disabled individually");

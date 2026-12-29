@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as path from "node:path";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
-import { HindsightError, type OperationStatusResponse } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { HindsightOperationTracker } from "@oh-my-pi/pi-coding-agent/hindsight/operations";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
+import { HindsightError, type OperationStatusResponse } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { HindsightOperationTracker } from "@swcstudio/continuum-coding-agent/hindsight/operations";
 
 let temp: TempDir;
 

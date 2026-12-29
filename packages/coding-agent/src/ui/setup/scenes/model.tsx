@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Default model: a searchable list of the configured models (a setup sheet
  * natively); Enter saves the highlighted one as the default for new
  * sessions. Mounting starts model discovery; when it fails with nothing to
  * list, Enter retries.
  */
-import { batch, computed, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import type { TspPickerAction, TspText } from "@oh-my-pi/pi-wire";
+import { batch, computed, type KeyEvent, signal, untrack } from "@swcstudio/continuum-tui";
+import { modelKind } from "@swcstudio/continuum-catalog/types";
+import { errorMessage } from "@swcstudio/continuum-utils";
+import type { TspPickerAction, TspText } from "@swcstudio/continuum-wire";
 import {
 	buildBrowserItems,
 	type ModelBrowserItem,
@@ -166,7 +166,7 @@ export const modelScene: SetupScene = {
 			saving() === undefined &&
 			(discovery().kind === "failed" || (discovery().kind === "idle" && saveError() !== undefined));
 		const term = (): ModelSceneTerm => ({
-			role: "omp.setup.model",
+			role: "continuum.setup.model",
 			head: head(),
 			error: failed(),
 			maxLines: context.maxLines(),
@@ -187,7 +187,7 @@ export const modelScene: SetupScene = {
 				<col term={term}>
 					<picker
 						key="picker"
-						role="omp.setup.sheet"
+						role="continuum.setup.sheet"
 						title="Choose your default model"
 						subtitle={subtitle}
 						icon="cpu"
@@ -212,7 +212,7 @@ export const modelScene: SetupScene = {
 						selected={() => rows().selected}
 						current={() => rows().current}
 						total={() => rows().total}
-						term={{ look: "omp.setup.model", browser }}
+						term={{ look: "continuum.setup.model", browser }}
 						onKey={onKey}
 						onSelect={item => void browser.selectSelector(item)}
 						onActivate={item => {

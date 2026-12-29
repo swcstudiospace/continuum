@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CredentialCipher } from "@oh-my-pi/pi-ai/auth/credential-cipher";
-import { getAgentDbPath, logger } from "@oh-my-pi/pi-utils";
+import { CredentialCipher } from "@swcstudio/continuum-ai/auth/credential-cipher";
+import { getAgentDbPath, logger } from "@swcstudio/continuum-utils";
 import { generateEphemeralSecretId, normalizeSecretId } from "../src/secrets/id";
 import { UserSecretStore } from "../src/secrets/store";
 
@@ -13,7 +13,7 @@ let agentDir: string;
 const cipher = new CredentialCipher(Buffer.alloc(32, 7));
 
 beforeEach(() => {
-	root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-secrets-store-"));
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-secrets-store-"));
 	agentDir = path.join(root, "agent");
 });
 

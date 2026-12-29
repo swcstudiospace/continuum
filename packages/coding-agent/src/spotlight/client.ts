@@ -1,13 +1,13 @@
-import { summarizeHtmlErrorBody } from "@oh-my-pi/pi-ai/error";
-import { decodeJwtPayload, jwtExpiryMs } from "@oh-my-pi/pi-ai/registry/engine/common";
-import { getRetryAfterMsFromHeaders } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { STENCIL_SPOTLIGHT_MODELS, stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { CLIENT_IDENTITY, isRecord, logger, USER_AGENT, withFileLock } from "@oh-my-pi/pi-utils";
-import { MAX_SPOTLIGHT_BODY_BYTES, STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@oh-my-pi/pi-wire";
+import { summarizeHtmlErrorBody } from "@swcstudio/continuum-ai/error";
+import { decodeJwtPayload, jwtExpiryMs } from "@swcstudio/continuum-ai/registry/engine/common";
+import { getRetryAfterMsFromHeaders } from "@swcstudio/continuum-ai/utils/retry-after";
+import { STENCIL_SPOTLIGHT_MODELS, stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { CLIENT_IDENTITY, isRecord, logger, PARTNER_USER_AGENT, withFileLock } from "@swcstudio/continuum-utils";
+import { MAX_SPOTLIGHT_BODY_BYTES, STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@swcstudio/continuum-wire";
 import type { AgentStorageApi } from "../session/agent-storage";
 import { StencilCredential } from "../stencil/credential";
 import type { SpotlightThinking } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** The access endpoint does not wait for a model. */
 const ACCESS_TIMEOUT_MS = 5_000;
@@ -123,7 +123,7 @@ function parseVerdict(raw: string | null): CachedAccess | undefined {
 	return undefined;
 }
 
-/** The verdict standing for `key`: from agent.db when given (shared by every omp process), else this process's. */
+/** The verdict standing for `key`: from agent.db when given (shared by every continuum process), else this process's. */
 function standingVerdict(
 	key: string,
 	storage: AgentStorageApi | null | undefined,
@@ -160,7 +160,7 @@ export type SpotlightAccess = "granted" | "denied" | "unknown";
  * What is known of `token`'s Stencil account's Spotlight access at `url`, without asking: `granted` after a 200 (until
  * the login token expires, else {@link GRANTED_TTL_MS}), `denied` after a 403 `waitlisted`/`forbidden` or a 402
  * ({@link DENIED_BACKOFF_MS}), else `unknown`; a 402 whose re-check is due ({@link PLAN_RECHECK_MS}) is `unknown`
- * again, so callers probe it. With `storage` (agent.db) the verdict is the one every omp process shares; without,
+ * again, so callers probe it. With `storage` (agent.db) the verdict is the one every continuum process shares; without,
  * this process's own.
  */
 export function spotlightAccess(url: string, token: string, storage?: AgentStorageApi | null): SpotlightAccess {
@@ -258,7 +258,7 @@ export interface SpotlightClientOptions {
 	/** The agent session id sent with each request, read per request; omitted outside a session. */
 	sessionId?: () => string | undefined;
 	fetch?: typeof fetch;
-	/** agent.db, where access verdicts ({@link spotlightAccess}) are shared by every omp process; omitted: this one's. */
+	/** agent.db, where access verdicts ({@link spotlightAccess}) are shared by every continuum process; omitted: this one's. */
 	storage?: AgentStorageApi | null;
 	/** Lock target shared by processes using this agent.db, held only during a fresh access check. */
 	probeLockPath?: string;
@@ -266,7 +266,7 @@ export interface SpotlightClientOptions {
 
 /**
  * `POST /v1/spotlight` with the session's Stencil credential (`STENCIL_API_KEY`, else the stencil.so login, the
- * token `omp token stencil` prints). No retries: callers are inside a tool call and fall back to a rule instead.
+ * token `continuum token stencil` prints). No retries: callers are inside a tool call and fall back to a rule instead.
  */
 export class SpotlightClient {
 	readonly url: string;
@@ -389,7 +389,7 @@ export class SpotlightClient {
 		const sessionId = this.#sessionId?.();
 		return {
 			authorization: `Bearer ${token}`,
-			"user-agent": USER_AGENT,
+			"user-agent": PARTNER_USER_AGENT,
 			[STENCIL_CLIENT_HEADER]: CLIENT_IDENTITY,
 			...(sessionId && { [STENCIL_SESSION_HEADER]: sessionId }),
 		};
@@ -475,7 +475,7 @@ export class SpotlightClient {
 
 	/**
 	 * Releases the auth store the client's own credential opened: its broker snapshot stream otherwise keeps a
-	 * one-shot process such as `omp find` alive until the store idles out (20 s). The client must not be used after.
+	 * one-shot process such as `continuum find` alive until the store idles out (20 s). The client must not be used after.
 	 */
 	close(): void {
 		if (this.#ownsCredential) this.#credential.close();

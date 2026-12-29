@@ -1,10 +1,10 @@
 import { constants as fsConstants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { openLocalAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-broker";
-import { getBundledModels } from "@oh-my-pi/pi-catalog";
-import { $which, type FetchImpl, formatBytes, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { openLocalAuthCredentialStore } from "@swcstudio/continuum-ai/auth-broker";
+import { getBundledModels } from "@swcstudio/continuum-catalog";
+import { $which, type FetchImpl, formatBytes, isEnoent, isRecord } from "@swcstudio/continuum-utils";
 import {
 	type BlobDestinationId,
 	type BlobDestinationMetadata,
@@ -40,7 +40,7 @@ import { cfgImagesUrlsBackends, cfgImagesUrlsEnabled } from "../blob-broker/sett
 import { createConfiguredUploader } from "../blob-broker/uploaders";
 import { Settings } from "../config/settings";
 import { applyUnpausedProviders, resolveEffectiveSettings } from "../session/auth-broker-config";
-import { each, eachAsync, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export const IMAGES_ACTIONS = ["status", "doctor", "probe", "purge"] as const;
 export type ImagesAction = (typeof IMAGES_ACTIONS)[number];

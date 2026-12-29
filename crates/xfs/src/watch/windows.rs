@@ -70,7 +70,7 @@ impl Watch {
 		// Dropped on an early return, which stops the readers already started.
 		let this = Self { stop: event()? };
 		let emitter = Arc::new(Mutex::new(emitter));
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			roots.iter().enumerate(),
 			|(index, root)| -> io::Result<std::ops::ControlFlow<_>> {
 				let target = Target::new(index as u32, root);
@@ -78,7 +78,7 @@ impl Watch {
 				let emitter = Arc::clone(&emitter);
 				let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 				let thread = thread::Builder::new()
-					.name("omp-dir-watch".into())
+					.name("continuum-dir-watch".into())
 					.spawn(move || {
 						// Opened here: the reads are cancelled by the thread that
 						// issued them.
@@ -251,7 +251,7 @@ impl Stream {
 	/// Issue a read, falling back to the network buffer size when the
 	/// volume rejects the larger one.
 	fn arm(&mut self, recursive: bool) -> io::Result<()> {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: as in `open`.
 			*self.overlapped = unsafe { mem::zeroed() };
 			self.overlapped.hEvent = self.io();
@@ -360,7 +360,7 @@ impl Reader {
 			},
 		};
 		let _ = ready.send(Ok(()));
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			if present {
 				let Err(error) = self.read() else {
 					return Some(());
@@ -374,7 +374,7 @@ impl Reader {
 				}
 				self.report_root(Flags::REMOVED);
 			}
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				self.streams = None;
 				if self.stopped(MISSING_ROOT_RECHECK) {
 					return Some(std::ops::ControlFlow::Break(()));
@@ -440,7 +440,7 @@ impl Reader {
 		let Timing { latency, no_defer, .. } = self.timing;
 		let recursive = self.target.recursive;
 		let stop = self.stop.as_raw_handle() as HANDLE;
-		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let Some(streams) = &mut self.streams else {
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			};
@@ -462,8 +462,9 @@ impl Reader {
 			let stream = &mut streams[index];
 			let mut emitter = self.emitter.lock().unwrap_or_else(PoisonError::into_inner);
 			let mut armed = false;
-			if let std::ops::ControlFlow::Break(Some(value)) =
-				omp_continuum::try_each(0..DRAIN_ROUNDS, |_| -> io::Result<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
+				0..DRAIN_ROUNDS,
+				|_| -> io::Result<std::ops::ControlFlow<_>> {
 					match stream.complete(recursive) {
 						Ok(Read::Changes(bytes)) => {
 							parse(&stream.buffer, bytes, stream.directories, &self.target, &mut emitter);
@@ -493,7 +494,8 @@ impl Reader {
 					}
 					armed = false;
 					Ok(std::ops::ControlFlow::Continue(()))
-				})? {
+				},
+			)? {
 				return Ok(std::ops::ControlFlow::Break(value));
 			}
 			emitter.flush();
@@ -524,7 +526,7 @@ fn parse(buffer: &[u64], bytes: usize, directories: bool, target: &Target, emitt
 	let base = buffer.as_ptr().cast::<u8>();
 	let name_offset = mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
 	let mut offset = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(offset + name_offset <= bytes) {
 			return Some(());
 		}

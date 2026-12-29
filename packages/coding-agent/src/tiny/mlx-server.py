@@ -1,4 +1,4 @@
-# MLX tiny-model worker: one process per local model, a child of the omp
+# MLX tiny-model worker: one process per local model, a child of the continuum
 # daemon's `infer` module (launched from the mlx-lm venv with the command
 # `title-client.ts` hands the daemon). Speaks the same JSON-lines protocol as
 # the ONNX worker (`title-protocol.ts`) over stdin/stdout, one request at a
@@ -48,7 +48,7 @@ DOWNLOAD_PATTERNS = (
     "*.safetensors.index.json",
     "*.tiktoken",
 )
-COMPLETE_MARKER = ".omp-complete.json"
+COMPLETE_MARKER = ".continuum-complete.json"
 PROGRESS_INTERVAL_S = 0.1
 CHUNK_BYTES = 1 << 20
 
@@ -62,7 +62,7 @@ def log(message):
 
 
 def _request(url):
-    headers = {"User-Agent": "omp-tiny-mlx"}
+    headers = {"User-Agent": "continuum-tiny-mlx"}
     if HF_TOKEN:
         headers["Authorization"] = f"Bearer {HF_TOKEN}"
     return urllib.request.Request(url, headers=headers)

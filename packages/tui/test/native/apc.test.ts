@@ -8,7 +8,7 @@ import {
 	type RawTspMessage,
 	stringifyTspJson,
 	TspChunkReader,
-} from "@oh-my-pi/pi-tui/native/apc";
+} from "@swcstudio/continuum-tui/native/apc";
 
 const encoder = new TextEncoder();
 
@@ -82,7 +82,7 @@ describe("TSP framing", () => {
 		expect(JSON.parse(hello.body)).toEqual({
 			q: "hello",
 			v: [1],
-			app: "omp",
+			app: "omp", // rename:keep
 			features: ["edit", "undo", "send"],
 			ver: "1.2",
 		});

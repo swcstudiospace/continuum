@@ -4,7 +4,7 @@
  */
 
 /** A line of earlier shaping (fold, gap, dump marker, note): cheap and says what is where, so never hidden or collapsed. */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const MARKER = /^\s*(?:↺ :\d+-\d+\b|… \[|…\[|\[(?:display only|exit code|outline|cut|uniform)|\(\d+ rows\))/;
 

@@ -1,7 +1,7 @@
-/** Collaboration blocks: the collab user bubble (`omp.user.collab`) and the join QR code (`omp.collab.qrcode`). */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+/** Collaboration blocks: the collab user bubble (`continuum.user.collab`) and the join QR code (`continuum.collab.qrcode`). */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import type { CollabPromptTerm, CollabQrTerm } from "../../transcript/figures/collab";
 import { bubbleRows } from "../messages/user";
 import { termOf } from "../messages/fill";
@@ -34,5 +34,5 @@ function paintQrCode(node: UiNode, cx: PaintContext): Block {
 	return { rows: [truncate(`${join} ${theme.fg("warning", `QR code hidden: ${reason}.`)}`, cx.width, "")] };
 }
 
-defineRolePainter("card", "omp.user.collab", paintCollabPrompt);
-defineRolePainter("col", "omp.collab.qrcode", paintQrCode);
+defineRolePainter("card", "continuum.user.collab", paintCollabPrompt);
+defineRolePainter("col", "continuum.collab.qrcode", paintQrCode);

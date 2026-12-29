@@ -2,7 +2,7 @@ import type { BacktrackMatch } from "./backtrack";
 import { type CharClasses, LINE_CLASS, MAX_NODES } from "./nfa";
 import type { ParsedPattern, RegexNode } from "./parse";
 import type { RegexStream } from "./stream";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const NO_CAPTURES = new Int32Array(2).fill(-1);
 

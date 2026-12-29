@@ -1,7 +1,7 @@
-import { buildPathTree, type PathTreeInput, walkPathTree } from "@oh-my-pi/pi-utils";
+import { buildPathTree, type PathTreeInput, walkPathTree } from "@swcstudio/continuum-utils";
 import type { OutputRows } from "../edit/store";
 import { formatHashlineHeader } from "./hashline-format";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One file's contribution to a grouped file output; `formatGroupedFiles` writes its header. */
 export interface GroupedFileSection {

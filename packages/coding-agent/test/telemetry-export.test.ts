@@ -3,11 +3,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CostEstimatorContext } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initTelemetryExport, isTelemetryExportEnabled } from "@oh-my-pi/pi-coding-agent/telemetry-export";
-import { estimateProviderCost } from "@oh-my-pi/pi-coding-agent/telemetry-export-otlp";
-import { cfgTelemetryOtlpExportEnabled } from "@oh-my-pi/pi-coding-agent/telemetry-settings";
+import type { CostEstimatorContext } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initTelemetryExport, isTelemetryExportEnabled } from "@swcstudio/continuum-coding-agent/telemetry-export";
+import { estimateProviderCost } from "@swcstudio/continuum-coding-agent/telemetry-export-otlp";
+import { cfgTelemetryOtlpExportEnabled } from "@swcstudio/continuum-coding-agent/telemetry-settings";
 
 const OTEL_KEYS = [
 	"OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -29,21 +29,22 @@ const tempDirs: string[] = [];
 
 /**
  * Environment for a probe subprocess that must not read the developer's real
- * omp dotenv files (omp keeps `OTEL_*` from them in a private map that the SDK
+ * continuum dotenv files (continuum keeps `OTEL_*` from them in a private map that the SDK
  * window exposes): an empty HOME and agent dir, with every variable `dirs.ts`
  * uses to locate them cleared.
  */
 async function cleanProbeEnv(): Promise<Record<string, string | undefined>> {
-	const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-otel-gating-"));
+	const home = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-otel-gating-"));
 	tempDirs.push(home);
 	return {
 		...process.env,
 		HOME: home,
 		USERPROFILE: home,
-		OMP_PROFILE: undefined,
-		PI_PROFILE: undefined,
-		PI_CODING_AGENT_DIR: undefined,
-		PI_CONFIG_DIR: undefined,
+		CONTINUUM_PROFILE: undefined,
+		OMP_PROFILE: undefined, // rename:keep
+		PI_PROFILE: undefined, // rename:keep
+		CONTINUUM_CODING_AGENT_DIR: undefined,
+		CONTINUUM_CONFIG_DIR: undefined,
 		XDG_DATA_HOME: undefined,
 		XDG_STATE_HOME: undefined,
 		XDG_CACHE_HOME: undefined,

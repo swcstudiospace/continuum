@@ -3,7 +3,7 @@
 //! the target holds the keyboard, and the user's keys would land in it.
 //!
 //! XI2 raw events report every press with the slave device it came from.
-//! OMP's virtual (MPX) devices carry background input and are never the
+//! CONTINUUM's virtual (MPX) devices carry background input and are never the
 //! user's. The core XTEST devices carry takeover's own presses, and also
 //! those of tools that type for a remote or scripted user (x11vnc, xdotool):
 //! a press there beyond the ones this session sent is someone else's.
@@ -112,7 +112,7 @@ impl UserActivity {
 		now: impl Fn() -> Instant,
 		mut wait: impl FnMut(Duration) -> CoreResult<()>,
 	) -> CoreResult<u64> {
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let held = self.inputs_held()?;
 			let count = self.presses.count.load(Ordering::Acquire);
 			let now = now();

@@ -3,14 +3,14 @@
  * branch. `history://current/archive` reads the span; hints check it exists.
  * Finding the bounds reads no message bodies.
  */
-import type { ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { getReadableCompactionEntry } from "../session/session-context";
 import type { CompactionEntry, SessionEntry } from "../session/session-entries";
 import type { ToolSession } from "../tools";
 import { ownedSessionJournal } from "../tools/context-notes";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SnapcompactArchiveSpan {
 	/** The caller's live branch as its model reads it, pruning applied; owned by its session manager: never mutate it. */

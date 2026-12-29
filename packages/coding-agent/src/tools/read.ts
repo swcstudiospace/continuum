@@ -1,8 +1,8 @@
 import { isReadableUrlPath, type ReadToolDetails } from "./details/read";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { notebookToEditableText } from "@oh-my-pi/pi-natives";
-import { type } from "@oh-my-pi/omptype";
+import { notebookToEditableText } from "@swcstudio/continuum-natives";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
@@ -10,8 +10,8 @@ import type {
 	AgentToolUpdateCallback,
 	ReadTarget,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
-import { completeSimple, type ImageContent, type TextContent, type UserContentBlock } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core";
+import { completeSimple, type ImageContent, type TextContent, type UserContentBlock } from "@swcstudio/continuum-ai";
 import {
 	countNewlines,
 	BINARY_SNIFF_BYTES,
@@ -28,8 +28,8 @@ import {
 	prompt,
 	readImageMetadata,
 	splitPathAndSel,
-} from "@oh-my-pi/pi-utils";
-import { peekFile } from "@oh-my-pi/pi-utils/peek-file";
+} from "@swcstudio/continuum-utils";
+import { peekFile } from "@swcstudio/continuum-utils/peek-file";
 import { cfgDisasmBackend, databaseOwner, isExecutableFile } from "../disasm";
 import { normalizeToLF } from "../edit/normalize";
 import { isRemoteTextWritable, writeRemoteMirror } from "../edit/remote-mirror";
@@ -187,8 +187,8 @@ import { AudioError, type AudioMetadata, formatAudioDetails, prepareAudioContent
 import { resolveTranscriptModel, transcribeRecording, transcriptHint } from "../utils/media-transcript";
 import { audioMimeForPath, isAudioPath } from "../utils/audio-preview";
 import { isVideoPath } from "../utils/video-preview";
-import { base64Length, inlineMediaBudget, sendsVideoInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { base64Length, inlineMediaBudget, sendsVideoInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { takesVideoReferences } from "../session/messages";
 import {
 	isMultiRange,
@@ -230,7 +230,7 @@ import {
 	trySummarize,
 } from "./read-summary";
 import { isSqliteFile, parseSqlitePathCandidates } from "./sqlite-reader";
-import { formatBytes } from "@oh-my-pi/pi-utils";
+import { formatBytes } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../utils/render-utils";
 import { snapcompactRecoveryHint } from "../session/snapcompact-recovery";
 import { ToolAbortError, throwIfAborted } from "./tool-errors";
@@ -259,7 +259,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Largest profile (`*.sample.txt`, `*.cpuprofile`) converted to a bottleneck summary; bigger files read as plain text. */
 const MAX_PROFILE_SUMMARY_BYTES = 32 * 1024 * 1024;
@@ -2855,7 +2855,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			return readUrlEntryResult(this.session, entry, { programmatic });
 		}
 
-		// Handle native OMP URLs and custom-scheme resources advertised by MCP servers.
+		// Handle native CONTINUUM URLs and custom-scheme resources advertised by MCP servers.
 		const internalRouter = InternalUrlRouter.instance();
 		const delimitedInternalResult = internalRouter.canResolve(readPath)
 			? await this.#tryReadDelimitedPaths(readPath, signal, toolContext, entry => internalRouter.canResolve(entry))

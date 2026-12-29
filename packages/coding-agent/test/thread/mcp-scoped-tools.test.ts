@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { CustomToolContext } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import type { CustomToolContext } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { MCPManager } from "../../src/mcp/manager";
 import { createMCPProxyTools } from "../../src/task/executor";
 import { authService } from "../../src/thread/services/auth";
@@ -26,7 +26,7 @@ let manager: MCPManager;
 let fixture: ServiceWorker<IntegrationsProbe>;
 
 beforeEach(async () => {
-	dir = path.join(os.tmpdir(), `omp-mcp-scoped-tools-${Snowflake.next()}`);
+	dir = path.join(os.tmpdir(), `continuum-mcp-scoped-tools-${Snowflake.next()}`);
 	fs.mkdirSync(dir, { recursive: true });
 	manager = new MCPManager(dir, async () => ({ configs: {}, sources: {}, exaApiKeys: [] }));
 	await manager.connectServers(

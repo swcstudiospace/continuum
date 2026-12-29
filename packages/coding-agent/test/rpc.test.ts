@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { type FileEntry, parseSessionEntries } from "@oh-my-pi/pi-coding-agent";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { Effort } from "@swcstudio/continuum-ai";
+import { type FileEntry, parseSessionEntries } from "@swcstudio/continuum-coding-agent";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "./helpers/rejection";
 import { e2eApiKey } from "./utilities";
 
@@ -14,11 +14,11 @@ describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("RPC mode", () => {
 	let sessionDir: string;
 
 	beforeEach(async () => {
-		sessionDir = path.join(os.tmpdir(), `omp-rpc-test-${Snowflake.next()}`);
+		sessionDir = path.join(os.tmpdir(), `continuum-rpc-test-${Snowflake.next()}`);
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "..", "dist", "cli.js")],
 			cwd: path.join(import.meta.dir, ".."),
-			env: { PI_CODING_AGENT_DIR: sessionDir },
+			env: { CONTINUUM_CODING_AGENT_DIR: sessionDir },
 			provider: "anthropic",
 			model: "claude-sonnet-4-5",
 		});
@@ -121,7 +121,7 @@ describe.each([
 	let sessionDir: string;
 
 	beforeEach(async () => {
-		sessionDir = path.join(os.tmpdir(), `omp-rpc-fast-support-test-${Snowflake.next()}`);
+		sessionDir = path.join(os.tmpdir(), `continuum-rpc-fast-support-test-${Snowflake.next()}`);
 		await fs.promises.mkdir(sessionDir, { recursive: true });
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "..", "src", "cli.ts")],
@@ -131,7 +131,7 @@ describe.each([
 				XDG_CONFIG_HOME: path.join(sessionDir, "config"),
 				XDG_DATA_HOME: path.join(sessionDir, "data"),
 				XDG_CACHE_HOME: path.join(sessionDir, "cache"),
-				PI_CODING_AGENT_DIR: sessionDir,
+				CONTINUUM_CODING_AGENT_DIR: sessionDir,
 				[key]: "test-key",
 			},
 			provider,
@@ -166,7 +166,7 @@ describe("RPC fast mode with unsupported Fireworks model and priority tier", () 
 	let sessionDir: string;
 
 	beforeEach(async () => {
-		sessionDir = path.join(os.tmpdir(), `omp-rpc-fast-mode-test-${Snowflake.next()}`);
+		sessionDir = path.join(os.tmpdir(), `continuum-rpc-fast-mode-test-${Snowflake.next()}`);
 		await Bun.write(path.join(sessionDir, "config.yml"), ["providers:", "  fireworksTier: priority", ""].join("\n"));
 		// Startup discovery stays inside the temp dir: the developer's home and this repo's
 		// context, plugins, and model caches are not part of the contract and slow the cold start.
@@ -178,7 +178,7 @@ describe("RPC fast mode with unsupported Fireworks model and priority tier", () 
 				XDG_CONFIG_HOME: path.join(sessionDir, "config"),
 				XDG_DATA_HOME: path.join(sessionDir, "data"),
 				XDG_CACHE_HOME: path.join(sessionDir, "cache"),
-				PI_CODING_AGENT_DIR: sessionDir,
+				CONTINUUM_CODING_AGENT_DIR: sessionDir,
 				FIREWORKS_API_KEY: "test-fireworks-key",
 			},
 			provider: "fireworks",

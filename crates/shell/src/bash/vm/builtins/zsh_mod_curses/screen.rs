@@ -511,7 +511,7 @@ impl Curses {
 		if wide && x + 1 >= cols {
 			// It does not fit: blanks to the end of the line, then wrap.
 			let blank = self.blank(w);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if x >= cols {
 					return Some(());
 				}
@@ -577,7 +577,7 @@ impl Curses {
 			},
 			'\t' => {
 				let blank = self.render(w, u32::from(b' '), attrs);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !self.add_literal(w, blank, false) {
 						return Some(false);
 					}
@@ -1003,7 +1003,7 @@ impl Curses {
 		(0..self.lines).for_each(|y| {
 			let row = (y * cols) as usize;
 			let mut x = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if x >= cols {
 					return Some(());
 				}

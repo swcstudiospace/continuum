@@ -1,10 +1,10 @@
 {
 	/* PRELUDE_ARGUMENTS */
-	const MARKER_KEYS = ["__omp_fn", "__omp_re", "__omp_lit"];
+	const MARKER_KEYS = ["__continuum_fn", "__continuum_re", "__continuum_lit"];
 	// Functions and RegExps nested in plain objects and arrays (`requests({filter: /x/})`) are encoded too.
 	const encodeArg = (label, value) => {
-		if (typeof value === "function") return { __omp_fn: serializeFunction(label, value) };
-		if (value instanceof RegExp) return { __omp_re: { source: value.source, flags: value.flags } };
+		if (typeof value === "function") return { __continuum_fn: serializeFunction(label, value) };
+		if (value instanceof RegExp) return { __continuum_re: { source: value.source, flags: value.flags } };
 		if (Array.isArray(value)) return value.map(item => encodeArg(label, item));
 		if (value !== null && typeof value === "object") {
 			const prototype = Object.getPrototypeOf(value);
@@ -14,7 +14,7 @@
 				);
 				// An object already shaped like a marker (page data can be) is sent as a literal, never run.
 				const keys = Object.keys(encoded);
-				return keys.length === 1 && MARKER_KEYS.includes(keys[0]) ? { __omp_lit: encoded } : encoded;
+				return keys.length === 1 && MARKER_KEYS.includes(keys[0]) ? { __continuum_lit: encoded } : encoded;
 			}
 		}
 		return value;
@@ -27,9 +27,9 @@
 	};
 	// `quiet`: the caller returns the structured value, so its listing (page URLs with tokens) is not printed.
 	const invoke = async (action, options, quiet = false) => {
-		const response = await globalThis.__omp_prelude__("browser", { ...options, action });
+		const response = await globalThis.__continuum_prelude__("browser", { ...options, action });
 		if (!quiet && response && typeof response.text === "string" && response.text.length > 0) {
-			globalThis.__omp_log__("log", response.text);
+			globalThis.__continuum_log__("log", response.text);
 		}
 		return response && typeof response.details === "object" && response.details !== null ? response.details : {};
 	};

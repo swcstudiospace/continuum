@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import {
 	configuredProviderIconValue,
 	providerIconPng,
@@ -11,10 +11,10 @@ import {
 	setConfiguredProviderIcons,
 	showProviderIconsFrom,
 	writeProviderIconValue,
-} from "@oh-my-pi/pi-coding-agent/config/provider-icons";
-import { readRgba } from "@oh-my-pi/pi-coding-agent/utils/image-resize";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/config/provider-icons";
+import { readRgba } from "@swcstudio/continuum-coding-agent/utils/image-resize";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 /** RGBA at (`x`, `y`) of a decoded PNG. */
 async function pixelReader(png: Uint8Array): Promise<(x: number, y: number) => number[]> {
@@ -78,7 +78,7 @@ describe("writeProviderIconValue", () => {
 	});
 
 	test("sets and clears `providerIcons`, leaving `providers` and comments untouched", async () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-provider-icons-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-provider-icons-"));
 		const file = path.join(dir, "models.yml");
 		fs.writeFileSync(file, "# my providers\nproviders:\n  local:\n    baseUrl: http://localhost:1234 # lan box\n");
 
@@ -98,7 +98,7 @@ describe("writeProviderIconValue", () => {
 	});
 
 	test("fills a bare `providerIcons:` key", async () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-provider-icons-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-provider-icons-"));
 		const file = path.join(dir, "models.yml");
 		fs.writeFileSync(file, "providerIcons:\n");
 		await writeProviderIconValue(file, "local", "cpu");
@@ -106,7 +106,7 @@ describe("writeProviderIconValue", () => {
 	});
 
 	test("a provider's icon alone loads, shows, and leaves implicit discovery of that provider on", async () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-provider-icons-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-provider-icons-"));
 		const file = path.join(dir, "models.yml");
 		fs.writeFileSync(file, "providerIcons:\n  ollama: cpu\n");
 		const authStorage = await AuthStorage.create(":memory:");
@@ -123,7 +123,7 @@ describe("writeProviderIconValue", () => {
 	});
 
 	test("another registry's models.yml leaves the shown icons alone", () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-provider-icons-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-provider-icons-"));
 		const shown = path.join(dir, "models.yml");
 		const other = path.join(dir, "other", "models.yml");
 		try {
@@ -139,7 +139,7 @@ describe("writeProviderIconValue", () => {
 	});
 
 	test("a new picture gets a new file, so the saved value changes", async () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-provider-icons-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-provider-icons-"));
 		const file = path.join(dir, "models.yml");
 		const picture = path.join(dir, "pic.png");
 		const iconOf = (): string => /local: (\S+)/.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";

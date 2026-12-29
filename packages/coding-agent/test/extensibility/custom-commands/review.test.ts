@@ -2,22 +2,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type 
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings, withActiveSettings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ReviewCommand } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/review";
-import type { CustomCommandAPI } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/types";
-import type { HookCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/hooks/types";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import type { PrDiffPayload, ViewLookupResult } from "@oh-my-pi/pi-coding-agent/tools/gh";
-import * as gh from "@oh-my-pi/pi-coding-agent/tools/gh";
-import { parsePrUnifiedDiff } from "@oh-my-pi/pi-coding-agent/tools/gh-pr-diff";
-import * as glab from "@oh-my-pi/pi-coding-agent/tools/glab-mr";
-import { resetForTests as resetCacheForTests } from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import { gitlab } from "@oh-my-pi/pi-coding-agent/utils/gitlab";
-import type { VcsGitRepo, VcsRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings, withActiveSettings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ReviewCommand } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/review";
+import type { CustomCommandAPI } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/types";
+import type { HookCommandContext } from "@swcstudio/continuum-coding-agent/extensibility/hooks/types";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import type { PrDiffPayload, ViewLookupResult } from "@swcstudio/continuum-coding-agent/tools/gh";
+import * as gh from "@swcstudio/continuum-coding-agent/tools/gh";
+import { parsePrUnifiedDiff } from "@swcstudio/continuum-coding-agent/tools/gh-pr-diff";
+import * as glab from "@swcstudio/continuum-coding-agent/tools/glab-mr";
+import { resetForTests as resetCacheForTests } from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import { gitlab } from "@swcstudio/continuum-coding-agent/utils/gitlab";
+import type { VcsGitRepo, VcsRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { resourceText } from "../../helpers/resource-text";
 
@@ -85,10 +85,13 @@ async function initRepo(dir: string): Promise<void> {
 
 /** Points the GitHub cache at a throwaway DB with a token, restoring the environment afterwards. */
 async function withGithubCache<T>(token: string, run: () => Promise<T>): Promise<T> {
-	const previous = { GH_TOKEN: process.env.GH_TOKEN, OMP_GITHUB_CACHE_DB: process.env.OMP_GITHUB_CACHE_DB };
-	const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-review-cache-"));
+	const previous = {
+		GH_TOKEN: process.env.GH_TOKEN,
+		CONTINUUM_GITHUB_CACHE_DB: process.env.CONTINUUM_GITHUB_CACHE_DB,
+	};
+	const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-review-cache-"));
 	process.env.GH_TOKEN = token;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(cacheDir, "github-cache.db");
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(cacheDir, "github-cache.db");
 	resetCacheForTests();
 	try {
 		return await run();
@@ -108,7 +111,7 @@ describe("ReviewCommand", () => {
 	let retainGeneration!: Mock<typeof gh.retainPrDiffGeneration>;
 
 	beforeAll(async () => {
-		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-review-command-"));
+		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-review-command-"));
 		// Menu targets need a checkout; fixture subdirectories stand in for worktrees.
 		await $`git init -q`.cwd(tmpDir).quiet();
 	});
@@ -645,7 +648,7 @@ describe("ReviewCommand", () => {
 	describe("real repositories", () => {
 		let dir: string;
 		beforeEach(async () => {
-			dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-review-real-"));
+			dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-review-real-"));
 		});
 		afterEach(async () => {
 			await removeWithRetries(dir);

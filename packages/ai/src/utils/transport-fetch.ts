@@ -1,6 +1,6 @@
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { stencilCloudTunnelUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { isUnexpectedSocketCloseMessage, resolveExtraCa, withExtraCaInit } from "@oh-my-pi/pi-utils";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { stencilCloudTunnelUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { isUnexpectedSocketCloseMessage, resolveExtraCa, withExtraCaInit } from "@swcstudio/continuum-utils";
 import { ConnectionLostBeforeResponseError } from "../error";
 import type * as CoworkFetchModule from "../providers/cowork-fetch";
 import { withInferenceUserAgent } from "../providers/inference-headers";
@@ -36,7 +36,7 @@ function lazyTunnelFetch(direct: FetchImpl, target: TunnelFetchModule.TunnelFetc
 }
 
 /**
- * The delta tunnel `model`'s inference POSTs may ride: the `omp auth-gateway` a pi-native provider
+ * The delta tunnel `model`'s inference POSTs may ride: the `continuum auth-gateway` a pi-native provider
  * streams through, or Stencil Cloud for a provider whose catalog rule marks one; else none.
  */
 function deltaTunnelUrl(model: Model<Api>): string | undefined {
@@ -75,14 +75,14 @@ async function fetchNamingLostConnection(
 }
 
 /** Stamped on a fetch already built by {@link transportFetch}. */
-const TRANSPORT_FETCH = Symbol("omp.transportFetch");
+const TRANSPORT_FETCH = Symbol("continuum.transportFetch");
 
 type TransportFetch = FetchImpl & { [TRANSPORT_FETCH]?: true };
 
 /**
  * The one fetch every inference request goes through. Per call it applies, in
  * order: the inference User-Agent default, `NODE_EXTRA_CA_CERTS`, the
- * proxy, and `PI_REQ_DEBUG` request/response recording — then
+ * proxy, and `CONTINUUM_REQ_DEBUG` request/response recording — then
  * calls `fetchImpl` (or the model's default fetch) exactly once. A connection
  * the default fetch loses before the response is reported with the request's
  * elapsed time and body size.
@@ -99,7 +99,7 @@ type TransportFetch = FetchImpl & { [TRANSPORT_FETCH]?: true };
  * Idempotent: the built fetch is stamped and returned as-is on later passes.
  * `streamSimple` re-enters `stream`, and `streamSimpleRequest` re-enters itself
  * on auth retries, so without the stamp each entry point would add another
- * layer (three PI_REQ_DEBUG dumps for one request).
+ * layer (three CONTINUUM_REQ_DEBUG dumps for one request).
  */
 export function transportFetch(
 	model: Model<Api>,
@@ -116,7 +116,7 @@ export function transportFetch(
 	const proxyUrl = getProxyForProvider(model.provider);
 	// Cowork uses node:https, which does not read the standard proxy variables.
 	const proxyFallback = direct === lazyCoworkFetch ? "standard" : undefined;
-	// The tunnel sits below the debug recorder: PI_REQ_DEBUG still sees whole requests and responses.
+	// The tunnel sits below the debug recorder: CONTINUUM_REQ_DEBUG still sees whole requests and responses.
 	const tunnelUrl = deltaTunnel ? deltaTunnelUrl(model) : undefined;
 	const base =
 		deltaTunnel && tunnelUrl

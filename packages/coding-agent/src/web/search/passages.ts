@@ -5,8 +5,8 @@
  * them by the query's words instead. The call is traced and journaled like any shaped result: a held-out call shows
  * the plain heads, and its trace keeps the would-be passages.
  */
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import { journalShape, shapingExperiment } from "../../spotlight";
 import { buildCallContext, callSummary } from "../../spotlight/context";
 import { RecordingScorer } from "../../spotlight/scorer";
@@ -18,7 +18,7 @@ import { isAgentCall } from "../../tools/output-meta";
 import { throwIfAborted } from "../../tools/tool-errors";
 import type { SearchSource } from "./provider-types";
 import { SNIPPET_CHARS } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Passages one long snippet shows. */
 const PASSAGES_PER_SOURCE = 2;

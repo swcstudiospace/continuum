@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import * as browseModule from "@oh-my-pi/pi-coding-agent/web/browse";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import * as browseModule from "@swcstudio/continuum-coding-agent/web/browse";
 import { asGlobalFetch, mockFetch } from "../helpers/fetch-mock";
 import { toolSession } from "../helpers/ucodingagen7";
 

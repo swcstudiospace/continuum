@@ -1,11 +1,11 @@
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import { createModeHarness } from "../helpers/tcodingagen19";
 
 function within(root: UiNode, node: UiNode | null): boolean {
@@ -126,7 +126,7 @@ it("keeps the keys with the /context page when a tool approval arrives under it,
 			screen.press("escape");
 			await screen.settle();
 			expect(mode.shell.overlays.open()).toBe(false);
-			expect(mode.shell.focused()?.props().role).toBe("omp.ask.card");
+			expect(mode.shell.focused()?.props().role).toBe("continuum.ask.card");
 		} finally {
 			abort.abort();
 			await form;

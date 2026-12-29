@@ -4,7 +4,15 @@
  * with linear projections for arms still in flight.
  */
 import type { RunRow, RunStore, TraceRow } from "./store";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Linear extrapolation of a running arm to its full task count. */
 export interface ArmProjection {

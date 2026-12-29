@@ -32,8 +32,8 @@
  *
  * https://platform.claude.com/docs/en/build-with-claude/message-threads
  */
-import { isOfficialAnthropicApiUrl } from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { $flag } from "@oh-my-pi/pi-utils";
+import { isOfficialAnthropicApiUrl } from "@swcstudio/continuum-catalog/compat/anthropic";
+import { $flag } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import type { Model } from "../types";
 import { normalizeExtraBetas } from "./anthropic-headers";
@@ -57,7 +57,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * How long after a stored response a continue may name it. The server keeps a
@@ -143,7 +143,7 @@ export interface AnthropicStoredResponse {
 
 /**
  * Whether requests for `model` to `baseUrl` use message threads. A caller's
- * `statefulResponses` wins; otherwise `PI_ANTHROPIC_MESSAGE_THREADS`, then the
+ * `statefulResponses` wins; otherwise `CONTINUUM_ANTHROPIC_MESSAGE_THREADS`, then the
  * model policy, limited to the official endpoint: a reroute through
  * `ANTHROPIC_BASE_URL` leaves the policy flag on for a gateway that may not
  * know the field.
@@ -155,7 +155,7 @@ export function wantsAnthropicThreads(
 ): boolean {
 	if (statefulResponses !== undefined) return statefulResponses;
 	return $flag(
-		"PI_ANTHROPIC_MESSAGE_THREADS",
+		"CONTINUUM_ANTHROPIC_MESSAGE_THREADS",
 		model.compat.supportsMessageThreads === true && isOfficialAnthropicApiUrl(baseUrl),
 	);
 }

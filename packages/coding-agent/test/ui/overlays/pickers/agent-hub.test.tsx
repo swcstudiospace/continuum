@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { nativeShell } from "../../../helpers/native-shell";
-import { CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
+import { CORPUS_NOW } from "@swcstudio/continuum-tui/testing/corpus";
 import type { AgentActivityRow } from "../../../../src/modes/view-model/overlays/agent-activity";
 import type { AgentRecordLike } from "../../../../src/registry/agent-hub-types";
 import { AgentHub } from "../../../../src/ui/overlays/pickers/agent-hub";
@@ -53,7 +53,7 @@ function roster(): AgentRecordLike[] {
 				outputPath: "/tmp/out/beta.md",
 				patchPath: "/tmp/out/beta.patch",
 				nestedPatchPaths: ["/tmp/out/n1.patch"],
-				branchName: "omp/beta",
+				branchName: "continuum/beta",
 				resolvedModel: "openai/gpt-5",
 				resolvedModelIsFallback: true,
 			},

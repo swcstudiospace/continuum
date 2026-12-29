@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The working row: what the agent is doing while a turn runs, in the dock's
  * `status` slot.
  *
- * - Natively (role `omp.working`): a `starburst` spinner (a countdown ring
+ * - Natively (role `continuum.working`): a `starburst` spinner (a countdown ring
  *   while a retry waits), the elapsed time, a `·`, the label shimmering, a
  *   spacer, an indeterminate bar while compacting, and the stop control
  *   (Stop/Cancel, after its `kbd` when a key interrupts too) whose click sends `interrupt`.
@@ -25,12 +25,12 @@ import {
 	read,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import "../styles/dock";
 import type { WorkingTerm } from "../styles/dock/working";
-import { kbdKeys } from "@oh-my-pi/pi-tui/theme/keys";
+import { kbdKeys } from "@swcstudio/continuum-tui/theme/keys";
 import { formatTooltipKey } from "../keys/hints";
 
 /** A maintenance run in the working row's place: a retry waiting out its delay, or context compaction. */
@@ -138,7 +138,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 	const now = props.now ?? Date.now;
 	const variant = spec.variant;
 	const shimmer = spec.shimmer ?? "tide";
-	// Natively the terminal clocks spinner, elapsed and shimmer; omp only moves a retry ring and a live label.
+	// Natively the terminal clocks spinner, elapsed and shimmer; continuum only moves a retry ring and a live label.
 	const tick = signal(0);
 	const live = typeof spec.label === "function";
 	if (live || variant?.kind === "retry") {
@@ -175,7 +175,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 	return (
 		<row
 			key={props.nodeKey}
-			role="omp.working"
+			role="continuum.working"
 			align="center"
 			gap="sm"
 			term={term}
@@ -189,9 +189,9 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 				<spinner key="spinner" style="starburst" tone="accent" />
 			)}
 			<elapsed key="elapsed" age={age} format="short" />
-			<text key="sep" text="·" role="omp.working.sep" />
+			<text key="sep" text="·" role="continuum.working.sep" />
 			{shimmer === "disabled" ? (
-				<text key="label" spans={spans} role="omp.working.label" />
+				<text key="label" spans={spans} role="continuum.working.label" />
 			) : (
 				// Native terminals do not know `tide`; they sweep `classic`.
 				<shimmer
@@ -199,7 +199,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 					spans={spans}
 					mode={shimmer === "tide" ? "classic" : shimmer}
 					palette={palette}
-					role="omp.working.label"
+					role="continuum.working.label"
 				/>
 			)}
 			<row key="fill" grow={1} />
@@ -207,7 +207,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 			{(spec.interruptKey !== undefined || spec.stoppable) && (
 				<row
 					key="stop"
-					role="omp.working.stop"
+					role="continuum.working.stop"
 					gap="xs"
 					align="center"
 					title={spec.interruptKey === undefined ? verb : `${verb}  ${formatTooltipKey(spec.interruptKey)}`}
@@ -224,7 +224,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 /** The idle row offering to retry a turn that died on a tool call (`F5 to retry`). */
 export function RetryHint(props: { readonly retryKey: string; readonly nodeKey?: string }): JSXNode {
 	return (
-		<row key={props.nodeKey} role="omp.hint.retry" gap="sm" align="center" term={{ key: props.retryKey }}>
+		<row key={props.nodeKey} role="continuum.hint.retry" gap="sm" align="center" term={{ key: props.retryKey }}>
 			<icon name="loop" tone="muted" />
 			<kbd key="key" keys={kbdKeys(props.retryKey)} />
 			<text spans={[{ t: "to retry", s: "muted" }]} />

@@ -337,7 +337,7 @@ fn long_option(name: &[u8]) -> Option<(&'static str, bool)> {
 fn scan_options(argv: &[OsString]) -> Option<Found> {
 	let mut debug = false;
 	let mut index = 1;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Found>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Found>> {
 		let word = argv.get(index)?;
 		let bytes = os_bytes_lossy(word);
 		if bytes.as_ref() == b"--" || bytes.len() < 2 || bytes[0] != b'-' {
@@ -367,7 +367,7 @@ fn scan_options(argv: &[OsString]) -> Option<Found> {
 			index += 1;
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
-		let flow = omp_continuum::try_each(bytes.iter().enumerate().skip(1), |(at, &c)| -> Option<std::ops::ControlFlow<Option<Found>>> {
+		let flow = continuum_kernel::try_each(bytes.iter().enumerate().skip(1), |(at, &c)| -> Option<std::ops::ControlFlow<Option<Found>>> {
 		let rest = &bytes[at + 1..];
 		match c {
 			b'S' => {
@@ -488,7 +488,7 @@ impl Run<'_> {
 				return value;
 			}
 		}
-		omp_continuum::unfold(|| match argv.get(optind).filter(|arg| arg.contains(&b'=')) {
+		continuum_kernel::unfold(|| match argv.get(optind).filter(|arg| arg.contains(&b'=')) {
 			Some(assignment) => {
 			self.debug_quoted("setting:   ", assignment);
 			set_entry(&mut env, assignment.clone());
@@ -573,7 +573,7 @@ impl Run<'_> {
 	/// Replaces every `-S` among the options with its split, as GNU's
 	/// `getopt` rescan does, then parses the result.
 	fn expand_split_strings(&mut self, mut argv: Vec<OsString>) -> Result<ArgMatches, Exit> {
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
 			if self.host.is_cancelled() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(EXIT_INTERRUPTED))));
 			}
@@ -710,7 +710,7 @@ impl Run<'_> {
 		let mut args: Vec<Vec<u8>> = Vec::new();
 		let (mut dq, mut sq, mut sep) = (false, false, true);
 		let mut i = 0;
-		let commented = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Exit> {
+		let commented = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Exit> {
 			if i >= string.len() {
 				return Ok(std::ops::ControlFlow::Break(false));
 			}
@@ -730,7 +730,7 @@ impl Run<'_> {
 				},
 				c if C_ISSPACE_CHARS.contains(&c) && !(sq || dq) => {
 					sep = true;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(string.get(i).is_some_and(|c| C_ISSPACE_CHARS.contains(c))) {
 							return Some(());
 						}
@@ -974,7 +974,7 @@ impl Run<'_> {
 		let Some(arg) = arg else {
 			return Ok(());
 		};
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(arg
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(arg
 			.split(|&byte| byte == b',')
 			.filter(|operand| !operand.is_empty()), |operand| -> Result<std::ops::ControlFlow<_>, Exit> {
 			let signum = self.operand2sig(operand)?;
@@ -1492,7 +1492,7 @@ mod tests {
 		let vars: std::collections::HashMap<String, String> =
 			[("KEEP", "k"), ("DROP", "d")].map(|(name, value)| (name.to_string(), value.to_string())).into();
 		let cwd = std::env::temp_dir();
-		let mut invocation = Invocation::new(vec!["four-runs".into()], cwd.clone(), omp_vfs::Fs::native());
+		let mut invocation = Invocation::new(vec!["four-runs".into()], cwd.clone(), continuum_vfs::Fs::native());
 		invocation.env = vars.clone();
 		invocation.stdio = [Fd::Closed, Fd::File(output.try_clone().unwrap()), Fd::Closed];
 		invocation.commands = Some(Box::new(crate::host::TestRunner::new(

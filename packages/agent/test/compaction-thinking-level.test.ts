@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { compact, generateHandoff } from "@oh-my-pi/pi-agent-core/compaction";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import { Effort, type Model, type SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { compact, generateHandoff } from "@swcstudio/continuum-agent-core/compaction";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import { Effort, type Model, type SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { makePreparation, SPLIT_TURN, sonnet, spyComplete, textReply, userMessage } from "./helpers/tagent2";
 
 // Regression: compaction summarizers hardcoded `reasoning: Effort.High`, ignoring the user's

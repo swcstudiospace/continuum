@@ -18,10 +18,10 @@
  * on main. Main pushes the resulting changes before it answers the call, so the
  * mirror has applied them when the call resolves.
  */
-import type { Api, AssistantMessageEvent, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import type { ModelRefreshStrategy } from "@oh-my-pi/pi-catalog/model-manager";
-import { type FetchImpl, logger } from "@oh-my-pi/pi-utils";
+import type { Api, AssistantMessageEvent, Context, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import type { ModelRefreshStrategy } from "@swcstudio/continuum-catalog/model-manager";
+import { type FetchImpl, logger } from "@swcstudio/continuum-utils";
 import type {
 	ModelRegistry,
 	ModelRegistryMirrorBatch,
@@ -47,7 +47,7 @@ import type {
 	WorkerFetch,
 } from "./auth-protocol";
 import { ignoreSettle } from "./support";
-import { type Returned, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forAwait, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // `fetch` reports network failures as `TypeError`; keep the class across the bridge.
 registerRpcError("TypeError", message => new TypeError(message));

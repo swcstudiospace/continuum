@@ -3,19 +3,19 @@
  * relay port leads (serves `server.ts`, links its browser in-process), the rest forward to the leader's `/ext`, and
  * they elect again when the leader goes. The extension hears `linked` per relay (then says hello) and `unlinked`.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { logger } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import type { RelaySocket } from "./bridge";
 import { publishRelayEndpoint } from "./discovery";
-import { type FromNativeHost, isOlderOmpVersion, type ToNativeHost } from "./protocol";
+import { type FromNativeHost, isOlderContinuumVersion, type ToNativeHost } from "./protocol";
 import { type RelayServer, startRelayServer } from "./server";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** First pause before electing again when neither leading nor following worked. */
 const RELINK_MIN_MS = 250;
 /** Longest pause between elections while something that is not a relay holds the port. */
 const RELINK_MAX_MS = 5_000;
-/** Time the 202 of an accepted restart gets to reach the asking omp before the server stops. */
+/** Time the 202 of an accepted restart gets to reach the asking continuum before the server stops. */
 const RESTART_GRACE_MS = 100;
 
 /** What {@link serveRelayLink} needs from the host's port. */
@@ -48,10 +48,10 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 	let gone = false;
 	let restarting = false;
 
-	/** A newer omp asks this leader to make way; it stops shortly after accepting, and the loop ends. */
+	/** A newer continuum asks this leader to make way; it stops shortly after accepting, and the loop ends. */
 	const restart = (request: { version: string; idleOnly: boolean }): boolean => {
-		// Only an older relay gives way, or two omp versions would keep replacing each other's.
-		if (restarting || !isOlderOmpVersion(VERSION, request.version)) return false;
+		// Only an older relay gives way, or two continuum versions would keep replacing each other's.
+		if (restarting || !isOlderContinuumVersion(VERSION, request.version)) return false;
 		if (request.idleOnly && (server?.bridge.cdpClientCount ?? 0) > 0) return false;
 		restarting = true;
 		setTimeout(() => upstream?.close(), RESTART_GRACE_MS);

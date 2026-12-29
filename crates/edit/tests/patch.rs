@@ -1,6 +1,6 @@
 mod common;
 
-use omp_edit::{EditMode, ModeEngine, modes::patch::PatchEngine, stream_json::ArgSnapshot};
+use continuum_edit::{EditMode, ModeEngine, modes::patch::PatchEngine, stream_json::ArgSnapshot};
 
 #[tokio::test]
 async fn patch_core_fixtures() {
@@ -42,13 +42,13 @@ fn matcher_digest_uses_added_lines_and_whole_create_content() {
 	let args = ArgSnapshot {
 		path: Some("a.txt".into()),
 		edits: vec![
-			omp_edit::stream_json::EditEntry {
+			continuum_edit::stream_json::EditEntry {
 				op: Some("update".into()),
 				diff: Some("@@\n-old\n+new".into()),
 				closed: true,
 				..Default::default()
 			},
-			omp_edit::stream_json::EditEntry {
+			continuum_edit::stream_json::EditEntry {
 				op: Some("create".into()),
 				rename: Some("ignored.txt".into()),
 				diff: Some("whole content".into()),
@@ -115,13 +115,13 @@ fn matcher_digest_strips_carriage_returns_from_crlf_diffs() {
 	let args = ArgSnapshot {
 		path: Some("digest.txt".into()),
 		edits: vec![
-			omp_edit::stream_json::EditEntry {
+			continuum_edit::stream_json::EditEntry {
 				op: Some("update".into()),
 				diff: Some("@@\r\n-old\r\n+new\r\n".into()),
 				closed: true,
 				..Default::default()
 			},
-			omp_edit::stream_json::EditEntry {
+			continuum_edit::stream_json::EditEntry {
 				op: Some("create".into()),
 				diff: Some("alpha\r\nbeta\r\n".into()),
 				closed: true,
