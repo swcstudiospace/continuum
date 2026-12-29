@@ -93,6 +93,7 @@ import {
 	zhipuCodingPlanModelManagerOptions,
 } from "./openai-compat";
 import {
+	claudeSessionModelManagerOptions,
 	cloudflareWorkersAiModelManagerOptions,
 	cursorModelManagerOptions,
 	devinModelManagerOptions,
@@ -133,6 +134,7 @@ const MODEL_MANAGER_FACTORIES: Readonly<Partial<Record<string, ModelManagerFacto
 	deepinfra: config => deepinfraModelManagerOptions(config),
 	deepseek: config => deepseekModelManagerOptions(config),
 	devin: config => devinModelManagerOptions(config),
+	"claude-session": () => claudeSessionModelManagerOptions(),
 	"cline-pass": config => clinePassModelManagerOptions(config),
 	firepass: config => firepassModelManagerOptions(config),
 	fireworks: config => fireworksModelManagerOptions(config),

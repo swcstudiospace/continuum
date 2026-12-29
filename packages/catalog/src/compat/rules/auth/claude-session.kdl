@@ -1,0 +1,14 @@
+// Claude Session Provider (continuum phase 14): a Harness provider whose
+// model calls are worked by a Muse session seated behind the Muse
+// Session Provider bridge. No model-API credential exists for it — the
+// bridge's host face is a loopback bearer the operator provisions on the
+// Harness host — so the provider is keyless. It ships turned off in its
+// auth rules: registered, but not enabled for general selection until the
+// phase-14 PR-3 enablement flip removes the `disabled` line.
+
+auth "claude-session" {
+	name "Claude Session"
+	connected-name "Claude Session"
+	allows-missing-api-key #true
+	disabled "Registered but not enabled for general selection (continuum phase 14 PR-2); enablement is the PR-3 flip."
+}

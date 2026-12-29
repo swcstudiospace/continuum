@@ -327,6 +327,12 @@ export const streamDevin = createLazyProviderStream(
 	mod => mod.streamDevin,
 );
 
+/** Stream the Claude Session Provider through the shared watchdog. */
+export const streamClaudeSession = createLazyProviderStream(
+	() => import("./claude-session"),
+	mod => mod.streamClaudeSession,
+);
+
 /** Stream the Antigravity CLI (`agy acp`) through the shared watchdog. */
 export const streamAntigravityCli = createLazyProviderStream(
 	() => import("./antigravity-cli"),
