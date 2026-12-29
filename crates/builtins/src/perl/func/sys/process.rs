@@ -11,7 +11,12 @@ use super::{READ, fail, interruptible, list, one, set_io_errno, topic, warn_on};
 
 pub(super) fn child_id(interp: &mut Interp<'_>) -> i32 {
 	let mut id = interp.sys.last_child_id.checked_sub(1).filter(|id| *id > 0).unwrap_or(i32::MAX);
-	while interp.sys.children.contains_key(&id) { id = id.checked_sub(1).filter(|id| *id > 0).unwrap_or(i32::MAX); }
+	omp_continuum::unfold(|| {
+		if !(interp.sys.children.contains_key(&id)) {
+			return Some(());
+		} id = id.checked_sub(1).filter(|id| *id > 0).unwrap_or(i32::MAX);
+		None
+	});
 	interp.sys.last_child_id = id;
 	id
 }
@@ -26,11 +31,11 @@ pub(in crate::perl) fn register_host_child(interp: &mut Interp<'_>, child: crate
 
 pub(super) fn context(interp: &mut Interp<'_>) -> ChildContext {
 	let mut context = ChildContext::new(interp.resolve_path(b"."), interp.env_pairs());
-	for (index, name) in ["STDIN", "STDOUT", "STDERR"].into_iter().enumerate() {
+	["STDIN", "STDOUT", "STDERR"].into_iter().enumerate().for_each(|(index, name)| {
 		if let Some(io) = interp.handle(name, false) && let Some(fd) = io.borrow().child_stream(index) {
 			context.set_stream(index, fd);
 		}
-	}
+	});
 	context
 }
 
@@ -79,15 +84,21 @@ fn wait_system(interp: &mut Interp<'_>, child: crate::host::RunningCommand) -> P
 	let cancel = interp.host().cancel_flag();
 	let child = PipeChild::new(id, child, Some(cancel));
 	let mut pause = Duration::from_micros(200);
-	loop {
-		if let Some(status) = child.status(false) { return Ok(status); }
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
-		if let Err(flow) = interp.poll_alarm() {
-			interp.sys.children.insert(id, child);
-			return Err(flow);
-		}
+	// The error side also says whether the still-running child stays waitable.
+	let waited = omp_continuum::unfold(|| {
+		if let Some(status) = child.status(false) { return Some(Ok(status)); }
+		if interp.is_cancelled() { return Some(Err((Flow::Cancelled, false))); }
+		if let Err(flow) = interp.poll_alarm() { return Some(Err((flow, true))); }
 		std::thread::sleep(pause);
 		pause = (pause * 2).min(Duration::from_millis(5));
+		None
+	});
+	match waited {
+		Ok(status) => Ok(status),
+		Err((flow, keep)) => {
+			if keep { interp.sys.children.insert(id, child); }
+			Err(flow)
+		},
 	}
 }
 
@@ -105,11 +116,11 @@ fn records(mut str: PStr, sep: RecordSep) -> Vec<Value> {
 			} else { s.bytes };
 			let mut out = Vec::new();
 			let mut from = 0;
-			for at in memchr::memmem::find_iter(bytes, &delimiter) {
+			IntoIterator::into_iter(memchr::memmem::find_iter(bytes, &delimiter)).for_each(|at| {
 				let end = at + delimiter.len();
 				out.push(val(&bytes[from..end]));
 				from = end;
-			}
+			});
 			if from == 0 { return vec![Value::Str(str)]; }
 			if from < bytes.len() {
 				str.bytes.drain(..from);
@@ -120,12 +131,16 @@ fn records(mut str: PStr, sep: RecordSep) -> Vec<Value> {
 		RecordSep::Text(_) | RecordSep::Paragraph => {
 			let mut out = Vec::new();
 			let mut tail = bytes;
-			while let Some(start) = tail.iter().position(|b| *b != b'\n') {
+			omp_continuum::unfold(|| match tail.iter().position(|b| *b != b'\n') {
+				Some(start) => {
 				tail = &tail[start..];
 				let end = memchr::memmem::find(tail, b"\n\n").map_or(tail.len(), |n| n + 2);
 				out.push(val(&tail[..end]));
 				tail = &tail[end..];
+				None
 			}
+				_ => Some(()),
+			});
 			out
 		},
 	}
@@ -142,7 +157,9 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 	match b {
 		B::System | B::Exec => {
 			let mut argv = Vec::with_capacity(vals.len());
-			for v in &vals { argv.push(interp.stringify(v)?.bytes); }
+			IntoIterator::into_iter(&vals).try_for_each(|v| -> PResult<()> { argv.push(interp.stringify(v)?.bytes);
+				Ok(())
+			})?;
 			if argv.is_empty() {
 				let err = io::Error::from_raw_os_error(libc::ENOENT);
 				if b == B::Exec {
@@ -233,34 +250,36 @@ fn child_warning(interp: &mut Interp<'_>, name: &[u8], err: &io::Error) {
 fn wait(interp: &mut Interp<'_>, id: i32, flags: i32) -> PResult<Ret> {
 	// A Host command may be an in-process utility and therefore have no OS
 	// PID; pipe opens return an interpreter-owned id in either case.
-	loop {
+	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let mut exists = false;
 		let mut complete = None;
-		for (&candidate, child) in &interp.sys.children {
-			if id > 0 && id != candidate { continue; }
+		let _ = IntoIterator::into_iter(&interp.sys.children).try_for_each(|(&candidate, child)| {
+			if id > 0 && id != candidate { return std::ops::ControlFlow::Continue(()); }
 			exists = true;
-			if let Some(status) = child.status(false) { complete = Some((candidate, status)); break; }
-		}
+			if let Some(status) = child.status(false) { complete = Some((candidate, status)); return std::ops::ControlFlow::Break(()); }
+			std::ops::ControlFlow::Continue(())
+		});
 		if let Some((id, status)) = complete {
 			interp.sys.children.remove(&id);
 			match status {
-				Ok(status) => { interp.set_child_status(status); return Ok(one(Value::Int(i64::from(id)))); },
-				Err(e) => { set_io_errno(interp, &e); interp.set_child_status(-1); return Ok(one(Value::Int(-1))); },
+				Ok(status) => { interp.set_child_status(status); return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Int(i64::from(id)))))); },
+				Err(e) => { set_io_errno(interp, &e); interp.set_child_status(-1); return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Int(-1))))); },
 			}
 		}
 		if !exists {
 			interp.set_errno_code(libc::ECHILD);
 			interp.set_child_status(-1);
-			return Ok(one(Value::Int(-1)));
+			return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Int(-1)))));
 		}
-		if flags & 1 != 0 { return Ok(one(Value::Int(0))); }
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
+		if flags & 1 != 0 { return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Int(0))))); }
+		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		if interp.poll_alarm()? {
 			interp.set_errno_code(libc::EINTR);
-			return Ok(one(Value::Int(-1)));
+			return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Int(-1)))));
 		}
 		std::thread::sleep(Duration::from_millis(5));
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn kill(interp: &mut Interp<'_>, vals: &[Value]) -> PResult<Ret> {
@@ -290,26 +309,29 @@ fn kill(interp: &mut Interp<'_>, vals: &[Value]) -> PResult<Ret> {
 			matches!(p, -1 | 0) || p == -shell_group || p == parent || p == -parent || parent_group.is_some_and(|g| p == -g)
 		};
 		let mut n = 0;
-		for pid in targets {
-			if !pid.looks_like_number() { return Err(interp.die_msg("Can't kill a non-numeric process ID")); }
+		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(targets), |pid| -> PResult<std::ops::ControlFlow<_>> {
+			if !pid.looks_like_number() { return Ok(std::ops::ControlFlow::Break(())); }
 			let p = pid.to_i64() as i32;
 			if let Some(child) = interp.sys.children.get(&p) {
 				let result = child.signal(code);
 				match result { Ok(()) => n += 1, Err(e) => set_io_errno(interp, &e) }
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let p = if group { -p.saturating_abs() } else { p };
 			if p == getpid().as_raw() && let Some(signal) = signal {
 				let name = signal.as_str();
 				interp.raise_signal(name.strip_prefix("SIG").unwrap_or(name), code)?;
 				n += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let result = if signal.is_some() && protected(p) {
 				// Never broadcast a signal or send it to the embedding shell's group or its parent.
 				Err(nix::errno::Errno::EPERM)
 			} else { kill(Pid::from_raw(p), signal) };
 			match result { Ok(()) => n += 1, Err(e) => interp.set_errno_code(e as i32) }
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Err(interp.die_msg("Can't kill a non-numeric process ID"));
 		}
 		Ok(one(Value::Int(n)))
 	}

@@ -68,9 +68,9 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 				("DESTROY", |_, _, _| Ok(Ret::empty())),
 			]);
 			seek_constants(interp, module);
-			for (name, value) in [("_IOFBF", 0), ("_IOLBF", 1), ("_IONBF", 2)] {
+			IntoIterator::into_iter([("_IOFBF", 0), ("_IOLBF", 1), ("_IONBF", 2)]).for_each(|(name, value)| {
 				constant(interp, &format!("IO::Handle::{name}"), Value::Int(value));
-			}
+			});
 			export(interp, module, &[], HANDLE_EXPORTS);
 		},
 		"IO::Seekable" => {
@@ -85,10 +85,10 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 			interp.require_module("Fcntl")?;
 			isa(interp, module, &["IO::Handle", "IO::Seekable", "Exporter"]);
 			seek_constants(interp, module);
-			for name in FILE_EXPORTS.iter().copied().filter(|name| name.starts_with("O_")) {
+			FILE_EXPORTS.iter().copied().filter(|name| name.starts_with("O_")).for_each(|name| {
 				let code = interp.glob(&format!("Fcntl::{name}")).code.borrow().clone();
 				interp.glob(&format!("IO::File::{name}")).code.replace(code);
-			}
+			});
 			define(interp, module, &[("new", new_file), ("open", open), ("binmode", binmode), ("new_tmpfile", new_tmpfile)]);
 			export(interp, module, FILE_EXPORTS, &[]);
 		},
@@ -105,16 +105,17 @@ fn import_io(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		interp.warn_category("deprecated", "Parameterless \"use IO\" deprecated");
 		names = ["Handle", "Seekable", "File", "Pipe", "Socket", "Dir"].iter().map(|name| PStr::from_str(name)).collect();
 	}
-	for name in names {
+	IntoIterator::into_iter(names).try_for_each(|name| -> PResult<()> {
 		let word: String = name.to_string_lossy().chars().skip_while(|c| !(c.is_alphanumeric() || *c == '_'))
 			.take_while(|c| c.is_alphanumeric() || *c == '_').collect();
 		interp.require_module(&format!("IO::{word}"))?;
-	}
+		Ok(())
+	})?;
 	Ok(Ret::empty())
 }
 
 fn seek_constants(interp: &mut Interp<'_>, module: &str) {
-	for (value, name) in SEEK.iter().enumerate() { constant(interp, &format!("{module}::{name}"), Value::Int(value as i64)); }
+	SEEK.iter().enumerate().for_each(|(value, name)| { constant(interp, &format!("{module}::{name}"), Value::Int(value as i64)); });
 }
 
 /// Obtain the IO slot carried by a Perl IO or glob reference, or a named handle.
@@ -436,14 +437,18 @@ fn getline(interp: &mut Interp<'_>, args: Vec<Sv>, all: bool) -> PResult<Ret> {
 		return result(interp, data, |value| value.map_or(Value::Undef, Value::Str));
 	}
 	let mut lines = Vec::new();
-	loop {
-		if interp.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+	match omp_continuum::unfold(|| {
+		if interp.is_cancelled() { return Some(std::ops::ControlFlow::Break(())); }
 		match io.borrow_mut().read_record_with_context(&sep, true) {
 			Ok(Some(line)) => lines.push(Value::Str(line)),
-			Ok(None) => break,
-			Err(err) => { interp.set_errno(&err); break; },
+			Ok(None) => return Some(std::ops::ControlFlow::Continue(())),
+			Err(err) => { interp.set_errno(&err); return Some(std::ops::ControlFlow::Continue(())); },
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(()) => return Err(crate::perl::interp::Flow::Cancelled),
+	};
 	interp.set_last_read(io);
 	Ok(Ret::Many(lines))
 }
@@ -466,13 +471,18 @@ fn output(interp: &mut Interp<'_>, args: Vec<Sv>, mode: Output) -> PResult<Ret> 
 	} else {
 		let field = interp.output_field_sep();
 		let record = interp.output_record_sep();
-		for (index, sv) in args.iter().skip(1).enumerate() {
+		if let std::ops::ControlFlow::Break(result) = args.iter().skip(1).enumerate().try_for_each(|(index, sv)| {
 			if index != 0 && let Some(sep) = &field
 				&& let Err(err) = emit(sep)
-			{ return write_error(interp, err); }
-			let value = interp.read_sv(sv)?;
-			let value = interp.stringify(&value)?;
-			if let Err(err) = emit(&value) { return write_error(interp, err); }
+			{ return std::ops::ControlFlow::Break(write_error(interp, err)); }
+			let value = match interp.read_sv(sv).and_then(|value| interp.stringify(&value)) {
+				Ok(value) => value,
+				Err(flow) => return std::ops::ControlFlow::Break(Err(flow)),
+			};
+			if let Err(err) = emit(&value) { return std::ops::ControlFlow::Break(write_error(interp, err)); }
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return result;
 		}
 		if matches!(mode, Output::Say) {
 			if let Err(err) = emit(&PStr::from_bytes(b"\n")) { return write_error(interp, err); }

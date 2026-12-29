@@ -1,5 +1,7 @@
 //! Statements, run scopes and Perl program phases (perlsyn, perlmod, perlrun).
 
+use std::ops::ControlFlow;
+
 use super::{vars::Slot, *};
 
 const WHEN_EXIT: &str = "\0when exit";
@@ -202,13 +204,17 @@ impl Interp<'_> {
 		checked?;
 		// Phase callbacks were registered while parsing, before their free-variable
 		// sets were known. Drop the unused captured cells once validation completes.
-		for (block, _, _, pad) in checks.iter_mut().chain(self.checks.iter_mut()).chain(self.inits.iter_mut()).chain(self.ends.iter_mut()) {
+		checks.iter_mut().chain(self.checks.iter_mut()).chain(self.inits.iter_mut()).chain(self.ends.iter_mut()).for_each(|(block, _, _, pad)| {
 			if let Some(needed) = self.captures.get(&(Rc::as_ptr(block) as usize)) {
 				pad.retain(|(id, _)| needed.binary_search(id).is_ok());
 			}
-		}
+		});
 		self.programs.push(program.clone());
-		for check in checks.into_iter().rev() { self.run_phase_block(check).await?; }
+		let _: ControlFlow<()> = omp_continuum::each_async(checks.into_iter().rev(), async |check| -> PResult<ControlFlow<()>> {
+			self.run_phase_block(check).await?;
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(program)
 	}
 
@@ -252,20 +258,28 @@ impl Interp<'_> {
 		// stops here: no END block, destructor or exit hook runs, and nothing
 		// more is flushed.
 		self.phase = "END";
-		while !self.vanished && let Some(end) = self.ends.pop() {
+		omp_continuum::unfold_async(async || -> ControlFlow<()> {
+			if self.vanished { return ControlFlow::Break(()); }
+			let Some(end) = self.ends.pop() else { return ControlFlow::Break(()) };
 			if let Err(flow) = self.run_phase_block(end).await {
 				let status = self.flow_status(flow);
 				self.sv("main::?").replace(Value::Int(i64::from(status)));
 			}
-		}
+			ControlFlow::Continue(())
+		})
+		.await;
 		self.phase = "DESTRUCT";
 		if let Err(flow) = self.drain_destructors(true) {
 			let status = self.flow_status(flow);
 			self.sv("main::?").replace(Value::Int(i64::from(status)));
 		}
-		while !self.vanished && !self.exit_hooks.is_empty() {
-			for hook in std::mem::take(&mut self.exit_hooks) { hook(self); }
-		}
+		omp_continuum::unfold(|| {
+			if !(!self.vanished && !self.exit_hooks.is_empty()) {
+				return Some(());
+			}
+			IntoIterator::into_iter(std::mem::take(&mut self.exit_hooks)).for_each(|hook| { hook(self); });
+			None
+		});
 		// Output still buffered goes out now; with no reader left, SIGPIPE's
 		// default action ends the program, as it ends perl's own exit flush.
 		if !self.vanished && self.flush_outputs()
@@ -273,9 +287,9 @@ impl Interp<'_> {
 		{
 			self.sv("main::?").replace(Value::Int(i64::from(status)));
 		}
-		for io in self.handles.iter().rev().filter_map(std::rc::Weak::upgrade) {
+		self.handles.iter().rev().filter_map(std::rc::Weak::upgrade).for_each(|io| {
 			if let Ok(mut handle) = io.try_borrow_mut() && handle.is_open() { let _ = handle.close(); }
-		}
+		});
 		self.special_value("main::?").to_i64() as i32 & 255
 	}
 
@@ -362,22 +376,28 @@ impl Interp<'_> {
 	}
 
 	pub(super) fn run_quiet(&mut self, cursor: &mut Statements<'_>) -> PResult<Step> {
-		while let Some(stmt) = cursor.block.stmts.get(cursor.ix) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match cursor.block.stmts.get(cursor.ix) {
+			Some(stmt) => {
 			self.statement_location(&stmt.location);
-			if self.is_cancelled() { return Err(Flow::Cancelled); }
-			let Some(ret) = self.ready_statement(stmt, cursor.context()) else { return Ok(Step::Deferred); };
+			if self.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
+			let Some(ret) = self.ready_statement(stmt, cursor.context()) else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Step::Deferred)))); };
 			cursor.advance(ret?);
+			Ok(std::ops::ControlFlow::Continue(()))
+		}
+			_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+		} })? {
+			return value;
 		}
 		Ok(Step::Done)
 	}
 
 	pub(super) async fn resume_statements(&mut self, mut cursor: Statements<'_>, mut step: Step) -> PResult<Ret> {
-		loop {
+		omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
 			let result = match step {
-				Step::Done => return Ok(cursor.result),
+				Step::Done => return Ok(ControlFlow::Break(())),
 				Step::Deferred => self.deferred_statement(&cursor.block.stmts[cursor.ix], cursor.context()).await,
 				Step::Poll => {
-					let Some(stmt) = cursor.block.stmts.get(cursor.ix) else { return Ok(cursor.result); };
+					let Some(stmt) = cursor.block.stmts.get(cursor.ix) else { return Ok(ControlFlow::Break(())); };
 					self.statement_location(&stmt.location);
 					self.poll()?;
 					self.run_statement(stmt, cursor.context()).await
@@ -393,18 +413,21 @@ impl Interp<'_> {
 				Err(flow) => return Err(flow),
 			}
 			step = self.run_ready(&mut cursor)?;
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
+		Ok(cursor.result)
 	}
 
 	async fn resume_label(&mut self, block: &Block, label: Rc<str>, cx: Cx) -> PResult<(usize, Option<Ret>)> {
 		let mut target = label;
-		loop {
+		omp_continuum::unfold_async(async || -> PResult<ControlFlow<(usize, Option<Ret>)>> {
 			self.poll()?;
 			if let Some(position) = block.stmts.iter().position(|s| s.label.as_deref() == Some(target.as_ref())) {
-				return Ok((position, None));
+				return Ok(ControlFlow::Break((position, None)));
 			}
 			let Some((ix, stmt)) = block.stmts.iter().enumerate().find(|(_, s)| nested_label(s, &target)) else {
-				return Err(Flow::Goto(GotoTarget::Label(target)));
+				return Err(Flow::Goto(GotoTarget::Label(target.clone())));
 			};
 			self.warn_category_default("deprecated", "Use of \"goto\" to jump into a construct is deprecated");
 			self.poll()?;
@@ -412,11 +435,13 @@ impl Interp<'_> {
 			let at = self.depth;
 			let result = descend(at, Box::pin(self.depth_guard(async |this| this.scoped_async(async |this| this.enter_label(stmt, &target, cx).await).await))).await;
 			match result {
-				Ok(value) => return Ok((ix, Some(value))),
+				Ok(value) => return Ok(ControlFlow::Break((ix, Some(value)))),
 				Err(Flow::Goto(GotoTarget::Label(label))) if label != target => target = label,
 				Err(flow) => return Err(flow),
 			}
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	async fn run_from_label(&mut self, block: &Block, label: &Rc<str>, cx: Cx) -> PResult<Ret> {
@@ -431,8 +456,8 @@ impl Interp<'_> {
 			StmtKind::Block(body, cont) if has_label(body, label) => self.resume_loop_part(body, cont.as_ref(), loop_label, label, cx).await,
 			StmtKind::Block(_, Some(cont)) if has_label(cont, label) => loop_flow(self.run_from_label(cont, label, cx).await, loop_label),
 			StmtKind::If(branches, else_) => {
-				for (_, _, body) in branches {
-					if has_label(body, label) { return self.run_from_label(body, label, cx).await; }
+				if let Some((_, _, body)) = branches.iter().find(|(_, _, body)| has_label(body, label)) {
+					return self.run_from_label(body, label, cx).await;
 				}
 				if let Some(body) = else_ { return self.run_from_label(body, label, cx).await; }
 				Err(Flow::Goto(GotoTarget::Label(label.clone())))
@@ -451,14 +476,17 @@ impl Interp<'_> {
 					},
 					_ => Ret::no_value(cx),
 				};
-				loop {
+				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
-					if !self.condition(cond, *until, true).await? { return Ok(last); }
+					if !self.condition(cond, *until, true).await? { return Ok(ControlFlow::Break(())); }
 					self.commit_declarations();
 					match self.scoped_async(async move |this| this.run_iteration(body, cont.as_ref(), loop_label, cx).await).await? {
-						Loop::Last => return Ok(last), Loop::Value(v) => last = v, _ => {}
+						Loop::Last => return Ok(ControlFlow::Break(())), Loop::Value(v) => last = v, _ => {}
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+				return Ok(last);
 			}
 			StmtKind::Foreach(..) => return Err(self.die_msg("Can't \"goto\" into the middle of a foreach loop")),
 			StmtKind::For(_, cond, step, body, cont) => {
@@ -469,17 +497,20 @@ impl Interp<'_> {
 				} else { return Err(Flow::Goto(GotoTarget::Label(label.clone()))); };
 				if matches!(first, Loop::Last) { return Ok(Ret::no_value(cx)); }
 				let mut last = match first { Loop::Value(v) => v, _ => Ret::no_value(cx) };
-				loop {
+				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
 					if let Some(step) = step { self.eval_async(step, Cx::Void).await?; self.commit_declarations(); }
 					if let Some(cond) = cond {
-						if !self.condition(cond, false, false).await? { return Ok(last); }
+						if !self.condition(cond, false, false).await? { return Ok(ControlFlow::Break(())); }
 						self.commit_declarations();
 					}
 					match self.scoped_async(async move |this| this.run_iteration(body, cont.as_ref(), loop_label, cx).await).await? {
-						Loop::Last => return Ok(last), Loop::Value(v) => last = v, _ => {}
+						Loop::Last => return Ok(ControlFlow::Break(())), Loop::Value(v) => last = v, _ => {}
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+				return Ok(last);
 			}
 			StmtKind::Package(package) if let Some(body) = &package.block => {
 				self.set_package(package).await?;
@@ -562,20 +593,23 @@ impl Interp<'_> {
 			 }).await,
 			StmtKind::If(branches, otherwise) => self.scoped_async(async move |this| { 
 				let mut last = Value::Undef;
-				for (condition, negate, body) in branches {
+				let taken = omp_continuum::each_async(branches, async |(condition, negate, body)| -> PResult<ControlFlow<_>> {
 					let v = this.eval_scalar_async(condition).await?;
 					let succeeds = this.truthy(&v)? != *negate;
 					this.commit_declarations();
-					if succeeds { return this.run_block_async(body, cx).await; }
+					if succeeds { return Ok(ControlFlow::Break(body)); }
 					last = v;
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+				if let ControlFlow::Break(body) = taken { return this.run_block_async(body, cx).await; }
 				// `if (C) {...}` is `C && do {...}`: with no branch taken, its value is the last condition's.
 				if let Some(b) = otherwise { this.run_block_async(b, cx).await }
 				else if cx == Cx::Void { Ok(Ret::no_value(cx)) }
 				else { Ok(Ret::One(last)) }
 			 }).await,
 			StmtKind::While(cond, until, body, cont) => self.scoped_async(async move |this| { 
-				loop {
+				omp_continuum::unfold_async(async || -> PResult<ControlFlow<Ret>> {
 					let step = this.scope_slots_async(async move |this| { 
 						this.poll()?;
 						let (succeeds, value) = if cx == Cx::Void { (this.condition(cond, *until, true).await?, Value::Undef) }
@@ -587,25 +621,29 @@ impl Interp<'_> {
 					 }).await?;
 					let (step, exit_value) = step;
 					if let Loop::Last = step {
-						return Ok(match exit_value { Some(value) if cx != Cx::Void => Ret::One(value), _ => Ret::no_value(cx) });
+						return Ok(ControlFlow::Break(match exit_value { Some(value) if cx != Cx::Void => Ret::One(value), _ => Ret::no_value(cx) }));
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await
 			 }).await,
 			StmtKind::For(init, cond, step, body, cont) => self.scoped_async(async move |this| { 
 				if let Some(init) = init { this.eval_async(init, Cx::Void).await?; this.commit_declarations(); }
-				loop {
+				omp_continuum::unfold_async(async || -> PResult<ControlFlow<Ret>> {
 					this.poll()?;
 					if let Some(cond) = cond {
 						let (succeeds, value) = this.condition_value(cond, false, false).await?;
 						this.commit_declarations();
 						// Like `while`, the loop's value is its final (failing) condition.
-						if !succeeds { return Ok(if cx == Cx::Void { Ret::no_value(cx) } else { Ret::One(value) }); }
+						if !succeeds { return Ok(ControlFlow::Break(if cx == Cx::Void { Ret::no_value(cx) } else { Ret::One(value) })); }
 					}
 					if let Loop::Last = this.scope_slots_async(async move |this| this.run_iteration(body, cont.as_ref(), label, Cx::Void).await).await? {
-						return Ok(Ret::no_value(cx));
+						return Ok(ControlFlow::Break(Ret::no_value(cx)));
 					}
 					if let Some(step) = step { this.eval_async(step, Cx::Void).await?; this.commit_declarations(); }
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await
 			 }).await,
 			StmtKind::Foreach(var, list, body, continue_) => self.scoped_async(async move |this| { 
 				if var.as_ref().is_some_and(|e| matches!(&ungroup(e).kind, ExprKind::Unary(Unary::Reference, _))) {
@@ -629,7 +667,7 @@ impl Interp<'_> {
 				if let (Some((_, name)), Some((e, loc)), ForeachItems::Range(range, _)) = (lexical, simple, &mut aliases) {
 					this.accumulate_range(range, name, e, loc)?;
 				}
-				for alias in aliases {
+				let walk = omp_continuum::each_async(aliases, async |alias| -> PResult<ControlFlow<()>> {
 					let step = if let Some((id, _)) = lexical {
 						// The ordinary polls bracket entry to the iteration and its first statement.
 						// With no Perl work pending there, a successful numeric update needs neither a
@@ -637,7 +675,7 @@ impl Interp<'_> {
 						// a fresh counter cell from the iterator.
 						if let Some((e, loc)) = simple && this.quiet_statement() {
 							if this.is_cancelled() { return Err(Flow::Cancelled); }
-							if this.try_numeric_iteration(id, &alias, e) { this.statement_location(loc); continue; }
+							if this.try_numeric_iteration(id, &alias, e) { this.statement_location(loc); return Ok(ControlFlow::Continue(())); }
 						}
 						this.scope_slots_async(async move |this| { 
 							this.put_resolved_pad(id, Slot::Scalar(alias));
@@ -646,8 +684,10 @@ impl Interp<'_> {
 					} else {
 						this.scope_slots_async(async move |this| this.foreach_alias(var.as_ref(), alias, async move |this| this.run_iteration(body, continue_.as_ref(), label, Cx::Void).await).await).await?
 					};
-					if let Loop::Last = step { return Ok(Ret::no_value(cx)); }
-				}
+					Ok(if let Loop::Last = step { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
+				})
+				.await?;
+				if walk.is_break() { return Ok(Ret::no_value(cx)); }
 				// The body runs in void context; the loop's own value is the exhausted iterator's false ('').
 				Ok(if cx == Cx::Void { Ret::no_value(cx) } else { Ret::One(Value::Str(PStr::default())) })
 			 }).await,
@@ -767,25 +807,27 @@ impl Interp<'_> {
 	}
 
 	async fn run_iteration(&mut self, body: &Block, cont: Option<&Block>, label: Option<&str>, cx: Cx) -> PResult<Loop<Ret>> {
-		loop {
+		// Continuing is `redo`: the body runs again.
+		omp_continuum::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
 			self.poll()?;
 			let mark = cont.map(|_| self.locals_mark());
 			let result = self.run_statements_async(body, cx).await;
 			if let Some(mark) = mark { self.unwind_locals(mark).await; }
 			let result = match result {
 				Ok(v) => v,
-				Err(Flow::Last(l)) if matches_label(&l, label) => return Ok(Loop::Last),
-				Err(Flow::Redo(l)) if matches_label(&l, label) => continue,
+				Err(Flow::Last(l)) if matches_label(&l, label) => return Ok(ControlFlow::Break(Loop::Last)),
+				Err(Flow::Redo(l)) if matches_label(&l, label) => return Ok(ControlFlow::Continue(())),
 				Err(Flow::Next(l)) if matches_label(&l, label) => Ret::no_value(cx),
 				Err(flow) => return Err(flow),
 			};
 			if let Some(cont) = cont {
 				match loop_flow(self.run_block_async(cont, Cx::Void).await, label)? {
-					Loop::Last => return Ok(Loop::Last), Loop::Redo => continue, _ => {}
+					Loop::Last => return Ok(ControlFlow::Break(Loop::Last)), Loop::Redo => return Ok(ControlFlow::Continue(())), _ => {}
 				}
 			}
-			return Ok(Loop::Value(result));
-		}
+			Ok(ControlFlow::Break(Loop::Value(result)))
+		})
+		.await
 	}
 
 	/// The elements a foreach visits: aliases of the list, or fresh counters for a numeric range (perl iterates
@@ -840,14 +882,18 @@ impl Interp<'_> {
 		let cell = cell.clone();
 		let mut changed = false;
 		let mut cancelled = false;
-		while !range.is_empty() {
-			if self.is_cancelled() { cancelled = true; break; }
-			let Some(term) = range.start().checked_mul(scale) else { break; };
-			let Some(next) = (if *op == Compound::Add { sum.checked_add(term) } else { sum.checked_sub(term) }) else { break; };
+		omp_continuum::unfold(|| {
+			if !(!range.is_empty()) {
+				return Some(());
+			}
+			if self.is_cancelled() { cancelled = true; return Some(()); }
+			let Some(term) = range.start().checked_mul(scale) else { return Some(()); };
+			let Some(next) = (if *op == Compound::Add { sum.checked_add(term) } else { sum.checked_sub(term) }) else { return Some(()); };
 			sum = next;
 			changed = true;
 			let _ = range.next();
-		}
+			None
+		});
 		if changed {
 			cell.set_number(Num::Int(sum));
 			cell.set_pos(None);
@@ -869,23 +915,28 @@ impl Interp<'_> {
 			} else { Ok(Ret::no_value(cx)) },
 			Modifier::For => {
 				let mut result = Ret::no_value(cx);
-				for alias in self.foreach_items(e).await? {
+				let items = self.foreach_items(e).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(items, async |alias| -> PResult<ControlFlow<()>> {
 					let out = self.with_topic_async(alias, async move |this| { 
-						loop {
+						omp_continuum::unfold_async(async || -> PResult<ControlFlow<Loop<Ret>>> {
 							this.poll()?;
 							// Keep the last value in its final place; normal iterations only return
 							// a tag, not another Result<Loop<Ret>> containing the same scalar.
-							match loop_flow(this.run_statement(stmt, cx).await, label)? {
-								Loop::Redo => continue, step => return Ok(step),
-							}
-						}
+							Ok(match loop_flow(this.run_statement(stmt, cx).await, label)? {
+								Loop::Redo => ControlFlow::Continue(()),
+								step => ControlFlow::Break(step),
+							})
+						})
+						.await
 					 }).await?;
 					match out {
-						Loop::Last => break,
+						Loop::Last => return Ok(ControlFlow::Break(())),
 						Loop::Value(v) => result = v,
 						_ => {}
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 				Ok(result)
 			}
 			Modifier::While | Modifier::Until => {
@@ -893,18 +944,25 @@ impl Interp<'_> {
 				let neg = modifier == Modifier::Until;
 				let mut result = Ret::no_value(cx);
 				let mut first = true;
-				loop {
+				omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
 					self.poll()?;
-					if !(first && post) && !self.condition(e, neg, true).await? { return Ok(result); }
+					if !(first && post) && !self.condition(e, neg, true).await? { return Ok(ControlFlow::Break(())); }
 					first = false;
-					loop {
+					// Runs the statement until it stops asking for `redo`, then says whether
+					// the modifier's loop goes on.
+					omp_continuum::unfold_async(async || -> PResult<ControlFlow<ControlFlow<()>>> {
 						self.poll()?;
-						match loop_flow(self.run_statement(stmt, cx).await, label)? {
-							Loop::Value(v) => { result = v; break; }
-							Loop::Last => return Ok(result), Loop::Next => break, Loop::Redo => continue,
-						}
-					}
-				}
+						Ok(match loop_flow(self.run_statement(stmt, cx).await, label)? {
+							Loop::Value(v) => { result = v; ControlFlow::Break(ControlFlow::Continue(())) }
+							Loop::Last => ControlFlow::Break(ControlFlow::Break(())),
+							Loop::Next => ControlFlow::Break(ControlFlow::Continue(())),
+							Loop::Redo => ControlFlow::Continue(()),
+						})
+					})
+					.await
+				})
+				.await?;
+				Ok(result)
 			}
 			Modifier::When => if self.when_test(e).await? {
 				self.in_when += 1;
@@ -958,8 +1016,15 @@ impl Interp<'_> {
 
 	async fn run_phase_queue(&mut self, phase: Phase) -> PResult<()> {
 		let blocks = match phase { Phase::Check => std::mem::take(&mut self.checks), Phase::Init => std::mem::take(&mut self.inits), _ => return Ok(()) };
-		if phase == Phase::Check { for b in blocks.into_iter().rev() { self.run_phase_block(b).await?; } }
-		else { for b in blocks { self.run_phase_block(b).await?; } }
+		let run = async |b: PhaseBlock| -> PResult<ControlFlow<()>> {
+			self.run_phase_block(b).await?;
+			Ok(ControlFlow::Continue(()))
+		};
+		let _: ControlFlow<()> = if phase == Phase::Check {
+			omp_continuum::each_async(blocks.into_iter().rev(), run).await?
+		} else {
+			omp_continuum::each_async(blocks, run).await?
+		};
 		Ok(())
 	}
 

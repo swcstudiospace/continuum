@@ -50,9 +50,10 @@ pub(super) fn named(interp: &mut Interp<'_>, name: &str) -> Option<Io> {
 }
 
 pub(super) fn identity(interp: &mut Interp<'_>, handle: &Io) -> (Value, Rc<str>) {
-	for name in ["STDOUT", "STDIN", "STDERR", "ARGV", "ARGVOUT", "DATA"] {
-		if named(interp, name).is_some_and(|io| Rc::ptr_eq(&io, handle)) { break; }
-	}
+	let _ = IntoIterator::into_iter(["STDOUT", "STDIN", "STDERR", "ARGV", "ARGVOUT", "DATA"]).try_for_each(|name| {
+		if named(interp, name).is_some_and(|io| Rc::ptr_eq(&io, handle)) { return std::ops::ControlFlow::Break(()); }
+		std::ops::ControlFlow::Continue(())
+	});
 	interp.sys.handles.get(&io_name(handle)).filter(|h| h.io.strong_count() != 0)
 		.map_or_else(|| (Value::Ref(Ref::Io(handle.clone())), "".into()), |h| {
 			let value = match &h.identity {
@@ -179,7 +180,12 @@ fn glob_slot(interp: &mut Interp<'_>, gv: Gv, anonymous: bool) -> Slot {
 
 pub(super) fn select_slot(interp: &mut Interp<'_>, expr: &Expr) -> PResult<Io> {
 	let mut expr = expr;
-	while let ExprKind::Group(inner) = &expr.kind { expr = inner; }
+	omp_continuum::unfold(|| match &expr.kind {
+		ExprKind::Group(inner) => { expr = inner;
+		None
+	}
+		_ => Some(()),
+	});
 	let gv = if let ExprKind::Bareword(name) = &expr.kind {
 		let name = interp.qualify(name);
 		interp.glob(&name)
@@ -225,13 +231,14 @@ pub(super) fn close(interp: &mut Interp<'_>, io: &Io) -> io::Result<bool> {
 
 /// Reopen the IO slot, registering a pipe child if the new handle has one.
 pub(in crate::perl) fn replace(interp: &mut Interp<'_>, io: &Io, mut handle: Handle) -> Ret {
-	for (fd, name) in ["STDIN", "STDOUT", "STDERR"].into_iter().enumerate() {
+	let _ = ["STDIN", "STDOUT", "STDERR"].into_iter().enumerate().try_for_each(|(fd, name)| {
 		if interp.handle(name, false).is_some_and(|std| Rc::ptr_eq(io, &std)) {
 			handle.set_standard_number(fd as i32);
 			if fd == 0 && let Some(output) = interp.handle("STDOUT", false) { handle.set_prompt_output(&output); }
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if io.borrow().is_open() { let _ = close(interp, io); }
 	let child = handle.child();
 	*io.borrow_mut() = handle;
@@ -353,7 +360,9 @@ fn open(interp: &mut Interp<'_>, b: Builtin, es: &[Expr]) -> PResult<Ret> {
 	let slot = slot(interp, e)?;
 	if b == Builtin::Open && interp.tied_handle(&slot.io).is_some() {
 		let mut args = Vec::new();
-		for expr in &es[1..] { args.extend(interp.eval_aliases(expr)?); }
+		IntoIterator::into_iter(&es[1..]).try_for_each(|expr| -> PResult<()> { args.extend(interp.eval_aliases(expr)?);
+			Ok(())
+		})?;
 		if let Some(ret) = interp.call_tied_handle(&slot.io, "OPEN", args, Cx::Scalar) { return ret; }
 	}
 	if b == Builtin::Sysopen {
@@ -361,14 +370,15 @@ fn open(interp: &mut Interp<'_>, b: Builtin, es: &[Expr]) -> PResult<Ret> {
 		return sysopen(interp, &slot.io, &v);
 	}
 	let mut v: Vec<Value> = Vec::new();
-	for (i, expr) in es[1..].iter().enumerate() {
+	es[1..].iter().enumerate().try_for_each(|(i, expr)| -> PResult<()> {
 		if i == 1 && v.len() == 1
 			&& let ExprKind::Bareword(name) = &expr.kind
 			&& matches!(Handle::parse_mode(&v[0].to_pstr().bytes), Ok((_, ModeKind::Dup { .. }, _)))
 		{
 			v.push(Value::str(name));
 		} else { v.extend(interp.eval_list(expr)?); }
-	}
+		Ok(())
+	})?;
 	let spec = if let Some(arg) = v.first() { interp.stringify(arg)? }
 		else if let Some(g) = &slot.gv {
 			let sv = g.scalar.borrow().clone();
@@ -419,7 +429,9 @@ fn open(interp: &mut Interp<'_>, b: Builtin, es: &[Expr]) -> PResult<Ret> {
 					open_child(interp, mode, layers, ShellSpec::Line(&cmd.bytes))
 				} else {
 					let mut argv = Vec::with_capacity(v.len() - 1);
-					for v in &v[1..] { argv.push(interp.stringify(v)?.bytes); }
+					IntoIterator::into_iter(&v[1..]).try_for_each(|v| -> PResult<()> { argv.push(interp.stringify(v)?.bytes);
+						Ok(())
+					})?;
 					open_child(interp, mode, layers, ShellSpec::Argv(&argv))
 				}
 			},
@@ -610,7 +622,9 @@ fn transfer(interp: &mut Interp<'_>, b: Builtin, es: &[Expr], handle: Option<Io>
 	if b == B::Syswrite {
 		if let Some(h) = &handle && interp.tied_handle(h).is_some() {
 			let mut argv = interp.eval_aliases(buf)?;
-			for expr in &es[2..] { argv.extend(interp.eval_aliases(expr)?); }
+			IntoIterator::into_iter(&es[2..]).try_for_each(|expr| -> PResult<()> { argv.extend(interp.eval_aliases(expr)?);
+				Ok(())
+			})?;
 			if es.len() == 2 {
 				let value = if let Some(sv) = argv.first() { interp.read_sv(sv)? } else { Value::Undef };
 				let len = interp.stringify(&value)?.bytes.len() as i64;
@@ -637,7 +651,9 @@ fn transfer(interp: &mut Interp<'_>, b: Builtin, es: &[Expr], handle: Option<Io>
 	let sv = interp.eval_lvalue(buf)?;
 	if let Some(h) = &handle && interp.tied_handle(h).is_some() {
 		let mut argv = vec![sv.clone()];
-		for expr in &es[2..] { argv.extend(interp.eval_aliases(expr)?); }
+		IntoIterator::into_iter(&es[2..]).try_for_each(|expr| -> PResult<()> { argv.extend(interp.eval_aliases(expr)?);
+			Ok(())
+		})?;
 		if let Some(ret) = interp.call_tied_handle(h, "READ", argv, cx) { return ret; }
 	}
 	let len = scalar(interp, es.get(2))?.to_i64();

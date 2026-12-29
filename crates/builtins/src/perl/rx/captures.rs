@@ -115,25 +115,29 @@ impl MatchState {
 		if !self.subject.utf8 { return &self.captures.spans; }
 		self.offsets.get_or_init(|| {
 			let mut positions = Vec::with_capacity(self.captures.spans.len() * 2);
-			for (group, span) in self.captures.spans.iter().enumerate() {
+			self.captures.spans.iter().enumerate().for_each(|(group, span)| {
 				if let Some((start, end)) = span {
 					positions.push((*start, group, false));
 					positions.push((*end, group, true));
 				}
-			}
+			});
 			positions.sort_unstable();
 			let mut out = vec![None; self.captures.spans.len()];
 			let (mut byte, mut character) = (0, 0);
-			for (pos, group, end) in positions {
-				while byte < pos {
+			positions.into_iter().for_each(|(pos, group, end)| {
+				omp_continuum::unfold(|| {
+					if byte >= pos {
+						return Some(());
+					}
 					byte = next_boundary(&self.subject, byte);
 					character += 1;
-				}
+					None
+				});
 				if let Some(slot) = out.get_mut(group) {
 					let pair = slot.get_or_insert((character, character));
 					if end { pair.1 = character; } else { pair.0 = character; }
 				}
-			}
+			});
 			out
 		})
 	}

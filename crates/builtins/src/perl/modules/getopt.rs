@@ -34,19 +34,19 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 			("getoptions", parser_options), ("getoptionsfromarray", parser_array),
 			("getoptionsfromstring", parser_string)]);
 		define(interp, CALLBACK, &[("name", callback_name), ("given", callback_given)]);
-		for (name, func) in [("GetOptions", get_options as crate::perl::interp::NativeFn),
+		IntoIterator::into_iter([("GetOptions", get_options as crate::perl::interp::NativeFn),
 			("GetOptionsFromArray", from_array), ("GetOptionsFromString", from_string),
-			("Configure", configure), ("HelpMessage", help_message), ("VersionMessage", version_message)] {
+			("Configure", configure), ("HelpMessage", help_message), ("VersionMessage", version_message)]).for_each(|(name, func)| {
 			interp.define_native_proto(&format!("{LONG}::{name}"), func, "@");
-		}
+		});
 		let handler = interp.glob("Getopt::Long::CallBack::name").code.borrow().clone();
 		if let Some(handler) = handler {
 			interp.set_overload(CALLBACK, "\"\"", Value::Ref(Ref::Code(handler)));
 			interp.set_overload(CALLBACK, "fallback", Value::Int(1));
 		}
-		for (name, n) in [("REQUIRE_ORDER", 0), ("PERMUTE", 1), ("RETURN_IN_ORDER", 2)] {
+		IntoIterator::into_iter([("REQUIRE_ORDER", 0), ("PERMUTE", 1), ("RETURN_IN_ORDER", 2)]).for_each(|(name, n)| {
 			interp.sv(&format!("{LONG}::{name}")).set(Value::Int(n));
-		}
+		});
 		let config = default_config(interp);
 		interp.sv(STATE).set(config.value());
 		export(interp, module, &["GetOptions", "$REQUIRE_ORDER", "$PERMUTE", "$RETURN_IN_ORDER"],
@@ -62,13 +62,14 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 }
 
 fn long_import(interp: &mut Interp<'_>, mut a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
-	for (i, sv) in a.iter().enumerate().skip(1) {
-		if interp.read_sv(sv)?.to_pstr().bytes == b":config" {
-			let mut config = a.split_off(i);
-			config.remove(0);
-			configure(interp, config, Cx::Void)?;
-			break;
-		}
+	let marker = a.iter().enumerate().skip(1).find_map(|(i, sv)| match interp.read_sv(sv) {
+		Ok(value) => (value.to_pstr().bytes == b":config").then_some(Ok(i)),
+		Err(flow) => Some(Err(flow)),
+	});
+	if let Some(i) = marker.transpose()? {
+		let mut config = a.split_off(i);
+		config.remove(0);
+		configure(interp, config, Cx::Void)?;
 	}
 	super::exporter::import(interp, a, cx)
 }
@@ -141,12 +142,12 @@ impl Config {
 	}
 }
 
-fn update_config<'a>(interp: &mut Interp<'_>, mut config: Config, args: impl IntoIterator<Item = &'a Sv>) -> PResult<Config> {
-	for sv in args {
+fn update_config<'a>(interp: &mut Interp<'_>, config: Config, args: impl IntoIterator<Item = &'a Sv>) -> PResult<Config> {
+	args.into_iter().try_fold(config, |mut config, sv| -> PResult<Config> {
 		let arg = interp.read_sv(sv)?;
 		if matches!(arg, Value::Ref(Ref::Array(_))) {
 			config = Config::read(&arg);
-			continue;
+			return Ok(config);
 		}
 		let string = arg.to_pstr();
 		let original = string.to_string_lossy();
@@ -155,14 +156,14 @@ fn update_config<'a>(interp: &mut Interp<'_>, mut config: Config, args: impl Int
 			let value = match key.to_ascii_lowercase().replace('_', "").as_str() {
 				"prefix" => {
 					let mut quoted = String::new();
-					for ch in raw.chars() {
+					raw.chars().for_each(|ch| {
 						if "\\^$.|?*+()[]{}".contains(ch) { quoted.push('\\'); }
 						quoted.push(ch);
-					}
+					});
 					let pattern = PStr::from_str(&quoted);
 					prefix_rx(interp, &pattern)?;
 					config.prefix = Some(pattern);
-					continue;
+					return Ok(config);
 				}
 				"prefixpattern" => &mut config.prefix,
 				"longprefixpattern" => &mut config.long_prefix,
@@ -171,21 +172,21 @@ fn update_config<'a>(interp: &mut Interp<'_>, mut config: Config, args: impl Int
 			let pattern = PStr::from_str(raw);
 			prefix_rx(interp, &pattern)?;
 			*value = Some(pattern);
-			continue;
+			return Ok(config);
 		}
 		let (name, on) = lower.strip_prefix("no_").or_else(|| lower.strip_prefix("no"))
 			.map_or((lower.as_str(), true), |name| (name, false));
 		let name = name.replace('_', "");
 		let flags = &mut config.flags;
 		let bit = match name.as_str() {
-			"default" if on => { config = default_config(interp); continue; }
-			"gnugetopt" if on => { *flags = (*flags | ABBREV | PERMUTE | BUNDLE) & !(COMPAT | OVERRIDE | VALUES_BUNDLE); continue; }
+			"default" if on => { config = default_config(interp); return Ok(config); }
+			"gnugetopt" if on => { *flags = (*flags | ABBREV | PERMUTE | BUNDLE) & !(COMPAT | OVERRIDE | VALUES_BUNDLE); return Ok(config); }
 			"autoabbrev" => ABBREV,
 			"getoptcompat" => COMPAT,
 			"permute" => PERMUTE,
 			"requireorder" => {
 				if on { *flags &= !PERMUTE; } else { *flags |= PERMUTE; }
-				continue;
+				return Ok(config);
 			}
 			"ignorecase" => { *flags &= !CASE_SHORT; CASE }
 			"ignorecasealways" => CASE | CASE_SHORT,
@@ -199,8 +200,8 @@ fn update_config<'a>(interp: &mut Interp<'_>, mut config: Config, args: impl Int
 			_ => return Err(config_error(interp, format!("Getopt::Long: unknown or erroneous config parameter \"{original}\""))),
 		};
 		if on { *flags |= bit; } else { *flags &= !bit; }
-	}
-	Ok(config)
+		Ok(config)
+	})
 }
 
 fn configure(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -212,16 +213,16 @@ fn configure(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 }
 
 fn parser_new(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	let mut cfg = default_config(interp);
-	for pair in a.get(1..).unwrap_or_default().chunks(2) {
+	let defaults = default_config(interp);
+	let cfg = a.get(1..).unwrap_or_default().chunks(2).try_fold(defaults, |cfg, pair| -> PResult<Config> {
 		match (text(pair, 0).as_str(), arg(pair, 1)) {
 			("config", Value::Ref(Ref::Array(settings))) => {
 				let settings = settings.elems().clone();
-				cfg = update_config(interp, cfg, &settings)?;
+				update_config(interp, cfg, &settings)
 			}
-			(name, _) => return Err(config_error(interp, format!("Getopt::Long::Parser::new: unknown attribute \"{name}\""))),
+			(name, _) => Err(config_error(interp, format!("Getopt::Long::Parser::new: unknown attribute \"{name}\""))),
 		}
-	}
+	})?;
 	let r = Ref::Scalar(new_sv(cfg.value()));
 	r.bless(Rc::from(text(&a, 0)));
 	Ok(Ret::One(Value::Ref(r)))
@@ -326,7 +327,8 @@ fn specs(interp: &mut Interp<'_>, a: &[Sv], flags: i64) -> PResult<Specs> {
 	let mut index = 0;
 	let link = if let Value::Ref(Ref::Hash(h)) = arg(a, 0) { index += 1; Some(h) } else { None };
 	let mut specs = Specs { options: Vec::new(), aliases: BTreeMap::new(), short: BTreeMap::new(), positional: None, link };
-	while index < a.len() {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+		if index >= a.len() { return Ok(std::ops::ControlFlow::Break(())); }
 		let src = text(a, index);
 		index += 1;
 		let target = match arg(a, index) {
@@ -334,7 +336,7 @@ fn specs(interp: &mut Interp<'_>, a: &[Sv], flags: i64) -> PResult<Specs> {
 			_ => None,
 		};
 		if src == "<>" {
-			if let Some(Ref::Code(cv)) = target { specs.positional = Some(cv); continue; }
+			if let Some(Ref::Code(cv)) = target { specs.positional = Some(cv); return Ok(std::ops::ControlFlow::Continue(())); }
 			return Err(config_error(interp, "Option <> requires a reference to a subroutine".into()));
 		}
 		if target.as_ref().is_some_and(|r| !matches!(r, Ref::Scalar(_) | Ref::Array(_) | Ref::Hash(_) | Ref::Code(_))) {
@@ -342,7 +344,7 @@ fn specs(interp: &mut Interp<'_>, a: &[Sv], flags: i64) -> PResult<Specs> {
 		}
 		let (spec, names) = option_spec(&src, target).map_err(|msg| config_error(interp, format!("{msg}: \"{src}\"")))?;
 		let id = specs.options.len();
-		for name in names {
+		IntoIterator::into_iter(names).for_each(|name| {
 			let long = normalize(name, flags & CASE != 0);
 			if name.chars().count() == 1 {
 				specs.short.insert(normalize(name, flags & CASE_SHORT != 0), (id, false));
@@ -351,11 +353,12 @@ fn specs(interp: &mut Interp<'_>, a: &[Sv], flags: i64) -> PResult<Specs> {
 				specs.aliases.insert(long.clone(), (id, false));
 			}
 			if spec.kind == Kind::Negate {
-				for prefix in ["no", "no-"] { specs.aliases.insert(format!("{prefix}{long}"), (id, true)); }
+				IntoIterator::into_iter(["no", "no-"]).for_each(|prefix| { specs.aliases.insert(format!("{prefix}{long}"), (id, true)); });
 			}
-		}
+		});
 		specs.options.push(spec);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(specs)
 }
 
@@ -389,7 +392,7 @@ fn alias(specs: &Specs, name: &str, given: &str, flags: i64) -> Result<((usize, 
 	if flags & ABBREV != 0 {
 		let matches = specs.aliases.range(name.to_owned()..).take_while(|(key, _)| key.starts_with(name));
 		let mut found = BTreeMap::new();
-		for (key, &id) in matches { found.entry(id).or_insert(key.as_str()); }
+		IntoIterator::into_iter(matches).for_each(|(key, &id)| { found.entry(id).or_insert(key.as_str()); });
 		if found.len() == 1 && let Some((&id, key)) = found.first_key_value() { return Ok((id, (*key).to_owned())); }
 		if !found.is_empty() {
 			let mut names = found.into_values().collect::<Vec<_>>();
@@ -431,11 +434,15 @@ fn number_prefix(kind: Kind, input: &[u8]) -> usize {
 	let sign = |at| usize::from(matches!(input.get(at), Some(b'+' | b'-')));
 	let scan = |mut i, radix| {
 		let mut digits = 0;
-		while input.get(i).is_some_and(|&c| char::from(c).is_digit(radix)) {
+		omp_continuum::unfold(|| {
+			if !(input.get(i).is_some_and(|&c| char::from(c).is_digit(radix))) {
+				return Some(());
+			}
 			digits += 1;
 			i += 1;
 			if input.get(i) == Some(&b'_') && input.get(i + 1).is_some_and(|&c| char::from(c).is_digit(radix)) { i += 1; }
-		}
+			None
+		});
 		(i, digits)
 	};
 	let start = sign(0);
@@ -567,19 +574,21 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 	let through = flags & THROUGH != 0;
 	let mut stream: VecDeque<Sv> = av.replace_elems(Vec::new()).into();
 	let mut rest = Vec::new();
-	let result = (|| {
+	let result = (|| -> PResult<Ret> {
 		let mut ok = true;
-		while let Some(cell) = stream.pop_front() {
+		// Breaks with the reply of `--help` or `--version`, which ends parsing at once.
+		let answered = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
+			let Some(cell) = stream.pop_front() else { return Ok(std::ops::ControlFlow::Break(None)) };
 			let token = interp.read_sv(&cell)?.to_pstr();
 			if token.bytes == b"--" {
 				if through { rest.push(cell); }
-				break;
+				return Ok(std::ops::ControlFlow::Break(None));
 			}
 			let Some(prefix) = opt_prefix(&token, flags, intro.as_ref()) else {
-				if flags & PERMUTE == 0 { rest.push(cell); break; }
+				if flags & PERMUTE == 0 { rest.push(cell); return Ok(std::ops::ControlFlow::Break(None)); }
 				if let Some(cv) = &specs.positional { ok &= dispatch(interp, av, &mut stream, cv, vec![cell])?; }
 				else { rest.push(cell); }
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			let long = if let Some(rx) = &long_intro {
 				rx.exec(&token, 0, ExecOpts::default()).ok().flatten().and_then(|m| m.spans[0]).is_some_and(|(_, end)| end == prefix)
@@ -594,7 +603,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 			if bundle && flags & OVERRIDE != 0 && specs.aliases.contains_key(&name) { bundle = false; }
 			let mut offset = prefix;
 			let mut pass = None;
-			loop {
+			let replied = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Option<Ret>>> {
 				let start = offset;
 				let (lookup, given, inline) = if bundle {
 					let lead = token.bytes[offset];
@@ -609,9 +618,9 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 				};
 				match lookup {
 					Err(msg) => {
-						if through { pass = Some(start); break; }
-						if given == "help" && flags & AUTO_HELP != 0 { return help_message(interp, Vec::new(), Cx::Void); }
-						if given == "version" && flags & AUTO_VERSION != 0 { return version_message(interp, Vec::new(), Cx::Void); }
+						if through { pass = Some(start); return Ok(std::ops::ControlFlow::Break(None)); }
+						if given == "help" && flags & AUTO_HELP != 0 { return help_message(interp, Vec::new(), Cx::Void).map(|reply| std::ops::ControlFlow::Break(Some(reply))); }
+						if given == "version" && flags & AUTO_VERSION != 0 { return version_message(interp, Vec::new(), Cx::Void).map(|reply| std::ops::ControlFlow::Break(Some(reply))); }
 						diagnostic(interp, msg);
 						ok = false;
 					}
@@ -622,7 +631,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 						if matches!(spec.kind, Kind::Flag | Kind::Negate | Kind::Count) {
 							if inline.is_some() || (bundle && flags & VALUES_BUNDLE != 0 && offset < token.bytes.len()) {
 								if bundle { offset = token.bytes.len(); }
-								if through { pass = Some(start); break; }
+								if through { pass = Some(start); return Ok(std::ops::ControlFlow::Break(None)); }
 								diagnostic(interp, format!("Option {given} does not take an argument"));
 								ok = false;
 							} else {
@@ -643,7 +652,7 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 							let mut consumed = Vec::new();
 							let mut count = 0;
 							let mut accepted = true;
-							for n in 0..spec.max {
+							let _ = omp_continuum::try_each(0..spec.max, |n| -> PResult<std::ops::ControlFlow<()>> {
 								let required = n < spec.min && (spec.optional.is_none() || spec.shape == Shape::Hash);
 								let from_inline = n == 0 && inline.is_some();
 								let candidate = if from_inline { inline.clone() }
@@ -655,20 +664,21 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 											} else { number(spec.kind, s).is_some() })
 									})
 								};
-								let Some(raw) = candidate else { break; };
+								let Some(raw) = candidate else { return Ok(std::ops::ControlFlow::Break(())); };
 								if from_inline && raw.is_empty() {
-									if required { break; }
+									if required { return Ok(std::ops::ControlFlow::Break(())); }
 									let default = spec.optional.clone().unwrap_or(Value::Undef);
 									accepted &= sink.store(interp, av, &mut stream, None, default, spec.increment_default)?;
 									count += 1;
-									break;
+									return Ok(std::ops::ControlFlow::Break(()));
 								}
 								if !from_inline && let Some(value) = stream.pop_front() && through { consumed.push(value); }
 								if let Some((key, val)) = parse_value(interp, spec, raw, &given, through) {
 									accepted &= sink.store(interp, av, &mut stream, key, val, false)?;
 									count += 1;
-								} else { accepted = false; break; }
-							}
+								} else { accepted = false; return Ok(std::ops::ControlFlow::Break(())); }
+								Ok(std::ops::ControlFlow::Continue(()))
+							})?;
 							if accepted && count == 0 && let Some(default) = &spec.optional {
 								accepted &= sink.store(interp, av, &mut stream, None, default.clone(), spec.increment_default)?;
 							} else if accepted && count < spec.min {
@@ -682,18 +692,20 @@ fn long_parse(interp: &mut Interp<'_>, av: &Av, a: &[Sv], config: Config) -> PRe
 								if through {
 									push_unrecognized(&mut rest, &token, &cell, prefix, start, bundle);
 									rest.extend(consumed);
-									break;
+									return Ok(std::ops::ControlFlow::Break(None));
 								}
 								ok = false;
 							}
 						}
 					}
 				}
-				if !bundle || offset >= token.bytes.len() { break; }
-			}
+				Ok(if !bundle || offset >= token.bytes.len() { std::ops::ControlFlow::Break(None) } else { std::ops::ControlFlow::Continue(()) })
+			})?;
+			if replied.is_some() { return Ok(std::ops::ControlFlow::Break(replied)); }
 			if let Some(start) = pass { push_unrecognized(&mut rest, &token, &cell, prefix, start, bundle); }
-		}
-		Ok(boolean(ok))
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(answered.unwrap_or_else(|| boolean(ok)))
 	})();
 	rest.extend(stream);
 	av.replace_elems(rest);
@@ -741,7 +753,8 @@ fn words(input: &PStr) -> Vec<Value> {
 	let mut quote = None;
 	let mut active = false;
 	let mut chars = input.bytes.iter().copied();
-	while let Some(ch) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
 		match (quote, ch) {
 			(None, b) if b.is_ascii_whitespace() => {
 				if active { out.push(Value::Str(PStr::new(std::mem::take(&mut word), input.utf8))); active = false; }
@@ -749,12 +762,17 @@ fn words(input: &PStr) -> Vec<Value> {
 			(None, b'\'' | b'"') => { quote = Some(ch); active = true; }
 			(Some(q), b) if q == b => quote = None,
 			(q, b'\\') if q != Some(b'\'') => {
-				let Some(next) = chars.next() else { return Vec::new(); };
+				let Some(next) = chars.next() else { return Some(std::ops::ControlFlow::Break(Vec::new())); };
 				word.push(next);
 				active = true;
 			}
 			(_, ch) => { word.push(ch); active = true; }
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if quote.is_some() { return Vec::new(); }
 	if active { out.push(Value::Str(PStr::new(word, input.utf8))); }
@@ -829,7 +847,7 @@ fn help_message(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let input = String::from_utf8_lossy(&bytes);
 	let mut section = false;
 	let mut blank = false;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some(heading) = line.strip_prefix("=head1 ") {
 			let heading = heading.trim();
 			section = matches!(heading, "SYNOPSIS" | "USAGE") || verbose >= 1 && matches!(heading, "OPTIONS" | "ARGUMENTS") || verbose >= 2;
@@ -853,7 +871,7 @@ fn help_message(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 				blank = true;
 			}
 		}
-	}
+	});
 	if section && blank && !output.ends_with("\n\n") { output.push('\n'); }
 	print_to(interp, "main::STDOUT", &output);
 	message_return(&a)
@@ -872,10 +890,14 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 	let spec = text(a, 0);
 	let mut options = BTreeMap::new();
 	let mut symbols = spec.chars().peekable();
-	while let Some(name) = symbols.next() {
+	omp_continuum::unfold(|| match symbols.next() {
+		Some(name) => {
 		let has_value = !checked || symbols.next_if_eq(&':').is_some();
 		options.insert(name, has_value);
+		None
 	}
+		_ => Some(()),
+	});
 	let package = caller(interp);
 	let av = interp.av("main::ARGV");
 	let hash = match arg(a, 1) {
@@ -894,9 +916,10 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 	let mut stream: VecDeque<_> = av.replace_elems(Vec::new()).into();
 	let result = (|| -> PResult<bool> {
 		let mut ok = true;
-		while let Some(cell) = stream.pop_front() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match stream.pop_front() {
+			Some(cell) => {
 			let token = interp.read_sv(&cell)?.to_pstr();
-			if token.bytes == b"--" { break; }
+			if token.bytes == b"--" { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
 			if matches!(token.bytes.as_slice(), b"--help" | b"--version") {
 				let standard = interp.sv("Getopt::Std::STANDARD_HELP_VERSION").get().truthy();
 				let (program, version) = program_version(interp, &package);
@@ -904,19 +927,19 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 				let mut message = format!("{program} version {version} calling Getopt::Std::{kind} (version 1.13{}),\nrunning under Perl version 5.34.1.\n", if standard { "" } else { " [paranoid]" });
 				if token.bytes == b"--help" {
 					message.push_str(&format!("\nUsage: {program} [-OPTIONS [-MORE_OPTIONS]] [PROGRAM_ARG1 ...]\n\nThe following single-character options are accepted:\n"));
-					for (has_value, label) in [(false, "Boolean (without arguments)"), (true, "With arguments")] {
+					IntoIterator::into_iter([(false, "Boolean (without arguments)"), (true, "With arguments")]).for_each(|(has_value, label)| {
 						let names = options.iter().filter(|&(_, &needed)| needed == has_value).map(|(c, _)| format!("-{c}")).collect::<Vec<_>>();
 						if !names.is_empty() { message.push_str(&format!("\t{label}: {}\n", names.join(" "))); }
-					}
+					});
 					message.push_str("\nOptions may be merged together.  -- stops processing of options.\n");
 				}
 				if !standard { message.push_str("  [Now continuing due to backward compatibility and excessive paranoia.\n   See 'perldoc Getopt::Std' about $Getopt::Std::STANDARD_HELP_VERSION.]\n"); }
 				print_to(interp, "main::STDOUT", &message);
-				if standard { return Err(Flow::Exit(0)); }
-				continue;
+				if standard { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Exit(0))))); }
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			if !token.bytes.starts_with(b"-") || token.bytes.len() <= 1 { stream.push_front(cell); break; }
-			for (i, cp) in token.chars().skip(1).enumerate() {
+			if !token.bytes.starts_with(b"-") || token.bytes.len() <= 1 { stream.push_front(cell); return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
+			let _ = omp_continuum::try_each(token.chars().skip(1).enumerate(), |(i, cp)| -> PResult<std::ops::ControlFlow<_>> {
 				let name = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
 				match options.get(&name).copied() {
 					Some(true) => {
@@ -925,12 +948,18 @@ fn std_parse(interp: &mut Interp<'_>, a: &[Sv], checked: bool) -> PResult<Ret> {
 						else if let Some(value) = stream.pop_front() { interp.read_sv(&value)? }
 						else { ok = false; Value::Undef };
 						get_value(interp, name, value)?;
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 					Some(false) | None if !checked || options.contains_key(&name) => get_value(interp, name, Value::Int(1))?,
 					_ => { diagnostic(interp, format!("Unknown option: {name}")); ok = false; }
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		}
+			_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+		} })? {
+			return value;
 		}
 		Ok(ok)
 	})();

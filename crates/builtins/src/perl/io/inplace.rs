@@ -99,10 +99,10 @@ fn backup_name(spelling: &[u8], ext: &[u8]) -> Option<Vec<u8>> {
 	let mut pieces = ext.split(|&b| b == b'*');
 	let mut backup = Vec::with_capacity(ext.len() - stars + stars.saturating_mul(spelling.len()));
 	backup.extend_from_slice(pieces.next()?);
-	for piece in pieces {
+	IntoIterator::into_iter(pieces).for_each(|piece| {
 		backup.extend_from_slice(spelling);
 		backup.extend_from_slice(piece);
-	}
+	});
 	Some(backup)
 }
 

@@ -134,7 +134,8 @@ fn radix(interp: &mut Interp<'_>, s: PStr, b: Builtin) -> PResult<Value> {
 	};
 	let mut int = 0_u64;
 	let mut float = None;
-	while let Some((&head, tail)) = rest.split_first() {
+	omp_continuum::unfold(|| match rest.split_first() {
+		Some((&head, tail)) => {
 		let mut c = head;
 		rest = tail;
 		if c == b'_' && rest.first().is_some_and(|&b| digit(b, base).is_some()) {
@@ -145,7 +146,7 @@ fn radix(interp: &mut Interp<'_>, s: PStr, b: Builtin) -> PResult<Value> {
 			if (base != 8 || matches!(c, b'8' | b'9')) && interp.warn_on("digit") {
 				interp.warn_category("digit", format!("Illegal {name} digit '{}' ignored", char::from(c)));
 			}
-			break;
+			return Some(());
 		};
 		if let Some(f) = &mut float {
 			*f = *f * f64::from(base) + f64::from(d);
@@ -155,7 +156,10 @@ fn radix(interp: &mut Interp<'_>, s: PStr, b: Builtin) -> PResult<Value> {
 			if interp.warn_on("overflow") { interp.warn_category("overflow", format!("Integer overflow in {name} number")); }
 			float = Some(int as f64 * f64::from(base) + f64::from(d));
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	if (int > u32::MAX as u64 || float.is_some()) && interp.warn_on("portable") {
 		interp.warn_category("portable", format!("{title} number > 0xffffffff non-portable"));
 	}

@@ -74,11 +74,11 @@ fn add_tags(interp: &mut Interp<'_>, args: Vec<Sv>, array: &str) -> PResult<Ret>
 		tags.entries().keys().map(HKey::to_pstr).collect()
 	} else { args.iter().skip(1).map(|s| s.get().to_pstr()).collect() };
 	let out = interp.av(&format!("{module}::{array}"));
-	for tag in requested {
+	IntoIterator::into_iter(requested).for_each(|tag| {
 		if let Some(items) = tag_values(interp, &module, &tag) {
 			out.elems_mut().extend(items.iter().map(|s| new_sv(Value::str(s))));
 		} else { out.elems_mut().push(new_sv(Value::Str(tag))); }
-	}
+	});
 	Ok(Ret::empty())
 }
 
@@ -106,7 +106,7 @@ fn export_symbols(interp: &mut Interp<'_>, module: &str, dest: &str, specs: &[Sv
 	let mut errors = false;
 	let first_is_removal = specs.first().is_some_and(|sv| sv.get().to_pstr().bytes.first() == Some(&b'!'));
 	if specs.is_empty() || first_is_removal { selected.extend(defaults.iter().cloned()); }
-	for spec in specs {
+	IntoIterator::into_iter(specs).try_for_each(|spec| -> PResult<()> {
 		let spec = spec.get().to_pstr();
 		let s = spec.to_string_lossy();
 		let (remove, s) = s.strip_prefix('!').map_or((false, s.as_ref()), |s| (true, s));
@@ -116,30 +116,32 @@ fn export_symbols(interp: &mut Interp<'_>, module: &str, dest: &str, specs: &[Sv
 			else {
 				interp.warn(format!("\"{tag}\" is not defined in %{module}::EXPORT_TAGS"));
 				errors = true;
-				continue;
+				return Ok(());
 			}
 		} else if let Some(pat) = s.strip_prefix('/').and_then(|s| s.strip_suffix('/')) {
 			let re = Regex::new(&PStr::from_str(pat), RxFlags::default()).map_err(|err| interp.die_msg(err))?;
 			let mut matches = Vec::new();
-			for candidate in defaults.iter().chain(&optional) {
+			defaults.iter().chain(&optional).try_for_each(|candidate| -> PResult<()> {
 				if re.exec(&PStr::from_str(candidate), 0, ExecOpts::default()).map_err(|err| interp.die_msg(err))?.is_some() {
 					matches.push(candidate.clone());
 				}
-			}
+				Ok(())
+			})?;
 			matches
 		} else if s.as_bytes().first().is_some_and(u8::is_ascii_digit) && Value::str(s).looks_like_number() {
 			interp.call_method(Value::str(module), "VERSION", vec![Value::str(s)], Cx::Scalar)?;
-			continue;
+			return Ok(());
 		} else { vec![s.to_owned()] };
-		for symbol in candidates {
+		IntoIterator::into_iter(candidates).for_each(|symbol| {
 			let name = normalize(&symbol);
 			if remove { selected.retain(|n| n != name); }
 			else if !allowed.contains(name) {
 				interp.warn(format!("\"{name}\" is not exported by the {module} module\n"));
 				errors = true;
 			} else if !selected.iter().any(|s| s == name) { selected.push(name.to_owned()); }
-		}
-	}
+		});
+		Ok(())
+	})?;
 	if errors { return Err(interp.die_msg("Can't continue after import errors")); }
 	let fail = names(interp, module, "EXPORT_FAIL");
 	let failures: Vec<_> = selected.iter().filter(|s| fail.contains(s)).map(|s| Value::str(s)).collect();
@@ -148,11 +150,11 @@ fn export_symbols(interp: &mut Interp<'_>, module: &str, dest: &str, specs: &[Sv
 			interp.call_method(Value::str(module), "export_fail", failures, Cx::List)?.list()
 		} else { failures };
 		if !args.is_empty() {
-			for name in args { interp.warn(format!("\"{}\" is not implemented by the {module} module on this architecture\n", name.to_pstr().to_string_lossy())); }
+			IntoIterator::into_iter(args).for_each(|name| { interp.warn(format!("\"{}\" is not implemented by the {module} module on this architecture\n", name.to_pstr().to_string_lossy())); });
 			return Err(interp.die_msg("Can't continue after import errors"));
 		}
 	}
-	for symbol in selected {
+	IntoIterator::into_iter(selected).for_each(|symbol| {
 		let (sigil, name) = if symbol.as_bytes().first().is_some_and(|b| b"$@%*".contains(b)) {
 			(symbol.as_bytes()[0], &symbol[1..])
 		} else { (b'&', symbol.as_str()) };
@@ -161,6 +163,6 @@ fn export_symbols(interp: &mut Interp<'_>, module: &str, dest: &str, specs: &[Sv
 		let qualified = format!("{dest}::{basename}");
 		alias(interp, &source, &qualified, sigil);
 		if sigil != b'&' { super::declare_slot(interp, qualified, sigil); }
-	}
+	});
 	Ok(())
 }

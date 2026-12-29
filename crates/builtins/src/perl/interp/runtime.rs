@@ -33,9 +33,9 @@ fn utf8_locale(host: &Host) -> bool {
 fn group_value(primary: u32, groups: &std::cell::OnceCell<Vec<u32>>) -> Value {
 	use std::fmt::Write as _;
 	let mut text = primary.to_string();
-	for gid in groups.get_or_init(crate::perl::io::supplementary_groups) {
+	IntoIterator::into_iter(groups.get_or_init(crate::perl::io::supplementary_groups)).for_each(|gid| {
 		write!(text, " {gid}").expect("writing to a String");
-	}
+	});
 	Value::Str(PStr::new(text.into_bytes(), false))
 }
 
@@ -89,20 +89,20 @@ impl<'h> Interp<'h> {
 		this.symbols.reserve(128);
 		this.stashes.reserve(16);
 		this.stash("main").entries_mut().reserve(64);
-		for (name, io) in [("main::STDIN", Rc::new(RefCell::new(stdin))), ("main::STDOUT", selected), ("main::STDERR", Rc::new(RefCell::new(stderr)))] {
+		IntoIterator::into_iter([("main::STDIN", Rc::new(RefCell::new(stdin))), ("main::STDOUT", selected), ("main::STDERR", Rc::new(RefCell::new(stderr)))]).for_each(|(name, io)| {
 			let gv = this.definition_glob(name);
 			this.set_handle(&gv, io);
-		}
+		});
 		let env = this.definition_glob("main::ENV");
 		this.startup_host.env.set(Some(Rc::downgrade(&env)));
 		#[cfg(unix)]
 		this.definition_glob("main::SIG").hash.defer(|| {
 			let sig = new_hv();
 			let mut entries = sig.entries_mut();
-			for signal in nix::sys::signal::Signal::iterator() {
+			IntoIterator::into_iter(nix::sys::signal::Signal::iterator()).for_each(|signal| {
 				let name = signal.as_str();
 				entries.insert(HKey::from_pstr(PStr::from_str(name.strip_prefix("SIG").unwrap_or(name))), new_sv(Value::Undef));
-			}
+			});
 			drop(entries);
 			sig
 		});
@@ -171,14 +171,14 @@ impl<'h> Interp<'h> {
 		scalars! {
 			"^F" => Value::Int(2), "^P" => Value::Int(0), "^M" => Value::Undef, "^R" => Value::Undef, "^SAFE_LOCALES" => Value::Int(1),
 		}
-		for (name, full) in [("!", "main::!"), ("^E", "main::^E"), ("|", "main::|"), (".", "main::."), ("~", "main::~"),
-			("^", "main::^"), ("=", "main::="), ("-", "main::-"), ("%", "main::%"), ("[", "main::["), ("^I", "main::^I")] {
+		IntoIterator::into_iter([("!", "main::!"), ("^E", "main::^E"), ("|", "main::|"), (".", "main::."), ("~", "main::~"),
+			("^", "main::^"), ("=", "main::="), ("-", "main::-"), ("%", "main::%"), ("[", "main::["), ("^I", "main::^I")]).for_each(|(name, full)| {
 			let sv = this.definition_glob(full).scalar.borrow().clone();
 			sv.register();
 			this.magic_cells.insert(Rc::as_ptr(&sv) as usize, (name, Rc::downgrade(&sv)));
-		}
+		});
 		this.set_errno_code(0);
-		for (name, value) in switches { this.sv(&format!("main::{}", name.to_string_lossy())).replace(Value::Str(value)); }
+		IntoIterator::into_iter(switches).for_each(|(name, value)| { this.sv(&format!("main::{}", name.to_string_lossy())).replace(Value::Str(value)); });
 		this.install_universal();
 		modules::install_core(&mut this);
 		this.phase = "START";
@@ -225,17 +225,17 @@ impl<'h> Interp<'h> {
 
 	pub(in crate::perl) fn define_natives(&mut self, module: &str, defs: &[(&str, NativeFn)]) {
 		if self.phase != "BOOT" {
-			for (name, f) in defs { self.define_native(&format!("{module}::{name}"), *f); }
+			IntoIterator::into_iter(defs).for_each(|(name, f)| { self.define_native(&format!("{module}::{name}"), *f); });
 			return;
 		}
 		let stash = self.stash(module);
 		let pkg = self.stashes.get_key_value(module).expect("installed stash").0.clone();
 		stash.entries_mut().reserve(defs.len());
-		for &(name, f) in defs {
+		IntoIterator::into_iter(defs).for_each(|&(name, f)| {
 			let full: Rc<str> = Rc::from(format!("{module}::{name}"));
 			let g = self.symbols.get(&full).cloned().unwrap_or_else(|| self.insert_boot_symbol(full, pkg.clone(), name, &stash));
 			self.install_code_body(&g, CodeImpl::Native(f), None);
-		}
+		});
 		let generation = self.package_generations.entry(pkg).or_insert(1);
 		*generation = generation.saturating_add(defs.len() as u64);
 	}
@@ -323,11 +323,11 @@ impl<'h> Interp<'h> {
 	pub fn flush_outputs(&mut self) -> bool {
 		self.sync_selected();
 		let mut broken = false;
-		for io in self.handles.iter().filter_map(std::rc::Weak::upgrade) {
+		self.handles.iter().filter_map(std::rc::Weak::upgrade).for_each(|io| {
 			if let Ok(mut handle) = io.try_borrow_mut() && let Err(err) = handle.flush() {
 				broken |= err.kind() == std::io::ErrorKind::BrokenPipe;
 			}
-		}
+		});
 		broken
 	}
 
@@ -691,9 +691,9 @@ impl<'h> Interp<'h> {
 	/// still buffered is lost before any later close or drop can flush it.
 	pub fn vanish(&mut self) {
 		self.vanished = true;
-		for io in self.handles.iter().filter_map(std::rc::Weak::upgrade) {
+		self.handles.iter().filter_map(std::rc::Weak::upgrade).for_each(|io| {
 			if let Ok(mut handle) = io.try_borrow_mut() { handle.discard_output(); }
-		}
+		});
 	}
 
 	fn invoke_handler(&mut self, handler: Value, arg: Value) -> PResult<()> {

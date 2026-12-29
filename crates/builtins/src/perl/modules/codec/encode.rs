@@ -25,29 +25,29 @@ const REPLACE: u32 = 0xfffd;
 
 /// Install the Encode interface, check constants and object base class.
 pub(super) fn load(i: &mut Interp<'_>, module: &str) -> PResult<()> {
-	for (name, f, proto) in [
+	IntoIterator::into_iter([
 		("encode", encode as NativeFn, "$$;$"), ("decode", decode, "$$;$"),
 		("encode_utf8", encode_utf8, "$"), ("decode_utf8", decode_utf8, "$;$"),
 		("str2bytes", encode, "$$;$"), ("bytes2str", decode, "$$;$"), ("from_to", from_to, "$$$;$"),
 		("find_encoding", find_encoding, "$;$"), ("find_mime_encoding", find_mime, "$;$"),
 		("clone_encoding", clone_encoding, "$"), ("resolve_alias", resolve_alias, "$"),
 		("is_utf8", is_utf8, "$;$"), ("_utf8_on", utf8_on, "$"), ("_utf8_off", utf8_off, "$"),
-	] { i.define_native_proto(&format!("{module}::{name}"), f, proto); }
+	]).for_each(|(name, f, proto)| { i.define_native_proto(&format!("{module}::{name}"), f, proto); });
 	define(i, module, &[("encodings", encodings), ("define_encoding", define_encoding), ("perlio_ok", perlio_ok)]);
 	define(i, "Encode::Encoding", &[
 		("name", object_name), ("mime_name", object_mime), ("encode", object_encode), ("decode", object_decode),
 		("renew", renew), ("renewed", renewed), ("needs_lines", needs_lines), ("perlio_ok", object_perlio),
 		("cat_decode", cat_decode),
 	]);
-	for class in ["Encode::utf8", "Encode::XS", "Encode::Unicode"] {
+	IntoIterator::into_iter(["Encode::utf8", "Encode::XS", "Encode::Unicode"]).for_each(|class| {
 		i.av(&format!("{class}::ISA")).elems_mut().push(new_sv(Value::str("Encode::Encoding")));
-	}
-	for (name, value) in [
+	});
+	IntoIterator::into_iter([
 		("DIE_ON_ERR", DIE), ("WARN_ON_ERR", WARN), ("RETURN_ON_ERR", RETURN), ("LEAVE_SRC", LEAVE),
 		("PERLQQ", QQ), ("HTMLCREF", HTML), ("XMLCREF", XML), ("STOP_AT_PARTIAL", PARTIAL),
 		("FB_DEFAULT", 0), ("FB_CROAK", DIE), ("FB_QUIET", RETURN), ("FB_WARN", WARN | RETURN),
 		("FB_PERLQQ", QQ | LEAVE), ("FB_HTMLCREF", HTML | LEAVE), ("FB_XMLCREF", XML | LEAVE),
-	] { constant(i, &format!("{module}::{name}"), Value::Int(value)); }
+	]).for_each(|(name, value)| { constant(i, &format!("{module}::{name}"), Value::Int(value)); });
 	export(i, module, &[
 		"decode", "decode_utf8", "encode", "encode_utf8", "str2bytes", "bytes2str", "encodings",
 		"find_encoding", "find_mime_encoding", "clone_encoding",
@@ -156,8 +156,11 @@ fn get_encoding(i: &mut Interp<'_>, input: &Value, mime: bool) -> PResult<Option
 	let name = i.stringify(input)?;
 	let name = name.to_string_lossy();
 	let registered = i.hv("Encode::Encoding");
-	for candidate in [key(&name), key(&name.to_ascii_lowercase())] {
-		if let Some(v) = registered.entries().get(&candidate) { return Ok(Some(v.get())); }
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([key(&name), key(&name.to_ascii_lowercase())]).try_for_each(|candidate| {
+		if let Some(v) = registered.entries().get(&candidate) { return std::ops::ControlFlow::Break(Ok(Some(v.get()))); }
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if let Some(e) = lookup(&name, mime) {
 		let cache = i.hv("Encode::_builtin");
@@ -182,12 +185,12 @@ fn define_encoding(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let v = arg(&args, 0);
 	let name = i.call_method(v.clone(), "name", Vec::new(), Cx::Scalar)?.scalar().to_pstr();
 	let h = i.hv("Encode::Encoding");
-	for name in std::iter::once(name).chain(args.iter().skip(1).map(|s| s.get().to_pstr())) {
+	IntoIterator::into_iter(std::iter::once(name).chain(args.iter().skip(1).map(|s| s.get().to_pstr()))).for_each(|name| {
 		let name = name.to_string_lossy();
 		let mut map = h.entries_mut();
 		map.insert(key(&name), new_sv(v.clone()));
 		map.insert(key(&name.to_ascii_lowercase()), new_sv(v.clone()));
-	}
+	});
 	Ok(Ret::One(v))
 }
 fn encodings(i: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
@@ -356,7 +359,7 @@ fn encode_bytes(i: &mut Interp<'_>, e: Encoding, s: &PStr, check: &Check) -> PRe
 	let mut out = Vec::with_capacity(s.bytes.len());
 	let mut idx = 0;
 	if let Kind::Unicode { units, endian: Endian::Bom, .. } = e.kind { put_word(&mut out, 0xfeff, units, Endian::Big); }
-	for cp in s.chars() {
+	let _ = omp_continuum::try_each(s.chars(), |cp| -> PResult<std::ops::ControlFlow<_>> {
 		let success = match e.kind {
 			Kind::Utf8(strict) if !strict || strict_cp(cp) => { put_utf8(&mut out, cp); true }
 			Kind::Unicode { units, endian, ucs2 } if strict_cp(cp) && (!ucs2 || cp <= 0xffff) => {
@@ -375,9 +378,10 @@ fn encode_bytes(i: &mut Interp<'_>, e: Encoding, s: &PStr, check: &Check) -> PRe
 			}
 			_ => false,
 		};
-		if !success && !encode_error(i, e, cp, check, &mut out)? { break; }
+		if !success && !encode_error(i, e, cp, check, &mut out)? { return Ok(std::ops::ControlFlow::Break(())); }
 		idx += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok((PStr::new(out, false), idx))
 }
 fn put_word(out: &mut Vec<u8>, cp: u32, units: u8, endian: Endian) {
@@ -392,7 +396,7 @@ fn put_utf8(out: &mut Vec<u8>, cp: u32) {
 	};
 	let cp = u64::from(cp);
 	out.push(lead | (cp >> (tails * 6)) as u8);
-	for n in (0..tails).rev() { out.push(0x80 | ((cp >> (n * 6)) & 0x3f) as u8); }
+	(0..tails).rev().for_each(|n| { out.push(0x80 | ((cp >> (n * 6)) & 0x3f) as u8); });
 }
 fn get_utf8(bytes: &[u8], strict: bool) -> (Option<u32>, usize, bool) {
 	let b = bytes[0];
@@ -404,10 +408,13 @@ fn get_utf8(bytes: &[u8], strict: bool) -> (Option<u32>, usize, bool) {
 		_ => return (None, 1, false),
 	};
 	let mut used = 1;
-	for &b in bytes.iter().skip(1).take(width - 1) {
-		if b & 0xc0 != 0x80 { return (None, used, false); }
+	if let std::ops::ControlFlow::Break(value) = bytes.iter().skip(1).take(width - 1).try_for_each(|&b| {
+		if b & 0xc0 != 0x80 { return std::ops::ControlFlow::Break((None, used, false)); }
 		cp = (cp << 6) | u64::from(b & 63);
 		used += 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if used < width { return (None, used, true); }
 	let cp = u32::try_from(cp).ok().filter(|&n| n >= min && (!strict || strict_cp(n)));
@@ -427,20 +434,27 @@ fn decode_bytes(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], check: &Check) ->
 					_ => endian = Endian::Big,
 				}
 			}
-			while let Some(mut cp) = read_word(&bytes[at..], units, endian) {
+			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match read_word(&bytes[at..], units, endian) {
+				Some(mut cp) => {
 				let mut used = size;
 				if units == 2 && !ucs2 && (0xd800..=0xdbff).contains(&cp) {
 					if let Some(low @ 0xdc00..=0xdfff) = read_word(&bytes[at + size..], units, endian) {
 						cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
 						used += size;
-					} else if at + size == bytes.len() && check.flags & (PARTIAL | RETURN) != 0 { break; }
+					} else if at + size == bytes.len() && check.flags & (PARTIAL | RETURN) != 0 { return Ok(std::ops::ControlFlow::Break(())); }
 				}
 				if strict_cp(cp) { out.push_char(cp); }
-				else if !decode_error(i, e, &bytes[at..at + used], check, &mut out)? { break; }
+				else if !decode_error(i, e, &bytes[at..at + used], check, &mut out)? { return Ok(std::ops::ControlFlow::Break(())); }
 				at += used;
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			} })?;
 		}
-		_ => while at < bytes.len() {
+		_ => omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(at < bytes.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let b = bytes[at];
 			let (cp, used, partial) = match e.kind {
 				Kind::Utf8(strict) => get_utf8(&bytes[at..], strict),
@@ -451,12 +465,13 @@ fn decode_bytes(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], check: &Check) ->
 					let cp = if b < 128 { u32::from(b) } else { u32::from(table[usize::from(b - 128)]) };
 					((cp != 0xffff).then_some(cp), 1, false)
 				}
-				Kind::Unicode { .. } => break,
+				Kind::Unicode { .. } => return Ok(std::ops::ControlFlow::Break(())),
 			};
 			if let Some(cp) = cp { out.push_char(cp); }
-			else if partial && check.flags & PARTIAL != 0 || !decode_error(i, e, &bytes[at..at + used], check, &mut out)? { break; }
+			else if partial && check.flags & PARTIAL != 0 || !decode_error(i, e, &bytes[at..at + used], check, &mut out)? { return Ok(std::ops::ControlFlow::Break(())); }
 			at += used;
-		},
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?,
 	}
 	Ok((out, at))
 }
@@ -499,7 +514,7 @@ fn decode_error(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], flags: &Check, ou
 	let name = if matches!(e.kind, Kind::Utf8(true)) { "UTF-8" } else { e.name };
 	if !encoding_error(i, flags, || {
 		let mut invalid = String::new();
-		for &b in bytes { let _ = write!(invalid, "\\x{b:02X}"); }
+		IntoIterator::into_iter(bytes).for_each(|&b| { let _ = write!(invalid, "\\x{b:02X}"); });
 		format!("{name} \"{invalid}\" does not map to Unicode")
 	})? { return Ok(false); }
 	if let Some(cb) = &flags.cb {
@@ -508,12 +523,12 @@ fn decode_error(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], flags: &Check, ou
 		out.push(&rep);
 	} else if flags.flags & (QQ | HTML | XML) != 0 {
 		use std::io::Write as _;
-		for &b in bytes {
+		IntoIterator::into_iter(bytes).for_each(|&b| {
 			if matches!(e.kind, Kind::Utf8(_)) && flags.flags & QQ == 0 {
 				if flags.flags & HTML != 0 { let _ = write!(out.bytes, "&#{b};"); }
 				else { let _ = write!(out.bytes, "&#x{b:02X};"); }
 			} else { let _ = write!(out.bytes, "\\x{b:02X}"); }
-		}
+		});
 	} else { out.push_char(REPLACE); }
 	Ok(true)
 }

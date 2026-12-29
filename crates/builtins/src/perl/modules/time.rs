@@ -40,7 +40,9 @@ enum Year { Legacy, Modern, Posix }
 
 fn local_epoch(interp: &mut Interp<'_>, a: &[Sv], local: bool, mode: Year, checked: bool) -> PResult<Ret> {
 	let mut values = std::array::from_fn::<_, 6, _>(|_| Value::Undef);
-	for (value, sv) in values.iter_mut().zip(a) { *value = interp.read_sv(sv)?; }
+	values.iter_mut().zip(a).try_for_each(|(value, sv)| -> PResult<()> { *value = interp.read_sv(sv)?;
+		Ok(())
+	})?;
 	let mut fields = std::array::from_fn::<_, 6, _>(|idx| values[idx].to_i64());
 	fields[5] = match mode {
 		Year::Modern => fields[5],
@@ -57,13 +59,16 @@ fn local_epoch(interp: &mut Interp<'_>, a: &[Sv], local: bool, mode: Year, check
 		},
 	};
 	if checked {
-		for (idx, name, max) in [(4, "Month", 11), (3, "Day", calendar::month_days(fields[5], fields[4].saturating_add(1))),
-			(2, "Hour", 23), (1, "Minute", 59), (0, "Second", 59)] {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([(4, "Month", 11), (3, "Day", calendar::month_days(fields[5], fields[4].saturating_add(1))),
+			(2, "Hour", 23), (1, "Minute", 59), (0, "Second", 59)]).try_for_each(|(idx, name, max)| {
 			let low = i64::from(idx == 3);
 			if !(low..=max).contains(&fields[idx]) {
 				let value = values[idx].to_pstr();
-				return Err(interp.die_msg(format!("{name} '{}' out of range {low}..{max}", value.to_string_lossy())));
+				return std::ops::ControlFlow::Break(Err(interp.die_msg(format!("{name} '{}' out of range {low}..{max}", value.to_string_lossy()))));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	} else {
 		fields[4] = fields[4].rem_euclid(12);

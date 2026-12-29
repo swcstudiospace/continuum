@@ -42,14 +42,14 @@ pub(super) fn load(interp: &mut Interp<'_>) -> PResult<()> {
 	version(interp, dir, "0.2311");
 	define(interp, dir, &[("dirname", filename), ("STRINGIFY", filename), ("unlink_on_destroy", unlink_on_destroy),
 		("rmtree", rmtree), ("DESTROY", destroy)]);
-	for module in ["File::Temp", dir] {
+	IntoIterator::into_iter(["File::Temp", dir]).for_each(|module| {
 		let cv = interp.glob(&format!("{module}::STRINGIFY")).code.borrow().clone();
 		if let Some(cv) = cv { interp.set_overload(module, "\"\"", Value::Ref(Ref::Code(cv))); }
 		interp.set_overload(module, "fallback", Value::Int(1));
-	}
-	for (name, n) in [("SEEK_SET", 0), ("SEEK_CUR", 1), ("SEEK_END", 2), ("STANDARD", 0), ("MEDIUM", 1), ("HIGH", 2)] {
+	});
+	IntoIterator::into_iter([("SEEK_SET", 0), ("SEEK_CUR", 1), ("SEEK_END", 2), ("STANDARD", 0), ("MEDIUM", 1), ("HIGH", 2)]).for_each(|(name, n)| {
 		constant(interp, &format!("File::Temp::{name}"), Value::Int(n));
-	}
+	});
 	export(interp, "File::Temp", DEFAULTS, OPTIONAL);
 	export_tag(interp, "File::Temp", "seekable", &["SEEK_SET", "SEEK_CUR", "SEEK_END"]);
 	export_tag(interp, "File::Temp", "mktemp", &["mktemp", "mkstemp", "mkstemps", "mkdtemp"]);
@@ -105,7 +105,7 @@ fn temp(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx, kind: Kind) -> PResult<R
 				explicit = true;
 				first = 1;
 			}
-			for pair in args[first..].chunks_exact(2) {
+			args[first..].chunks_exact(2).try_for_each(|pair| -> PResult<()> {
 				let key = interp.read_sv(&pair[0])?.to_pstr();
 				let value = interp.read_sv(&pair[1])?;
 				match key.bytes.to_ascii_uppercase().as_slice() {
@@ -120,7 +120,8 @@ fn temp(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx, kind: Kind) -> PResult<R
 					b"PERMS" if !kind.is_dir() => spec.mode = Some(value.to_i64() as u32),
 					_ => {},
 				}
-			}
+				Ok(())
+			})?;
 			if spec.prefix.is_none() && (tmp || (!explicit && (kind.is_dir() || object))) {
 				spec.prefix = Some(paths::tmpdir(interp)?);
 			}
@@ -192,11 +193,13 @@ fn create(interp: &mut Interp<'_>, spec: &Spec, kind: Kind) -> PResult<(PStr, Pa
 	let safety = interp.sv("File::Temp::_safe_level").get().to_i64();
 	let result = {
 		let fs = interp.host().fs();
-		let checked = (|| {
+		let checked = (|| -> io::Result<()> {
 			if safety < 1 { return Ok(()); }
 			let path = fs.canonicalize(&parent)?;
-			let mut part = Some(path.as_path());
-			while let Some(dir) = part {
+			std::iter::successors(Some(path.as_path()), |&dir| {
+				if safety >= 2 { omp_vfs::parent_path(dir) } else { None }
+			})
+			.try_for_each(|dir| -> io::Result<()> {
 				let meta = fs.metadata(dir)?;
 				#[cfg(unix)]
 				{
@@ -208,9 +211,8 @@ fn create(interp: &mut Interp<'_>, spec: &Spec, kind: Kind) -> PResult<(PStr, Pa
 				if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
 					return Err(io::Error::other("Parent directory is writable by group or others but does not have the sticky bit set"));
 				}
-				part = if safety >= 2 { omp_vfs::parent_path(dir) } else { None };
-			}
-			Ok(())
+				Ok(())
+			})
 		})();
 		checked.and_then(|()| if kind.is_dir() {
 			fs.create_temp_dir(&parent, &opts).map(|path| (path, None))
@@ -342,11 +344,11 @@ fn cleanup(interp: &mut Interp<'_>, include_objects: bool) {
 	if interp.sv("File::Temp::KEEP_ALL").get().truthy() { return; }
 	let queue = interp.av(QUEUE);
 	let mut keep = Vec::new();
-	for value in queue.replace_elems(Vec::new()).into_iter().rev() {
-		let Value::Ref(Ref::Array(state)) = value.get() else { continue; };
+	queue.replace_elems(Vec::new()).into_iter().rev().for_each(|value| {
+		let Value::Ref(Ref::Array(state)) = value.get() else { return; };
 		if !include_objects && at(&state, 6).truthy() { keep.push(value); }
 		else { remove(interp, &state, false); }
-	}
+	});
 	if !keep.is_empty() {
 		keep.reverse();
 		queue.elems_mut().append(&mut keep);

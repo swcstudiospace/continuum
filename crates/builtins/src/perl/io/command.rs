@@ -110,20 +110,20 @@ impl ChildContext {
 	}
 
 	/// Apply this interpreter's cwd and environment to a child command.
-	pub(in crate::perl) fn apply(&self, mut command: ShellCommand) -> ShellCommand {
-		command = command.current_dir(&self.cwd).env_clear();
-		for (name, value) in &self.env {
+	pub(in crate::perl) fn apply(&self, command: ShellCommand) -> ShellCommand {
+		let command = self.env.iter().fold(command.current_dir(&self.cwd).env_clear(), |command, (name, value)| {
 			if let (Ok(name), Ok(value)) = (std::str::from_utf8(name), std::str::from_utf8(value))
 				&& !name.is_empty() && !name.contains(['\0', '=']) && !value.contains('\0')
 			{
-				command = command.env(name, value);
+				command.env(name, value)
+			} else {
+				command
 			}
-		}
-		for (index, fd) in self.streams.iter().enumerate() {
-			let Some(fd) = fd.as_ref().and_then(|fd| fd.try_clone().ok()) else { continue; };
-			command = match index { 0 => command.stdin(fd), 1 => command.stdout(fd), _ => command.stderr(fd) };
-		}
-		command
+		});
+		self.streams.iter().enumerate().fold(command, |command, (index, fd)| {
+			let Some(fd) = fd.as_ref().and_then(|fd| fd.try_clone().ok()) else { return command; };
+			match index { 0 => command.stdin(fd), 1 => command.stdout(fd), _ => command.stderr(fd) }
+		})
 	}
 }
 
@@ -180,27 +180,28 @@ impl PipeChild {
 	/// error once the invocation is cancelled, leaving the still-running child to the Host.
 	pub fn status(&self, block: bool) -> Option<io::Result<i32>> {
 		let mut pause = Duration::from_micros(200);
-		loop {
+		return omp_continuum::unfold(|| {
 			{
 				let Ok(mut state) = self.state.try_borrow_mut() else {
-					return block.then(|| Err(io::Error::from_raw_os_error(libc::EBUSY)));
+					return Some(block.then(|| Err(io::Error::from_raw_os_error(libc::EBUSY))));
 				};
 				if state.status.is_none() {
 					if let Some(result) = RunningCommand::try_wait_any(&mut state.running) {
 						state.status = Some(result.map(wait_status).map_err(|e| (e.kind(), e.raw_os_error())));
 					} else if !block || state.running.is_empty() {
-						return None;
+						return Some(None);
 					} else if state.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-						return Some(Err(omp_vfs::cancelled()));
+						return Some(Some(Err(omp_vfs::cancelled())));
 					}
 				}
 				if let Some(r) = state.status {
-					return Some(r.map_err(|(kind, code)| code.map_or_else(|| kind.into(), io::Error::from_raw_os_error)));
+					return Some(Some(r.map_err(|(kind, code)| code.map_or_else(|| kind.into(), io::Error::from_raw_os_error))));
 				}
 			}
 			std::thread::sleep(pause);
 			pause = (pause * 2).min(REAP_POLL);
-		}
+			None
+		});
 	}
 
 	/// Stop tracking the child without waiting: the Host keeps running and reaps it.
@@ -217,13 +218,14 @@ const REAP_POLL: Duration = Duration::from_millis(5);
 pub(in crate::perl) fn wait_cancellable(child: RunningCommand, cancel: &AtomicBool) -> io::Result<CommandStatus> {
 	let mut running = vec![child];
 	let mut pause = Duration::from_micros(200);
-	loop {
-		if let Some(result) = RunningCommand::try_wait_any(&mut running) { return result; }
-		if running.is_empty() { return Err(io::ErrorKind::NotFound.into()); }
-		if cancel.load(Ordering::Relaxed) { return Err(omp_vfs::cancelled()); }
+	return omp_continuum::unfold(|| {
+		if let Some(result) = RunningCommand::try_wait_any(&mut running) { return Some(result); }
+		if running.is_empty() { return Some(Err(io::ErrorKind::NotFound.into())); }
+		if cancel.load(Ordering::Relaxed) { return Some(Err(omp_vfs::cancelled())); }
 		std::thread::sleep(pause);
 		pause = (pause * 2).min(REAP_POLL);
-	}
+		None
+	});
 }
 
 fn inherit_stdin(host: &Host, mut command: ShellCommand) -> io::Result<ShellCommand> {

@@ -48,17 +48,23 @@ fn crypt(interp: &mut Interp<'_>, pass: &[u8], salt: &[u8]) -> PResult<Value> {
 	let mut chunks = pass.chunks(8);
 	let mut key = key_word(chunks.next().unwrap_or_default());
 	if extended {
-		for chunk in chunks {
-			if interp.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+		if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(chunks).try_for_each(|chunk| {
+			if interp.is_cancelled() { return std::ops::ControlFlow::Break(()); }
 			key = permute(encrypt(permute(key, 64, &IP), &schedule(key), 0), 64, &FP) ^ key_word(chunk);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Err(crate::perl::interp::Flow::Cancelled);
 		}
 	}
 	let schedule = schedule(key);
 	let mask = effect.reverse_bits() as u64 >> 8;
 	let mut block = 0;
-	for round in 0..count {
-		if round & 0xff == 0 && interp.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(()) = (0..count).try_for_each(|round| {
+		if round & 0xff == 0 && interp.is_cancelled() { return std::ops::ControlFlow::Break(()); }
 		block = encrypt(block, &schedule, mask);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return Err(crate::perl::interp::Flow::Cancelled);
 	}
 	block = permute(block, 64, &FP);
 	let head = if extended { 9 } else { 2 };
@@ -67,7 +73,7 @@ fn crypt(interp: &mut Interp<'_>, pass: &[u8], salt: &[u8]) -> PResult<Value> {
 		Some(&b) if b != 0 => b,
 		_ => b'.',
 	}));
-	for i in 0..10 { out.push(ALPHABET[((block >> (58 - i * 6)) & 63) as usize]); }
+	(0..10).for_each(|i| { out.push(ALPHABET[((block >> (58 - i * 6)) & 63) as usize]); });
 	out.push(ALPHABET[((block & 15) << 2) as usize]);
 	Ok(Value::Str(PStr::new(out, false)))
 }
@@ -85,7 +91,7 @@ fn decode<'a>(chars: impl Iterator<Item = &'a u8>) -> u32 {
 #[cfg(unix)]
 fn key_word(bytes: &[u8]) -> u64 {
 	let mut key = [0; 8];
-	for (slot, &b) in key.iter_mut().zip(bytes) { *slot = b << 1; }
+	key.iter_mut().zip(bytes).for_each(|(slot, &b)| { *slot = b << 1; });
 	u64::from_be_bytes(key)
 }
 
@@ -105,28 +111,33 @@ fn schedule(key: u64) -> [u64; 16] {
 #[cfg(unix)]
 fn encrypt(block: u64, schedule: &[u64; 16], mask: u64) -> u64 {
 	let (mut left, mut right) = ((block >> 32) as u32, block as u32);
-	for &key in schedule {
+	IntoIterator::into_iter(schedule).for_each(|&key| {
 		let mut expansion = permute(u64::from(right), 32, &E);
 		let swap = (expansion ^ (expansion >> 24)) & mask;
 		expansion ^= key ^ swap ^ (swap << 24);
 		let mut result = 0;
-		for (i, sbox) in SP.iter().enumerate() {
+		SP.iter().enumerate().for_each(|(i, sbox)| {
 			result |= sbox[((expansion >> (42 - 6 * i)) & 63) as usize];
-		}
+		});
 		(left, right) = (right, left ^ result);
-	}
+	});
 	(u64::from(right) << 32) | u64::from(left)
 }
 
 #[cfg(unix)]
 const fn permute(word: u64, width: u8, positions: &[u8]) -> u64 {
-	let mut result = 0;
-	let mut i = 0;
-	while i < positions.len() {
-		result = (result << 1) | ((word >> (width - positions[i])) & 1);
-		i += 1;
+	permute_onto(0, word, width, positions)
+}
+
+/// Appends the selected bits of `word` to `result`; the tables bound the depth.
+#[cfg(unix)]
+const fn permute_onto(result: u64, word: u64, width: u8, positions: &[u8]) -> u64 {
+	match positions {
+		[] => result,
+		[position, rest @ ..] => {
+			permute_onto((result << 1) | ((word >> (width - *position)) & 1), word, width, rest)
+		},
 	}
-	result
 }
 
 // Standard DES tables from FIPS 46-3, section 3 and Appendix 1.
@@ -207,17 +218,23 @@ const S: [[u8; 64]; 8] = [
 #[cfg(unix)]
 const SP: [[u32; 64]; 8] = {
 	let mut table = [[0; 64]; 8];
-	let mut i = 0;
-	while i < 8 {
-		let mut x = 0;
-		while x < 64 {
-			let row = ((x & 32) >> 4) | (x & 1);
-			let col = (x >> 1) & 15;
-			let nibble = (S[i][16 * row + col] as u64) << (28 - 4 * i);
-			table[i][x] = permute(nibble, 32, &P) as u32;
-			x += 1;
-		}
-		i += 1;
-	}
+	fill_sp(&mut table, 0, 8 * 64);
 	table
 };
+
+/// Fills the `from..to` cells of [`SP`], numbered row by row; halving keeps the
+/// constant evaluator's stack shallow.
+#[cfg(unix)]
+const fn fill_sp(table: &mut [[u32; 64]; 8], from: usize, to: usize) {
+	if to - from > 1 {
+		let mid = usize::midpoint(from, to);
+		fill_sp(table, from, mid);
+		fill_sp(table, mid, to);
+		return;
+	}
+	let (i, x) = (from / 64, from % 64);
+	let row = ((x & 32) >> 4) | (x & 1);
+	let col = (x >> 1) & 15;
+	let nibble = (S[i][16 * row + col] as u64) << (28 - 4 * i);
+	table[i][x] = permute(nibble, 32, &P) as u32;
+}

@@ -118,7 +118,9 @@ impl ParseError {
 
 impl fmt::Display for ParseError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		for line in &self.queued { f.write_str(line)?; }
+		IntoIterator::into_iter(&self.queued).try_for_each(|line| -> Result<(), std::fmt::Error> { f.write_str(line)?;
+			Ok(())
+		})?;
 		if self.missing_delimiter {
 			writeln!(f, "Missing right curly or square bracket at {} line {}, at end of line", self.location.file, self.location.line)?;
 		}
@@ -688,7 +690,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 			b"if" | b"unless" => {
 				self.bump();
 				let mut arms = vec![(self.condition().await?, spelling == b"unless", self.block().await?)];
-				while self.eat(b"elsif").is_some() { arms.push((self.condition().await?, false, self.block().await?)); }
+				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+					if self.eat(b"elsif").is_none() { return Ok(std::ops::ControlFlow::Break(())); }
+					arms.push((self.condition().await?, false, self.block().await?));
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
+				.await?;
 				let otherwise = if self.eat(b"else").is_some() { Some(self.block().await?) } else { None };
 				StmtKind::If(arms, otherwise)
 			}
@@ -747,7 +754,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 				let stmt = Stmt { location, label, kind: StmtKind::Use(Rc::new(item)) };
 				let imported = self.hooks.use_module(&stmt, &self.pkg)
 					.map_err(|message| self.diagnostic(stmt.location.clone(), message))?;
-				for Imported { name, prototype } in imported { self.record_package_sub(&name, prototype, true); }
+				IntoIterator::into_iter(imported).for_each(|Imported { name, prototype }| { self.record_package_sub(&name, prototype, true); });
 				return Ok(stmt);
 			}
 			b"format" => {
@@ -858,11 +865,15 @@ impl<'s, 'h> Parser<'s, 'h> {
 
 	async fn statements(&mut self, in_block: bool) -> ResultOf<Vec<Stmt>> {
 		let mut stmts = Vec::new();
-		loop {
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			let t = self.peek();
-			if matches!(t.kind, Kind::Eof | Kind::Data(_)) || in_block && self.lex.text(&t) == b"}" { break; }
+			if matches!(t.kind, Kind::Eof | Kind::Data(_)) || in_block && self.lex.text(&t) == b"}" {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			stmts.push(self.stmt().await?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(stmts)
 	}
 
@@ -1103,10 +1114,11 @@ impl<'s, 'h> Parser<'s, 'h> {
 				Some(name) => format!("{}::{name}", self.pkg),
 				None => "?".to_owned(),
 			};
-			for message in prototype_problems(&proto, &shown) {
+			IntoIterator::into_iter(prototype_problems(&proto, &shown)).try_for_each(|message| -> ResultOf<()> {
 				let text = format!("{message} at {} line {}.\n", location.file, location.line);
 				self.hooks.compile_warning("illegalproto", false, text).map_err(|_| self.fatal(location.clone(), message))?;
-			}
+				Ok(())
+			})?;
 			prototype = Some(proto);
 		}
 		// toke.c: after the name and prototype come attributes, a signature or body, or the
@@ -1132,9 +1144,9 @@ impl<'s, 'h> Parser<'s, 'h> {
 				return Err(self.fatal(location, "Subroutine attributes must come before the signature"));
 			}
 		}
-		for attr in &attributes {
+		IntoIterator::into_iter(&attributes).for_each(|attr| {
 			if attr.name.as_ref() == "prototype" { prototype.clone_from(&attr.args); }
-		}
+		});
 		if attributes.iter().any(|attr| attr.name.as_ref() == "const") {
 			let at = self.peek().location;
 			if named { return Err(self.fatal(at, ":const is not permitted on named subroutines")); }
@@ -1177,19 +1189,19 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let (mut optional, mut slurpy, mut element_seen) = (false, false, false);
 		// yyerror's context starts at the token before the one being scanned.
 		let mut context = open.start;
-		loop {
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			self.unpeek();
 			let at = self.after_space(self.lex.pos);
 			self.lex.advance(at);
 			let location = self.lex.location();
 			let sigil = match src.get(at) {
-				Some(b')') => { self.bump(); break; }
+				Some(b')') => { self.bump(); return Ok(std::ops::ControlFlow::Break(())); }
 				Some(b',') => {
 					// `(, $a)`; `($a,,$b)` and a trailing comma are allowed.
 					if !element_seen { return Err(self.error()); }
 					context = at;
 					self.bump();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				Some(b'$') => Sigil::Scalar,
 				Some(b'@') => Sigil::Array,
@@ -1199,7 +1211,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 					self.queue_error(context, end, location, "A signature parameter must start with '$', '@' or '%'");
 					self.lex.advance(end);
 					let next = self.peek();
-					if matches!(self.lex.text(&next), b")" | b",") { element_seen = true; continue; }
+					if matches!(self.lex.text(&next), b")" | b",") { element_seen = true; return Ok(std::ops::ControlFlow::Continue(())); }
 					return Err(self.near_error("syntax error", context, next.end.max(end), next.location));
 				}
 			};
@@ -1220,7 +1232,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let name_start = self.after_space(after);
 			let name_end = ident_unit(src, name_start, utf8, false).map(|len| {
 				let mut end = name_start + len;
-				while let Some(len) = ident_unit(src, end, utf8, true) { end += len; }
+				omp_continuum::unfold(|| match ident_unit(src, end, utf8, true) {
+					Some(len) => { end += len;
+					None
+				}
+					_ => Some(()),
+				});
 				end
 			});
 			let name = name_end.map(|end| self.name(&src[name_start..end]));
@@ -1241,7 +1258,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let assign = src.get(pos) == Some(&b'=') && !matches!(src.get(pos + 1), Some(b'=' | b'~' | b'>'));
 			if !assign && !matches!(src.get(pos), Some(b',' | b')')) {
 				let mut end = (pos + 1).min(src.len());
-				while end < src.len() && !matches!(src[end], b'$' | b'@' | b'%' | b')') { end += 1; }
+				omp_continuum::unfold(|| {
+					if !(end < src.len() && !matches!(src[end], b'$' | b'@' | b'%' | b')')) {
+						return Some(());
+					} end += 1;
+					None
+				});
 				self.queue_error(context, end, location.clone(), "Illegal operator following parameter in a subroutine signature");
 				return Err(self.near_error("syntax error", context, end, location));
 			}
@@ -1278,7 +1300,9 @@ impl<'s, 'h> Parser<'s, 'h> {
 			}
 			element_seen = true;
 			params.push(Parameter { sigil, name, default });
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(params)
 	}
 
@@ -1329,7 +1353,10 @@ impl<'s, 'h> Parser<'s, 'h> {
 
 	fn attributes(&mut self) -> ResultOf<Vec<Attribute>> {
 		let mut attrs = Vec::new();
-		while self.peek().kind == Kind::Word {
+		omp_continuum::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> {
+			if !(self.peek().kind == Kind::Word) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let token = self.peek();
 			let name = self.ident()?;
 			let args = if self.lex.source.get(token.end) == Some(&b'(') {
@@ -1342,7 +1369,8 @@ impl<'s, 'h> Parser<'s, 'h> {
 			} else { None };
 			attrs.push(Attribute { name, args });
 			self.eat(b":");
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		// An empty list (`my $x : = 1`) is allowed; anything else must end the list.
 		let next = self.peek();
 		let text = self.lex.text(&next);
@@ -1359,25 +1387,31 @@ fn for_literal_args(expr: &Expr, f: &mut impl FnMut(&[u8])) {
 		ExprKind::String(s) => f(&s.bytes),
 		ExprKind::Quote(QuoteKind::String, parts) if let [QuotePart::Literal(s)] = parts.as_slice() => f(&s.bytes),
 		ExprKind::Bareword(s) => f(s.as_bytes()),
-		ExprKind::List(args) => { for arg in args { for_literal_args(arg, f); } }
+		ExprKind::List(args) => { IntoIterator::into_iter(args).for_each(|arg| { for_literal_args(arg, f); }); }
 		ExprKind::Group(arg) => for_literal_args(arg, f),
 		_ => {}
 	}
 }
 
 fn after_space(src: &[u8], mut at: usize) -> usize {
-	loop {
-		while src.get(at).is_some_and(u8::is_ascii_whitespace) { at += 1; }
-		if src.get(at) != Some(&b'#') { return at; }
+	return omp_continuum::unfold(|| {
+		omp_continuum::unfold(|| {
+			if !(src.get(at).is_some_and(u8::is_ascii_whitespace)) {
+				return Some(());
+			} at += 1;
+			None
+		});
+		if src.get(at) != Some(&b'#') { return Some(at); }
 		at = line_end(src, at);
-	}
+		None
+	});
 }
 
 /// toke.c validate_proto: the illegalproto warnings for a sub's prototype text.
 fn prototype_problems(proto: &PStr, name: &str) -> Vec<String> {
 	let (mut bad, mut in_brackets, mut after_slash, mut greedy, mut after_greedy) = (false, false, false, ' ', false);
 	let (mut must_be_last, mut underscore, mut bad_after_underscore) = (false, false, false);
-	for &b in proto.bytes.iter().filter(|b| !b.is_ascii_whitespace()) {
+	proto.bytes.iter().filter(|b| !b.is_ascii_whitespace()).for_each(|&b| {
 		if must_be_last { after_greedy = true; }
 		if underscore {
 			if !matches!(b, b';' | b'@' | b'%') { bad_after_underscore = true; }
@@ -1392,7 +1426,7 @@ fn prototype_problems(proto: &PStr, name: &str) -> Vec<String> {
 			_ => bad = true,
 		}
 		after_slash = b == b'\\';
-	}
+	});
 	// pv_pretty / sv_uni_display: backslashes doubled in byte strings, other bytes escaped.
 	let shown: String = if proto.utf8 { proto.to_string_lossy().into_owned() } else {
 		proto.bytes.iter().map(|&b| match b {
@@ -1412,7 +1446,12 @@ fn prototype_problems(proto: &PStr, name: &str) -> Vec<String> {
 /// End of a `)` token and the blanks toke.c skips after it (yyerror context).
 fn paren_end(src: &[u8], close: usize) -> usize {
 	let mut end = close + 1;
-	while matches!(src.get(end), Some(b' ' | b'\t')) { end += 1; }
+	omp_continuum::unfold(|| {
+		if !(matches!(src.get(end), Some(b' ' | b'\t'))) {
+			return Some(());
+		} end += 1;
+		None
+	});
 	end.min(src.len())
 }
 
@@ -1424,7 +1463,12 @@ fn without_newline(bytes: &[u8]) -> &[u8] {
 /// `s`, or the reason it is not a strict version.
 fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 	let at = |i: usize| s.get(i).copied().unwrap_or(0);
-	let digits = |mut i: usize| { while at(i).is_ascii_digit() { i += 1; } i };
+	let digits = |mut i: usize| { omp_continuum::unfold(|| {
+		if !(at(i).is_ascii_digit()) {
+			return Some(());
+		} i += 1;
+		None
+	}); i };
 	let mut decimals = 0;
 	let d = if at(0) == b'v' {
 		if !at(1).is_ascii_digit() { return Err("dotted-decimal versions require at least three parts"); }
@@ -1434,16 +1478,18 @@ fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 		decimals += 1;
 		d += 1;
 		let mut parts = 0;
-		while at(d).is_ascii_digit() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, &'static str> {
+			if !at(d).is_ascii_digit() { return Ok(std::ops::ControlFlow::Break(())); }
 			parts += 1;
 			let part = d;
 			d = digits(d);
 			if d - part > 3 { return Err("maximum 3 digits between decimals"); }
 			if at(d) == b'_' { return Err("no underscores"); }
-			if at(d) != b'.' { break; }
+			if at(d) != b'.' { return Ok(std::ops::ControlFlow::Break(())); }
 			decimals += 1;
 			d += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if parts < 2 { return Err("dotted-decimal versions require at least three parts"); }
 		d
 	} else {
@@ -1462,7 +1508,12 @@ fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 		d
 	};
 	let mut end = d;
-	while at(end).is_ascii_whitespace() { end += 1; }
+	omp_continuum::unfold(|| {
+		if !(at(end).is_ascii_whitespace()) {
+			return Some(());
+		} end += 1;
+		None
+	});
 	if !matches!(at(end), 0 | b';' | b'{' | b'}') && !at(end).is_ascii_digit() { return Err("non-numeric data"); }
 	if decimals > 1 && d > 0 && at(d - 1) == b'.' { return Err("trailing decimal"); }
 	Ok(d)

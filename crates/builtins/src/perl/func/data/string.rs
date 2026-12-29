@@ -151,7 +151,9 @@ pub(super) fn concat(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 	let exprs = args(call);
 	if b == Builtin::Reverse && cx != Cx::Scalar {
 		let mut values = Vec::new();
-		for e in exprs { values.extend(interp.eval_list(e)?); }
+		IntoIterator::into_iter(exprs).try_for_each(|e| -> PResult<()> { values.extend(interp.eval_list(e)?);
+			Ok(())
+		})?;
 		if cx == Cx::Void { return Ok(Ret::One(Value::Undef)); }
 		values.reverse();
 		return Ok(Ret::Many(values));
@@ -163,13 +165,14 @@ pub(super) fn concat(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 		(exprs, None, "reverse")
 	};
 	let mut args = Vec::new();
-	for e in list {
+	IntoIterator::into_iter(list).try_for_each(|e| -> PResult<()> {
 		if matches!(&group_inner(e).kind, ExprKind::Variable(Sigil::Scalar, _) | ExprKind::Deref(Sigil::Scalar, _)) {
 			args.push((scalar_input(interp, e)?, Some(e)));
 		} else {
 			args.extend(interp.eval_list(e)?.into_iter().map(|v| (ScalarInput::Owned(v), None)));
 		}
-	}
+		Ok(())
+	})?;
 	let bytes = interp.hints().bytes;
 	let join_bytes = bytes && (b == Builtin::Join || args.len() > 1);
 	let mut separator = if let Some((sep, expr)) = sep {
@@ -188,13 +191,14 @@ pub(super) fn concat(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 			let first = first.into_value(interp)?;
 			let mut result = stringify(interp, first, expr, op, false)?;
 			if join_bytes { result.utf8 = false; }
-			for (v, expr) in iter {
+			IntoIterator::into_iter(iter).try_for_each(|(v, expr)| -> PResult<()> {
 				if b == Builtin::Join { result.push(&separator); }
 				let v = v.into_value(interp)?;
 				let mut s = stringify(interp, v, expr, op, false)?;
 				if join_bytes { s.utf8 = false; }
 				result.push(&s);
-			}
+				Ok(())
+			})?;
 			result
 		} else {
 			PStr::default()
@@ -204,13 +208,17 @@ pub(super) fn concat(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 		if result.utf8 && !bytes {
 			// Reverse each code point's bytes, then reverse the whole buffer.
 			let mut start = 0;
-			while start < result.bytes.len() {
+			omp_continuum::unfold(|| {
+				if !(start < result.bytes.len()) {
+					return Some(());
+				}
 				let lead = result.bytes[start];
 				let width = if lead == 0xff { 13 } else { (lead.leading_ones() as usize).max(1) };
 				let end = start + result.bytes[start + 1..].iter().take(width - 1).take_while(|&&c| c & 0xc0 == 0x80).count() + 1;
 				result.bytes[start..end].reverse();
 				start = end;
-			}
+				None
+			});
 		}
 		result.bytes.reverse();
 	}
@@ -221,7 +229,8 @@ fn trim_slots<'a>(interp: &mut Interp<'_>, exprs: &'a [Expr]) -> PResult<Vec<(Sv
 	if exprs.is_empty() { return Ok(vec![(interp.topic(), None)]); }
 	let mut stack: Vec<_> = exprs.iter().rev().collect();
 	let mut slots = Vec::new();
-	while let Some(e) = stack.pop() {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match stack.pop() {
+		Some(e) => {
 		let e = group_inner(e);
 		match &e.kind {
 			ExprKind::List(list) => stack.extend(list.iter().rev()),
@@ -231,7 +240,10 @@ fn trim_slots<'a>(interp: &mut Interp<'_>, exprs: &'a [Expr]) -> PResult<Vec<(Sv
 			}
 			_ => slots.extend(interp.eval_aliases(e)?.into_iter().map(|sv| (sv, Some(e)))),
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok(slots)
 }
 
@@ -254,15 +266,20 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 	}
 	let name = if chomp { "chomp" } else { "chop" };
 	let mut pending: Vec<&Expr> = exprs.iter().collect();
-	while let Some(e) = pending.pop() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+		Some(e) => {
 		let what = match &group_inner(e).kind {
-			ExprKind::List(list) => { pending.extend(list); continue; }
+			ExprKind::List(list) => { pending.extend(list); return None; }
 			ExprKind::Int(_) | ExprKind::UInt(_) | ExprKind::Float(_) | ExprKind::String(_) | ExprKind::Version(_) => "constant item",
 			ExprKind::Quote(QuoteKind::String, parts) if parts.iter().all(|p| matches!(p, QuotePart::Literal(_))) => "constant item",
 			ExprKind::Quote(QuoteKind::String, _) => "string",
-			_ => continue,
+			_ => return None,
 		};
-		return Err(interp.die_msg(format!("Can't modify {what} in {name}")));
+		return Some(std::ops::ControlFlow::Break(Err(interp.die_msg(format!("Can't modify {what} in {name}")))));
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let slots = trim_slots(interp, exprs)?;
 	let bytes = interp.hints().bytes;
@@ -275,12 +292,12 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 	let op = match (chomp, is_scalar) {
 		(true, true) => "scalar chomp", (false, true) => "scalar chop", (true, false) => "chomp", (false, false) => "chop",
 	};
-	for (slot, expr) in slots {
+	IntoIterator::into_iter(slots).try_for_each(|(slot, expr)| -> PResult<()> {
 		let v = interp.read_sv(&slot)?;
 		if v.is_undef() {
 			warn_undef(interp, expr, op, exprs.is_empty());
 			last = Value::Str(PStr::default());
-			continue;
+			return Ok(());
 		}
 		let mut s = stringify(interp, v, expr, op, false)?;
 		let cut = if let Some(sep) = sep.as_deref() {
@@ -312,7 +329,12 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 		} else {
 			if bytes { s.utf8 = false; }
 			let mut at = s.bytes.len() - 1;
-			if s.utf8 { while at > 0 && s.bytes[at] & 0xc0 == 0x80 { at -= 1; } }
+			if s.utf8 { omp_continuum::unfold(|| {
+				if !(at > 0 && s.bytes[at] & 0xc0 == 0x80) {
+					return Some(());
+				} at -= 1;
+				None
+			}); }
 			last = Value::Str(PStr::new(s.bytes[at..].to_vec(), s.utf8));
 			Some((at, 1))
 		};
@@ -321,7 +343,8 @@ pub(super) fn trim(interp: &mut Interp<'_>, call: &Call, chomp: bool) -> PResult
 			s.bytes.truncate(at);
 			interp.write_sv(&slot, Value::Str(s))?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(if chomp { Num::UInt(removed as u64).into_value() } else { last })
 }
 

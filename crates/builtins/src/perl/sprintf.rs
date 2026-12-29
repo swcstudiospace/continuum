@@ -52,13 +52,17 @@ enum Parse {
 fn digits(bytes: &[u8], i: &mut usize) -> Result<Option<usize>, String> {
 	let start = *i;
 	let mut n = 0usize;
-	while let Some(digit @ b'0'..=b'9') = bytes.get(*i) {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match bytes.get(*i) {
+		Some(digit @ b'0'..=b'9') => {
 		n = n.checked_mul(10)
 			.and_then(|n| n.checked_add(usize::from(digit - b'0')))
 			.filter(|&n| n < i64::MAX as usize)
 			.ok_or_else(|| OVERFLOW.to_owned())?;
 		*i += 1;
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok((*i != start).then_some(n))
 }
 
@@ -75,17 +79,18 @@ fn parse(bytes: &[u8], mut i: usize) -> Result<Parse, String> {
 		None
 	};
 	let mut flags = Flags::default();
-	loop {
+	omp_continuum::unfold(|| {
 		match bytes.get(i) {
 			Some(b'+') => flags.plus = true,
 			Some(b' ') => flags.space = true,
 			Some(b'-') => flags.left = true,
 			Some(b'0') => flags.zero = true,
 			Some(b'#') => flags.alternate = true,
-			_ => break,
+			_ => return Some(()),
 		}
 		i += 1;
-	}
+		None
+	});
 	let mut separator = None;
 	let mut width = None;
 	if bytes.get(i) == Some(&b'v') {
@@ -106,10 +111,14 @@ fn parse(bytes: &[u8], mut i: usize) -> Result<Parse, String> {
 	}
 	if width.is_none() {
 		if separator.is_some() {
-			while bytes.get(i) == Some(&b'0') {
+			omp_continuum::unfold(|| {
+				if !(bytes.get(i) == Some(&b'0')) {
+					return Some(());
+				}
 				flags.zero = true;
 				i += 1;
-			}
+				None
+			});
 		}
 		width = if bytes.get(i) == Some(&b'*') && separator.is_some() {
 			i += 1;
@@ -245,7 +254,7 @@ fn number(value: &Value, cx: &mut dyn Stringify) -> Num {
 /// Quotes a Perl scalar's contents as used in numeric-conversion diagnostics.
 pub(super) fn escaped(s: &PStr) -> String {
 	let mut out = String::new();
-	for mut c in s.chars() {
+	let _ = s.chars().try_for_each(|mut c| {
 		let start = out.len();
 		if c >= 128 && s.utf8 {
 			let _ = write!(out, "\\x{{{c:x}}}");
@@ -271,9 +280,10 @@ pub(super) fn escaped(s: &PStr) -> String {
 		if out.len() > 56 {
 			out.truncate(start);
 			out.push_str("...");
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	out
 }
 
@@ -283,13 +293,13 @@ fn invalid_warning(fragment: &[u8]) -> String {
 		warning.push_str("end of string");
 	} else {
 		warning.push('"');
-		for &b in fragment {
+		IntoIterator::into_iter(fragment).for_each(|&b| {
 			if (b' '..=b'~').contains(&b) {
 				warning.push(b as char);
 			} else {
 				let _ = write!(warning, "\\{b:03o}");
 			}
-		}
+		});
 		warning.push('"');
 	}
 	warning
@@ -421,14 +431,15 @@ impl Output<'_> {
 		let mut scratch = [0; 64];
 		let mut start = scratch.len();
 		if number != 0 || self.precision != Some(0) {
-			loop {
+			omp_continuum::unfold(|| {
 				start -= 1;
 				scratch[start] = alphabet[(number % base) as usize];
 				number /= base;
 				if number == 0 {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 		let bytes = &scratch[start..];
 		let mut zeros = self.precision.unwrap_or(0).saturating_sub(bytes.len());
@@ -584,9 +595,9 @@ fn hex_float(n: f64, precision: Option<usize>, alternate: bool, upper: bool) -> 
 	if digits != 0 || alternate {
 		s.push('.');
 	}
-	for i in (0..digits).rev() {
+	(0..digits).rev().for_each(|i| {
 		s.push(table[((value >> (4 * i)) & 15) as usize] as char);
-	}
+	});
 	if let Some(precision) = precision {
 		append_zeroes(&mut s, precision - digits)?;
 	} else if digits != 0 {
@@ -617,7 +628,8 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 	let (mut counted, mut char_count, mut was_utf8) = (0, 0, fmt_utf8);
 	let mut args = Arguments { values: args, current: 0, explicit: false, missing: false };
 	let mut literal = 0;
-	while let Some(offset) = fmt.bytes[literal..].iter().position(|&b| b == b'%') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match fmt.bytes[literal..].iter().position(|&b| b == b'%') {
+		Some(offset) => {
 		let percent = literal + offset;
 		append(&mut out, &fmt.bytes[literal..percent], fmt_utf8);
 		let (conversion, end) = match parse(&fmt.bytes, percent + 1)? {
@@ -627,7 +639,7 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 				args.explicit = true; // an unrecognized conversion suppresses the excess-argument warning
 				out.bytes.push(b'%');
 				literal = percent + 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		};
 		literal = end;
@@ -645,7 +657,7 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 		if kind == b'n' {
 			let index = args.take(index);
 			if args.values.get(index).is_none() {
-				return Err("Missing argument for %n in sprintf".into());
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("Missing argument for %n in sprintf".into()))));
 			}
 			if out.utf8 != was_utf8 {
 				char_count = out.char_len();
@@ -657,7 +669,7 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 			}
 			counted = out.bytes.len();
 			cx.store_count(index, char_count);
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let value = if kind != b'%' { args.get(index, kind != b'p', cx) } else { None };
 		if args.missing {
@@ -667,7 +679,10 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 		if conversion.separator.is_some() {
 			let s = value.as_deref().and_then(|v| cx.vector(v)).unwrap_or_else(|| string(value, cx, bytes));
 			let mut at = 0;
-			while at < s.bytes.len() {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+				if !(at < s.bytes.len()) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let first = at == 0;
 				let cp = if s.utf8 {
 					let (cp, n, malformed) = sprintf_char(&s.bytes[at..]);
@@ -688,7 +703,8 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 					}
 				}
 				output.integer(kind, Size::Default, Num::UInt(cp))?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		} else {
 			match kind {
 				b'%' => {
@@ -707,6 +723,11 @@ pub(super) fn sprintf(fmt: &PStr, args: &[Value], cx: &mut dyn Stringify) -> Res
 				},
 			}
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	append(&mut out, &fmt.bytes[literal..], fmt_utf8);
 	if !args.explicit && args.current < args.values.len() {

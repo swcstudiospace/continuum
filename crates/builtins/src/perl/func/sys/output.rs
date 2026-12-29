@@ -83,11 +83,14 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 	let field = if vals.len() > 1 { interp.output_field_sep() } else { None };
 	let record = record_separator(interp, b);
 	if !check_writable(interp, &io, b.name()) { return Ok(one(Value::Undef)); }
-	for (i, val) in single.into_iter().chain(vals).enumerate() {
-		if i != 0 && let Some(s) = &field && !write(interp, &io, s, b.name())? { return Ok(one(Value::Undef)); }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(single.into_iter().chain(vals).enumerate(), |(i, val)| -> PResult<std::ops::ControlFlow<_>> {
+		if i != 0 && let Some(s) = &field && !write(interp, &io, s, b.name())? { return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Undef)))); }
 		if val.is_undef() { warn_on(interp, "uninitialized", || format!("Use of uninitialized value in {}", b.name())); }
 		let s = if let Value::Str(s) = val { s } else { interp.stringify(&val)? };
-		if !write(interp, &io, &s, b.name())? { return Ok(one(Value::Undef)); }
+		if !write(interp, &io, &s, b.name())? { return Ok(std::ops::ControlFlow::Break(Ok(one(Value::Undef)))); }
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	if let Some(s) = &record && !write(interp, &io, s, b.name())? { return Ok(one(Value::Undef)); }
 	Ok(super::yes())
@@ -144,7 +147,7 @@ fn select(interp: &mut Interp<'_>, call: &Call, cx: Cx) -> PResult<Ret> {
 		},
 		[r, w, e, timeout] => {
 			let mut sets = Vec::with_capacity(3);
-			for expr in [r, w, e] {
+			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter([r, w, e]), |expr| -> PResult<std::ops::ControlFlow<_>> {
 				let (dest, val) = if matches!(expr.kind, ExprKind::Variable(..) | ExprKind::Deref(..) | ExprKind::Select(..) | ExprKind::Group(..)) {
 					let sv = interp.eval_lvalue(expr)?;
 					let val = interp.read_sv(&sv)?;
@@ -156,9 +159,12 @@ fn select(interp: &mut Interp<'_>, call: &Call, cx: Cx) -> PResult<Ret> {
 					Some(s.bytes)
 				};
 				if mask.as_ref().is_some_and(|bytes| !bytes.is_empty()) && dest.is_none() {
-					return Err(interp.die_msg("Modification of a read-only value attempted"));
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				sets.push(DescriptorSet { mask, dest });
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return Err(interp.die_msg("Modification of a read-only value attempted"));
 			}
 			let timeout = scalar(interp, Some(timeout))?;
 			let wait = if timeout.is_undef() { None } else {
@@ -171,11 +177,12 @@ fn select(interp: &mut Interp<'_>, call: &Call, cx: Cx) -> PResult<Ret> {
 				Err(PollError::Io(e)) => { errno(interp, &e); -1 },
 			};
 			if ready >= 0 {
-				for set in sets {
+				IntoIterator::into_iter(sets).try_for_each(|set| -> PResult<()> {
 					if let (Some(bytes), Some(dest)) = (set.mask, set.dest) && !bytes.is_empty() {
 						interp.write_sv(&dest, Value::Str(PStr::new(bytes, false)))?;
 					}
-				}
+					Ok(())
+				})?;
 			}
 			if cx == Cx::List {
 				let remaining = wait.map_or(Value::Undef, |d| {
@@ -203,10 +210,13 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 		// fails with EBADF (as perl's select does) before any later bit costs memory or time.
 		let used = sets.iter().map(|s| s.mask.as_ref().and_then(|m| m.iter().rposition(|&b| b != 0)).map_or(0, |at| at + 1)).max().unwrap_or(0);
 		let mut registered = Vec::new();
-		for i in 0..used {
+		(0..used).try_for_each(|i| -> Result<(), PollError> {
 			let bytes: [u8; 3] = std::array::from_fn(|k| sets.get(k).and_then(|s| s.mask.as_ref()).and_then(|m| m.get(i)).copied().unwrap_or(0));
 			let mut bits = bytes[0] | bytes[1] | bytes[2];
-			while bits != 0 {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
+				if !(bits != 0) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let bit = bits.trailing_zeros();
 				bits &= bits - 1;
 				let flags = bytes.iter().zip(types).filter(|&(&byte, _)| byte & (1u8 << bit) != 0).fold(P::empty(), |acc, (_, flag)| acc | flag);
@@ -216,39 +226,44 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 					None => interp.host().paths().file(number).ok_or_else(super::bad_fd)?.try_borrow_as_fd()?.try_clone_to_owned()?,
 				};
 				registered.push((number, fd, flags));
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(())
+		})?;
 		let mut polls: Vec<_> = registered.iter().map(|(_, fd, flag)| {
 			use std::os::fd::AsFd as _;
 			PollFd::new(fd.as_fd(), *flag)
 		}).collect();
 		let start = Instant::now();
-		loop {
-			if interp.is_cancelled() { return Err(Flow::Cancelled.into()); }
-			if interp.poll_alarm()? { return Err(io::Error::from_raw_os_error(libc::EINTR).into()); }
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, PollError> {
+			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled.into())))); }
+			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(libc::EINTR).into())))); }
 			let remaining = timeout.map_or(Duration::MAX, |d| d.saturating_sub(start.elapsed()));
 			let millis = remaining.as_millis().saturating_add(u128::from(remaining.subsec_nanos() % 1_000_000 != 0)).min(40) as u16;
 			match nix::poll::poll(&mut polls, PollTimeout::from(millis)) {
-				Ok(0) if !remaining.is_zero() && timeout.is_none_or(|d| start.elapsed() < d) => continue,
-				Ok(_) => break,
-				Err(nix::errno::Errno::EINTR) => continue,
-				Err(e) => return Err(io::Error::from_raw_os_error(e as i32).into()),
+				Ok(0) if !remaining.is_zero() && timeout.is_none_or(|d| start.elapsed() < d) => Ok(std::ops::ControlFlow::Continue(())),
+				Ok(_) => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+				Err(nix::errno::Errno::EINTR) => Ok(std::ops::ControlFlow::Continue(())),
+				Err(e) => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(e as i32).into())))),
 			}
-		}
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if polls.iter().any(|p| p.revents().is_some_and(|e| e.contains(P::POLLNVAL))) { return Err(super::bad_fd().into()); }
-		for set in sets.iter_mut() { if let Some(bytes) = &mut set.mask { bytes.fill(0); } }
+		sets.iter_mut().for_each(|set| { if let Some(bytes) = &mut set.mask { bytes.fill(0); } });
 		let mut count = 0;
-		for ((fd, _, requested), state) in registered.iter().zip(&polls) {
+		registered.iter().zip(&polls).for_each(|((fd, _, requested), state)| {
 			let events = state.revents().unwrap_or_else(P::empty);
-			for ((mask, flag), additional) in sets.iter_mut().zip(types).zip([P::POLLHUP | P::POLLERR, P::POLLERR, P::empty()]) {
+			sets.iter_mut().zip(types).zip([P::POLLHUP | P::POLLERR, P::POLLERR, P::empty()]).for_each(|((mask, flag), additional)| {
 				if requested.contains(flag) && events.intersects(flag | additional)
 					&& let Some(byte) = mask.mask.as_mut().and_then(|set| set.get_mut(*fd as usize / 8))
 				{
 					*byte |= 1 << (*fd % 8);
 					count += 1;
 				}
-			}
-		}
+			});
+		});
 		Ok(count)
 	}
 	#[cfg(not(unix))]
@@ -257,12 +272,13 @@ fn poll(interp: &mut Interp<'_>, sets: &mut [DescriptorSet], timeout: Option<Dur
 			return Err(io::Error::from(io::ErrorKind::Unsupported).into());
 		}
 		let start = Instant::now();
-		loop {
-			if interp.is_cancelled() { return Err(Flow::Cancelled.into()); }
-			if interp.poll_alarm()? { return Err(io::Error::from_raw_os_error(libc::EINTR).into()); }
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PollError> {
+			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled.into()))); }
+			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(libc::EINTR).into()))); }
 			let remaining = timeout.map_or(Duration::MAX, |d| d.saturating_sub(start.elapsed()));
-			if remaining.is_zero() { return Ok(0); }
+			if remaining.is_zero() { return Ok(std::ops::ControlFlow::Break(Ok(0))); }
 			std::thread::sleep(remaining.min(Duration::from_millis(40)));
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }

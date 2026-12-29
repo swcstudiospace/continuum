@@ -18,9 +18,9 @@ pub(super) fn install(i: &mut Interp<'_>, module: &str) {
 	define(i, module, &[("new", new), ("parse", new), ("declare", declare), ("qv", qv),
 		("is_lax", is_lax), ("is_strict", is_strict), ("normal", normal), ("numify", numify),
 		("stringify", stringify), ("is_alpha", is_alpha), ("is_qv", is_qv), ("vcmp", compare), ("vbool", vbool)]);
-	for (op, method) in [("\"\"", "stringify"), ("0+", "numify"), ("<=>", "vcmp"), ("cmp", "vcmp"), ("bool", "vbool")] {
+	IntoIterator::into_iter([("\"\"", "stringify"), ("0+", "numify"), ("<=>", "vcmp"), ("cmp", "vcmp"), ("bool", "vbool")]).for_each(|(op, method)| {
 		i.set_overload("version", op, Value::str(method));
-	}
+	});
 	i.set_overload("version", "fallback", Value::Int(1));
 }
 
@@ -28,12 +28,15 @@ pub(super) fn install(i: &mut Interp<'_>, module: &str) {
 pub(super) fn import(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let pkg = i.package();
 	let requested = if a.len() <= 1 { vec!["qv".to_owned()] } else { (1..a.len()).map(|n| text(&a, n)).collect() };
-	for symbol in requested {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(requested).try_for_each(|symbol| {
 		if !matches!(symbol.as_str(), "qv" | "declare" | "is_lax" | "is_strict" | "VERSION") {
-			return Err(i.die_msg(format!("\"{symbol}\" is not exported by the version module")));
+			return std::ops::ControlFlow::Break(Err(i.die_msg(format!("\"{symbol}\" is not exported by the version module"))));
 		}
 		let source = if symbol == "VERSION" { "UNIVERSAL::VERSION".to_owned() } else { format!("version::{symbol}") };
 		alias(i, &source, &format!("{pkg}::{symbol}"), b'&');
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
@@ -64,34 +67,38 @@ impl Version {
 		components.push(s[at..at + integer].to_owned());
 		at += integer;
 		let mut dots = 0;
-		loop {
+		match omp_continuum::unfold(|| {
 			match b.get(at) {
 				Some(b'.') => {
 					let n = digits(at + 1);
 					if n == 0 {
 						let next = b.get(at + 1);
-						if alpha { return Err("misplaced underscore"); }
-						if dots == 0 && !prefixed && next.is_none_or(u8::is_ascii_whitespace) { at += 1; dots += 1; break; }
-						if dots > 0 || prefixed { return Err(if next.is_none_or(u8::is_ascii_whitespace) { "trailing decimal" } else { "non-numeric data" }); }
-						return Err("fractional part required");
+						if alpha { return Some(std::ops::ControlFlow::Break(Err("misplaced underscore"))); }
+						if dots == 0 && !prefixed && next.is_none_or(u8::is_ascii_whitespace) { at += 1; dots += 1; return Some(std::ops::ControlFlow::Continue(())); }
+						if dots > 0 || prefixed { return Some(std::ops::ControlFlow::Break(Err(if next.is_none_or(u8::is_ascii_whitespace) { "trailing decimal" } else { "non-numeric data" }))); }
+						return Some(std::ops::ControlFlow::Break(Err("fractional part required")));
 					}
-					if alpha { return Err("misplaced underscore"); }
+					if alpha { return Some(std::ops::ControlFlow::Break(Err("misplaced underscore"))); }
 					components.push(s[at + 1..at + 1 + n].to_owned());
 					at += 1 + n;
 					dots += 1;
 				},
 				Some(b'_') => {
-					if alpha { return Err("multiple underscores"); }
+					if alpha { return Some(std::ops::ControlFlow::Break(Err("multiple underscores"))); }
 					let n = digits(at + 1);
-					if n == 0 { return Err("misplaced underscore"); }
-					if dots == 0 { return Err(if prefixed { "non-numeric data" } else { "alpha without decimal" }); }
+					if n == 0 { return Some(std::ops::ControlFlow::Break(Err("misplaced underscore"))); }
+					if dots == 0 { return Some(std::ops::ControlFlow::Break(Err(if prefixed { "non-numeric data" } else { "alpha without decimal" }))); }
 					alpha = true;
 					if let Some(last) = components.last_mut() { last.push_str(&s[at + 1..at + 1 + n]); }
 					at += 1 + n;
 				},
-				_ => break,
+				_ => return Some(std::ops::ControlFlow::Continue(())),
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if at < b.len() { return Err("non-numeric data"); }
 		let dotted = forced || prefixed || dots > 1;
 		let number = |text: &str| text.parse::<u32>().unwrap_or(u32::MAX);
@@ -99,23 +106,23 @@ impl Version {
 		if dotted {
 			parts.extend(components[1..].iter().map(|c| number(c)));
 		} else if let Some(fraction) = components.get(1) {
-			for chunk in fraction.as_bytes().chunks(3) {
+			fraction.as_bytes().chunks(3).for_each(|chunk| {
 				let text = std::str::from_utf8(chunk).unwrap_or("0");
 				parts.push(number(text) * 10_u32.pow(3 - chunk.len() as u32));
-			}
+			});
 		}
 		let original = if forced && !prefixed && dots == 1 { format!("v{s}") } else { s.to_owned() };
 		Ok(Self { original, parts, dotted, alpha })
 	}
 	fn normal(&self) -> String {
 		let mut z = format!("v{}", self.parts[0]);
-		for index in 1..self.parts.len().max(3) { z.push_str(&format!(".{}", self.parts.get(index).copied().unwrap_or(0))); }
+		(1..self.parts.len().max(3)).for_each(|index| { z.push_str(&format!(".{}", self.parts.get(index).copied().unwrap_or(0))); });
 		z
 	}
 	fn numify(&self) -> String {
 		let mut z = format!("{}.", self.parts[0]);
 		let n = self.parts.len().max(if self.dotted { 3 } else { 2 });
-		for index in 1..n { z.push_str(&format!("{:03}", self.parts.get(index).copied().unwrap_or(0))); }
+		(1..n).for_each(|index| { z.push_str(&format!("{:03}", self.parts.get(index).copied().unwrap_or(0))); });
 		z
 	}
 }
@@ -128,10 +135,10 @@ fn parse_pstr(s: &PStr, forced: bool) -> Result<Version, &'static str> {
 	if direct.is_err() && s.chars().any(|ch| ch < 0x20 && !matches!(ch, 9..=13)) {
 		use std::fmt::Write as _;
 		let mut dotted = String::from("v");
-		for (n, ch) in s.chars().enumerate() {
+		s.chars().enumerate().for_each(|(n, ch)| {
 			if n != 0 { dotted.push('.'); }
 			let _ = write!(dotted, "{ch}");
-		}
+		});
 		Version::read(&dotted, true)
 	} else { direct }
 }
@@ -193,10 +200,14 @@ fn alpha_part(s: &[u8], at: usize) -> Option<usize> {
 /// Consumes `(.DIGITS)*` greedily, returning the end and the count.
 fn dotted_parts(s: &[u8], mut at: usize) -> (usize, usize) {
 	let mut count = 0;
-	while s.get(at) == Some(&b'.') && digit_run(s, at + 1) > 0 {
+	omp_continuum::unfold(|| {
+		if !(s.get(at) == Some(&b'.') && digit_run(s, at + 1) > 0) {
+			return Some(());
+		}
 		at += 1 + digit_run(s, at + 1);
 		count += 1;
-	}
+		None
+	});
 	(at, count)
 }
 /// version::regex's LAX: `undef`, a lax decimal, or a lax dotted-decimal version.
@@ -231,11 +242,17 @@ fn strict(s: &[u8]) -> bool {
 	if s.first() == Some(&b'v') {
 		let Some(mut at) = strict_integer(1) else { return false };
 		let mut count = 0;
-		while s.get(at) == Some(&b'.') {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(s.get(at) == Some(&b'.')) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let n = digit_run(s, at + 1);
-			if !(1..=3).contains(&n) { return false; }
+			if !(1..=3).contains(&n) { return Some(std::ops::ControlFlow::Break(false)); }
 			at += 1 + n;
 			count += 1;
+			None
+		}) {
+			return value;
 		}
 		return count >= 2 && at == s.len();
 	}
@@ -261,20 +278,22 @@ fn compare(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 
 /// Install dynamically queried Unicode name aliases.
 pub(super) fn charnames_import(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for n in 1..a.len() {
-		if text(&a, n) != ":alias" { continue; }
+	(1..a.len()).try_for_each(|n| -> PResult<()> {
+		if text(&a, n) != ":alias" { return Ok(()); }
 		if let Value::Ref(Ref::Hash(aliases)) = arg(&a, n + 1) {
 			let saved = i.hv("charnames::aliases");
-			for (name, sv) in aliases.entries().iter() {
+			aliases.entries().iter().try_for_each(|(name, sv)| -> PResult<()> {
 				let value = sv.get();
 				let cp = match &value {
 					Value::Int(_) | Value::UInt(_) => u32::try_from(value.to_u64()).ok(),
 					_ => lookup(i, &value.to_pstr().to_string_lossy()),
 				}.ok_or_else(|| i.die_msg(format!("Unknown charname '{}'", value.to_pstr().to_string_lossy())))?;
 				saved.entries_mut().insert(name.clone(), new_sv(Value::Int(cp.into())));
-			}
+				Ok(())
+			})?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(Ret::empty())
 }
 fn lookup(i: &mut Interp<'_>, name: &str) -> Option<u32> {

@@ -93,7 +93,7 @@ pub(in crate::perl) fn known(text: &[u8]) -> bool {
 pub(in crate::perl) fn wildcard(property: &Property, mut matches: impl FnMut(&str) -> bool) -> Option<Resolved> {
 	let mut hit = false;
 	let mut ranges = Vec::new();
-	for value in property.values {
+	IntoIterator::into_iter(property.values).for_each(|value| {
 		let accepted = value.names.iter().any(|name| {
 			if matches(name) { return true; }
 			if property.kind == Kind::Numeric { return false; }
@@ -104,7 +104,7 @@ pub(in crate::perl) fn wildcard(property: &Property, mut matches: impl FnMut(&st
 			hit = true;
 			ranges = union(&ranges, &set_ranges(value.set));
 		}
-	}
+	});
 	hit.then_some(Resolved { ranges, deprecated: None })
 }
 
@@ -225,13 +225,16 @@ impl Number {
 fn number(text: &[u8]) -> Option<Number> {
 	let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
 	let mut s = Vec::with_capacity(text.len());
-	for (i, &b) in text.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = text.iter().enumerate().try_for_each(|(i, &b)| {
 		if b.is_ascii_whitespace() {
 			let before = if i == 0 { None } else { text.get(i - 1) };
-			if word(before) && word(text.get(i + 1)) { return None; }
-			continue;
+			if word(before) && word(text.get(i + 1)) { return std::ops::ControlFlow::Break(None); }
+			return std::ops::ControlFlow::Continue(());
 		}
 		s.push(b);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let mut i = 0;
 	let negative = match s.first() {
@@ -241,12 +244,16 @@ fn number(text: &[u8]) -> Option<Number> {
 	};
 	let digits = |s: &[u8], i: &mut usize| -> Option<String> {
 		let mut out = String::new();
-		while let Some(&b) = s.get(*i) {
+		omp_continuum::unfold(|| match s.get(*i) {
+			Some(&b) => {
 			if b.is_ascii_digit() { out.push(char::from(b)); }
 			else if b == b'_' && !out.is_empty() && s.get(*i + 1).is_some_and(u8::is_ascii_digit) {}
-			else { break; }
+			else { return Some(()); }
 			*i += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		(!out.is_empty()).then_some(out)
 	};
 	let int = digits(&s, &mut i)?;
@@ -292,7 +299,12 @@ fn number(text: &[u8]) -> Option<Number> {
 fn gcd(mut a: i128, mut b: i128) -> i128 {
 	a = a.abs();
 	b = b.abs();
-	while b != 0 { (a, b) = (b, a % b); }
+	omp_continuum::unfold(|| {
+		if !(b != 0) {
+			return Some(());
+		} (a, b) = (b, a % b);
+		None
+	});
 	a.max(1)
 }
 
@@ -305,16 +317,16 @@ fn set_ranges(set: u16) -> Vec<(u32, u32)> {
 	};
 	let mut out = Vec::with_capacity(list.len() / 2 + 1);
 	if set & NEGATED == 0 {
-		for pair in list.chunks(2) {
+		list.chunks(2).for_each(|pair| {
 			let end = pair.get(1).map_or(MAX, |&e| e - 1);
 			out.push((pair[0], end));
-		}
+		});
 	} else {
 		let mut next = 0;
-		for pair in list.chunks(2) {
+		list.chunks(2).for_each(|pair| {
 			if pair[0] > next { out.push((next, pair[0] - 1)); }
 			next = pair.get(1).copied().unwrap_or(MAX + 1);
-		}
+		});
 		if next <= MAX { out.push((next, MAX)); }
 	}
 	out
@@ -325,11 +337,11 @@ pub(in crate::perl) fn union(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u3
 	let mut all: Vec<(u32, u32)> = a.iter().chain(b).copied().collect();
 	all.sort_unstable();
 	let mut out: Vec<(u32, u32)> = Vec::with_capacity(all.len());
-	for (lo, hi) in all {
+	IntoIterator::into_iter(all).for_each(|(lo, hi)| {
 		match out.last_mut() {
 			Some(last) if lo <= last.1.saturating_add(1) => last.1 = last.1.max(hi),
 			_ => out.push((lo, hi)),
 		}
-	}
+	});
 	out
 }

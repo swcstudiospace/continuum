@@ -42,17 +42,23 @@ impl<'s, 'h> Parser<'s, 'h> {
 
 	async fn expr_rest(&mut self, mut term: Expr, min: u8) -> ResultOf<Expr> {
 		if min <= P_ARROW { term = self.postfix(term).await?; }
-		loop {
+		// The term so far; each operator consumes it and hands the next round its result.
+		let mut pending = Some(term);
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
+			let mut term = pending.take().expect("every round hands its term on");
 			let token = self.peek();
 			let spelling = self.lex.text(&token);
-			if self.split_operator(&token, min) { continue; }
+			if self.split_operator(&token, min) {
+				pending = Some(term);
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
 			if min <= P_INC && matches!(spelling, b"++" | b"--") {
 				if matches!(&term.kind, ExprKind::Unary(Unary::PostInc | Unary::PostDec, _)) { return Err(self.error()); }
 				self.bump();
 				let op = if spelling == b"++" { Unary::PostInc } else { Unary::PostDec };
 				self.wrap_tree()?;
-				term = unary(token.location, op, term);
-				continue;
+				pending = Some(unary(token.location, op, term));
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if min <= P_TERNARY && spelling == b"?" {
 				self.bump();
@@ -60,29 +66,33 @@ impl<'s, 'h> Parser<'s, 'h> {
 				self.expect(b":")?;
 				let no = self.expr(P_TERNARY).await?;
 				self.wrap_tree()?;
-				term = node(token.location, ExprKind::Conditional(Box::new(term), Box::new(yes), Box::new(no)));
-				continue;
+				pending = Some(node(token.location, ExprKind::Conditional(Box::new(term), Box::new(yes), Box::new(no))));
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if min <= P_COMMA && matches!(spelling, b"," | b"=>") {
 				let location = term.location.clone();
 				let mut list = match term.kind { ExprKind::List(list) => list, _ => vec![term] };
 				let mut trailing = false;
-				while matches!(self.spelling(), b"," | b"=>") {
+				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+					if !matches!(self.spelling(), b"," | b"=>") { return Ok(std::ops::ControlFlow::Break(())); }
 					self.bump();
 					trailing = !self.can_term();
 					if !trailing { list.push(self.expr(P_COMMA + 1).await?); }
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
+				.await?;
 				self.wrap_tree()?;
 				term = node(location, ExprKind::List(list));
 				// `substr $x, 0, 1, = $v`: after a trailing comma a list operator's arguments
 				// are complete, and the operator applies to the call.
-				if trailing && min == P_COMMA && infix(self.spelling()).is_some() { break; }
-				continue;
+				if trailing && min == P_COMMA && infix(self.spelling()).is_some() { return Ok(std::ops::ControlFlow::Break(term)); }
+				pending = Some(term);
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			if spelling == b"isa" && !self.features.isa { break; }
-			if !self.features.bitwise && matches!(spelling, b"&." | b"|." | b"^." | b"&.=" | b"|.=" | b"^.=") { break; }
-			let Some((op, prec, assoc)) = infix(spelling) else { break; };
-			if prec < min { break; }
+			if spelling == b"isa" && !self.features.isa { return Ok(std::ops::ControlFlow::Break(term)); }
+			if !self.features.bitwise && matches!(spelling, b"&." | b"|." | b"^." | b"&.=" | b"|.=" | b"^.=") { return Ok(std::ops::ControlFlow::Break(term)); }
+			let Some((op, prec, assoc)) = infix(spelling) else { return Ok(std::ops::ControlFlow::Break(term)); };
+			if prec < min { return Ok(std::ops::ControlFlow::Break(term)); }
 			self.bump();
 			let mut right = self.expr(prec + u8::from(assoc != Assoc::Right)).await?;
 			if let Binary::Bind(_) = op { self.bind_diagnostics(&term, &right, &token.location)?; }
@@ -94,30 +104,33 @@ impl<'s, 'h> Parser<'s, 'h> {
 			if assoc == Assoc::Chain {
 				let mut chain = Vec::new();
 				let mut op = op;
-				loop {
+				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 					let next = self.spelling();
-					let Some((next_op, next_prec, next_assoc)) = infix(next) else { break; };
-					if next_prec != prec { break; }
+					let Some((next_op, next_prec, next_assoc)) = infix(next) else { return Ok(std::ops::ControlFlow::Break(())); };
+					if next_prec != prec { return Ok(std::ops::ControlFlow::Break(())); }
 					if next_assoc != Assoc::Chain { return Err(self.error()); }
 					self.bump();
-					chain.push((op, right));
+					let operand = self.expr(prec + 1).await?;
+					chain.push((op, std::mem::replace(&mut right, operand)));
 					op = next_op;
-					right = self.expr(prec + 1).await?;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
+				.await?;
 				if !chain.is_empty() {
 					chain.push((op, right));
 					self.wrap_tree()?;
-					term = node(token.location, ExprKind::CompareChain(Box::new(term), chain));
-					continue;
+					pending = Some(node(token.location, ExprKind::CompareChain(Box::new(term), chain)));
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			if assoc == Assoc::None && infix(self.spelling()).is_some_and(|(_, next_prec, _)| next_prec == prec) {
 				return Err(self.error());
 			}
 			self.wrap_tree()?;
-			term = node(token.location, ExprKind::Binary(op, Box::new(term), Box::new(right)));
-		}
-		Ok(term)
+			pending = Some(node(token.location, ExprKind::Binary(op, Box::new(term), Box::new(right))));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	fn split_operator(&mut self, token: &Token, min: u8) -> bool {
@@ -200,11 +213,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 					self.queue_error(token.start, token.end + 1, token.location.clone(), &format!("No digits found for {base} literal"));
 					ExprKind::Int(0)
 				} else {
-					for problem in hex_float_problems(spelling) {
+					IntoIterator::into_iter(hex_float_problems(spelling)).try_for_each(|problem| -> ResultOf<()> {
 						let text = format!("Hexadecimal float: {problem} at {} line {}.\n", token.location.file, token.location.line);
 						self.hooks.compile_warning("overflow", false, text)
 							.map_err(|_| self.fatal(token.location.clone(), format!("Hexadecimal float: {problem}")))?;
-					}
+						Ok(())
+					})?;
 					parse_number(spelling).ok_or_else(|| self.error_at(&token))?
 				}
 			}
@@ -438,10 +452,14 @@ impl<'s, 'h> Parser<'s, 'h> {
 		} else {
 			// `my \$x`, `my \\$x`: each backslash takes a reference to the declared variable.
 			let mut references = Vec::new();
-			while let Some(reference) = self.eat(b"\\") {
+			omp_continuum::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> { match self.eat(b"\\") {
+				Some(reference) => {
 				if references.is_empty() { self.declared_reference(reference.location.clone())?; }
 				references.push(reference.location);
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			} })?;
 			// `my \($x, @y)` declares a list of references.
 			let operand = if !references.is_empty() && self.at(b"(") { self.delimited_list(b"(", b")", true).await? } else { self.variable(false).await? };
 			// `my \$x ** 1`: `**` binds tighter than the backslash, so the declarator applies to it.
@@ -486,7 +504,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let mut names = Vec::new();
 			declared_scalars(&target, &mut names);
 			if let Some(scope) = self.symbols.typed.last_mut() {
-				for name in names { scope.insert(name, class.clone()); }
+				IntoIterator::into_iter(names).for_each(|name| { scope.insert(name, class.clone()); });
 			}
 		}
 		let decl = node(location, ExprKind::Declare(kind, class, Box::new(target), attrs));
@@ -591,11 +609,11 @@ impl<'s, 'h> Parser<'s, 'h> {
 		});
 		// Wrong argument kinds are queued (yyerror), ahead of any count error.
 		if let (Some(proto), Some(_)) = (&proto, shape) {
-			for (index, expected, actual) in check_reference_arguments(&proto.bytes, args.as_mut(), slot.is_some()) {
+			IntoIterator::into_iter(check_reference_arguments(&proto.bytes, args.as_mut(), slot.is_some())).for_each(|(index, expected, actual)| {
 				let shown = if name.contains("::") || self.lexical_prototype(&name).is_some() { name.to_string() } else { format!("{}::{name}", self.pkg) };
 				let error = self.argument_error(format!("Type of arg {index} to {shown} must be {expected} (not {actual})"), parens);
 				self.queued.push(error);
-			}
+			});
 		}
 		if problem.is_some() || proto.is_some() && shape.is_none() {
 			let qualified;
@@ -730,7 +748,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let items: Vec<&Expr> = match &args.kind { ExprKind::List(items) => items.iter().collect(), _ => vec![args] };
 			let operation = items.iter().find_map(|item| {
 				let mut item = *item;
-				while let ExprKind::Group(inner) = &item.kind { item = inner; }
+				omp_continuum::unfold(|| match &item.kind {
+					ExprKind::Group(inner) => { item = inner;
+					None
+				}
+					_ => Some(()),
+				});
 				if let ExprKind::Binary(Binary::Bind(false), _, right) = &item.kind { item = right; }
 				match &item.kind {
 					ExprKind::Regex(RegexExpr { kind: RegexKind::Transliterate(_), .. }) => Some("transliteration (tr///)"),
@@ -818,10 +841,14 @@ impl<'s, 'h> Parser<'s, 'h> {
 			at += 1;
 			at = sigil_name_start(src, at);
 		}
-		while src.get(at) == Some(&b'$') && is_deref(src, at + 1, self.lex.utf8) {
+		omp_continuum::unfold(|| {
+			if !(src.get(at) == Some(&b'$') && is_deref(src, at + 1, self.lex.utf8)) {
+				return Some(());
+			}
 			sigil = b'$';
 			at += 1;
-		}
+			None
+		});
 		if src.get(at) == Some(&b'{') {
 			let start = after_space(src, at + 1);
 			let end = variable_end(src, start, self.lex.utf8, sigil, true)?;
@@ -1075,8 +1102,10 @@ impl<'s, 'h> Parser<'s, 'h> {
 	}
 
 	/// Parse arrows, element selectors and slices immediately following a term.
-	pub(super) async fn postfix(&mut self, mut base: Expr) -> ResultOf<Expr> {
-		loop {
+	pub(super) async fn postfix(&mut self, base: Expr) -> ResultOf<Expr> {
+		let mut pending = Some(base);
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<Expr>> {
+			let mut base = pending.take().expect("every round hands its term on");
 			let token = self.peek();
 			let text = self.lex.text(&token);
 			let slot = match &base.kind {
@@ -1098,9 +1127,13 @@ impl<'s, 'h> Parser<'s, 'h> {
 				let select = if matches!(base.kind, ExprKind::Group(_) | ExprKind::List(_)) { Select::ListSlice }
 				else { select_kind(slot.unwrap_or(Sigil::Scalar), text, indirect) };
 				base = self.select(base, select).await?;
-			} else { break; }
-		}
-		Ok(base)
+			} else {
+				return Ok(std::ops::ControlFlow::Break(base));
+			}
+			pending = Some(base);
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	/// Parse a balanced aggregate index following a term.
@@ -1131,10 +1164,8 @@ impl<'s, 'h> Parser<'s, 'h> {
 		if let Some((variable, class)) = self.typed_subscript(&base, select) {
 			let mut keys = Vec::new();
 			constant_keys(&index, &mut keys);
-			for key in keys {
-				if self.hooks.class_field(&class, &key) == Some(false) {
-					return Err(self.fatal(token.location, format!("No such class field \"{key}\" in variable ${variable} of type {class}")));
-				}
+			if let Some(key) = keys.iter().find(|key| self.hooks.class_field(&class, key) == Some(false)) {
+				return Err(self.fatal(token.location, format!("No such class field \"{key}\" in variable ${variable} of type {class}")));
 			}
 		}
 		Ok(node(token.location, ExprKind::Select(Box::new(base), select, Box::new(index))))
@@ -1144,7 +1175,12 @@ impl<'s, 'h> Parser<'s, 'h> {
 	/// cannot take an aggregate.
 	fn bind_diagnostics(&mut self, left: &Expr, right: &Expr, location: &Location) -> ResultOf<()> {
 		let mut target = left;
-		while let ExprKind::Group(inner) = &target.kind { target = inner; }
+		omp_continuum::unfold(|| match &target.kind {
+			ExprKind::Group(inner) => { target = inner;
+			None
+		}
+			_ => Some(()),
+		});
 		let (array, name) = match &target.kind {
 			ExprKind::Variable(Sigil::Array, name) => (true, Some(name)),
 			ExprKind::Variable(Sigil::Hash, name) => (false, Some(name)),
@@ -1348,7 +1384,12 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 		&& !modifiers.contains(&b'r')
 	{
 		let mut target = left;
-		while let ExprKind::Group(inner) = &target.kind { target = inner; }
+		omp_continuum::unfold(|| match &target.kind {
+			ExprKind::Group(inner) => { target = inner;
+			None
+		}
+			_ => Some(()),
+		});
 		let what = match &target.kind {
 			ExprKind::Variable(Sigil::Array, _) | ExprKind::Deref(Sigil::Array, _) => "array dereference",
 			ExprKind::Variable(Sigil::Hash, _) | ExprKind::Deref(Sigil::Hash, _) => "hash dereference",
@@ -1366,7 +1407,12 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 		};
 		if state_in_list { return Some("Initialization of state variables in list currently forbidden".into()); }
 		let mut target = left;
-		while let ExprKind::Group(inner) = &target.kind { target = inner; }
+		omp_continuum::unfold(|| match &target.kind {
+			ExprKind::Group(inner) => { target = inner;
+			None
+		}
+			_ => Some(()),
+		});
 		if let ExprKind::Conditional(_, yes, no) = &target.kind {
 			let list = |e: &Expr| matches!(&e.kind, ExprKind::Group(_) | ExprKind::List(_) | ExprKind::Variable(Sigil::Array | Sigil::Hash, _));
 			if list(yes) != list(no) { return Some("Assignment to both a list and a scalar".into()); }
@@ -1374,7 +1420,12 @@ fn unmodifiable_assignment(op: Binary, left: &Expr, right: &Expr) -> Option<Stri
 	}
 	if let Binary::AssignOp(compound) = op {
 		let mut target = left;
-		while let ExprKind::Group(inner) = &target.kind { target = inner; }
+		omp_continuum::unfold(|| match &target.kind {
+			ExprKind::Group(inner) => { target = inner;
+			None
+		}
+			_ => Some(()),
+		});
 		if let ExprKind::Variable(sigil @ (Sigil::Array | Sigil::Hash), _) | ExprKind::Deref(sigil @ (Sigil::Array | Sigil::Hash), _) = &target.kind {
 			let what = if *sigil == Sigil::Array { "array" } else { "hash" };
 			return Some(format!("Can't modify {what} dereference in {}", compound_description(compound)));
@@ -1460,10 +1511,12 @@ impl PrototypeShape {
 		// a trailing semicolon (`$;`) deliberately makes it a list operator.
 		if atoms.next_if_eq(&b';').is_some() { optional = true; }
 		let mut unary = false;
-		while let Some(atom) = atoms.next() {
+		// Breaks with a list prototype's arity, or with `None` once the atoms run out.
+		let list = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Option<Self>>> {
+			let Some(atom) = atoms.next() else { return Some(std::ops::ControlFlow::Break(None)) };
 			match atom {
-				b';' => { optional = true; unary = false; continue; }
-				b'@' | b'%' => return Some(Self { min, max: None, unary: false, block_first }),
+				b';' => { optional = true; unary = false; return Some(std::ops::ControlFlow::Continue(())); }
+				b'@' | b'%' => return Some(std::ops::ControlFlow::Break(Some(Self { min, max: None, unary: false, block_first }))),
 				b'_' => {
 					if atoms.peek().is_some_and(|&after| !matches!(after, b';' | b'@' | b'%')) { return None; }
 					optional = true;
@@ -1481,8 +1534,9 @@ impl PrototypeShape {
 			unary = max == 0 && atom != b'&';
 			max += 1;
 			if !optional { min += 1; }
-		}
-		Some(Self { min, max: Some(max), unary, block_first })
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
+		Some(list.unwrap_or(Self { min, max: Some(max), unary, block_first }))
 	}
 }
 
@@ -1491,10 +1545,14 @@ impl PrototypeShape {
 fn star_barewords(proto: &[u8], args: &mut Expr, block_slot: bool) {
 	let mut stars = Vec::new();
 	let mut atoms = proto.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';');
-	while let Some(atom) = atoms.next() {
+	omp_continuum::unfold(|| match atoms.next() {
+		Some(atom) => {
 		if atom == b'\\' && atoms.next() == Some(b'[') { atoms.find(|&atom| atom == b']'); }
 		stars.push(atom == b'*');
+		None
 	}
+		_ => Some(()),
+	});
 	let stars = stars.get(usize::from(block_slot)..).unwrap_or_default();
 	// A typeglob arrives as a reference to it (perlsub).
 	let stringify = |item: &mut Expr| match &item.kind {
@@ -1506,7 +1564,7 @@ fn star_barewords(proto: &[u8], args: &mut Expr, block_slot: bool) {
 		_ => {}
 	};
 	if let ExprKind::List(items) = &mut args.kind {
-		for (item, _) in items.iter_mut().zip(stars).filter(|(_, star)| **star) { stringify(item); }
+		items.iter_mut().zip(stars).filter(|(_, star)| **star).for_each(|(item, _)| { stringify(item); });
 	} else if stars.first() == Some(&true) {
 		stringify(args);
 	}
@@ -1525,9 +1583,10 @@ fn check_reference_arguments(proto: &[u8], args: Option<&mut Expr>, block_slot: 
 	let mut problems = Vec::new();
 	let mut atoms = proto.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';');
 	let mut index = 0;
-	while let Some(atom) = atoms.next() {
+	omp_continuum::unfold(|| match atoms.next() {
+		Some(atom) => {
 		index += 1;
-		if matches!(atom, b'@' | b'%') { break; }
+		if matches!(atom, b'@' | b'%') { return Some(()); }
 		let item = (index - usize::from(block_slot)).checked_sub(1);
 		if atom == b'&' {
 			if let Some(arg) = item.and_then(|i| items.get(i))
@@ -1536,16 +1595,16 @@ fn check_reference_arguments(proto: &[u8], args: Option<&mut Expr>, block_slot: 
 				let expected = if index == 1 { "block or sub {}" } else { "sub {}" };
 				problems.push((index, expected.to_owned(), actual));
 			}
-			continue;
+			return None;
 		}
-		if atom != b'\\' { continue; }
+		if atom != b'\\' { return None; }
 		let (allowed, bracketed): (Vec<u8>, bool) = match atoms.next() {
 			Some(b'[') => (atoms.by_ref().take_while(|&b| b != b']').collect(), true),
 			Some(class) => (vec![class], false),
-			None => break,
+			None => return Some(()),
 		};
-		let Some(arg) = item.and_then(|i| items.get_mut(i)) else { continue; };
-		let Some((kind, actual)) = argument_kind(&**arg) else { continue; };
+		let Some(arg) = item.and_then(|i| items.get_mut(i)) else { return None; };
+		let Some((kind, actual)) = argument_kind(&**arg) else { return None; };
 		let named = match &arg.kind {
 			ExprKind::Call(Call { target: CallTarget::Named(name, true), .. }) => Some(name.clone()),
 			_ => None,
@@ -1558,7 +1617,7 @@ fn check_reference_arguments(proto: &[u8], args: Option<&mut Expr>, block_slot: 
 			b'$' if !bracketed => kind != b'c',
 			class => kind == class,
 		});
-		if fits { continue; }
+		if fits { return None; }
 		let expected = match (bracketed, allowed.as_slice()) {
 			(false, [b'$']) => "scalar".to_owned(),
 			(false, [b'@']) => "array".to_owned(),
@@ -1568,7 +1627,10 @@ fn check_reference_arguments(proto: &[u8], args: Option<&mut Expr>, block_slot: 
 			(_, class) => format!("one of [{}]", String::from_utf8_lossy(class)),
 		};
 		problems.push((index, expected, actual));
+		None
 	}
+		_ => Some(()),
+	});
 	problems
 }
 
@@ -1627,7 +1689,7 @@ fn declared_scalars(target: &Expr, names: &mut Vec<Rc<str>>) {
 	match &target.kind {
 		ExprKind::Variable(Sigil::Scalar, name) => names.push(name.clone()),
 		ExprKind::Group(inner) | ExprKind::Unary(Unary::Reference, inner) => declared_scalars(inner, names),
-		ExprKind::List(items) => for item in items { declared_scalars(item, names); },
+		ExprKind::List(items) => IntoIterator::into_iter(items).for_each(|item| { declared_scalars(item, names); }),
 		_ => {}
 	}
 }
@@ -1637,7 +1699,7 @@ fn constant_keys(index: &Expr, keys: &mut Vec<String>) {
 	match &index.kind {
 		ExprKind::String(key) => keys.push(key.to_string_lossy().into_owned()),
 		ExprKind::Group(inner) => constant_keys(inner, keys),
-		ExprKind::List(items) => for item in items { constant_keys(item, keys); },
+		ExprKind::List(items) => IntoIterator::into_iter(items).for_each(|item| { constant_keys(item, keys); }),
 		_ => {}
 	}
 }

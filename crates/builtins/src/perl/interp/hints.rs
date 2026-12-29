@@ -87,12 +87,12 @@ impl Warnings {
 		];
 		let mut out = [0; 19];
 		if self.on == category_bits("all") { out.fill(0x55); }
-		for (n, &name) in ORDER.iter().enumerate() {
+		ORDER.iter().enumerate().for_each(|(n, &name)| {
 			let bit = category_bit(name);
 			let enabled = u8::from(self.on & bit != 0);
 			let fatal = u8::from(self.fatal & bit != 0);
 			out[n / 4] |= (enabled | (fatal << 1)) << (2 * (n % 4));
-		}
+		});
 		Some(PStr::from_bytes(&out))
 	}
 }
@@ -203,10 +203,10 @@ pub(in crate::perl) struct Hints {
 impl Hints {
 	pub(super) fn bitmask(&self, outer: bool) -> i64 {
 		let mut bits = if outer { 0x100 } else { 0 };
-		for (on, mask) in [
+		IntoIterator::into_iter([
 			(self.integer, 1), (self.strict_refs, 0x22), (self.strict_subs, 0x240),
 			(self.strict_vars, 0x480), (self.bytes, 8), (self.utf8, 0x800000),
-		] { if on { bits |= mask; } }
+		]).for_each(|(on, mask)| { if on { bits |= mask; } });
 		if self.features != Features::default() { bits |= 0x3c02_0100; }
 		bits
 	}
@@ -214,10 +214,10 @@ impl Hints {
 	pub(super) fn lexical_entries(&self) -> Vec<(String, super::Value)> {
 		let mut entries = Vec::new();
 		if self.features != Features::default() {
-			for name in ["say", "state", "switch", "fc", "signatures", "bitwise", "unicode_strings", "unicode_eval", "postderef_qq",
-				"current_sub", "evalbytes", "isa", "try", "indirect", "multidimensional", "bareword_filehandles", "refaliasing", "declared_refs"] {
+			IntoIterator::into_iter(["say", "state", "switch", "fc", "signatures", "bitwise", "unicode_strings", "unicode_eval", "postderef_qq",
+				"current_sub", "evalbytes", "isa", "try", "indirect", "multidimensional", "bareword_filehandles", "refaliasing", "declared_refs"]).for_each(|name| {
 				if self.features.enabled(name) { entries.push((format!("feature_{name}"), super::Value::Int(1))); }
-			}
+			});
 		}
 		if let Some((input, output)) = &self.open_layers {
 			entries.push(("open_IN".into(), super::Value::Str(input.clone())));

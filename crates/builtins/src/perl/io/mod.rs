@@ -614,7 +614,7 @@ impl Handle {
 		let mut slice = len.min(SYSREAD_SLICE);
 		if len != 0 { flush_prompt(self.prompt_output.as_ref()); }
 		let deadline = self.read_deadline.as_ref();
-		loop {
+		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let filled = out.len();
 			let target = filled + slice;
 			out.try_reserve_exact(slice).map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
@@ -628,14 +628,18 @@ impl Handle {
 			let n = match read {
 				Ok(n) => n,
 				Err(_) if filled != 0 => 0,
-				Err(e) => return Err(e),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(e)))),
 			};
 			out.truncate(filled + n);
 			if n < slice || out.len() >= len {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			slice = (len - out.len()).min(out.len());
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(PStr::new(out, false))
 	}
 
@@ -698,11 +702,15 @@ impl Handle {
 			if self.mode.read || self.shared_input.is_some() || self.input.unread() != 0 { self.before_write()?; }
 			if self.layers.crlf() {
 				let mut rest = bytes.as_ref();
-				while let Some(nl) = memchr::memchr(b'\n', rest) {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match memchr::memchr(b'\n', rest) {
+					Some(nl) => {
 					self.emit(&rest[..nl])?;
 					self.emit(b"\r\n")?;
 					rest = &rest[nl + 1..];
+					Ok(std::ops::ControlFlow::Continue(()))
 				}
+					_ => Ok(std::ops::ControlFlow::Break(())),
+				} })?;
 				self.emit(rest)?;
 			} else {
 				self.emit(&bytes)?;

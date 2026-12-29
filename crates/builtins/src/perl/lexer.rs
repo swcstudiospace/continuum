@@ -292,21 +292,26 @@ impl<'a> Lexer<'a> {
 	/// Skip ASCII whitespace and, if requested, comments before a quote delimiter.
 	pub fn quote_gap(&mut self, comments: bool) {
 		let mut spaced = false;
-		loop {
-			while self.source.get(self.pos).is_some_and(u8::is_ascii_whitespace) {
+		omp_continuum::unfold(|| {
+			omp_continuum::unfold(|| {
+				if !(self.source.get(self.pos).is_some_and(u8::is_ascii_whitespace)) {
+					return Some(());
+				}
 				self.advance(self.pos + 1);
 				spaced = true;
-			}
+				None
+			});
 			if comments && spaced && self.source.get(self.pos) == Some(&b'#') {
 				self.advance(line_end(self.source, self.pos));
 			} else {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	fn skip_trivia(&mut self) {
-		loop {
+		omp_continuum::unfold(|| {
 			let at_line_start = self.pos == 0 || self.pos == 3 && self.source.starts_with(b"\xef\xbb\xbf")
 				|| self.source.get(self.pos.wrapping_sub(1)) == Some(&b'\n');
 			match self.source.get(self.pos).copied() {
@@ -322,19 +327,24 @@ impl<'a> Lexer<'a> {
 				}
 				Some(b'=') if at_line_start && self.source.get(self.pos + 1).is_some_and(u8::is_ascii_alphabetic) => {
 					let mut end = self.pos;
-					while end < self.source.len() {
+					omp_continuum::unfold(|| {
+						if !(end < self.source.len()) {
+							return Some(());
+						}
 						let next = line_end(self.source, end);
 						let line = &self.source[end..next];
 						end = next;
 						if line.strip_prefix(b"=cut").and_then(|rest| rest.first()).is_some_and(u8::is_ascii_whitespace) {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					self.advance(end);
 				}
-				_ => break,
+				_ => return Some(()),
 			}
-		}
+			None
+		});
 	}
 
 	/// Find a matching delimiter, skipping nested paired delimiters and escaped units.
@@ -358,7 +368,9 @@ impl<'a> Lexer<'a> {
 		let mut chunk = start;
 		let mut normalized = None;
 		let mut depth = 1usize;
-		while let Some((cp, len)) = unit(src, pos, self.utf8) {
+		// The width of the closing delimiter at `pos`, unless the source ends first.
+		let closing = omp_continuum::unfold(|| {
+			let Some((cp, len)) = unit(src, pos, self.utf8) else { return Some(None) };
 			// A pending body can be between two lines of this quote, but none
 			// of its delimiters belong to the surrounding quote.
 			if let Some(skip) = self.here_skip && pos == skip.from && skip.from < skip.to {
@@ -367,7 +379,7 @@ impl<'a> Lexer<'a> {
 				}
 				chunk = skip.to;
 				pos = skip.to;
-				continue;
+				return None;
 			}
 			if cp == u32::from(b'\\') && delimiter != cp && let Some((next, n)) = unit(src, pos + len, self.utf8) {
 				let escaped_delim = next == close || next == delimiter;
@@ -379,23 +391,27 @@ impl<'a> Lexer<'a> {
 					chunk = pos + len;
 				}
 				pos += len + n;
-				continue;
+				return None;
 			}
 			if cp == close {
 				depth -= 1;
 				if depth == 0 {
-					let bytes = if let Some(mut bytes) = normalized {
-						bytes.extend_from_slice(&src[chunk..pos]);
-						Cow::Owned(bytes)
-					} else { Cow::Borrowed(&src[start..pos]) };
-					let bytes = if scan == QuoteScan::Boundary { bytes } else { normalize_lines(bytes) };
-					self.advance(pos + len);
-					return Ok(Quoted { location, bytes, delimiter, paired });
+					return Some(Some(len));
 				}
 			} else if paired && cp == delimiter {
 				depth += 1;
 			}
 			pos += len;
+			None
+		});
+		if let Some(len) = closing {
+			let bytes = if let Some(mut bytes) = normalized {
+				bytes.extend_from_slice(&src[chunk..pos]);
+				Cow::Owned(bytes)
+			} else { Cow::Borrowed(&src[start..pos]) };
+			let bytes = if scan == QuoteScan::Boundary { bytes } else { normalize_lines(bytes) };
+			self.advance(pos + len);
+			return Ok(Quoted { location, bytes, delimiter, paired });
 		}
 		let message = if scan == QuoteScan::Pattern { "Search pattern not terminated".into() } else {
 			let ch = char::from_u32(close).unwrap_or('\u{fffd}');
@@ -412,7 +428,12 @@ impl<'a> Lexer<'a> {
 		let indented = src.get(self.pos) == Some(&b'~');
 		if indented { self.advance(self.pos + 1); }
 		let before_space = self.pos;
-		while matches!(src.get(self.pos), Some(b' ' | b'\t')) { self.advance(self.pos + 1); }
+		omp_continuum::unfold(|| {
+			if !(matches!(src.get(self.pos), Some(b' ' | b'\t'))) {
+				return Some(());
+			} self.advance(self.pos + 1);
+			None
+		});
 		let space_before_marker = self.pos != before_space;
 		let mut kind = HereKind::Interpolate;
 		let marker = match src.get(self.pos) {
@@ -429,7 +450,12 @@ impl<'a> Lexer<'a> {
 					return Err(LexError { location: opening, message: "Use of bare << to mean <<\"\" is forbidden".into() });
 				}
 				let start = self.pos;
-				while let Some(len) = ident_unit(src, self.pos, self.utf8, true) { self.advance(self.pos + len); }
+				omp_continuum::unfold(|| match ident_unit(src, self.pos, self.utf8, true) {
+					Some(len) => { self.advance(self.pos + len);
+					None
+				}
+					_ => Some(()),
+				});
 				if start == self.pos {
 					return Err(LexError { location: opening, message: "Use of bare << to mean <<\"\" is forbidden".into() });
 				}
@@ -449,39 +475,50 @@ impl<'a> Lexer<'a> {
 		let start = skip.to;
 		let mut line = start;
 		let mut body_lines = 0u32;
-		while line < src.len() || line == src.len() && marker.is_empty() && line > start && src[line - 1] == b'\n' {
+		// Finds the delimiter line: where it ends and how far it is indented.
+		let terminator = omp_continuum::unfold(|| {
+			if !(line < src.len() || line == src.len() && marker.is_empty() && line > start && src[line - 1] == b'\n') {
+				return Some(None);
+			}
 			let end = line_end(src, line);
 			let text = without_eol(&src[line..end]);
 			let indent_len = text.strip_suffix(marker.as_ref()).filter(|prefix| if indented {
 				prefix.iter().all(|&b| matches!(b, b' ' | b'\t'))
 			} else { prefix.is_empty() }).map(<[u8]>::len);
 			if let Some(indent_len) = indent_len {
-				let indent = &text[..indent_len];
-				let mut bytes = Vec::with_capacity(line - start);
-				for (i, raw) in src[start..line].split_inclusive(|&b| b == b'\n').enumerate() {
-					if let Some(content) = raw.strip_prefix(indent) {
-						append_line(&mut bytes, content);
-					} else if without_eol(raw).is_empty() {
-						append_line(&mut bytes, raw);
-					} else {
-						return Err(LexError { location: opening, message: format!("Indentation on line {} of here-doc doesn't match delimiter", i + 1) });
-					}
-				}
-				let location = Location { file: opening.file, line: opening.line.saturating_add(1).saturating_add(skip.lines) };
-				let delimiter_line = u32::from(end > line && src.get(end - 1) == Some(&b'\n'));
-				skip.to = end;
-				skip.lines = skip.lines.saturating_add(body_lines).saturating_add(delimiter_line);
-				if let Some(tail) = &mut self.external_here && external.is_some() {
-					tail.skip = skip;
-				} else {
-					self.here_skip = Some(skip);
-				}
-				return Ok(HereDoc { location, bytes, kind });
+				return Some(Some((end, indent_len)));
 			}
 			line = end;
 			body_lines = body_lines.saturating_add(1);
+			None
+		});
+		let Some((end, indent_len)) = terminator else {
+			return Err(missing_heredoc(opening, marker.as_ref()));
+		};
+		let indent = &src[line..line + indent_len];
+		let mut bytes = Vec::with_capacity(line - start);
+		if let Err(i) = src[start..line].split_inclusive(|&b| b == b'\n').enumerate().try_for_each(|(i, raw)| {
+			if let Some(content) = raw.strip_prefix(indent) {
+				append_line(&mut bytes, content);
+			} else if without_eol(raw).is_empty() {
+				append_line(&mut bytes, raw);
+			} else {
+				return Err(i);
+			}
+			Ok(())
+		}) {
+			return Err(LexError { location: opening, message: format!("Indentation on line {} of here-doc doesn't match delimiter", i + 1) });
 		}
-		Err(missing_heredoc(opening, marker.as_ref()))
+		let location = Location { file: opening.file, line: opening.line.saturating_add(1).saturating_add(skip.lines) };
+		let delimiter_line = u32::from(end > line && src.get(end - 1) == Some(&b'\n'));
+		skip.to = end;
+		skip.lines = skip.lines.saturating_add(body_lines).saturating_add(delimiter_line);
+		if let Some(tail) = &mut self.external_here && external.is_some() {
+			tail.skip = skip;
+		} else {
+			self.here_skip = Some(skip);
+		}
+		Ok(HereDoc { location, bytes, kind })
 	}
 
 	/// Consume a format body beginning on the next line, leaving the cursor after its dot.
@@ -492,24 +529,30 @@ impl<'a> Lexer<'a> {
 		// perlform: an argument line opening with `{` extends to the matching `}`, so lines
 		// inside it (even a nested format's `.`) do not end this format.
 		let mut arguments_next = false;
-		while line < src.len() {
+		if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+			if !(line < src.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let end = line_end(src, line);
 			let text = without_eol(&src[line..end]);
 			if text == b"." {
 				self.advance(end);
-				return Ok(&src[start..line]);
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			if arguments_next {
 				arguments_next = false;
 				let code = text.trim_ascii_start();
 				if code.starts_with(b"{") && let Some(close) = matching_brace(src, line + text.len() - code.len()) {
 					line = line_end(src, close);
-					continue;
+					return None;
 				}
 			} else if !text.starts_with(b"#") {
 				arguments_next = text.iter().any(|&b| b == b'@' || b == b'^');
 			}
 			line = end;
+			None
+		}) {
+			return Ok(&src[start..line]);
 		}
 		Err(LexError { location: self.location(), message: "Format not terminated".into() })
 	}
@@ -519,17 +562,23 @@ impl<'a> Lexer<'a> {
 fn matching_brace(src: &[u8], open: usize) -> Option<usize> {
 	let mut depth = 0usize;
 	let mut at = open;
-	while let Some(&b) = src.get(at) {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| match src.get(at) {
+		Some(&b) => {
 		match b {
 			b'\\' => at += 1,
 			b'{' => depth += 1,
 			b'}' => {
 				depth -= 1;
-				if depth == 0 { return Some(at); }
+				if depth == 0 { return Some(std::ops::ControlFlow::Break(())); }
 			}
 			_ => {}
 		}
 		at += 1;
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return Some(at);
 	}
 	None
 }
@@ -541,26 +590,43 @@ fn missing_heredoc(location: Location, marker: &[u8]) -> LexError {
 /// End of a qualified identifier, including initial and final package separators.
 pub(super) fn name_end(src: &[u8], mut at: usize, utf8: bool) -> Option<usize> {
 	let start = at;
-	while src.get(at..).is_some_and(|s| s.starts_with(b"::")) {
+	omp_continuum::unfold(|| {
+		if !(src.get(at..).is_some_and(|s| s.starts_with(b"::"))) {
+			return Some(());
+		}
 		at += 2;
-	}
+		None
+	});
 	// toke.c parse_ident: a segment after `::` may begin with a digit (`No::1Such`).
 	let mut after_separator = false;
-	while let Some(len) = ident_unit(src, at, utf8, false)
-		.or_else(|| (after_separator && src.get(at).is_some_and(u8::is_ascii_digit)).then_some(1))
-	{
+	omp_continuum::unfold(|| match ident_unit(src, at, utf8, false)
+		.or_else(|| (after_separator && src.get(at).is_some_and(u8::is_ascii_digit)).then_some(1)) {
+		Some(len) => {
 		at += len;
-		while let Some(len) = ident_unit(src, at, utf8, true) { at += len; }
+		omp_continuum::unfold(|| match ident_unit(src, at, utf8, true) {
+			Some(len) => { at += len;
+			None
+		}
+			_ => Some(()),
+		});
 		if src.get(at..).is_some_and(|s| s.starts_with(b"::")) {
-			while src.get(at..).is_some_and(|s| s.starts_with(b"::")) { at += 2; }
+			omp_continuum::unfold(|| {
+				if !(src.get(at..).is_some_and(|s| s.starts_with(b"::"))) {
+					return Some(());
+				} at += 2;
+				None
+			});
 			after_separator = true;
 		} else if src.get(at) == Some(&b'\'') && ident_unit(src, at + 1, utf8, false).is_some() {
 			at += 1;
 			after_separator = false;
 		} else {
-			break;
+			return Some(());
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	(at > start).then_some(at)
 }
 
@@ -610,7 +676,12 @@ fn extended_unit(src: &[u8], at: usize) -> Option<(u32, usize)> {
 
 /// Find the first byte of a name after a sigil, ignoring whitespace and embedded NUL.
 pub(super) fn sigil_name_start(src: &[u8], mut at: usize) -> usize {
-	while src.get(at).is_some_and(|&b| b == 0 || b.is_ascii_whitespace()) { at += 1; }
+	omp_continuum::unfold(|| {
+		if !(src.get(at).is_some_and(|&b| b == 0 || b.is_ascii_whitespace())) {
+			return Some(());
+		} at += 1;
+		None
+	});
 	at
 }
 
@@ -650,7 +721,7 @@ pub(super) fn line_end(src: &[u8], at: usize) -> usize {
 fn normalize_lines(bytes: Cow<'_, [u8]>) -> Cow<'_, [u8]> {
 	if !bytes.windows(2).any(|pair| pair == b"\r\n") { return bytes; }
 	let mut output = Vec::with_capacity(bytes.len());
-	for line in bytes.split_inclusive(|&b| b == b'\n') { append_line(&mut output, line); }
+	bytes.split_inclusive(|&b| b == b'\n').for_each(|line| { append_line(&mut output, line); });
 	Cow::Owned(output)
 }
 
@@ -693,8 +764,11 @@ fn line_directive(comment: &[u8]) -> Option<(u32, Option<Rc<str>>)> {
 
 fn apostrophe_quote(src: &[u8], start: usize) -> Option<usize> {
 	let remaining = src.get(start..)?;
-	for name in [b"q'".as_slice(), b"qq'", b"qw'", b"qx'", b"qr'", b"m'", b"s'", b"tr'", b"y'"] {
-		if remaining.starts_with(name) { return Some(start + name.len() - 1); }
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([b"q'".as_slice(), b"qq'", b"qw'", b"qx'", b"qr'", b"m'", b"s'", b"tr'", b"y'"]).try_for_each(|name| {
+		if remaining.starts_with(name) { return std::ops::ControlFlow::Break(Some(start + name.len() - 1)); }
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -706,13 +780,27 @@ fn regex_meta(cp: u32) -> bool {
 fn version_end(src: &[u8], start: usize, utf8: bool) -> Option<usize> {
 	let mut at = start + 1;
 	if !src.get(at).is_some_and(u8::is_ascii_digit) { return None; }
-	while src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_') { at += 1; }
+	omp_continuum::unfold(|| {
+		if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
+			return Some(());
+		} at += 1;
+		None
+	});
 	// `v10::foo` is a package name, not a version string.
 	if ident_unit(src, at, utf8, true).is_some() || src[at..].starts_with(b"::") { return None; }
-	while src.get(at) == Some(&b'.') && src.get(at + 1).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(src.get(at) == Some(&b'.') && src.get(at + 1).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		at += 1;
-		while src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_') { at += 1; }
-	}
+		omp_continuum::unfold(|| {
+			if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
+				return Some(());
+			} at += 1;
+			None
+		});
+		None
+	});
 	Some(at)
 }
 
@@ -726,16 +814,29 @@ fn number_end(src: &[u8], start: usize) -> usize {
 	};
 	let digits = |b: &u8| *b == b'_' || if base == 16 { b.is_ascii_hexdigit() } else { b.is_ascii_digit() };
 	let mut at = digits_start;
-	while src.get(at).is_some_and(digits) { at += 1; }
+	omp_continuum::unfold(|| {
+		if !(src.get(at).is_some_and(digits)) {
+			return Some(());
+		} at += 1;
+		None
+	});
 	let integer_end = at;
 	let mut dots = 0;
-	while src.get(at) == Some(&b'.') && src.get(at + 1) != Some(&b'.')
-		&& (dots == 0 || base == 10 && src.get(at + 1).is_some_and(digits))
-	{
+	omp_continuum::unfold(|| {
+		if !(src.get(at) == Some(&b'.') && src.get(at + 1) != Some(&b'.')
+		&& (dots == 0 || base == 10 && src.get(at + 1).is_some_and(digits))) {
+			return Some(());
+		}
 		dots += 1;
 		at += 1;
-		while src.get(at).is_some_and(digits) { at += 1; }
-	}
+		omp_continuum::unfold(|| {
+			if !(src.get(at).is_some_and(digits)) {
+				return Some(());
+			} at += 1;
+			None
+		});
+		None
+	});
 	// `0xp3`: no digits, so no hexadecimal float exponent either (the `p3` is a separate word).
 	if base != 10 && at == digits_start { return integer_end; }
 	let exponent = if base == 10 { b"eE" } else { b"pP" };
@@ -744,7 +845,12 @@ fn number_end(src: &[u8], start: usize) -> usize {
 		if matches!(src.get(end), Some(b'+' | b'-')) { end += 1; }
 		if src.get(end).is_some_and(u8::is_ascii_digit) {
 			at = end + 1;
-			while src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_') { at += 1; }
+			omp_continuum::unfold(|| {
+				if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
+					return Some(());
+				} at += 1;
+				None
+			});
 			return at;
 		}
 	}

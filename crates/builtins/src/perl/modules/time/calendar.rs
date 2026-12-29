@@ -78,12 +78,15 @@ pub(super) fn local_epoch_for_naive(zone: &TimeZone, naive: i64, dst: i64) -> Op
 	let dt = compatible.as_second();
 	// An explicit tm_isdst chooses its corresponding offset, even on the opposite
 	// side of a spring gap or on a day outside that half of the DST season.
-	for delta in [-3600, 3600, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY] {
-		let Ok(other) = Timestamp::from_second(dt.checked_add(delta)?) else { continue; };
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter([-3600, 3600, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY]), |delta| -> Option<std::ops::ControlFlow<_>> {
+		let Ok(other) = Timestamp::from_second(dt.checked_add(delta)?) else { return Some(std::ops::ControlFlow::Continue(())); };
 		let info = zone.to_offset_info(other);
 		if info.dst().is_dst() == target {
-			return naive.checked_sub(i64::from(info.offset().seconds()));
+			return Some(std::ops::ControlFlow::Break(naive.checked_sub(i64::from(info.offset().seconds()))));
 		}
+		Some(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	with_offset(dt)
 }
@@ -158,29 +161,38 @@ pub(super) fn strftime(fmt: &PStr, t: &Fields, epoch: i64, abbr: &str, offset: O
 fn format_bytes(fmt: &[u8], t: &Fields, epoch: i64, abbr: &str, offset: Option<i32>, out: &mut Vec<u8>) {
 	let mut i = 0;
 	let mut num = String::new();
-	while let Some(&byte) = fmt.get(i) {
+	omp_continuum::unfold(|| match fmt.get(i) {
+		Some(&byte) => {
 		i += 1;
-		if byte == 0 { break; }
-		if byte != b'%' { out.push(byte); continue; }
+		if byte == 0 { return Some(()); }
+		if byte != b'%' { out.push(byte); return None; }
 		let mut flag = 0;
 		let mut case = 0;
-		while let Some(&b) = fmt.get(i) {
+		omp_continuum::unfold(|| match fmt.get(i) {
+			Some(&b) => {
 			match b {
 				b'-' | b'_' | b'0' => flag = b,
 				b'^' | b'#' => case = b,
-				_ => break,
+				_ => return Some(()),
 			}
 			i += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		let mut width = None;
-		while let Some(b) = fmt.get(i).copied().filter(u8::is_ascii_digit) {
+		omp_continuum::unfold(|| match fmt.get(i).copied().filter(u8::is_ascii_digit) {
+			Some(b) => {
 			width = Some(usize::min(1024, width.unwrap_or(0) * 10 + usize::from(b - b'0')));
 			i += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		if matches!(fmt.get(i), Some(b'E' | b'O')) { i += 1; }
-		let Some(&c) = fmt.get(i) else { out.push(b'%'); break; };
+		let Some(&c) = fmt.get(i) else { out.push(b'%'); return Some(()); };
 		i += 1;
-		if c == 0 { out.push(b'%'); break; }
+		if c == 0 { out.push(b'%'); return Some(()); }
 		let start = out.len();
 		let wd = name(&DAYS, t.weekday);
 		let month = name(&MONTHS, t.month);
@@ -230,6 +242,9 @@ fn format_bytes(fmt: &[u8], t: &Fields, epoch: i64, abbr: &str, offset: Option<i
 			out.extend_from_slice(num.as_bytes());
 		} else { out.extend_from_slice(string.as_bytes()); }
 		if case == b'^' { out[start..].make_ascii_uppercase(); }
-		else if case == b'#' { for b in &mut out[start..] { if b.is_ascii_lowercase() { b.make_ascii_uppercase(); } else { b.make_ascii_lowercase(); } } }
+		else if case == b'#' { IntoIterator::into_iter(&mut out[start..]).for_each(|b| { if b.is_ascii_lowercase() { b.make_ascii_uppercase(); } else { b.make_ascii_lowercase(); } }); }
+		None
 	}
+		_ => Some(()),
+	});
 }

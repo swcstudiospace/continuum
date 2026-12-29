@@ -46,19 +46,19 @@ const VENDOR_CLOCKS: &[&str] = &["CLOCK_BOOTTIME", "CLOCK_HIGHRES", "CLOCK_MONOT
 /// Install the clocks, timers and timestamp APIs exported by Time::HiRes.
 pub(super) fn load(interp: &mut Interp<'_>) {
 	version(interp, PKG, "1.9767");
-	for &(name, func, proto) in FUNCTIONS {
+	IntoIterator::into_iter(FUNCTIONS).for_each(|&(name, func, proto)| {
 		let qualified = format!("{PKG}::{name}");
 		if let Some(p) = proto { interp.define_native_proto(&qualified, func, p); }
 		else { interp.define_native(&qualified, func); }
-	}
-	for &(name, n) in CLOCKS { constant(interp, &format!("{PKG}::{name}"), Value::Int(n)); }
-	for name in CAPABILITIES {
+	});
+	IntoIterator::into_iter(CLOCKS).for_each(|&(name, n)| { constant(interp, &format!("{PKG}::{name}"), Value::Int(n)); });
+	IntoIterator::into_iter(CAPABILITIES).for_each(|name| {
 		constant(interp, &format!("{PKG}::{name}"), Value::Int(i64::from(cfg!(unix) || !matches!(*name,
 			"d_getitimer" | "d_setitimer" | "d_clock_gettime" | "d_clock_getres" | "d_clock_nanosleep" | "d_futimens" | "d_utimensat"))));
-	}
-	for name in VENDOR_CLOCKS {
+	});
+	IntoIterator::into_iter(VENDOR_CLOCKS).for_each(|name| {
 		if !CLOCKS.iter().any(|&(clock, _)| clock == *name) { interp.define_native_proto(&format!("{PKG}::{name}"), vendor_macro, ""); }
-	}
+	});
 	let names = FUNCTIONS.iter().map(|x| x.0).chain(CAPABILITIES.iter().copied()).chain(CLOCKS.iter().map(|x| x.0)).chain(VENDOR_CLOCKS.iter().copied()).collect::<Vec<_>>();
 	export(interp, PKG, &[], &names);
 }
@@ -87,9 +87,9 @@ fn gettimeofday(interp: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 fn tv_interval(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut secs = [0.0, calendar::epoch_f64()];
 	let mut micros = [0.0, 0.0];
-	for i in 0..a.len().min(2) {
+	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(0..a.len().min(2), |i| -> PResult<std::ops::ControlFlow<_>> {
 		let v = arg(&a, i);
-		if i == 1 && !v.truthy() { break; }
+		if i == 1 && !v.truthy() { return Ok(std::ops::ControlFlow::Break(None)); }
 		if let Value::Ref(Ref::Array(array)) = v {
 			let [sec, usec] = {
 				let elems = array.elems();
@@ -99,8 +99,11 @@ fn tv_interval(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			micros[i] = if let Some(usec) = usec { interp.read_sv(&usec)?.to_f64() } else { 0.0 };
 		} else if !v.is_undef() {
 			let v = v.to_pstr();
-			return Err(interp.die_msg(format!("Can't use string (\"{}\") as an ARRAY ref while \"strict refs\" in use", v.to_string_lossy())));
+			return Ok(std::ops::ControlFlow::Break(Some(Err(interp.die_msg(format!("Can't use string (\"{}\") as an ARRAY ref while \"strict refs\" in use", v.to_string_lossy()))))));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	one(Value::Num(secs[1] - secs[0] + (micros[1] - micros[0]) * 1e-6))
 }
@@ -130,16 +133,17 @@ fn nap(interp: &mut Interp<'_>, duration: Option<Duration>) -> PResult<f64> {
 		Some(d) => Some(start.checked_add(d).ok_or_else(|| interp.die_msg("Time::HiRes sleep duration out of range"))?),
 		None => None,
 	};
-	loop {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let now = Instant::now();
 		let alarm = interp.alarm_deadline();
 		interp.poll()?;
-		if alarm.is_some_and(|t| t <= now) { break; }
-		if deadline.is_some_and(|t| t <= now) { break; }
+		if alarm.is_some_and(|t| t <= now) { return Ok(std::ops::ControlFlow::Break(())); }
+		if deadline.is_some_and(|t| t <= now) { return Ok(std::ops::ControlFlow::Break(())); }
 		let duration = [deadline, alarm].into_iter().flatten().map(|t| t.saturating_duration_since(now))
 			.min().unwrap_or(Duration::MAX).min(Duration::from_millis(20));
 		std::thread::sleep(duration);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(start.elapsed().as_secs_f64())
 }
 fn sleep_for(interp: &mut Interp<'_>, a: &[Sv], func: &str, unit: f64, signature: &str) -> PResult<Ret> {
@@ -261,9 +265,9 @@ fn high_stat(interp: &mut Interp<'_>, a: &[Sv], cx: Cx, follow: bool) -> PResult
 	match meta {
 		Ok(meta) if cx == Cx::List => {
 			let mut vals = io::stat(interp.host(), FileTestTarget::Cached(&meta), follow).map_err(|e| { interp.set_errno(&e); interp.die_msg(e.to_string()) })?;
-			for (idx, ns) in [(8, meta.atime_nsec()), (9, meta.mtime_nsec()), (10, meta.ctime_nsec())] {
+			IntoIterator::into_iter([(8, meta.atime_nsec()), (9, meta.mtime_nsec()), (10, meta.ctime_nsec())]).for_each(|(idx, ns)| {
 				if let Some(ns) = ns.filter(|&ns| ns != 0) { vals[idx] = Value::Num(vals[idx].to_f64() + ns as f64 * 1e-9); }
-			}
+			});
 			Ok(Ret::Many(Vec::from(vals)))
 		}
 		Ok(_) => Ok(boolean(true)),
@@ -286,7 +290,7 @@ fn utime(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	else if let (Some(at), Some(mt)) = (to_time(&at), to_time(&mt)) { (at, mt) }
 	else { interp.set_errno_code(libc::EINVAL); return one(Value::Int(0)); };
 	let mut n = 0;
-	for s in a.iter().skip(2) {
+	a.iter().skip(2).try_for_each(|s| -> PResult<()> {
 		let value = interp.read_sv(s)?;
 		let p: PStr = interp.stringify(&value)?;
 		let full = interp.resolve_path(&p.bytes);
@@ -294,6 +298,7 @@ fn utime(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			Ok(()) => n += 1,
 			Err(e) => interp.set_errno(&e),
 		}
-	}
+		Ok(())
+	})?;
 	one(Value::Int(n))
 }

@@ -1,5 +1,7 @@
 //! Calls and compile-time effects (perlsub, perlmod, perlobj, perlfunc).
 
+use std::ops::ControlFlow;
+
 use super::{vars::Slot, *};
 
 /// A Perl subroutine body with its lexical environment and persistent pad.
@@ -26,13 +28,13 @@ struct Signature {
 // capturing sub …); route them through the iterative release queue. Scalar captures do so on their own.
 impl Drop for PerlBody {
 	fn drop(&mut self) {
-		for (_, slot) in self.pad.drain(..) {
+		self.pad.drain(..).for_each(|(_, slot)| {
 			match slot {
 				Slot::Code(cv) => value::release(Value::Ref(Ref::Code(cv))),
 				Slot::Glob(gv) => value::release(Value::Glob(gv)),
 				_ => {}
 			}
-		}
+		});
 	}
 }
 
@@ -263,20 +265,22 @@ impl Interp<'_> {
 	async fn call_sub_kind(&mut self, mut cv: Cv, mut args: InvokeArgs, cx: Cx, as_lvalue: bool) -> PResult<Ret> {
 		self.check_headroom();
 		self.enter_depth()?;
-		let result = loop {
-			if let Err(flow) = self.poll() { break Err(flow); }
+		let result = omp_continuum::unfold_async(async || -> ControlFlow<PResult<Ret>> {
+			if let Err(flow) = self.poll() { return ControlFlow::Break(Err(flow)); }
 			let imp = cv.body.borrow().clone();
 			let explicit = args.has_args();
+			// Each activation consumes the arguments; only `goto &sub` supplies more.
+			let args_now = std::mem::replace(&mut args, InvokeArgs::Explicit(Vec::new()));
 			let out = match imp {
 				CodeImpl::Undefined => {
 					let name = cv.name.borrow().clone().unwrap_or_else(|| Rc::from("__ANON__"));
-					break Box::pin(self.call_undefined(&name, args, cx)).await;
+					return ControlFlow::Break(Box::pin(self.call_undefined(&name, args_now, cx)).await);
 				}
-				CodeImpl::Constant(values) => break Ok(if cx == Cx::List { Ret::Many(values.to_vec()) }
+				CodeImpl::Constant(values) => return ControlFlow::Break(Ok(if cx == Cx::List { Ret::Many(values.to_vec()) }
 				else if values.len() > 1 { Ret::One(Value::Int(values.len() as i64)) }
-				else { Ret::One(values.first().cloned().unwrap_or(Value::Undef)) }),
+				else { Ret::One(values.first().cloned().unwrap_or(Value::Undef)) })),
 				CodeImpl::Native(callback) => {
-					let av = args.into_array(&mut self.arg_arrays);
+					let av = args_now.into_array(&mut self.arg_arrays);
 					let native_args = av.elems().clone();
 					self.active_subs.push((cv.clone(), av.clone(), cx));
 					self.eval_contexts.push((cx, false));
@@ -286,7 +290,7 @@ impl Interp<'_> {
 					(result, Some(av))
 				}
 				CodeImpl::Perl(body) => {
-					if as_lvalue && !self.code_is_lvalue(&cv, body.lvalue) { break Err(self.die_msg("Can't modify non-lvalue subroutine call")); }
+					if as_lvalue && !self.code_is_lvalue(&cv, body.lvalue) { return ControlFlow::Break(Err(self.die_msg("Can't modify non-lvalue subroutine call"))); }
 					let address = Rc::as_ptr(&cv) as usize;
 					if self.enter_sub_depth(address) {
 						let msg = cv.name.borrow().as_deref().map_or_else(|| "Deep recursion on anonymous subroutine".to_owned(),
@@ -294,11 +298,11 @@ impl Interp<'_> {
 						self.warn_category("recursion", msg);
 						if let Some(flow) = self.take_pending() {
 							self.leave_sub_depth(address);
-							break Err(flow);
+							return ControlFlow::Break(Err(flow));
 						}
 					}
 					let prefix = !as_lvalue && body.signature.is_none() && self.quiet_statement();
-					let mut array = match args {
+					let mut array = match args_now {
 						InvokeArgs::Single(arg) if prefix => { self.prefix_arg = Some(arg); None }
 						args => Some(args.into_array(&mut self.arg_arrays)),
 					};
@@ -369,12 +373,14 @@ impl Interp<'_> {
 			match out.0 {
 				Ok(v) | Err(Flow::Return(v)) => {
 					if let Some(av) = out.1 { self.recycle_args(av); }
-					break Ok(v.in_context(cx));
+					return ControlFlow::Break(Ok(v.in_context(cx)));
 				}
 				Err(Flow::Goto(GotoTarget::Sub(next))) => { cv = next; args = InvokeArgs::Shared(self.tail_args.take().or(out.1).expect("goto from an active sub"), explicit); }
-				Err(flow) => break Err(flow),
+				Err(flow) => return ControlFlow::Break(Err(flow)),
 			}
-		};
+			ControlFlow::Continue(())
+		})
+		.await;
 		self.depth -= 1;
 		if let Ok(ret) = &result { self.track_ret(ret); }
 		result
@@ -386,7 +392,7 @@ impl Interp<'_> {
 		self.perl_calls.push(address);
 		if self.perl_calls.len() < 100 { return false; }
 		if self.perl_calls.len() == 100 {
-			for &cv in &self.perl_calls[..99] { *self.sub_depth.entry(cv).or_default() += 1; }
+			IntoIterator::into_iter(&self.perl_calls[..99]).for_each(|&cv| { *self.sub_depth.entry(cv).or_default() += 1; });
 		}
 		let depth = self.sub_depth.entry(address).or_default();
 		*depth += 1;
@@ -434,7 +440,13 @@ impl Interp<'_> {
 	async fn lvalue_items(&mut self, e: &Expr, out: &mut Vec<Value>) -> PResult<()> {
 		let e = ungroup(e);
 		match &e.kind {
-			ExprKind::List(items) => for item in items { Box::pin(self.lvalue_items(item, out)).await?; },
+			ExprKind::List(items) => {
+				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+					Box::pin(self.lvalue_items(item, out)).await?;
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+			},
 			ExprKind::Variable(Sigil::Array, _) | ExprKind::Deref(Sigil::Array, _) => out.push(Value::Ref(Ref::Array(self.eval_array_async(e).await?))),
 			ExprKind::Variable(Sigil::Hash, _) | ExprKind::Deref(Sigil::Hash, _) => out.push(Value::Ref(Ref::Hash(self.eval_hash_async(e).await?))),
 			_ => out.extend(self.eval_aliases_async(e).await?.into_iter().map(|sv| Value::Ref(Ref::Scalar(sv)))),
@@ -444,11 +456,13 @@ impl Interp<'_> {
 
 	async fn run_lvalue_body(&mut self, block: &Block, cx: Cx) -> PResult<Ret> {
 		let Some((last, before)) = block.stmts.split_last() else { return Err(self.die_msg("Can't return undef from lvalue subroutine")); };
-		for stmt in before {
+		let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
 			self.loc = stmt.location.clone();
 			self.poll()?;
 			self.run_statement(stmt, Cx::Void).await?;
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		self.loc = last.location.clone();
 		self.poll()?;
 		match &last.kind {
@@ -459,11 +473,13 @@ impl Interp<'_> {
 				self.lvalue_result(e, cx).await
 			}
 			StmtKind::If(branches, otherwise) => {
-				for (test, negate, block) in branches {
+				let taken = omp_continuum::each_async(branches, async |(test, negate, block)| -> PResult<ControlFlow<_>> {
 					let value = self.eval_scalar_async(test).await?;
 					self.commit_declarations();
-					if self.truthy(&value)? != *negate { return self.scoped_async(async move |this| Box::pin(this.run_lvalue_body(block, cx)).await).await; }
-				}
+					Ok(if self.truthy(&value)? != *negate { ControlFlow::Break(block) } else { ControlFlow::Continue(()) })
+				})
+				.await?;
+				if let ControlFlow::Break(block) = taken { return self.scoped_async(async move |this| Box::pin(this.run_lvalue_body(block, cx)).await).await; }
 				if let Some(block) = otherwise { return self.scoped_async(async move |this| Box::pin(this.run_lvalue_body(block, cx)).await).await; }
 				Err(self.die_msg("Can't return undef from lvalue subroutine"))
 			}
@@ -477,9 +493,9 @@ impl Interp<'_> {
 		if signature.scalars_only && av.elems().len() == signature.params.len()
 			&& av.elems().iter().all(|sv| !sv.has_read_magic()) {
 			let args = av.elems();
-			for (id, arg) in signature.registers.iter().zip(args.iter()) {
+			signature.registers.iter().zip(args.iter()).for_each(|(id, arg)| {
 				if let Some(id) = id { self.put_resolved_pad(*id, Slot::Scalar(new_sv(arg.get()))); }
-			}
+			});
 			return Ok(());
 		}
 		let args = av.elems().clone();
@@ -502,7 +518,7 @@ impl Interp<'_> {
 			return Err(self.die_msg(format!("Odd name/value argument for subroutine '{name}'")));
 		}
 		let mut i = 0;
-		for (p, id) in signature.params.iter().zip(signature.registers.iter()) {
+		let _: ControlFlow<()> = omp_continuum::each_async(signature.params.iter().zip(signature.registers.iter()), async |(p, id)| -> PResult<ControlFlow<()>> {
 			let slot = match p.sigil {
 				Sigil::Array => {
 					let values = args[i.min(got)..].iter().map(|a| self.read_sv(a)).collect::<PResult<Vec<_>>>()?;
@@ -520,7 +536,9 @@ impl Interp<'_> {
 				}
 			};
 			if let Some(id) = id { self.put_resolved_pad(*id, slot); }
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(())
 	}
 
@@ -618,7 +636,7 @@ impl Interp<'_> {
 			let mut specs = proto.bytes.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';').peekable();
 			let items: &[Expr] = match &args.kind { ExprKind::List(v) => v, _ => std::slice::from_ref(args.as_ref()) };
 			if !out.is_empty() && specs.peek() == Some(&b'&') { specs.next(); }
-			for e in items {
+			let _: ControlFlow<()> = omp_continuum::each_async(items, async |e| -> PResult<ControlFlow<()>> {
 				let spec = specs.next();
 				match spec {
 					Some(b'\\') => {
@@ -632,10 +650,11 @@ impl Interp<'_> {
 								_ => b'$',
 							};
 							spec = None;
-							for candidate in specs.by_ref() {
-								if candidate == b']' { break; }
+							let _ = IntoIterator::into_iter(specs.by_ref()).try_for_each(|candidate| {
+								if candidate == b']' { return std::ops::ControlFlow::Break(()); }
 								if candidate == kind { spec = Some(kind); }
-							}
+								std::ops::ControlFlow::Continue(())
+							});
 							if spec.is_none() { return Err(self.die_msg("Invalid argument type for subroutine prototype")); }
 						}
 						let value = match spec {
@@ -668,7 +687,9 @@ impl Interp<'_> {
 					Some(b'@' | b'%') => { out.extend(self.eval_aliases_async(e).await?); }
 					_ => out.extend(self.eval_aliases_async(e).await?),
 				}
-			}
+				Ok(ControlFlow::Continue(()))
+			})
+			.await?;
 			if specs.peek() == Some(&b'_') && !proto.bytes.contains(&b';') { out.push(self.topic()); }
 		} else if out.is_empty() { out = self.eval_aliases_async(args).await?; } else { out.extend(self.eval_aliases_async(args).await?); }
 		Ok(InvokeArgs::Explicit(out))
@@ -872,7 +893,9 @@ impl Interp<'_> {
 					return Ok(Ret::One(Value::Int(1)));
 				}
 				let mut message = PStr::default();
-				for v in &values { message.push(&self.stringify(v)?); }
+				IntoIterator::into_iter(&values).try_for_each(|v| -> PResult<()> { message.push(&self.stringify(v)?);
+					Ok(())
+				})?;
 				if message.is_empty() {
 					let prior = self.special_value("main::@");
 					if let Value::Ref(r) = &prior {
@@ -1426,7 +1449,11 @@ impl Interp<'_> {
 		self.eval_contexts.push((Cx::List, false));
 		let result = self.scoped_async(async move |this| { 
 			let Some((last, before)) = args.program.body.stmts.split_last() else { return Ok(Vec::new()); };
-			for stmt in before { this.run_statement(stmt, Cx::Void).await?; }
+			let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
+				this.run_statement(stmt, Cx::Void).await?;
+				Ok(ControlFlow::Continue(()))
+			})
+			.await?;
 			match &last.kind {
 				StmtKind::Expr(e) => this.eval_aliases_async(e).await,
 				_ => this.run_statement(last, Cx::List).await.map(|r| aliases(r.list())),
@@ -1503,8 +1530,8 @@ fn parser_hints(hints: &Hints) -> parser::ParseHints {
 	let mut parse = parser::ParseHints::default();
 	parse.utf8 = hints.utf8;
 	parse.strict = parser::StrictHints { refs: hints.strict_refs, vars: hints.strict_vars, subs: hints.strict_subs };
-	for feature in ["say", "state", "switch", "fc", "signatures", "bitwise", "unicode_strings", "postderef_qq", "current_sub", "evalbytes", "isa", "try", "indirect", "declared_refs"] {
+	IntoIterator::into_iter(["say", "state", "switch", "fc", "signatures", "bitwise", "unicode_strings", "postderef_qq", "current_sub", "evalbytes", "isa", "try", "indirect", "declared_refs"]).for_each(|feature| {
 		parse.set_feature(feature.as_bytes(), hints.features.enabled(feature));
-	}
+	});
 	parse
 }

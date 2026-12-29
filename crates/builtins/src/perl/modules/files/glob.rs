@@ -42,15 +42,15 @@ pub(in crate::perl::modules) struct GlobState {
 
 pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 	version(interp, module, "1.33");
-	for (name, value) in [
+	IntoIterator::into_iter([
 		("GLOB_ABEND", GLOB_ABEND), ("GLOB_ALPHASORT", GLOB_ALPHASORT), ("GLOB_ALTDIRFUNC", GLOB_ALTDIRFUNC),
 		("GLOB_BRACE", GLOB_BRACE), ("GLOB_CSH", GLOB_CSH), ("GLOB_ERR", GLOB_ERR), ("GLOB_LIMIT", GLOB_LIMIT),
 		("GLOB_MARK", GLOB_MARK), ("GLOB_NOCASE", GLOB_NOCASE), ("GLOB_NOCHECK", GLOB_NOCHECK),
 		("GLOB_NOMAGIC", GLOB_NOMAGIC), ("GLOB_NOSORT", GLOB_NOSORT), ("GLOB_NOSPACE", GLOB_NOSPACE),
 		("GLOB_QUOTE", GLOB_QUOTE), ("GLOB_TILDE", GLOB_TILDE),
-	] {
+	]).for_each(|(name, value)| {
 		constant(interp, &format!("File::Glob::{name}"), Value::Int(value));
-	}
+	});
 	define(interp, module, &[
 		("GLOB_ERROR", |i, _, _| Ok(Ret::One(Value::Int(i.modules.file_glob.error)))),
 		("bsd_glob", bsd), ("csh_glob", csh), ("bsd_glob_override", bsd_override), ("import", import),
@@ -122,9 +122,9 @@ fn bsd_override(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> 
 /// Handles `:case`, `:nocase`, `:globally`, and `:bsd_glob`, passing everything else (and `:bsd_glob`) to Exporter.
 fn import(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let mut passthrough = Vec::with_capacity(args.len());
-	for (index, sv) in args.into_iter().enumerate() {
+	args.into_iter().enumerate().try_for_each(|(index, sv)| -> PResult<()> {
 		let name = sv.get().to_pstr();
-		if index == 0 { passthrough.push(sv); continue; }
+		if index == 0 { passthrough.push(sv); return Ok(()); }
 		match name.bytes.as_slice() {
 			b":case" | b":nocase" => {
 				let flags = default_flags(interp)?;
@@ -139,6 +139,7 @@ fn import(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 			},
 			_ => passthrough.push(sv),
 		}
-	}
+		Ok(())
+	})?;
 	exporter::import(interp, passthrough, cx)
 }

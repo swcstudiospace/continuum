@@ -60,9 +60,9 @@ fn as_array(v: &Value) -> Option<Vec<Sv>> {
 }
 fn make(i: &mut Interp<'_>, class: &str, values: Value, names: Value) -> Value {
 	let h = new_hv();
-	for &name in SETTINGS {
+	IntoIterator::into_iter(SETTINGS).for_each(|&name| {
 		put(&h, name, i.sv(&format!("Data::Dumper::{name}")).get());
-	}
+	});
 	put(&h, "values", values);
 	put(&h, "names", names);
 	let r = Ref::Hash(h);
@@ -108,12 +108,12 @@ struct Seen { expr: PStr, value: Ref, cell: bool, named: bool }
 fn saved(h: &Hv) -> HashMap<usize, Seen> {
 	let mut seen = HashMap::new();
 	if let Some(data) = as_array(&get(h, "seen")) {
-		for record in data.chunks_exact(4) {
+		data.chunks_exact(4).for_each(|record| {
 			if let Value::Ref(r) = arg(record, 1) {
 				seen.insert(r.addr(), Seen { expr: arg(record, 0).to_pstr(), value: r,
 					cell: arg(record, 2).truthy(), named: arg(record, 3).truthy() });
 			}
-		}
+		});
 	}
 	seen
 }
@@ -128,13 +128,14 @@ fn seen(i: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	if args.len() > 1 {
 		let Value::Ref(Ref::Hash(extra)) = arg(&args, 1) else { return Err(i.die_msg("Not a HASH reference")); };
 		let entries: Vec<_> = extra.entries().iter().map(|(name, value)| (name.to_pstr(), Rc::clone(value))).collect();
-		for (name, value) in entries {
+		IntoIterator::into_iter(entries).try_for_each(|(name, value)| -> PResult<()> {
 			let value = i.read_sv(&value)?;
 			if let Value::Ref(r) = &value {
 				let (_, expr, _) = root_name(name, &value);
 				seen.insert(r.addr(), Seen { expr, value: r.clone(), cell: false, named: true });
 			}
-		}
+			Ok(())
+		})?;
 		save(&h, seen);
 		Ok(Ret::One(v))
 	} else {
@@ -197,7 +198,7 @@ fn run(i: &mut Interp<'_>, opts: Options, object: Option<&Hv>, values: Vec<Sv>, 
 	let mut out = Vec::new();
 	let mut joined = PStr::default();
 	let mut w = Writer { opts, seen: object.map_or_else(HashMap::new, saved), patches: Vec::new() };
-	for (n, cell) in values.iter().enumerate() {
+	values.iter().enumerate().try_for_each(|(n, cell)| -> PResult<()> {
 		let v = i.read_sv(cell)?;
 		let name = match names.get(n) { Some(cell) => i.read_sv(cell)?, None => Value::Undef };
 		let name = if name.is_undef() {
@@ -217,17 +218,18 @@ fn run(i: &mut Interp<'_>, opts: Options, object: Option<&Hv>, values: Vec<Sv>, 
 		text.push(&rendered);
 		if needs_assignment { text.bytes.push(b';'); }
 		if w.opts.indent != 0 { text.bytes.push(b'\n'); }
-		for (path, value) in w.patches.drain(..) {
+		w.patches.drain(..).for_each(|(path, value)| {
 			text.push(&w.opts.pad);
 			text.push(&path);
 			text.push_bytes(b" = ");
 			text.push(&value);
 			text.bytes.push(b';');
 			if w.opts.indent != 0 { text.bytes.push(b'\n'); }
-		}
+		});
 		if cx == Cx::List { out.push(Value::Str(text)); }
 		else { joined.push(&text); }
-	}
+		Ok(())
+	})?;
 	if let Some(h) = object { save(h, w.seen); }
 	Ok(if cx == Cx::List { Ret::Many(out) } else { Ret::One(Value::Str(joined)) })
 }
@@ -341,7 +343,7 @@ impl Writer {
 				let array = a.elems().clone();
 				let (open, close) = if path.direct { (b'(', b')') } else { (b'[', b']') };
 				out.bytes.push(open);
-				for (n, cell) in array.iter().enumerate() {
+				array.iter().enumerate().try_for_each(|(n, cell)| -> PResult<()> {
 					if n != 0 { out.bytes.push(b','); }
 					self.line(i, out, col + 2)?;
 					if self.opts.indent == 3 {
@@ -351,7 +353,8 @@ impl Writer {
 					let sub = PStr::from_str(&format!("[{n}]"));
 					let value = i.read_sv(cell)?;
 					self.render(i, out, &value, &path.child(&sub), Some(cell), col + 2, depth + 1, false)?;
-				}
+					Ok(())
+				})?;
 				self.close(i, out, close, col, !array.is_empty())?;
 			}
 			Ref::Hash(hash) => self.hash(i, out, hash, path, col, depth)?,
@@ -413,7 +416,7 @@ impl Writer {
 		}
 		let (open, close) = if path.direct { (b'(', b')') } else { (b'{', b'}') };
 		out.bytes.push(open);
-		for (n, (key, cell)) in items.iter().enumerate() {
+		items.iter().enumerate().try_for_each(|(n, (key, cell))| -> PResult<()> {
 			if n != 0 { out.bytes.push(b','); }
 			self.line(i, out, col + 2)?;
 			let quoted = self.quote(key, true);
@@ -425,7 +428,8 @@ impl Writer {
 			let next_col = col + 2 + if self.opts.indent >= 2 { quoted.char_len() + self.opts.pair.char_len() } else { 0 };
 			let value = i.read_sv(cell)?;
 			self.render(i, out, &value, &path.child(&sub), Some(cell), next_col, depth + 1, false)?;
-		}
+			Ok(())
+		})?;
 		self.close(i, out, close, col, !items.is_empty())?;
 		Ok(())
 	}
@@ -449,7 +453,8 @@ fn quote(text: &PStr, useqq: bool) -> PStr {
 	let mut out = PStr::new(Vec::with_capacity(text.bytes.len() + 2), false);
 	out.bytes.push(delim);
 	let mut cps = text.chars().peekable();
-	while let Some(cp) = cps.next() {
+	omp_continuum::unfold(|| match cps.next() {
+		Some(cp) => {
 		if cp == u32::from(delim) || cp == 92 || (double && matches!(cp, 36 | 64)) {
 			out.bytes.extend_from_slice(&[b'\\', cp as u8]);
 		} else if wide && cp >= 0x80 {
@@ -461,7 +466,10 @@ fn quote(text: &PStr, useqq: bool) -> PStr {
 			else if cps.peek().is_some_and(|n| (48..=57).contains(n)) { let _ = write!(out.bytes, "\\{cp:03o}"); }
 			else { let _ = write!(out.bytes, "\\{cp:o}"); }
 		} else { out.push_char(cp); }
+		None
 	}
+		_ => Some(()),
+	});
 	out.bytes.push(delim);
 	out
 }
@@ -469,18 +477,18 @@ fn regexp(out: &mut PStr, re: &crate::perl::value::Rx) {
 	let s = re.regex.source();
 	out.push_bytes(b"qr/");
 	let mut escaped = false;
-	for cp in s.chars() {
+	s.chars().for_each(|cp| {
 		if cp >= 0x80 && s.utf8 { let _ = write!(out.bytes, "\\x{{{cp:x}}}"); }
 		else {
 			if cp == 47 && !escaped { out.bytes.push(b'\\'); }
 			out.push_char(cp);
 		}
 		escaped = cp == 92 && !escaped;
-	}
+	});
 	out.bytes.push(b'/');
 	let f = re.regex.flags();
 	out.push_bytes(match f.charset { Charset::Depends => b"", Charset::Unicode => b"u", Charset::Ascii => b"a", Charset::AsciiStrict => b"aa", Charset::Locale => b"l" });
-	for (enabled, flag) in [(f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x, b'x'), (f.xx, b'x'), (f.n, b'n'), (f.p, b'p')] {
+	IntoIterator::into_iter([(f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x, b'x'), (f.xx, b'x'), (f.n, b'n'), (f.p, b'p')]).for_each(|(enabled, flag)| {
 		if enabled { out.bytes.push(flag); }
-	}
+	});
 }

@@ -176,9 +176,9 @@ fn version(interp: &mut Interp<'_>, module: &str, v: &str) {
 }
 
 fn set_exports(interp: &mut Interp<'_>, module: &str, defaults: &[&str], optional: &[&str]) {
-	for (suffix, names) in [("EXPORT", defaults), ("EXPORT_OK", optional)] {
+	IntoIterator::into_iter([("EXPORT", defaults), ("EXPORT_OK", optional)]).for_each(|(suffix, names)| {
 		*interp.av(&format!("{module}::{suffix}")).elems_mut() = names.iter().map(|s| new_sv(Value::str(s))).collect();
-	}
+	});
 }
 
 fn export(interp: &mut Interp<'_>, module: &str, defaults: &[&str], optional: &[&str]) {

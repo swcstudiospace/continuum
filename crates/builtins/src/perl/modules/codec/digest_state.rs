@@ -43,7 +43,9 @@ impl State {
 		let alg = Algo::from_num(i64::from(u32::from_be_bytes(bytes[..4].try_into().ok()?)))?;
 		let bits = u128::from_be_bytes(bytes[4..20].try_into().ok()?);
 		let mut h = [0; 8];
-		for (s, d) in bytes[20..84].chunks_exact(8).zip(&mut h) { *d = u64::from_be_bytes(s.try_into().ok()?); }
+		bytes[20..84].chunks_exact(8).zip(&mut h).try_for_each(|(s, d)| -> Option<()> { *d = u64::from_be_bytes(s.try_into().ok()?);
+			Some(())
+		})?;
 		Some(Self { alg, bits, h, block: bytes[84..].try_into().ok()? })
 	}
 	pub fn encode(&self, bytes: &mut Vec<u8>) {
@@ -51,7 +53,7 @@ impl State {
 		bytes.reserve(STATE_LEN);
 		bytes.extend_from_slice(&(self.alg.number() as u32).to_be_bytes());
 		bytes.extend_from_slice(&self.bits.to_be_bytes());
-		for word in self.h { bytes.extend_from_slice(&word.to_be_bytes()); }
+		IntoIterator::into_iter(self.h).for_each(|word| { bytes.extend_from_slice(&word.to_be_bytes()); });
 		bytes.extend_from_slice(&self.block);
 	}
 	fn pending(&self) -> usize { (self.bits as usize) % (self.alg.block() * 8) }
@@ -77,14 +79,14 @@ impl State {
 			}
 			if pending == 0 {
 				let mut blocks = bytes.chunks_exact(width);
-				for block in &mut blocks { compress(self.alg, &mut self.h, block); }
+				IntoIterator::into_iter(&mut blocks).for_each(|block| { compress(self.alg, &mut self.h, block); });
 				let partial = blocks.remainder();
 				self.block[..partial.len()].copy_from_slice(partial);
 				pending = partial.len() * 8;
 			}
 		} else {
 			let shift = pending % 8;
-			for &b in input_bytes {
+			IntoIterator::into_iter(input_bytes).for_each(|&b| {
 				self.block[pending / 8] |= b >> shift;
 				pending += 8;
 				if pending / 8 == width {
@@ -92,7 +94,7 @@ impl State {
 					pending -= width * 8;
 				}
 				self.block[pending / 8] = b << (8 - shift);
-			}
+			});
 		}
 		if bits % 8 != 0 {
 			let mut segment = input[bits / 8];
@@ -133,12 +135,12 @@ impl State {
 		let mut out = [0; 64];
 		let len = self.alg.size() as usize / 8;
 		if width == 128 {
-			for (b, &h) in out.chunks_exact_mut(8).zip(&self.h) { b.copy_from_slice(&h.to_be_bytes()); }
+			out.chunks_exact_mut(8).zip(&self.h).for_each(|(b, &h)| { b.copy_from_slice(&h.to_be_bytes()); });
 		} else {
-			for (b, &h) in out.chunks_exact_mut(4).zip(&self.h) {
+			out.chunks_exact_mut(4).zip(&self.h).for_each(|(b, &h)| {
 				let h = h as u32;
 				b.copy_from_slice(&if matches!(self.alg, Algo::Md5) { h.to_le_bytes() } else { h.to_be_bytes() });
-			}
+			});
 		}
 		(out, len)
 	}
@@ -149,12 +151,12 @@ impl State {
 		let mut out = String::with_capacity(block * 3 + 230);
 		let _ = write!(out, "alg:{}\nH", self.alg.number());
 		let width = if block == 64 { 8 } else { 16 };
-		for word in self.h { let _ = write!(out, ":{word:0width$x}"); }
+		IntoIterator::into_iter(self.h).for_each(|word| { let _ = write!(out, ":{word:0width$x}"); });
 		out.push_str("\nblock");
-		for n in 0..block {
+		(0..block).for_each(|n| {
 			let code = if n * 8 < pending { self.block[n] } else { 0 };
 			let _ = write!(out, ":{code:02x}");
-		}
+		});
 		let _ = write!(out, "\nblockcnt:{pending}\nlenhh:{}\nlenhl:{}\nlenlh:{}\nlenll:{}\n",
 			(bits >> 96) as u32, (bits >> 64) as u32, (bits >> 32) as u32, bits as u32);
 		out
@@ -165,32 +167,40 @@ impl State {
 		if matches!(alg, Algo::Md5) { return None; }
 		let mut ctx = Self::new(alg);
 		let mut hash = lines.next()?.strip_prefix("H:")?.split(':');
-		for h in &mut ctx.h {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(&mut ctx.h), |h| -> Option<std::ops::ControlFlow<_>> {
 			*h = u64::from_str_radix(hash.next()?, 16).ok()?;
-			if alg.block() == 64 && *h > u64::from(u32::MAX) { return None; }
+			if alg.block() == 64 && *h > u64::from(u32::MAX) { return Some(std::ops::ControlFlow::Break(None)); }
+			Some(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		let mut block = lines.next()?.strip_prefix("block:")?.split(':');
-		for b in &mut ctx.block[..alg.block()] { *b = u8::from_str_radix(block.next()?, 16).ok()?; }
+		IntoIterator::into_iter(&mut ctx.block[..alg.block()]).try_for_each(|b| -> Option<()> { *b = u8::from_str_radix(block.next()?, 16).ok()?;
+			Some(())
+		})?;
 		if hash.next().is_some() || block.next().is_some() { return None; }
 		let pending: usize = lines.next()?.strip_prefix("blockcnt:")?.parse().ok()?;
-		for part in ["lenhh:", "lenhl:", "lenlh:", "lenll:"] {
+		IntoIterator::into_iter(["lenhh:", "lenhl:", "lenlh:", "lenll:"]).try_for_each(|part| -> Option<()> {
 			let bits: u32 = lines.next()?.strip_prefix(part)?.parse().ok()?;
 			ctx.bits = (ctx.bits << 32) | u128::from(bits);
-		}
+			Some(())
+		})?;
 		if ctx.pending() != pending { return None; }
 		if pending % 8 != 0 { ctx.block[pending / 8] &= 0xff << (8 - pending % 8); }
 		Some(ctx)
 	}
 	pub fn md5_fields(&self) -> (u64, [u8; 16], &[u8]) {
 		let mut bytes = [0; 16];
-		for (word, out) in self.h.iter().zip(bytes.chunks_exact_mut(4)) { out.copy_from_slice(&(*word as u32).to_le_bytes()); }
+		self.h.iter().zip(bytes.chunks_exact_mut(4)).for_each(|(word, out)| { out.copy_from_slice(&(*word as u32).to_le_bytes()); });
 		((self.bits / 512) as u64, bytes, &self.block[..self.pending() / 8])
 	}
 	pub fn from_md5_fields(blocks: u64, hash: &[u8], block: &[u8]) -> Option<Self> {
 		if hash.len() != 16 || block.len() >= 64 { return None; }
 		let mut ctx = Self::new(Algo::Md5);
 		ctx.bits = u128::from(blocks) * 512 + (block.len() as u128) * 8;
-		for (h, word) in ctx.h.iter_mut().zip(hash.chunks_exact(4)) { *h = u64::from(u32::from_le_bytes(word.try_into().ok()?)); }
+		ctx.h.iter_mut().zip(hash.chunks_exact(4)).try_for_each(|(h, word)| -> Option<()> { *h = u64::from(u32::from_le_bytes(word.try_into().ok()?));
+			Some(())
+		})?;
 		ctx.block[..block.len()].copy_from_slice(block);
 		Some(ctx)
 	}
@@ -198,9 +208,9 @@ impl State {
 
 fn words32<const N: usize>(block: &[u8], little: bool) -> [u32; N] {
 	let mut result = [0; N];
-	for (dest, word) in result.iter_mut().zip(block.as_chunks::<4>().0) {
+	result.iter_mut().zip(block.as_chunks::<4>().0).for_each(|(dest, word)| {
 		*dest = if little { u32::from_le_bytes(*word) } else { u32::from_be_bytes(*word) };
-	}
+	});
 	result
 }
 
@@ -216,47 +226,47 @@ fn md5(h: &mut [u64; 8], block: &[u8]) {
 	let w = words32::<16>(block, true);
 	let [mut a, mut b, mut c, mut d, ..] = h.map(|x| x as u32);
 	let rotations = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
-	for (i, &k) in MD5_K.iter().enumerate() {
+	MD5_K.iter().enumerate().for_each(|(i, &k)| {
 		let (f, j) = match i / 16 {
 			0 => ((b & c) | (!b & d), i), 1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
 			2 => (b ^ c ^ d, (3 * i + 5) % 16), _ => (c ^ (b | !d), (7 * i) % 16),
 		};
 		let next = a.wrapping_add(f).wrapping_add(k).wrapping_add(w[j]).rotate_left(rotations[i / 16][i % 4]);
 		[a, b, c, d] = [d, b.wrapping_add(next), b, c];
-	}
-	for (h, v) in h.iter_mut().zip([a, b, c, d]) { *h = u64::from((*h as u32).wrapping_add(v)); }
+	});
+	h.iter_mut().zip([a, b, c, d]).for_each(|(h, v)| { *h = u64::from((*h as u32).wrapping_add(v)); });
 }
 fn sha1(h: &mut [u64; 8], block: &[u8]) {
 	let mut w = words32::<80>(block, false);
-	for n in 16..w.len() { w[n] = (w[n - 3] ^ w[n - 8] ^ w[n - 14] ^ w[n - 16]).rotate_left(1); }
+	(16..w.len()).for_each(|n| { w[n] = (w[n - 3] ^ w[n - 8] ^ w[n - 14] ^ w[n - 16]).rotate_left(1); });
 	let [mut a, mut b, mut c, mut d, mut e, ..] = h.map(|x| x as u32);
-	for (i, w) in w.into_iter().enumerate() {
+	w.into_iter().enumerate().for_each(|(i, w)| {
 		let (f, k) = match i / 20 {
 			0 => ((b & c) | (!b & d), 0x5a827999), 1 => (b ^ c ^ d, 0x6ed9eba1),
 			2 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc), _ => (b ^ c ^ d, 0xca62c1d6),
 		};
 		let next = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w);
 		[a, b, c, d, e] = [next, a, b.rotate_left(30), c, d];
-	}
-	for (h, v) in h.iter_mut().zip([a, b, c, d, e]) { *h = u64::from((*h as u32).wrapping_add(v)); }
+	});
+	h.iter_mut().zip([a, b, c, d, e]).for_each(|(h, v)| { *h = u64::from((*h as u32).wrapping_add(v)); });
 }
 macro_rules! sha2_rounds {
 	($h:expr, $w:expr, $word:ty, $key:expr, $s0:expr, $s1:expr, $sum0:expr, $sum1:expr) => {{
 		let mut w = $w;
-		for n in 16..w.len() {
+		(16..w.len()).for_each(|n| {
 			w[n] = w[n - 16].wrapping_add(($s0)(w[n - 15])).wrapping_add(w[n - 7]).wrapping_add(($s1)(w[n - 2]));
-		}
+		});
 		let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = $h.map(|x| x as $word);
-		for (n, w) in w.into_iter().enumerate() {
+		w.into_iter().enumerate().for_each(|(n, w)| {
 			let ch = (e & f) ^ (!e & g);
 			let maj = (a & b) ^ (a & c) ^ (b & c);
 			let t1 = h.wrapping_add(($sum1)(e)).wrapping_add(ch).wrapping_add(($key)(n)).wrapping_add(w);
 			let t2 = ($sum0)(a).wrapping_add(maj);
 			[a, b, c, d, e, f, g, h] = [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g];
-		}
-		for (old, v) in $h.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+		});
+		$h.iter_mut().zip([a, b, c, d, e, f, g, h]).for_each(|(old, v)| {
 			*old = u64::from((*old as $word).wrapping_add(v));
-		}
+		});
 	}};
 }
 fn sha2_32(h: &mut [u64; 8], block: &[u8]) {
@@ -268,7 +278,7 @@ fn sha2_32(h: &mut [u64; 8], block: &[u8]) {
 }
 fn sha2_64(h: &mut [u64; 8], block: &[u8]) {
 	let mut w = [0u64; 80];
-	for (dest, word) in w.iter_mut().zip(block.as_chunks::<8>().0) { *dest = u64::from_be_bytes(*word); }
+	w.iter_mut().zip(block.as_chunks::<8>().0).for_each(|(dest, word)| { *dest = u64::from_be_bytes(*word); });
 	sha2_rounds!(h, w, u64, |n: usize| SHA2_K[n],
 		|x: u64| x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7),
 		|x: u64| x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6),

@@ -20,28 +20,32 @@ pub(super) fn resolve(interp: &mut Interp<'_>, source: &PStr, caseless: bool) ->
 	let mut out: Vec<UserProperty> = Vec::new();
 	let bytes = &source.bytes;
 	let mut i = 0;
-	while i + 1 < bytes.len() {
-		if bytes[i] != b'\\' { i += 1; continue; }
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		if !(i + 1 < bytes.len()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
+		if bytes[i] != b'\\' { i += 1; return Ok(std::ops::ControlFlow::Continue(())); }
 		let c = bytes[i + 1];
 		i += 2;
-		if !matches!(c, b'p' | b'P') || bytes.get(i) != Some(&b'{') { continue; }
-		let Some(close) = bytes[i..].iter().position(|&b| b == b'}').map(|n| i + n) else { break };
+		if !matches!(c, b'p' | b'P') || bytes.get(i) != Some(&b'{') { return Ok(std::ops::ControlFlow::Continue(())); }
+		let Some(close) = bytes[i..].iter().position(|&b| b == b'}').map(|n| i + n) else { return Ok(std::ops::ControlFlow::Break(())) };
 		let name = key(&bytes[i + 1..close]);
 		i = close + 1;
-		if out.iter().any(|p| p.name == name) || !user_shaped(name) { continue; }
-		let Ok(text) = std::str::from_utf8(name) else { continue };
+		if out.iter().any(|p| p.name == name) || !user_shaped(name) { return Ok(std::ops::ControlFlow::Continue(())); }
+		let Ok(text) = std::str::from_utf8(name) else { return Ok(std::ops::ControlFlow::Continue(())) };
 		let set = match find(interp, text) {
 			Some(qualified) => match expand(interp, &qualified, caseless, &mut Vec::new())? {
 				Ok(set) => UserSet::Defined(set),
 				Err(msg) => UserSet::Invalid(msg),
 			},
-			None if super::ucd::known(name) => continue,
+			None if super::ucd::known(name) => return Ok(std::ops::ControlFlow::Continue(())),
 			None => UserSet::Deferred(if text.contains("::") {
 				text.trim_start_matches("::").to_owned()
 			} else { format!("{}::{text}", interp.package()) }),
 		};
 		out.push(UserProperty { name: name.to_vec(), set });
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(out)
 }
 
@@ -113,32 +117,32 @@ fn parse(interp: &mut Interp<'_>, text: &PStr, caseless: bool, stack: &mut Vec<S
 	let mut include = Vec::new();
 	let mut exclude = Vec::new();
 	let mut intersect = Vec::new();
-	for raw in text.split('\n') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(text.split('\n'), |raw| -> PResult<std::ops::ControlFlow<_>> {
 		let line = raw.split('#').next().unwrap_or_default().trim();
-		if line.is_empty() { continue; }
+		if line.is_empty() { return Ok(std::ops::ControlFlow::Continue(())); }
 		let (op, rest) = match line.as_bytes()[0] {
 			op @ (b'+' | b'-' | b'!' | b'&') => (Some(op), line[1..].trim()),
 			_ => (None, line),
 		};
 		let set = match ranges(rest, raw) {
 			Some(Ok(set)) => set,
-			Some(Err(msg)) => return Ok(Err(msg)),
-			None if op.is_none() => return Ok(Err(format!("Can't find Unicode property definition \"{line}\""))),
+			Some(Err(msg)) => return Ok(std::ops::ControlFlow::Break(Ok(Err(msg)))),
+			None if op.is_none() => return Ok(std::ops::ControlFlow::Break(Ok(Err(format!("Can't find Unicode property definition \"{line}\""))))),
 			None => {
 				if let Some(name) = rest.strip_prefix("utf8::") {
 					if !super::ucd::known(name.as_bytes()) {
-						return Ok(Err(format!("Can't find Unicode property definition \"{rest}\"")));
+						return Ok(std::ops::ControlFlow::Break(Ok(Err(format!("Can't find Unicode property definition \"{rest}\"")))));
 					}
 					PropSet::Builtin(name.as_bytes().to_vec())
 				} else if rest.contains("::") {
 					match expand(interp, rest.trim_start_matches("::"), caseless, stack)? {
 						Ok(set) => set,
-						Err(msg) => return Ok(Err(msg)),
+						Err(msg) => return Ok(std::ops::ControlFlow::Break(Ok(Err(msg)))),
 					}
 				} else if super::ucd::known(rest.as_bytes()) {
 					PropSet::Builtin(rest.as_bytes().to_vec())
 				} else {
-					return Ok(Err(format!("Can't find Unicode property definition \"{rest}\"")));
+					return Ok(std::ops::ControlFlow::Break(Ok(Err(format!("Can't find Unicode property definition \"{rest}\"")))));
 				}
 			}
 		};
@@ -148,11 +152,13 @@ fn parse(interp: &mut Interp<'_>, text: &PStr, caseless: bool, stack: &mut Vec<S
 			Some(b'&') => intersect.push(set),
 			_ => include.push(set),
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	let mut result = PropSet::Union(include);
 	if !exclude.is_empty() { result = PropSet::Minus(Box::new(result), Box::new(PropSet::Union(exclude))); }
-	for set in intersect { result = PropSet::And(Box::new(result), Box::new(set)); }
-	Ok(Ok(result))
+	Ok(Ok(intersect.into_iter().fold(result, |result, set| PropSet::And(Box::new(result), Box::new(set)))))
 }
 
 /// One `HEX` or `HEX HEX` line; `None` when the text is not hexadecimal.

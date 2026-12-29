@@ -47,10 +47,10 @@ pub(super) fn load(i: &mut Interp<'_>, module: &str) -> PResult<()> {
 		"Tie::Hash::NamedCapture" => version(i, module, "0.13"),
 		"attributes" => {
 			version(i, module, "0.33");
-			for (name, f) in [("get", attribute_get as super::NativeFn), ("reftype", attribute_type),
-				("_guess_stash", attribute_stash), ("_fetch_attrs", attribute_fetch)] {
+			IntoIterator::into_iter([("get", attribute_get as super::NativeFn), ("reftype", attribute_type),
+				("_guess_stash", attribute_stash), ("_fetch_attrs", attribute_fetch)]).for_each(|(name, f)| {
 				i.define_native_proto(&format!("attributes::{name}"), f, "$");
-			}
+			});
 			define(i, module, &[("bootstrap", boot), ("_modify_attrs", attribute_modify)]);
 			export(i, module, &[], &["get", "reftype"]);
 			define(i, module, &[("import", attribute_import)]);
@@ -95,10 +95,11 @@ fn find_layer(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	Ok(Ret::One(value))
 }
 fn import_layers(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for n in 1..a.len() {
+	(1..a.len()).try_for_each(|n| -> PResult<()> {
 		let name = text(&a, n);
 		find_layer(i, vec![new_sv(Value::str("PerlIO::Layer")), new_sv(Value::str(&name)), new_sv(Value::Int(1))], Cx::Scalar)?;
-	}
+		Ok(())
+	})?;
 	Ok(Ret::empty())
 }
 fn arg_handle(i: &mut Interp<'_>, value: Value) -> Option<Io> {
@@ -113,15 +114,18 @@ fn get_layers(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	if a.len() % 2 != 1 { return Err(i.die_msg("Usage: PerlIO::get_layers(filehandle[,args])")); }
 	let mut output = false;
 	let mut details = false;
-	for pair in a[1..].chunks_exact(2) {
+	if let std::ops::ControlFlow::Break(value) = a[1..].chunks_exact(2).try_for_each(|pair| {
 		let key = text(pair, 0);
 		let enabled = arg(pair, 1).truthy();
 		match key.as_str() {
 			"input" => output = !enabled,
 			"output" => output = enabled,
 			"details" => details = enabled,
-			_ => return Err(i.die_msg(format!("get_layers: unknown argument '{key}'"))),
+			_ => return std::ops::ControlFlow::Break(Err(i.die_msg(format!("get_layers: unknown argument '{key}'")))),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let mut values = Vec::new();
 	// One FETCH of the argument; a reference to a scalar holding a glob names that glob.
@@ -134,7 +138,7 @@ fn get_layers(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 		other => other,
 	};
 	if let Some(io) = arg_handle(i, target) {
-		for (name, option, flags) in io.borrow().layer_info(output) {
+		IntoIterator::into_iter(io.borrow().layer_info(output)).for_each(|(name, option, flags)| {
 			if details {
 				values.push(Value::str(name));
 				values.push(option.map_or(Value::Undef, |arg| Value::str(&arg)));
@@ -143,7 +147,7 @@ fn get_layers(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 				values.push(option.map_or_else(|| Value::str(name), |arg| Value::str(&format!("{name}({arg})"))));
 				if flags & 0x8000 != 0 { values.push(Value::str("utf8")); }
 			}
-		}
+		});
 	}
 	Ok(if cx == Cx::List { Ret::Many(values) } else { Ret::One(values.pop().unwrap_or(Value::Undef)) })
 }
@@ -185,7 +189,7 @@ fn attribute_stash(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 }
 fn apply_attributes(i: &mut Interp<'_>, r: &Ref, a: &[Sv]) -> PResult<Vec<Value>> {
 	let mut unhandled = Vec::new();
-	for slot in a {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(a), |slot| -> PResult<std::ops::ControlFlow<_>> {
 		let value = i.read_sv(slot)?;
 		let spelling = i.stringify(&value)?;
 		let rendered = spelling.to_string_lossy();
@@ -193,13 +197,16 @@ fn apply_attributes(i: &mut Interp<'_>, r: &Ref, a: &[Sv]) -> PResult<Vec<Value>
 		let applied = match r {
 			Ref::Code(cv) => i.modify_code_attribute(cv, name, on),
 			Ref::Scalar(_) | Ref::Array(_) | Ref::Hash(_) if name == "shared" => {
-				if !on { return Err(i.die_msg("A variable may not be unshared")); }
+				if !on { return Ok(std::ops::ControlFlow::Break(())); }
 				// The interpreter is not built with ithreads.
 				true
 			}
 			_ => false,
 		};
 		if !applied { unhandled.push(value); }
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return Err(i.die_msg("A variable may not be unshared"));
 	}
 	Ok(unhandled)
 }
@@ -218,12 +225,16 @@ fn attribute_import(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 			let mut args = Vec::with_capacity(unhandled.len() + 2);
 			args.extend([new_sv(Value::str(&class)), new_sv(Value::Ref(reference))]);
 			let mut passed = Vec::with_capacity(unhandled.len());
-			for value in &unhandled { passed.push(i.stringify(value)?); }
+			IntoIterator::into_iter(&unhandled).try_for_each(|value| -> PResult<()> { passed.push(i.stringify(value)?);
+				Ok(())
+			})?;
 			args.extend(unhandled.into_iter().map(new_sv));
 			unhandled = i.call_sub(&modify, args, Cx::List)?.list();
 			if i.warn_on("reserved") {
 				let mut rejected = Vec::with_capacity(unhandled.len());
-				for value in &unhandled { rejected.push(i.stringify(value)?); }
+				IntoIterator::into_iter(&unhandled).try_for_each(|value| -> PResult<()> { rejected.push(i.stringify(value)?);
+					Ok(())
+				})?;
 				// Accepted attributes spelled all-lowercase may become built-in attributes later.
 				let reserved: Vec<_> = passed.iter().filter(|name| !rejected.contains(name)).map(|name| name.to_string_lossy().into_owned())
 					.filter(|name| {
@@ -239,7 +250,9 @@ fn attribute_import(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	}
 	if unhandled.is_empty() { return Ok(Ret::empty()); }
 	let mut rendered = Vec::with_capacity(unhandled.len());
-	for value in &unhandled { rendered.push(i.stringify(value)?.to_string_lossy().into_owned()); }
+	IntoIterator::into_iter(&unhandled).try_for_each(|value| -> PResult<()> { rendered.push(i.stringify(value)?.to_string_lossy().into_owned());
+		Ok(())
+	})?;
 	let plural = if rendered.len() == 1 { "" } else { "s" };
 	Err(i.die_msg(format!("Invalid {kind} attribute{plural}: {}", rendered.join(" : "))))
 }

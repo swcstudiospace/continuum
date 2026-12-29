@@ -24,32 +24,34 @@ impl Separator {
 // Perl recognizes a bare ^ separator, including after inline regexp modifiers.
 fn line_pattern(mut source: &[u8], mut extended: bool) -> bool {
 	let mut grouped = false;
-	loop {
+	return omp_continuum::unfold(|| {
 		if extended {
 			source = skip_extended_space(source).trim_ascii_end();
-			if let Some(rest) = source.strip_prefix(b"^") && skip_extended_space(rest).is_empty() { return true; }
-		} else if source == b"^" { return true; }
-		let Some(rest) = source.strip_prefix(b"(?") else { return false; };
-		let Some(colon) = rest.iter().position(|&b| b == b':') else { return false; };
+			if let Some(rest) = source.strip_prefix(b"^") && skip_extended_space(rest).is_empty() { return Some(true); }
+		} else if source == b"^" { return Some(true); }
+		let Some(rest) = source.strip_prefix(b"(?") else { return Some(false); };
+		let Some(colon) = rest.iter().position(|&b| b == b':') else { return Some(false); };
 		let options = &rest[..colon];
-		if options.is_empty() && !grouped { return false; }
-		if !options.iter().all(|b| b"^adilmnpsux-".contains(b)) { return false; }
-		let Some(body) = rest[colon + 1..].strip_suffix(b")") else { return false; };
+		if options.is_empty() && !grouped { return Some(false); }
+		if !options.iter().all(|b| b"^adilmnpsux-".contains(b)) { return Some(false); }
+		let Some(body) = rest[colon + 1..].strip_suffix(b")") else { return Some(false); };
 		if options.contains(&b'^') { extended = false; }
 		let negative = options.iter().position(|&b| b == b'-');
 		if let Some(x) = options.iter().rposition(|&b| b == b'x') { extended = negative.is_none_or(|n| x < n); }
 		grouped = true;
 		source = body;
-	}
+		None
+	});
 }
 
 fn skip_extended_space(mut text: &[u8]) -> &[u8] {
-	loop {
+	return omp_continuum::unfold(|| {
 		text = text.trim_ascii_start();
-		if text.first() != Some(&b'#') { return text; }
-		let Some(newline) = text.iter().position(|&b| b == b'\n') else { return &[]; };
+		if text.first() != Some(&b'#') { return Some(text); }
+		let Some(newline) = text.iter().position(|&b| b == b'\n') else { return Some(&[]); };
 		text = &text[newline + 1..];
-	}
+		None
+	});
 }
 
 fn separator(interp: &mut Interp<'_>, expr: Option<&Expr>) -> PResult<Separator> {
@@ -157,7 +159,7 @@ pub(in crate::perl) fn split_into_array(interp: &mut Interp<'_>, call: &super::C
 		use crate::perl::value::new_sv;
 		let mut elems = array.elems_mut();
 		elems.truncate(count);
-		for (i, &(lo, hi)) in spans[..count].iter().enumerate() {
+		spans[..count].iter().enumerate().for_each(|(i, &(lo, hi))| {
 			let field = &source.bytes[lo..hi];
 			if let Some(slot) = elems.get_mut(i) {
 				// An escaped element (including a Weak) must keep its old
@@ -170,12 +172,12 @@ pub(in crate::perl) fn split_into_array(interp: &mut Interp<'_>, call: &super::C
 							s.utf8 = source.utf8;
 						} else { *v = Value::Str(PStr::new(field.to_vec(), source.utf8)); }
 						sv.set_pos(None);
-						continue;
+						return;
 					}
 				}
 				*slot = new_sv(Value::Str(PStr::new(field.to_vec(), source.utf8)));
 			} else { elems.push(new_sv(Value::Str(PStr::new(field.to_vec(), source.utf8)))); }
-		}
+		});
 	}
 	interp.rx.recycle_spans(spans);
 	scan.map(|()| Some(count))
@@ -217,11 +219,14 @@ fn simple_spans(interp: &Interp<'_>, separator: &Separator, source: &PStr, max: 
 		Separator::Lines => lines(interp, source, max, emit),
 		Separator::Regex(regex) => {
 			let mut start = 0;
-			for _ in 0..max {
-				if interp.is_cancelled() { return Err(Flow::Cancelled); }
-				let Some((begin, end)) = regex.literal_span(&source.bytes, start) else { break; };
+			if let std::ops::ControlFlow::Break(Some(value)) = (0..max).try_for_each(|_| {
+				if interp.is_cancelled() { return std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled))); }
+				let Some((begin, end)) = regex.literal_span(&source.bytes, start) else { return std::ops::ControlFlow::Break(None); };
 				emit(start, begin);
 				start = end;
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			emit(start, source.bytes.len());
 			Ok(())
@@ -260,12 +265,15 @@ impl<'a> Fields<'a> {
 
 fn characters(interp: &Interp<'_>, source: &PStr, max_splits: usize, mut emit: impl FnMut(usize, usize)) -> PResult<()> {
 	let mut start = 0;
-	for n in 0..max_splits {
-		if start >= source.bytes.len() { break; }
-		if n % 1024 == 0 && interp.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..max_splits).try_for_each(|n| {
+		if start >= source.bytes.len() { return std::ops::ControlFlow::Break(None); }
+		if n % 1024 == 0 && interp.is_cancelled() { return std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled))); }
 		let end = next_boundary(source, start);
 		emit(start, end);
 		start = end;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	emit(start, source.bytes.len());
 	Ok(())
@@ -273,10 +281,13 @@ fn characters(interp: &Interp<'_>, source: &PStr, max_splits: usize, mut emit: i
 
 fn lines(interp: &Interp<'_>, source: &PStr, max_splits: usize, mut emit: impl FnMut(usize, usize)) -> PResult<()> {
 	let mut start = 0;
-	for (at, _) in source.bytes.iter().enumerate().filter(|(at, b)| **b == b'\n' && *at + 1 < source.bytes.len()).take(max_splits) {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = source.bytes.iter().enumerate().filter(|(at, b)| **b == b'\n' && *at + 1 < source.bytes.len()).take(max_splits).try_for_each(|(at, _)| {
+		if interp.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 		emit(start, at + 1);
 		start = at + 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	emit(start, source.bytes.len());
 	Ok(())
@@ -286,12 +297,15 @@ fn whitespace_bytes(interp: &Interp<'_>, bytes: &[u8], unicode: bool, max: usize
 	let space = |b: u8| matches!(b, 9..=13 | 32) || unicode && matches!(b, 0x85 | 0xa0);
 	let mut start = bytes.iter().position(|&b| !space(b)).unwrap_or(bytes.len());
 	if start == bytes.len() { return Ok(()); }
-	for _ in 0..max {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
-		let Some(n) = bytes[start..].iter().position(|&b| space(b)) else { break; };
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..max).try_for_each(|_| {
+		if interp.is_cancelled() { return std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled))); }
+		let Some(n) = bytes[start..].iter().position(|&b| space(b)) else { return std::ops::ControlFlow::Break(None); };
 		let end = start + n;
 		emit(start, end);
 		start = bytes[end..].iter().position(|&b| !space(b)).map_or(bytes.len(), |n| end + n);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	emit(start, bytes.len());
 	Ok(())
@@ -314,26 +328,39 @@ fn whitespace(interp: &Interp<'_>, source: &PStr, unicode: bool, max_splits: usi
 		std::str::from_utf8(&bytes[at..end]).ok().and_then(|s| s.chars().next()).filter(|c| c.is_whitespace()).map(|_| end)
 	};
 	let skip_word = |mut at: usize| {
-		while at < len && space_at(at).is_none() {
+		omp_continuum::unfold(|| {
+			if !(at < len && space_at(at).is_none()) {
+				return Some(());
+			}
 			at = if bytes[at] < 0x80 || !source.utf8 { at + 1 } else { next_boundary(source, at) };
-		}
+			None
+		});
 		at
 	};
 	let skip_space = |mut at: usize| {
-		while at < len && let Some(next) = space_at(at) { at = next; }
+		omp_continuum::unfold(|| {
+			if at < len && let Some(next) = space_at(at) { at = next;
+			None
+		} else {
+				Some(())
+			}
+		});
 		at
 	};
 	let mut end = skip_space(0);
 	if end == len { return Ok(()); }
 	let mut start = end;
-	for _ in 0..max_splits {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
+	// Breaks with whether the split was cancelled.
+	let walked = (0..max_splits).try_for_each(|_| {
+		if interp.is_cancelled() { return std::ops::ControlFlow::Break(true); }
 		end = skip_word(end);
-		if end == len { break; }
+		if end == len { return std::ops::ControlFlow::Break(false); }
 		emit(start, end);
 		end = skip_space(end);
 		start = end;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
+	if walked == std::ops::ControlFlow::Break(true) { return Err(Flow::Cancelled); }
 	emit(start, len);
 	Ok(())
 }
@@ -341,14 +368,17 @@ fn whitespace(interp: &Interp<'_>, source: &PStr, unicode: bool, max_splits: usi
 fn regex_fields(interp: &mut Interp<'_>, regex: &Rc<Regex>, source: &Rc<PStr>, cell: Option<&super::Sv>, pos: usize, max_splits: usize, output: &mut Fields<'_>) -> PResult<()> {
 	let opts = ExecOpts { not_empty_at_start: true, g_anchor: Some(pos), ..ExecOpts::default() };
 	let mut start = 0;
-	for _ in 0..max_splits {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
-		let Some(caps) = actions::exec(interp, regex, source, cell, start, opts)? else { break; };
+	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(0..max_splits, |_| -> PResult<std::ops::ControlFlow<_>> {
+		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled)))); }
+		let Some(caps) = actions::exec(interp, regex, source, cell, start, opts)? else { return Ok(std::ops::ControlFlow::Break(None)); };
 		let (begin, end) = whole_span(&caps);
-		if end <= start { break; }
+		if end <= start { return Ok(std::ops::ControlFlow::Break(None)); }
 		output.span(start, begin);
-		for &span in caps.spans.iter().skip(1) { output.push(span); }
+		caps.spans.iter().skip(1).for_each(|&span| { output.push(span); });
 		start = end;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	output.span(start, source.bytes.len());
 	Ok(())

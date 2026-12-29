@@ -130,15 +130,15 @@ impl Layers {
 	/// Apply layers relative to an already-open handle.
 	pub(super) fn apply(mut self, spec: &[u8]) -> Result<Self, String> {
 		let mut spec = spec;
-		loop {
+		match omp_continuum::unfold(|| {
 			// Layers are separated by colons and/or whitespace; the leading colon is optional.
 			let start = spec.iter().position(|&b| b != b':' && !b.is_ascii_whitespace()).unwrap_or(spec.len());
 			let rest = &spec[start..];
-			let Some(&first) = rest.first() else { break };
+			let Some(&first) = rest.first() else { return Some(std::ops::ControlFlow::Continue(())) };
 			if !first.is_ascii_alphabetic() && first != b'_' {
-				return Err(format!(
+				return Some(std::ops::ControlFlow::Break(Err(format!(
 					"Invalid separator character '{}' in PerlIO layer specification {}", first as char, String::from_utf8_lossy(rest),
-				));
+				))));
 			}
 			let end = rest.iter().position(|b| !b.is_ascii_alphanumeric() && *b != b'_').unwrap_or(rest.len());
 			let (name, tail) = rest.split_at(end);
@@ -153,7 +153,7 @@ impl Layers {
 					depth == 0
 				});
 				let Some(end) = close else {
-					return Err(format!("Argument list not closed for PerlIO layer \"{}\"", String::from_utf8_lossy(rest)));
+					return Some(std::ops::ControlFlow::Break(Err(format!("Argument list not closed for PerlIO layer \"{}\"", String::from_utf8_lossy(rest)))));
 				};
 				(Some(trim(&parenthesized[..end])), &parenthesized[end + 1..])
 			} else {
@@ -205,16 +205,20 @@ impl Layers {
 					} else if name.eq_ignore_ascii_case(b"cp1252") || name.eq_ignore_ascii_case(b"windows-1252") {
 						Codec::Cp1252
 					} else {
-						return Err(format!("Cannot find encoding \"{}\"", String::from_utf8_lossy(name)));
+						return Some(std::ops::ControlFlow::Break(Err(format!("Cannot find encoding \"{}\"", String::from_utf8_lossy(name)))));
 					};
 					self.utf8 = true;
 					self.explicit |= UTF8 | CODEC;
 				},
-				(b"encoding", None) => return Err("Cannot find encoding \"\"".into()),
-				_ => return Err(format!("Unknown PerlIO layer \"{}\"", String::from_utf8_lossy(name))),
+				(b"encoding", None) => return Some(std::ops::ControlFlow::Break(Err("Cannot find encoding \"\"".into()))),
+				_ => return Some(std::ops::ControlFlow::Break(Err(format!("Unknown PerlIO layer \"{}\"", String::from_utf8_lossy(name))))),
 			}
 			spec = tail;
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(self)
 	}
 
@@ -289,10 +293,10 @@ impl Layers {
 			Codec::Cp1047 | Codec::Cp1252 => {
 				let table = self.codec.table().unwrap_or(&super::codepage::CP1252);
 				let mut decoded = Vec::with_capacity(bytes.len());
-				for &b in &bytes {
+				IntoIterator::into_iter(&bytes).for_each(|&b| {
 					let ch = char::from_u32(u32::from(table[usize::from(b)])).unwrap_or(char::REPLACEMENT_CHARACTER);
 					decoded.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-				}
+				});
 				decoded
 			},
 			Codec::Latin1 => match latin1_as_utf8(&bytes) {
@@ -302,13 +306,13 @@ impl Layers {
 			Codec::Utf8Checked if std::str::from_utf8(&bytes).is_ok() => bytes,
 			Codec::Utf8Checked => {
 				let mut decoded = Vec::with_capacity(bytes.len());
-				for chunk in bytes.utf8_chunks() {
+				IntoIterator::into_iter(bytes.utf8_chunks()).for_each(|chunk| {
 					decoded.extend_from_slice(chunk.valid().as_bytes());
-					for &b in chunk.invalid() {
+					IntoIterator::into_iter(chunk.invalid()).for_each(|&b| {
 						const HEX: &[u8; 16] = b"0123456789ABCDEF";
 						decoded.extend_from_slice(&[b'\\', b'x', HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]]);
-					}
-				}
+					});
+				});
 				decoded
 			},
 		};
@@ -319,7 +323,7 @@ impl Layers {
 	pub(super) fn encode<'a>(self, s: &'a PStr) -> (Cow<'a, [u8]>, bool) {
 		if let Some(table) = self.codec.table() && self.utf8 {
 			let mut encoded = Vec::with_capacity(s.bytes.len());
-			for cp in s.chars() {
+			s.chars().for_each(|cp| {
 				match table.iter().position(|&c| u32::from(c) == cp && c != 0xFFFD) {
 					Some(byte) => encoded.push(byte as u8),
 					None => {
@@ -328,7 +332,7 @@ impl Layers {
 						encoded.extend(escape.bytes().filter_map(|ascii| table.iter().position(|&c| c == u16::from(ascii)).map(|b| b as u8)));
 					},
 				}
-			}
+			});
 			return (Cow::Owned(encoded), false);
 		}
 		if self.codec == Codec::Latin1 && self.utf8 {
@@ -336,14 +340,14 @@ impl Layers {
 				return (Cow::Borrowed(&s.bytes), false);
 			}
 			let mut encoded = Vec::with_capacity(s.bytes.len());
-			for cp in s.chars() {
+			s.chars().for_each(|cp| {
 				if let Ok(byte) = u8::try_from(cp) {
 					encoded.push(byte);
 				} else {
 					use std::io::Write as _;
 					let _ = write!(encoded, "\\x{{{cp:x}}}");
 				}
-			}
+			});
 			return (Cow::Owned(encoded), false);
 		}
 		if self.utf8 {
@@ -378,13 +382,13 @@ fn latin1_as_utf8(bytes: &[u8]) -> Cow<'_, [u8]> {
 		return Cow::Borrowed(bytes);
 	}
 	let mut utf8 = Vec::with_capacity(bytes.len());
-	for &b in bytes {
+	IntoIterator::into_iter(bytes).for_each(|&b| {
 		if b < 128 {
 			utf8.push(b);
 		} else {
 			utf8.extend_from_slice(&[0xc0 | (b >> 6), 0x80 | (b & 0x3f)]);
 		}
-	}
+	});
 	Cow::Owned(utf8)
 }
 

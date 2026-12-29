@@ -1,5 +1,7 @@
 //! Lexical pads, typeglobs, references and assignable objects (perldata, perlvar, perlref).
 
+use std::ops::ControlFlow;
+
 use super::{refalias::{RefPlace, RefTarget}, *};
 
 #[derive(Clone)]
@@ -28,11 +30,11 @@ pub(super) struct Lexicals {
 }
 
 fn bind_scalars(scope: &mut Scope, items: &[Expr], mut values: impl Iterator<Item = Value>) {
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		let id = (ungroup(item).cache.lexical.get() - 1) as usize;
 		let sv = scope.scalar(values.next().unwrap_or(Value::Undef));
 		scope.declarations.push((id, Slot::Scalar(sv)));
-	}
+	});
 }
 
 impl Lexicals {
@@ -81,9 +83,13 @@ impl Lexicals {
 
 	#[inline]
 	fn unwind(&mut self, mark: usize) {
-		while self.undo.len() > mark {
+		omp_continuum::unfold(|| {
+			if !(self.undo.len() > mark) {
+				return Some(());
+			}
 			if let Some((id, old)) = self.undo.pop() { self.visible[id] = old; }
-		}
+			None
+		});
 	}
 }
 
@@ -361,13 +367,17 @@ impl Interp<'_> {
 		// Register parents before linking the child stash into its parent glob.
 		let mut missing = vec![pkg];
 		let mut parent = pkg;
-		while parent != "main" {
+		omp_continuum::unfold(|| {
+			if !(parent != "main") {
+				return Some(());
+			}
 			parent = last_separator(parent).map_or("main", |at| &parent[..at]);
-			if self.stashes.contains_key(parent) { break; }
+			if self.stashes.contains_key(parent) { return Some(()); }
 			missing.push(parent);
-		}
+			None
+		});
 		let mut stash = None;
-		for pkg in missing.into_iter().rev() {
+		missing.into_iter().rev().for_each(|pkg| {
 			let h = new_hv();
 			self.stashes.insert(Rc::from(pkg), h.clone());
 			self.symbols_changed();
@@ -376,7 +386,7 @@ impl Interp<'_> {
 				self.glob(&name).hash.replace(h.clone());
 			}
 			stash = Some(h);
-		}
+		});
 		stash.unwrap_or_else(new_hv)
 	}
 
@@ -415,9 +425,12 @@ impl Interp<'_> {
 		let packages: Vec<_> = self.isa_globs.iter().filter_map(std::rc::Weak::upgrade)
 			.filter(|g| Rc::ptr_eq(av, &g.array.borrow()))
 			.map(|g| g.pkg.clone()).collect();
-		for package in &packages { self.mark_package_changed(package); }
-		for package in packages {
-			if let Err(message) = self.linear_isa(&package, "dfs") { return Err(self.die_msg(message)); }
+		IntoIterator::into_iter(&packages).for_each(|package| { self.mark_package_changed(package); });
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(packages).try_for_each(|package| {
+			if let Err(message) = self.linear_isa(&package, "dfs") { return std::ops::ControlFlow::Break(Err(self.die_msg(message))); }
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -583,7 +596,7 @@ impl Interp<'_> {
 	fn predeclare(&mut self, kind: DeclKind, e: &Expr, package: &str) {
 		let e = ungroup(e);
 		match &e.kind {
-			ExprKind::List(items) => for e in items { self.predeclare(kind, e, package); },
+			ExprKind::List(items) => IntoIterator::into_iter(items).for_each(|e| { self.predeclare(kind, e, package); }),
 			ExprKind::Unary(Unary::Reference, e) => self.predeclare(kind, e, package),
 			ExprKind::Variable(sigil, name) => {
 				let slot = self.fresh_binding(kind, *sigil, name, package);
@@ -639,7 +652,7 @@ impl Interp<'_> {
 		self.lexicals.frame += 1;
 		if !pad.is_empty() {
 			self.push_scope();
-			for (id, slot) in pad { self.put_resolved_pad(*id, slot.clone()); }
+			IntoIterator::into_iter(pad).for_each(|(id, slot)| { self.put_resolved_pad(*id, slot.clone()); });
 		}
 		outer
 	}
@@ -649,10 +662,10 @@ impl Interp<'_> {
 		let first = std::mem::replace(&mut self.scope_base, outer);
 		if let Some(base) = self.scopes.get(first) { self.lexicals.unwind(base.lexical_mark); }
 		self.lexicals.frame -= 1;
-		for scope in &mut self.scopes[first..] {
+		IntoIterator::into_iter(&mut self.scopes[first..]).for_each(|scope| {
 			scope.clear_bindings();
 			scope.undo.clear();
-		}
+		});
 		self.scopes.depth = first;
 	}
 
@@ -686,7 +699,12 @@ impl Interp<'_> {
 	}
 
 	async fn restore_scope(&mut self, mut scope: Scope) {
-		while let Some(restore) = scope.undo.pop() { self.apply_restore(restore).await; }
+		omp_continuum::unfold_async(async || -> ControlFlow<()> {
+			let Some(restore) = scope.undo.pop() else { return ControlFlow::Break(()) };
+			self.apply_restore(restore).await;
+			ControlFlow::Continue(())
+		})
+		.await;
 	}
 
 	/// Number of `local` restores pending in the innermost scope (a mark for `unwind_locals`).
@@ -698,7 +716,7 @@ impl Interp<'_> {
 		let Some(scope) = self.scopes.last_mut() else { return };
 		if scope.undo.len() <= mark { return; }
 		let restores = scope.undo.split_off(mark);
-		for restore in restores.into_iter().rev() { self.apply_restore(restore).await; }
+		omp_continuum::for_each_async(restores.into_iter().rev(), async |restore| self.apply_restore(restore).await).await;
 	}
 
 	async fn apply_restore(&mut self, restore: Restore) {
@@ -725,7 +743,12 @@ impl Interp<'_> {
 						elems[i] = old;
 					} else if i < elems.len() {
 						elems[i] = self.hole.clone();
-						while elems.len() > old_len && elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole)) { elems.pop(); }
+						omp_continuum::unfold(|| {
+							if !(elems.len() > old_len && elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole))) {
+								return Some(());
+							} elems.pop();
+							None
+						});
 					}
 				}
 				Restore::HashElem(h, key, old) => match old {
@@ -767,9 +790,9 @@ impl Interp<'_> {
 		let depth = self.scopes.len();
 		let scope = &mut self.scopes[depth - 1];
 		let offset = scope.pad.len();
-		for (i, (id, _)) in scope.declarations.iter().enumerate() {
+		scope.declarations.iter().enumerate().for_each(|(i, (id, _))| {
 			self.lexicals.install(*id, depth - 1, offset + i);
-		}
+		});
 		scope.pad.append(&mut scope.declarations);
 	}
 
@@ -779,7 +802,7 @@ impl Interp<'_> {
 	}
 
 	pub(super) fn extend_pad(&mut self, bindings: Pad) {
-		for (id, slot) in bindings { self.put_resolved_pad(id, slot); }
+		IntoIterator::into_iter(bindings).for_each(|(id, slot)| { self.put_resolved_pad(id, slot); });
 	}
 
 	pub(super) fn put_pad(&mut self, sigil: Sigil, name: Rc<str>, slot: Slot) {
@@ -1314,10 +1337,11 @@ impl Interp<'_> {
 		let mut s = PStr::default();
 		if let ExprKind::List(_) = &ungroup(key).kind {
 			let sep = self.subscript_sep();
-			for (i, value) in self.eval_list_async(key).await?.into_iter().enumerate() {
+			self.eval_list_async(key).await?.into_iter().enumerate().try_for_each(|(i, value)| -> PResult<()> {
 				if i != 0 { s.push(&sep); }
 				s.push(&self.stringify(&value)?);
-			}
+				Ok(())
+			})?;
 		} else {
 			let value = self.eval_scalar_async(key).await?;
 			s = self.stringify_owned(value)?;
@@ -1515,14 +1539,15 @@ impl Interp<'_> {
 		let aggregate = self.select_aggregate(base, sigil, arrow, vivify).await?;
 		let values = self.eval_list_async(key).await?;
 		let mut selected = Vec::with_capacity(values.len());
-		for value in values {
+		IntoIterator::into_iter(values).try_for_each(|value| -> PResult<()> {
 			let element = match &aggregate {
 				Some(Slot::Array(a)) => Some(Element::Array(a.clone(), value.to_i64())),
 				Some(Slot::Hash(h)) => Some(Element::Hash(h.clone(), HKey::from_pstr(self.stringify(&value)?))),
 				_ => None,
 			};
 			selected.push((value, element));
-		}
+			Ok(())
+		})?;
 		Ok(selected)
 	}
 
@@ -1590,10 +1615,11 @@ impl Interp<'_> {
 					return self.read_element(last).map(Ret::One);
 				}
 				let mut values = Vec::with_capacity(selected.len() * if pairs { 2 } else { 1 });
-				for (key, e) in selected {
+				IntoIterator::into_iter(selected).try_for_each(|(key, e)| -> PResult<()> {
 					if pairs { values.push(key); }
 					values.push(self.read_element(e)?);
-				}
+					Ok(())
+				})?;
 				Ok(Ret::Many(values))
 			}
 		}
@@ -1662,7 +1688,11 @@ impl Interp<'_> {
 			ExprKind::Block(block, false) if matches!(block.stmts.last(), Some(Stmt { kind: StmtKind::Expr(_), .. })) => {
 				return self.scoped_async(async move |this| { 
 					let Some((last, before)) = block.stmts.split_last() else { return Err(this.die_msg("Can't modify do block")); };
-					for stmt in before { this.run_statement(stmt, Cx::Void).await?; }
+					let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
+						this.run_statement(stmt, Cx::Void).await?;
+						Ok(ControlFlow::Continue(()))
+					})
+					.await?;
 					let StmtKind::Expr(e) = &last.kind else { return Err(this.die_msg("Can't modify do block")); };
 					this.eval_lvalue_async(e).await
 				 }).await;
@@ -1670,7 +1700,11 @@ impl Interp<'_> {
 			// The comma operator propagates lvalue context only to its last operand.
 			ExprKind::List(items) if !items.is_empty() => {
 				let (last, earlier) = items.split_last().ok_or_else(|| self.die_msg("Can't modify empty list"))?;
-				for item in earlier { self.eval_async(item, Cx::Void).await?; }
+				let _: ControlFlow<()> = omp_continuum::each_async(earlier, async |item| -> PResult<ControlFlow<()>> {
+					self.eval_async(item, Cx::Void).await?;
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 				return self.eval_lvalue_async(last).await;
 			}
 			ExprKind::Variable(Sigil::Scalar, name) if plain_lower_name(name) => {
@@ -1935,13 +1969,15 @@ impl Interp<'_> {
 		// `\(LIST)` references each item; a `&name` item is that sub (`\(&a, &b)`), not a call.
 		let parts: Vec<&Expr> = match &base.kind { ExprKind::List(items) if grouped => items.iter().collect(), _ => vec![e] };
 		let mut references = Vec::new();
-		for part in parts {
+		let _: ControlFlow<()> = omp_continuum::each_async(parts, async |part| -> PResult<ControlFlow<()>> {
 			if let ExprKind::Variable(Sigil::Code, name) = &ungroup(part).kind {
 				if let Slot::Code(c) = self.variable_slot_at(ungroup(part), Sigil::Code, name)? { references.push(Value::Ref(Ref::Code(c))); }
-				continue;
+				return Ok(ControlFlow::Continue(()));
 			}
 			references.extend(self.eval_aliases_async(part).await?.into_iter().map(|s| Value::Ref(Ref::Scalar(s))));
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		if cx == Cx::List { Ok(Ret::Many(references)) }
 		else { Ok(Ret::One(references.pop().unwrap_or(Value::Undef))) }
 	}
@@ -1972,15 +2008,24 @@ impl Interp<'_> {
 
 	async fn declare_targets_into(&mut self, kind: DeclKind, target: &Expr, targets: &mut Vec<Target<'static>>, pad: &mut Pad) -> PResult<()> {
 		match &ungroup(target).kind {
-			ExprKind::List(items) => for item in items { Box::pin(self.declare_targets_into(kind, item, targets, pad)).await?; },
+			ExprKind::List(items) => {
+				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+					Box::pin(self.declare_targets_into(kind, item, targets, pad)).await?;
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+			},
 			ExprKind::Declare(DeclKind::Our, _, inner, _) if kind == DeclKind::Local => {
 				Box::pin(self.declare_targets(DeclKind::Our, inner, target as *const Expr as usize)).await?;
 				Box::pin(self.declare_targets_into(DeclKind::Local, inner, targets, pad)).await?;
 			}
 			ExprKind::Select(base, sel @ (Select::ArraySlice(_) | Select::HashSlice(_) | Select::ArrayPairs(_) | Select::HashPairs(_)), key) if kind == DeclKind::Local => {
-				for (_, el) in self.slice(base, *sel, key, true).await? {
+				let selected = self.slice(base, *sel, key, true).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(_, el)| -> PResult<ControlFlow<()>> {
 					if let Some(el) = el { targets.push(Target::Scalar(Box::pin(self.local_elem(el, false)).await?)); }
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 			}
 			_ => {
 				let (target, binding) = self.declare_one(kind, ungroup(target)).await?;
@@ -1999,7 +2044,7 @@ impl Interp<'_> {
 				// the declaration, not the canonical register (also handles `undef` holes).
 				fn state_targets(e: &Expr, slots: &mut std::slice::Iter<'_, (usize, Slot)>, out: &mut Vec<Target<'static>>) {
 					match &ungroup(e).kind {
-						ExprKind::List(items) => for item in items { state_targets(item, slots, out); },
+						ExprKind::List(items) => IntoIterator::into_iter(items).for_each(|item| { state_targets(item, slots, out); }),
 						ExprKind::Variable(sigil, _) => if let Some((_, slot)) = slots.next() { out.push(Interp::slot_target(slot.clone(), *sigil)); },
 						_ => {}
 					}
@@ -2186,21 +2231,31 @@ impl Interp<'_> {
 
 	async fn collect_ref_targets(&mut self, e: &Expr, targets: &mut Vec<Target<'_>>) -> PResult<()> {
 		match &ungroup(e).kind {
-			ExprKind::List(es) => for e in es { Box::pin(self.collect_ref_targets(e, targets)).await?; },
+			ExprKind::List(es) => {
+				let _: ControlFlow<()> = omp_continuum::each_async(es, async |e| -> PResult<ControlFlow<()>> {
+					Box::pin(self.collect_ref_targets(e, targets)).await?;
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+			},
 			ExprKind::Select(base, select @ (Select::ArraySlice(_) | Select::HashSlice(_)), key) => {
-				for (_, element) in self.slice(base, *select, key, true).await? {
+				IntoIterator::into_iter(self.slice(base, *select, key, true).await?).try_for_each(|(_, element)| -> PResult<()> {
 					if let Some(el) = element { targets.push(Target::Alias(self.element_ref_place(el)?)); }
-				}
+					Ok(())
+				})?;
 			}
 			// `\local @a[...] = ...`: localize each element, then alias it.
 			ExprKind::Declare(DeclKind::Local, _, inner, _)
 				if let ExprKind::Select(base, select @ (Select::ArraySlice(_) | Select::HashSlice(_)), key) = &ungroup(inner).kind => {
-				for (_, element) in self.slice(base, *select, key, true).await? {
+				let selected = self.slice(base, *select, key, true).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(_, element)| -> PResult<ControlFlow<()>> {
 					if let Some(el) = element {
 						Box::pin(self.local_elem(el.clone(), false)).await?;
 						targets.push(Target::Alias(self.element_ref_place(el)?));
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 			}
 			_ => targets.push(Target::Alias(self.ref_target(e).await?)),
 		}
@@ -2210,7 +2265,13 @@ impl Interp<'_> {
 	async fn collect_targets<'e>(&mut self, e: &'e Expr, targets: &mut Vec<Target<'e>>) -> PResult<()> {
 		let e = ungroup(e);
 		match &e.kind {
-			ExprKind::List(items) => for item in items { Box::pin(self.collect_targets(item, targets)).await?; },
+			ExprKind::List(items) => {
+				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+					Box::pin(self.collect_targets(item, targets)).await?;
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
+			},
 			ExprKind::Unary(Unary::Reference, inner) => {
 				self.aliasing_enabled()?;
 				Box::pin(self.collect_ref_targets(inner, targets)).await?;
@@ -2238,9 +2299,10 @@ impl Interp<'_> {
 			ExprKind::Select(_, Select::ArrayPairs(_), _) => return Err(self.die_msg("Can't modify index/value array slice in list assignment")),
 			ExprKind::Select(_, Select::HashPairs(_), _) => return Err(self.die_msg("Can't modify key/value hash slice in list assignment")),
 			ExprKind::Select(base, select @ (Select::ArraySlice(_) | Select::HashSlice(_)), key) => {
-				for (_, el) in self.slice(base, *select, key, true).await? {
+				IntoIterator::into_iter(self.slice(base, *select, key, true).await?).try_for_each(|(_, el)| -> PResult<()> {
 					if let Some(el) = el && let Some(sv) = self.element_cell(el, true)? { targets.push(Target::Scalar(sv)); }
-				}
+					Ok(())
+				})?;
 			}
 			ExprKind::Call(Call { target: CallTarget::Builtin(Builtin::Undef, _), args: None, .. }) => targets.push(Target::Skip),
 			ExprKind::Call(call @ Call { target: CallTarget::Builtin(b @ (Builtin::Substr | Builtin::Vec | Builtin::Pos | Builtin::Keys), _), .. }) => targets.push(Target::Builtin(*b, call)),
@@ -2264,14 +2326,14 @@ impl Interp<'_> {
 				targets.extend((0..n).map(|_| Target::Skip));
 			}
 			ExprKind::Call(call @ Call { target: CallTarget::Named(name, _), .. }) if self.named_lvalue(name) => {
-				for item in self.call_lvalue_list(call).await? {
+				IntoIterator::into_iter(self.call_lvalue_list(call).await?).for_each(|item| {
 					targets.push(match item {
 						Value::Ref(Ref::Scalar(sv)) => Target::Scalar(sv),
 						Value::Ref(Ref::Array(av)) => Target::Array(av),
 						Value::Ref(Ref::Hash(hv)) => Target::Hash(hv),
 						_ => Target::Skip,
 					});
-				}
+				});
 			}
 			_ => targets.push(Target::Scalar(self.eval_lvalue_async(e).await?)),
 		}
@@ -2354,23 +2416,31 @@ impl Interp<'_> {
 		let mut values = values.into_iter();
 		if let Some(obj) = self.tied_hash(h) {
 			self.call_method(obj.clone(), "CLEAR", Vec::new(), Cx::Void)?;
-			while let Some(key) = values.next() {
+			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
+				Some(key) => {
 				let key = self.stringify(&key)?;
 				let value = self.next_hash_value(&mut values, false, false);
 				self.call_method(obj.clone(), "STORE", vec![Value::Str(key), value], Cx::Void)?;
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			} })?;
 			return Ok(());
 		}
 		modules::check_hash_clear(self, h)?;
 		let mut map = std::mem::take(&mut *h.entries_mut());
 		map.clear();
-		while let Some(k) = values.next() {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match values.next() {
+			Some(k) => {
 			let aggregate_ref = matches!(k, Value::Ref(Ref::Array(_) | Ref::Hash(_)));
 			let key = HKey::from_pstr(self.stringify_owned(k)?);
 			let value = self.next_hash_value(&mut values, map.is_empty(), aggregate_ref);
 			modules::check_hash_access(self, h, &key, modules::HashAccess::Write)?;
 			map.insert(key, new_sv(value));
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		h.replace_entries(map);
 		h.iter.set(0);
 		Ok(())
@@ -2396,9 +2466,10 @@ impl Interp<'_> {
 			let values: Vec<_> = values.into_iter().collect();
 			if !values.is_empty() {
 				self.call_method(object.clone(), "EXTEND", vec![Value::Int(values.len() as i64)], Cx::Void)?;
-				for (index, value) in values.into_iter().enumerate() {
+				values.into_iter().enumerate().try_for_each(|(index, value)| -> PResult<()> {
 					self.call_method(object.clone(), "STORE", vec![Value::Int(index as i64), value], Cx::Void)?;
-				}
+					Ok(())
+				})?;
 			}
 		} else {
 			// Keep the allocation and every unobservable cell at its index (`@F = split ...`).
@@ -2406,15 +2477,16 @@ impl Interp<'_> {
 			let mut elems = array.replace_elems(Vec::new());
 			let mut values = values.into_iter();
 			let mut used = 0;
-			for sv in &mut elems {
-				let Some(v) = values.next() else { break; };
+			let _ = IntoIterator::into_iter(&mut elems).try_for_each(|sv| {
+				let Some(v) = values.next() else { return std::ops::ControlFlow::Break(()); };
 				if Rc::strong_count(sv) == 1 && Rc::weak_count(sv) == 0 && !sv.is_magical() && !sv.registered() && !sv.is_blessed() {
 					value::track_cell(sv, &v);
 					sv.set(v);
 					sv.set_pos(None);
 				} else { *sv = new_sv(v); }
 				used += 1;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			elems.truncate(used);
 			elems.extend(values.map(new_sv));
 			array.replace_elems(elems);
@@ -2506,16 +2578,17 @@ impl Interp<'_> {
 		if !capture && let ExprKind::Declare(DeclKind::My, _, inner, attrs) = &ungroup(lhs).kind && attrs.is_empty() {
 			let items = match &ungroup(inner).kind { ExprKind::List(items) => items.as_slice(), _ => std::slice::from_ref(&**inner) };
 			if items.iter().all(|e| matches!(&ungroup(e).kind, ExprKind::Variable(Sigil::Scalar, _))) {
-				for item in items {
+				IntoIterator::into_iter(items).try_for_each(|item| -> PResult<()> {
 					self.assign_my_scalar(ungroup(item), values.next().unwrap_or(Value::Undef))?;
-				}
+					Ok(())
+				})?;
 				return Ok((count, Vec::new()));
 			}
 		}
 		let mut targets = Vec::new();
 		self.collect_targets(lhs, &mut targets).await?;
 		let mut result = Vec::new();
-		for target in targets {
+		let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 			match target {
 				Target::Array(a) => {
 					self.assign_array(&a, values.by_ref()).await?;
@@ -2536,7 +2609,9 @@ impl Interp<'_> {
 					if capture { result.push(new_sv(assigned.or(saved).unwrap_or(Value::Undef))); }
 				}
 			}
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok((count, result))
 	}
 
@@ -2605,17 +2680,18 @@ impl Interp<'_> {
 		}).collect();
 		self.require_module("attributes")?;
 		let package = class.cloned().unwrap_or_else(|| self.package());
-		for target in targets {
+		IntoIterator::into_iter(targets).try_for_each(|target| -> PResult<()> {
 			let reference = match target {
 				Target::Scalar(sv) => Ref::Scalar(sv.clone()),
 				Target::Array(av) => Ref::Array(av.clone()),
 				Target::Hash(hv) => Ref::Hash(hv.clone()),
-				_ => continue,
+				_ => return Ok(()),
 			};
 			let mut args = vec![Value::str(&package), Value::Ref(reference)];
 			args.extend(names.iter().cloned());
 			self.call_method(Value::str("attributes"), "import", args, Cx::Void)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -2623,7 +2699,7 @@ impl Interp<'_> {
 		let ts = self.declare_targets(kind, target, site).await?;
 		if kind != DeclKind::Local { self.apply_declared_attributes(class, attrs, &ts).await?; }
 		let mut values = Vec::new();
-		for t in ts {
+		let _: ControlFlow<()> = omp_continuum::each_async(ts, async |t| -> PResult<ControlFlow<()>> {
 			match t {
 				Target::Scalar(s) => values.push(self.read_sv(&s)?),
 				Target::Array(a) => values.extend(self.slot_value(Slot::Array(a), Sigil::Array, cx).await?.list()),
@@ -2632,7 +2708,9 @@ impl Interp<'_> {
 				Target::LastIndex(a) => values.push(Value::Int(self.array_len(&a)? as i64 - 1)),
 				_ => {}
 			}
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(Ret::Many(values).in_context(cx))
 	}
 
@@ -2646,7 +2724,7 @@ impl Interp<'_> {
 		}
 		let mut targets = Vec::new();
 		self.collect_targets(e, &mut targets).await?;
-		for target in targets {
+		let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 			match target {
 				Target::Array(a) => self.assign_array(&a, std::iter::empty()).await?,
 				Target::Hash(h) => {
@@ -2654,13 +2732,14 @@ impl Interp<'_> {
 					let holds_objects = || h.entries().values().any(|sv| matches!(sv.get(), Value::Ref(r) if r.blessed().is_some()));
 					if self.tied_hash(&h).is_none() && holds_objects() {
 						modules::check_hash_clear(self, &h)?;
-						loop {
+						omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 							let popped = h.entries_mut().pop();
-							let Some((_, cell)) = popped else { break };
+							let Some((_, cell)) = popped else { return Ok(std::ops::ControlFlow::Break(())) };
 							h.iter.set(0);
 							drop(cell);
 							self.drain_destructors(false)?;
-						}
+							Ok(std::ops::ControlFlow::Continue(()))
+						})?;
 					}
 					self.fill_hash_async(&h, std::iter::empty()).await?;
 					// `undef %h` frees the bucket array as well (unlike `%h = ()`).
@@ -2674,7 +2753,9 @@ impl Interp<'_> {
 				}
 				t => { self.write_target(t, Value::Undef)?; }
 			}
-		}
+			Ok(ControlFlow::Continue(()))
+		})
+		.await?;
 		Ok(())
 	}
 
@@ -2706,7 +2787,9 @@ impl Interp<'_> {
 	pub(super) async fn delete(&mut self, e: &Expr, cx: Cx) -> PResult<Ret> {
 		let (cells, single) = self.delete_cells(e).await?;
 		let mut values = Vec::with_capacity(cells.len());
-		for sv in &cells { values.push(self.read_sv(sv)?); }
+		IntoIterator::into_iter(&cells).try_for_each(|sv| -> PResult<()> { values.push(self.read_sv(sv)?);
+			Ok(())
+		})?;
 		if single { Ok(Ret::One(values.pop().unwrap_or(Value::Undef))) } else { Ok(Ret::Many(values).in_context(cx)) }
 	}
 
@@ -2723,10 +2806,13 @@ impl Interp<'_> {
 			Select::ArraySlice(_) | Select::ArrayPairs(_) | Select::HashSlice(_) | Select::HashPairs(_) => {
 				let pairs = matches!(select, Select::ArrayPairs(_) | Select::HashPairs(_));
 				let mut result = Vec::new();
-				for (value, el) in self.slice(base, *select, key, true).await? {
+				let selected = self.slice(base, *select, key, true).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(selected, async |(value, el)| -> PResult<ControlFlow<()>> {
 					if pairs { result.push(new_sv(value)); }
 					result.push(match el { Some(el) => self.delete_elem(el, local).await?, None => new_sv(Value::Undef) });
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 				Ok((result, false))
 			}
 			_ => Err(self.die_msg("delete argument is not a HASH or ARRAY element or slice")),
@@ -2770,7 +2856,12 @@ impl Interp<'_> {
 				let mut elems = a.elems_mut();
 				let old = elems.get_mut(i).map(|s| std::mem::replace(s, self.hole.clone()));
 				if i + 1 == elems.len() {
-					while elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole)) { elems.pop(); }
+					omp_continuum::unfold(|| {
+						if !(elems.last().is_some_and(|s| Rc::ptr_eq(s, &self.hole))) {
+							return Some(());
+						} elems.pop();
+						None
+					});
 				}
 				old.map_or_else(|| new_sv(Value::Undef), |s| if Rc::ptr_eq(&s, &self.hole) { new_sv(Value::Undef) } else { s })
 			}
@@ -2878,25 +2969,30 @@ impl Interp<'_> {
 	}
 
 	pub(super) fn ready_aliases(&mut self, items: &[Expr], list: &mut Vec<Sv>) -> usize {
-		for (i, item) in items.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = items.iter().enumerate().try_for_each(|(i, item)| {
 			let e = ungroup(item);
 			if let Some(sv) = self.plain_alias(e) { list.push(sv); }
 			else if let Some(n) = self.plain_numeric_expr(e) { list.push(new_sv(n.into_value())); }
-			else { return i; }
+			else { return std::ops::ControlFlow::Break(i); }
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		items.len()
 	}
 
 	pub(super) async fn deferred_aliases(&mut self, mut remaining: &[Expr], list: &mut Vec<Sv>) -> PResult<()> {
-		while let Some((item, rest)) = remaining.split_first() {
+		omp_continuum::unfold_async(async || -> PResult<ControlFlow<()>> {
+			let Some((item, rest)) = remaining.split_first() else { return Ok(ControlFlow::Break(())) };
 			let e = ungroup(item);
 			let at = self.depth;
 			list.extend(self.at_location(&e.location, async move |this|
 				descend(at, Box::pin(this.nested(async move |this| this.aliases_inner(e).await))).await).await?);
 			let consumed = self.ready_aliases(rest, list);
 			remaining = &rest[consumed..];
-		}
-		Ok(())
+			Ok(ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	async fn aliases_inner(&mut self, e: &Expr) -> PResult<Vec<Sv>> {
@@ -2909,14 +3005,17 @@ impl Interp<'_> {
 			ExprKind::List(items) => self.aliases_list(items).await,
 			ExprKind::Declare(kind, _, target, _) => {
 				let mut out = Vec::new();
-				for target in self.declare_targets(*kind, target, e as *const Expr as usize).await? {
+				let targets = self.declare_targets(*kind, target, e as *const Expr as usize).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(targets, async |target| -> PResult<ControlFlow<()>> {
 					match target {
 						Target::Scalar(s) => out.push(s),
 						Target::Array(a) => out.extend(self.eval_array_aliases(&a, true).await?),
 						Target::Hash(h) => out.extend(self.eval_hash_aliases(&h)?),
 						_ => {}
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 				Ok(out)
 			}
 			ExprKind::Variable(Sigil::Scalar, name) if self.readonly_scalar(name) => {
@@ -2960,10 +3059,11 @@ impl Interp<'_> {
 			ExprKind::Select(base, sel @ (Select::ArraySlice(_) | Select::HashSlice(_) | Select::ArrayPairs(_) | Select::HashPairs(_)), key) => {
 				let selected = self.slice(base, *sel, key, true).await?;
 				let mut result = Vec::with_capacity(selected.len());
-				for (key, el) in selected {
+				IntoIterator::into_iter(selected).try_for_each(|(key, el)| -> PResult<()> {
 					if matches!(sel, Select::ArrayPairs(_) | Select::HashPairs(_)) { result.push(new_sv(key)); }
 					result.push(match el { Some(el) => self.element_cell(el, true)?.unwrap_or_else(|| new_sv(Value::Undef)), None => new_sv(Value::Undef) });
-				}
+					Ok(())
+				})?;
 				Ok(result)
 			}
 			ExprKind::Conditional(cond, yes, no) => {
@@ -3040,14 +3140,17 @@ impl Interp<'_> {
 				}
 			ExprKind::Call(call @ Call { target: CallTarget::Named(name, _), .. }) if self.named_lvalue(name) => {
 				let mut out = Vec::new();
-				for item in self.call_lvalue_list(call).await? {
+				let items = self.call_lvalue_list(call).await?;
+				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					match item {
 						Value::Ref(Ref::Scalar(sv)) => out.push(sv),
 						Value::Ref(Ref::Array(av)) => out.extend(self.eval_array_aliases(&av, true).await?),
 						Value::Ref(Ref::Hash(hv)) => out.extend(self.eval_hash_aliases(&hv)?),
 						other => out.push(new_sv(other)),
 					}
-				}
+					Ok(ControlFlow::Continue(()))
+				})
+				.await?;
 				Ok(out)
 			}
 			ExprKind::Binary(Binary::Assign, target, rhs) => {
