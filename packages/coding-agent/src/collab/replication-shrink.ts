@@ -45,6 +45,7 @@
 import type { SessionEntry as WireSessionEntry } from "@oh-my-pi/pi-wire";
 import type { AgentSessionEvent } from "../session/agent-session";
 import type { SessionEntry } from "../session/session-entries";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Per-payload ceiling for host→guest frames. Bun's default WebSocket
@@ -266,29 +267,35 @@ function shrinkWalk(root: unknown, stringCap: number, arrayLimit: number): unkno
 	};
 
 	const result = visit(root, 0);
-	while (stack.length > 0) {
-		const frame = stack[stack.length - 1];
-		if (!frame) break;
-		if (frame.index >= frame.keys.length) {
-			stack.pop();
-			ancestors.delete(frame.src);
-			continue;
-		}
-		const key = frame.keys[frame.index++];
-		if (key === undefined) continue;
-		const child = visit(frame.src[key], frame.depth);
-		if (frame.safe) {
-			// Explicit define (never a plain assignment): keeps own `__proto__`
-			// keys as data on the null-prototype destination.
-			Object.defineProperty(frame.dst, key, {
-				value: child,
-				writable: true,
-				enumerable: true,
-				configurable: true,
-			});
-		} else {
-			frame.dst[key] = child;
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const frame = stack[stack.length - 1];
+			if (!frame) return BREAK;
+			if (frame.index >= frame.keys.length) {
+				stack.pop();
+				ancestors.delete(frame.src);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const key = frame.keys[frame.index++];
+			if (key === undefined) return budget === 0 ? undefined : spin(budget - 1);
+			const child = visit(frame.src[key], frame.depth);
+			if (frame.safe) {
+				// Explicit define (never a plain assignment): keeps own `__proto__`
+				// keys as data on the null-prototype destination.
+				Object.defineProperty(frame.dst, key, {
+					value: child,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+				});
+			} else {
+				frame.dst[key] = child;
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return result;
 }
@@ -331,10 +338,13 @@ export function copyForReplication<T>(value: T): T {
 function shrinkPayloadShape<T>(value: T): { value: T; json: string | null } {
 	const json = jsonUnderCeiling(value);
 	if (json !== null) return { value, json };
-	for (const pass of SHRINK_PASSES) {
-		const shrunk = shrinkWalk(value, pass.stringCap, pass.arrayLimit) as T;
-		const shrunkJson = jsonUnderCeiling(shrunk);
-		if (shrunkJson !== null) return { value: shrunk, json: shrunkJson };
+	{
+		const walked = first(SHRINK_PASSES, (pass): Returned<{ value: T; json: string | null }> | undefined => {
+			const shrunk = shrinkWalk(value, pass.stringCap, pass.arrayLimit) as T;
+			const shrunkJson = jsonUnderCeiling(shrunk);
+			if (shrunkJson !== null) return returning({ value: shrunk, json: shrunkJson });
+		});
+		if (walked) return walked.value;
 	}
 	return { value, json: null };
 }

@@ -6,6 +6,7 @@ import {
 import { SessionWriteConflictError } from "./session-storage";
 import { enoent } from "./session-storage-errors";
 import type { SessionTitleUpdate } from "./session-title-slot";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Supported `bun:sql` adapter dialects. `Bun.SQL` reports this string on
@@ -312,13 +313,13 @@ class SqlSessionStorageBackend implements SessionStorageBackend {
 	async init(): Promise<void> {
 		if (this.#createTable) {
 			await this.#client.unsafe(this.#q.createTable);
-			for (const query of this.#q.addTitleColumns) {
+			await eachAsync(this.#q.addTitleColumns, async query => {
 				try {
 					await this.#client.unsafe(query);
 				} catch (err) {
 					if (!isDuplicateColumnError(err)) throw err;
 				}
-			}
+			});
 		}
 	}
 
@@ -406,9 +407,9 @@ class SqlSessionStorageBackend implements SessionStorageBackend {
 	}
 
 	async remove(paths: string[]): Promise<void> {
-		for (const path of paths) {
+		await eachAsync(paths, async path => {
 			await this.#client.unsafe(this.#q.delete, [path]);
-		}
+		});
 	}
 
 	async move(src: string, dst: string, mtimeMs: number): Promise<void> {

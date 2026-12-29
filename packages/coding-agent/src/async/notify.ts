@@ -24,6 +24,7 @@ import { ToolError } from "../tools/tool-errors";
 import { truncate } from "@oh-my-pi/pi-utils";
 import { SourceLineReader } from "../job-widgets/runtime";
 import type { JobTextSource } from "../job-widgets/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Matching lines arriving within this long of a batch's first one join it. */
 const NOTIFY_BATCH_MS = 200;
@@ -176,12 +177,12 @@ export class OutputNotifier {
 
 	#collect(lines: readonly string[]): void {
 		if (lines.length === 0) return;
-		for (const index of this.#matcher.matchLines(lines.join("\n")).lines) {
+		each(this.#matcher.matchLines(lines.join("\n")).lines, index => {
 			const line = lines[index];
-			if (line.trim().length === 0) continue;
+			if (line.trim().length === 0) return;
 			if (this.#lines.length < NOTIFY_MAX_LINES) this.#lines.push(truncate(line, NOTIFY_MAX_LINE_CHARS));
 			else this.#omitted += 1;
-		}
+		});
 	}
 
 	#flush(): void {

@@ -10,6 +10,7 @@ import type { AgentSession, PromptOptions } from "../session/agent-session";
 import { ASYNC_RESULT_MESSAGE_TYPE } from "../session/async-job-delivery";
 import { isUserInterruptAbort } from "../session/messages";
 import { buildNamedToolChoice } from "../utils/tool-choice";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_YIELD_RETRIES = 3;
 
@@ -21,9 +22,9 @@ export function toolResultText(result: { content?: unknown } | undefined): strin
 	const content = result?.content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (isRecord(block) && block.type === "text" && typeof block.text === "string") parts.push(block.text);
-	}
+	});
 	return parts.join("\n").trim();
 }
 
@@ -72,21 +73,22 @@ export async function remindUntilYield(loop: YieldReminderLoop): Promise<void> {
 	// The forced final turn must answer through `yield`, or with no tools at all.
 	const toolChoice = structured ? buildNamedToolChoice("yield", session.model) : "none";
 	let retryCount = 0;
-	while (!loop.yielded() && retryCount < MAX_YIELD_RETRIES && !loop.stopped()) {
+	await unfoldAsync(async () => {
+		if (!(!loop.yielded() && retryCount < MAX_YIELD_RETRIES && !loop.stopped())) return BREAK;
 		// A budget stop collapses the ladder to a single forced final yield: wait for the stop's
 		// session abort to settle, then prompt once with the wrap-up reminder + named tool choice.
 		const budgetStop = loop.budgetStop?.requested() ?? false;
-		if (!structured && !budgetStop) break;
+		if (!structured && !budgetStop) return BREAK;
 		if (budgetStop) {
 			retryCount = MAX_YIELD_RETRIES - 1;
 			await loop.budgetStop?.wait();
-			if (loop.yielded() || loop.stopped()) break;
+			if (loop.yielded() || loop.stopped()) return BREAK;
 		}
 		// A terminal model error (rate-limit cap, auth failure) would meet the same wall again.
-		if (session.getLastAssistantMessage()?.stopReason === "error") break;
+		if (session.getLastAssistantMessage()?.stopReason === "error") return BREAK;
 		// A run still open once its loop stopped is a scheduling pause: something can wake it. The
 		// caller waits for the run to end before a reminder counts against it.
-		if (!budgetStop && session.isRunActive) break;
+		if (!budgetStop && session.isRunActive) return BREAK;
 		retryCount++;
 		const final = retryCount >= MAX_YIELD_RETRIES;
 		const reminder = prompt.render(submitReminderTemplate, {
@@ -106,5 +108,5 @@ export async function remindUntilYield(loop: YieldReminderLoop): Promise<void> {
 		} finally {
 			if (final) session.forcedFinalYield = false;
 		}
-	}
+	});
 }

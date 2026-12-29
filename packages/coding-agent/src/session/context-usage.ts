@@ -4,6 +4,7 @@ import { effectiveReserveTokens, resolveThresholdTokens } from "@oh-my-pi/pi-age
 import type { Tool as AiTool, Model } from "@oh-my-pi/pi-ai";
 import { renderToolExamples } from "@oh-my-pi/pi-ai/dialect";
 import { stripSchemaDescriptions, toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type ContextTool = Pick<AiTool, "name" | "description" | "parameters" | "examples">;
 
@@ -178,16 +179,18 @@ export function claimPromptSources(
 	const byBlock = new Map<number, SystemPromptSource[]>();
 	const left: SystemPromptSource[] = [];
 	if (!metadata) return { byBlock, left };
-	for (const source of metadata.sources) {
+	each(metadata.sources, source => {
 		if (effective[source.block] !== metadata.blocks[source.block]) {
 			left.push(source);
-			continue;
+			return;
 		}
 		const sources = byBlock.get(source.block) ?? [];
 		sources.push(source);
 		byBlock.set(source.block, sources);
-	}
-	for (const sources of byBlock.values()) sources.sort((a, b) => a.start - b.start);
+	});
+	each(byBlock.values(), sources => {
+		sources.sort((a, b) => a.start - b.start);
+	});
 	return { byBlock, left };
 }
 
@@ -524,21 +527,21 @@ export function computeNonMessageBreakdown(
 	let instructionFilesTokens = 0;
 	let systemContextTokens = 0;
 	let systemPromptTokens = 0;
-	for (const [index, part] of systemPromptParts.entries()) {
+	each(systemPromptParts.entries(), ([index, part]) => {
 		const block = part ?? "";
 		let remaining = "";
 		let cursor = 0;
-		for (const source of byBlock.get(index) ?? []) {
+		each(byBlock.get(index) ?? [], source => {
 			remaining += block.slice(cursor, source.start);
 			const tokens = tokenizer.countTokens(block.slice(source.start, source.end));
 			if (source.kind === "skills") skillsTokens += tokens;
 			else instructionFilesTokens += tokens;
 			cursor = source.end;
-		}
+		});
 		const tokens = tokenizer.countTokens(cursor === 0 ? block : remaining + block.slice(cursor));
 		if (index === 0) systemPromptTokens = tokens;
 		else systemContextTokens += tokens;
-	}
+	});
 	const breakdown = { skillsTokens, instructionFilesTokens, toolsTokens, systemContextTokens, systemPromptTokens };
 	entry.breakdown = breakdown;
 	return breakdown;

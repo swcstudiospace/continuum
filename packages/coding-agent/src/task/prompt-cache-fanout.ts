@@ -29,6 +29,7 @@ import type { CacheRetention, Context, Model, SimpleStreamOptions } from "@oh-my
 import { sharesPromptCacheHead } from "@oh-my-pi/pi-ai/providers/openai-responses";
 import { systemPromptCacheAnchor } from "@oh-my-pi/pi-ai/utils";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { type Returned, each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long after its leader sent a head counts as cached: inside OpenAI's 30-minute minimum lifetime. */
 const HEAD_FRESH_MS = 25 * 60_000;
@@ -91,9 +92,9 @@ export class PromptCacheFanout {
 		if (head && now - head.sentAt < HEAD_FRESH_MS) {
 			return head.pending ? { kind: "wait", written: head.pending } : { kind: "send" };
 		}
-		for (const [staleKey, stale] of this.#heads) {
+		each(this.#heads, ([staleKey, stale]) => {
 			if (now - stale.sentAt >= HEAD_FRESH_MS) this.#heads.delete(staleKey);
-		}
+		});
 		const { promise, resolve } = Promise.withResolvers<void>();
 		const write: HeadWrite = { sentAt: now, pending: promise };
 		this.#heads.set(key, write);
@@ -123,12 +124,14 @@ export async function sendWithPromptCacheHead(
 ): Promise<AssistantMessageEventStream> {
 	const key = headKey(request);
 	if (key === undefined) return send();
-	while (true) {
-		const claim = await member.claim(key);
-		if (claim.kind === "send") return send();
-		if (claim.kind === "lead") return lead(send, claim.settle);
-		await claim.written;
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<AssistantMessageEventStream> | undefined> => {
+			const claim = await member.claim(key);
+			if (claim.kind === "send") return returning(await send());
+			if (claim.kind === "lead") return returning(await lead(send, claim.settle));
+			await claim.written;
+		})
+	).value;
 }
 
 /** What shapes the cached head: model, head text, tools, and the controls OpenAI renders before the conversation. */
@@ -173,10 +176,13 @@ async function lead(send: SendRequest, settle: (written: boolean) => void): Prom
 	out.forwardLocalWorkFrom(inner);
 	void (async () => {
 		try {
-			for await (const event of inner) {
-				if (event.type !== "start") release(event.type !== "error");
-				out.push(event);
-				if (event.type === "done" || event.type === "error") return;
+			{
+				const walked = await forAwait(inner, async event => {
+					if (event.type !== "start") release(event.type !== "error");
+					out.push(event);
+					if (event.type === "done" || event.type === "error") return returning(undefined);
+				});
+				if (walked) return walked.value;
 			}
 			out.end(await inner.result());
 		} catch (error) {

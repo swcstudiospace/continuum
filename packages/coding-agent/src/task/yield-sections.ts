@@ -1,5 +1,6 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { YieldItem } from "./task-details";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Whether a recorded yield ends the run: a terminal yield, an abort, a section that completes a
@@ -67,11 +68,11 @@ function getYieldLabels(type: YieldItem["type"]): string[] {
 	}
 	if (!Array.isArray(type)) return [];
 	const labels: string[] = [];
-	for (const value of type) {
-		if (typeof value !== "string") continue;
+	each(type, value => {
+		if (typeof value !== "string") return;
 		const label = value.trim();
 		if (label) labels.push(label);
-	}
+	});
 	return labels;
 }
 
@@ -135,25 +136,48 @@ export function assembleYieldResult(
 	let schemaOverridden = false;
 	let missingData = false;
 	let hasSections = false;
-	for (let index = completeIndex + 1; index < yieldItems.length; index++) {
-		const item = yieldItems[index];
-		if (item.status === "aborted") continue;
-		if (!isIncrementalYieldType(item.type)) continue;
-		const overridden = item.schemaOverridden === true;
-		const labels = getYieldLabels(item.type);
-		hasSections ||= replacesCompleteResult(item);
-		missingData ||= item.data === undefined || item.data === null;
-		if (labels.length === 0) schemaOverridden ||= overridden;
-		for (const label of labels) {
-			const shape = sectionShapes?.get(label);
-			appendYieldSection(sections, sectionCounts, label, item.data, shape);
-			if (shape === "scalar") {
-				if (overridden) overriddenScalars.add(label);
-				else overriddenScalars.delete(label);
-			} else {
-				schemaOverridden ||= overridden;
+	{
+		let cursor = completeIndex + 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < yieldItems.length)) return BREAK;
+			const item = yieldItems[index];
+			if (item.status === "aborted") {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
 			}
-		}
+			if (!isIncrementalYieldType(item.type)) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			const overridden = item.schemaOverridden === true;
+			const labels = getYieldLabels(item.type);
+			hasSections ||= replacesCompleteResult(item);
+			missingData ||= item.data === undefined || item.data === null;
+			if (labels.length === 0) schemaOverridden ||= overridden;
+			each(labels, label => {
+				const shape = sectionShapes?.get(label);
+				appendYieldSection(sections, sectionCounts, label, item.data, shape);
+				if (shape === "scalar") {
+					if (overridden) overriddenScalars.add(label);
+					else overriddenScalars.delete(label);
+				} else {
+					schemaOverridden ||= overridden;
+				}
+			});
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	// A complete result stands unless sections sent after it replaced it.

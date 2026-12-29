@@ -1,5 +1,6 @@
 import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@oh-my-pi/pi-ai";
 import { formatDuration } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const ADVISOR_REVIEW_MODES = ["turn", "agent-end"] as const;
 
@@ -57,21 +58,21 @@ export function formatCompactQuota(
 	includeLimit?: (report: UsageReport, limit: UsageLimit) => boolean,
 ): string | null {
 	const byWindow = new Map<string, { limit: UsageLimit; fraction: number }>();
-	for (const report of reports) {
-		if (report.provider !== provider) continue;
-		for (const limit of report.limits) {
-			if (includeLimit && !includeLimit(report, limit)) continue;
+	each(reports, report => {
+		if (report.provider !== provider) return;
+		each(report.limits, limit => {
+			if (includeLimit && !includeLimit(report, limit)) return;
 			const fraction = resolveUsedFraction(limit);
-			if (fraction === undefined) continue;
+			if (fraction === undefined) return;
 			const key = limit.window?.id ?? limit.scope.windowId ?? "—";
 			const existing = byWindow.get(key);
 			if (!existing || fraction > existing.fraction) byWindow.set(key, { limit, fraction });
-		}
-	}
+		});
+	});
 	if (byWindow.size === 0) return null;
 	const entries = [...byWindow.values()].sort((a, b) => b.fraction - a.fraction);
 	const lines: string[] = [];
-	for (const { limit, fraction } of entries) {
+	each(entries, ({ limit, fraction }) => {
 		const pct = Math.round(fraction * 100);
 		const windowLabel = limit.window?.label ?? limit.scope.windowId ?? "—";
 		const identity = limit.label.trim();
@@ -82,6 +83,6 @@ export function formatCompactQuota(
 			parts.push(`${window.resetLabel ?? "resets"} in ${formatDuration(window.resetsAt - nowMs)}`);
 		}
 		lines.push(parts.join(" · "));
-	}
+	});
 	return `Quota: ${lines.join(" │ ")}`;
 }

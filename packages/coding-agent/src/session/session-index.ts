@@ -38,6 +38,7 @@ import { getHistoryDbPath, isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs"
 import { getDbBusyTimeoutMs } from "@oh-my-pi/pi-utils/env";
 import * as logger from "@oh-my-pi/pi-utils/logger";
 import type { TimeWindow } from "./time-window";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SESSION_INDEX_DDL = `
 CREATE TABLE IF NOT EXISTS session_titles (
@@ -178,7 +179,9 @@ export function recordSessionTitles(titles: ReadonlyMap<string, string>): void {
 	if (!index) return;
 	try {
 		index.db.transaction(() => {
-			for (const [sessionId, title] of titles) index.upsertTitle.run(sessionId, title);
+			each(titles, ([sessionId, title]) => {
+				index.upsertTitle.run(sessionId, title);
+			});
 		})();
 	} catch (error) {
 		logger.debug("Session title index write failed", { count: titles.size, error: String(error) });
@@ -199,7 +202,9 @@ export function listSessionTitles(): Map<string, string> {
 		using statement = index.db.prepare<{ session_id: string; title: string }, []>(
 			"SELECT session_id, title FROM session_titles WHERE typeof(session_id) = 'text' AND typeof(title) = 'text'",
 		);
-		for (const row of statement.iterate()) titles.set(row.session_id, row.title);
+		each(statement.iterate(), row => {
+			titles.set(row.session_id, row.title);
+		});
 	} catch (error) {
 		logger.debug("Session title index read failed", { error: String(error) });
 	}
@@ -419,13 +424,15 @@ INSERT INTO session_titles (session_id, title, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(session_id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at
 WHERE excluded.updated_at > session_titles.updated_at
 	`);
-	for (const row of titles) upsertTitle.run(row.session_id as string, row.title as string, row.updated_at as number);
+	each(titles, row => {
+		upsertTitle.run(row.session_id as string, row.title as string, row.updated_at as number);
+	});
 	using insertRecap = target.prepare(
 		"INSERT INTO session_recaps (session_id, cwd, recap, created_at) VALUES (?, ?, ?, ?)",
 	);
-	for (const row of recaps) {
+	each(recaps, row => {
 		insertRecap.run(row.session_id as string, row.cwd as string, row.recap as string, row.created_at as number);
-	}
+	});
 	return { titles: titles.length, recaps: recaps.length, ...salvagePredictions(source, target) };
 }
 
@@ -458,7 +465,7 @@ ${UPSERT_PREDICTION_OFFER}
 	using accept = target.prepare(ACCEPT_PREDICTION);
 	let predictionOffers = 0;
 	let predictionAccepts = 0;
-	for (const { id, session_path, session_id, turn_id, text } of offers) {
+	each(offers, ({ id, session_path, session_id, turn_id, text }) => {
 		if (
 			typeof id !== "number" ||
 			!Number.isSafeInteger(id) ||
@@ -467,7 +474,7 @@ ${UPSERT_PREDICTION_OFFER}
 			typeof turn_id !== "string" ||
 			typeof text !== "string"
 		) {
-			continue;
+			return;
 		}
 		const row = insert.get(id, session_path, session_id, turn_id, text)!;
 		predictionOffers++;
@@ -475,6 +482,6 @@ ${UPSERT_PREDICTION_OFFER}
 			accept.run(row.id);
 			predictionAccepts++;
 		}
-	}
+	});
 	return { predictionOffers, predictionAccepts };
 }

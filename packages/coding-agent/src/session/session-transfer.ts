@@ -37,6 +37,17 @@ import { findSessionFiles } from "./session-listing";
 import { loadEntriesFromFile, parseSessionContent, readSessionHeaderId } from "./session-loader";
 import { SessionManager } from "./session-manager";
 import { FileSessionStorage } from "./session-storage";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Archive format version written by {@link packSession} and the only one {@link unpackSession} reads. */
 export const SESSION_ARCHIVE_VERSION = 1;
@@ -148,9 +159,26 @@ export function sessionTransferDetails(entry: FileEntry): SessionTransferDetails
 
 /** The latest session-transfer marker in append order, if any. */
 export function lastSessionTransfer(entries: readonly FileEntry[]): SessionTransferDetails | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const details = sessionTransferDetails(entries[index]);
-		if (details) return details;
+	{
+		let cursor = entries.length - 1;
+		const spin = (
+			index: number,
+			budget: number,
+		): Returned<SessionTransferDetails | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const details = sessionTransferDetails(entries[index]);
+			if (details) return returning(details);
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -218,7 +246,9 @@ function claimSessionOrRefuse(id: string, file: string, action: string): () => v
 }
 
 function collectBlobHashes(text: string, into: Set<string>): void {
-	for (const match of text.matchAll(BLOB_REF_RE)) into.add(match[1]);
+	each(text.matchAll(BLOB_REF_RE), match => {
+		into.add(match[1]);
+	});
 }
 
 /** Files under `dir` as `/`-separated relative paths, sorted; empty when `dir` does not exist. Symlinks are skipped. */
@@ -233,11 +263,11 @@ async function listFilesRecursive(dir: string): Promise<string[]> {
 			throw error;
 		}
 		entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const child = relative ? `${relative}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) await walk(child);
 			else if (entry.isFile()) files.push(child);
-		}
+		});
 	};
 	await walk("");
 	return files;
@@ -304,20 +334,20 @@ export async function packSession(sessionFile: string, outPath: string): Promise
 		} catch {}
 		const artifactsDir = realSource.slice(0, -".jsonl".length);
 		if (realSource.endsWith(".jsonl")) {
-			for (const relative of await listFilesRecursive(artifactsDir)) {
+			await eachAsync(await listFilesRecursive(artifactsDir), async relative => {
 				const bytes = await fs.promises.readFile(path.join(artifactsDir, ...relative.split("/")));
 				members.push([`${ARTIFACTS_PREFIX}${relative}`, bytes]);
 				if (relative.endsWith(".jsonl")) collectBlobHashes(bytes.toString("utf8"), hashes);
-			}
+			});
 		}
 
 		const blobs = new BlobStore(getBlobsDir());
 		const missingBlobs: string[] = [];
-		for (const hash of [...hashes].sort()) {
+		await eachAsync([...hashes].sort(), async hash => {
 			const data = await blobs.get(hash);
 			if (data) members.push([`${BLOBS_PREFIX}${hash}`, data]);
 			else missingBlobs.push(hash);
-		}
+		});
 		if (missingBlobs.length > 0) {
 			logger.warn("Packing session without blobs missing from the local store", { id, missingBlobs });
 		}
@@ -398,7 +428,7 @@ async function readSessionArchive(archive: string): Promise<SessionArchiveConten
 	let journal: Uint8Array | undefined;
 	const artifacts: [string, Uint8Array][] = [];
 	const blobs: [string, Uint8Array][] = [];
-	for (const [name, bytes] of members) {
+	each(members, ([name, bytes]) => {
 		if (name === MANIFEST_MEMBER) {
 			manifestBytes = bytes;
 		} else if (name === SESSION_MEMBER) {
@@ -412,7 +442,7 @@ async function readSessionArchive(archive: string): Promise<SessionArchiveConten
 				`Bad session archive ${archive}: unexpected member "${formatArchivePathForError(name)}".`,
 			);
 		}
-	}
+	});
 	if (!manifestBytes) throw new SessionTransferError(`Bad session archive ${archive}: no manifest.json.`);
 	const manifest = parseManifest(manifestBytes, archive);
 	if (!journal) throw new SessionTransferError(`Bad session archive ${archive}: no session.jsonl.`);
@@ -430,14 +460,14 @@ async function readSessionArchive(archive: string): Promise<SessionArchiveConten
 	if (!SESSION_ID_RE.test(header.id)) {
 		throw new SessionTransferError(`Bad session archive ${archive}: invalid session id.`);
 	}
-	for (const [hash, bytes] of blobs) {
+	each(blobs, ([hash, bytes]) => {
 		const actual = new Bun.SHA256().update(bytes).digest("hex");
 		if (actual !== hash) {
 			throw new SessionTransferError(
 				`Bad session archive ${archive}: blob ${hash} fails its sha256 check (content hashes to ${actual}). Nothing was unpacked.`,
 			);
 		}
-	}
+	});
 	return { manifest, journal, header, entries: parsed.entries.filter(isBodyEntry), artifacts, blobs };
 }
 
@@ -448,13 +478,16 @@ async function readSessionArchive(archive: string): Promise<SessionArchiveConten
  */
 function isTranscriptPrefix(local: readonly SessionEntry[], incoming: readonly SessionEntry[]): boolean {
 	let next = 0;
-	for (const entry of local) {
-		if (next < incoming.length && incoming[next].id === entry.id) {
-			next++;
-			continue;
-		}
-		if (sessionTransferDetails(entry)?.kind === "departed") continue;
-		return false;
+	{
+		const walked1 = first(local, (entry): Returned<boolean> | undefined => {
+			if (next < incoming.length && incoming[next].id === entry.id) {
+				next++;
+				return;
+			}
+			if (sessionTransferDetails(entry)?.kind === "departed") return;
+			return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -463,9 +496,9 @@ function isTranscriptPrefix(local: readonly SessionEntry[], incoming: readonly S
 async function findLocalCopies(id: string, sessionDir: string): Promise<string[]> {
 	const candidates = new Set((await findSessionFiles(id)).map(file => path.resolve(file)));
 	try {
-		for await (const name of new Bun.Glob(`*_${id}.jsonl`).scan({ cwd: sessionDir, followSymlinks: true })) {
+		await forAwait(new Bun.Glob(`*_${id}.jsonl`).scan({ cwd: sessionDir, followSymlinks: true }), async name => {
 			candidates.add(path.resolve(sessionDir, name));
-		}
+		});
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}
@@ -475,18 +508,18 @@ async function findLocalCopies(id: string, sessionDir: string): Promise<string[]
 	// place, so the identity has to come from `realpath`.
 	const seen = new Set<string>();
 	const copies: string[] = [];
-	for (const file of candidates) {
-		if (!path.basename(file).endsWith(`_${id}.jsonl`)) continue;
+	await eachAsync(candidates, async file => {
+		if (!path.basename(file).endsWith(`_${id}.jsonl`)) return;
 		let key: string;
 		try {
 			key = await fs.promises.realpath(file);
 		} catch {
 			key = file;
 		}
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		if ((await readSessionHeaderId(file)) === id) copies.push(file);
-	}
+	});
 	return copies.sort();
 }
 
@@ -497,20 +530,20 @@ interface AsidePath {
 }
 
 async function restoreAside(aside: readonly AsidePath[]): Promise<void> {
-	for (const { original, backup } of [...aside].reverse()) {
+	await eachAsync([...aside].reverse(), async ({ original, backup }) => {
 		try {
 			await fs.promises.rename(backup, original);
 		} catch (error) {
 			logger.error("Failed to restore a session set aside for unpack", { original, backup, error: String(error) });
 		}
-	}
+	});
 }
 
 /** Rename session files and their artifacts directories to sibling backups, all or nothing. */
 async function setAside(files: readonly string[]): Promise<AsidePath[]> {
 	const aside: AsidePath[] = [];
 	try {
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			const suffix = `.unpack-${Snowflake.next()}.bak`;
 			await fs.promises.rename(file, `${file}${suffix}`);
 			aside.push({ original: file, backup: `${file}${suffix}` });
@@ -521,7 +554,7 @@ async function setAside(files: readonly string[]): Promise<AsidePath[]> {
 			} catch (error) {
 				if (!isEnoent(error)) throw error;
 			}
-		}
+		});
 	} catch (error) {
 		await restoreAside(aside);
 		throw error;
@@ -587,25 +620,25 @@ export async function unpackSession(archivePath: string, options: UnpackSessionO
 	// Blobs first: the loader hydrates image refs while the journal is opened.
 	// Content-addressed and verified, so an aborted unpack leaves nothing wrong.
 	const blobStore = new BlobStore(getBlobsDir());
-	for (const [hash, bytes] of contents.blobs) {
+	await eachAsync(contents.blobs, async ([hash, bytes]) => {
 		await blobStore.put(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { hash });
-	}
+	});
 
 	const staging = await TempDir.create("omp-session-unpack-");
 	try {
 		const stagedFile = staging.join(`${header.timestamp.replace(/[^\w-]/g, "-")}_${id}.jsonl`);
 		await Bun.write(stagedFile, contents.journal);
 		const stagedArtifacts = stagedFile.slice(0, -".jsonl".length);
-		for (const [relative, bytes] of contents.artifacts) {
+		await eachAsync(contents.artifacts, async ([relative, bytes]) => {
 			await Bun.write(path.join(stagedArtifacts, ...relative.split("/")), bytes);
-		}
+		});
 
 		const localCopies = await findLocalCopies(id, sessionDir);
 		let diverged = false;
-		for (const file of localCopies) {
+		await eachAsync(localCopies, async file => {
 			const entries = (await loadEntriesFromFile(file)).filter(isBodyEntry);
 			if (!isTranscriptPrefix(entries, contents.entries)) diverged = true;
-		}
+		});
 
 		if (diverged) {
 			const placed = await placeSession(
@@ -618,7 +651,9 @@ export async function unpackSession(archivePath: string, options: UnpackSessionO
 
 		const releases: (() => void)[] = [];
 		try {
-			for (const file of localCopies) releases.push(claimSessionOrRefuse(id, file, "replace"));
+			each(localCopies, file => {
+				releases.push(claimSessionOrRefuse(id, file, "replace"));
+			});
 			const aside = await setAside(localCopies);
 			let placed: { sessionFile: string; id: string };
 			try {
@@ -630,12 +665,16 @@ export async function unpackSession(archivePath: string, options: UnpackSessionO
 				await restoreAside(aside);
 				throw error;
 			}
-			for (const { backup } of aside) await fs.promises.rm(backup, { recursive: true, force: true });
+			await eachAsync(aside, async ({ backup }) => {
+				await fs.promises.rm(backup, { recursive: true, force: true });
+			});
 			const mode: UnpackMode = localCopies.length > 0 ? "replaced" : "created";
 			logger.info("Unpacked session", { mode, replaced: localCopies, ...placed });
 			return { ...placed, mode };
 		} finally {
-			for (const release of releases) release();
+			each(releases, release => {
+				release();
+			});
 		}
 	} finally {
 		await staging.remove().catch(error => {

@@ -25,6 +25,7 @@ import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { HindsightClientApi } from "./client";
 import type { HindsightConfig } from "./config";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_BANK_NAME = "omp";
 const PROJECT_TAG_PREFIX = "project:";
@@ -152,9 +153,9 @@ export async function ensureBankExists(
 		banksSet.add(bankId);
 		if (banksSet.size > MISSION_SET_CAP) {
 			const keys = [...banksSet].sort();
-			for (const key of keys.slice(0, keys.length >> 1)) {
+			each(keys.slice(0, keys.length >> 1), key => {
 				banksSet.delete(key);
-			}
+			});
 		}
 		if (config.debug) {
 			logger.debug("Hindsight: ensured bank", { bankId, mission: Boolean(mission) });

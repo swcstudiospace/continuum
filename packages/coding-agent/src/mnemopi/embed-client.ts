@@ -25,6 +25,7 @@ import {
 	type MnemopiEmbedModelId,
 	type MnemopiEmbedWorkerOutbound,
 } from "./embed-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type EmbedConnection = InferConnection<MnemopiEmbedCall | { type: "ping"; id: string }, MnemopiEmbedWorkerOutbound>;
 
@@ -159,7 +160,9 @@ export class MnemopiEmbedClient {
 	async terminate(): Promise<void> {
 		const connections = [...this.#connections.values()];
 		this.#connections.clear();
-		for (const pending of this.#pending.values()) settle(pending, "mnemopi embed client terminated");
+		each(this.#pending.values(), pending => {
+			settle(pending, "mnemopi embed client terminated");
+		});
 		this.#pending.clear();
 		await Promise.all(connections.map(connection => connection.close()));
 	}
@@ -217,23 +220,23 @@ export class MnemopiEmbedClient {
 		// Already replaced: its requests were failed when it closed, and pending ones belong to the successor.
 		if (this.#connections.get(key) !== connection) return;
 		this.#connections.delete(key);
-		for (const [id, pending] of this.#pending) {
-			if (pending.key !== key) continue;
+		each(this.#pending, ([id, pending]) => {
+			if (pending.key !== key) return;
 			this.#pending.delete(id);
 			settle(pending, reason);
-		}
+		});
 	}
 
 	/** The tunnel ended (daemon restart, unit stopped, open failed): fail its requests; the next call re-opens. */
 	#handleClosed(key: string, connection: EmbedConnection, error: Error): void {
 		if (this.#connections.get(key) === connection) this.#connections.delete(key);
 		let failed = 0;
-		for (const [id, pending] of this.#pending) {
-			if (pending.key !== key) continue;
+		each(this.#pending, ([id, pending]) => {
+			if (pending.key !== key) return;
 			this.#pending.delete(id);
 			settle(pending, error.message);
 			failed += 1;
-		}
+		});
 		if (failed === 0 && error.message.startsWith(INFER_CONNECTION_CLOSED)) {
 			logger.debug("mnemopi-embed: embedding unit went away while idle", { key });
 		} else {

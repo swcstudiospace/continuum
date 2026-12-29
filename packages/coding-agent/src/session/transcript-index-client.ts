@@ -12,6 +12,7 @@ import type {
 	TranscriptIndexWorkerOutbound,
 	TranscriptSyncTarget,
 } from "./transcript-index-worker";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SMOKE_TEST_TIMEOUT_MS = 30_000;
 
@@ -108,7 +109,9 @@ export class TranscriptIndexer {
 	}
 
 	#failPending(error: Error): void {
-		for (const pending of this.#pending.values()) pending.reject(error);
+		each(this.#pending.values(), pending => {
+			pending.reject(error);
+		});
 		this.#pending.clear();
 	}
 }

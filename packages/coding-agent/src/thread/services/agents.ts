@@ -56,6 +56,7 @@ import {
 import { RemoteAgentLifecycle, RemoteAgentRegistry, RemoteIrcBus } from "./agents-remote";
 import { ownWorkerToolScope } from "./integrations";
 import { trackWorkerSubscription } from "./support";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Boot globals of {@link agentsThreadService}: main's singletons and this worker's session bridge. */
 export interface AgentsThreadGlobals {
@@ -239,28 +240,34 @@ export class MainSessionBridge {
 	exit(reason: string): void {
 		this.exited.abort(new Error(`Subagent worker ${this.#peer.threadId} exited: ${reason}`));
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove subscriptions
-		for (const stop of [...this.#subscriptions]) {
+		each([...this.#subscriptions], stop => {
 			try {
 				stop();
 			} catch (error) {
 				logger.debug("Dropping a dead worker's subscription failed", { error: String(error) });
 			}
-		}
+		});
 		const revivers = [...this.#revivers];
 		this.#revivers.clear();
-		for (const { lifecycle, id, revive } of revivers) lifecycle.forgetReviver(id, revive);
-		for (const [id, launch] of this.#launches) launch.registry.releaseLaunch(id, launch.token);
+		each(revivers, ({ lifecycle, id, revive }) => {
+			lifecycle.forgetReviver(id, revive);
+		});
+		each(this.#launches, ([id, launch]) => {
+			launch.registry.releaseLaunch(id, launch.token);
+		});
 		this.#launches.clear();
 		const registry = AgentRegistry.global();
-		for (const ref of registry.list()) {
+		each(registry.list(), ref => {
 			const session = ref.session;
-			if (!(session instanceof RemoteAgentSession) || session.home !== this.#peer.threadId) continue;
+			if (!(session instanceof RemoteAgentSession) || session.home !== this.#peer.threadId) return;
 			registry.detachSession(ref.id, ref);
 			if (ref.status !== "aborted") registry.setStatus(ref.id, ref.sessionFile ? "parked" : "aborted", ref);
-		}
+		});
 		const why = `worker ${this.#peer.threadId} exited: ${reason}`;
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove open channels
-		for (const key of [...this.#open.keys()]) this.closed(key, why);
+		each([...this.#open.keys()], key => {
+			this.closed(key, why);
+		});
 	}
 }
 
@@ -273,7 +280,10 @@ function serveBridge(): RpcServe<MainSessionBridge, SessionBridgeProtocol> {
 		event: (bridge, key, event, tokenRate) => bridge.session(key)?.applyEvent(event, tokenRate),
 		streamEvents: (bridge, key, events) => {
 			const session = bridge.session(key);
-			if (session) for (const [event, tokenRate] of events) session.applyEvent(event, tokenRate);
+			if (session)
+				each(events, ([event, tokenRate]) => {
+					session.applyEvent(event, tokenRate);
+				});
 		},
 		request: (bridge, key, state) => bridge.session(key)?.applyRequest(state),
 		runState: (bridge, key, state) => bridge.session(key)?.applyRunState(state),

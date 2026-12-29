@@ -12,6 +12,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { holdSharedLsp, isSharedLspEnabled, onSharedLspChange } from "../../lsp/client";
 import type { MainThreadLink } from "../protocol";
 import type { ThreadService, WorkerPeer } from "../services";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Boot globals of {@link lspThreadService}. */
 export interface LspServiceGlobals {
@@ -31,7 +32,9 @@ class PeerLspSubscriptions {
 	}
 
 	release(): void {
-		for (const unsubscribe of this.#unsubscribes.splice(0)) unsubscribe();
+		each(this.#unsubscribes.splice(0), unsubscribe => {
+			unsubscribe();
+		});
 	}
 }
 

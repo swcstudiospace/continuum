@@ -21,6 +21,17 @@ import { type HindsightMessage, hasSubstantiveContent } from "./content";
 import { HindsightSessionState } from "./state";
 
 import { cfgMemoryBackend } from "../memory-backend/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	drain,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Reload the active session's mental-model cache and prompt; an explicit reload applies now (forced fold). */
 export async function reloadMentalModelsForSession(session: AgentSession): Promise<boolean> {
@@ -186,8 +197,9 @@ function schedulePrimaryStateRebuild(session: AgentSession): PrimaryRebuildTask 
 	const nextTask: PrimaryRebuildTask = { pending: true, completion: Promise.resolve() };
 	primaryRebuildTasks.set(session, nextTask);
 	nextTask.completion = Promise.resolve().then(async () => {
-		try {
-			while (nextTask.pending) {
+		await drain(
+			() => nextTask.pending,
+			async () => {
 				nextTask.pending = false;
 				try {
 					if (await reconcilePrimaryState(session)) nextTask.error = undefined;
@@ -195,11 +207,12 @@ function schedulePrimaryStateRebuild(session: AgentSession): PrimaryRebuildTask 
 					nextTask.error = err;
 					logger.warn("Hindsight: state rebuild failed", { error: String(err) });
 				}
-			}
-		} finally {
+			},
 			// Only loops that can consume requests remain registered; retire before yielding.
-			primaryRebuildTasks.delete(session);
-		}
+			() => {
+				primaryRebuildTasks.delete(session);
+			},
+		);
 	});
 	return nextTask;
 }
@@ -211,13 +224,14 @@ function schedulePrimaryStateRebuild(session: AgentSession): PrimaryRebuildTask 
  */
 async function awaitPrimaryStateRebuild(session: AgentSession): Promise<void> {
 	let task: PrimaryRebuildTask | undefined = schedulePrimaryStateRebuild(session);
-	while (task) {
+	await unfoldAsync(async () => {
+		if (!task) return BREAK;
 		await task.completion;
 		if (task.error !== undefined) throw task.error;
 		// A settings edit that landed while we waited installs a fresh task; the
 		// rebuild is not done until the last one has settled.
 		task = primaryRebuildTasks.get(session);
-	}
+	});
 }
 
 /** Memory state a cwd move starts from; see {@link memoryBeforeCwdMove}. */
@@ -420,14 +434,18 @@ async function reconcilePrimaryState(session: AgentSession): Promise<boolean> {
  * and a newly added config field is picked up without touching this compare.
  */
 function hindsightConfigsEqual(a: HindsightConfig, b: HindsightConfig): boolean {
-	for (const key of Object.keys(a) as (keyof HindsightConfig)[]) {
-		const left = a[key];
-		const right = b[key];
-		if (Array.isArray(left) || Array.isArray(right)) {
-			if (!Array.isArray(left) || !Array.isArray(right) || !stringArraysEqual(left, right)) return false;
-			continue;
-		}
-		if (left !== right) return false;
+	{
+		const walked = first(Object.keys(a) as (keyof HindsightConfig)[], (key): Returned<boolean> | undefined => {
+			const left = a[key];
+			const right = b[key];
+			if (Array.isArray(left) || Array.isArray(right)) {
+				if (!Array.isArray(left) || !Array.isArray(right) || !stringArraysEqual(left, right))
+					return returning(false);
+				return;
+			}
+			if (left !== right) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -437,8 +455,22 @@ function stringArraysEqual(a: string[] | undefined, b: string[] | undefined): bo
 	if (a === b) return true;
 	if (!a || !b) return false;
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i] !== b[i]) return returning(false);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -463,12 +495,12 @@ function bankScopesEqual(
 /** Reduce arbitrary AgentMessages into the Hindsight flat-text shape. */
 function flattenMessagesForRecall(messages: AgentMessage[]): HindsightMessage[] {
 	const out: HindsightMessage[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		if (msg.role === "user") {
 			const content = msg.content;
 			if (typeof content === "string") {
 				if (hasSubstantiveContent(content)) out.push({ role: "user", content });
-				continue;
+				return;
 			}
 			if (Array.isArray(content)) {
 				const text = content
@@ -477,7 +509,7 @@ function flattenMessagesForRecall(messages: AgentMessage[]): HindsightMessage[] 
 					.join("\n");
 				if (hasSubstantiveContent(text)) out.push({ role: "user", content: text });
 			}
-			continue;
+			return;
 		}
 		if (msg.role === "assistant") {
 			const text = msg.content
@@ -486,6 +518,6 @@ function flattenMessagesForRecall(messages: AgentMessage[]): HindsightMessage[] 
 				.join("\n");
 			if (hasSubstantiveContent(text)) out.push({ role: "assistant", content: text });
 		}
-	}
+	});
 	return out;
 }

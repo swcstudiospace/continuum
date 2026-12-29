@@ -19,6 +19,7 @@ import {
 	transcriptEntryMessage,
 	userTurnDraft,
 } from "./transcript/transcript-entry";
+import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RewoundUserTurn {
 	parentId: string | null;
@@ -38,42 +39,51 @@ export function userTurnForRewind(session: SessionManager, entry: TranscriptEntr
 	let parentId = entry.parentId;
 	let cursor = parentId;
 
-	while (cursor !== null) {
-		const row = session.getEntry(cursor);
-		if (!row) break;
-		cursor = row.parentId;
-		// Non-message bookkeeping may land between a prelude and its user. Never cross a
-		// conversation boundary, an earlier request, or a known trailer of the previous turn.
-		if (
-			row.type === "message" ||
-			row.type === "reset_boundary" ||
-			row.type === "compaction" ||
-			row.type === "branch_summary"
-		) {
-			break;
-		}
-		if (row.type !== "custom_message" || row.excludeFromContext) continue;
-		if (row.display || row.promptPrelude === false || (row.attribution === "user" && isUserRequestEntry(row))) {
-			break;
-		}
-		// Queued requests and older transcripts have typed companions. Other hidden rows
-		// (e.g. catalog notices between an attachment and its user) do not move the cut alone.
-		if (!row.promptPrelude && !isUserCompanionNotice(row)) continue;
-		parentId = row.parentId;
-		if (row.customType !== IMAGE_ATTACHMENT_TYPE && row.customType !== VIDEO_ATTACHMENT_TYPE) continue;
-		// An older, already-rewound journal can have two notices for image #1. Never attach
-		// a stale path to a replacement whose image had no source of its own.
-		if (Date.parse(row.timestamp) !== request?.timestamp) continue;
-		const details = row.details;
-		if (!isRecord(details) || typeof details.index !== "number" || typeof details.path !== "string") continue;
-		const index = details.index - 1;
-		const image = images[index];
-		if (image && !imageAttachmentSource(image)) {
-			const kind = row.customType === VIDEO_ATTACHMENT_TYPE ? "video" : "image";
-			const keptPath = typeof details.keptPath === "string" ? details.keptPath : undefined;
-			const videoId = typeof details.videoId === "string" ? details.videoId : undefined;
-			images[index] = tagImageAttachmentSource(image, details.path, kind, { keptPath, videoId });
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(cursor !== null)) return BREAK;
+			const row = session.getEntry(cursor);
+			if (!row) return BREAK;
+			cursor = row.parentId;
+			// Non-message bookkeeping may land between a prelude and its user. Never cross a
+			// conversation boundary, an earlier request, or a known trailer of the previous turn.
+			if (
+				row.type === "message" ||
+				row.type === "reset_boundary" ||
+				row.type === "compaction" ||
+				row.type === "branch_summary"
+			) {
+				return BREAK;
+			}
+			if (row.type !== "custom_message" || row.excludeFromContext)
+				return budget === 0 ? undefined : spin(budget - 1);
+			if (row.display || row.promptPrelude === false || (row.attribution === "user" && isUserRequestEntry(row))) {
+				return BREAK;
+			}
+			// Queued requests and older transcripts have typed companions. Other hidden rows
+			// (e.g. catalog notices between an attachment and its user) do not move the cut alone.
+			if (!row.promptPrelude && !isUserCompanionNotice(row)) return budget === 0 ? undefined : spin(budget - 1);
+			parentId = row.parentId;
+			if (row.customType !== IMAGE_ATTACHMENT_TYPE && row.customType !== VIDEO_ATTACHMENT_TYPE)
+				return budget === 0 ? undefined : spin(budget - 1);
+			// An older, already-rewound journal can have two notices for image #1. Never attach
+			// a stale path to a replacement whose image had no source of its own.
+			if (Date.parse(row.timestamp) !== request?.timestamp) return budget === 0 ? undefined : spin(budget - 1);
+			const details = row.details;
+			if (!isRecord(details) || typeof details.index !== "number" || typeof details.path !== "string")
+				return budget === 0 ? undefined : spin(budget - 1);
+			const index = details.index - 1;
+			const image = images[index];
+			if (image && !imageAttachmentSource(image)) {
+				const kind = row.customType === VIDEO_ATTACHMENT_TYPE ? "video" : "image";
+				const keptPath = typeof details.keptPath === "string" ? details.keptPath : undefined;
+				const videoId = typeof details.videoId === "string" ? details.videoId : undefined;
+				images[index] = tagImageAttachmentSource(image, details.path, kind, { keptPath, videoId });
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return {
@@ -130,12 +140,12 @@ export async function carryDraftImageFiles(
 		getArtifactsDir: () => current.getArtifactsDir(),
 	};
 	const state = { flushed: false };
-	for (const [index, image] of images.entries()) {
+	await eachAsync(images.entries(), async ([index, image]) => {
 		const source = imageAttachmentSource(image);
-		if (!source) continue;
+		if (!source) return;
 		if (!(await copyLocalUrl(source.path, previous, current, next, state))) {
 			images[index] = { type: "image", data: image.data, mimeType: image.mimeType };
-			continue;
+			return;
 		}
 		if (
 			source.keptPath &&
@@ -144,5 +154,5 @@ export async function carryDraftImageFiles(
 		) {
 			images[index] = tagImageAttachmentSource(image, source.path, source.kind, { videoId: source.videoId });
 		}
-	}
+	});
 }

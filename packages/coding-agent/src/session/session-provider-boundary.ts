@@ -37,6 +37,7 @@ import {
 	cfgProvidersOpenrouterVariant,
 	validateProviderMaxInFlightRequests,
 } from "./settings";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type NormalizableContentBlock = AssistantMessage["content"][number] | UserContentBlock;
 
@@ -73,42 +74,73 @@ export class SessionProviderBoundary {
 	 * user/developer message with images.
 	 */
 	getImageAttachments(): { label: string; uri: string; image: ImageContent; sourcePath: string }[] {
-		for (let i = this.#host.agent.state.messages.length - 1; i >= 0; i--) {
-			const message = this.#host.agent.state.messages[i];
-			if (!message) continue;
-			if ((message.role !== "user" && message.role !== "developer") || !Array.isArray(message.content)) continue;
-			const images = message.content.filter((part): part is ImageContent => part.type === "image");
-			if (images.length === 0) continue;
-			return images.flatMap((image, index) => {
-				const label = `Image #${index + 1}`;
-				const uri = `attachment://${index + 1}`;
-				// File-backed attachments resolve to their file so tools and clickable links
-				// open it. Clipboard images committed to the session carry an internal URL,
-				// located against the session's current root so `/move` keeps them readable.
-				// Payloads without a file materialize a blob copy instead.
-				const source = imageAttachmentSource(image)?.path;
-				try {
-					if (source) {
-						const router = InternalUrlRouter.instance();
-						if (!router.canHandle(source)) return [{ label, uri, image, sourcePath: source }];
-						const sourcePath = router.locateSync(source, {
-							localProtocolOptions: this.#host.localProtocolOptions(),
-						});
-						if (sourcePath === undefined) throw new Error(`No local file backs ${source}`);
-						return [{ label, uri, image, sourcePath }];
+		{
+			let cursor = this.#host.agent.state.messages.length - 1;
+			const spin = (
+				i: number,
+				budget: number,
+			): Returned<{ label: string; uri: string; image: ImageContent; sourcePath: string }[]> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = this.#host.agent.state.messages[i];
+				if (!message) {
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
 					}
-					const sourcePath = this.#host.sessionManager.putBlobSync(Buffer.from(image.data, "base64"), {
-						extension: blobExtensionForImageMimeType(image.mimeType),
-					}).displayPath;
-					return [{ label, uri, image, sourcePath }];
-				} catch (error) {
-					logger.warn("failed to materialize image attachment; attachment omitted", {
-						label,
-						error: error instanceof Error ? error.message : String(error),
-					});
-					return [];
+					return spin(i - 1, budget - 1);
 				}
-			});
+				if ((message.role !== "user" && message.role !== "developer") || !Array.isArray(message.content)) {
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+				const images = message.content.filter((part): part is ImageContent => part.type === "image");
+				if (images.length === 0) {
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+				return returning(
+					images.flatMap((image, index) => {
+						const label = `Image #${index + 1}`;
+						const uri = `attachment://${index + 1}`;
+						// File-backed attachments resolve to their file so tools and clickable links
+						// open it. Clipboard images committed to the session carry an internal URL,
+						// located against the session's current root so `/move` keeps them readable.
+						// Payloads without a file materialize a blob copy instead.
+						const source = imageAttachmentSource(image)?.path;
+						try {
+							if (source) {
+								const router = InternalUrlRouter.instance();
+								if (!router.canHandle(source)) return [{ label, uri, image, sourcePath: source }];
+								const sourcePath = router.locateSync(source, {
+									localProtocolOptions: this.#host.localProtocolOptions(),
+								});
+								if (sourcePath === undefined) throw new Error(`No local file backs ${source}`);
+								return [{ label, uri, image, sourcePath }];
+							}
+							const sourcePath = this.#host.sessionManager.putBlobSync(Buffer.from(image.data, "base64"), {
+								extension: blobExtensionForImageMimeType(image.mimeType),
+							}).displayPath;
+							return [{ label, uri, image, sourcePath }];
+						} catch (error) {
+							logger.warn("failed to materialize image attachment; attachment omitted", {
+								label,
+								error: error instanceof Error ? error.message : String(error),
+							});
+							return [];
+						}
+					}),
+				);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return [];
 	}
@@ -144,15 +176,29 @@ export class SessionProviderBoundary {
 	#inFlightToolCallIds(): Set<string> | undefined {
 		const { isStreaming, messages } = this.#host.agent.state;
 		if (!isStreaming) return undefined;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message.role === "user") return undefined;
-			if (message.role !== "assistant") continue;
-			const ids = new Set<string>();
-			for (const block of message.content) {
-				if (block.type === "toolCall") ids.add(block.id);
+		{
+			let cursor2 = messages.length - 1;
+			const spin2 = (i: number, budget2: number): Returned<Set<string> | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i];
+				if (message.role === "user") return returning(undefined);
+				if (message.role !== "assistant") {
+					if (budget2 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget2 - 1);
+				}
+				const ids = new Set<string>();
+				each(message.content, block => {
+					if (block.type === "toolCall") ids.add(block.id);
+				});
+				return returning(ids.size > 0 ? ids : undefined);
+			};
+			{
+				const walked1 = unfold(() => spin2(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			return ids.size > 0 ? ids : undefined;
 		}
 		return undefined;
 	}
@@ -362,12 +408,12 @@ export class SessionProviderBoundary {
 		}
 		const obfuscateText = (archive: Record<string, unknown>): Record<string, unknown> => {
 			let obfuscated = archive;
-			for (const key of ["text", "textHead", "textTail"] as const) {
+			each(["text", "textHead", "textTail"] as const, key => {
 				const value = archive[key];
-				if (typeof value !== "string" || value.length === 0) continue;
+				if (typeof value !== "string" || value.length === 0) return;
 				const next = obfuscator.obfuscate(value);
 				if (next !== value) obfuscated = { ...obfuscated, [key]: next };
-			}
+			});
 			return obfuscated;
 		};
 		let obfuscated = obfuscateText(slot);

@@ -8,6 +8,7 @@ import { formatDuration, prompt } from "@oh-my-pi/pi-utils";
 import { IrcBus, type IrcBusApi } from "../irc/bus";
 import stalledWaitersTemplate from "../prompts/system/stalled-waiters.md" with { type: "text" };
 import type { AgentRegistryApi } from "../registry/agent-registry";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Most (waiter, ask) pairs a {@link StallGuard} remembers noticing; the oldest are forgotten first. */
 const NOTICED_PAIRS_MAX = 256;
@@ -43,12 +44,12 @@ export function stalledWaiters(
 ): StalledWaiter[] {
 	const blocked = registry.awaits.waitersOn(agentId);
 	const direct = new Map<string, StalledWaiter>();
-	for (const { waiter, since, via } of blocked) {
-		if (via.length > 0) continue;
+	each(blocked, ({ waiter, since, via }) => {
+		if (via.length > 0) return;
 		const ref = registry.get(waiter);
 		const ask = bus.unansweredSends(waiter, ref?.session?.runStartedAt ?? 0).find(send => send.to === agentId);
 		if (ask) {
-			if (!ask.promised) continue;
+			if (!ask.promised) return;
 			direct.set(waiter, {
 				id: waiter,
 				via,
@@ -57,18 +58,18 @@ export function stalledWaiters(
 				since: ask.sentAt,
 				key: `${waiter}\0ask\0${ask.sentAt}`,
 			});
-			continue;
+			return;
 		}
 		// A message the parent sent after the wait began is ending it.
 		const lastMessageAt = bus.lastMessageAt(agentId, waiter) ?? 0;
-		if (ref?.parentId !== agentId || since < lastMessageAt) continue;
+		if (ref?.parentId !== agentId || since < lastMessageAt) return;
 		direct.set(waiter, { id: waiter, via, since, key: `${waiter}\0parent\0${lastMessageAt}` });
-	}
+	});
 	const waiters = [...direct.values()];
-	for (const { waiter, since, via } of blocked) {
+	each(blocked, ({ waiter, since, via }) => {
 		const through = via.length > 0 ? direct.get(via[via.length - 1]) : undefined;
 		if (through) waiters.push({ id: waiter, via, since, key: `${waiter}\0via\0${through.key}` });
-	}
+	});
 	return waiters;
 }
 
@@ -87,14 +88,14 @@ export class StallGuard {
 	 */
 	take(waiters: readonly StalledWaiter[], now = Date.now()): string | undefined {
 		if (waiters.every(waiter => this.#noticed.has(waiter.key))) return undefined;
-		for (const waiter of waiters) {
+		each(waiters, waiter => {
 			this.#noticed.delete(waiter.key);
 			this.#noticed.add(waiter.key);
-		}
-		for (const key of this.#noticed) {
-			if (this.#noticed.size <= NOTICED_PAIRS_MAX) break;
+		});
+		first(this.#noticed, key => {
+			if (this.#noticed.size <= NOTICED_PAIRS_MAX) return BREAK;
 			this.#noticed.delete(key);
-		}
+		});
 		return prompt.render(stalledWaitersTemplate, {
 			waiters: waiters.map(waiter => ({ ...waiter, ago: formatDuration(now - waiter.since) })),
 		});

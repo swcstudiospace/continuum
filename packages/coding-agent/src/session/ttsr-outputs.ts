@@ -9,6 +9,7 @@ import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { TtsrMatchContext, TtsrOutput } from "../export/ttsr";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tool surface TTSR reads: identity plus the optional matcher hooks. */
 export type TtsrTool = Pick<AgentTool, "name" | "customWireName" | "matcherPaths" | "matcherDigest" | "matcherEntries">;
@@ -53,17 +54,32 @@ function argumentsLeaves(value: unknown, out: unknown[] = [], depth = 0): unknow
 		return out;
 	}
 	out.push(Array.isArray(value) ? OPEN_ARRAY : OPEN_OBJECT);
-	for (const [key, child] of Object.entries(value)) {
+	each(Object.entries(value), ([key, child]) => {
 		out.push(key);
 		argumentsLeaves(child, out, depth + 1);
-	}
+	});
 	out.push(CLOSE);
 	return out;
 }
 
 function sameLeaves(a: readonly unknown[], b: readonly unknown[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let index = 0; index < a.length; index++) if (!Object.is(a[index], b[index])) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < a.length)) return BREAK;
+			if (!Object.is(a[index], b[index])) return returning(false);
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 
@@ -154,11 +170,11 @@ export class TtsrToolInspector {
 		const outputs: TtsrOutput[] = [];
 		const text: string[] = [];
 		const thinking: string[] = [];
-		for (const [index, block] of message.content.entries()) {
+		each(message.content.entries(), ([index, block]) => {
 			if (block.type === "text") text.push(block.text);
 			else if (block.type === "thinking") thinking.push(block.thinking);
 			else if (block.type === "toolCall") outputs.push(...this.#toolCallOutputs(block, index));
-		}
+		});
 		const reply = text.join("\n\n");
 		if (/\S/.test(reply)) outputs.push({ content: reply, context: { source: "text" }, subject: "reply" });
 		const reasoning = thinking.join("\n\n");
@@ -213,17 +229,19 @@ export class TtsrToolInspector {
 	#filePathsFromArgs(args: unknown): string[] | undefined {
 		if (!isRecord(args)) return undefined;
 		const rawPaths: string[] = [];
-		for (const key in args) {
+		each(forInKeys(args), key => {
 			const value = args[key];
 			const normalizedKey = key.toLowerCase();
 			if (typeof value === "string" && (normalizedKey === "path" || normalizedKey.endsWith("path"))) {
 				rawPaths.push(value);
-				continue;
+				return;
 			}
 			if (Array.isArray(value) && (normalizedKey === "paths" || normalizedKey.endsWith("paths"))) {
-				for (const candidate of value) if (typeof candidate === "string") rawPaths.push(candidate);
+				each(value, candidate => {
+					if (typeof candidate === "string") rawPaths.push(candidate);
+				});
 			}
-		}
+		});
 		const normalizedPaths = rawPaths.flatMap(filePath => this.#normalizePathCandidates(filePath));
 		return normalizedPaths.length === 0 ? undefined : Array.from(new Set(normalizedPaths));
 	}

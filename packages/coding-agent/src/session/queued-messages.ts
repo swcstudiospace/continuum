@@ -5,25 +5,30 @@ import { expandUnwrappedPastes, legacyTextToRichText, richTextToPlainCopy } from
 import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
 import type { RestoredQueuedMessage } from "./agent-session-types";
 import { type CustomMessage, readQueueChipText, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "./messages";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function queuedTextContent(message: AgentMessage): string | undefined {
 	if (!("content" in message)) return undefined;
 	const content = message.content;
 	if (typeof content === "string") return content;
-	for (const part of content) {
-		if (part.type === "text") return part.text;
+	{
+		const walked = first(content, (part: (typeof content)[number]): Returned<string | undefined> | undefined => {
+			if (part.type === "text") return returning(part.text);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
 
 function queuedImageContent(message: AgentMessage): ImageContent[] | undefined {
 	if (!("content" in message) || typeof message.content === "string") return undefined;
+	const content = message.content;
 	const images: ImageContent[] = [];
-	for (const part of message.content) {
+	each(content, (part: (typeof content)[number]) => {
 		if (part.type === "image" && typeof part.data === "string" && typeof part.mimeType === "string") {
 			images.push(part);
 		}
-	}
+	});
 	return images.length > 0 ? images : undefined;
 }
 
@@ -41,20 +46,23 @@ export function isAdvisorCard(message: AgentMessage): message is CustomMessage {
 export function isTerminalTextAssistantAnswer(message: AgentMessage | undefined): message is AssistantMessage {
 	if (message?.role !== "assistant" || message.stopReason !== "stop") return false;
 	let hasText = false;
-	for (const part of message.content) {
-		if (part.type === "toolCall") return false;
-		if (part.type === "text") {
-			if (part.text.trim().length > 0) hasText = true;
-			continue;
-		}
-		if (
-			part.type === "thinking" ||
-			part.type === "redactedThinking" ||
-			part.type === "fallback" ||
-			part.type === "anthropicServerTool"
-		)
-			continue;
-		return false;
+	{
+		const walked1 = first(message.content, (part): Returned<boolean> | undefined => {
+			if (part.type === "toolCall") return returning(false);
+			if (part.type === "text") {
+				if (part.text.trim().length > 0) hasText = true;
+				return;
+			}
+			if (
+				part.type === "thinking" ||
+				part.type === "redactedThinking" ||
+				part.type === "fallback" ||
+				part.type === "anthropicServerTool"
+			)
+				return;
+			return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return hasText;
 }
@@ -81,12 +89,12 @@ export function isUserAuthoredQueuedMessage(message: AgentMessage): boolean {
 export function queuedSubmissionQuery(messages: readonly AgentMessage[]): string | undefined {
 	const texts: string[] = [];
 	let submitted = false;
-	for (const message of messages) {
-		if (!isUserAuthoredQueuedMessage(message)) continue;
+	each(messages, message => {
+		if (!isUserAuthoredQueuedMessage(message)) return;
 		submitted = true;
 		const text = queuedTextContent(message);
 		if (text) texts.push(text);
-	}
+	});
 	return submitted ? texts.join("\n\n") : undefined;
 }
 
@@ -177,9 +185,20 @@ export function queueChipRichText(message: AgentMessage): readonly RichTextPart[
 	const images = queuedImageContent(message);
 	if (!images) return [];
 	const richText: RichTextPart[] = [];
-	for (let i = 0; i < images.length; i++) {
-		if (i > 0) richText.push(" ");
-		richText.push({ type: "image", n: i + 1 });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < images.length)) return BREAK;
+			if (i > 0) richText.push(" ");
+			richText.push({ type: "image", n: i + 1 });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return richText;
 }

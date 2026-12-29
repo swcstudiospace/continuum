@@ -7,6 +7,7 @@ import { loadCapability } from "../capability";
 import { type ModelInstructionFile, modelInstructionCapability } from "../capability/model-instruction";
 import systemPromptTemplate from "../prompts/system/system-prompt.md" with { type: "text" };
 import { compileModelGlob, type ModelGlobTarget } from "../utils/model-patterns";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** An instruction resolved for the active model. */
 export interface ModelInstruction {
@@ -45,9 +46,9 @@ export function parseModelInstructionFile(
 ): Pick<ModelInstructionFile, "models" | "exclude" | "at" | "text"> {
 	const { frontmatter, body } = parseFrontmatter(content, { source: filePath, level: "fatal", repair: false });
 	const problems: string[] = [];
-	for (const key in frontmatter) {
+	each(forInKeys(frontmatter), key => {
 		if (!Object.hasOwn(FRONTMATTER_KEYS, key)) problems.push(`unknown key ${JSON.stringify(key)}`);
-	}
+	});
 	const models = globList(frontmatter.models);
 	if (!models) problems.push(`models ${GLOB_LIST_RULE}`);
 	const exclude = frontmatter.exclude === undefined ? [] : globList(frontmatter.exclude);
@@ -87,7 +88,9 @@ export async function loadModelInstructions(
 		cwd,
 		agentDir,
 	});
-	for (const warning of warnings) logger.warn("Skipped model instruction file", { warning });
+	each(warnings, warning => {
+		logger.warn("Skipped model instruction file", { warning });
+	});
 	return items.length === 0 ? NO_COMPILED : compileModelInstructions(items);
 }
 
@@ -98,10 +101,10 @@ export function resolveModelInstructions(
 ): readonly ModelInstruction[] {
 	if (!model || compiled.length === 0) return NO_INSTRUCTIONS;
 	const selected: ModelInstruction[] = [];
-	for (const entry of compiled) {
+	each(compiled, entry => {
 		if (entry.include.some(matches => matches(model)) && !entry.exclude.some(matches => matches(model))) {
 			selected.push({ at: entry.at, text: entry.text });
 		}
-	}
+	});
 	return selected;
 }

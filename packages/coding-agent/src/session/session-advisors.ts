@@ -151,6 +151,17 @@ import { cfgCompaction, cfgContextPromotionEnabled } from "./context-settings";
 import { textToolCallsAllowed } from "./text-tool-call-consent";
 import { resolveModelCompactionSettings } from "./model-compaction-threshold";
 import { cfgProvidersOpenaiCodexDaybreak, cfgRetry, cfgTextVerbosity, cfgTierAdvisor } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const ADVISOR_CODEX_SSE_MAX_ATTEMPTS = 1;
 
@@ -283,10 +294,24 @@ const ADVISOR_BOUNDARY_GUIDANCE_TURNS = 50;
  * even within the same millisecond.
  */
 function lastPrimaryUserMessage(messages: readonly AgentMessage[]): AgentMessage | undefined {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index]!;
-		if (message.role === "user" && message.attribution !== "agent") return message;
-		if (message.role === "custom" && isUserTurnInitiator(message)) return message;
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget2: number): Returned<AgentMessage | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index]!;
+			if (message.role === "user" && message.attribution !== "agent") return returning(message);
+			if (message.role === "custom" && isUserTurnInitiator(message)) return returning(message);
+
+			if (budget2 === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -410,13 +435,27 @@ interface ActiveAdvisor {
 }
 /** First index whose provider usage may anchor the advisor's context estimate. */
 function advisorAnchorSearchStart(messages: readonly AgentMessage[]): number {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message.role !== "compactionSummary") continue;
-		// Advisor summaries created before this runtime-only boundary existed have
-		// no trustworthy way to distinguish retained from newly appended messages.
-		// Conservatively ignore every current assistant until the next compaction.
-		return (message as AdvisorCompactionSummaryMessage).advisorUsageAnchorStartIndex ?? messages.length;
+	{
+		let cursor2 = messages.length - 1;
+		const spin2 = (i: number, budget3: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (message.role !== "compactionSummary") {
+				if (budget3 === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget3 - 1);
+			}
+			// Advisor summaries created before this runtime-only boundary existed have
+			// no trustworthy way to distinguish retained from newly appended messages.
+			// Conservatively ignore every current assistant until the next compaction.
+			return returning((message as AdvisorCompactionSummaryMessage).advisorUsageAnchorStartIndex ?? messages.length);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return 0;
 }
@@ -762,7 +801,9 @@ export class SessionAdvisors {
 				// Flush notes deferred during tool-loop steps at every terminal boundary.
 				// Delivery never pauses: advice already produced against work the
 				// reviewers saw still reaches the primary during an advisor continuation.
-				for (const advisor of this.#advisors) advisor.adviseTool.flushDeferredNotes();
+				each(this.#advisors, advisor => {
+					advisor.adviseTool.flushDeferredNotes();
+				});
 			}
 			// A boundary of a continuation the advisor itself started is captured but
 			// never schedules a review: the next genuinely started boundary reviews it.
@@ -779,8 +820,8 @@ export class SessionAdvisors {
 			const defaultReviewInterval =
 				Number.isFinite(configuredInterval) && configuredInterval >= 1 ? Math.trunc(configuredInterval) : 1;
 			let scheduledAdvisors: ActiveAdvisor[] | undefined;
-			for (const advisor of this.#advisors) {
-				if (advisor.runtime.disposed) continue;
+			each(this.#advisors, advisor => {
+				if (advisor.runtime.disposed) return;
 				// Every advisor captures this boundary's delta now, while it matches
 				// what the primary saw: the per-turn prune that runs right after this
 				// callback may elide its tool results before a later review renders
@@ -803,7 +844,7 @@ export class SessionAdvisors {
 				} catch (error) {
 					logger.warn("advisor onTurnEnd threw; delta dropped", { advisor: advisor.name, err: String(error) });
 				}
-			}
+			});
 			if (!scheduledAdvisors) return;
 			// Catch-up policy resolves per advisor at each boundary: a roster
 			// entry's `syncBacklog` override wins; omitted entries follow the
@@ -816,16 +857,16 @@ export class SessionAdvisors {
 			const globalSyncBacklog = cfgAdvisorSyncBacklog.get(this.#host.settings);
 			const waits: Promise<boolean>[] = [];
 			const waitedOn: string[] = [];
-			for (const scheduled of scheduledAdvisors) {
+			each(scheduledAdvisors, scheduled => {
 				const syncBacklog = scheduled.syncBacklog ?? globalSyncBacklog;
-				if (syncBacklog === "off") continue;
+				if (syncBacklog === "off") return;
 				const strict = syncBacklog === "strict";
 				const threshold = strict ? 1 : Number.parseInt(syncBacklog, 10);
-				if (!scheduled.runtime.parksCatchup(threshold, signal)) continue;
+				if (!scheduled.runtime.parksCatchup(threshold, signal)) return;
 				// The roster-less default advisor has no name of its own to show.
 				if (scheduled.slug) waitedOn.push(scheduled.name);
 				waits.push(scheduled.runtime.waitForCatchup(strict ? undefined : 30_000, threshold, signal));
-			}
+			});
 			if (waits.length === 0) return;
 			// The primary is parked on its reviewers: surfaces name that wait instead of the last work.
 			this.#catchupAdvisors = waitedOn;
@@ -869,8 +910,11 @@ export class SessionAdvisors {
 	 */
 	hasInactiveNoModelAdvisor(): boolean {
 		if (!this.#advisorEnabled) return false;
-		for (const entry of this.#advisorStatuses.values()) {
-			if (entry.status === "no_model") return true;
+		{
+			const walked2 = first(this.#advisorStatuses.values(), (entry): Returned<boolean> | undefined => {
+				if (entry.status === "no_model") return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -913,21 +957,21 @@ export class SessionAdvisors {
 	/** Detaches and drains recorder feeds before transcript artifacts are removed. */
 	async detachAndCloseRecorders(): Promise<void> {
 		const closes: Promise<void>[] = [];
-		for (const advisor of this.#advisors) {
+		each(this.#advisors, advisor => {
 			advisor.agentUnsubscribe?.();
 			advisor.agentUnsubscribe = undefined;
 			advisor.recorderClosed = advisor.recorder.close();
 			closes.push(advisor.recorderClosed);
-		}
+		});
 		await Promise.all(closes);
 	}
 
 	/** Reattach recorder feeds and resume work after a rolled-back or preserving transition. */
 	reattachRecorderFeeds(): void {
-		for (const advisor of this.#advisors) {
+		each(this.#advisors, advisor => {
 			if (!advisor.agentUnsubscribe) this.#attachAdvisorRecorderFeed(advisor);
 			advisor.runtime.resumeAfterSessionTransition();
-		}
+		});
 	}
 
 	/** Re-primes advisor transcript views across a conversation boundary. */
@@ -963,15 +1007,15 @@ export class SessionAdvisors {
 		const slugs = new Set<string>();
 		if (!providersBySlug) return slugs;
 		const auth = this.#host.modelRegistry.authStorage;
-		for (const [slug, providers] of providersBySlug) {
-			if ((costs.get(slug) ?? 0) <= 0) continue;
-			for (const provider of providers) {
+		each(providersBySlug, ([slug, providers]) => {
+			if ((costs.get(slug) ?? 0) <= 0) return;
+			first(providers, provider => {
 				if (auth.credentials.hasSubscription(provider)) {
 					slugs.add(slug);
-					break;
+					return BREAK;
 				}
-			}
-		}
+			});
+		});
 		return slugs;
 	}
 
@@ -1018,13 +1062,13 @@ export class SessionAdvisors {
 	): void {
 		const restored = new Map(costs);
 		const subscription = this.#deriveSubscriptionSlugs(costs, providersBySlug);
-		for (const [slug, current] of this.#advisorCosts) {
+		each(this.#advisorCosts, ([slug, current]) => {
 			const accrued = current - (costsAtSnapshot.get(slug) ?? 0);
-			if (accrued <= 0) continue;
+			if (accrued <= 0) return;
 			restored.set(slug, (restored.get(slug) ?? 0) + accrued);
 			// The delta billed after the snapshot carries its own live attribution.
 			if (this.#advisorSubscriptionSlugs.has(slug)) subscription.add(slug);
-		}
+		});
 		this.#advisorCosts = restored;
 		this.#advisorSubscriptionSlugs = subscription;
 	}
@@ -1037,7 +1081,9 @@ export class SessionAdvisors {
 	 * previous conversation's session id/metadata (issue #6625).
 	 */
 	refreshProviderIdentity(): void {
-		for (const advisor of this.#advisors) this.#refreshAdvisorProviderIdentity(advisor);
+		each(this.#advisors, advisor => {
+			this.#refreshAdvisorProviderIdentity(advisor);
+		});
 	}
 
 	/**
@@ -1050,7 +1096,9 @@ export class SessionAdvisors {
 
 	/** Re-aligns advisor delivered prefixes after an in-place rewrite their contexts already cover. */
 	rebaseDeliveredPrefixes(reason: string): void {
-		for (const advisor of this.#advisors) advisor.runtime.rebaseDeliveredPrefix(reason);
+		each(this.#advisors, advisor => {
+			advisor.runtime.rebaseDeliveredPrefix(reason);
+		});
 	}
 
 	/** Latest aggregate recorder-close barrier. */
@@ -1186,7 +1234,7 @@ export class SessionAdvisors {
 		// Mute the recorder across the re-prime: AdvisorRuntime.reset() aborts the advisor
 		// loop, and that abort can emit an `aborted` message_end we must not attribute to
 		// either session's transcript. Detach, reset, then re-attach the live agent's feed.
-		for (const a of this.#advisors) {
+		each(this.#advisors, a => {
 			a.agentUnsubscribe?.();
 			a.agentUnsubscribe = undefined;
 			a.runtime.reset("conversation-boundary");
@@ -1201,7 +1249,7 @@ export class SessionAdvisors {
 			a.eligibleUpdates = 0;
 			a.reviewOwed = false;
 			this.#attachAdvisorRecorderFeed(a);
-		}
+		});
 		this.#advisorPrimaryTurnsCompleted = 0;
 		this.#advisorPrimaryWillContinue = false;
 		this.#advisorContinuation = undefined;
@@ -1220,18 +1268,25 @@ export class SessionAdvisors {
 		const descriptors: AdvisorRuntimeDescriptor[] = [];
 		const usedSlugs = new Set<string>();
 		const sessionKind = this.#host.agentKind?.() ?? "main";
-		for (const config of roster) {
+		each(roster, config => {
 			if (
 				(config.scope === "main" && sessionKind !== "main") ||
 				(config.scope === "subagent" && sessionKind !== "sub")
 			) {
-				continue;
+				return;
 			}
 			let slug = legacy ? "" : slugifyAdvisorName(config.name);
 			if (slug) {
 				let candidate = slug;
 				let n = 2;
-				while (usedSlugs.has(candidate)) candidate = `${slug}-${n++}`;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!usedSlugs.has(candidate)) return BREAK;
+						candidate = `${slug}-${n++}`;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
 				slug = candidate;
 				usedSlugs.add(slug);
 			}
@@ -1239,7 +1294,7 @@ export class SessionAdvisors {
 			// status map so they show `○` rather than disappearing.
 			if (config.enabled === false) {
 				this.#advisorStatuses.set(slug, { name: config.name, status: "paused" });
-				continue;
+				return;
 			}
 			// Roster entries default to every-turn review; the roster-less default
 			// advisor leaves both unset and follows the cadence settings live.
@@ -1292,7 +1347,7 @@ export class SessionAdvisors {
 							"advisor",
 						);
 					}
-					continue;
+					return;
 				}
 			} else {
 				const sel = resolveAdvisorRoleSelection(this.#host.settings, this.#host.modelRegistry.getAvailable());
@@ -1303,7 +1358,7 @@ export class SessionAdvisors {
 							advisor: config.name,
 						});
 					}
-					continue;
+					return;
 				}
 				model = sel.model;
 				autoThinking = sel.thinkingLevel === AUTO_THINKING;
@@ -1351,7 +1406,7 @@ export class SessionAdvisors {
 					autoThinking ? AUTO_THINKING : advisorThinkingLevel,
 				),
 			});
-		}
+		});
 		return descriptors;
 	}
 
@@ -1385,8 +1440,22 @@ export class SessionAdvisors {
 	#advisorRuntimeMatchesCurrentConfig(): boolean {
 		const descriptors = this.#resolveAdvisorRuntimeDescriptors(false);
 		if (descriptors.length !== this.#advisors.length) return false;
-		for (let i = 0; i < descriptors.length; i++) {
-			if (descriptors[i].signature !== this.#advisors[i].signature) return false;
+		{
+			let cursor3 = 0;
+			const spin4 = (i: number, budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(i < descriptors.length)) return BREAK;
+				if (descriptors[i].signature !== this.#advisors[i].signature) return returning(false);
+
+				if (budget5 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin4(cursor3, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return true;
 	}
@@ -1398,13 +1467,13 @@ export class SessionAdvisors {
 	 */
 	#rebuildAdvisorRuntime(emitWarnings = true): boolean {
 		const carried = new Map<string, AdvisorCarry>();
-		for (const advisor of this.#advisors) {
+		each(this.#advisors, advisor => {
 			carried.set(advisor.slug, {
 				held: advisor.runtime.releaseHeld(),
 				eligibleUpdates: advisor.eligibleUpdates,
 				reviewOwed: advisor.reviewOwed,
 			});
-		}
+		});
 		this.#stopAdvisorRuntime();
 		return this.#buildAdvisorRuntime(true, emitWarnings, carried);
 	}
@@ -1440,7 +1509,7 @@ export class SessionAdvisors {
 				? this.#host.effectiveServiceTier(model)
 				: resolveModelServiceTier(advisorTierMap, model);
 
-		for (const descriptor of descriptors) {
+		each(descriptors, descriptor => {
 			const {
 				config,
 				slug,
@@ -1480,10 +1549,10 @@ export class SessionAdvisors {
 			const tools = (slate?.tools ?? []).filter(t => names.has(t.name));
 			const advisorLoopTools: AgentTool<any>[] = [adviseTool, ...tools];
 			const advisorToolMap = new Map<string, AgentTool<any>>();
-			for (const tool of advisorLoopTools) {
+			each(advisorLoopTools, tool => {
 				advisorToolMap.set(tool.name, tool);
 				if (tool.customWireName !== undefined) advisorToolMap.set(tool.customWireName, tool);
-			}
+			});
 			let quarantinedAdvisorOutput: string | undefined;
 			let currentAdvisorInput = "";
 
@@ -1646,10 +1715,13 @@ export class SessionAdvisors {
 					if (ctx.toolCall.name !== adviseTool.name) return undefined;
 					if (ctx.isError) return undefined;
 					let lastAdviseId: string | undefined;
-					for (const block of ctx.assistantMessage.content) {
-						if (block.type !== "toolCall") continue;
-						if (block.name !== adviseTool.name) return undefined;
-						lastAdviseId = block.id;
+					{
+						const walked4 = first(ctx.assistantMessage.content, block => {
+							if (block.type !== "toolCall") return;
+							if (block.name !== adviseTool.name) return returning(undefined);
+							lastAdviseId = block.id;
+						});
+						if (walked4) return walked4.value;
 					}
 					if (ctx.toolCall.id === lastAdviseId) advisorAgent.abort(TERMINAL_TOOL_RESULT_ABORT_REASON);
 					return undefined;
@@ -1915,7 +1987,7 @@ export class SessionAdvisors {
 			else if (seedToCurrent) runtime.seedTo(this.#host.agent.state.messages.length);
 			this.#advisorStatuses.set(slug, { name: advisorName, status: "running" });
 			this.#advisors.push(advisorRef);
-		}
+		});
 
 		// One shared non-blocking aside channel for all advisors; the build callback
 		// aggregates every advisor's queued nits into one card (each entry already
@@ -1946,7 +2018,14 @@ export class SessionAdvisors {
 		if (this.#host.agent.hasQueuedMessages() || this.#host.hasPendingNextTurnMessages()) return false;
 		const messages = this.#host.agent.state.messages;
 		let tail = messages.length - 1;
-		while (tail >= 0 && isAdvisorCard(messages[tail])) tail--;
+		{
+			const spin5 = (budget6: number): Break | undefined => {
+				if (!(tail >= 0 && isAdvisorCard(messages[tail]))) return BREAK;
+				tail--;
+				return budget6 === 0 ? undefined : spin5(budget6 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		return isTerminalTextAssistantAnswer(messages[tail]);
 	}
 
@@ -2038,11 +2117,11 @@ export class SessionAdvisors {
 		// state of the work; older ones may already be resolved by it.
 		const notes = [...this.#advisorBoundaryNotes].sort(compareAdvisorNotes);
 		this.#advisorBoundaryNotes = [];
-		for (const n of notes) {
+		each(notes, n => {
 			if (n.turn !== undefined && this.#advisorPrimaryTurnsCompleted > n.turn) {
 				n.turnsAgo = this.#advisorPrimaryTurnsCompleted - n.turn;
 			}
-		}
+		});
 		const showGuidance =
 			this.#advisorBoundaryGuidanceLastTurn === undefined ||
 			this.#advisorPrimaryTurnsCompleted - this.#advisorBoundaryGuidanceLastTurn >= ADVISOR_BOUNDARY_GUIDANCE_TURNS;
@@ -2112,9 +2191,9 @@ export class SessionAdvisors {
 				// each advisor that lost one reviews at the continuation's end instead.
 				if (!this.#host.agent.state.isStreaming || this.#terminalUnwindActive) {
 					this.#advisorContinuation = { userMessage: lastPrimaryUserMessage(this.#host.agent.state.messages) };
-					for (const advisor of this.#advisors) {
+					each(this.#advisors, advisor => {
 						if (advisor.runtime.supersede(advisor === producer)) advisor.reviewOwed = true;
-					}
+					});
 				}
 				void this.#host
 					.sendCustomMessage(
@@ -2138,14 +2217,14 @@ export class SessionAdvisors {
 
 	/** Re-prime every advisor's transcript view after an in-conversation history rewrite. */
 	#resetAllAdvisorRuntimes(reason: string | undefined, compacted: boolean): void {
-		for (const a of this.#advisors) {
+		each(this.#advisors, a => {
 			a.runtime.reset(reason);
 			// Match the conversation-boundary re-prime: a reset must not carry a
 			// pending wait's provider-block budget into the reset conversation.
 			this.#resetRecoveryBudgets(a);
 			this.#resetFallbackWalk(a);
 			if (compacted) this.#releaseRefusalPin(a);
-		}
+		});
 	}
 
 	#stopAdvisorRuntime(): void {
@@ -2153,7 +2232,7 @@ export class SessionAdvisors {
 		// the loop, and an abort emits a final `message_end` we must not enqueue against
 		// a closing recorder (it would reopen and resurrect an already-released file).
 		const closes: Promise<void>[] = [];
-		for (const a of this.#advisors) {
+		each(this.#advisors, a => {
 			a.agentUnsubscribe?.();
 			a.agentUnsubscribe = undefined;
 			a.runtime.dispose();
@@ -2163,7 +2242,7 @@ export class SessionAdvisors {
 			// the last advisor turn would otherwise be lost on a fast process exit.
 			a.recorderClosed = a.recorder.close();
 			closes.push(a.recorderClosed);
-		}
+		});
 		this.#advisorRecorderClosed = Promise.all(closes).then(() => {});
 		this.#advisors = [];
 		this.#advisorYieldQueueUnsubscribe?.();
@@ -2231,19 +2310,19 @@ export class SessionAdvisors {
 	 */
 	#retuneAutoThinkingAdvisors(): void {
 		const requested = this.#autoAdvisorThinkingLevel();
-		for (const advisor of this.#advisors) {
+		each(this.#advisors, advisor => {
 			// Concrete and bare fallback selectors keep their applied effort.
 			const autoThinking = advisor.retryFallback?.autoThinking ?? advisor.autoThinking;
-			if (!autoThinking || advisor.runtime.disposed) continue;
+			if (!autoThinking || advisor.runtime.disposed) return;
 			const next =
 				resolveThinkingLevelForModel(advisor.model, automaticThinkingLevel(advisor.model, requested)) ??
 				ThinkingLevel.Inherit;
-			if (next === advisor.thinkingLevel) continue;
+			if (next === advisor.thinkingLevel) return;
 			advisor.agent.setThinkingLevel(toReasoningEffort(next));
 			advisor.agent.setDisableReasoning(shouldDisableReasoning(next));
 			advisor.thinkingLevel = next;
 			if (advisor.retryFallback) advisor.retryFallback.lastAppliedThinkingLevel = next;
-		}
+		});
 	}
 
 	#canReplayAdvisorHistory(advisor: ActiveAdvisor, model: Model): boolean {
@@ -2460,65 +2539,85 @@ export class SessionAdvisors {
 			advisor.retryFallback !== undefined
 				? parseRetryFallbackSelector(advisor.retryFallback.originalSelector, this.#host.modelRegistry)
 				: undefined;
-		for (const role of chainKeys) {
-			for (const selector of this.#host.findRetryFallbackCandidates(role, currentSelector, currentModel)) {
-				if (this.#host.isRetryFallbackSelectorSuppressed(selector)) continue;
-				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
-				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
-				if (!candidate || modelsAreEqual(candidate, currentModel)) continue;
-				if (cfgOffline.get(this.#host.settings) && candidate.provider !== this.#host.agent.state.model?.provider)
-					continue;
-				if (!this.#canReplayAdvisorHistory(advisor, candidate)) continue;
+		{
+			const walked6 = await firstAsync(chainKeys, async (role): Promise<Returned<boolean> | undefined> => {
+				{
+					const walked5 = await firstAsync(
+						this.#host.findRetryFallbackCandidates(role, currentSelector, currentModel),
+						async (selector): Promise<Returned<boolean> | undefined> => {
+							if (this.#host.isRetryFallbackSelectorSuppressed(selector)) return;
+							const resolved = resolveModelOverride(
+								[selector.raw],
+								this.#host.modelRegistry,
+								this.#host.settings,
+							);
+							const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
+							if (!candidate || modelsAreEqual(candidate, currentModel)) return;
+							if (
+								cfgOffline.get(this.#host.settings) &&
+								candidate.provider !== this.#host.agent.state.model?.provider
+							)
+								return;
+							if (!this.#canReplayAdvisorHistory(advisor, candidate)) return;
 
-				const originalThinkingLevel = advisor.thinkingLevel;
-				// A `:auto` fallback entry follows the primary's resolved effort, like an `auto` advisor.
-				const requestedThinkingLevel =
-					selector.thinkingLevel === AUTO_THINKING
-						? automaticThinkingLevel(candidate, this.#autoAdvisorThinkingLevel())
-						: (selector.thinkingLevel ?? originalThinkingLevel);
-				if (
-					advisor.retryFallbackWalkTried.size > 0 &&
-					(advisor.retryFallbackWalkTried.has(this.#advisorFallbackWalkKey(candidate, requestedThinkingLevel)) ||
-						(selector.thinkingLevel === undefined &&
-							fallbackPrimarySelector !== undefined &&
-							selector.provider === fallbackPrimarySelector.provider &&
-							selector.id === fallbackPrimarySelector.id &&
-							advisor.retryFallbackWalkTried.has(
-								this.#advisorFallbackWalkKey(candidate, advisor.retryFallback!.originalThinkingLevel),
-							)))
-				) {
-					continue;
+							const originalThinkingLevel = advisor.thinkingLevel;
+							// A `:auto` fallback entry follows the primary's resolved effort, like an `auto` advisor.
+							const requestedThinkingLevel =
+								selector.thinkingLevel === AUTO_THINKING
+									? automaticThinkingLevel(candidate, this.#autoAdvisorThinkingLevel())
+									: (selector.thinkingLevel ?? originalThinkingLevel);
+							if (
+								advisor.retryFallbackWalkTried.size > 0 &&
+								(advisor.retryFallbackWalkTried.has(
+									this.#advisorFallbackWalkKey(candidate, requestedThinkingLevel),
+								) ||
+									(selector.thinkingLevel === undefined &&
+										fallbackPrimarySelector !== undefined &&
+										selector.provider === fallbackPrimarySelector.provider &&
+										selector.id === fallbackPrimarySelector.id &&
+										advisor.retryFallbackWalkTried.has(
+											this.#advisorFallbackWalkKey(candidate, advisor.retryFallback!.originalThinkingLevel),
+										)))
+							) {
+								return;
+							}
+							const apiKey = await this.#host.modelRegistry.getApiKey(candidate, advisor.providerSessionId, {
+								signal,
+							});
+							if (!apiKey) return;
+							signal.throwIfAborted();
+							const nextThinkingLevel = this.#setAdvisorModel(advisor, candidate, requestedThinkingLevel);
+							advisor.retryFallbackWalkTried.add(leftKey);
+							if (advisor.retryFallback) {
+								advisor.retryFallback.lastAppliedThinkingLevel = nextThinkingLevel;
+								advisor.retryFallback.autoThinking = selector.thinkingLevel === AUTO_THINKING;
+								advisor.retryFallback.pinned ||= primaryRefused;
+							} else {
+								advisor.retryFallback = {
+									role,
+									originalSelector: currentSelector,
+									originalThinkingLevel,
+									lastAppliedThinkingLevel: nextThinkingLevel,
+									autoThinking: selector.thinkingLevel === AUTO_THINKING,
+									pinned: primaryRefused,
+								};
+							}
+							advisor.retryFallbackPendingSuccess = true;
+							this.#host.settings.getStorage()?.recordModelUsage(formatModelStringWithRouting(candidate));
+							await this.#host.emitSessionEvent({
+								type: "retry_fallback_applied",
+								from: currentSelector,
+								to: selector.raw,
+								role,
+								reason: `Advisor request failed: ${message}`,
+							});
+							return returning(true);
+						},
+					);
+					if (walked5) return walked5;
 				}
-				const apiKey = await this.#host.modelRegistry.getApiKey(candidate, advisor.providerSessionId, { signal });
-				if (!apiKey) continue;
-				signal.throwIfAborted();
-				const nextThinkingLevel = this.#setAdvisorModel(advisor, candidate, requestedThinkingLevel);
-				advisor.retryFallbackWalkTried.add(leftKey);
-				if (advisor.retryFallback) {
-					advisor.retryFallback.lastAppliedThinkingLevel = nextThinkingLevel;
-					advisor.retryFallback.autoThinking = selector.thinkingLevel === AUTO_THINKING;
-					advisor.retryFallback.pinned ||= primaryRefused;
-				} else {
-					advisor.retryFallback = {
-						role,
-						originalSelector: currentSelector,
-						originalThinkingLevel,
-						lastAppliedThinkingLevel: nextThinkingLevel,
-						autoThinking: selector.thinkingLevel === AUTO_THINKING,
-						pinned: primaryRefused,
-					};
-				}
-				advisor.retryFallbackPendingSuccess = true;
-				this.#host.settings.getStorage()?.recordModelUsage(formatModelStringWithRouting(candidate));
-				await this.#host.emitSessionEvent({
-					type: "retry_fallback_applied",
-					from: currentSelector,
-					to: selector.raw,
-					role,
-					reason: `Advisor request failed: ${message}`,
-				});
-				return true;
-			}
+			});
+			if (walked6) return walked6.value;
 		}
 		return waitOrDecline();
 	}
@@ -2572,22 +2671,25 @@ export class SessionAdvisors {
 				const current = auth.limits.credentialBlocks(provider, sessionId, modelId);
 				const now = Date.now();
 				let nextDeadline = Infinity;
-				for (const block of current) {
-					if (block.blockedUntilMs === undefined) {
-						const prior = previous.get(block.credentialId);
-						// A guessed backoff expiring is not evidence of restored quota,
-						// even if an unrelated auth change happens to arrive afterward.
-						if (
-							prior === undefined ||
-							(prior.blockedUntilMs !== undefined && (prior.providerTimed || prior.blockedUntilMs > now))
-						) {
-							this.#resetRecoveryBudgets(advisor);
-							resume();
-							return;
+				{
+					const walked7 = first(current, block => {
+						if (block.blockedUntilMs === undefined) {
+							const prior = previous.get(block.credentialId);
+							// A guessed backoff expiring is not evidence of restored quota,
+							// even if an unrelated auth change happens to arrive afterward.
+							if (
+								prior === undefined ||
+								(prior.blockedUntilMs !== undefined && (prior.providerTimed || prior.blockedUntilMs > now))
+							) {
+								this.#resetRecoveryBudgets(advisor);
+								resume();
+								return returning(undefined);
+							}
+						} else if (block.providerTimed) {
+							nextDeadline = Math.min(nextDeadline, block.blockedUntilMs);
 						}
-					} else if (block.providerTimed) {
-						nextDeadline = Math.min(nextDeadline, block.blockedUntilMs);
-					}
+					});
+					if (walked7) return walked7.value;
 				}
 				previous = new Map(current.map(block => [block.credentialId, block]));
 				if (Number.isFinite(nextDeadline)) {
@@ -2952,9 +3054,9 @@ export class SessionAdvisors {
 			phase,
 		});
 
-		for (const candidate of candidates) {
+		await firstAsync(candidates, async candidate => {
 			const apiKey = await this.#host.modelRegistry.getApiKey(candidate, advisorProviderSessionId, { signal });
-			if (!apiKey) continue;
+			if (!apiKey) return;
 			if (
 				nativeCompactionFailure &&
 				(candidate.provider !== nativeCompactionFailure.provider ||
@@ -3011,18 +3113,18 @@ export class SessionAdvisors {
 						onRemoteUsage: journal,
 					},
 				);
-				break;
+				return BREAK;
 			} catch (error) {
 				if (signal.aborted) throw error;
 				const id = AIError.classify(error, candidate.api);
 				if (error instanceof NativeCompactionError && !AIError.is(id, AIError.Flag.AuthFailed)) {
 					nativeCompactionFailure ??= { error, provider: candidate.provider };
 					lastError = nativeCompactionFailure.error;
-					continue;
+					return;
 				}
 				lastError = error;
 			}
-		}
+		});
 
 		if (!compactResult && nativeCompactionFailure) throw nativeCompactionFailure.error;
 
@@ -3099,7 +3201,9 @@ export class SessionAdvisors {
 	 */
 	prepareForHeadlessAdvisorDrain(): void {
 		this.#preserveAdvisorAdvice = true;
-		for (const advisor of this.#advisors) advisor.runtime.flushHeld();
+		each(this.#advisors, advisor => {
+			advisor.runtime.flushHeld();
+		});
 	}
 
 	/** Preserve advisor output for a terminal yield whose loop is unwinding. */
@@ -3123,17 +3227,21 @@ export class SessionAdvisors {
 
 	async #waitForPendingAdvisorCardEvents(timeoutMs: number): Promise<boolean> {
 		const deadline = Date.now() + Math.max(0, timeoutMs);
-		while (this.#pendingAdvisorCardEvents.size > 0) {
-			const remainingMs = deadline - Date.now();
-			if (remainingMs <= 0) return false;
-			const settled = Promise.allSettled(this.#pendingAdvisorCardEvents).then(() => true as const);
-			const { promise: timedOut, resolve } = Promise.withResolvers<false>();
-			const timer = setTimeout(() => resolve(false), remainingMs);
-			try {
-				if (!(await Promise.race([settled, timedOut]))) return false;
-			} finally {
-				clearTimeout(timer);
-			}
+		{
+			const walked8 = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+				if (!(this.#pendingAdvisorCardEvents.size > 0)) return BREAK;
+				const remainingMs = deadline - Date.now();
+				if (remainingMs <= 0) return returning(false);
+				const settled = Promise.allSettled(this.#pendingAdvisorCardEvents).then(() => true as const);
+				const { promise: timedOut, resolve } = Promise.withResolvers<false>();
+				const timer = setTimeout(() => resolve(false), remainingMs);
+				try {
+					if (!(await Promise.race([settled, timedOut]))) return returning(false);
+				} finally {
+					clearTimeout(timer);
+				}
+			});
+			if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
 		}
 		return true;
 	}
@@ -3327,7 +3435,7 @@ export class SessionAdvisors {
 				isPaused: boolean;
 			}
 		>();
-		for (const a of this.#advisors) {
+		each(this.#advisors, a => {
 			liveStatusBySlug.set(a.slug, {
 				model: { provider: a.model.provider, id: a.model.id },
 				status: a.runtime.quotaExhausted ? "quota_exhausted" : a.runtime.failureNotified ? "error" : "running",
@@ -3336,7 +3444,7 @@ export class SessionAdvisors {
 				canReview: !a.runtime.quotaExhausted && !a.runtime.halted && !a.runtime.disposed,
 				isPaused: a.agent.isPaused,
 			});
-		}
+		});
 		const advisors = [...this.#advisorStatuses.entries()].map(([slug, { name, status }]) => {
 			const live = liveStatusBySlug.get(slug);
 			return {
@@ -3360,7 +3468,9 @@ export class SessionAdvisors {
 	/** Return cumulative advisor cost recorded for the current session. */
 	getAdvisorCost(): number {
 		let cost = 0;
-		for (const advisorCost of this.#advisorCosts.values()) cost += advisorCost;
+		each(this.#advisorCosts.values(), advisorCost => {
+			cost += advisorCost;
+		});
 		return cost;
 	}
 	/**
@@ -3387,7 +3497,7 @@ export class SessionAdvisors {
 		// skeleton entries with just name + status so the status line renders a dot.
 		const liveStatBySlug = new Map(this.#advisors.map((a, i) => [a.slug, liveAdvisors[i]]));
 		const roster: PerAdvisorStat[] = [];
-		for (const [slug, entry] of this.#advisorStatuses) {
+		each(this.#advisorStatuses, ([slug, entry]) => {
 			const live = liveStatBySlug.get(slug);
 			if (live) {
 				roster.push(live);
@@ -3403,7 +3513,7 @@ export class SessionAdvisors {
 					messages: { user: 0, assistant: 0, total: 0 },
 				});
 			}
-		}
+		});
 		const active = liveAdvisors.length > 0;
 		const cost = this.getAdvisorCost();
 		if (liveAdvisors.length === 0) {
@@ -3421,7 +3531,7 @@ export class SessionAdvisors {
 		const tokens = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 		const messages = { user: 0, assistant: 0, total: 0 };
 		let contextTokens = 0;
-		for (const a of liveAdvisors) {
+		each(liveAdvisors, a => {
 			tokens.input += a.tokens.input;
 			tokens.output += a.tokens.output;
 			tokens.reasoning += a.tokens.reasoning;
@@ -3432,7 +3542,7 @@ export class SessionAdvisors {
 			messages.assistant += a.messages.assistant;
 			messages.total += a.messages.total;
 			contextTokens += a.contextTokens;
-		}
+		});
 		// Single-advisor displays read the top-level model/window directly; surface the
 		// first advisor's so the legacy status line stays byte-identical.
 		return {
@@ -3461,7 +3571,7 @@ export class SessionAdvisors {
 		let totalTokens = 0;
 		let user = 0;
 		let assistant = 0;
-		for (const message of messages) {
+		each(messages, message => {
 			if (message.role === "user") user++;
 			if (message.role === "assistant") {
 				assistant++;
@@ -3473,7 +3583,7 @@ export class SessionAdvisors {
 				cacheWrite += assistantMsg.usage.cacheWrite;
 				totalTokens += assistantMsg.usage.totalTokens;
 			}
-		}
+		});
 		return {
 			name: advisor.name,
 			status: advisor.runtime.quotaExhausted
@@ -3520,14 +3630,14 @@ export class SessionAdvisors {
 			return `Advisor is enabled (${s.model.provider}/${s.model.id}). ${contextLine}. ${spendLine}.`;
 		}
 		const lines = [`Advisors enabled (${stats.advisors.length}):`];
-		for (const s of stats.advisors) {
+		each(stats.advisors, s => {
 			if (s.status === "no_model") {
 				const reason =
 					s.unavailableModel === undefined
 						? missingRole
 						: `configured model "${s.unavailableModel}" is unavailable`;
 				lines.push(`  • ${s.name} [no_model] — ${reason}`);
-				continue;
+				return;
 			}
 			const ctx =
 				s.contextWindow > 0
@@ -3536,7 +3646,7 @@ export class SessionAdvisors {
 			lines.push(
 				`  • ${s.name}${s.model && s.status === "running" ? ` (${s.model.provider}/${s.model.id})` : ` [${s.status}]`} — context ${ctx} tokens, $${s.cost.toFixed(4)}`,
 			);
-		}
+		});
 		lines.push(
 			`Totals: ${stats.tokens.input.toLocaleString()} input, ${stats.tokens.output.toLocaleString()} output, $${stats.cost.toFixed(4)}.`,
 		);

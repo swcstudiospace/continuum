@@ -47,6 +47,7 @@ import type {
 	WorkerFetch,
 } from "./auth-protocol";
 import { ignoreSettle } from "./support";
+import { type Returned, each, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // `fetch` reports network failures as `TypeError`; keep the class across the bridge.
 registerRpcError("TypeError", message => new TypeError(message));
@@ -122,7 +123,9 @@ function streamOnMain(streamSimple: StreamSimple): MainStreamSimple {
 	return async (model, context, options, sink) => {
 		const stream = streamSimple(model, context, streamOptionsOnMain(options));
 		// Not awaited: sink calls reach the worker in send order, ahead of this call's own reply.
-		for await (const event of stream) ignoreSettle(sink(event));
+		await forAwait(stream, async event => {
+			ignoreSettle(sink(event));
+		});
 		try {
 			return await stream.result();
 		} catch {
@@ -210,8 +213,11 @@ function crossesLink(value: unknown): boolean {
 	if (Array.isArray(value)) return value.every(crossesLink);
 	const proto = Object.getPrototypeOf(value);
 	if (proto !== Object.prototype && proto !== null) return false;
-	for (const key in value) {
-		if (!crossesLink(Reflect.get(value, key))) return false;
+	{
+		const walked = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (!crossesLink(Reflect.get(value, key))) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -252,12 +258,12 @@ function streamOptionsForMain(options: SimpleStreamOptions | undefined): WireStr
 	if (!options) return undefined;
 	const sent: WireStreamOptions = {};
 	const dropped: string[] = [];
-	for (const key in options) {
+	each(forInKeys(options), key => {
 		const value: unknown = Reflect.get(options, key);
-		if (key === "fetch" || key === "anthropicSlowMode" || value === undefined) continue;
+		if (key === "fetch" || key === "anthropicSlowMode" || value === undefined) return;
 		if (crossesLink(value)) Reflect.set(sent, key, value);
 		else dropped.push(key);
-	}
+	});
 	if (options.fetch) sent.fetchOnWorker = workerFetch(options.fetch);
 	if (options.anthropicSlowMode) dropped.push("anthropicSlowMode");
 	if (dropped.length > 0) logger.debug("Custom API stream options kept on the worker", { dropped });

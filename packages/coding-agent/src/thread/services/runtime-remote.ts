@@ -14,6 +14,7 @@ import { admitThroughGate, type CostCapRefusal, type CostGateApi, meterThroughGa
 import { EventBus } from "../../utils/event-bus";
 import { type RemoteObject, remoteClass, type RpcMethod } from "../rpc";
 import { localUnsubscribe, type WireCallback, type WireUnsubscribe } from "./support";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Remote-object kind of a session tree's cost gate. */
 export const COST_GATE_KIND = "cost-gate";
@@ -96,13 +97,13 @@ export class RemoteCostGate extends remoteClass<CostGateProtocol>()({ spent: "ge
 			const target = gate.deref();
 			if (!target) return false;
 			target.#capped = capped;
-			for (const listener of Array.from(target.#capListeners)) {
+			each(Array.from(target.#capListeners), listener => {
 				try {
 					listener();
 				} catch (error) {
 					logger.warn("Cost cap listener failed", { error: String(error) });
 				}
-			}
+			});
 			return true;
 		});
 		return this.#capped;
@@ -171,7 +172,9 @@ export class RemoteEventBus extends EventBus {
 		if (known !== undefined) return known;
 		const present = this.#remote.callSync("watch", channel, next => {
 			this.#presence.set(channel, next);
-			for (const watcher of this.#watchers.get(channel) ?? []) watcher(next);
+			each(this.#watchers.get(channel) ?? [], watcher => {
+				watcher(next);
+			});
 		});
 		this.#presence.set(channel, present);
 		return present;
@@ -221,7 +224,11 @@ export class RemoteEventBus extends EventBus {
 	};
 
 	override clear = (): void => {
-		for (const own of this.#own.values()) for (const stop of Array.from(own)) stop();
+		each(this.#own.values(), own => {
+			each(Array.from(own), stop => {
+				stop();
+			});
+		});
 		this.#own.clear();
 	};
 }

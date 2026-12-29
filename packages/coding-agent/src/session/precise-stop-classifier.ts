@@ -17,6 +17,7 @@ import type { Settings } from "../config/settings";
 import { type JudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
 import questionFile from "../prompts/judge/precise-stop.json" with { type: "json" };
 import { operatorTitleText } from "./messages";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Maximum automatic precise-mode corrections per operator turn. Empirically
@@ -171,13 +172,24 @@ export function extractPreciseTurnFacts(
 
 	let userIndex = -1;
 	let userRequest: string | undefined;
-	for (let i = endIndex - 1; i >= 0; i--) {
-		const candidate = operatorTitleText(messages[i]!);
-		if (candidate !== undefined) {
-			userIndex = i;
-			userRequest = candidate.trim();
-			break;
-		}
+	{
+		let cursor = endIndex - 1;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const candidate = operatorTitleText(messages[i]!);
+			if (candidate !== undefined) {
+				userIndex = i;
+				userRequest = candidate.trim();
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (userIndex < 0 || !userRequest || RELAY_REQUEST_RE.test(userRequest)) return undefined;
 
@@ -186,29 +198,40 @@ export function extractPreciseTurnFacts(
 	let ranTests = false;
 	let toolErrors = 0;
 
-	for (let i = userIndex + 1; i <= endIndex; i++) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			for (const block of message.content) {
-				if (block.type !== "toolCall") continue;
-				if (block.name === "edit" || block.name === "write" || block.name === "ast_edit") {
-					editCalls++;
-				} else if (block.name === "bash" || block.name === "eval") {
-					const args = block.arguments;
-					let text = "";
-					if (args && typeof args === "object") {
-						if ("command" in args && typeof args.command === "string") text = args.command;
-						else if ("code" in args && typeof args.code === "string") text = args.code;
+	{
+		let cursor2 = userIndex + 1;
+		const spin2 = (i: number, budget3: number): Break | undefined => {
+			if (!(i <= endIndex)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				each(message.content, block => {
+					if (block.type !== "toolCall") return;
+					if (block.name === "edit" || block.name === "write" || block.name === "ast_edit") {
+						editCalls++;
+					} else if (block.name === "bash" || block.name === "eval") {
+						const args = block.arguments;
+						let text = "";
+						if (args && typeof args === "object") {
+							if ("command" in args && typeof args.command === "string") text = args.command;
+							else if ("code" in args && typeof args.code === "string") text = args.code;
+						}
+						if (text) {
+							if (GIT_COMMIT_RE.test(text)) ranCommit = true;
+							if (TEST_OR_CHECK_RE.test(text)) ranTests = true;
+						}
 					}
-					if (text) {
-						if (GIT_COMMIT_RE.test(text)) ranCommit = true;
-						if (TEST_OR_CHECK_RE.test(text)) ranTests = true;
-					}
-				}
+				});
+			} else if (message.role === "toolResult" && message.isError) {
+				toolErrors++;
 			}
-		} else if (message.role === "toolResult" && message.isError) {
-			toolErrors++;
-		}
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	const userTimestamp = messages[userIndex]?.timestamp;

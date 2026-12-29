@@ -17,6 +17,16 @@ import {
 import { matchingExcerpt, type WordQuery, wordQuery } from "./search-query";
 import { closeSessionIndex, salvageSessionIndex } from "./session-index";
 import { inWindow, type TimeWindow } from "./time-window";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 /** A unique prompt with provenance from its most recent submission. */
 export interface HistoryEntry {
@@ -127,21 +137,24 @@ function escapeLikePattern(text: string): string {
  * scan) returns, yielding at every beat. Stopping early, by `limit` or by the
  * caller's `return()`, resets the statement, which releases its read snapshot.
  */
-function* scanIds(
+function scanIds(
 	stmt: Statement<ScanRow, SQLQueryBindings[]>,
 	params: SQLQueryBindings[],
 	limit: number,
 ): Generator<void, number[], void> {
 	const ids: number[] = [];
-	for (const row of stmt.iterate(...params)) {
-		if (!row.hit) {
-			yield;
-			continue;
-		}
-		ids.push(row.id);
-		if (ids.length === limit) break;
-	}
-	return ids;
+	let rows: Iterator<ScanRow> | undefined;
+	return generate<void, number[]>(
+		() => {
+			rows ??= stmt.iterate(...params);
+			const next = rows.next();
+			if (next.done) return end(ids);
+			if (!next.value.hit) return emit(undefined);
+			ids.push(next.value.id);
+			if (ids.length === limit) return end(ids);
+		},
+		() => rows?.return?.(),
+	);
 }
 
 /**
@@ -247,33 +260,36 @@ function lostPrompts(db: Database, readable: HistoryRow[], saved: HistoryRow[]):
 	const missing = saved.filter(row => !known.has(row.id));
 	if (missing.length === 0) return [];
 	const listings: Map<number, { prompt?: string; created_at?: number }[]>[] = [];
-	for (const listing of [
-		"id, prompt FROM history INDEXED BY sqlite_autoindex_history_1",
-		"id, created_at FROM history INDEXED BY idx_history_created_at ORDER BY created_at DESC",
-		"id FROM history_fts_docsize",
-	]) {
-		try {
-			const rows = db.query<{ id: number; prompt?: string; created_at?: number }, []>(`SELECT ${listing}`).all();
-			listings.push(Map.groupBy(rows, row => row.id));
-		} catch {}
-	}
+	each(
+		[
+			"id, prompt FROM history INDEXED BY sqlite_autoindex_history_1",
+			"id, created_at FROM history INDEXED BY idx_history_created_at ORDER BY created_at DESC",
+			"id FROM history_fts_docsize",
+		],
+		listing => {
+			try {
+				const rows = db.query<{ id: number; prompt?: string; created_at?: number }, []>(`SELECT ${listing}`).all();
+				listings.push(Map.groupBy(rows, row => row.id));
+			} catch {}
+		},
+	);
 	const recovered: HistoryRow[] = [];
-	for (const row of missing) {
+	each(missing, row => {
 		let promptMatches = false;
 		let time = -Infinity;
 		let inAll = true;
-		for (const ids of listings) {
+		firstKernel(listings, ids => {
 			const entries = ids.get(row.id);
 			if (!entries) {
 				inAll = false;
-				break;
+				return BREAK;
 			}
-			for (const entry of entries) {
+			each(entries, entry => {
 				if (entry.prompt === row.prompt) promptMatches = true;
 				if (typeof entry.created_at === "number" && entry.created_at > time) time = entry.created_at;
-			}
-		}
-		if (!inAll || !promptMatches) continue;
+			});
+		});
+		if (!inAll || !promptMatches) return;
 		const resolvedTime = time === -Infinity ? row.created_at : time;
 		// A row over about 4000 bytes continues on other pages, where its project and session can be mixed up too.
 		const long =
@@ -286,7 +302,7 @@ function lostPrompts(db: Database, readable: HistoryRow[], saved: HistoryRow[]):
 				? row
 				: { ...row, created_at: resolvedTime, cwd: null, session_id: null },
 		);
-	}
+	});
 	return recovered;
 }
 
@@ -478,7 +494,9 @@ ON CONFLICT(prompt) DO UPDATE SET
 	#closeConnection(): void {
 		if (!this.#connected) return;
 		this.#connected = false;
-		for (const stmt of this.#scanStmts.values()) stmt.finalize();
+		each(this.#scanStmts.values(), stmt => {
+			stmt.finalize();
+		});
 		this.#scanStmts.clear();
 		this.#stmts.upsertRow.finalize();
 		this.#stmts.recent.finalize();
@@ -490,9 +508,9 @@ ON CONFLICT(prompt) DO UPDATE SET
 
 	#insertBatch(rows: QueuedPrompt[]): void {
 		this.#db.transaction((rows: QueuedPrompt[]) => {
-			for (const row of rows) {
+			each(rows, row => {
 				this.#stmts.upsertRow.run(row.prompt, row.createdAt, row.cwd ?? null, row.sessionId ?? null);
-			}
+			});
 		})(rows);
 	}
 
@@ -650,10 +668,13 @@ ON CONFLICT(prompt) DO UPDATE SET
 			this.#db.query("DELETE FROM history WHERE id = ?").run(id);
 			return;
 		}
-		for (const [prompt, provisional] of this.#provisionalIds) {
-			if (provisional !== id) continue;
-			this.#db.query("DELETE FROM history WHERE prompt = ?").run(prompt);
-			return;
+		{
+			const walked = firstKernel(this.#provisionalIds, ([prompt, provisional]) => {
+				if (provisional !== id) return;
+				this.#db.query("DELETE FROM history WHERE prompt = ?").run(prompt);
+				return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
 	}
 
@@ -680,9 +701,14 @@ ON CONFLICT(prompt) DO UPDATE SET
 	 */
 	search(query: string, limit: number, filter: HistoryFilter = {}): HistoryEntry[] {
 		const steps = this.searchSteps(query, limit, filter);
-		for (;;) {
-			const step = steps.next();
-			if (step.done) return step.value;
+		{
+			const spin = (budget: number): Returned<HistoryEntry[]> | undefined => {
+				const step = steps.next();
+				if (step.done) return returning(step.value);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			return unfold(() => spin(64)).value;
 		}
 	}
 
@@ -705,17 +731,28 @@ ON CONFLICT(prompt) DO UPDATE SET
 		// Each matching queued prompt can displace its own stored row, so read that many more.
 		const ids = yield* this.#scanMatches(terms, words, safeLimit + queued.length, filter);
 		// The scan read only ids: whole prompts (some megabytes) are fetched for the winners alone.
-		const rows: HistoryRow[] = [];
-		try {
-			for (const id of ids) {
-				yield;
-				const row = this.#stmts.row.get(id);
-				if (row) rows.push(row);
-			}
-		} catch (error) {
-			logger.error("HistoryStorage search row fetch failed", { error: String(error) });
-		}
+		const rows = yield* this.#fetchRows(ids);
 		return this.#withQueued(queued, rows, filter, safeLimit);
+	}
+
+	/** The stored rows of `ids`, one per step; a failed read keeps the rows fetched before it. */
+	#fetchRows(ids: readonly number[]): Generator<void, HistoryRow[], void> {
+		const rows: HistoryRow[] = [];
+		let next = 0;
+		return generate<void, HistoryRow[]>(() => {
+			if (next > 0) {
+				try {
+					const row = this.#stmts.row.get(ids[next - 1]!);
+					if (row) rows.push(row);
+				} catch (error) {
+					logger.error("HistoryStorage search row fetch failed", { error: String(error) });
+					return end(rows);
+				}
+			}
+			if (next === ids.length) return end(rows);
+			next++;
+			return emit(undefined);
+		});
 	}
 
 	/**
@@ -777,22 +814,39 @@ ON CONFLICT(prompt) DO UPDATE SET
 	 */
 	#queuedEntries(): HistoryEntry[] {
 		const entries = new Map<string, HistoryEntry>();
-		for (let index = this.#queued.length - 1; index >= 0; index--) {
-			const row = this.#queued[index];
-			const entry = entries.get(row.prompt);
-			if (entry) {
-				entry.useCount++;
-				continue;
-			}
-			const stored = this.#storedRow(row.prompt);
-			entries.set(row.prompt, {
-				id: stored?.id ?? this.#provisionalId(row.prompt),
-				prompt: row.prompt,
-				created_at: row.createdAt,
-				cwd: row.cwd,
-				sessionId: row.sessionId,
-				useCount: (stored?.use_count ?? 0) + 1,
-			});
+		{
+			let cursor = this.#queued.length - 1;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const row = this.#queued[index];
+				const entry = entries.get(row.prompt);
+				if (entry) {
+					entry.useCount++;
+					{
+						if (budget2 === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					}
+				}
+				const stored = this.#storedRow(row.prompt);
+				entries.set(row.prompt, {
+					id: stored?.id ?? this.#provisionalId(row.prompt),
+					prompt: row.prompt,
+					created_at: row.createdAt,
+					cwd: row.cwd,
+					sessionId: row.sessionId,
+					useCount: (stored?.use_count ?? 0) + 1,
+				});
+
+				if (budget2 === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		return [...entries.values()];
 	}
@@ -829,7 +883,7 @@ ON CONFLICT(prompt) DO UPDATE SET
 		if (queued.length === 0) return rows.slice(0, limit).map(row => this.#toEntry(row));
 		const queuedPrompts = new Set<string>();
 		const entries: HistoryEntry[] = [];
-		for (const entry of queued) {
+		each(queued, entry => {
 			queuedPrompts.add(entry.prompt);
 			// The JS form of historyFilterClause: an omitted field matches every prompt.
 			if (
@@ -839,10 +893,10 @@ ON CONFLICT(prompt) DO UPDATE SET
 			) {
 				entries.push(entry);
 			}
-		}
-		for (const row of rows) {
+		});
+		each(rows, row => {
 			if (!queuedPrompts.has(row.prompt)) entries.push(this.#toEntry(row));
-		}
+		});
 		// Stable sort: within one second, queued submissions stay ahead of stored rows.
 		return entries.sort((a, b) => b.created_at - a.created_at).slice(0, limit);
 	}
@@ -876,13 +930,20 @@ ON CONFLICT(prompt) DO UPDATE SET
 		let next = 0;
 		// Equal timestamps favor pending submissions, in reverse submission order.
 		const takeQueuedSince = (since: number) => {
-			while (next < queued.length && queued[next].created_at >= since && winners.size < safeLimit) {
-				const { sessionId, prompt } = queued[next++];
-				if (sessionId && !winners.has(sessionId)) winners.set(sessionId, matchingExcerpt(prompt, words));
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(next < queued.length && queued[next].created_at >= since && winners.size < safeLimit))
+						return BREAK;
+					const { sessionId, prompt } = queued[next++];
+					if (sessionId && !winners.has(sessionId)) winners.set(sessionId, matchingExcerpt(prompt, words));
+
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
 			}
 		};
 		try {
-			for (const row of this.#stmts.sessionMatches.iterate(words.match)) {
+			firstKernel(this.#stmts.sessionMatches.iterate(words.match), row => {
 				takeQueuedSince(row.created_at);
 				if (
 					winners.size < safeLimit &&
@@ -893,8 +954,8 @@ ON CONFLICT(prompt) DO UPDATE SET
 					winners.set(row.session_id, row.id);
 					stored.push(row.id);
 				}
-				if (winners.size === safeLimit) break;
-			}
+				if (winners.size === safeLimit) return BREAK;
+			});
 		} catch (error) {
 			logger.debug("HistoryStorage matching session lookup failed", { error: String(error) });
 		}
@@ -907,17 +968,17 @@ ON CONFLICT(prompt) DO UPDATE SET
 				const stmt = this.#db.query<{ id: number; prompt: string }, [string]>(
 					"SELECT id, prompt FROM history WHERE id IN (SELECT value FROM json_each(?1))",
 				);
-				for (const row of stmt.iterate(JSON.stringify(stored))) {
+				each(stmt.iterate(JSON.stringify(stored)), row => {
 					snippets.set(row.id, matchingExcerpt(row.prompt, words));
-				}
+				});
 			} catch (error) {
 				logger.debug("HistoryStorage matching passage lookup failed", { error: String(error) });
 			}
 		}
-		for (const [sessionId, winner] of winners) {
+		each(winners, ([sessionId, winner]) => {
 			const text = typeof winner === "string" ? winner : snippets.get(winner);
 			if (text !== undefined) excerpts.set(sessionId, text);
-		}
+		});
 		return excerpts;
 	}
 
@@ -959,13 +1020,13 @@ ON CONFLICT(prompt) DO UPDATE SET
 			return false;
 		}
 		const winners = new Map<string, HistoryRow>();
-		for (const row of rows) {
+		each(rows, row => {
 			const prompt = normalizePrompt(row.prompt);
-			if (!prompt) continue;
+			if (!prompt) return;
 			const incumbent = winners.get(prompt);
 			if (!incumbent) {
 				winners.set(prompt, { ...row, prompt });
-				continue;
+				return;
 			}
 			// Most recent submission wins, matching the upsert's "latest provenance" rule;
 			// every collapsed row still counts as a submission.
@@ -973,7 +1034,7 @@ ON CONFLICT(prompt) DO UPDATE SET
 			const rowWins =
 				row.created_at > incumbent.created_at || (row.created_at === incumbent.created_at && row.id > incumbent.id);
 			winners.set(prompt, rowWins ? { ...row, prompt, use_count: useCount } : { ...incumbent, use_count: useCount });
-		}
+		});
 		this.#db.transaction(() => {
 			this.#db.run("DROP INDEX IF EXISTS idx_history_created_at");
 			this.#db.run("DROP TRIGGER IF EXISTS history_ai");
@@ -983,9 +1044,9 @@ ON CONFLICT(prompt) DO UPDATE SET
 			const insert = this.#db.query(
 				"INSERT INTO history (id, prompt, created_at, cwd, session_id, use_count) VALUES (?, ?, ?, ?, ?, ?)",
 			);
-			for (const row of winners.values()) {
+			each(winners.values(), row => {
 				insert.run(row.id, row.prompt, row.created_at, row.cwd, row.session_id, row.use_count);
-			}
+			});
 			this.#db.run(`PRAGMA user_version = ${HISTORY_DATA_VERSION}`);
 		})();
 		if (winners.size < rows.length) {
@@ -1042,9 +1103,9 @@ ON CONFLICT(prompt) DO UPDATE SET
 	cwd = iif(excluded.created_at > history.created_at, excluded.cwd, history.cwd),
 	session_id = iif(excluded.created_at > history.created_at, excluded.session_id, history.session_id)
 				`);
-				for (const row of rows) {
+				each(rows, row => {
 					insert.run(row.id, row.prompt, row.created_at, row.cwd, row.session_id, row.use_count);
-				}
+				});
 				// Keep ids above every id the damaged store handed out: the prediction
 				// daemon's cursor reads `id > cursor` and would skip lower new ids.
 				if (Number.isSafeInteger(sequence)) {

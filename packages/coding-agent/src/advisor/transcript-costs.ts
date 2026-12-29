@@ -8,6 +8,7 @@ import {
 	isAdvisorTranscriptName,
 	JSONL_SUFFIX,
 } from "./transcript-names";
+import { BREAK, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Controls resume-time advisor transcript cost restoration. */
 export interface LoadAdvisorTranscriptCostsOptions {
@@ -58,9 +59,9 @@ export async function loadAdvisorTranscriptCosts(
 	if (sessionFile?.endsWith(JSONL_SUFFIX)) {
 		const directory = sessionFile.slice(0, -JSONL_SUFFIX.length);
 		const dirents = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
-		for (const dirent of dirents) {
-			if (options.shouldContinue?.() === false) break;
-			if (!dirent.isFile() || !isAdvisorTranscriptName(dirent.name)) continue;
+		await firstAsync(dirents, async dirent => {
+			if (options.shouldContinue?.() === false) return BREAK;
+			if (!dirent.isFile() || !isAdvisorTranscriptName(dirent.name)) return;
 			const file = path.join(directory, dirent.name);
 			try {
 				snapshots.push({
@@ -72,12 +73,12 @@ export async function loadAdvisorTranscriptCosts(
 					maxBytes: (await fs.stat(file)).size,
 				});
 			} catch {}
-		}
+		});
 	}
 	options.onSnapshot?.();
 
 	const costs = new Map<string, number>();
-	for (const snapshot of snapshots) {
+	await eachAsync(snapshots, async snapshot => {
 		let total = 0;
 		const providers = new Set<string>();
 		let validHeader: boolean | undefined;
@@ -110,12 +111,12 @@ export async function loadAdvisorTranscriptCosts(
 			);
 		} catch (err) {
 			logger.debug("advisor transcript cost read failed", { file: path.basename(snapshot.file), err: String(err) });
-			continue;
+			return;
 		}
 		if (total > 0) {
 			costs.set(snapshot.slug, total);
 			if (options.providersBySlug && providers.size > 0) options.providersBySlug.set(snapshot.slug, providers);
 		}
-	}
+	});
 	return costs;
 }

@@ -1,4 +1,5 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** nano-AIU per AI credit. */
 export const NANO_AIU_PER_CREDIT = 1e9;
@@ -39,10 +40,10 @@ export function addCallAiu(totals: AiuTotals, aiu: number | "unknown" | undefine
 export function sessionAiu(...parts: readonly (AiuTotals | undefined)[]): AiuTotals | undefined {
 	let nano = 0;
 	let unknownCalls = 0;
-	for (const part of parts) {
+	each(parts, part => {
 		nano += part?.nano ?? 0;
 		unknownCalls += part?.unknownCalls ?? 0;
-	}
+	});
 	return nano > 0 || unknownCalls > 0 ? { nano, unknownCalls } : undefined;
 }
 

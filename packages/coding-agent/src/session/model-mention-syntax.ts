@@ -3,6 +3,7 @@ import type { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { formatWireXmlTag, modelAgentRefNumber } from "../atoms/wire-reference";
 import { type ModelSpeed, parseModelSpeed } from "../config/service-tier";
 import { AUTO_THINKING, parseEffort } from "../thinking/levels";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whitespace-delimited token; groups are leading delimiter and selector. Reset lastIndex before reuse. */
 export const MODEL_MENTION_RE = /(^|\s)\^([^\s^]+)(?=\s|$)/g;
@@ -17,17 +18,34 @@ const CLOSER_OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
  */
 export function trimTokenPunctuation(token: string): string {
 	let end = token.length;
-	while (end > 0 && TOKEN_TRAILING_PUNCTUATION.includes(token[end - 1]!)) {
-		const opener = CLOSER_OPENERS[token[end - 1]!];
-		if (opener) {
-			let depth = 0;
-			for (let i = 0; i < end; i++) {
-				if (token[i] === opener) depth++;
-				else if (token[i] === token[end - 1]) depth--;
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(end > 0 && TOKEN_TRAILING_PUNCTUATION.includes(token[end - 1]!))) return BREAK;
+			const opener = CLOSER_OPENERS[token[end - 1]!];
+			if (opener) {
+				let depth = 0;
+				{
+					let cursor = 0;
+					const spin = (i: number, budget2: number): Break | undefined => {
+						if (!(i < end)) return BREAK;
+						if (token[i] === opener) depth++;
+						else if (token[i] === token[end - 1]) depth--;
+
+						if (budget2 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+				if (depth >= 0) return BREAK;
 			}
-			if (depth >= 0) break;
-		}
-		end--;
+			end--;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return token.slice(0, end);
 }
@@ -49,11 +67,20 @@ export function resolveModelMentionToken<T>(
 	// stripping punctuation here would collapse a different model's chip.
 	if (isKnown?.(token)) return undefined;
 	let end = token.length;
-	while (end > 0 && TOKEN_TRAILING_PUNCTUATION.includes(token[end - 1]!)) {
-		end--;
-		const selector = token.slice(0, end);
-		const resolved = resolve(selector);
-		if (resolved !== undefined) return { value: resolved, suffix: token.slice(end) };
+	{
+		const spin3 = (budget3: number): Returned<{ value: T; suffix: string } | undefined> | Break | undefined => {
+			if (!(end > 0 && TOKEN_TRAILING_PUNCTUATION.includes(token[end - 1]!))) return BREAK;
+			end--;
+			const selector = token.slice(0, end);
+			const resolved = resolve(selector);
+			if (resolved !== undefined) return returning({ value: resolved, suffix: token.slice(end) });
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -97,19 +124,33 @@ export function splitModelMentionModifiers(
 	let base = selector;
 	let thinkingLevel: Effort | typeof AUTO_THINKING | undefined;
 	let speed: ModelSpeed | undefined;
-	for (let round = 0; round < 2; round++) {
-		const colon = base.lastIndexOf(":");
-		if (colon <= 0) break;
-		const modifier = parseModelMentionModifier(base.slice(colon + 1));
-		if (!modifier || isLiteral(base)) break;
-		if (modifier.kind === "effort") {
-			if (thinkingLevel !== undefined) return { base: selector };
-			thinkingLevel = modifier.effort ?? AUTO_THINKING;
-		} else {
-			if (speed !== undefined) return { base: selector };
-			speed = modifier.speed;
+	{
+		let cursor2 = 0;
+		const spin4 = (round: number, budget4: number): Returned<ModelMentionSelectorParts> | Break | undefined => {
+			if (!(round < 2)) return BREAK;
+			const colon = base.lastIndexOf(":");
+			if (colon <= 0) return BREAK;
+			const modifier = parseModelMentionModifier(base.slice(colon + 1));
+			if (!modifier || isLiteral(base)) return BREAK;
+			if (modifier.kind === "effort") {
+				if (thinkingLevel !== undefined) return returning({ base: selector });
+				thinkingLevel = modifier.effort ?? AUTO_THINKING;
+			} else {
+				if (speed !== undefined) return returning({ base: selector });
+				speed = modifier.speed;
+			}
+			base = base.slice(0, colon);
+
+			if (budget4 === 0) {
+				cursor2 = round + 1;
+				return;
+			}
+			return spin4(round + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		base = base.slice(0, colon);
 	}
 	return { base, thinkingLevel, speed };
 }

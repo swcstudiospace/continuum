@@ -1,5 +1,6 @@
 import type { AsyncJobType } from "./job-manager";
 import type { EvalLanguage } from "../tools/details/eval";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_TOKENS = 2;
 const MAX_TOKEN_CHARS = 14;
@@ -160,72 +161,120 @@ function splitShellSegments(command: string): ShellToken[][] {
 		}
 	};
 
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i]!;
-		const next = command[i + 1];
+	{
+		let i = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i]!;
+			const next = command[i + 1];
 
-		if (quote === "'") {
-			if (ch === "'") quote = null;
-			else buf += ch;
-			continue;
-		}
-		if (quote === '"') {
+			if (quote === "'") {
+				if (ch === "'") quote = null;
+				else buf += ch;
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (quote === '"') {
+				if (ch === "\\" && next !== undefined) {
+					buf += next;
+					i += 1;
+				} else if (ch === '"') {
+					quote = null;
+				} else {
+					buf += ch;
+				}
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+
+			if (ch === "\\" && next === "\n") {
+				i += 1;
+				flushToken();
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
 			if (ch === "\\" && next !== undefined) {
 				buf += next;
-				i += 1;
-			} else if (ch === '"') {
-				quote = null;
-			} else {
-				buf += ch;
-			}
-			continue;
-		}
-
-		if (ch === "\\" && next === "\n") {
-			i += 1;
-			flushToken();
-			continue;
-		}
-		if (ch === "\\" && next !== undefined) {
-			buf += next;
-			hasToken = true;
-			i += 1;
-			continue;
-		}
-		if (ch === "'" || ch === '"') {
-			quote = ch;
-			hasToken = true;
-			quoted = true;
-			continue;
-		}
-		if (ch === "#" && !hasToken) {
-			while (i < command.length && command[i] !== "\n") i += 1;
-			flushSegment();
-			continue;
-		}
-		if (ch === "\n" || ch === ";") {
-			flushSegment();
-			continue;
-		}
-		if (ch === "&" || ch === "|") {
-			if (ch === "&" && (buf.endsWith(">") || buf.endsWith("<") || next === ">")) {
-				buf += ch;
 				hasToken = true;
-				continue;
+				i += 1;
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
 			}
-			flushSegment();
-			if (next === ch) i += 1;
-			continue;
-		}
-		if ((ch === "(" || ch === ")") && !hasToken) {
-			continue;
-		}
-		if (/\s/.test(ch)) {
-			flushToken();
-			continue;
-		}
-		buf += ch;
-		hasToken = true;
+			if (ch === "'" || ch === '"') {
+				quote = ch;
+				hasToken = true;
+				quoted = true;
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (ch === "#" && !hasToken) {
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(i < command.length && command[i] !== "\n")) return BREAK;
+						i += 1;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				flushSegment();
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (ch === "\n" || ch === ";") {
+				flushSegment();
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (ch === "&" || ch === "|") {
+				if (ch === "&" && (buf.endsWith(">") || buf.endsWith("<") || next === ">")) {
+					buf += ch;
+					hasToken = true;
+					{
+						i++;
+						return budget === 0 ? undefined : spin2(budget - 1);
+					}
+				}
+				flushSegment();
+				if (next === ch) i += 1;
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if ((ch === "(" || ch === ")") && !hasToken) {
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (/\s/.test(ch)) {
+				flushToken();
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			buf += ch;
+			hasToken = true;
+
+			i++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	flushSegment();
 	return segments;
@@ -234,16 +283,30 @@ function splitShellSegments(command: string): ShellToken[][] {
 /** Drop redirection operators and their target filenames from a simple command. */
 function stripRedirections(tokens: readonly ShellToken[]): ShellToken[] {
 	const result: ShellToken[] = [];
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i]!;
-		if (!token.quoted && REDIR_OPERATOR.test(token.value)) {
-			i += 1;
-			continue;
-		}
-		if (!token.quoted && INLINE_REDIR.test(token.value)) {
-			continue;
-		}
-		result.push(token);
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i]!;
+			if (!token.quoted && REDIR_OPERATOR.test(token.value)) {
+				i += 1;
+				{
+					i++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			if (!token.quoted && INLINE_REDIR.test(token.value)) {
+				{
+					i++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			result.push(token);
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return result;
 }
@@ -266,7 +329,14 @@ function basenameStem(raw: string): string {
 
 function isSimplePreamble(tokens: readonly ShellToken[]): boolean {
 	let i = 0;
-	while (i < tokens.length && !tokens[i]!.quoted && ENV_ASSIGNMENT.test(tokens[i]!.value)) i += 1;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < tokens.length && !tokens[i]!.quoted && ENV_ASSIGNMENT.test(tokens[i]!.value))) return BREAK;
+			i += 1;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	if (i >= tokens.length) return true;
 	return Object.hasOwn(SHELL_PREAMBLE, tokens[i]!.value);
 }
@@ -274,109 +344,165 @@ function isSimplePreamble(tokens: readonly ShellToken[]): boolean {
 /** Unwrap leading env assignments and transparent command wrappers (`env`, `timeout`, `sudo`, `bash -c`, ...). */
 function unwrapCommand(tokens: readonly ShellToken[], depth: number): ShellToken[] {
 	let i = 0;
-	while (i < tokens.length) {
-		const tok = tokens[i]!;
-		if (!tok.quoted && (ENV_ASSIGNMENT.test(tok.value) || tok.value === "!")) {
-			i += 1;
-			continue;
-		}
-		const name = basenameStem(tok.value);
+	{
+		const spin13 = (budget5: number): Returned<ShellToken[]> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const tok = tokens[i]!;
+			if (!tok.quoted && (ENV_ASSIGNMENT.test(tok.value) || tok.value === "!")) {
+				i += 1;
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+			const name = basenameStem(tok.value);
 
-		if (name === "env") {
-			i += 1;
-			while (i < tokens.length) {
-				const arg = tokens[i]!;
-				if (!arg.quoted && ENV_ASSIGNMENT.test(arg.value)) {
-					i += 1;
-				} else if (Object.hasOwn(ENV_VALUE_FLAGS, arg.value)) {
-					i += 2;
-				} else if (arg.value.startsWith("-")) {
-					i += 1;
-				} else {
-					break;
+			if (name === "env") {
+				i += 1;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(i < tokens.length)) return BREAK;
+						const arg = tokens[i]!;
+						if (!arg.quoted && ENV_ASSIGNMENT.test(arg.value)) {
+							i += 1;
+						} else if (Object.hasOwn(ENV_VALUE_FLAGS, arg.value)) {
+							i += 2;
+						} else if (arg.value.startsWith("-")) {
+							i += 1;
+						} else {
+							return BREAK;
+						}
+
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (name === "timeout") {
+				i += 1;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						if (Object.hasOwn(TIMEOUT_VALUE_FLAGS, tokens[i]!.value)) i += 2;
+						else i += 1;
+
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				if (i < tokens.length) i += 1;
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (name === "nice") {
+				i += 1;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						if (tokens[i]!.value === "-n") i += 2;
+						else i += 1;
+
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (name === "ionice") {
+				i += 1;
+				{
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						if (Object.hasOwn(IONICE_VALUE_FLAGS, tokens[i]!.value)) i += 2;
+						else i += 1;
+
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (name === "stdbuf") {
+				i += 1;
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						if (Object.hasOwn(STDBUF_VALUE_FLAGS, tokens[i]!.value)) i += 2;
+						else i += 1;
+
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (name === "sudo") {
+				i += 1;
+				{
+					const spin10 = (budget11: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						if (Object.hasOwn(SUDO_VALUE_FLAGS, tokens[i]!.value)) i += 2;
+						else i += 1;
+
+						return budget11 === 0 ? undefined : spin10(budget11 - 1);
+					};
+					unfold(() => spin10(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (
+				name === "nohup" ||
+				name === "setsid" ||
+				name === "time" ||
+				name === "command" ||
+				name === "exec" ||
+				name === "unbuffer" ||
+				name === "caffeinate"
+			) {
+				i += 1;
+				{
+					const spin11 = (budget12: number): Break | undefined => {
+						if (!(i < tokens.length && tokens[i]!.value.startsWith("-"))) return BREAK;
+						i += 1;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					};
+					unfold(() => spin11(64));
+				}
+				return budget5 === 0 ? undefined : spin13(budget5 - 1);
+			}
+
+			if (depth < MAX_UNWRAP_DEPTH && Object.hasOwn(SHELL_INTERPRETERS, name)) {
+				let j = i + 1;
+				let inlineScript: string | undefined;
+				{
+					const spin12 = (budget13: number): Break | undefined => {
+						if (!(j < tokens.length && tokens[j]!.value.startsWith("-"))) return BREAK;
+						const flag = tokens[j]!.value;
+						if (/^-[a-zA-Z]*c$/.test(flag)) {
+							inlineScript = tokens[j + 1]?.value;
+							return BREAK;
+						}
+						j += 1;
+
+						return budget13 === 0 ? undefined : spin12(budget13 - 1);
+					};
+					unfold(() => spin12(64));
+				}
+				if (inlineScript !== undefined) {
+					const inner = firstCommandTokens(inlineScript, depth + 1);
+					if (inner.length > 0) return returning(inner);
 				}
 			}
-			continue;
-		}
 
-		if (name === "timeout") {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) {
-				if (Object.hasOwn(TIMEOUT_VALUE_FLAGS, tokens[i]!.value)) i += 2;
-				else i += 1;
-			}
-			if (i < tokens.length) i += 1;
-			continue;
+			return BREAK;
+		};
+		{
+			const walked = unfold(() => spin13(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-
-		if (name === "nice") {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) {
-				if (tokens[i]!.value === "-n") i += 2;
-				else i += 1;
-			}
-			continue;
-		}
-
-		if (name === "ionice") {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) {
-				if (Object.hasOwn(IONICE_VALUE_FLAGS, tokens[i]!.value)) i += 2;
-				else i += 1;
-			}
-			continue;
-		}
-
-		if (name === "stdbuf") {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) {
-				if (Object.hasOwn(STDBUF_VALUE_FLAGS, tokens[i]!.value)) i += 2;
-				else i += 1;
-			}
-			continue;
-		}
-
-		if (name === "sudo") {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) {
-				if (Object.hasOwn(SUDO_VALUE_FLAGS, tokens[i]!.value)) i += 2;
-				else i += 1;
-			}
-			continue;
-		}
-
-		if (
-			name === "nohup" ||
-			name === "setsid" ||
-			name === "time" ||
-			name === "command" ||
-			name === "exec" ||
-			name === "unbuffer" ||
-			name === "caffeinate"
-		) {
-			i += 1;
-			while (i < tokens.length && tokens[i]!.value.startsWith("-")) i += 1;
-			continue;
-		}
-
-		if (depth < MAX_UNWRAP_DEPTH && Object.hasOwn(SHELL_INTERPRETERS, name)) {
-			let j = i + 1;
-			let inlineScript: string | undefined;
-			while (j < tokens.length && tokens[j]!.value.startsWith("-")) {
-				const flag = tokens[j]!.value;
-				if (/^-[a-zA-Z]*c$/.test(flag)) {
-					inlineScript = tokens[j + 1]?.value;
-					break;
-				}
-				j += 1;
-			}
-			if (inlineScript !== undefined) {
-				const inner = firstCommandTokens(inlineScript, depth + 1);
-				if (inner.length > 0) return inner;
-			}
-		}
-
-		break;
 	}
 	return tokens.slice(i);
 }
@@ -385,10 +511,13 @@ function firstCommandTokens(command: string, depth: number): ShellToken[] {
 	const segments = splitShellSegments(command)
 		.map(stripRedirections)
 		.filter(seg => seg.length > 0);
-	for (const segment of segments) {
-		if (isSimplePreamble(segment)) continue;
-		const unwrapped = unwrapCommand(segment, depth);
-		if (unwrapped.length > 0) return unwrapped;
+	{
+		const walked1 = first(segments, (segment): Returned<ShellToken[]> | undefined => {
+			if (isSimplePreamble(segment)) return;
+			const unwrapped = unwrapCommand(segment, depth);
+			if (unwrapped.length > 0) return returning(unwrapped);
+		});
+		if (walked1) return walked1.value;
 	}
 	return [];
 }
@@ -397,43 +526,50 @@ function extractSecondaryToken(cmd: string, args: readonly ShellToken[], primary
 	let i = 0;
 	let skippedRun = false;
 
-	while (i < args.length) {
-		const token = args[i]!;
-		const raw = token.value;
-		if (raw === "--") {
-			i += 1;
-			continue;
+	{
+		const spin14 = (budget14: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < args.length)) return BREAK;
+			const token = args[i]!;
+			const raw = token.value;
+			if (raw === "--") {
+				i += 1;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			}
+			if (!token.quoted && raw.startsWith("+") && raw.length > 1) {
+				i += 1;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			}
+			if (raw.startsWith("-")) {
+				if (Object.hasOwn(VALUE_FLAGS, raw)) i += 2;
+				else i += 1;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			}
+			if (!skippedRun && raw === "run" && Object.hasOwn(RUN_SUBCOMMAND_SKIP, cmd) && i + 1 < args.length) {
+				skippedRun = true;
+				i += 1;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			}
+			if (
+				raw.length === 0 ||
+				raw.includes("://") ||
+				raw.includes("=") ||
+				UNSAFE_ARG_CHARS.test(raw) ||
+				PURE_NUMBER_OR_DURATION.test(raw) ||
+				/^s\/.+\//.test(raw)
+			) {
+				return returning(undefined);
+			}
+			const source = raw.includes("/") || SCRIPT_EXTENSIONS.test(raw) ? basenameStem(raw) : raw;
+			const candidate = splitSlugTokens(source)[0];
+			if (!candidate || PURE_NUMBER_OR_DURATION.test(candidate) || candidate === primary) {
+				return returning(undefined);
+			}
+			return returning(candidate);
+		};
+		{
+			const walked2 = unfold(() => spin14(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (!token.quoted && raw.startsWith("+") && raw.length > 1) {
-			i += 1;
-			continue;
-		}
-		if (raw.startsWith("-")) {
-			if (Object.hasOwn(VALUE_FLAGS, raw)) i += 2;
-			else i += 1;
-			continue;
-		}
-		if (!skippedRun && raw === "run" && Object.hasOwn(RUN_SUBCOMMAND_SKIP, cmd) && i + 1 < args.length) {
-			skippedRun = true;
-			i += 1;
-			continue;
-		}
-		if (
-			raw.length === 0 ||
-			raw.includes("://") ||
-			raw.includes("=") ||
-			UNSAFE_ARG_CHARS.test(raw) ||
-			PURE_NUMBER_OR_DURATION.test(raw) ||
-			/^s\/.+\//.test(raw)
-		) {
-			return undefined;
-		}
-		const source = raw.includes("/") || SCRIPT_EXTENSIONS.test(raw) ? basenameStem(raw) : raw;
-		const candidate = splitSlugTokens(source)[0];
-		if (!candidate || PURE_NUMBER_OR_DURATION.test(candidate) || candidate === primary) {
-			return undefined;
-		}
-		return candidate;
 	}
 	return undefined;
 }
@@ -465,11 +601,11 @@ export function deriveTextSlug(text: string): string {
 	const filtered = raw.filter(word => !Object.hasOwn(TITLE_STOP_WORDS, word));
 	const words = filtered.length > 0 ? filtered : raw;
 	const chosen: string[] = [];
-	for (const word of words) {
-		if (chosen.includes(word)) continue;
+	first(words, word => {
+		if (chosen.includes(word)) return;
 		chosen.push(word);
-		if (chosen.length === MAX_TOKENS) break;
-	}
+		if (chosen.length === MAX_TOKENS) return BREAK;
+	});
 	return chosen.join("-");
 }
 

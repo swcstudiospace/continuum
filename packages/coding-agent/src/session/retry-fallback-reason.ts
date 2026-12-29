@@ -3,6 +3,7 @@ import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
 import { PREVIEW_LIMITS, previewLine, TRUNCATE_LENGTHS } from "../utils/render-utils";
 import type { PreferredModel } from "./retry-fallback-chains";
 import type { ModelFallbackCause } from "./session-entries";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A fallback cause before the switch adds the model it leaves. */
 export type RetryFallbackCause = Omit<ModelFallbackCause, "from">;
@@ -38,7 +39,7 @@ export function describeFallbackApplied(event: { from: string; to: string; reaso
 /** Earliest future reset (epoch ms) any account in `health` reports, or `undefined` when none does. */
 export function earliestUsageReset(health: ModelUsageHealth, now: number): number | undefined {
 	let earliest: number | undefined;
-	for (const account of health.accounts) {
+	each(health.accounts, account => {
 		const reset = account.resetsAt;
 		if (
 			reset !== undefined &&
@@ -48,7 +49,7 @@ export function earliestUsageReset(health: ModelUsageHealth, now: number): numbe
 		) {
 			earliest = reset;
 		}
-	}
+	});
 	return earliest;
 }
 

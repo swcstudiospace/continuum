@@ -3,6 +3,7 @@ import waitTailTemplate from "../prompts/tools/wait-tail.md" with { type: "text"
 import { truncateToWidth } from "../utils/text-width";
 import type { AsyncJob, AsyncJobManagerApi } from "./job-manager";
 import { jobOutputSources, primaryOutputSource } from "./job-output";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const TAIL_LIMITS = { linesPerJob: 11, linesPerWait: 110, bytesPerWait: 32 * 1024, columns: 240 } as const;
 
@@ -56,11 +57,12 @@ export class TailCursorStore {
 		};
 		try {
 			if (this.manager) {
-				for (const [reader, jobs] of this.#readers) {
-					for (const [id, cursor] of jobs)
-						if (this.manager.getJob(id)?.generation !== cursor.generation) jobs.delete(id);
+				each(this.#readers, ([reader, jobs]) => {
+					each(jobs, ([id, cursor]) => {
+						if (this.manager!.getJob(id)?.generation !== cursor.generation) jobs.delete(id);
+					});
 					if (!jobs.size && !this.#locks.has(reader)) this.#readers.delete(reader);
-				}
+				});
 			}
 			let state = this.#readers.get(readerId);
 			if (!state) this.#readers.set(readerId, (state = new Map()));
@@ -70,13 +72,13 @@ export class TailCursorStore {
 				commit: picks => {
 					if (!active) return;
 					try {
-						for (const { key, endLine } of picks) {
-							if (key.readerId !== readerId) continue;
+						each(picks, ({ key, endLine }) => {
+							if (key.readerId !== readerId) return;
 							let job = state.get(key.jobId);
 							if (job?.generation !== key.generation)
 								state.set(key.jobId, (job = { generation: key.generation, streams: new Map() }));
 							job.streams.set(key.streamId, Math.max(job.streams.get(key.streamId) ?? 0, endLine));
-						}
+						});
 					} finally {
 						release();
 					}
@@ -89,7 +91,9 @@ export class TailCursorStore {
 	}
 
 	forgetJob(jobId: string, generation: number): void {
-		for (const jobs of this.#readers.values()) if (jobs.get(jobId)?.generation === generation) jobs.delete(jobId);
+		each(this.#readers.values(), jobs => {
+			if (jobs.get(jobId)?.generation === generation) jobs.delete(jobId);
+		});
 	}
 	forgetReader(readerId: string): void {
 		this.#readers.delete(readerId);
@@ -129,8 +133,8 @@ export async function collectElapsedTails(
 		let bytesLeft: number = TAIL_LIMITS.bytesPerWait;
 		const picks: TailPick[] = [];
 		const rows: ElapsedJobTail[] = [];
-		for (const job of jobs) {
-			if (job.status !== "running" || !job.outputs) continue;
+		await eachAsync(jobs, async job => {
+			if (job.status !== "running" || !job.outputs) return;
 			const jobId = job.id;
 			const key = (streamId: number) => ({ readerId, jobId, generation: job.generation, streamId });
 			const after = (id: number) => store.consumed(key(id));
@@ -141,7 +145,7 @@ export async function collectElapsedTails(
 			let modified: number | undefined;
 			let hadOutput = false;
 			let partial = false;
-			for (const item of sources) {
+			each(sources, item => {
 				if (item.bytes > 0 || item.partial) {
 					hadOutput = true;
 					if (item.modified !== undefined) modified = Math.max(modified ?? item.modified, item.modified);
@@ -150,7 +154,7 @@ export async function collectElapsedTails(
 				if (item.binary) others.push(`${escapeXmlText(item.uri)} (binary output omitted)`);
 				else if (item !== source && item.lines > after(item.id))
 					others.push(`${escapeXmlText(item.uri)} (+${item.lines - after(item.id)} lines)`);
-			}
+			});
 			const row = {
 				jobId,
 				lastOutputAt: modified,
@@ -168,14 +172,14 @@ export async function collectElapsedTails(
 							? `no new complete lines${age}`
 							: "no output since launch";
 				rows.push({ ...row, quietText, alsoNew: partial || !binary.length ? row.alsoNew : undefined });
-				continue;
+				return;
 			}
 			const consumed = after(source.id);
 			const max = Math.min(TAIL_LIMITS.linesPerJob, linesLeft, source.lines - consumed);
 			const budgetNotice = `tail budget exhausted; read ${escapeXmlText(source.uri)}`;
 			if (!max || bytesLeft <= 0) {
 				rows.push({ ...row, quietText: budgetNotice });
-				continue;
+				return;
 			}
 			let page = await source.readLines(consumed + 1, max, { newest: true });
 			// Bytes produced during the native read belong to the next snapshot.
@@ -189,25 +193,31 @@ export async function collectElapsedTails(
 					...row,
 					quietText: `${page?.binary ? "binary output omitted" : "new lines no longer available"}; read ${escapeXmlText(source.uri)}`,
 				});
-				continue;
+				return;
 			}
 			let first = Math.min(page.lines.length, source.lines - page.from + 1);
 			const endLine = page.from + first - 1;
 			const lines: string[] = [];
-			while (first > 0) {
-				const raw = page.lines[first - 1];
-				const line = escapeXmlText(
-					truncateToWidth(page.clipped.includes(page.from + first - 1) ? `${raw}…` : raw, TAIL_LIMITS.columns),
-				);
-				const bytes = Buffer.byteLength(line) + Number(lines.length > 0);
-				if (bytes > bytesLeft) break;
-				bytesLeft -= bytes;
-				lines.push(line);
-				first--;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(first > 0)) return BREAK;
+					const raw = page.lines[first - 1];
+					const line = escapeXmlText(
+						truncateToWidth(page.clipped.includes(page.from + first - 1) ? `${raw}…` : raw, TAIL_LIMITS.columns),
+					);
+					const bytes = Buffer.byteLength(line) + Number(lines.length > 0);
+					if (bytes > bytesLeft) return BREAK;
+					bytesLeft -= bytes;
+					lines.push(line);
+					first--;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			if (!lines.length) {
 				rows.push({ ...row, quietText: budgetNotice });
-				continue;
+				return;
 			}
 			lines.reverse();
 			linesLeft -= lines.length;
@@ -222,7 +232,7 @@ export async function collectElapsedTails(
 					lines: `\n${lines.join("\n")}\n`,
 				}),
 			});
-		}
+		});
 		return { session, picks, jobs: rows };
 	} catch (error) {
 		session.release();

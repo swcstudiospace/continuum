@@ -16,6 +16,7 @@ import {
 } from "../job-widgets/types";
 import { RemoteAsyncJobManager } from "../thread/services/async-jobs-remote";
 import type { SubagentToolResult } from "./executor";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Label of the `tools` source (`TOOLS_SOURCE_ID` in `job-widgets/types`), for the widget author. */
 export const TOOLS_SOURCE_LABEL = `subagent tool calls: \`${TOOL_CALL_MARK}<tool-name> <intent>\` (omp's marker) then the result text`;
@@ -78,10 +79,10 @@ export function createTaskWidgetInputs(options: TaskWidgetInputsOptions): JobWid
 				manager instanceof RemoteAsyncJobManager && !manager.hasLocalWidgetInputs()
 					? []
 					: manager.getAllJobs({ ownerId: agentId });
-			for (const job of jobs) {
+			each(jobs, job => {
 				const inputs = job.widgetInputs;
-				if (!inputs) continue;
-				for (const source of inputs.sources()) {
+				if (!inputs) return;
+				each(inputs.sources(), source => {
 					const id = `${job.id}:${source.id}`;
 					let child = children.get(id);
 					if (child?.source !== source) {
@@ -90,11 +91,11 @@ export function createTaskWidgetInputs(options: TaskWidgetInputsOptions): JobWid
 					}
 					live.add(id);
 					sources.push(child);
-				}
-			}
-			for (const id of children.keys()) {
+				});
+			});
+			each(children.keys(), id => {
 				if (!live.has(id)) children.delete(id);
-			}
+			});
 			return sources;
 		},
 		brief: (): JobWidgetBrief => ({

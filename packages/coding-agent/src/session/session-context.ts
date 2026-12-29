@@ -51,6 +51,7 @@ import {
 	type SessionEntry,
 	type SessionMessageEntry,
 } from "./session-entries";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // #4470 crash artifacts had legacy frames (no shape metadata) with 17 frames,
 // ~306k archive chars, and ~1.5M truncated chars. Current snapcompact frames
@@ -106,11 +107,22 @@ function fitRolloverReplay(
 	};
 	const kept: SessionEntry[] = [];
 	let remaining = maxTokens;
-	for (let i = interjectionsOldestFirst.length - 1; i >= 0 && remaining > 0; i--) {
-		const cost = tokens(interjectionsOldestFirst[i]);
-		if (cost > remaining) break;
-		kept.push(interjectionsOldestFirst[i]);
-		remaining -= cost;
+	{
+		let cursor = interjectionsOldestFirst.length - 1;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i >= 0 && remaining > 0)) return BREAK;
+			const cost = tokens(interjectionsOldestFirst[i]);
+			if (cost > remaining) return BREAK;
+			kept.push(interjectionsOldestFirst[i]);
+			remaining -= cost;
+
+			if (budget2 === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	kept.reverse();
 	return request ? [request, ...kept] : kept;
@@ -126,7 +138,9 @@ function snapcompactFrameDataBytes(
 ): number {
 	if (!resolveFrameData) return snapcompact.frameDataBytes(archive.frames);
 	let total = 0;
-	for (const frame of archive.frames) total += resolveFrameData(frame.data)?.bytes ?? frame.data.length;
+	each(archive.frames, frame => {
+		total += resolveFrameData(frame.data)?.bytes ?? frame.data.length;
+	});
 	return total;
 }
 
@@ -226,9 +240,23 @@ export function getRestorableSessionModels(
 }
 
 export function getLatestCompactionEntry(entries: readonly SessionEntry[]): CompactionEntry | null {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		if (entries[i].type === "compaction") {
-			return entries[i] as CompactionEntry;
+	{
+		let cursor2 = entries.length - 1;
+		const spin2 = (i: number, budget3: number): Returned<CompactionEntry | null> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (entries[i].type === "compaction") {
+				return returning(entries[i] as CompactionEntry);
+			}
+
+			if (budget3 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return null;
@@ -341,32 +369,55 @@ function retainedUserTextBlock(
 	const kept: string[] = [];
 	let remaining = maxTokens;
 	let truncated = false;
-	for (let i = end - 1; i >= start; i--) {
-		const entry = path[i];
-		const message =
-			entry.type === "message"
-				? entry.message
-				: entry.type === "custom_message"
-					? customMessageEntryMessage(entry)
-					: undefined;
-		const text = message ? userWrittenText(message)?.trim() : undefined;
-		if (!text) continue;
-		if (remaining <= 0) {
+	{
+		let cursor3 = end - 1;
+		const spin3 = (i: number, budget4: number): Break | undefined => {
+			if (!(i >= start)) return BREAK;
+			const entry = path[i];
+			const message =
+				entry.type === "message"
+					? entry.message
+					: entry.type === "custom_message"
+						? customMessageEntryMessage(entry)
+						: undefined;
+			const text = message ? userWrittenText(message)?.trim() : undefined;
+			if (!text) {
+				if (budget4 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin3(i - 1, budget4 - 1);
+			}
+			if (remaining <= 0) {
+				truncated = true;
+				return BREAK;
+			}
+			const tokens = Math.ceil(text.length / 4);
+			if (tokens <= remaining) {
+				kept.push(text);
+				remaining -= tokens;
+				{
+					if (budget4 === 0) {
+						cursor3 = i - 1;
+						return;
+					}
+					return spin3(i - 1, budget4 - 1);
+				}
+			}
+			// Cut at the budget, never inside a surrogate pair.
+			const cut = remaining * 4;
+			const unit = text.charCodeAt(cut - 1);
+			kept.push(text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? cut - 1 : cut));
+			remaining = 0;
 			truncated = true;
-			break;
-		}
-		const tokens = Math.ceil(text.length / 4);
-		if (tokens <= remaining) {
-			kept.push(text);
-			remaining -= tokens;
-			continue;
-		}
-		// Cut at the budget, never inside a surrogate pair.
-		const cut = remaining * 4;
-		const unit = text.charCodeAt(cut - 1);
-		kept.push(text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? cut - 1 : cut));
-		remaining = 0;
-		truncated = true;
+
+			if (budget4 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget4 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	if (kept.length === 0) return undefined;
 	return { type: "text", text: prompt.render(retainedPromptsTemplate, { prompts: kept.reverse(), truncated }) };
@@ -385,10 +436,21 @@ export function pendingRetainedPromptsBlock(
 ): TextContent | undefined {
 	let start = 0;
 	let end = path.length;
-	for (let i = 0; i < path.length; i++) {
-		const entry = path[i];
-		if (entry.type === "reset_boundary") start = i + 1;
-		else if (entry.id === firstKeptEntryId) end = i;
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < path.length)) return BREAK;
+			const entry = path[i];
+			if (entry.type === "reset_boundary") start = i + 1;
+			else if (entry.id === firstKeptEntryId) end = i;
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return retainedUserTextBlock(path, start, Math.max(start, end), maxTokens);
 }
@@ -433,10 +495,30 @@ export function getReadableCompactionEntry(
 	path: readonly SessionEntry[],
 	model: Model | undefined,
 ): CompactionEntry | null {
-	for (let i = path.length - 1; i >= 0; i--) {
-		const entry = path[i];
-		if (entry.type !== "compaction") continue;
-		if (!model || canReplayRemoteCompaction(entry.preserveData, model)) return entry;
+	{
+		let cursor5 = path.length - 1;
+		const spin5 = (i: number, budget6: number): Returned<CompactionEntry | null> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const entry = path[i];
+			if (entry.type !== "compaction") {
+				if (budget6 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin5(i - 1, budget6 - 1);
+			}
+			if (!model || canReplayRemoteCompaction(entry.preserveData, model)) return returning(entry);
+
+			if (budget6 === 0) {
+				cursor5 = i - 1;
+				return;
+			}
+			return spin5(i - 1, budget6 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin5(cursor5, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return null;
 }
@@ -450,9 +532,9 @@ export function buildSessionContext(
 	// Build uuid index if not available
 	if (!byId) {
 		byId = new Map<string, SessionEntry>();
-		for (const entry of entries) {
-			byId.set(entry.id, entry);
-		}
+		each(entries, entry => {
+			byId!.set(entry.id, entry);
+		});
 	}
 
 	// An explicit null or a replayed clear marker selects no active branch.
@@ -489,10 +571,16 @@ export function buildSessionContext(
 	const path: SessionEntry[] = [];
 	const seenPathIds = new Set<string>();
 	let current: SessionEntry | undefined = leaf;
-	while (current && !seenPathIds.has(current.id)) {
-		seenPathIds.add(current.id);
-		path.push(current);
-		current = current.parentId ? byId.get(current.parentId) : undefined;
+	{
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(current && !seenPathIds.has(current.id))) return BREAK;
+			seenPathIds.add(current.id);
+			path.push(current);
+			current = current.parentId ? byId.get(current.parentId) : undefined;
+
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	path.reverse();
 	return buildBranchContext(options?.transcript ? path : projectShakeBranch(path), options);
@@ -531,7 +619,7 @@ export function buildBranchContext(
 	let hasSavedThinkingEntry = false;
 	let previous: SessionEntry | undefined;
 
-	for (const entry of path) {
+	each(path, entry => {
 		if (entry.type === "thinking_level_change") {
 			thinkingLevel = entry.thinkingLevel ?? "off";
 			configuredThinkingLevel = entry.configured ?? entry.thinkingLevel ?? undefined;
@@ -567,16 +655,16 @@ export function buildBranchContext(
 			compaction = entry;
 		} else if (entry.type === "ttsr_injection") {
 			// Collect injected TTSR rule names
-			for (const ruleName of entry.injectedRules) {
+			each(entry.injectedRules, ruleName => {
 				injectedTtsrRulesSet.add(ruleName);
-			}
+			});
 		} else if (entry.type === "mode_change") {
 			// A recorded plan pause already restored the normal tools and model.
 			mode = entry.mode === "plan_paused" ? "none" : entry.mode;
 			modeData = entry.data;
 		}
 		previous = entry;
-	}
+	});
 	if (preFallbackThinking && thinkingFromFallbackHop) {
 		thinkingLevel = preFallbackThinking.thinkingLevel;
 		configuredThinkingLevel = preFallbackThinking.configured;
@@ -643,16 +731,27 @@ export function buildBranchContext(
 	// only the latter so each report reaches the provider once.
 	const rewindSummaryIds = new Set<string>();
 	if (!options?.transcript) {
-		for (let i = 1; i < path.length; i++) {
-			const entry = path[i];
-			const previous = path[i - 1];
-			if (
-				entry.type === "custom_message" &&
-				entry.customType === REWIND_REPORT_MESSAGE_TYPE &&
-				previous.type === "branch_summary"
-			) {
-				rewindSummaryIds.add(previous.id);
-			}
+		{
+			let cursor6 = 1;
+			const spin7 = (i: number, budget8: number): Break | undefined => {
+				if (!(i < path.length)) return BREAK;
+				const entry = path[i];
+				const previous = path[i - 1];
+				if (
+					entry.type === "custom_message" &&
+					entry.customType === REWIND_REPORT_MESSAGE_TYPE &&
+					previous.type === "branch_summary"
+				) {
+					rewindSummaryIds.add(previous.id);
+				}
+
+				if (budget8 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget8 - 1);
+			};
+			unfold(() => spin7(cursor6, 64));
 		}
 	}
 
@@ -721,45 +820,62 @@ export function buildBranchContext(
 		// TUI) at the point it fired, with any snapcompact frames re-attached so
 		// the component can report them. An immediate frame-rescue replacement is
 		// the same compaction point and supersedes its source entry below.
-		for (let index = 0; index < path.length; index++) {
-			const entry = path[index];
-			handleEntryResetTracking(entry);
-			if (entry.type === "compaction") {
-				const replacement = path[index + 1];
-				if (
-					replacement?.type === "compaction" &&
-					entry.method === "snapcompact" &&
-					replacement.method === "snapcompact" &&
-					replacement.parentId === entry.id &&
-					replacement.firstKeptEntryId === entry.firstKeptEntryId &&
-					replacement.tokensBefore === entry.tokensBefore
-				) {
-					continue;
-				}
-				const active = entry.id === compaction?.id;
-				const snapcompactArchive = active ? snapcompact.getPreservedArchive(entry.preserveData) : undefined;
-				pushMessage(
-					createCompactionSummaryMessage(
-						active ? entry.summary : SUPERSEDED_COMPACTION_SUMMARY,
-						entry.tokensBefore,
-						entry.timestamp,
+		{
+			let cursor7 = 0;
+			const spin8 = (index: number, budget9: number): Break | undefined => {
+				if (!(index < path.length)) return BREAK;
+				const entry = path[index];
+				handleEntryResetTracking(entry);
+				if (entry.type === "compaction") {
+					const replacement = path[index + 1];
+					if (
+						replacement?.type === "compaction" &&
+						entry.method === "snapcompact" &&
+						replacement.method === "snapcompact" &&
+						replacement.parentId === entry.id &&
+						replacement.firstKeptEntryId === entry.firstKeptEntryId &&
+						replacement.tokensBefore === entry.tokensBefore
+					) {
 						{
-							shortSummary: active ? entry.shortSummary : SUPERSEDED_COMPACTION_SHORT_SUMMARY,
-							blocks: snapcompactHistoryBlocksForContext(snapcompactArchive, options),
-							warning: entry.warning,
-							method: entry.method,
-							tokensAfter: entry.tokensAfter,
-							idle: entry.idle,
-						},
-					),
-				);
-			} else {
-				appendMessage(entry);
-			}
+							if (budget9 === 0) {
+								cursor7 = index + 1;
+								return;
+							}
+							return spin8(index + 1, budget9 - 1);
+						}
+					}
+					const active = entry.id === compaction?.id;
+					const snapcompactArchive = active ? snapcompact.getPreservedArchive(entry.preserveData) : undefined;
+					pushMessage(
+						createCompactionSummaryMessage(
+							active ? entry.summary : SUPERSEDED_COMPACTION_SUMMARY,
+							entry.tokensBefore,
+							entry.timestamp,
+							{
+								shortSummary: active ? entry.shortSummary : SUPERSEDED_COMPACTION_SHORT_SUMMARY,
+								blocks: snapcompactHistoryBlocksForContext(snapcompactArchive, options),
+								warning: entry.warning,
+								method: entry.method,
+								tokensAfter: entry.tokensAfter,
+								idle: entry.idle,
+							},
+						),
+					);
+				} else {
+					appendMessage(entry);
+				}
+
+				if (budget9 === 0) {
+					cursor7 = index + 1;
+					return;
+				}
+				return spin8(index + 1, budget9 - 1);
+			};
+			unfold(() => spin8(cursor7, 64));
 		}
 	} else if (
 		resetBoundaryIdx >= 0 &&
-		resetBoundaryIdx > (compaction ? path.findIndex(e => e.type === "compaction" && e.id === compaction.id) : -1)
+		resetBoundaryIdx > (compaction ? path.findIndex(e => e.type === "compaction" && e.id === compaction!.id) : -1)
 	) {
 		// A `/clear` boundary durably starts emission after it — for BOTH the
 		// collapsed live transcript AND the model context (non-transcript) rebuild
@@ -774,8 +890,19 @@ export function buildBranchContext(
 		// (and its kept tail) too, so only genuinely post-reset entries emit; a
 		// boundary before the latest compaction is superseded by it (the
 		// `else if (compaction)` branch below handles that case via this guard).
-		for (let i = resetBoundaryIdx + 1; i < path.length; i++) {
-			appendMessage(path[i]);
+		{
+			let cursor8 = resetBoundaryIdx + 1;
+			const spin9 = (i: number, budget10: number): Break | undefined => {
+				if (!(i < path.length)) return BREAK;
+				appendMessage(path[i]);
+
+				if (budget10 === 0) {
+					cursor8 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget10 - 1);
+			};
+			unfold(() => spin9(cursor8, 64));
 		}
 	} else if (compaction) {
 		const remotePayload = getOpenAiRemoteCompactionPayload(compaction);
@@ -786,7 +913,7 @@ export function buildBranchContext(
 		const providerPayload = remotePayload ?? anthropicPayload;
 
 		// Find compaction index in path
-		const compactionIdx = path.findIndex(e => e.type === "compaction" && e.id === compaction.id);
+		const compactionIdx = path.findIndex(e => e.type === "compaction" && e.id === compaction!.id);
 
 		// A natively replayed summary must not invalidate the retained tail's
 		// bound thinking: the commit timestamp as historyRewriteAt would be newer
@@ -795,10 +922,10 @@ export function buildBranchContext(
 		// commit timestamp). The summary itself keeps the commit timestamp, which
 		// still retires the tail's pre-compaction usage reports.
 		const firstKeptIdx = path.findIndex(
-			(entry, index) => index < compactionIdx && entry.id === compaction.firstKeptEntryId,
+			(entry, index) => index < compactionIdx && entry.id === compaction!.firstKeptEntryId,
 		);
 		const snapshotIdx = compaction.providerReplayThroughEntryId
-			? path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId)
+			? path.findIndex(entry => entry.id === compaction!.providerReplayThroughEntryId)
 			: -1;
 		// Remote replacement items take the place of raw kept turns for the
 		// provider, but never for the display transcript.
@@ -862,19 +989,30 @@ export function buildBranchContext(
 		// not to the summarized prefix. Rebuild the converter state at the cut
 		// so that the kept answer (including signed thinking) replays unchanged.
 		if (!options?.transcript) {
-			for (let i = retainedStart - 1; i > resetBoundaryIdx; --i) {
-				const entry = path[i];
-				const message =
-					entry.type === "message"
-						? entry.message
-						: entry.type === "custom_message"
-							? customMessageEntryMessage(entry)
-							: undefined;
-				const change = message && liveVoiceScopeChange(message);
-				if (change !== undefined) {
-					if (change) compactionSummaryMsg.liveVoiceOpen = true;
-					break;
-				}
+			{
+				let cursor9 = retainedStart - 1;
+				const spin10 = (i: number, budget11: number): Break | undefined => {
+					if (!(i > resetBoundaryIdx)) return BREAK;
+					const entry = path[i];
+					const message =
+						entry.type === "message"
+							? entry.message
+							: entry.type === "custom_message"
+								? customMessageEntryMessage(entry)
+								: undefined;
+					const change = message && liveVoiceScopeChange(message);
+					if (change !== undefined) {
+						if (change) compactionSummaryMsg.liveVoiceOpen = true;
+						return BREAK;
+					}
+
+					if (budget11 === 0) {
+						cursor9 = i - 1;
+						return;
+					}
+					return spin10(i - 1, budget11 - 1);
+				};
+				unfold(() => spin10(cursor9, 64));
 			}
 		}
 		// Agent context (non-transcript): summary first so the LLM sees the
@@ -897,18 +1035,37 @@ export function buildBranchContext(
 		) {
 			const interjections: SessionEntry[] = [];
 			let request: SessionEntry | undefined;
-			for (let i = compactionIdx - 1; i > resetBoundaryIdx; i--) {
-				const entry = path[i];
-				if (!isRolloverRequestEntry(entry)) continue;
-				if (!isRolloverInterjection(entry)) {
-					if (i < retainedStart) request = entry;
-					break;
-				}
-				if (i < retainedStart) interjections.push(entry);
+			{
+				let cursor10 = compactionIdx - 1;
+				const spin11 = (i: number, budget12: number): Break | undefined => {
+					if (!(i > resetBoundaryIdx)) return BREAK;
+					const entry = path[i];
+					if (!isRolloverRequestEntry(entry)) {
+						if (budget12 === 0) {
+							cursor10 = i - 1;
+							return;
+						}
+						return spin11(i - 1, budget12 - 1);
+					}
+					if (!isRolloverInterjection(entry)) {
+						if (i < retainedStart) request = entry;
+						return BREAK;
+					}
+					if (i < retainedStart) interjections.push(entry);
+
+					if (budget12 === 0) {
+						cursor10 = i - 1;
+						return;
+					}
+					return spin11(i - 1, budget12 - 1);
+				};
+				unfold(() => spin11(cursor10, 64));
 			}
 			interjections.reverse();
 			const budget = options?.retainedMessageTokenBudget ?? V2_RETAINED_MESSAGE_TOKEN_BUDGET;
-			for (const entry of fitRolloverReplay(request, interjections, budget)) appendMessage(entry);
+			each(fitRolloverReplay(request, interjections, budget), entry => {
+				appendMessage(entry);
+			});
 		}
 
 		// The remote replacement payload (OpenAI remote compaction) carries the
@@ -927,28 +1084,68 @@ export function buildBranchContext(
 					// follow the final answer of that same turn. Keep the original
 					// suffix when there is no later boundary, because the summary
 					// does not include that kept content.
-					for (let i = retainedStart; i < compactionIdx; i++) {
-						const entry = path[i];
-						if (isTurnStartEntry(entry) && (entry.type !== "custom_message" || isUserRequestEntry(entry))) {
-							displayStartIdx = i;
-							break;
-						}
+					{
+						let cursor11 = retainedStart;
+						const spin12 = (i: number, budget13: number): Break | undefined => {
+							if (!(i < compactionIdx)) return BREAK;
+							const entry = path[i];
+							if (isTurnStartEntry(entry) && (entry.type !== "custom_message" || isUserRequestEntry(entry))) {
+								displayStartIdx = i;
+								return BREAK;
+							}
+
+							if (budget13 === 0) {
+								cursor11 = i + 1;
+								return;
+							}
+							return spin12(i + 1, budget13 - 1);
+						};
+						unfold(() => spin12(cursor11, 64));
 					}
 				}
-				for (let i = retainedStart; i < compactionIdx; i++) {
-					const entry = path[i];
-					if (i < displayStartIdx) {
-						// Hidden assistants still consume pending resets and update the
-						// previous-model state exactly as they do in the visible walk.
-						handleEntryResetTracking(entry);
-						if (entry.type === "message") trackMessageCacheState(entry.message);
-						continue;
-					}
-					appendMessage(entry);
+				{
+					let cursor12 = retainedStart;
+					const spin13 = (i: number, budget14: number): Break | undefined => {
+						if (!(i < compactionIdx)) return BREAK;
+						const entry = path[i];
+						if (i < displayStartIdx) {
+							// Hidden assistants still consume pending resets and update the
+							// previous-model state exactly as they do in the visible walk.
+							handleEntryResetTracking(entry);
+							if (entry.type === "message") trackMessageCacheState(entry.message);
+							{
+								if (budget14 === 0) {
+									cursor12 = i + 1;
+									return;
+								}
+								return spin13(i + 1, budget14 - 1);
+							}
+						}
+						appendMessage(entry);
+
+						if (budget14 === 0) {
+							cursor12 = i + 1;
+							return;
+						}
+						return spin13(i + 1, budget14 - 1);
+					};
+					unfold(() => spin13(cursor12, 64));
 				}
 			}
 		} else {
-			for (let i = retainedStart; i < compactionIdx; i++) appendMessage(path[i]);
+			{
+				let cursor13 = retainedStart;
+				const spin14 = (i: number, budget15: number): Break | undefined => {
+					if (!(i < compactionIdx)) return BREAK;
+					appendMessage(path[i]);
+					if (budget15 === 0) {
+						cursor13 = i + 1;
+						return;
+					}
+					return spin14(i + 1, budget15 - 1);
+				};
+				unfold(() => spin14(cursor13, 64));
+			}
 		}
 
 		// Display transcript: emit the summary at the chronological compaction
@@ -962,15 +1159,26 @@ export function buildBranchContext(
 		}
 
 		// Emit messages after compaction
-		for (let i = compactionIdx + 1; i < path.length; i++) {
-			const entry = path[i];
-			appendMessage(entry);
+		{
+			let cursor14 = compactionIdx + 1;
+			const spin15 = (i: number, budget16: number): Break | undefined => {
+				if (!(i < path.length)) return BREAK;
+				const entry = path[i];
+				appendMessage(entry);
+
+				if (budget16 === 0) {
+					cursor14 = i + 1;
+					return;
+				}
+				return spin15(i + 1, budget16 - 1);
+			};
+			unfold(() => spin15(cursor14, 64));
 		}
 	} else {
 		// No compaction - emit all messages, handle branch summaries and custom messages
-		for (const entry of path) {
+		each(path, entry => {
 			appendMessage(entry);
-		}
+		});
 	}
 
 	if (notes) {
@@ -995,7 +1203,14 @@ export function buildBranchContext(
 				}
 				if (notesAt !== undefined && notesAt > insertAt) insertAt = notesAt;
 				// Never split an assistant turn from its tool results.
-				while (messages[insertAt]?.role === "toolResult") insertAt++;
+				{
+					const spin16 = (budget17: number): Break | undefined => {
+						if (!(messages[insertAt]?.role === "toolResult")) return BREAK;
+						insertAt++;
+						return budget17 === 0 ? undefined : spin16(budget17 - 1);
+					};
+					unfold(() => spin16(64));
+				}
 				messages.splice(
 					insertAt,
 					0,
@@ -1030,37 +1245,54 @@ export function buildBranchContext(
 	// a pending block instead of vanishing from the chat, while older abandoned calls
 	// are still stripped.)
 	const pairedToolResultIds = new Set<string>(options?.inFlightToolCallIds);
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role === "toolResult") pairedToolResultIds.add(message.toolCallId);
-	}
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message.role !== "assistant") continue;
-		let strippedToolCalls = 0;
-		for (const block of message.content) {
-			if (block.type === "toolCall" && !pairedToolResultIds.has(block.id)) strippedToolCalls++;
-		}
-		if (strippedToolCalls === 0) continue;
-		const normalized = message.content
-			.filter(
-				block =>
-					!(block.type === "toolCall" && !pairedToolResultIds.has(block.id)) && block.type !== "redactedThinking",
-			)
-			.map(block =>
-				block.type === "thinking" && block.thinkingSignature ? { ...block, thinkingSignature: undefined } : block,
-			);
-		if (normalized.length === 0 && !options?.transcript) {
-			messages.splice(i, 1);
-		} else {
-			const rewritten = { ...message, content: normalized };
-			if (options?.transcript) {
-				// Display transcript: keep the turn (even content-less) and mark
-				// how many calls were dropped so the TUI renders a placeholder
-				// row instead of silently erasing the turn's activity.
-				(rewritten as AgentMessage & StrippedToolCallsMarker).strippedToolCalls = strippedToolCalls;
+	});
+	{
+		let i = messages.length - 1;
+		const spin17 = (budget18: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (message.role !== "assistant") {
+				i--;
+				return budget18 === 0 ? undefined : spin17(budget18 - 1);
 			}
-			messages[i] = rewritten;
-		}
+			let strippedToolCalls = 0;
+			each(message.content, block => {
+				if (block.type === "toolCall" && !pairedToolResultIds.has(block.id)) strippedToolCalls++;
+			});
+			if (strippedToolCalls === 0) {
+				i--;
+				return budget18 === 0 ? undefined : spin17(budget18 - 1);
+			}
+			const normalized = message.content
+				.filter(
+					block =>
+						!(block.type === "toolCall" && !pairedToolResultIds.has(block.id)) &&
+						block.type !== "redactedThinking",
+				)
+				.map(block =>
+					block.type === "thinking" && block.thinkingSignature
+						? { ...block, thinkingSignature: undefined }
+						: block,
+				);
+			if (normalized.length === 0 && !options?.transcript) {
+				messages.splice(i, 1);
+			} else {
+				const rewritten = { ...message, content: normalized };
+				if (options?.transcript) {
+					// Display transcript: keep the turn (even content-less) and mark
+					// how many calls were dropped so the TUI renders a placeholder
+					// row instead of silently erasing the turn's activity.
+					(rewritten as AgentMessage & StrippedToolCallsMarker).strippedToolCalls = strippedToolCalls;
+				}
+				messages[i] = rewritten;
+			}
+
+			i--;
+			return budget18 === 0 ? undefined : spin17(budget18 - 1);
+		};
+		unfold(() => spin17(64));
 	}
 
 	// Error/abort assistant turns are transcript events, not safe assistant
@@ -1072,29 +1304,69 @@ export function buildBranchContext(
 	// unsafe trailing thinking from that assistant and sends the hidden
 	// continuity note instead.
 	if (!options?.transcript) {
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message?.role !== "assistant") continue;
-			if (message.stopReason !== "aborted" && message.stopReason !== "error") continue;
-			const next = messages[i + 1];
-			if (next?.role === "custom" && next.customType === INTERRUPTED_THINKING_MESSAGE_TYPE) continue;
-			// A failed turn that emitted tool calls persists paired synthetic
-			// tool_result placeholders after it. Dropping only the assistant would
-			// strand those results with no preceding tool_use — a shape providers
-			// reject — so remove the paired results alongside the turn.
-			const droppedToolCallIds = new Set<string>();
-			for (const block of message.content) {
-				if (block.type === "toolCall") droppedToolCallIds.add(block.id);
-			}
-			messages.splice(i, 1);
-			if (droppedToolCallIds.size > 0) {
-				for (let j = messages.length - 1; j >= i; j--) {
-					const candidate = messages[j];
-					if (candidate?.role === "toolResult" && droppedToolCallIds.has(candidate.toolCallId)) {
-						messages.splice(j, 1);
+		{
+			let cursor15 = messages.length - 1;
+			const spin19 = (i: number, budget19: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i];
+				if (message?.role !== "assistant") {
+					if (budget19 === 0) {
+						cursor15 = i - 1;
+						return;
+					}
+					return spin19(i - 1, budget19 - 1);
+				}
+				if (message.stopReason !== "aborted" && message.stopReason !== "error") {
+					if (budget19 === 0) {
+						cursor15 = i - 1;
+						return;
+					}
+					return spin19(i - 1, budget19 - 1);
+				}
+				const next = messages[i + 1];
+				if (next?.role === "custom" && next.customType === INTERRUPTED_THINKING_MESSAGE_TYPE) {
+					if (budget19 === 0) {
+						cursor15 = i - 1;
+						return;
+					}
+					return spin19(i - 1, budget19 - 1);
+				}
+				// A failed turn that emitted tool calls persists paired synthetic
+				// tool_result placeholders after it. Dropping only the assistant would
+				// strand those results with no preceding tool_use — a shape providers
+				// reject — so remove the paired results alongside the turn.
+				const droppedToolCallIds = new Set<string>();
+				each(message.content, block => {
+					if (block.type === "toolCall") droppedToolCallIds.add(block.id);
+				});
+				messages.splice(i, 1);
+				if (droppedToolCallIds.size > 0) {
+					{
+						let cursor16 = messages.length - 1;
+						const spin18 = (j: number, budget20: number): Break | undefined => {
+							if (!(j >= i)) return BREAK;
+							const candidate = messages[j];
+							if (candidate?.role === "toolResult" && droppedToolCallIds.has(candidate.toolCallId)) {
+								messages.splice(j, 1);
+							}
+
+							if (budget20 === 0) {
+								cursor16 = j - 1;
+								return;
+							}
+							return spin18(j - 1, budget20 - 1);
+						};
+						unfold(() => spin18(cursor16, 64));
 					}
 				}
-			}
+
+				if (budget19 === 0) {
+					cursor15 = i - 1;
+					return;
+				}
+				return spin19(i - 1, budget19 - 1);
+			};
+			unfold(() => spin19(cursor15, 64));
 		}
 	}
 

@@ -48,6 +48,7 @@ import toolResultNote from "../prompts/system/snapcompact-toolresult-note.md" wi
 import { BRACKET_CONTEXT_ELLIPSIS } from "../tools/read-format";
 import { markTextFrames, steppedExcess } from "./provider-image-budget";
 import type { SentImages, SentToolResultForms } from "./sent-images";
+import { type Break, BREAK, each, eachAsync, iterateAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SnapcompactSystemPromptMode = "none" | "agents-md" | "all";
 
@@ -180,9 +181,9 @@ function indentBracket(indent: string): string {
 function messageImageCount(message: { content?: unknown }): number {
 	if (!Array.isArray(message.content)) return 0;
 	let count = 0;
-	for (const block of message.content as BlockViews) {
+	each(message.content as BlockViews, block => {
 		if (block.type === "image") count++;
-	}
+	});
 	return count;
 }
 
@@ -205,12 +206,12 @@ const CONTEXT_SECTION_PATTERNS = [
 
 function replaceContextSections(block: string, extracted: string[]): string {
 	let replaced = block;
-	for (const pattern of CONTEXT_SECTION_PATTERNS) {
+	each(CONTEXT_SECTION_PATTERNS, pattern => {
 		replaced = replaced.replace(pattern, match => {
 			extracted.push(match.trim());
 			return contextStub.trim();
 		});
-	}
+	});
 	return replaced;
 }
 
@@ -366,25 +367,25 @@ export function planInlineSwaps(input: InlinePlanInput): InlineSwapPlan {
 	if (input.options.renderToolResults) {
 		// A candidate too big for the cap at its position is skipped, not a
 		// stop — later smaller ones may fit.
-		for (const candidate of input.toolResults) {
+		each(input.toolResults, candidate => {
 			const sentAsFrames = input.decided?.get(candidate.id);
-			if (sentAsFrames === false) continue;
+			if (sentAsFrames === false) return;
 			if (sentAsFrames && candidate.frames > 0) {
 				toolResults.push({ id: candidate.id, textTokens: candidate.textTokens, frames: candidate.frames });
 				frames += candidate.frames;
-				continue;
+				return;
 			}
-			if (candidate.isError) continue;
+			if (candidate.isError) return;
 			// A reader that has not opted in edits from `read` output: frames lose
 			// its exact indentation, so it stays text.
-			if (candidate.toolName === "read" && !input.imageReadResults) continue;
-			if (candidate.textTokens < MIN_TOOL_RESULT_TOKENS) continue;
-			if (candidate.frames === 0 || candidate.imagesThrough + frames + candidate.frames > imageLimit) continue;
-			if (frames + candidate.frames > frameLimit) continue;
-			if (!passesSavingsGate(candidate.frames, input.shape, candidate.textTokens)) continue;
+			if (candidate.toolName === "read" && !input.imageReadResults) return;
+			if (candidate.textTokens < MIN_TOOL_RESULT_TOKENS) return;
+			if (candidate.frames === 0 || candidate.imagesThrough + frames + candidate.frames > imageLimit) return;
+			if (frames + candidate.frames > frameLimit) return;
+			if (!passesSavingsGate(candidate.frames, input.shape, candidate.textTokens)) return;
 			toolResults.push({ id: candidate.id, textTokens: candidate.textTokens, frames: candidate.frames });
 			frames += candidate.frames;
-		}
+		});
 	}
 
 	// Images that arrived after a swapped item (a pasted screenshot, an image
@@ -397,11 +398,17 @@ export function planInlineSwaps(input: InlinePlanInput): InlineSwapPlan {
 	const over = input.existingImages + frames - imageLimit;
 	const step = input.options.evictionStepPercent;
 	const target = over > 0 ? imageLimit - (steppedExcess(over, imageLimit, step) - over) : imageLimit;
-	while (input.existingImages + frames > target) {
-		const swap = toolResults.pop();
-		if (!swap) break;
-		retracted.toolResults.push({ id: swap.id, frames: swap.frames });
-		frames -= swap.frames;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(input.existingImages + frames > target)) return BREAK;
+			const swap = toolResults.pop();
+			if (!swap) return BREAK;
+			retracted.toolResults.push({ id: swap.id, frames: swap.frames });
+			frames -= swap.frames;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (systemPrompt && input.existingImages + frames > imageLimit) {
 		retracted.systemPrompt = systemPrompt;
@@ -453,14 +460,14 @@ function stampCapRetractions(
 	// first pass decides each item from what precedes it, so a prefix holds
 	// exactly the swaps at or before its end.
 	const swaps: Array<{ index: number; frames: number; retracted: boolean }> = [];
-	for (const swap of plan.toolResults) {
+	each(plan.toolResults, swap => {
 		const index = toolResultIndex.get(swap.id);
 		if (index !== undefined) swaps.push({ index, frames: swap.frames, retracted: false });
-	}
-	for (const swap of plan.retracted.toolResults) {
+	});
+	each(plan.retracted.toolResults, swap => {
 		const index = toolResultIndex.get(swap.id);
 		if (index !== undefined) swaps.push({ index, frames: swap.frames, retracted: true });
-	}
+	});
 	swaps.sort((a, b) => a.index - b.index);
 	const prompt = plan.systemPrompt ?? plan.retracted.systemPrompt;
 	const promptIndex = prompt ? scan.firstUserIndex : -1;
@@ -469,33 +476,63 @@ function stampCapRetractions(
 	const retractedBy = new Map<number, number>();
 	let images = 0;
 	let next = 0;
-	for (let end = 0; end < original.length; end++) {
-		images += messageImageCount(original[end]);
-		if (prompt && end === promptIndex) images += prompt.frames;
-		while (next < swaps.length && swaps[next].index === end) images += swaps[next++].frames;
-		// Mirrors `planInlineSwaps`: tool results give back a stepped excess, the prompt only the real one.
-		let excess = images - imageLimit;
-		let toFree = excess > 0 ? steppedExcess(excess, imageLimit, evictionStepPercent) : excess;
-		for (let swap = next - 1; swap >= 0 && toFree > 0; swap--) {
-			toFree -= swaps[swap].frames;
-			excess -= swaps[swap].frames;
-			if (swaps[swap].retracted && !retractedBy.has(swaps[swap].index)) retractedBy.set(swaps[swap].index, end);
-		}
-		const promptSent = promptIndex >= 0 && promptIndex <= end;
-		if (excess > 0 && plan.retracted.systemPrompt && promptSent && !retractedBy.has(promptIndex)) {
-			retractedBy.set(promptIndex, end);
-		}
+	{
+		let cursor = 0;
+		const spin4 = (end: number, budget2: number): Break | undefined => {
+			if (!(end < original.length)) return BREAK;
+			images += messageImageCount(original[end]);
+			if (prompt && end === promptIndex) images += prompt.frames;
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(next < swaps.length && swaps[next].index === end)) return BREAK;
+					images += swaps[next++].frames;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			// Mirrors `planInlineSwaps`: tool results give back a stepped excess, the prompt only the real one.
+			let excess = images - imageLimit;
+			let toFree = excess > 0 ? steppedExcess(excess, imageLimit, evictionStepPercent) : excess;
+			{
+				let cursor2 = next - 1;
+				const spin3 = (swap: number, budget4: number): Break | undefined => {
+					if (!(swap >= 0 && toFree > 0)) return BREAK;
+					toFree -= swaps[swap].frames;
+					excess -= swaps[swap].frames;
+					if (swaps[swap].retracted && !retractedBy.has(swaps[swap].index))
+						retractedBy.set(swaps[swap].index, end);
+
+					if (budget4 === 0) {
+						cursor2 = swap - 1;
+						return;
+					}
+					return spin3(swap - 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
+			}
+			const promptSent = promptIndex >= 0 && promptIndex <= end;
+			if (excess > 0 && plan.retracted.systemPrompt && promptSent && !retractedBy.has(promptIndex)) {
+				retractedBy.set(promptIndex, end);
+			}
+
+			if (budget2 === 0) {
+				cursor = end + 1;
+				return;
+			}
+			return spin4(end + 1, budget2 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
 	if (sent) {
-		for (const swap of plan.retracted.toolResults) {
+		each(plan.retracted.toolResults, swap => {
 			const index = toolResultIndex.get(swap.id);
 			if (index !== undefined && sent.forms.get(swap.id)) retractedBy.set(index, original.length - 1);
-		}
+		});
 	}
 
 	let stamped = false;
-	for (const [index, by] of retractedBy) {
-		if (!original.slice(index + 1, by).some(message => message.role === "assistant")) continue;
+	each(retractedBy, ([index, by]) => {
+		if (!original.slice(index + 1, by).some(message => message.role === "assistant")) return;
 		const rewriteAt = original[by].timestamp;
 		const message = messages[index];
 		if (message.role === "toolResult") {
@@ -509,7 +546,7 @@ function stampCapRetractions(
 			};
 			stamped = true;
 		}
-	}
+	});
 	return stamped;
 }
 
@@ -559,14 +596,14 @@ async function buildInlineToolResultCandidate(
 	const blocks: BlockViews = Array.isArray(content) ? (content as BlockViews) : [];
 	const textBlocks: string[] = [];
 	let sourceImageIndex = 0;
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (block.type === "text" && typeof block.text === "string") {
 			textBlocks.push(block.text);
 		} else if (block.type === "image") {
 			sourceImageIndex++;
 			textBlocks.push(`[Source image ${sourceImageIndex} was attached here in the original tool result.]`);
 		}
-	}
+	});
 	const text = textBlocks.join("\n");
 	const textTokens = text.length > 0 ? tokenizer.countTokens(text) : 0;
 	const isError = messageIsError === true;
@@ -621,27 +658,32 @@ async function scanInlineContext(
 	let images = 0;
 	let firstUserIndex = -1;
 	let imagesThroughFirstUser: number | undefined;
-	for (let index = 0; index < messages.length; index++) {
-		const message = messages[index];
-		images += messageImageCount(message);
-		if (message.role === "user" && firstUserIndex < 0) {
-			firstUserIndex = index;
-			imagesThroughFirstUser = images;
-		}
-		if (!renderToolResults || message.role !== "toolResult" || typeof message.toolCallId !== "string") continue;
-		const built = await buildInlineToolResultCandidate(
-			message.toolCallId,
-			message.toolName,
-			message.content,
-			message.isError,
-			message.details,
-			images,
-			tokenizer,
-			shape,
-			imageReadResults,
-		);
-		toolResults.push({ ...built, index });
-	}
+	await iterateAsync(
+		0 as number,
+		index => index < messages.length,
+		index => index + 1,
+		async (index: number) => {
+			const message = messages[index];
+			images += messageImageCount(message);
+			if (message.role === "user" && firstUserIndex < 0) {
+				firstUserIndex = index;
+				imagesThroughFirstUser = images;
+			}
+			if (!renderToolResults || message.role !== "toolResult" || typeof message.toolCallId !== "string") return;
+			const built = await buildInlineToolResultCandidate(
+				message.toolCallId,
+				message.toolName,
+				message.content,
+				message.isError,
+				message.details,
+				images,
+				tokenizer,
+				shape,
+				imageReadResults,
+			);
+			toolResults.push({ ...built, index });
+		},
+	);
 	return {
 		toolResults,
 		totalImages: images,
@@ -767,10 +809,10 @@ export async function estimateInlineSavings(input: {
 	if (options.renderToolResults) {
 		let textTokens = 0;
 		let frames = 0;
-		for (const swap of plan.toolResults) {
+		each(plan.toolResults, swap => {
 			textTokens += swap.textTokens;
 			frames += swap.frames;
-		}
+		});
 		const imageTokens = frames * shape.frameTokenEstimate;
 		const saved = Math.max(0, textTokens - imageTokens);
 		toolResultsEstimate = {
@@ -889,26 +931,26 @@ export class SnapcompactInlineTransformer {
 		let changed = false;
 		const framed = new Set<string>();
 		const savings: Array<{ toolCallId: string; savedTokens: number }> = [];
-		for (const swap of plan.toolResults) {
+		await eachAsync(plan.toolResults, async swap => {
 			const target = targets.get(swap.id);
-			if (!target) continue;
+			if (!target) return;
 			const message = messages[target.index];
-			if (message.role !== "toolResult") continue;
+			if (message.role !== "toolResult") return;
 			const frames = await this.#framesFor(this.#toolCache, swap.id, target.frameText, shape, shapeKey);
-			if (frames.length === 0) continue;
+			if (frames.length === 0) return;
 			markTextFrames(frames);
 			const note = target.read?.note ?? toolResultNote;
 			const content: (TextContent | ImageContent)[] = [{ type: "text", text: note }, ...frames];
 			let sourceImageIndex = 0;
-			for (const block of message.content) {
-				if (block.type !== "image") continue;
+			each(message.content, block => {
+				if (block.type !== "image") return;
 				sourceImageIndex++;
 				content.push({
 					type: "text",
 					text: `[Original source image ${sourceImageIndex}; corresponds to its marker in the compacted text.]`,
 				});
 				content.push(block);
-			}
+			});
 			messages[target.index] = { ...message, content };
 			changed = true;
 			framed.add(swap.id);
@@ -916,14 +958,14 @@ export class SnapcompactInlineTransformer {
 				toolCallId: swap.id,
 				savedTokens: Math.max(0, swap.textTokens - swap.frames * shape.frameTokenEstimate),
 			});
-		}
+		});
 		if (savings.length > 0) this.onToolResultSavings?.(savings, model);
 		if (options.renderToolResults) {
 			// Drop cache entries for tool calls no longer in the context
 			// (compacted away) so the cache stays bounded by live history.
-			for (const key of this.#toolCache.keys()) {
+			each(this.#toolCache.keys(), key => {
 				if (!targets.has(key)) this.#toolCache.delete(key);
-			}
+			});
 		}
 
 		let systemPrompt = context.systemPrompt;
@@ -962,13 +1004,13 @@ export class SnapcompactInlineTransformer {
 
 		if (sent) {
 			// Resend earlier cap retractions' stamps: they are part of the sent prefix.
-			for (const [id, rewriteAt] of sent.stamps) {
+			each(sent.stamps, ([id, rewriteAt]) => {
 				const target = targets.get(id);
 				const message = target && messages[target.index];
-				if (!message || message.role !== "toolResult" || framed.has(id)) continue;
+				if (!message || message.role !== "toolResult" || framed.has(id)) return;
 				messages[target.index] = { ...message, prunedAt: Math.max(message.prunedAt ?? rewriteAt, rewriteAt) };
 				changed = true;
-			}
+			});
 		}
 		if (
 			stampCapRetractions(messages, {
@@ -983,13 +1025,15 @@ export class SnapcompactInlineTransformer {
 			changed = true;
 		}
 		if (sent) {
-			for (const built of scan.toolResults) sent.forms.set(built.candidate.id, framed.has(built.candidate.id));
-			for (const id of sent.forms.keys()) {
+			each(scan.toolResults, built => {
+				sent.forms.set(built.candidate.id, framed.has(built.candidate.id));
+			});
+			each(sent.forms.keys(), id => {
 				if (!targets.has(id)) sent.forms.delete(id);
-			}
-			for (const id of sent.stamps.keys()) {
+			});
+			each(sent.stamps.keys(), id => {
 				if (!targets.has(id) || framed.has(id)) sent.stamps.delete(id);
-			}
+			});
 		}
 
 		if (!changed) return context;

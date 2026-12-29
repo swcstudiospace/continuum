@@ -1,5 +1,6 @@
 import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Resolves the canonical renderer key while retaining the provider's wire name in message history. */
 export function toolRenderName(wireName: string, tool: AgentTool | undefined): string {
@@ -132,10 +133,10 @@ export function jobResults(
 	entries: readonly { readonly type: string; readonly customType?: string; readonly data?: unknown }[],
 ): Map<string, JobResultData> {
 	const recorded = new Map<string, JobResultData>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		const data = jobResultOf(entry);
 		if (data) recorded.set(data.toolCallId, data);
-	}
+	});
 	return recorded;
 }
 

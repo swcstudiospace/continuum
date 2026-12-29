@@ -10,6 +10,7 @@ import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { $env, isCompiledBinary, isRecord, logger, VERSION } from "@oh-my-pi/pi-utils";
 import type { SessionEntry } from "./session-entries";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RuntimeIdentity {
 	/** omp package version. */
@@ -89,8 +90,11 @@ const OPTIONAL_FIELDS = ["commit", "branch", "diff", "label"] as const;
 function stampOf(entry: SessionEntry): RuntimeIdentity | null {
 	const runtime: unknown = entry.runtime;
 	if (!isRecord(runtime) || typeof runtime.version !== "string") return null;
-	for (const field of OPTIONAL_FIELDS) {
-		if (runtime[field] !== undefined && typeof runtime[field] !== "string") return null;
+	{
+		const walked = first(OPTIONAL_FIELDS, (field): Returned<RuntimeIdentity | null> | undefined => {
+			if (runtime[field] !== undefined && typeof runtime[field] !== "string") return returning(null);
+		});
+		if (walked) return walked.value;
 	}
 	return runtime as unknown as RuntimeIdentity;
 }
@@ -101,13 +105,13 @@ function stampOf(entry: SessionEntry): RuntimeIdentity | null {
  */
 export function runtimeIdentityHistory(entries: readonly SessionEntry[]): Array<RuntimeIdentity | null> {
 	const history: Array<RuntimeIdentity | null> = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		const writer = stampOf(entry);
 		const last = history.length > 0 ? history[history.length - 1] : undefined;
 		if (last === undefined || !sameRuntimeIdentity(writer, last)) history.push(writer);
 		// A run that began before its diff was read is listed under the diff it read.
 		else if (last?.diff === UNKNOWN_DIFF && writer?.diff !== UNKNOWN_DIFF) history[history.length - 1] = writer;
-	}
+	});
 	return history;
 }
 

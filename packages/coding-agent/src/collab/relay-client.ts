@@ -16,6 +16,16 @@ import { RelayRetry } from "@oh-my-pi/pi-wire/relay-retry";
 import { open } from "./crypto";
 import type { CollabFrame, EncodedFrame, RelayControlMessage } from "./protocol";
 import { packEnvelope, unpackEnvelope } from "./protocol";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const RELAY_CLOSE_REASONS: Record<number, string> = {
 	4001: "room closed",
@@ -319,16 +329,16 @@ export class CollabSocket {
 	#discardWhere(match: (pending: PendingSend) => boolean): number {
 		if (this.#pendingSends.length === 0) return 0;
 		const keep: PendingSend[] = [];
-		for (const pending of this.#pendingSends) {
+		each(this.#pendingSends, pending => {
 			if (!match(pending)) {
 				keep.push(pending);
-				continue;
+				return;
 			}
 			pending.cancelled = true;
 			pending.onPrepared?.();
 			pending.onPrepared = undefined;
 			pending.frames.return?.(undefined);
-		}
+		});
 		const discarded = this.#pendingSends.length - keep.length;
 		this.#pendingSends = keep;
 		return discarded;
@@ -393,10 +403,17 @@ export class CollabSocket {
 		if (!this.#fits(entry.bytes, true)) {
 			if (entry.advisory) return this.#refuse(entry);
 			this.#discardWhere(pending => pending.advisory);
-			while (!this.#fits(entry.bytes, true)) {
-				if (this.#shedHeaviestPeer()) continue;
-				this.#failOverload();
-				return this.#refuse(entry);
+			{
+				const spin = (budget: number): Returned<boolean> | Break | undefined => {
+					if (this.#fits(entry.bytes, true)) return BREAK;
+					if (this.#shedHeaviestPeer()) return budget === 0 ? undefined : spin(budget - 1);
+					this.#failOverload();
+					return returning(this.#refuse(entry));
+				};
+				{
+					const walked = unfold(() => spin(64));
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
 			}
 		}
 		this.#pendingSends.push(entry);
@@ -418,19 +435,19 @@ export class CollabSocket {
 	#fits(bytes: number, withAdvisories: boolean, without?: (pending: PendingSend) => boolean): boolean {
 		let count = 0;
 		let charged = 0;
-		for (const pending of this.#pendingSends) {
-			if ((!withAdvisories && pending.advisory) || without?.(pending)) continue;
+		each(this.#pendingSends, pending => {
+			if ((!withAdvisories && pending.advisory) || without?.(pending)) return;
 			count++;
 			if (pending !== this.#pendingSends[0]) charged += pending.bytes + PENDING_SEND_OVERHEAD_BYTES;
-		}
+		});
 		return count === 0 || charged + bytes + PENDING_SEND_OVERHEAD_BYTES <= MAX_PENDING_SEND_BYTES;
 	}
 
 	#pendingForPeer(peerId: number, without?: (pending: PendingSend) => boolean): number {
 		let count = 0;
-		for (const pending of this.#pendingSends) {
+		each(this.#pendingSends, pending => {
 			if (pending.targetPeer === peerId && !without?.(pending)) count++;
-		}
+		});
 		return count;
 	}
 
@@ -440,19 +457,19 @@ export class CollabSocket {
 	 */
 	#shedHeaviestPeer(): boolean {
 		const load = new Map<number, number>();
-		for (const pending of this.#pendingSends) {
-			if (pending.targetPeer === 0) continue;
+		each(this.#pendingSends, pending => {
+			if (pending.targetPeer === 0) return;
 			const charge = pending.bytes + PENDING_SEND_OVERHEAD_BYTES;
 			load.set(pending.targetPeer, (load.get(pending.targetPeer) ?? 0) + charge);
-		}
+		});
 		let heaviest = 0;
 		let most = 0;
-		for (const [peerId, amount] of load) {
+		each(load, ([peerId, amount]) => {
 			if (amount > most) {
 				heaviest = peerId;
 				most = amount;
 			}
-		}
+		});
 		if (heaviest === 0) return false;
 		this.#shedPeer(heaviest);
 		return true;
@@ -499,66 +516,72 @@ export class CollabSocket {
 	}
 
 	async #sendPending(generation: number): Promise<void> {
-		while (!this.#closed && generation === this.#sendGeneration) {
-			const pending = this.#pendingSends[0];
-			if (!pending) return;
-			if (pending.lazy) {
-				// Advance before the writability gate: resuming past the last frame
-				// releases the snapshot, which must not wait on the socket buffer.
-				const next = pending.frames.next();
-				if (next.done) {
-					this.#pendingSends.shift();
-					continue;
-				}
-				if (!(await this.#waitForWritable(generation))) return;
-				if (this.#closed || generation !== this.#sendGeneration) return;
-				if (pending.cancelled) continue;
-				const serialized = typeof next.value === "string" ? next.value : JSON.stringify(next.value);
-				const sealed = await sealText(this.#opts.key, serialized);
-				if (this.#closed || generation !== this.#sendGeneration) return;
-				if (pending.cancelled) continue;
-				if ((await this.#sendEnvelope(pending, packEnvelope(pending.targetPeer, sealed), generation)) === "stop") {
+		{
+			const walked1 = await unfoldAsync(async () => {
+				if (!(!this.#closed && generation === this.#sendGeneration)) return BREAK;
+				const pending = this.#pendingSends[0];
+				if (!pending) return returning(undefined);
+				if (pending.lazy) {
+					// Advance before the writability gate: resuming past the last frame
+					// releases the snapshot, which must not wait on the socket buffer.
+					const next = pending.frames.next();
+					if (next.done) {
+						this.#pendingSends.shift();
+						return;
+					}
+					if (!(await this.#waitForWritable(generation))) return returning(undefined);
+					if (this.#closed || generation !== this.#sendGeneration) return returning(undefined);
+					if (pending.cancelled) return;
+					const serialized = typeof next.value === "string" ? next.value : JSON.stringify(next.value);
+					const sealed = await sealText(this.#opts.key, serialized);
+					if (this.#closed || generation !== this.#sendGeneration) return returning(undefined);
+					if (pending.cancelled) return;
+					if (
+						(await this.#sendEnvelope(pending, packEnvelope(pending.targetPeer, sealed), generation)) === "stop"
+					) {
+						return returning(undefined);
+					}
 					return;
 				}
-				continue;
-			}
-			// Regular sends are prepared eagerly so flush() can settle before close()
-			// hands their envelope to the open socket.
-			if (!pending.eager && !(await this.#waitForWritable(generation))) return;
-			if (this.#closed || generation !== this.#sendGeneration) return;
-			if (pending.cancelled) continue;
-			let value = pending.head;
-			pending.head = undefined;
-			if (value === undefined) {
-				const next = pending.frames.next();
-				if (next.done) {
-					pending.onPrepared?.();
-					pending.onPrepared = undefined;
-					this.#pendingSends.shift();
-					continue;
-				}
-				value = next.value;
-			}
-			const serialized = typeof value === "string" ? value : JSON.stringify(value);
-			const sealed = await sealText(this.#opts.key, serialized);
-			if (this.#closed || generation !== this.#sendGeneration) return;
-			if (pending.cancelled) continue;
-			const envelope = packEnvelope(pending.targetPeer, sealed);
-			pending.preparedEnvelope = envelope;
-			pending.onPrepared?.();
-			pending.onPrepared = undefined;
-			const outcome = await this.#sendEnvelope(pending, envelope, generation);
-			if (outcome === "stop") return;
-			if (outcome === "sent") {
-				pending.preparedEnvelope = undefined;
-				if (pending.eager) {
-					this.#pendingSends.shift();
-				} else {
+				// Regular sends are prepared eagerly so flush() can settle before close()
+				// hands their envelope to the open socket.
+				if (!pending.eager && !(await this.#waitForWritable(generation))) return returning(undefined);
+				if (this.#closed || generation !== this.#sendGeneration) return returning(undefined);
+				if (pending.cancelled) return;
+				let value = pending.head;
+				pending.head = undefined;
+				if (value === undefined) {
 					const next = pending.frames.next();
-					if (next.done) this.#pendingSends.shift();
-					else pending.head = next.value;
+					if (next.done) {
+						pending.onPrepared?.();
+						pending.onPrepared = undefined;
+						this.#pendingSends.shift();
+						return;
+					}
+					value = next.value;
 				}
-			}
+				const serialized = typeof value === "string" ? value : JSON.stringify(value);
+				const sealed = await sealText(this.#opts.key, serialized);
+				if (this.#closed || generation !== this.#sendGeneration) return returning(undefined);
+				if (pending.cancelled) return;
+				const envelope = packEnvelope(pending.targetPeer, sealed);
+				pending.preparedEnvelope = envelope;
+				pending.onPrepared?.();
+				pending.onPrepared = undefined;
+				const outcome = await this.#sendEnvelope(pending, envelope, generation);
+				if (outcome === "stop") return returning(undefined);
+				if (outcome === "sent") {
+					pending.preparedEnvelope = undefined;
+					if (pending.eager) {
+						this.#pendingSends.shift();
+					} else {
+						const next = pending.frames.next();
+						if (next.done) this.#pendingSends.shift();
+						else pending.head = next.value;
+					}
+				}
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 
@@ -567,34 +590,50 @@ export class CollabSocket {
 		envelope: Uint8Array,
 		generation: number,
 	): Promise<"sent" | "cancelled" | "stop"> {
-		while (!this.#closed && generation === this.#sendGeneration) {
-			if (pending.cancelled) return "cancelled";
-			const ws = await this.#waitForWritable(generation);
-			if (!ws || this.#closed || generation !== this.#sendGeneration) return "stop";
-			if (pending.cancelled) return "cancelled";
-			if (ws !== this.#ws || !this.#isWritable(ws) || ws.bufferedAmount >= WS_BACKPRESSURE_THRESHOLD) continue;
-			ws.send(envelope);
-			return "sent";
+		if (this.#closed || generation !== this.#sendGeneration) return "stop";
+		if (pending.cancelled) return "cancelled";
+		const ws = await this.#waitForWritable(generation);
+		if (!ws || this.#closed || generation !== this.#sendGeneration) return "stop";
+		if (pending.cancelled) return "cancelled";
+		// The socket changed or filled up again since it was found writable: wait anew.
+		if (ws !== this.#ws || !this.#isWritable(ws) || ws.bufferedAmount >= WS_BACKPRESSURE_THRESHOLD) {
+			return this.#sendEnvelope(pending, envelope, generation);
 		}
-		return "stop";
+		// Returns straight from the send, so the caller retires `preparedEnvelope` before `close()` can resend it.
+		ws.send(envelope);
+		return "sent";
 	}
 
 	async #waitForWritable(generation: number): Promise<WebSocket | undefined> {
 		let threshold = WS_BACKPRESSURE_THRESHOLD;
-		while (!this.#closed && generation === this.#sendGeneration) {
-			const ws = this.#ws;
-			if (this.#isWritable(ws) && !(ws.bufferedAmount >= threshold)) return ws;
-			const wake = Promise.withResolvers<void>();
-			this.#wakeSender = wake.resolve;
-			let timer: NodeJS.Timeout | undefined;
-			if (this.#isWritable(ws)) {
-				threshold = WS_BACKPRESSURE_DRAIN_THRESHOLD;
-				timer = setTimeout(wake.resolve, WS_BACKPRESSURE_DRAIN_RETRY_MS);
-				this.#backpressureDrainTimer = timer;
-			}
-			await wake.promise;
-			if (this.#backpressureDrainTimer === timer) this.#clearBackpressureDrain();
-			if (this.#wakeSender === wake.resolve) this.#wakeSender = undefined;
+		// An already writable socket answers without the drain's extra turns.
+		const current = this.#ws;
+		if (
+			!this.#closed &&
+			generation === this.#sendGeneration &&
+			this.#isWritable(current) &&
+			!(current.bufferedAmount >= threshold)
+		) {
+			return current;
+		}
+		{
+			const walked3 = await unfoldAsync(async (): Promise<Returned<WebSocket | undefined> | Break | undefined> => {
+				if (!(!this.#closed && generation === this.#sendGeneration)) return BREAK;
+				const ws = this.#ws;
+				if (this.#isWritable(ws) && !(ws.bufferedAmount >= threshold)) return returning(ws);
+				const wake = Promise.withResolvers<void>();
+				this.#wakeSender = wake.resolve;
+				let timer: NodeJS.Timeout | undefined;
+				if (this.#isWritable(ws)) {
+					threshold = WS_BACKPRESSURE_DRAIN_THRESHOLD;
+					timer = setTimeout(wake.resolve, WS_BACKPRESSURE_DRAIN_RETRY_MS);
+					this.#backpressureDrainTimer = timer;
+				}
+				await wake.promise;
+				if (this.#backpressureDrainTimer === timer) this.#clearBackpressureDrain();
+				if (this.#wakeSender === wake.resolve) this.#wakeSender = undefined;
+			});
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 		return undefined;
 	}
@@ -611,11 +650,11 @@ export class CollabSocket {
 	/** Revoke unsent frames, including sealing work, before admitting a final frame. */
 	discardPendingSends(): void {
 		this.#sendGeneration++;
-		for (const pending of this.#pendingSends) {
+		each(this.#pendingSends, pending => {
 			pending.cancelled = true;
 			pending.onPrepared?.();
 			pending.frames.return?.(undefined);
-		}
+		});
 		this.#pendingSends.length = 0;
 		this.#sending = false;
 		this.#preparing.clear();
@@ -664,7 +703,9 @@ export class CollabSocket {
 				// prepared envelope (typically a final `bye`) enters the socket buffer
 				// ahead of the close frame.
 				if (ws.readyState === WebSocket.OPEN) {
-					for (const envelope of prepared) ws.send(envelope);
+					each(prepared, envelope => {
+						ws.send(envelope);
+					});
 				}
 				ws.close(1000);
 			} catch {
@@ -871,9 +912,12 @@ export class CollabSocket {
 	/** Forget the oldest *settled* retirements past the cap; insertion order is Map order. */
 	#trimRetired(): void {
 		if (this.#retiredPeers.size <= MAX_RETIRED_PEERS) return;
-		for (const [peer, settled] of this.#retiredPeers) {
-			if (this.#retiredPeers.size <= MAX_RETIRED_PEERS) return;
-			if (settled) this.#retiredPeers.delete(peer);
+		{
+			const walked4 = first(this.#retiredPeers, ([peer, settled]) => {
+				if (this.#retiredPeers.size <= MAX_RETIRED_PEERS) return returning(undefined);
+				if (settled) this.#retiredPeers.delete(peer);
+			});
+			if (walked4) return walked4.value;
 		}
 	}
 

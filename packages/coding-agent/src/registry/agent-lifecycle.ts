@@ -37,6 +37,7 @@ import {
 	type RegistryEvent,
 } from "./agent-registry";
 import { getAgentTombstonePath } from "./agent-tombstone";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `wait` aborts at the lifecycle's teardown deadline: a revive still running then stops holding a subagent worker. */
 export type AgentReviver = (expected: AgentRef, wait?: AbortSignal) => Promise<AgentSessionHandle>;
@@ -245,9 +246,9 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 	#retire(): void {
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
-		for (const adopted of this.#adopted.values()) {
+		each(this.#adopted.values(), adopted => {
 			clearTimeout(adopted.timer);
-		}
+		});
 		this.#adopted.clear();
 		this.#revivals.clear();
 		this.#reopens.clear();
@@ -957,17 +958,29 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		const cap = this.#maxIdleAgents;
 		if (cap <= 0 || this.#adopted.size <= cap) return;
 		const idle: [id: string, adopted: AdoptedAgent][] = [];
-		for (const entry of this.#adopted) {
+		each(this.#adopted, entry => {
 			const [id, adopted] = entry;
 			const ref = adopted.ref;
-			if (ref.status !== "idle" || !ref.session || ref.session.ircWakesPending) continue;
-			if (this.#parks.has(id) || this.#registry.get(id) !== ref) continue;
+			if (ref.status !== "idle" || !ref.session || ref.session.ircWakesPending) return;
+			if (this.#parks.has(id) || this.#registry.get(id) !== ref) return;
 			idle.push(entry);
-		}
+		});
 		const excess = idle.length - cap;
 		if (excess <= 0) return;
 		idle.sort((a, b) => a[1].idleSince - b[1].idleSince);
-		for (let i = 0; i < excess; i++) void this.park(idle[i][0]);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < excess)) return BREAK;
+				void this.park(idle[i][0]);
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	}
 }
 

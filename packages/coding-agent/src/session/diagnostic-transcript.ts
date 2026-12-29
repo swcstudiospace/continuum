@@ -3,6 +3,7 @@ import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { $env, getSessionsDir, pathIsWithin, workerHostEntry } from "@oh-my-pi/pi-utils";
 import { textWithoutThinking } from "@oh-my-pi/snapcompact";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE } from "./messages";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** True for a recorded session inspected by an SDK script running as an agent tool, not the user's CLI. */
 export function isToolArchive(file: string | undefined): boolean {
@@ -31,7 +32,7 @@ export function diagnosticTranscriptMessage(message: AgentMessage): AgentMessage
 	}
 	if (message.role !== "assistant") return message;
 	const content: AssistantMessage["content"] = [];
-	for (const block of message.content) {
+	each(message.content, block => {
 		switch (block.type) {
 			case "thinking":
 				if (block.narration) content.push({ type: "text", text: block.thinking });
@@ -58,7 +59,7 @@ export function diagnosticTranscriptMessage(message: AgentMessage): AgentMessage
 				content.push(block);
 				break;
 		}
-	}
+	});
 	return {
 		role: "assistant",
 		content,

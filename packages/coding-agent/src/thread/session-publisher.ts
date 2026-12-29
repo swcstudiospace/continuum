@@ -89,6 +89,16 @@ import {
 	toWireData,
 	type WireSessionEvent,
 } from "./session-mirror";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cadence of the mirrored request's counters; milestones push immediately. */
 const REQUEST_TICK_MS = 1_000;
@@ -153,7 +163,12 @@ function queuedEntry(message: AgentMessage): SessionQueuedEntry {
 
 /** Queued message published under `id`, if `messages` hold it. */
 function findQueuedMessage(messages: Iterable<AgentMessage>, id: string): AgentMessage | undefined {
-	for (const message of messages) if (publishedQueuedMessageId(message) === id) return message;
+	{
+		const walked = first(messages, (message): Returned<AgentMessage | undefined> | undefined => {
+			if (publishedQueuedMessageId(message) === id) return returning(message);
+		});
+		if (walked) return walked.value;
+	}
 	return undefined;
 }
 
@@ -173,7 +188,22 @@ interface ViewSources {
 function sameItems(a: readonly unknown[] | null, b: readonly unknown[] | null): boolean {
 	if (a === b) return true;
 	if (!a || !b || a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i] !== b[i]) return returning(false);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
+	}
 	return true;
 }
 
@@ -181,9 +211,15 @@ function sameItems(a: readonly unknown[] | null, b: readonly unknown[] | null): 
 function settingsSource(settings: Settings): SessionSettingsSource {
 	const layers: OverlayLayers[] = [];
 	let current: Settings | undefined = settings;
-	while (current && !isRpcProxy(current)) {
-		layers.push(current.overlayLayers());
-		current = current.overlayParent();
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(current && !isRpcProxy(current))) return BREAK;
+			layers.push(current.overlayLayers());
+			current = current.overlayParent();
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	layers.reverse();
 	return { base: current ?? null, layers };
@@ -255,10 +291,10 @@ export class SessionPublisher {
 		this.#gate = {
 			claim: (_queue, candidates) => this.#claimQueued(candidates),
 			release: messages => {
-				for (const message of messages) {
+				each(messages, message => {
 					Reflect.deleteProperty(message, kQueuedMessageId);
 					Reflect.deleteProperty(message, kQueuedMessageClaimed);
-				}
+				});
 			},
 		};
 		session.agent.queuedMessageGate = this.#gate;
@@ -282,12 +318,12 @@ export class SessionPublisher {
 			const next = captureSessionState(this.session);
 			const patch: Partial<PublishedSessionState> = {};
 			let changed = false;
-			for (const field in next) {
-				if (!isStateField(field, next)) continue;
-				if (Bun.deepEquals(next[field], this.#state[field])) continue;
+			each(forInKeys(next), field => {
+				if (!isStateField(field, next)) return;
+				if (Bun.deepEquals(next[field], this.#state[field])) return;
 				copyField(patch, next, field);
 				changed = true;
-			}
+			});
 			this.#state = next;
 			if (changed) this.#bridge.remote.notify("patch", this.#key, patch);
 			if (this.#watched) this.#publishView();
@@ -513,21 +549,60 @@ export class SessionPublisher {
 	#claimQueued(candidates: readonly AgentMessage[]): AgentMessage[] {
 		if (this.#closed) return [];
 		const ids: string[] = [];
-		for (const message of candidates) {
+		each(candidates, message => {
 			const id = publishedQueuedMessageId(message);
 			if (id !== undefined) ids.push(id);
-		}
+		});
 		if (ids.length > 0) this.#flushStreamEvents();
 		const restored = new Set(ids.length > 0 ? this.#bridge.remote.callSync("claimQueued", this.#key, ids) : []);
 		const dropped = new Set<AgentMessage>();
-		for (let i = 0; i < candidates.length && restored.size > 0; i++) {
-			const id = publishedQueuedMessageId(candidates[i]);
-			if (id === undefined || !restored.has(id)) continue;
-			let start = i;
-			while (start > 0 && isHiddenUserCompanion(candidates[start - 1])) start--;
-			for (let j = start; j <= i; j++) dropped.add(candidates[j]);
+		{
+			let cursor2 = 0;
+			const spin5 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < candidates.length && restored.size > 0)) return BREAK;
+				{
+					const id = publishedQueuedMessageId(candidates[i]);
+					if (id === undefined || !restored.has(id)) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget3 - 1);
+					}
+					let start = i;
+					{
+						const spin3 = (budget4: number): Break | undefined => {
+							if (!(start > 0 && isHiddenUserCompanion(candidates[start - 1]))) return BREAK;
+							start--;
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+					{
+						let cursor3 = start;
+						const spin4 = (j: number, budget5: number): Break | undefined => {
+							if (!(j <= i)) return BREAK;
+							dropped.add(candidates[j]);
+							if (budget5 === 0) {
+								cursor3 = j + 1;
+								return;
+							}
+							return spin4(j + 1, budget5 - 1);
+						};
+						unfold(() => spin4(cursor3, 64));
+					}
+				}
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget3 - 1);
+			};
+			unfold(() => spin5(cursor2, 64));
 		}
-		for (const message of candidates) if (!dropped.has(message)) Reflect.set(message, kQueuedMessageClaimed, true);
+		each(candidates, message => {
+			if (!dropped.has(message)) Reflect.set(message, kQueuedMessageClaimed, true);
+		});
 		return [...dropped];
 	}
 
@@ -570,7 +645,9 @@ export class SessionPublisher {
 		this.#publishedSource = current;
 		if (extends_) {
 			const added = current.slice(published.length);
-			for (const message of added) published.push(message);
+			each(added, message => {
+				published.push(message);
+			});
 			notifyWire(this.#bridge.remote, "messages", this.#key, { kind: "append", messages: toWireData(added) });
 			return;
 		}
@@ -606,7 +683,9 @@ export class SessionPublisher {
 		this.#entriesRevision = revision;
 		if (extends_) {
 			const added = current.slice(published.length);
-			for (const entry of added) published.push(entry);
+			each(added, entry => {
+				published.push(entry);
+			});
 			return { kind: "append", entries: toWireData(added) };
 		}
 		this.#entries = [...current];
@@ -627,17 +706,17 @@ export class SessionPublisher {
 		}
 		const patch: Partial<SessionViewState> = {};
 		let changed = false;
-		for (const field in next) {
-			if (!isViewField(field, next)) continue;
+		each(forInKeys(next), field => {
+			if (!isViewField(field, next)) return;
 			const same =
 				field === "settings"
 					? next.settings.base === previous.settings.base &&
 						Bun.deepEquals(next.settings.layers, previous.settings.layers)
 					: Bun.deepEquals(next[field], previous[field]);
-			if (same) continue;
+			if (same) return;
 			copyViewField(patch, next, field);
 			changed = true;
-		}
+		});
 		if (changed) this.#bridge.remote.notify("viewPatch", this.#key, patch);
 	}
 

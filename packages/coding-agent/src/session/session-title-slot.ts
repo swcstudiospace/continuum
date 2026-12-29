@@ -4,6 +4,7 @@ import {
 	type SessionTitleSlotEntry,
 	type SessionTitleSource,
 } from "./session-entries";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const utf8Encoder = new TextEncoder();
 
@@ -44,15 +45,21 @@ function truncateTitleForSlot(title: string, source: SessionTitleSource | undefi
 	let high = codePoints.length;
 	let best = "";
 
-	while (low <= high) {
-		const mid = (low + high) >>> 1;
-		const candidate = codePoints.slice(0, mid).join("");
-		if (byteLength(titleSlotLine(candidate, source, updatedAt, "")) <= SESSION_TITLE_SLOT_BYTES) {
-			best = candidate;
-			low = mid + 1;
-		} else {
-			high = mid - 1;
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(low <= high)) return BREAK;
+			const mid = (low + high) >>> 1;
+			const candidate = codePoints.slice(0, mid).join("");
+			if (byteLength(titleSlotLine(candidate, source, updatedAt, "")) <= SESSION_TITLE_SLOT_BYTES) {
+				best = candidate;
+				low = mid + 1;
+			} else {
+				high = mid - 1;
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return best;

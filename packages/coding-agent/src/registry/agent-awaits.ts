@@ -11,6 +11,8 @@
  * waits for the user's answer (`ask`, a tool approval) holds on it. No agent id
  * can take this value.
  */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const USER_AWAIT_ID = "@user";
 
 interface AwaitHold {
@@ -134,36 +136,42 @@ export class AgentAwaits implements AgentAwaitsApi {
 	 */
 	#waiters(target: string, stands: (hold: AwaitHold, waiter: string) => boolean): Map<string, AwaitWaiter> {
 		const blocked = new Map<string, AwaitHold[]>();
-		for (const [waiter, holds] of this.#holds) {
+		each(this.#holds, ([waiter, holds]) => {
 			if (waiter !== target)
 				blocked.set(
 					waiter,
 					[...holds].filter(hold => stands(hold, waiter)),
 				);
-		}
+		});
 		// Drop the holds with a way out and the agents left without one; each agent dropped may be another's way out.
 		let size: number;
-		do {
-			size = blocked.size;
-			for (const [waiter, holds] of blocked) {
-				const left = holds.filter(({ awaited }) => awaited.every(id => id === target || blocked.has(id)));
-				if (left.length > 0) blocked.set(waiter, left);
-				else blocked.delete(waiter);
-			}
-		} while (blocked.size < size);
+		{
+			const spin = (budget: number): Break | undefined => {
+				size = blocked.size;
+				each(blocked, ([waiter, holds]) => {
+					const left = holds.filter(({ awaited }) => awaited.every(id => id === target || blocked.has(id)));
+					if (left.length > 0) blocked.set(waiter, left);
+					else blocked.delete(waiter);
+				});
+
+				if (!(blocked.size < size)) return BREAK;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		// Walk outward from `target`. Agents it never reaches block only each other: it cannot free them.
 		const waiters = new Map<string, AwaitWaiter>();
 		const reached = [target];
-		for (const id of reached) {
+		each(reached, id => {
 			const via = id === target ? [] : [id, ...waiters.get(id)!.via];
-			for (const [waiter, holds] of blocked) {
+			each(blocked, ([waiter, holds]) => {
 				const hold = holds.find(({ awaited }) => awaited.includes(id));
-				if (!hold) continue;
+				if (!hold) return;
 				blocked.delete(waiter);
 				waiters.set(waiter, { waiter, since: hold.since, via });
 				reached.push(waiter);
-			}
-		}
+			});
+		});
 		return waiters;
 	}
 
@@ -173,12 +181,12 @@ export class AgentAwaits implements AgentAwaitsApi {
 	}
 
 	#emit(): void {
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener();
 			} catch {
 				// listeners must not break the dispatch loop
 			}
-		}
+		});
 	}
 }

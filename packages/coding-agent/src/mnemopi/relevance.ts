@@ -3,6 +3,7 @@ import { stripRetentionProtocolMarkers } from "../hindsight/content";
 import type { ChainJudge } from "../judgment";
 import questionFile from "../prompts/judge/memory-relevance.json" with { type: "json" };
 import guidance from "./relevance-guide.md" with { type: "text" };
+import { BREAK, each, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const QUESTION = judgeQuestions(questionFile).relevance;
 
@@ -31,11 +32,11 @@ export async function filterRelevantMemories<T extends { content: string }>(
 	if (!task.trim() || candidates.length === 0) return [];
 	const state: Record<string, string> = { guidance, task };
 	const questions: Record<string, ChoiceQuestion> = {};
-	for (const [index, candidate] of candidates.entries()) {
+	each(candidates.entries(), ([index, candidate]) => {
 		const key = `candidate_${index}`;
 		state[key] = stripRetentionProtocolMarkers(candidate.content) || candidate.content;
 		questions[key] = renderQuestion(QUESTION, { candidate: key });
-	}
+	});
 	const timeout = AbortSignal.timeout(timeoutMs);
 	// Requests stop at the deadline; the chain itself only stops for the caller, so the answers an
 	// on-device judge gave before the deadline survive it.
@@ -46,8 +47,8 @@ export async function filterRelevantMemories<T extends { content: string }>(
 			if (kind !== "local") return (await candidate.judge({ state, questions }, request)).answers;
 			// An on-device model answers a few tokens per request, so it gets one question at a time.
 			const answered: Record<string, AnswerFor<ChoiceQuestion>> = {};
-			for (const key of Object.keys(questions)) {
-				if (timeout.aborted) break;
+			await firstAsync(Object.keys(questions), async key => {
+				if (timeout.aborted) return BREAK;
 				try {
 					const result = await candidate.judge(
 						{ state: { guidance, task, [key]: state[key] }, questions: { [key]: questions[key] } },
@@ -55,10 +56,10 @@ export async function filterRelevantMemories<T extends { content: string }>(
 					);
 					answered[key] = result.answers[key];
 				} catch (error) {
-					if (timeout.aborted && !signal?.aborted) break;
+					if (timeout.aborted && !signal?.aborted) return BREAK;
 					throw error;
 				}
-			}
+			});
 			return answered;
 		},
 		{ signal },

@@ -10,6 +10,7 @@ import { AgentRegistry } from "../registry/agent-registry";
 import { nativeShellStreams } from "../tools/shell-steps";
 import type { JobWidgetEntry } from "../tools/details/job-widget";
 import type { AsyncJobInspection, AsyncJobSnapshot, AsyncJobSnapshotItem, AsyncJobTree } from "./agent-session-types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The public summary of `job` (see {@link AsyncJobSnapshotItem}); its caption shows only while widgets are on. */
 function jobSnapshotItem(job: AsyncJob, widgets: JobWidgetRegistry | undefined): AsyncJobSnapshotItem {
@@ -57,22 +58,22 @@ export function runningJobWidgets(manager: AsyncJobManagerApi, agentId: string |
 	const widgets = manager.widgets;
 	if (!widgets) return [];
 	const entries: JobWidgetEntry[] = [];
-	for (const job of manager.getRunningJobs(agentId ? { ownerId: agentId } : undefined)) {
+	each(manager.getRunningJobs(agentId ? { ownerId: agentId } : undefined), job => {
 		const view = widgets.view(job);
 		if (view) entries.push({ id: job.id, type: job.type, view });
-	}
+	});
 	return entries;
 }
 
 /** Each agent's parent: the registry's link, else the owner of the task job that runs it. */
 function jobTreeParents(manager: AsyncJobManagerApi): Map<string, string> {
 	const parents = new Map<string, string>();
-	for (const job of [...manager.getRunningJobs(), ...manager.getRecentJobs(Number.POSITIVE_INFINITY)]) {
+	each([...manager.getRunningJobs(), ...manager.getRecentJobs(Number.POSITIVE_INFINITY)], job => {
 		if (job.agentId !== undefined && job.ownerId !== undefined) parents.set(job.agentId, job.ownerId);
-	}
-	for (const ref of AgentRegistry.global().list()) {
+	});
+	each(AgentRegistry.global().list(), ref => {
 		if (ref.parentId !== undefined) parents.set(ref.id, ref.parentId);
-	}
+	});
 	return parents;
 }
 
@@ -80,9 +81,20 @@ function jobTreeParents(manager: AsyncJobManagerApi): Map<string, string> {
 function inJobTree(job: AsyncJob, rootId: string | undefined, parents: ReadonlyMap<string, string>): boolean {
 	if (!rootId) return true;
 	const seen = new Set<string>();
-	for (let id = job.ownerId; id !== undefined && !seen.has(id); id = parents.get(id)) {
-		if (id === rootId) return true;
-		seen.add(id);
+	{
+		let id = job.ownerId;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(id !== undefined && !seen.has(id))) return BREAK;
+			if (id === rootId) return returning(true);
+			seen.add(id);
+
+			id = parents.get(id);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -106,11 +118,19 @@ export function asyncJobTree(
 		.filter(job => inJobTree(job, rootId, parents))
 		.slice(0, options?.recentLimit ?? 10);
 	const agents = new Map<string, { id: string; parentId?: string }>();
-	for (const job of [...running, ...recent]) {
-		for (let id = job.ownerId; id !== undefined && id !== rootId && !agents.has(id); id = parents.get(id)) {
-			agents.set(id, { id, parentId: parents.get(id) });
+	each([...running, ...recent], job => {
+		{
+			let id = job.ownerId;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(id !== undefined && id !== rootId && !agents.has(id))) return BREAK;
+				agents.set(id, { id, parentId: parents.get(id) });
+
+				id = parents.get(id);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
-	}
+	});
 	return {
 		running: running.map(job => jobSnapshotItem(job, manager.widgets)),
 		recent: recent.map(job => jobSnapshotItem(job, manager.widgets)),
@@ -124,9 +144,9 @@ export function requestJobTreeCaptions(manager: AsyncJobManagerApi, rootId: stri
 	const widgets = manager.widgets;
 	if (!widgets) return;
 	const parents = jobTreeParents(manager);
-	for (const job of manager.getRunningJobs()) {
+	each(manager.getRunningJobs(), job => {
 		if (inJobTree(job, rootId, parents)) widgets.requestCaption(job);
-	}
+	});
 }
 
 /**

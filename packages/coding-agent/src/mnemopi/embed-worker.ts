@@ -15,6 +15,7 @@ import { claimWorkerStdout, type WorkerStdout } from "../daemon/modules/speech-f
 import { startParentWatchdog } from "../subprocess/parent-watchdog";
 import { lineReader } from "../utils/line-reader";
 import type { MnemopiEmbedModelId, MnemopiEmbedWorkerInbound, MnemopiEmbedWorkerOutbound } from "./embed-protocol";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The reply channel, claimed when the worker starts. */
 let stdout: WorkerStdout | undefined;
@@ -77,9 +78,11 @@ async function handleEmbed(message: Extract<MnemopiEmbedWorkerInbound, { type: "
 		const { instance } = await ensureLoaded(message.model, message.cacheDir);
 		const vectors: number[][] = [];
 		const batches = instance.embed([...message.texts], message.batchSize);
-		for await (const batch of batches) {
-			for (const row of batch) vectors.push(row);
-		}
+		await forAwait(batches, async batch => {
+			each(batch, row => {
+				vectors.push(row);
+			});
+		});
 		send({ type: "vectors", id: message.id, vectors });
 	} catch (error) {
 		send({
@@ -129,7 +132,9 @@ export async function startMnemopiEmbedWorker(): Promise<void> {
 				break;
 		}
 	});
-	for await (const chunk of Bun.stdin.stream()) feed(chunk);
+	await forAwait(Bun.stdin.stream(), async chunk => {
+		feed(chunk);
+	});
 	// The daemon went away: die without running the onnxruntime finalizer.
 	process.kill(process.pid, "SIGKILL");
 }

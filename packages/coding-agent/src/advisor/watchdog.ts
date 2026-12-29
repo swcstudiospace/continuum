@@ -8,6 +8,7 @@ import contextFilesTemplate from "../prompts/advisor/context-files.md" with { ty
 import memoryContextTemplate from "../prompts/advisor/memory-context.md" with { type: "text" };
 import type { ActiveRepoContext } from "../modes/view-model/status-line/host";
 import { normalizePromptPath } from "../utils/prompt-path";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export function formatActiveRepoWatchdogPrompt(activeRepoContext: ActiveRepoContext): string {
 	return prompt
@@ -82,28 +83,34 @@ export async function collectConfigCandidates(
 
 	// 1. User level: ~/.omp/<F> (or active profile agent dir)
 	if (resolvedAgentDir) {
-		for (const filename of filenames) {
+		each(filenames, filename => {
 			const userPath = path.resolve(resolvedAgentDir, filename);
 			candidates.add(userPath);
 			userPaths.add(userPath);
-		}
+		});
 	}
 
 	// 2. Project levels (both standalone and native config .omp/): walk up from cwd to repoRoot / home
 	let current = cwd;
-	while (isProjectTrusted()) {
-		for (const filename of filenames) {
-			candidates.add(path.resolve(current, ".omp", filename));
-			candidates.add(path.resolve(current, filename));
-		}
-		if (current === (repoRoot ?? home)) break;
-		const parent = path.dirname(current);
-		if (parent === current) break;
-		current = parent;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!isProjectTrusted()) return BREAK;
+			each(filenames, filename => {
+				candidates.add(path.resolve(current, ".omp", filename));
+				candidates.add(path.resolve(current, filename));
+			});
+			if (current === (repoRoot ?? home)) return BREAK;
+			const parent = path.dirname(current);
+			if (parent === current) return BREAK;
+			current = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	const items: ConfigCandidate[] = [];
-	for (const candidate of candidates) {
+	await eachAsync(candidates, async candidate => {
 		try {
 			const content = await Bun.file(candidate).text();
 			const parent = path.dirname(candidate);
@@ -121,7 +128,7 @@ export async function collectConfigCandidates(
 				logger.warn("Failed to read config candidate", { path: candidate, error: String(err) });
 			}
 		}
-	}
+	});
 
 	// User level first, then project levels sorted by depth descending — ancestor
 	// directories first, the leaf (depth 0) last/most prominent.
@@ -140,9 +147,9 @@ export async function collectConfigCandidates(
 export async function discoverWatchdogFiles(cwd: string, agentDir?: string): Promise<string[]> {
 	const items = await collectConfigCandidates(cwd, agentDir, ["WATCHDOG.md"]);
 	const blocks: string[] = [];
-	for (const item of items) {
+	await eachAsync(items, async item => {
 		const expanded = await expandAtImports(item.content, item.path);
 		blocks.push(`Especially pay attention to:\n<attention>\n${expanded}\n</attention>`);
-	}
+	});
 	return blocks;
 }

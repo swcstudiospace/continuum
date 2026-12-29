@@ -37,6 +37,7 @@ import { configureProviderMaxInFlightRequests } from "@oh-my-pi/pi-ai/stream";
 import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
 import { formatKeyHint } from "../ui/keys/hints";
 import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMPTY_NUMBER_RECORD: Record<string, number> = {};
 const EMPTY_STRING_ARRAYS_RECORD: Record<string, string[]> = {};
@@ -218,10 +219,10 @@ function isPositiveLimit(limit: unknown): limit is number {
 export function normalizeProviderMaxInFlightRequests(value: unknown): Record<string, number> {
 	const normalized: Record<string, number> = {};
 	if (!isRecord(value)) return normalized;
-	for (const provider in value) {
+	each(forInKeys(value), provider => {
 		const limit = value[provider];
 		if (isPositiveLimit(limit)) normalized[provider] = Math.max(1, Math.floor(limit));
-	}
+	});
 	return normalized;
 }
 
@@ -233,7 +234,9 @@ export function normalizeProviderMaxInFlightRequests(value: unknown): Record<str
 export function validateProviderMaxInFlightRequests(value: unknown): Record<string, number> {
 	if (isRecord(value)) {
 		const invalidProviders: string[] = [];
-		for (const provider in value) if (!isPositiveLimit(value[provider])) invalidProviders.push(provider);
+		each(forInKeys(value), provider => {
+			if (!isPositiveLimit(value[provider])) invalidProviders.push(provider);
+		});
 		if (invalidProviders.length > 0) {
 			throw new Error(`Provider request limits must be positive numbers: ${invalidProviders.join(", ")}`);
 		}
@@ -510,10 +513,10 @@ export function validateSystemPromptTemplates(value: unknown): Record<string, st
 	if (!isRecord(value)) return EMPTY_STRING_RECORD;
 	const blankPatterns: string[] = [];
 	const invalidPaths: string[] = [];
-	for (const pattern in value) {
+	each(forInKeys(value), pattern => {
 		if (!pattern.trim()) blankPatterns.push(JSON.stringify(pattern));
 		else if (!isUserTemplatePath(value[pattern])) invalidPaths.push(pattern);
-	}
+	});
 	const problems: string[] = [];
 	if (blankPatterns.length > 0) {
 		problems.push(
@@ -1875,9 +1878,9 @@ export type ResetWindowModes = Partial<Record<ResetWindow, ResetAutoRedeemMode>>
 /** The current consent of every saved-reset window `provider` has. */
 export function resetWindowModes(provider: "openai-codex" | "anthropic", scope: ScopeLike): ResetWindowModes {
 	const modes: ResetWindowModes = {};
-	for (const [window, setting] of Object.entries(resetWindowSettings[provider])) {
+	each(Object.entries(resetWindowSettings[provider]), ([window, setting]) => {
 		modes[window as ResetWindow] = setting.get(scope);
-	}
+	});
 	return modes;
 }
 

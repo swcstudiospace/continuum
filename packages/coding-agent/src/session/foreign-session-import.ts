@@ -5,6 +5,7 @@ import type * as CodexStore from "./codex-session-store";
 import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./foreign-session-store";
 import type { SessionInfo } from "./session-listing";
 import type { SessionManager } from "./session-manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Construct the importer for a supported foreign session source. */
 export function createForeignSessionStore(source: ForeignSessionSource): ForeignSessionStore {
@@ -46,7 +47,7 @@ export function foreignSessionListings(sessions: readonly ForeignSessionInfo[], 
 	const inFolder = new Map<string, boolean>();
 	const folder: SessionInfo[] = [];
 	const all: SessionInfo[] = [];
-	for (const info of sessions) {
+	each(sessions, info => {
 		const firstMessage = info.firstMessage ?? "(no messages)";
 		const row: SessionInfo = {
 			path: info.path,
@@ -67,7 +68,7 @@ export function foreignSessionListings(sessions: readonly ForeignSessionInfo[], 
 			inFolder.set(info.cwd, local);
 		}
 		if (local) folder.push(row);
-	}
+	});
 	return { folder, all };
 }
 

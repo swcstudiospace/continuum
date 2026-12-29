@@ -1,5 +1,6 @@
 import { singleLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
 import { isUserRequestEntry, textContent } from "./transcript/transcript-entry";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Characters of a prompt or reply the conversation tree keeps: enough to tell sibling branches apart. */
 export const CONVERSATION_EXCERPT_CHARS = 240;
@@ -138,42 +139,76 @@ function walkEntryTree(roots: readonly SessionTreeLike[], currentLeafId: string 
 	const entryOf = new Map<string, ConversationEntry>();
 	const order: SessionTreeLike[] = [];
 	const unvisited = roots.map(root => ({ node: root, parent: null as string | null }));
-	for (let next = unvisited.pop(); next; next = unvisited.pop()) {
-		const { node, parent } = next;
-		parentOf.set(node.entry.id, parent);
-		entryOf.set(node.entry.id, node.entry);
-		order.push(node);
-		for (let index = node.children.length - 1; index >= 0; index--)
-			unvisited.push({ node: node.children[index]!, parent: node.entry.id });
+	{
+		let next = unvisited.pop();
+		const spin2 = (budget: number): Break | undefined => {
+			if (!next) return BREAK;
+			{
+				const { node, parent } = next;
+				parentOf.set(node.entry.id, parent);
+				entryOf.set(node.entry.id, node.entry);
+				order.push(node);
+				{
+					let cursor = node.children.length - 1;
+					const spin = (index: number, budget2: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						unvisited.push({ node: node.children[index]!, parent: node.entry.id });
+						if (budget2 === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+			}
+			next = unvisited.pop();
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	// Children before parents: an entry carries the conversation on when it is not bookkeeping, is the current
 	// leaf, or has such an entry under it. Bookkeeping journaled off the branch (usage records, extension state)
 	// ends no branch of its own.
 	const live = new Set<SessionTreeLike>();
-	for (let index = order.length - 1; index >= 0; index--) {
-		const node = order[index]!;
-		if (
-			!BOOKKEEPING_ENTRIES[node.entry.type] ||
-			node.entry.id === currentLeafId ||
-			node.children.some(child => live.has(child))
-		)
-			live.add(node);
+	{
+		let cursor2 = order.length - 1;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const node = order[index]!;
+			if (
+				!BOOKKEEPING_ENTRIES[node.entry.type] ||
+				node.entry.id === currentLeafId ||
+				node.children.some(child => live.has(child))
+			)
+				live.add(node);
+
+			if (budget3 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin3(index - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	const leaves: string[] = [];
-	for (const node of order) {
-		if (!live.has(node) || node.children.some(child => live.has(child))) continue;
+	each(order, node => {
+		if (!live.has(node) || node.children.some(child => live.has(child))) return;
 		// Down the bookkeeping the branch left on itself (newest first), so switching back restores it. Entries
 		// journaled off the branch record the leaf they left in place (`activeLeafId`). The current leaf stays put.
 		let end = node;
-		if (node.entry.id !== currentLeafId)
-			for (
-				let tail = end.children.findLast(child => child.entry.activeLeafId === undefined);
-				tail;
-				tail = end.children.findLast(child => child.entry.activeLeafId === undefined)
-			)
+		if (node.entry.id !== currentLeafId) {
+			let tail = end.children.findLast(child => child.entry.activeLeafId === undefined);
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!tail) return BREAK;
 				end = tail;
+				tail = end.children.findLast(child => child.entry.activeLeafId === undefined);
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		leaves.push(end.entry.id);
-	}
+	});
 	return { parentOf, entryOf, leaves };
 }
 
@@ -189,9 +224,18 @@ export function sessionLeafCounts(
 	if (currentLeafId !== null && parentOf.has(currentLeafId) && !leaves.includes(currentLeafId))
 		leaves.push(currentLeafId);
 	const counts = new Map<string, number>();
-	for (const leaf of leaves)
-		for (let id: string | null | undefined = leaf; id; id = parentOf.get(id))
-			counts.set(id, (counts.get(id) ?? 0) + 1);
+	each(leaves, leaf => {
+		{
+			let id: string | null | undefined = leaf;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!id) return BREAK;
+				counts.set(id, (counts.get(id) ?? 0) + 1);
+				id = parentOf.get(id);
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
+	});
 	return counts;
 }
 
@@ -204,15 +248,32 @@ export function sessionConversationPaths(
 	if (currentLeafId !== null && entryOf.has(currentLeafId) && !leaves.includes(currentLeafId))
 		leaves.push(currentLeafId);
 	const current = new Set<string>();
-	for (let id: string | null | undefined = currentLeafId; id; id = parentOf.get(id)) current.add(id);
+	{
+		let id: string | null | undefined = currentLeafId;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!id) return BREAK;
+			current.add(id);
+			id = parentOf.get(id);
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	leaves.sort((a, b) => Number(current.has(b)) - Number(current.has(a)));
 	const steps = new Map<string, ConversationStep>();
 	return leaves.map(leaf => {
 		const path: ConversationStep[] = [];
-		for (let id: string | null | undefined = leaf; id; id = parentOf.get(id)) {
-			let step = steps.get(id);
-			if (!step) steps.set(id, (step = conversationStep(entryOf.get(id)!)));
-			path.push(step);
+		{
+			let id: string | null | undefined = leaf;
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!id) return BREAK;
+				let step = steps.get(id);
+				if (!step) steps.set(id, (step = conversationStep(entryOf.get(id)!)));
+				path.push(step);
+
+				id = parentOf.get(id);
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 		return { key: leaf, steps: path.reverse() };
 	});
@@ -236,13 +297,13 @@ export function buildConversationTree(paths: readonly ConversationPath[]): Conve
 	const nodes = new Map<string, TreeNode>();
 	const roots: string[] = [];
 	const empty: string[] = [];
-	for (const path of paths) {
+	each(paths, path => {
 		if (path.steps.length === 0) {
 			empty.push(path.key);
-			continue;
+			return;
 		}
 		let parent: TreeNode | undefined;
-		for (const step of path.steps) {
+		each(path.steps, step => {
 			let node = nodes.get(step.id);
 			if (!node) {
 				node = { ...step, children: [], ends: [] };
@@ -251,19 +312,30 @@ export function buildConversationTree(paths: readonly ConversationPath[]): Conve
 			}
 			if (parent && !parent.children.includes(step.id)) parent.children.push(step.id);
 			parent = node;
-		}
+		});
 		parent?.ends.push(path.key);
-	}
+	});
 
 	/** The last exchange at `id`: the closest prompt at or above it, and the reply to it, if one came yet. */
 	const exchangeAt = (id: string): { prompt?: string; reply?: string } => {
 		let reply: string | undefined;
-		for (let at: string | null = id; at !== null;) {
-			const node = nodes.get(at);
-			if (!node) break;
-			if (node.prompt !== undefined) return { prompt: node.prompt, ...(reply !== undefined ? { reply } : {}) };
-			reply ??= node.reply;
-			at = node.parentId;
+		{
+			let at: string | null = id;
+			const spin8 = (budget8: number): Returned<{ prompt?: string; reply?: string }> | Break | undefined => {
+				if (!(at !== null)) return BREAK;
+				const node = nodes.get(at);
+				if (!node) return BREAK;
+				if (node.prompt !== undefined)
+					return returning({ prompt: node.prompt, ...(reply !== undefined ? { reply } : {}) });
+				reply ??= node.reply;
+				at = node.parentId;
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			{
+				const walked = unfold(() => spin8(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return reply !== undefined ? { reply } : {};
 	};
@@ -271,12 +343,18 @@ export function buildConversationTree(paths: readonly ConversationPath[]): Conve
 	const follow = (start: string): { end: string; first?: string; ownReply?: string } => {
 		let first: string | undefined;
 		let ownReply: string | undefined;
-		for (let id = start; ;) {
-			const node = nodes.get(id)!;
-			first ??= node.prompt;
-			if (node.reply !== undefined) ownReply = node.reply;
-			if (node.children.length !== 1 || node.ends.length > 0) return { end: id, first, ownReply };
-			id = node.children[0]!;
+		{
+			let id = start;
+			const spin9 = (budget9: number): Returned<{ end: string; first?: string; ownReply?: string }> | undefined => {
+				const node = nodes.get(id)!;
+				first ??= node.prompt;
+				if (node.reply !== undefined) ownReply = node.reply;
+				if (node.children.length !== 1 || node.ends.length > 0) return returning({ end: id, first, ownReply });
+				id = node.children[0]!;
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			return unfold(() => spin9(64)).value;
 		}
 	};
 	const leafAt = (id: string, branch: { first?: string; ownReply?: string }, midTurn: boolean): ConversationLeaf => {
@@ -314,13 +392,25 @@ export function buildConversationTree(paths: readonly ConversationPath[]): Conve
 		// Where the first path goes on below `id`, its branch is already first (paths are inserted in order).
 		if (firstPath.has(nodes.get(id)!.children[0]!) || out.length < 2) return out;
 		let main = 0;
-		for (let at = 1; at < out.length; at++) if (sizeOf(out[at]!) >= sizeOf(out[main]!)) main = at;
+		{
+			let cursor3 = 1;
+			const spin10 = (at: number, budget10: number): Break | undefined => {
+				if (!(at < out.length)) return BREAK;
+				if (sizeOf(out[at]!) >= sizeOf(out[main]!)) main = at;
+				if (budget10 === 0) {
+					cursor3 = at + 1;
+					return;
+				}
+				return spin10(at + 1, budget10 - 1);
+			};
+			unfold(() => spin10(cursor3, 64));
+		}
 		return main === 0 ? out : [out[main]!, ...out.slice(0, main), ...out.slice(main + 1)];
 	};
 	const parting = (id: string): ConversationNode[] => {
 		const node = nodes.get(id)!;
 		const out: ConversationNode[] = [];
-		for (const child of node.children) {
+		each(node.children, child => {
 			const branch = follow(child);
 			const end = nodes.get(branch.end)!;
 			if (end.children.length === 0) out.push(leafAt(branch.end, branch, node.midTurn));
@@ -335,7 +425,7 @@ export function buildConversationTree(paths: readonly ConversationPath[]): Conve
 					children: branches(branch.end),
 				});
 			}
-		}
+		});
 		if (node.ends.length > 0) out.push(leafAt(id, {}, node.midTurn));
 		return out;
 	};

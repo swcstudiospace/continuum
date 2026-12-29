@@ -11,6 +11,7 @@ import { formatIsolationBackend } from "../task/worktree";
 import type { SessionWorktree } from "../worktree/backend";
 import { creationBackend, worktreeBackend, worktreeOrigin } from "../worktree/worktrees";
 import type { AgentSession } from "./agent-session";
+import { BREAK, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** State of a session-owned worktree at exit. */
 export interface SessionWorktreeState {
@@ -209,14 +210,23 @@ async function snapshotSessionWorktree(wt: SessionWorktree): Promise<WorktreeSna
 	// so fold in each changed path's size and mtime.
 	const parts = [head ?? "", tip ?? "", status];
 	const entries = status.split("\0");
-	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry.length < 4) continue;
-		// Renames and copies are followed by their source path as a separate entry.
-		if (entry[0] === "R" || entry[0] === "C") i++;
-		const file = entry.slice(3);
-		const stat = await fs.stat(path.join(wt.path, file)).catch(() => undefined);
-		parts.push(stat ? `${file}:${stat.size}:${stat.mtimeMs}` : `${file}:-`);
+	{
+		let i = 0;
+		await unfoldAsync(async () => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i];
+			if (entry.length < 4) {
+				i++;
+				return;
+			}
+			// Renames and copies are followed by their source path as a separate entry.
+			if (entry[0] === "R" || entry[0] === "C") i++;
+			const file = entry.slice(3);
+			const stat = await fs.stat(path.join(wt.path, file)).catch(() => undefined);
+			parts.push(stat ? `${file}:${stat.size}:${stat.mtimeMs}` : `${file}:-`);
+
+			i++;
+		});
 	}
 	return {
 		state: { dirty: status.length > 0, moved, offBranch: Boolean(head) && head !== tip },
@@ -268,14 +278,14 @@ export async function planWorktreeExit(
 	if (policy === "keep") return [];
 	const plan: WorktreeExitPlan[] = [];
 	// Newest first: a `/wt` worktree may have been forked from an older owned one.
-	for (const worktree of owned.toReversed()) {
+	await eachAsync(owned.toReversed(), async worktree => {
 		try {
 			const { state, fingerprint } = await snapshotSessionWorktree(worktree);
 			const action = decideWorktreeExit(policy, state);
-			if (action === "keep") continue;
+			if (action === "keep") return;
 			if (action === "remove") {
 				plan.push(policy === "force" ? { worktree } : { worktree, approvedFingerprint: fingerprint });
-				continue;
+				return;
 			}
 			const risk = describeWorktreeRisk(worktree, state);
 			const message = `${shortenPath(worktree.path)} (${worktree.branch})${risk ? `: ${risk}` : ""}`;
@@ -283,7 +293,7 @@ export async function planWorktreeExit(
 		} catch (err) {
 			warn(err instanceof Error ? err.message : String(err));
 		}
-	}
+	});
 	return plan;
 }
 
@@ -295,13 +305,13 @@ export async function planWorktreeExit(
  */
 export async function removeExitWorktrees(plan: readonly WorktreeExitPlan[]): Promise<string[]> {
 	const messages: string[] = [];
-	for (const { worktree, approvedFingerprint } of plan) {
+	await eachAsync(plan, async ({ worktree, approvedFingerprint }) => {
 		try {
 			const { state, fingerprint, present } = await snapshotSessionWorktree(worktree);
 			// A vanished worktree holds nothing to lose; `state.moved` still guards the branch.
 			if (present && approvedFingerprint !== undefined && fingerprint !== approvedFingerprint) {
 				messages.push(`Kept worktree ${shortenPath(worktree.path)}: it changed while the session was closing.`);
-				continue;
+				return;
 			}
 			// Git cannot open the source repo while our cwd is the deleted worktree.
 			const rel = path.relative(worktree.path, process.cwd());
@@ -317,7 +327,7 @@ export async function removeExitWorktrees(plan: readonly WorktreeExitPlan[]): Pr
 		} catch (err) {
 			messages.push(err instanceof Error ? err.message : String(err));
 		}
-	}
+	});
 	return messages;
 }
 

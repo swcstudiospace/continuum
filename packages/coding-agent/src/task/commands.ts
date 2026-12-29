@@ -9,6 +9,7 @@ import { type SlashCommand, slashCommandCapability } from "../capability/slash-c
 import { loadCapability } from "../discovery";
 // Embed command markdown files at build time
 import initMd from "../prompts/agents/init.md" with { type: "text" };
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMBEDDED_COMMANDS: { name: string; content: string }[] = [{ name: "init.md", content: prompt.render(initMd) }];
 
@@ -42,7 +43,7 @@ export function loadBundledCommands(): WorkflowCommand[] {
 
 	const commands: WorkflowCommand[] = [];
 
-	for (const { name, content } of EMBEDDED_COMMANDS) {
+	each(EMBEDDED_COMMANDS, ({ name, content }) => {
 		const { frontmatter, body } = parseFrontmatter(content, {
 			source: `embedded:${name}`,
 			level: "fatal",
@@ -56,7 +57,7 @@ export function loadBundledCommands(): WorkflowCommand[] {
 			source: "bundled",
 			filePath: `embedded:${name}`,
 		});
-	}
+	});
 
 	bundledCommandsCache = commands;
 	return commands;
@@ -77,8 +78,8 @@ export async function discoverCommands(cwd: string): Promise<WorkflowCommand[]> 
 	const seen = new Set<string>();
 
 	// Convert SlashCommand to WorkflowCommand format
-	for (const cmd of result.items) {
-		if (seen.has(cmd.name)) continue;
+	each(result.items, cmd => {
+		if (seen.has(cmd.name)) return;
 
 		const { frontmatter, body } = parseFrontmatter(cmd.content, {
 			source: cmd.path ?? `workflow-command:${cmd.name}`,
@@ -96,14 +97,14 @@ export async function discoverCommands(cwd: string): Promise<WorkflowCommand[]> 
 			filePath: cmd.path,
 		});
 		seen.add(cmd.name);
-	}
+	});
 
 	// Add bundled commands if not already present
-	for (const cmd of loadBundledCommands()) {
-		if (seen.has(cmd.name)) continue;
+	each(loadBundledCommands(), cmd => {
+		if (seen.has(cmd.name)) return;
 		commands.push(cmd);
 		seen.add(cmd.name);
-	}
+	});
 
 	return commands;
 }

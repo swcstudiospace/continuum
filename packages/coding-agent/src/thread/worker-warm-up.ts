@@ -23,6 +23,7 @@ import { createAgentSession, discoverPromptTemplates, discoverSlashCommands } fr
 import { SessionManager } from "../session/session-manager";
 import { resolveActiveRepoContext } from "../utils/active-repo-context";
 import type { SubagentWorkerWarmUp } from "./protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Agent id of the throwaway warm-up session (in its private registry only). */
 const WARM_UP_AGENT_ID = "WorkerWarmUp";
@@ -40,9 +41,9 @@ export async function warmUpSubagentWorker({ cwd, settings, modelRegistry }: Sub
 		discoverAdvisorConfigs(cwd, agentDir),
 		settings && !cfgGitChildRepoDiscovery.get(settings) ? null : resolveActiveRepoContext(cwd),
 	]);
-	for (const result of results) {
+	each(results, result => {
 		if (result.status === "rejected") logger.debug("Subagent worker warm-up step failed", { err: result.reason });
-	}
+	});
 	if (!settings || !modelRegistry) return;
 	try {
 		const { session } = await createAgentSession({

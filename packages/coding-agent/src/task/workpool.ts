@@ -20,6 +20,7 @@ import { buildWorkPoolOutputSchema, type WorkPoolYieldItem } from "./workpool-yi
 
 import { cfgEvalWorkpoolFreshAgents } from "../eval/settings";
 import { cfgTaskMaxConcurrency, cfgTaskMaxRuntimeMs } from "./settings";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One user-supplied unit tracked through a workpool batch. */
 export interface WorkPoolItem {
@@ -161,14 +162,16 @@ export class WorkPool {
 		if (this.closed) throw new ToolError(`workpool ${this.name} is closed`);
 		if (texts.length === 0) return [];
 		const queued: WorkPoolItem[] = [];
-		for (const text of texts) {
+		each(texts, text => {
 			const seq = this.#nextSeq++;
 			const item: WorkPoolItem = { id: `${this.name}#${seq}`, seq, text, status: "queued" };
 			this.items.push(item);
 			queued.push(item);
-		}
+		});
 		this.#ensurePoolJob();
-		for (const item of queued) this.#queueDispatch(item);
+		each(queued, item => {
+			this.#queueDispatch(item);
+		});
 		return queued.map(item => item.id);
 	}
 
@@ -184,7 +187,9 @@ export class WorkPool {
 			async ({ signal }) => {
 				const onAbort = (): void => {
 					this.close();
-					for (const batch of this.batches) manager.cancel(batch.jobId, { ownerId: this.ownerId });
+					each(this.batches, batch => {
+						manager.cancel(batch.jobId, { ownerId: this.ownerId });
+					});
 				};
 				if (signal.aborted) onAbort();
 				else signal.addEventListener("abort", onAbort, { once: true });
@@ -228,7 +233,9 @@ export class WorkPool {
 
 	#notifyDrained(): void {
 		if (!this.#isDrained()) return;
-		for (const waiter of this.#drainWaiters.splice(0)) waiter.resolve();
+		each(this.#drainWaiters.splice(0), waiter => {
+			waiter.resolve();
+		});
 	}
 
 	#queueDispatch(item: WorkPoolItem): void {
@@ -254,13 +261,13 @@ export class WorkPool {
 	#leastLoadedIdle(): WorkPoolAgent | undefined {
 		let selected: WorkPoolAgent | undefined;
 		let selectedLoad = Infinity;
-		for (const agent of this.agents) {
-			if (agent.state !== "idle") continue;
+		each(this.agents, agent => {
+			if (agent.state !== "idle") return;
 			const load = this.#contextLoad(agent);
-			if (load >= selectedLoad) continue;
+			if (load >= selectedLoad) return;
 			selected = agent;
 			selectedLoad = load;
-		}
+		});
 		return selected;
 	}
 
@@ -310,12 +317,26 @@ export class WorkPool {
 
 	#nextBusy(): WorkPoolAgent | undefined {
 		if (this.agents.length === 0) return undefined;
-		for (let offset = 0; offset < this.agents.length; offset++) {
-			const index = (this.rrCursor + offset) % this.agents.length;
-			const agent = this.agents[index];
-			if (agent?.state === "running") {
-				this.rrCursor = (index + 1) % this.agents.length;
-				return agent;
+		{
+			let cursor = 0;
+			const spin = (offset: number, budget: number): Returned<WorkPoolAgent | undefined> | Break | undefined => {
+				if (!(offset < this.agents.length)) return BREAK;
+				const index = (this.rrCursor + offset) % this.agents.length;
+				const agent = this.agents[index];
+				if (agent?.state === "running") {
+					this.rrCursor = (index + 1) % this.agents.length;
+					return returning(agent);
+				}
+
+				if (budget === 0) {
+					cursor = offset + 1;
+					return;
+				}
+				return spin(offset + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		return undefined;
@@ -337,11 +358,11 @@ export class WorkPool {
 			startedAt: Date.now(),
 			status: "running",
 		};
-		for (const item of items) {
+		each(items, item => {
 			item.status = "running";
 			item.agentId = agent.id;
 			item.batchId = batch.id;
-		}
+		});
 		agent.state = "running";
 		agent.jobId = batch.jobId;
 		this.batches.push(batch);
@@ -447,14 +468,15 @@ export class WorkPool {
 		batch.status = result.aborted ? "cancelled" : result.exitCode !== 0 || result.error ? "failed" : "completed";
 		batch.output = result.output;
 		const failedItems = new Set<string>();
-		for (const yielded of result.extractedToolData?.yield ?? []) {
-			if (!isRecord(yielded) || yielded.status !== "success" || typeof yielded.error !== "string") continue;
+		each(result.extractedToolData?.yield ?? [], yielded => {
+			if (!isRecord(yielded) || yielded.status !== "success" || typeof yielded.error !== "string") return;
 			if (Array.isArray(yielded.type) && yielded.type.length === 1 && typeof yielded.type[0] === "string") {
 				failedItems.add(yielded.type[0]);
 			}
-		}
-		for (const item of batch.items)
+		});
+		each(batch.items, item => {
 			item.status = batch.status === "completed" && failedItems.has(item.id) ? "failed" : batch.status;
+		});
 		agent.turns++;
 		agent.jobId = undefined;
 		const ref = AgentRegistry.global().get(agent.id);
@@ -510,11 +532,11 @@ export class WorkPool {
 			const stranded = agent.queue.splice(0);
 			const index = this.agents.indexOf(agent);
 			if (index !== -1) this.agents.splice(index, 1);
-			for (const item of stranded) {
+			each(stranded, item => {
 				item.agentId = undefined;
 				item.batchId = undefined;
 				this.#queueDispatch(item);
-			}
+			});
 		}
 		this.#notifyDrained();
 	}
@@ -523,15 +545,15 @@ export class WorkPool {
 		const lines = [
 			`Pool \`${this.name}\` completed (${this.items.length} item(s), ${this.batches.length} batch(es)).`,
 		];
-		for (const batch of this.batches) {
+		each(this.batches, batch => {
 			lines.push("", `## ${batch.id} · agent \`${batch.agentId}\` · ${batch.status}`);
-			for (const item of batch.items) {
+			each(batch.items, item => {
 				lines.push(`- [${item.id}] ${item.status} — ${oneLineLabel(item.text)}`);
-			}
+			});
 			const output = batch.output?.trim();
 			if (output) lines.push("", output);
 			lines.push(`Transcript: history://${batch.agentId} · full output: agent://${batch.agentId}`);
-		}
+		});
 		lines.push("", "Pool queue drained.");
 		return lines.join("\n");
 	}
@@ -559,7 +581,9 @@ export class WorkPool {
 	/** Return current workers, item counts, and context usage. */
 	status(): WorkPoolStatus {
 		const counts: WorkPoolStatus["items"] = { queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0 };
-		for (const item of this.items) counts[item.status]++;
+		each(this.items, item => {
+			counts[item.status]++;
+		});
 		return {
 			name: this.name,
 			agent: this.policy.agentName,
@@ -598,12 +622,14 @@ export class WorkPool {
 	close(): { dropped: string[] } {
 		this.closed = true;
 		const dropped: string[] = [];
-		for (const item of this.items) {
-			if (item.status !== "queued") continue;
+		each(this.items, item => {
+			if (item.status !== "queued") return;
 			item.status = "cancelled";
 			dropped.push(item.id);
-		}
-		for (const agent of this.agents) agent.queue.splice(0);
+		});
+		each(this.agents, agent => {
+			agent.queue.splice(0);
+		});
 		this.#freshQueue.splice(0);
 		this.#notifyDrained();
 		return { dropped };
@@ -675,10 +701,10 @@ export class WorkPoolRegistry {
 
 	/** Close and forget every pool owned by an ending session. */
 	releaseOwner(ownerId: string): void {
-		for (const [key, pool] of this.#pools) {
-			if (pool.ownerId !== ownerId) continue;
+		each(this.#pools, ([key, pool]) => {
+			if (pool.ownerId !== ownerId) return;
 			pool.close();
 			this.#pools.delete(key);
-		}
+		});
 	}
 }

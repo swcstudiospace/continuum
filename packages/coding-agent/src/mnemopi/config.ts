@@ -34,6 +34,7 @@ import {
 	cfgMnemopiRetainEveryNTurns,
 	cfgMnemopiScoping,
 } from "./settings";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export type MnemopiLlmMode = "none" | "smol" | "remote";
 
@@ -254,13 +255,13 @@ export function extendRecallWithLegacyBanks(
 		const have = new Set(resolved);
 		const extras: string[] = [];
 		let scanned = 0;
-		for (const entry of entries) {
-			if (!entry.isDirectory() || have.has(entry.name)) continue;
-			if (scanned >= LEGACY_BANK_SCAN_LIMIT) break;
+		first(entries, entry => {
+			if (!entry.isDirectory() || have.has(entry.name)) return;
+			if (scanned >= LEGACY_BANK_SCAN_LIMIT) return BREAK;
 			scanned++;
 			const candidate = path.join(banksDir, entry.name, "mnemopi.db");
 			if (bankOnlyHasCwd(candidate, cwdAbs)) extras.push(entry.name);
-		}
+		});
 		return extras.length === 0 ? resolved : [...resolved, ...extras];
 	});
 }

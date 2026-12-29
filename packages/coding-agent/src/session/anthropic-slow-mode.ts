@@ -32,6 +32,7 @@ import type {
 import { logger } from "@oh-my-pi/pi-utils";
 import type { AuthStorage } from "./auth-storage";
 import type { UsageLimitState } from "./usage-limit";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Why an active slow-mode window ended. */
 export type AnthropicSlowModeEndReason =
@@ -219,7 +220,9 @@ export class AnthropicSlowModeController implements AnthropicSlowModeLane {
 	}
 
 	#statusChanged(): void {
-		for (const listener of this.#statusListeners) listener();
+		each(this.#statusListeners, listener => {
+			listener();
+		});
 	}
 
 	/** Whether requests currently carry the slow header. Expires the window once its limit resets. */

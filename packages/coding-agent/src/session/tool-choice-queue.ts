@@ -1,4 +1,5 @@
 import type { ToolChoice } from "@oh-my-pi/pi-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ── Callback types ──────────────────────────────────────────────────────────
 
@@ -139,15 +140,22 @@ export class ToolChoiceQueue {
 	 * as in-flight until resolve() or reject() is called.
 	 */
 	nextToolChoice(): ToolChoice | undefined {
-		while (this.#queue.length > 0) {
-			const head = this.#queue[0]!;
-			const result = head.generator.next();
-			if (result.done) {
-				this.#queue.shift();
-				continue;
+		{
+			const spin = (budget: number): Returned<ToolChoice | undefined> | Break | undefined => {
+				if (!(this.#queue.length > 0)) return BREAK;
+				const head = this.#queue[0]!;
+				const result = head.generator.next();
+				if (result.done) {
+					this.#queue.shift();
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				this.#inFlight = { directive: head, yielded: result.value, invoked: false };
+				return returning(result.value);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			this.#inFlight = { directive: head, yielded: result.value, invoked: false };
-			return result.value;
 		}
 		return undefined;
 	}

@@ -31,6 +31,7 @@ import {
 import { isRecord, logger, prompt, spillUrl } from "@oh-my-pi/pi-utils";
 import smolscanMarkPrompt from "../../prompts/session/smolscan-mark.md" with { type: "text" };
 import { getEditInputPaths } from "../../tools/details/edit";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default target token budget for `@smol` marked transcript assembly. */
 export const DEFAULT_SMOLSCAN_TARGET_TOKENS = 40_000;
@@ -165,14 +166,14 @@ function entryText(entry: SessionEntry, imageSource?: string): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, (block: (typeof content)[number]) => {
 		if (block.type === "text" && block.text) {
 			parts.push(block.text);
 		} else if (block.type === "image") {
 			const source = imageSource ?? block.url;
 			parts.push(source ? `[image: ${source}]` : `[image omitted: ${block.mimeType}]`);
 		}
-	}
+	});
 	return parts.join("\n");
 }
 
@@ -187,9 +188,12 @@ function makeRecord(
 
 /** Path or URL a tool call names, used to label images in its result. */
 function callSource(args: Record<string, unknown>): string | undefined {
-	for (const key of ["path", "file_path", "url"]) {
-		const value = args[key];
-		if (typeof value === "string" && value.trim()) return value.trim();
+	{
+		const walked = first(["path", "file_path", "url"], (key): Returned<string | undefined> | undefined => {
+			const value = args[key];
+			if (typeof value === "string" && value.trim()) return returning(value.trim());
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -207,13 +211,13 @@ function entryRecords(entry: SessionEntry, callSources: Map<string, string>): Sm
 		const records: SmolscanRecord[] = [];
 		const text = entryText(entry);
 		if (text.trim()) records.push(makeRecord("assistant", text));
-		for (const block of msg.content) {
-			if (block.type !== "toolCall") continue;
+		each(msg.content, block => {
+			if (block.type !== "toolCall") return;
 			const args = isRecord(block.arguments) ? block.arguments : {};
 			const source = callSource(args);
 			if (source) callSources.set(block.id, source);
 			records.push(makeRecord("call", "", { tool: block.name, args }));
-		}
+		});
 		return records;
 	}
 	if (msg.role === "toolResult" && msg.collapsedAt === undefined) {
@@ -231,7 +235,9 @@ function touchedPaths(tool: string | undefined, args: Record<string, unknown>): 
 	if (tool !== "edit") return { modified: [] };
 	const modified = path ? [path] : [];
 	if (typeof args.input === "string") {
-		for (const target of getEditInputPaths(args.input)) modified.push(target);
+		each(getEditInputPaths(args.input), target => {
+			modified.push(target);
+		});
 	}
 	return { modified };
 }
@@ -253,26 +259,37 @@ function groupSmolscanTurns(
 	const callSources = new Map<string, string>();
 	let tokensBefore = 0;
 	let current: SmolscanTurn | undefined;
-	for (let i = start; i < entries.length; i++) {
-		const entry = entries[i];
-		const tokens = estimateShakeEntryTokens(entry, tokenizer);
-		tokensBefore += tokens;
-		const opensTurn = entry.type === "message" && entry.message.role === "user";
-		if (opensTurn || !current) {
-			current = {
-				turn: opensTurn ? (turns.at(-1)?.turn ?? 0) + 1 : 0,
-				firstEntryId: entry.id,
-				records: [],
-				tokens: 0,
-				chars: 0,
-			};
-			turns.push(current);
-		}
-		current.tokens += tokens;
-		for (const record of entryRecords(entry, callSources)) {
-			current.records.push(record);
-			current.chars += record.chars;
-		}
+	{
+		let cursor = start;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i];
+			const tokens = estimateShakeEntryTokens(entry, tokenizer);
+			tokensBefore += tokens;
+			const opensTurn = entry.type === "message" && entry.message.role === "user";
+			if (opensTurn || !current) {
+				current = {
+					turn: opensTurn ? (turns.at(-1)?.turn ?? 0) + 1 : 0,
+					firstEntryId: entry.id,
+					records: [],
+					tokens: 0,
+					chars: 0,
+				};
+				turns.push(current);
+			}
+			current.tokens += tokens;
+			each(entryRecords(entry, callSources), record => {
+				current!.records.push(record);
+				current!.chars += record.chars;
+			});
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return { turns, tokensBefore };
 }
@@ -283,14 +300,21 @@ function sumChars(records: readonly SmolscanRecord[]): number {
 
 function randomCellKey(taken: Set<string>): string {
 	const bytes = new Uint8Array(KEY_LENGTH);
-	for (;;) {
-		crypto.getRandomValues(bytes);
-		let key = "";
-		for (const byte of bytes) key += KEY_ALPHABET[byte & 31];
-		if (!taken.has(key)) {
-			taken.add(key);
-			return key;
-		}
+	{
+		const spin2 = (budget3: number): Returned<string> | undefined => {
+			crypto.getRandomValues(bytes);
+			let key = "";
+			each(bytes, byte => {
+				key += KEY_ALPHABET[byte & 31];
+			});
+			if (!taken.has(key)) {
+				taken.add(key);
+				return returning(key);
+			}
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 
@@ -303,15 +327,15 @@ function buildCells(turns: readonly SmolscanTurn[]): SmolscanCell[] {
 		const key = randomCellKey(keys);
 		cells.push({ id: cells.length + 1, key, turn, kind, records, chars, collapsed: chars > OPEN_CELL_CHARS });
 	};
-	for (const t of turns) {
+	each(turns, t => {
 		if (t.chars <= OPEN_CELL_CHARS) {
 			push(t.turn, "turn", t.records);
-			continue;
+			return;
 		}
 		const dialogue = t.records.filter(r => r.kind === "user" || r.kind === "assistant");
 		const tools = t.records.filter(r => r.kind === "call" || r.kind === "result");
 		if (dialogue.length > 0) push(t.turn, "dialogue", dialogue);
-		if (tools.length === 0) continue;
+		if (tools.length === 0) return;
 		if (sumChars(tools) > SPLIT_TOOLS_CHARS && tools.length >= SPLIT_TOOLS_MIN_RECORDS) {
 			// Split at the midpoint without separating a call from its result.
 			let mid = Math.floor(tools.length / 2);
@@ -321,7 +345,7 @@ function buildCells(turns: readonly SmolscanTurn[]): SmolscanCell[] {
 		} else {
 			push(t.turn, "tools", tools);
 		}
-	}
+	});
 	return cells;
 }
 
@@ -368,33 +392,35 @@ function mineAnchors(records: readonly SmolscanRecord[]): CellAnchors {
 	const commands: string[] = [];
 	const errors: string[] = [];
 	const addPaths = (text: string) => {
-		for (const m of text.matchAll(PATH_RE)) {
-			if (paths.size >= 25) break;
+		first(text.matchAll(PATH_RE), m => {
+			if (paths.size >= 25) return BREAK;
 			const p = m[0];
 			if (p.length < 110 && !p.startsWith("//") && !p.includes("http")) paths.add(p);
-		}
+		});
 	};
 	const addMetrics = (text: string) => {
-		for (const m of text.matchAll(METRIC_RE)) {
-			if (metrics.size >= 14) break;
+		first(text.matchAll(METRIC_RE), m => {
+			if (metrics.size >= 14) return BREAK;
 			metrics.add(collapseWs(m[0]));
-		}
+		});
 	};
 	const addIdents = (text: string, accept: (token: string) => boolean) => {
-		for (const m of text.matchAll(IDENT_RE)) {
-			if (idents.size >= 18) break;
+		first(text.matchAll(IDENT_RE), m => {
+			if (idents.size >= 18) return BREAK;
 			if (accept(m[0])) idents.add(m[0]);
-		}
+		});
 	};
 
-	for (const r of records) {
+	each(records, r => {
 		if (r.kind === "call") {
 			const args = r.args ?? {};
 			const tool = r.tool ?? "tool";
 			toolCounts.set(tool, (toolCounts.get(tool) ?? 0) + 1);
 			const touched = touchedPaths(r.tool, args);
 			if (touched.read) read.add(touched.read);
-			for (const p of touched.modified) modified.add(p);
+			each(touched.modified, p => {
+				modified.add(p);
+			});
 			if (tool === "bash" && typeof args.command === "string" && commands.length < 6) {
 				commands.push(clip(collapseWs(args.command), 140));
 			}
@@ -415,9 +441,13 @@ function mineAnchors(records: readonly SmolscanRecord[]): CellAnchors {
 			addPaths(r.text);
 			addMetrics(r.text);
 		}
-	}
-	for (const p of modified) paths.delete(p);
-	for (const p of read) paths.delete(p);
+	});
+	each(modified, p => {
+		paths.delete(p);
+	});
+	each(read, p => {
+		paths.delete(p);
+	});
 
 	return {
 		tools: [...toolCounts]
@@ -439,14 +469,16 @@ function mineAnchors(records: readonly SmolscanRecord[]): CellAnchors {
 function collectTouchedFiles(turns: readonly SmolscanTurn[]): { read: string[]; modified: string[] } {
 	const read = new Set<string>();
 	const modified = new Set<string>();
-	for (const t of turns) {
-		for (const r of t.records) {
-			if (r.kind !== "call") continue;
+	each(turns, t => {
+		each(t.records, r => {
+			if (r.kind !== "call") return;
 			const touched = touchedPaths(r.tool, r.args ?? {});
 			if (touched.read) read.add(touched.read);
-			for (const p of touched.modified) modified.add(p);
-		}
-	}
+			each(touched.modified, p => {
+				modified.add(p);
+			});
+		});
+	});
 	return { read: [...read], modified: [...modified] };
 }
 
@@ -455,13 +487,13 @@ function formatFileList(files: readonly string[]): string {
 	if (files.length === 0) return "(none)";
 	if (files.length <= 35) return files.join(", ");
 	const byDir = new Map<string, string[]>();
-	for (const file of files) {
+	each(files, file => {
 		const slash = file.lastIndexOf("/");
 		const dir = slash > 0 ? file.slice(0, slash) : ".";
 		const names = byDir.get(dir) ?? [];
 		names.push(slash > 0 ? file.slice(slash + 1) : file);
 		byDir.set(dir, names);
-	}
+	});
 	return [...byDir]
 		.map(([dir, names]) =>
 			names.length <= 5
@@ -478,26 +510,43 @@ const OUTCOME_LINE_RE = /\b(?:test result:|passed|failed|error|exit code|commit|
 function buildLedger(compacted: readonly SmolscanTurn[], files: { read: string[]; modified: string[] }): string {
 	const checks: string[] = [];
 	const errors: string[] = [];
-	for (const t of compacted) {
+	each(compacted, t => {
 		const records = t.records;
-		for (let i = 0; i < records.length; i++) {
-			const r = records[i];
-			if (r.kind === "call" && r.tool === "bash" && typeof r.args?.command === "string") {
-				const command = collapseWs(r.args.command);
-				if (!CHECK_COMMAND_RE.test(command)) continue;
-				const next = records[i + 1];
-				let outcome = "";
-				if (next?.kind === "result" && next.text) {
-					const lines = next.text.split("\n");
-					outcome = clip(collapseWs(lines.findLast(line => OUTCOME_LINE_RE.test(line)) ?? lines[0] ?? ""), 140);
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < records.length)) return BREAK;
+				const r = records[i];
+				if (r.kind === "call" && r.tool === "bash" && typeof r.args?.command === "string") {
+					const command = collapseWs(r.args.command);
+					if (!CHECK_COMMAND_RE.test(command)) {
+						if (budget4 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget4 - 1);
+					}
+					const next = records[i + 1];
+					let outcome = "";
+					if (next?.kind === "result" && next.text) {
+						const lines = next.text.split("\n");
+						outcome = clip(collapseWs(lines.findLast(line => OUTCOME_LINE_RE.test(line)) ?? lines[0] ?? ""), 140);
+					}
+					checks.push(`Turn #${t.turn}: \`${clip(command, 110)}\`${outcome ? ` → ${outcome}` : ""}`);
+				} else if (r.kind === "result" && r.isError) {
+					const line = firstLine(r.text);
+					if (line) errors.push(`Turn #${t.turn} (${r.tool ?? "tool"}): ${clip(line, 150)}`);
 				}
-				checks.push(`Turn #${t.turn}: \`${clip(command, 110)}\`${outcome ? ` → ${outcome}` : ""}`);
-			} else if (r.kind === "result" && r.isError) {
-				const line = firstLine(r.text);
-				if (line) errors.push(`Turn #${t.turn} (${r.tool ?? "tool"}): ${clip(line, 150)}`);
-			}
+
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget4 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
-	}
+	});
 	const lines = [
 		"## Session Ledger",
 		`- **Modified files (${files.modified.length}):** ${formatFileList(files.modified)}`,
@@ -525,12 +574,12 @@ const CALL_ARG_KEYS = [
 function formatCall(r: SmolscanRecord, maxChars = 320): string {
 	const args = r.args ?? {};
 	const parts: string[] = [];
-	for (const key of CALL_ARG_KEYS) {
+	each(CALL_ARG_KEYS, key => {
 		const value = args[key];
-		if (value === undefined || value === null) continue;
+		if (value === undefined || value === null) return;
 		const text = collapseWs(typeof value === "string" ? value : JSON.stringify(value));
 		parts.push(`${key}=${JSON.stringify(clip(text, 180))}`);
-	}
+	});
 	return `[CALL ${r.tool ?? "tool"}(${clip(parts.length > 0 ? parts.join(", ") : JSON.stringify(args), maxChars)})]`;
 }
 
@@ -618,11 +667,11 @@ const QUERY_STOP_WORDS: Record<string, true> = {
 /** Distinctive lowercase terms of the followup, used to keep matching parts of trimmed tool output. */
 function extractQueryTerms(query: string): string[] {
 	const terms = new Set<string>();
-	for (const word of query.match(/[A-Za-z0-9_./-]{3,}/g) ?? []) {
+	first(query.match(/[A-Za-z0-9_./-]{3,}/g) ?? [], word => {
 		const term = word.toLowerCase();
 		if (!QUERY_STOP_WORDS[term]) terms.add(term);
-		if (terms.size >= 24) break;
-	}
+		if (terms.size >= 24) return BREAK;
+	});
 	return [...terms];
 }
 
@@ -641,13 +690,13 @@ function trimResult(text: string, cap: number, queryTerms: readonly string[]): s
 	if (text.length <= cap) return text;
 	let window = "";
 	const lower = text.toLowerCase();
-	for (const term of queryTerms) {
+	first(queryTerms, term => {
 		const pos = lower.indexOf(term);
 		if (pos > cap * 0.5 && pos < text.length - cap * 0.35) {
 			window = `\n…[match ${term}]…\n${text.slice(Math.max(0, pos - 220), pos + 380)}`;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	const room = Math.max(160, cap - window.length - 40);
 	const head = Math.floor(room * 0.62);
 	return `${text.slice(0, head)}${window}\n…[trimmed ${text.length - room} chars]…\n${text.slice(text.length - (room - head))}`;
@@ -675,37 +724,49 @@ function renderVerbatim(
 	const parts = new Map<number, string>();
 	const prose: Array<{ index: number; text: string }> = [];
 	const units: ToolUnit[] = [];
-	for (let i = 0; i < records.length; i++) {
-		const r = records[i];
-		if (r.kind === "user" || r.kind === "assistant") {
-			prose.push({ index: i, text: `[${r.kind === "user" ? "USER" : "ASSISTANT"}]\n${r.text}` });
-			continue;
-		}
-		const index = i;
-		let result: SmolscanRecord | undefined = r.kind === "result" ? r : undefined;
-		if (r.kind === "call" && records[i + 1]?.kind === "result") {
-			result = records[i + 1];
+	{
+		let i = 0;
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(i < records.length)) return BREAK;
+			{
+				const r = records[i];
+				if (r.kind === "user" || r.kind === "assistant") {
+					prose.push({ index: i, text: `[${r.kind === "user" ? "USER" : "ASSISTANT"}]\n${r.text}` });
+					{
+						i++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+				}
+				const index = i;
+				let result: SmolscanRecord | undefined = r.kind === "result" ? r : undefined;
+				if (r.kind === "call" && records[i + 1]?.kind === "result") {
+					result = records[i + 1];
+					i++;
+				}
+				const call = r.kind === "call" ? formatCall(r) : "";
+				const resultText = result?.text ?? "";
+				const hay = `${call}\n${resultText.slice(0, 16_000)}`.toLowerCase();
+				units.push({
+					index,
+					call,
+					result: resultText,
+					isError: result?.isError === true,
+					isEdit: r.tool === "edit" || r.tool === "write",
+					hits: queryTerms.filter(term => hay.includes(term)).length,
+				});
+			}
 			i++;
-		}
-		const call = r.kind === "call" ? formatCall(r) : "";
-		const resultText = result?.text ?? "";
-		const hay = `${call}\n${resultText.slice(0, 16_000)}`.toLowerCase();
-		units.push({
-			index,
-			call,
-			result: resultText,
-			isError: result?.isError === true,
-			isEdit: r.tool === "edit" || r.tool === "write",
-			hits: queryTerms.filter(term => hay.includes(term)).length,
-		});
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 
 	const proseChars = label.length + prose.reduce((total, p) => total + p.text.length + 2, 0);
 	const proseCap = Math.max(1_500, Math.floor(budget * 0.7));
-	for (const p of prose) {
+	each(prose, p => {
 		const trim = proseChars > budget && p.text.length > Math.max(2_000, proseCap);
 		parts.set(p.index, trim ? headTail(p.text, proseCap, 0.6) : p.text);
-	}
+	});
 
 	let summary = "";
 	let room = Math.max(0, budget - proseChars);
@@ -714,7 +775,9 @@ function renderVerbatim(
 		const edited = a.modified.length > 0 ? ` · edited: ${a.modified.slice(0, 12).join(", ")}` : "";
 		parts.set(units[0].index, `[${units.length} tool calls (${a.tools})${edited}]`);
 	} else if (units.reduce((total, u) => total + u.call.length + u.result.length + 24, 0) <= room) {
-		for (const u of units) parts.set(u.index, renderToolUnit(u, u.result, ""));
+		each(units, u => {
+			parts.set(u.index, renderToolUnit(u, u.result, ""));
+		});
 	} else if (units.length > 0) {
 		const n = units.length;
 		const maxUnits = Math.min(n, Math.max(8, Math.floor(room / 700)));
@@ -744,13 +807,13 @@ function renderVerbatim(
 		const pool = Math.max(0, room - chosen.reduce((total, k) => total + units[k].call.length + 20, 0));
 		const totalWeight = chosen.reduce((total, k) => total + weight(units[k]), 0) || 1;
 		let prev = -1;
-		for (const k of chosen) {
+		each(chosen, k => {
 			const u = units[k];
 			const cap = Math.max(220, Math.min(8_000, Math.floor(pool * (weight(u) / totalWeight))));
 			const gap = prev >= 0 && k > prev + 1 ? `… [${k - prev - 1} tool calls omitted] …` : "";
 			prev = k;
 			parts.set(u.index, renderToolUnit(u, trimResult(u.result, cap, queryTerms), gap));
-		}
+		});
 	}
 
 	const ordered = [...parts].sort((a, b) => a[0] - b[0]).map(([, text]) => text);
@@ -776,20 +839,20 @@ export function parseSmolscanMarks(
 	cellIdByKey: ReadonlyMap<string, number>,
 ): Map<number, SmolscanMark> {
 	const marks = new Map<number, SmolscanMark>();
-	for (const rawLine of rawText.split(/\r?\n/)) {
+	each(rawText.split(/\r?\n/), rawLine => {
 		// An echoed `<cell id="…">` tag carries an `=` that is not a note separator.
 		const line = rawLine.replace(/^\s*<cell\s+id\s*=\s*/i, "");
 		const firstEquals = line.indexOf("=");
 		let id: number | undefined;
 		let restStart = 0;
-		for (const m of line.matchAll(KEY_TOKEN_RE)) {
-			if (firstEquals >= 0 && m.index > firstEquals) break;
+		first(line.matchAll(KEY_TOKEN_RE), m => {
+			if (firstEquals >= 0 && m.index > firstEquals) return BREAK;
 			id = cellIdByKey.get(m[0].toLowerCase());
-			if (id === undefined) continue;
+			if (id === undefined) return;
 			restStart = m.index + m[0].length;
-			break;
-		}
-		if (id === undefined || marks.has(id)) continue;
+			return BREAK;
+		});
+		if (id === undefined || marks.has(id)) return;
 		const rest = line
 			.slice(restStart)
 			.replace(/^["'`\]]?>?/, "")
@@ -806,7 +869,7 @@ export function parseSmolscanMarks(
 		}
 		note = note.trim();
 		marks.set(id, note ? { note: note.slice(0, MAX_NOTE_CHARS) } : {});
-	}
+	});
 	return marks;
 }
 
@@ -814,14 +877,25 @@ export function parseSmolscanMarks(
 function fallbackMarks(cells: readonly SmolscanCell[], charBudget: number): Map<number, SmolscanMark> {
 	const marks = new Map<number, SmolscanMark>();
 	let left = charBudget * 0.8;
-	for (let i = cells.length - 1; i >= 0; i--) {
-		const cell = cells[i];
-		const isTools = cell.kind === "tools";
-		const cost = Math.min(cell.chars, isTools ? 40_000 : 20_000);
-		if (cost < left && (!isTools || i >= cells.length - 3)) {
-			marks.set(cell.id, {});
-			left -= cost;
-		}
+	{
+		let cursor3 = cells.length - 1;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const cell = cells[i];
+			const isTools = cell.kind === "tools";
+			const cost = Math.min(cell.chars, isTools ? 40_000 : 20_000);
+			if (cost < left && (!isTools || i >= cells.length - 3)) {
+				marks.set(cell.id, {});
+				left -= cost;
+			}
+
+			if (budget6 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin5(i - 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	return marks;
 }
@@ -843,32 +917,45 @@ function assembleSmolscanSummary(
 	const fixed = new Map<number, string>();
 	const kept: SmolscanCell[] = [];
 	const rewrittenCells: number[] = [];
-	for (let i = 0; i < cells.length;) {
-		const cell = cells[i];
-		const mark = marks.get(cell.id);
-		if (!mark) {
-			let j = i;
-			let chars = cell.chars;
-			while (j + 1 < cells.length && isDrop(cells[j + 1])) {
-				j++;
-				chars += cells[j].chars;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < cells.length)) return BREAK;
+			const cell = cells[i];
+			const mark = marks.get(cell.id);
+			if (!mark) {
+				let j = i;
+				let chars = cell.chars;
+				{
+					const spin6 = (budget8: number): Break | undefined => {
+						if (!(j + 1 < cells.length && isDrop(cells[j + 1]))) return BREAK;
+						j++;
+						chars += cells[j].chars;
+
+						return budget8 === 0 ? undefined : spin6(budget8 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				const last = cells[j];
+				const label =
+					i === j
+						? `Cell #${cell.id} (turn #${cell.turn} ${cell.kind})`
+						: `Cells #${cell.id}–#${last.id} (turns #${cell.turn}–#${last.turn})`;
+				fixed.set(cell.id, `- [${label} omitted, ~${estimateTokens(chars).toLocaleString()} tok${recoverHint}]`);
+				i = j + 1;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
 			}
-			const last = cells[j];
-			const label =
-				i === j
-					? `Cell #${cell.id} (turn #${cell.turn} ${cell.kind})`
-					: `Cells #${cell.id}–#${last.id} (turns #${cell.turn}–#${last.turn})`;
-			fixed.set(cell.id, `- [${label} omitted, ~${estimateTokens(chars).toLocaleString()} tok${recoverHint}]`);
-			i = j + 1;
-			continue;
-		}
-		if (mark.note) {
-			rewrittenCells.push(cell.id);
-			fixed.set(cell.id, `### Turn #${cell.turn} · ${cell.kind} [cell #${cell.id}, rewritten]\n${mark.note}`);
-		} else {
-			kept.push(cell);
-		}
-		i++;
+			if (mark.note) {
+				rewrittenCells.push(cell.id);
+				fixed.set(cell.id, `### Turn #${cell.turn} · ${cell.kind} [cell #${cell.id}, rewritten]\n${mark.note}`);
+			} else {
+				kept.push(cell);
+			}
+			i++;
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 
 	const head = `${header}\n\n## Marked Transcript`;
@@ -876,29 +963,29 @@ function assembleSmolscanSummary(
 	const pool = Math.max(8_000, charBudget - fixedChars - 120);
 	const rendered = new Map<number, string>();
 	let dialogueUsed = 0;
-	for (const cell of kept) {
-		if (cell.kind === "tools") continue;
+	each(kept, cell => {
+		if (cell.kind === "tools") return;
 		const cap = Math.min(28_000, Math.max(4_000, Math.floor((pool - dialogueUsed) * 0.6)));
 		const label = `### Turn #${cell.turn}${cell.kind === "dialogue" ? " · dialogue" : ""} [cell #${cell.id}, verbatim]`;
 		const text = renderVerbatim(cell.records, cap, label, queryTerms);
 		rendered.set(cell.id, text);
 		dialogueUsed += text.length + 2;
-	}
+	});
 	const toolCells = kept.filter(cell => cell.kind === "tools");
 	const toolPool = Math.max(4_000, pool - dialogueUsed);
 	const toolWeight = (cell: SmolscanCell) => Math.min(40_000, Math.max(3_000, cell.chars));
 	const totalWeight = toolCells.reduce((total, cell) => total + toolWeight(cell), 0) || 1;
-	for (const cell of toolCells) {
+	each(toolCells, cell => {
 		const cap = Math.max(1_800, Math.floor(toolPool * (toolWeight(cell) / totalWeight)));
 		const label = `### Turn #${cell.turn} · tools [cell #${cell.id}, verbatim]`;
 		rendered.set(cell.id, renderVerbatim(cell.records, cap, label, queryTerms));
-	}
+	});
 
 	const sections: string[] = [];
-	for (const cell of cells) {
+	each(cells, cell => {
 		const text = rendered.get(cell.id) ?? fixed.get(cell.id);
 		if (text) sections.push(text);
-	}
+	});
 	let summary = `${head}\n\n${sections.join("\n\n")}`;
 	if (summary.length > charBudget) {
 		// Over budget: keep the ledger and the newest sections, trim the oldest material.
@@ -915,15 +1002,15 @@ function assembleSmolscanSummary(
 /** Build the full recovery artifact body for the compacted turns. */
 function renderSmolscanArtifact(turns: readonly SmolscanTurn[]): string {
 	const parts: string[] = [];
-	for (const t of turns) {
+	each(turns, t => {
 		parts.push(`=== Turn #${t.turn} (~${t.tokens} tok) ===`);
-		for (const r of t.records) {
+		each(t.records, r => {
 			if (r.kind === "call") parts.push(`[call ${r.tool}] ${JSON.stringify(r.args ?? {})}`);
 			else if (r.kind === "result") parts.push(`[toolResult:${r.tool}${r.isError ? " error" : ""}]\n${r.text}`);
 			else if (r.text) parts.push(`[${r.kind}]\n${r.text}`);
-		}
+		});
 		parts.push("");
-	}
+	});
 	return parts.join("\n");
 }
 

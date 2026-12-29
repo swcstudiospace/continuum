@@ -10,6 +10,7 @@
  */
 
 import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface HindsightMessage {
 	role: string;
@@ -96,14 +97,25 @@ export function sliceLastTurnsByUserBoundary(messages: HindsightMessage[], turns
 	let userTurnsSeen = 0;
 	let startIndex = -1;
 
-	for (let i = messages.length - 1; i >= 0; i--) {
-		if (messages[i].role === "user") {
-			userTurnsSeen += 1;
-			if (userTurnsSeen >= turns) {
-				startIndex = i;
-				break;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (messages[i].role === "user") {
+				userTurnsSeen += 1;
+				if (userTurnsSeen >= turns) {
+					startIndex = i;
+					return BREAK;
+				}
 			}
-		}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return startIndex === -1 ? [...messages] : messages.slice(startIndex);
@@ -127,21 +139,55 @@ export function composeRecallQuery(
 
 	const contextual = sliceLastTurnsByUserBoundary(messages, recallContextTurns);
 	let trailingUserIndex = -1;
-	for (let i = contextual.length - 1; i >= 0; i--) {
-		if (contextual[i].role === "user") {
-			trailingUserIndex = i;
-			break;
-		}
+	{
+		let cursor2 = contextual.length - 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (contextual[i].role === "user") {
+				trailingUserIndex = i;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	const contextLines: string[] = [];
-	for (let i = 0; i < contextual.length; i++) {
-		const msg = contextual[i];
-		const content = stripMemoryTags(msg.content).trim();
-		if (!content || (msg.role === "assistant" && !hasSubstantiveContent(content))) continue;
-		if (i === trailingUserIndex && content === latest) continue;
-		const safeContent = content.replace(/\n(?=(?:user|assistant|system|tool): )/g, "\n  ");
-		contextLines.push(`${msg.role}: ${safeContent}`);
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < contextual.length)) return BREAK;
+			const msg = contextual[i];
+			const content = stripMemoryTags(msg.content).trim();
+			if (!content || (msg.role === "assistant" && !hasSubstantiveContent(content))) {
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			}
+			if (i === trailingUserIndex && content === latest) {
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			}
+			const safeContent = content.replace(/\n(?=(?:user|assistant|system|tool): )/g, "\n  ");
+			contextLines.push(`${msg.role}: ${safeContent}`);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 
 	if (contextLines.length === 0) return latest;
@@ -160,10 +206,16 @@ function tokenPrefix(text: string, maxTokens: number): string {
 	// Counts grow with length up to whole-word jitter, so bisect; `lo` always fits, `hi` never does.
 	let lo = 0;
 	let hi = text.length;
-	while (hi - lo > 1) {
-		const mid = (lo + hi) >>> 1;
-		if (countRecallTokens(text.slice(0, mid)) <= maxTokens) lo = mid;
-		else hi = mid;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(hi - lo > 1)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (countRecallTokens(text.slice(0, mid)) <= maxTokens) lo = mid;
+			else hi = mid;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	const last = text.charCodeAt(lo - 1);
 	return text.slice(0, last >= 0xd800 && last <= 0xdbff ? lo - 1 : lo);
@@ -211,13 +263,24 @@ function trimRecallQuery(
 	const contextEntries = contextBody.split(/\n(?=(?:user|assistant|system|tool): )/).filter(Boolean);
 
 	const kept: string[] = [];
-	for (let i = contextEntries.length - 1; i >= 0; i--) {
-		kept.unshift(contextEntries[i]);
-		const candidate = `${contextMarker}${kept.join("\n")}${suffix}`;
-		if (size(candidate) > limit) {
-			kept.shift();
-			break;
-		}
+	{
+		let cursor4 = contextEntries.length - 1;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			kept.unshift(contextEntries[i]);
+			const candidate = `${contextMarker}${kept.join("\n")}${suffix}`;
+			if (size(candidate) > limit) {
+				kept.shift();
+				return BREAK;
+			}
+
+			if (budget5 === 0) {
+				cursor4 = i - 1;
+				return;
+			}
+			return spin5(i - 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 
 	if (kept.length > 0) return `${contextMarker}${kept.join("\n")}${suffix}`;
@@ -250,10 +313,10 @@ function formatRetentionMessage(msg: HindsightMessage, includeTimestamps = false
 
 function formatRetentionMessages(messages: HindsightMessage[], includeTimestamps = false): RetentionTranscript {
 	const parts: string[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		const formatted = formatRetentionMessage(msg, includeTimestamps);
 		if (formatted) parts.push(formatted);
-	}
+	});
 
 	if (parts.length === 0) return { transcript: null, messageCount: 0 };
 
@@ -265,11 +328,11 @@ function formatRetentionMessages(messages: HindsightMessage[], includeTimestamps
 
 function formatEmbeddableRetentionMessages(messages: HindsightMessage[]): RetentionTranscript {
 	const parts: string[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		const content = stripRetentionProtocolMarkers(stripMemoryTags(msg.content)).trim();
-		if (!hasSubstantiveContent(content)) continue;
+		if (!hasSubstantiveContent(content)) return;
 		parts.push(content);
-	}
+	});
 
 	if (parts.length === 0) return { transcript: null, messageCount: 0 };
 
@@ -301,11 +364,22 @@ export function prepareRetentionTranscript(
 		targetMessages = messages;
 	} else {
 		let lastUserIdx = -1;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			if (messages[i].role === "user") {
-				lastUserIdx = i;
-				break;
-			}
+		{
+			let cursor5 = messages.length - 1;
+			const spin6 = (i: number, budget6: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (messages[i].role === "user") {
+					lastUserIdx = i;
+					return BREAK;
+				}
+
+				if (budget6 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin6(i - 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor5, 64));
 		}
 		if (lastUserIdx === -1) return { transcript: null, messageCount: 0 };
 		targetMessages = messages.slice(lastUserIdx);

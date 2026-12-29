@@ -21,6 +21,7 @@ import {
 	type CodexResetTrigger,
 } from "./codex-auto-reset";
 import type { ResetWindow, ResetWindowModes } from "./settings";
+import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const CLAUDE_PROVIDER = "anthropic";
 const JUNIPER_PROGRAM = "juniper_tide";
@@ -206,12 +207,12 @@ export function claudeResetStatusesFromReports(
 			// without one, as a live listing does on its status. A report another
 			// stored credential's identity matches is that credential's.
 			const adoptable: ResetCreditAccountStatus[] = [];
-			for (const candidate of reports) {
+			each(reports, candidate => {
 				const orgId = candidate.metadata?.orgId;
-				if (typeof orgId !== "string" || stored.some(other => reportMatchesStatus(candidate, other))) continue;
+				if (typeof orgId !== "string" || stored.some(other => reportMatchesStatus(candidate, other))) return;
 				const adopted = { ...base, orgId, report: candidate };
 				if (reportMatchesStatus(candidate, adopted)) adoptable.push(adopted);
-			}
+			});
 			if (adoptable.length === 1) {
 				status = adoptable[0]!;
 				report = status.report;
@@ -267,7 +268,7 @@ export function fullestClaudeLimit(
 	credit: UsageResetCreditDetail,
 ): { limit: UsageLimit; used: number } | undefined {
 	let fullest: { limit: UsageLimit; used: number } | undefined;
-	for (const limit of covered) {
+	each(covered, limit => {
 		const resolved = resolveUsedFraction(limit);
 		const observed = resolved === undefined || !Number.isFinite(resolved) ? 0 : Math.max(0, resolved);
 		const server = credit.usedFractions?.[limit.id];
@@ -275,7 +276,7 @@ export function fullestClaudeLimit(
 		if (!fullest || used > fullest.used || (used === fullest.used && fullest.limit.id === FIVE_HOUR_LIMIT_ID)) {
 			fullest = { limit, used };
 		}
-	}
+	});
 	return fullest;
 }
 
@@ -321,8 +322,15 @@ function skipForEpisode(
 	if (!imminent) {
 		const blockedPrefix = `block|${accountKey}|`;
 		const salvagePrefix = `salvage|${accountKey}|`;
-		for (const [key, until] of input.deferredUntilByKey) {
-			if (until > input.nowMs && (key.startsWith(blockedPrefix) || key.startsWith(salvagePrefix))) return "deferred";
+		{
+			const walked = first(
+				input.deferredUntilByKey,
+				([key, until]): Returned<"already-attempted" | "deferred" | "cooldown" | undefined> | undefined => {
+					if (until > input.nowMs && (key.startsWith(blockedPrefix) || key.startsWith(salvagePrefix)))
+						return returning("deferred");
+				},
+			);
+			if (walked) return walked.value;
 		}
 	}
 	const lastAttemptAt = input.lastAttemptAtByAccount.get(accountKey);
@@ -349,40 +357,40 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 	}
 
 	const snapshots: ClaudeAccountSnapshot[] = [];
-	for (const status of input.statuses) {
-		if (status.provider !== CLAUDE_PROVIDER) continue;
+	each(input.statuses, status => {
+		if (status.provider !== CLAUDE_PROVIDER) return;
 		const accountKey = Number.isInteger(status.credentialId)
 			? `${CLAUDE_PROVIDER}|${normalized(status.orgId) ?? "-"}|${status.credentialId}`
 			: undefined;
 		if (!accountKey) {
 			skipped.push({ accountKey: "*", rule: "account", reason: "no-identity" });
-			continue;
+			return;
 		}
 		const skip = (reason: ClaudeResetSkipReason) => skipped.push({ accountKey, rule: "account", reason });
 		if (status.error) {
 			skip("credits-unknown");
-			continue;
+			return;
 		}
 		if (status.eligible !== true) {
 			skip("ineligible");
-			continue;
+			return;
 		}
 		if (status.cooldownUntil) {
 			const cooldownUntil = Date.parse(status.cooldownUntil);
 			if (!Number.isNaN(cooldownUntil) && cooldownUntil > input.nowMs) {
 				skip("provider-cooldown");
-				continue;
+				return;
 			}
 		}
 		if (status.availableCount < 1 || (status.redeemableCount !== undefined && status.redeemableCount < 1)) {
 			skip("no-credits");
-			continue;
+			return;
 		}
 		const selectedId = status.nextCreditId;
 		const credit = selectedId ? status.credits.find(candidate => candidate.id === selectedId) : undefined;
 		if (!selectedId || !credit) {
 			skip("no-selected-credit");
-			continue;
+			return;
 		}
 		if (
 			credit.usable !== true ||
@@ -391,21 +399,21 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			credit.remainingCount < 1
 		) {
 			skip("credit-unusable");
-			continue;
+			return;
 		}
 		if (credit.program !== CEDAR_PROGRAM && credit.program !== JUNIPER_PROGRAM) {
 			skip("unsupported-program");
-			continue;
+			return;
 		}
 		const expiresAtMs = creditExpiryMs(credit);
 		if (expiresAtMs !== undefined && (!Number.isFinite(expiresAtMs) || expiresAtMs <= input.nowMs)) {
 			skip("credit-expired");
-			continue;
+			return;
 		}
 		const imminent = expiresAtMs !== undefined && expiresAtMs - input.nowMs <= IMMINENT_RESET_EXPIRY_MS;
 		if (!imminent && status.availableCount - Math.max(0, Math.trunc(input.settings.keepCredits)) < 1) {
 			skip("reserve");
-			continue;
+			return;
 		}
 		const report =
 			status.report && reportMatchesStatus(status.report, status)
@@ -413,11 +421,11 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 				: input.reports?.find(candidate => reportMatchesStatus(candidate, status));
 		if (!report) {
 			skip("no-report");
-			continue;
+			return;
 		}
 		if (input.nowMs - report.fetchedAt > REPORT_FRESHNESS_MS) {
 			skip("stale-report");
-			continue;
+			return;
 		}
 		// A blocked retry has an exact request-model scope. A background salvage
 		// has no such request context, so consider every reported scope rather
@@ -447,7 +455,7 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			credits: status.credits,
 			limits,
 		});
-	}
+	});
 
 	let restore: ClaudeResetAction | undefined;
 	const held: ClaudeResetHold[] = [];
@@ -464,17 +472,17 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			wider: boolean;
 		}
 		const candidates: RestoreCandidate[] = [];
-		for (const snapshot of snapshots) {
+		each(snapshots, snapshot => {
 			const skip = (reason: ClaudeResetSkipReason) =>
 				skipped.push({ accountKey: snapshot.accountKey, rule: "blocked-account", reason });
 			// Restoring an account the session may not use cannot unblock it.
 			if (input.permitsCredential && !input.permitsCredential(snapshot.target.credentialId)) {
 				skip("outside-account-pool");
-				continue;
+				return;
 			}
 			if (snapshot.availableCount - Math.max(0, Math.trunc(input.settings.keepCredits)) < 1) {
 				skip("reserve");
-				continue;
+				return;
 			}
 			const clears = new Set(snapshot.credit.clears ?? []);
 			const reportedBlockers = snapshot.limits
@@ -484,48 +492,48 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			const blockers = [...new Set([...reportedBlockers, ...serverBlockers])];
 			if (blockers.length === 0) {
 				skip("no-blocked-window");
-				continue;
+				return;
 			}
 			if (blockers.some(id => !snapshot.limits.some(limit => limit.id === id))) {
 				skip("unsupported-window");
-				continue;
+				return;
 			}
 			if (blockers.some(id => !clears.has(id))) {
 				skip("incomplete-coverage");
-				continue;
+				return;
 			}
 			if (
 				snapshot.credit.program === JUNIPER_PROGRAM &&
 				(blockers.length !== 1 || blockers[0] !== FIVE_HOUR_LIMIT_ID)
 			) {
 				skip("incomplete-coverage");
-				continue;
+				return;
 			}
 			const window = claudeResetWindow(snapshot.credit, blockers);
 			const mode = resetWindowMode(input.settings.modes, window);
 			if (mode === "no") {
 				skip("window-disabled");
-				continue;
+				return;
 			}
 			if (window === "fable" && !blockers.includes(FABLE_LIMIT_ID)) {
 				skip("fable-not-blocked");
-				continue;
+				return;
 			}
 			let unblockAtMs = Number.NEGATIVE_INFINITY;
 			let invalid: ClaudeResetSkipReason | undefined;
-			for (const blocker of blockers) {
+			first(blockers, blocker => {
 				const limit = snapshot.limits.find(candidate => candidate.id === blocker);
 				const resetsAt = limit?.window?.resetsAt;
 				if (resetsAt === undefined || !Number.isFinite(resetsAt)) {
 					invalid = "no-reset-time";
-					break;
+					return BREAK;
 				}
 				if (resetsAt - input.nowMs > maxPlausibleRemainingMs(blocker, limit)) {
 					invalid = "reset-implausible";
-					break;
+					return BREAK;
 				}
 				if (resetsAt > unblockAtMs) unblockAtMs = resetsAt;
-			}
+			});
 			if (invalid === "no-reset-time" && snapshot.active && input.activeBlockUnblockAtMs !== undefined) {
 				unblockAtMs = input.activeBlockUnblockAtMs;
 				invalid = undefined;
@@ -535,12 +543,12 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			}
 			if (invalid) {
 				skip(invalid);
-				continue;
+				return;
 			}
 			const remainingMs = unblockAtMs - input.nowMs;
 			if (remainingMs < input.settings.minBlockedMinutes * 60_000) {
 				skip("reset-too-soon");
-				continue;
+				return;
 			}
 			const attemptKey = claudeBlockedAttemptKey(
 				snapshot.accountKey,
@@ -576,12 +584,12 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 					remainingMs,
 				});
 				skip("broader-than-blocked");
-				continue;
+				return;
 			}
 			const episodeSkip = skipForEpisode(input, snapshot.accountKey, attemptKey);
 			if (episodeSkip) {
 				skip(episodeSkip);
-				continue;
+				return;
 			}
 			candidates.push({
 				snapshot,
@@ -592,7 +600,7 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 				approved: mode === "yes",
 				wider: beyond.length > 0,
 			});
-		}
+		});
 		candidates.sort((left, right) => {
 			if (left.approved !== right.approved) return left.approved ? -1 : 1;
 			if (left.wider !== right.wider) return left.wider ? 1 : -1;
@@ -631,8 +639,8 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 	}
 
 	const salvages: ClaudeResetAction[] = [];
-	for (const snapshot of snapshots) {
-		if (snapshot.accountKey === restore?.accountKey) continue;
+	each(snapshots, snapshot => {
+		if (snapshot.accountKey === restore?.accountKey) return;
 		const skip = (reason: ClaudeResetSkipReason) =>
 			skipped.push({ accountKey: snapshot.accountKey, rule: "expiring-credit", reason });
 		const expiresAtMs = creditExpiryMs(snapshot.credit);
@@ -642,10 +650,10 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			expiresAtMs > input.nowMs &&
 			expiresAtMs - input.nowMs <= IMMINENT_RESET_EXPIRY_MS;
 		// The last-chance window is independent of the configured savings horizon.
-		if (!imminent && input.settings.salvageHorizonMs <= 0) continue;
+		if (!imminent && input.settings.salvageHorizonMs <= 0) return;
 		if (!imminent && snapshot.credit.program !== CEDAR_PROGRAM) {
 			skip("unsupported-program");
-			continue;
+			return;
 		}
 		if (
 			expiresAtMs === undefined ||
@@ -654,13 +662,13 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			(!imminent && expiresAtMs - input.nowMs > input.settings.salvageHorizonMs)
 		) {
 			skip("no-expiring-credit");
-			continue;
+			return;
 		}
 		const clears = new Set(snapshot.credit.clears ?? []);
 		const serverBlockers = snapshot.credit.blocking ?? [];
 		if (serverBlockers.some(id => !snapshot.limits.some(limit => limit.id === id))) {
 			skip("unsupported-window");
-			continue;
+			return;
 		}
 		const exhausted = [
 			...new Set([...snapshot.limits.filter(isExhausted).map(limit => limit.id), ...serverBlockers]),
@@ -670,12 +678,12 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			(snapshot.credit.program === JUNIPER_PROGRAM && exhausted.some(id => id !== FIVE_HOUR_LIMIT_ID))
 		) {
 			skip("incomplete-coverage");
-			continue;
+			return;
 		}
 		const covered = claudeCoveredLimits(snapshot.limits, snapshot.credit);
 		if (covered.length === 0) {
 			skip("unsupported-window");
-			continue;
+			return;
 		}
 		const fullest = fullestClaudeLimit(covered, snapshot.credit);
 		// A Fable grant restores only Fable usage, so even a last-chance spend needs some.
@@ -685,16 +693,16 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			(isFableGrant(snapshot.credit) && fullest.used <= 0)
 		) {
 			skip("window-mostly-free");
-			continue;
+			return;
 		}
 		const window = claudeResetWindow(snapshot.credit, [fullest.limit.id]);
 		if (resetWindowMode(input.settings.modes, window) === "no") {
 			skip("window-disabled");
-			continue;
+			return;
 		}
 		if (snapshot.credit.requiresLimit === true && serverBlockers.length === 0 && !covered.some(isExhausted)) {
 			skip("no-blocked-window");
-			continue;
+			return;
 		}
 		const attemptKey = claudeSalvageAttemptKey(
 			snapshot.accountKey,
@@ -705,7 +713,7 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 		const episodeSkip = skipForEpisode(input, snapshot.accountKey, attemptKey, { imminent });
 		if (episodeSkip) {
 			skip(episodeSkip);
-			continue;
+			return;
 		}
 		salvages.push({
 			reason: "expiring-credit",
@@ -723,7 +731,7 @@ export function planClaudeResetRedemptions(input: ClaudeResetPlanInput): ClaudeR
 			title: snapshot.credit.title,
 			requiresLimit: snapshot.credit.requiresLimit === true,
 		});
-	}
+	});
 	salvages.sort((left, right) => (left.expiresInMs ?? 0) - (right.expiresInMs ?? 0));
 
 	return {

@@ -46,6 +46,7 @@ import {
 	resetWindowModes,
 	resetWindowSettings,
 } from "./settings";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const SOON_MS = 7 * 24 * 3_600_000;
 const IMMINENT_MS = 24 * 3_600_000;
@@ -83,10 +84,10 @@ export function classifyResetExpiry(report: UsageReport, nowMs: number): ResetEx
 	const provider = report.provider;
 	if (provider !== "openai-codex" && provider !== "anthropic") return undefined;
 	const credits: { credit: UsageResetCreditDetail; expiresAtMs: number }[] = [];
-	for (const credit of report.resetCredits?.credits ?? []) {
+	each(report.resetCredits?.credits ?? [], credit => {
 		const expiresAtMs = bankedResetCreditExpiryMs(credit);
 		if (expiresAtMs !== undefined && expiresAtMs > nowMs) credits.push({ credit, expiresAtMs });
-	}
+	});
 	if (credits.length === 0) return undefined;
 	credits.sort((a, b) => a.expiresAtMs - b.expiresAtMs);
 
@@ -106,14 +107,14 @@ export function classifyResetExpiry(report: UsageReport, nowMs: number): ResetEx
 	};
 	let warned: { credit: UsageResetCreditDetail; expiresAtMs: number } | undefined;
 	let fullest: { limit: UsageLimit; usedFraction: number } | undefined;
-	for (const entry of credits) {
-		if (entry.expiresAtMs - nowMs > SOON_MS) break;
+	first(credits, entry => {
+		if (entry.expiresAtMs - nowMs > SOON_MS) return BREAK;
 		fullest = worth(entry.credit);
 		if (fullest) {
 			warned = entry;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!warned || !fullest) return undefined;
 	const remainingMs = warned.expiresAtMs - nowMs;
 
@@ -124,11 +125,11 @@ export function classifyResetExpiry(report: UsageReport, nowMs: number): ResetEx
 	const window = windowOf(warned.credit, fullest.limit);
 	// Count only resets the warned one's setting decides, so the count and the verdict agree.
 	let count = 0;
-	for (const { credit, expiresAtMs } of credits) {
-		if (expiresAtMs - nowMs > horizonMs) continue;
+	each(credits, ({ credit, expiresAtMs }) => {
+		if (expiresAtMs - nowMs > horizonMs) return;
 		const worthy = worth(credit);
 		if (worthy && windowOf(credit, worthy.limit) === window) count += credit.remainingCount ?? 1;
-	}
+	});
 	return {
 		provider,
 		tier,
@@ -285,16 +286,16 @@ export function claimResetExpiryNotice(
 ): string | undefined {
 	let soonest: { report: UsageReport; warning: ResetExpiryWarning } | undefined;
 	let accounts = 0;
-	for (const report of reports) {
+	each(reports, report => {
 		const warning = classifyResetExpiry(report, nowMs);
-		if (!warning || warning.expiresAtMs - nowMs > NOTICE_LEAD_MS) continue;
+		if (!warning || warning.expiresAtMs - nowMs > NOTICE_LEAD_MS) return;
 		const account =
 			resetAccountLockKey({ provider: warning.provider, ...usageReportIdentity(report) }) ?? warning.provider;
 		const expiryMinute = Math.round(warning.expiresAtMs / DEBOUNCE_BUCKET_MS);
-		if (!claim(`reset-expiry|${account}|${expiryMinute}`, warning.expiresAtMs)) continue;
+		if (!claim(`reset-expiry|${account}|${expiryMinute}`, warning.expiresAtMs)) return;
 		accounts++;
 		if (!soonest || warning.expiresAtMs < soonest.warning.expiresAtMs) soonest = { report, warning };
-	}
+	});
 	if (!soonest) return undefined;
 	const { report, warning } = soonest;
 	const provider = providerDisplayName(warning.provider);

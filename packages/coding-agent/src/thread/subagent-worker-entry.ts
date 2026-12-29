@@ -28,6 +28,7 @@ import type { SubagentWorkerInit, SubagentWorkerReady, WorkerThreadLink } from "
 import { type RpcFrame, RpcLink } from "./rpc";
 import { THREAD_SERVICES } from "./services/index";
 import { warmUpSubagentWorker } from "./worker-warm-up";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 installGlobalProxyFetch();
 
@@ -77,9 +78,13 @@ function start(init: SubagentWorkerInit): void {
 		},
 		{ name: `${init.threadId}↔main`, sync: { port: init.replyPort, counter: new Int32Array(init.counter) } },
 	);
-	for (const service of THREAD_SERVICES) service.installWorker?.(link);
+	each(THREAD_SERVICES, service => {
+		service.installWorker?.(link);
+	});
 	link.handle("boot", async globals => {
-		for (const service of THREAD_SERVICES) await service.boot?.(globals[service.name], link);
+		await eachAsync(THREAD_SERVICES, async service => {
+			await service.boot?.(globals[service.name], link);
+		});
 	});
 	link.handle("ping", nonce => link.callSync("ping", nonce));
 	link.handle("warmUp", options => warmUpSubagentWorker(options));

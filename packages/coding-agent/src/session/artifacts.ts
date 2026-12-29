@@ -10,6 +10,7 @@ import { isEexist, logger, spillFileName, spillIdOfFileName, toError } from "@oh
 import { replaceFileAtomically } from "../utils/atomic-file";
 import { type ProjectPathMove, remapMovePath } from "./move-control";
 import { ProjectMoveWriter } from "./project-move-writer";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Persist an artifact only when the filesystem confirms the complete payload is
@@ -140,10 +141,10 @@ export class ArtifactManager implements ArtifactManagerApi {
 	/** Start ids past every `<N>.log` already at the root, so a resumed session never reuses one. */
 	async #scanExistingIds(): Promise<void> {
 		let maxId = -1;
-		for (const file of await this.#listFiles()) {
+		each(await this.#listFiles(), file => {
 			const id = spillIdOfFileName(file);
 			if (id !== undefined && id > maxId) maxId = id;
-		}
+		});
 		this.#nextId = maxId + 1;
 	}
 
@@ -155,16 +156,20 @@ export class ArtifactManager implements ArtifactManagerApi {
 	async allocatePath(): Promise<{ id: string; path: string }> {
 		using _writer = this.projectMoveWriter.enter();
 		await this.#ensureDir();
-		for (;;) {
-			const id = String(this.#nextId++);
-			const filePath = path.join(this.#dir, spillFileName(id));
-			try {
-				const handle = await fs.open(filePath, "wx");
-				await handle.close();
-				return { id, path: filePath };
-			} catch (err) {
-				if (!isEexist(err)) throw err;
-			}
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<{ id: string; path: string }> | undefined> => {
+					const id = String(this.#nextId++);
+					const filePath = path.join(this.#dir, spillFileName(id));
+					try {
+						const handle = await fs.open(filePath, "wx");
+						await handle.close();
+						return returning({ id, path: filePath });
+					} catch (err) {
+						if (!isEexist(err)) throw err;
+					}
+				})
+			).value;
 		}
 	}
 

@@ -29,6 +29,7 @@ import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import { IpcConnection, IpcServer, ipcEndpoint } from "@oh-my-pi/pi-natives";
 import { getBaseConfigRoot, isEnoent, isFsError } from "@oh-my-pi/pi-utils";
+import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Discovery metadata / IPC protocol version. Mixed omp versions fail safely. */
 export const COLLAB_REGISTRY_VERSION = 1;
@@ -386,13 +387,13 @@ function endpointFiles(endpoint: string): string[] {
 
 /** Best-effort synchronous unlink; a survivor is pruned by the next list. */
 function removeFilesSync(files: string[]): void {
-	for (const file of files) {
+	each(files, file => {
 		try {
 			fs.rmSync(file, { force: true });
 		} catch {
 			// Best-effort.
 		}
-	}
+	});
 }
 
 /**
@@ -480,7 +481,9 @@ export async function publishCollabHost(
 			closed = true;
 			process.off("exit", removeArtifactsOnExit);
 			// Sever any lingering clients so no request is answered after withdrawal.
-			for (const connection of liveConnections) connection.destroy();
+			each(liveConnections, connection => {
+				connection.destroy();
+			});
 			removeFilesSync([metaPath]);
 			// Stops accepting and unlinks the socket file; the bind lock is ours to remove.
 			await server.close();
@@ -579,7 +582,9 @@ async function pruneEntry(dir: string, name: string, meta: DiscoveryMetadata | n
 			process.platform !== "win32" &&
 			(meta.endpoint.startsWith(dir + path.sep) || meta.endpoint === ipcEndpoint(dir, path.basename(name, ".json")));
 		if (ownsEndpoint) {
-			for (const file of endpointFiles(meta.endpoint)) await fs.promises.rm(file, { force: true });
+			await eachAsync(endpointFiles(meta.endpoint), async file => {
+				await fs.promises.rm(file, { force: true });
+			});
 		}
 	} catch {
 		// Best-effort cleanup only (a missing file means someone else already pruned it).
@@ -632,11 +637,12 @@ async function listLiveEntries(options?: CollabListOptions): Promise<LiveEntry[]
 	// Bounded worker pool: LIST_CONCURRENCY entries in flight at once.
 	let next = 0;
 	const worker = async (): Promise<void> => {
-		while (next < entries.length) {
+		await unfoldAsync(async () => {
+			if (!(next < entries.length)) return BREAK;
 			const name = entries[next++];
 			const entry = await listEntry(dir, name, timeoutMs);
 			if (entry) live.push(entry);
-		}
+		});
 	};
 	await Promise.all(Array.from({ length: Math.min(LIST_CONCURRENCY, entries.length) }, worker));
 	live.sort(

@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { isDotPlaceholder, isReasoningPlaceholder } from "@oh-my-pi/pi-ai/utils/reasoning-source";
 import { closesFence, openingFence } from "../../utils/render-utils";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Small per-mode MRU memo for formatThinkingForDisplay. During a streaming
 // tick the same growing thinking text is formatted up to three times (reveal
@@ -118,18 +119,35 @@ function acquireDisplayCache(
 		let appendLength = 0;
 		let retired = -1;
 		let retiredLength = 0;
-		for (let i = 0; i < slots.length; i++) {
-			const slot = slots[i]!;
-			const length = slot.text.length;
-			if (length <= (slot.resumable ? appendLength : retiredLength) || !isAppend(slot, text)) continue;
-			if (slot.resumable) {
-				index = i;
-				match = "append";
-				appendLength = length;
-			} else {
-				retired = i;
-				retiredLength = length;
-			}
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < slots.length)) return BREAK;
+				const slot = slots[i]!;
+				const length = slot.text.length;
+				if (length <= (slot.resumable ? appendLength : retiredLength) || !isAppend(slot, text)) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				if (slot.resumable) {
+					index = i;
+					match = "append";
+					appendLength = length;
+				} else {
+					retired = i;
+					retiredLength = length;
+				}
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (index === -1) index = retired;
 	}
@@ -279,40 +297,69 @@ export function formatThinkingForDisplay(text: string, proseOnly: boolean): stri
 
 	const lines = text.slice(fromByte).split("\n");
 	const last = lines.length - 1;
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i]!;
-		// Freeze the resume state entering the final (possibly partial) line;
-		// that line is re-folded from here on the next append.
-		if (i === last) cache.state = { ...state };
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i]!;
+			// Freeze the resume state entering the final (possibly partial) line;
+			// that line is re-folded from here on the next append.
+			if (i === last) cache.state = { ...state };
 
-		if (state.inFence) {
-			if (closesFence(line, state.fenceChar, state.fenceLen)) {
-				state.inFence = false;
-				state.fenceChar = "";
-				state.fenceLen = 0;
+			if (state.inFence) {
+				if (closesFence(line, state.fenceChar, state.fenceLen)) {
+					state.inFence = false;
+					state.fenceChar = "";
+					state.fenceLen = 0;
+				}
+				// Prose mode skips all fence lines; raw mode keeps them verbatim
+				// (comment markers inside fences are code, not noise).
+				if (!proseOnly) pushFoldLine(state, line);
+				{
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
 			}
-			// Prose mode skips all fence lines; raw mode keeps them verbatim
-			// (comment markers inside fences are code, not noise).
-			if (!proseOnly) pushFoldLine(state, line);
-			continue;
-		}
 
-		// Drop the whole line so `**Headline**\n\n<!-- -->` leaves no blank tail.
-		if (hasComment && isCommentNoise(line, i === last)) continue;
-
-		const fence = openingFence(line);
-		if (fence) {
-			state.inFence = true;
-			state.fenceChar = fence.char;
-			state.fenceLen = fence.len;
-			if (proseOnly) {
-				appendFoldEllipsis(state);
-			} else {
-				pushFoldLine(state, line);
+			// Drop the whole line so `**Headline**\n\n<!-- -->` leaves no blank tail.
+			if (hasComment && isCommentNoise(line, i === last)) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
 			}
-			continue;
-		}
-		pushFoldLine(state, line);
+
+			const fence = openingFence(line);
+			if (fence) {
+				state.inFence = true;
+				state.fenceChar = fence.char;
+				state.fenceLen = fence.len;
+				if (proseOnly) {
+					appendFoldEllipsis(state);
+				} else {
+					pushFoldLine(state, line);
+				}
+				{
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+			pushFoldLine(state, line);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	const formatted = renderFold(state);
@@ -343,11 +390,14 @@ export function hasDisplayableThinking(
 /** Whether an assistant message contains thinking content the TUI can reveal. */
 export function messageHasDisplayableThinking(message: AgentMessage, proseOnly: boolean): boolean {
 	if (message.role !== "assistant") return false;
-	for (const content of message.content) {
-		if (content.type !== "thinking") continue;
-		if (hasDisplayableThinking(content.thinking, formatThinkingForDisplay(content.thinking, proseOnly))) {
-			return true;
-		}
+	{
+		const walked = first(message.content, (content): Returned<boolean> | undefined => {
+			if (content.type !== "thinking") return;
+			if (hasDisplayableThinking(content.thinking, formatThinkingForDisplay(content.thinking, proseOnly))) {
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

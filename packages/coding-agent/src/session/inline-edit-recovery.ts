@@ -13,14 +13,18 @@ import { mintToolCallId } from "@oh-my-pi/pi-ai/dialect";
 import { refusedTextToolCallArguments } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
 import { restoreToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
 import { extractInlineSloppyRegions } from "@oh-my-pi/pi-natives";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The first payload {@link recoverInlineSloppyEdit} would recover from `message`, which is left as it is. */
 export function findInlineSloppyEdit(message: AssistantMessage): string | undefined {
 	if (!canRecover(message)) return undefined;
-	for (const block of message.content) {
-		if (block.type !== "text") continue;
-		const [region] = extractInlineSloppyRegions(block.text);
-		if (region) return region.payload;
+	{
+		const walked = first(message.content, (block): Returned<string | undefined> | undefined => {
+			if (block.type !== "text") return;
+			const [region] = extractInlineSloppyRegions(block.text);
+			if (region) return returning(region.payload);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -52,20 +56,20 @@ export function recoverInlineSloppyEdit(
 ): number {
 	if (!canRecover(message)) return 0;
 	const payloads: string[] = [];
-	for (const block of message.content) {
-		if (block.type !== "text") continue;
+	each(message.content, block => {
+		if (block.type !== "text") return;
 		const regions = extractInlineSloppyRegions(block.text);
-		if (regions.length === 0) continue;
+		if (regions.length === 0) return;
 		let remaining = "";
 		let cursor = 0;
-		for (const region of regions) {
+		each(regions, region => {
 			remaining += block.text.slice(cursor, region.start);
 			cursor = region.end;
 			payloads.push(region.payload);
-		}
+		});
 		remaining += block.text.slice(cursor);
 		block.text = remaining;
-	}
+	});
 	if (payloads.length === 0) return 0;
 	message.content = message.content.filter(block => !(block.type === "text" && block.text.trim() === ""));
 	const input = restoreToolMarkup(payloads.join("\n"), request.model, request.dialect, true);

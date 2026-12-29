@@ -48,6 +48,7 @@ import {
 	parseCollabLink,
 } from "./protocol";
 import { CollabSocket } from "./relay-client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Commands a guest may run locally; everything else is host-only. */
 export const COLLAB_GUEST_ALLOWED_COMMANDS: Record<string, true> = {
@@ -178,9 +179,9 @@ function omittedStreamDeltas(
 	own: AssistantMessageEvent,
 ): AssistantMessageEvent[] {
 	const omitted: AssistantMessageEvent[] = [];
-	for (const [contentIndex, block] of message.content.entries()) {
+	each(message.content.entries(), ([contentIndex, block]) => {
 		const text = streamedText(block);
-		if (text === undefined) continue;
+		if (text === undefined) return;
 		const prior = previous.content[contentIndex];
 		const start = prior?.type === block.type ? (streamedText(prior)?.length ?? 0) : 0;
 		const ownsTail =
@@ -188,14 +189,14 @@ function omittedStreamDeltas(
 			own.contentIndex === contentIndex &&
 			own.type === `${block.type}_delta`;
 		const end = text.length - (ownsTail ? own.delta.length : 0);
-		if (end <= start) continue;
+		if (end <= start) return;
 		const delta = text.slice(start, end);
 		omitted.push(
 			block.type === "text"
 				? { type: "text_delta", contentIndex, delta, partial: message }
 				: { type: "thinking_delta", contentIndex, delta, partial: message },
 		);
-	}
+	});
 	return omitted;
 }
 
@@ -627,9 +628,9 @@ export class CollabGuestLink {
 			// children may use (Codex review on #9377). seal() only unregisters the
 			// shared-ticker registration and stops the animation, leaving the
 			// rendered row and its children intact.
-			for (const handle of orphanedLiveBlocks) {
+			each(orphanedLiveBlocks, handle => {
 				handle.seal();
-			}
+			});
 			throw err;
 		}
 		if (this.#left) return;
@@ -765,13 +766,9 @@ export class CollabGuestLink {
 			// their per-update deltas (speech, extensions) never arrive. Replay the
 			// text they carried, recovered from the cumulative snapshots.
 			if (this.#streamedSnapshot) {
-				for (const omitted of omittedStreamDeltas(
-					this.#streamedSnapshot,
-					event.message,
-					event.assistantMessageEvent,
-				)) {
+				each(omittedStreamDeltas(this.#streamedSnapshot, event.message, event.assistantMessageEvent), omitted => {
 					this.#mirrorEvent({ type: "message_update", message: event.message, assistantMessageEvent: omitted });
-				}
+				});
 			}
 			this.#streamedSnapshot = event.message;
 		} else if (event.type === "message_end") {
@@ -854,14 +851,16 @@ export class CollabGuestLink {
 	/** Diff a host agent snapshot into the local registry (refs keep `session: null`). */
 	#applyAgentSnapshots(agents: AgentSnapshot[]): void {
 		const seen = new Set<string>();
-		for (const snap of agents) seen.add(snap.id);
-		for (const ref of this.agentRegistry.list()) {
+		each(agents, snap => {
+			seen.add(snap.id);
+		});
+		each(this.agentRegistry.list(), ref => {
 			if (!seen.has(ref.id)) {
 				this.agentRegistry.unregister(ref.id);
 				this.#agentHasTranscript.delete(ref.id);
 			}
-		}
-		for (const snap of agents) {
+		});
+		each(agents, snap => {
 			if (this.agentRegistry.get(snap.id)) {
 				this.agentRegistry.setStatus(snap.id, snap.status);
 			} else {
@@ -883,21 +882,21 @@ export class CollabGuestLink {
 				ref.displayName = snap.displayName;
 			}
 			this.#agentHasTranscript.set(snap.id, snap.hasSessionFile);
-		}
+		});
 	}
 
 	#clearAgentMirror(): void {
-		for (const ref of this.agentRegistry.list()) {
+		each(this.agentRegistry.list(), ref => {
 			this.agentRegistry.unregister(ref.id);
-		}
+		});
 		this.#agentHasTranscript.clear();
 	}
 
 	/** Resolve every in-flight transcript request with null (resolvers clear their own timers). */
 	#flushPendingTranscripts(): void {
-		for (const resolve of this.#pendingTranscripts.values()) {
+		each(this.#pendingTranscripts.values(), resolve => {
 			resolve(null);
-		}
+		});
 		this.#pendingTranscripts.clear();
 	}
 
@@ -969,7 +968,9 @@ export class CollabGuestLink {
 		if (this.#pendingUiRequests.size === 0) return;
 		const aborts = [...this.#pendingUiRequests.values()];
 		this.#pendingUiRequests.clear();
-		for (const abort of aborts.reverse()) abort.abort();
+		each(aborts.reverse(), abort => {
+			abort.abort();
+		});
 	}
 
 	#clearTransientUi(): void {

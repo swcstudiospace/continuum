@@ -129,6 +129,17 @@ import {
 	cfgRetryUsageReservePct,
 	cfgRetryUsageReservePolicy,
 } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const UNEXPECTED_STOP_MAX_RETRIES = 3;
 // Gateway-routed judges can take ~12s (observed: bifrost judge YES at 12.2s
@@ -189,18 +200,31 @@ function hasNonWhitespace(value: string): boolean {
  */
 function conversationEnd(messages: readonly AgentMessage[]): number {
 	let end = messages.length;
-	while (end > 0) {
-		const message = messages[end - 1];
-		if (!isExcludedFromContext(message) && (message.role !== "custom" || isUserAuthoredMessage(message))) break;
-		end--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			const message = messages[end - 1];
+			if (!isExcludedFromContext(message) && (message.role !== "custom" || isUserAuthoredMessage(message)))
+				return BREAK;
+			end--;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return end;
 }
 
 function syntheticToolResultTailStart(messages: readonly AgentMessage[]): number {
 	let index = conversationEnd(messages);
-	while (index > 0 && isSyntheticToolResultMessage(messages[index - 1])) {
-		index--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index > 0 && isSyntheticToolResultMessage(messages[index - 1]))) return BREAK;
+			index--;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return index;
 }
@@ -212,13 +236,34 @@ function syntheticToolResultTailStart(messages: readonly AgentMessage[]): number
  */
 function failedTurnStart(messages: readonly AgentMessage[], tail: number): number {
 	let index = tail;
-	while (index > 0 && isSyntheticToolResultMessage(messages[index])) index--;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index > 0 && isSyntheticToolResultMessage(messages[index]))) return BREAK;
+			index--;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	const assistant = messages[index];
 	if (index === tail || assistant?.role !== "assistant") return index;
 	const callIds = new Set(assistant.content.flatMap(block => (block.type === "toolCall" ? [block.id] : [])));
-	for (let i = index + 1; i <= tail; i++) {
-		const result = messages[i];
-		if (result.role !== "toolResult" || !callIds.has(result.toolCallId)) return tail;
+	{
+		let cursor = index + 1;
+		const spin4 = (i: number, budget4: number): Returned<number> | Break | undefined => {
+			if (!(i <= tail)) return BREAK;
+			const result = messages[i];
+			if (result.role !== "toolResult" || !callIds.has(result.toolCallId)) return returning(tail);
+
+			if (budget4 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return index;
 }
@@ -240,12 +285,26 @@ function isCutOffAssistant(message: AgentMessage): boolean {
  * answered yet: a user prompt, or the operator's `.`/`c` continue directive.
  */
 function unansweredPrompt(messages: readonly AgentMessage[], end: number): AgentMessage | undefined {
-	for (let index = end - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role === "assistant") {
-			if (!isCutOffAssistant(message)) return undefined;
-		} else if (isUserQueuedMessage(message) || (message.role === "developer" && message.userInitiated === true)) {
-			return message;
+	{
+		let cursor2 = end - 1;
+		const spin5 = (index: number, budget5: number): Returned<AgentMessage | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role === "assistant") {
+				if (!isCutOffAssistant(message)) return returning(undefined);
+			} else if (isUserQueuedMessage(message) || (message.role === "developer" && message.userInitiated === true)) {
+				return returning(message);
+			}
+
+			if (budget5 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin5(index - 1, budget5 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin5(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return undefined;
@@ -286,8 +345,22 @@ function abortedToolCallTail(messages: readonly AgentMessage[]): boolean {
  */
 function toolReplayStart(messages: readonly AgentMessage[]): number | undefined {
 	let end = conversationEnd(messages);
-	for (let i = end; i < messages.length; i++) {
-		if (!isEvalStateContext(messages[i])) return undefined;
+	{
+		let cursor3 = end;
+		const spin6 = (i: number, budget6: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			if (!isEvalStateContext(messages[i])) return returning(undefined);
+
+			if (budget6 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin6(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	const tail = messages[end - 1];
 	if (tail?.role === "assistant") {
@@ -296,22 +369,43 @@ function toolReplayStart(messages: readonly AgentMessage[]): number | undefined 
 		end -= 1;
 	}
 	let start = end;
-	while (start > 0 && messages[start - 1].role === "toolResult") start--;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(start > 0 && messages[start - 1].role === "toolResult")) return BREAK;
+			start--;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	if (start === end) return undefined;
 	const anchor = messages[start - 1];
 	if (anchor?.role !== "assistant") return undefined;
 	if (anchor.stopReason !== "toolUse" && anchor.stopReason !== "stop") return undefined;
 	const callIds = new Set<string>();
-	for (const block of anchor.content) {
+	each(anchor.content, block => {
 		if (block.type === "toolCall") callIds.add(block.id);
-	}
+	});
 	if (end - start !== callIds.size) return undefined;
-	for (let i = start; i < end; i++) {
-		const result = messages[i];
-		if (result.role !== "toolResult" || result.isError !== true || !callIds.has(result.toolCallId)) {
-			return undefined;
+	{
+		let cursor4 = start;
+		const spin8 = (i: number, budget8: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const result = messages[i];
+			if (result.role !== "toolResult" || result.isError !== true || !callIds.has(result.toolCallId)) {
+				return returning(undefined);
+			}
+			if (isSkippedToolResult(result)) return returning(undefined);
+
+			if (budget8 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin8(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		if (isSkippedToolResult(result)) return undefined;
 	}
 	return start;
 }
@@ -1002,9 +1096,13 @@ export class TurnRecovery {
 		if (!this.autoRetryEnabled || this.#host.abortInProgress() || this.#host.isDisposed()) return false;
 		if (this.#host.textOutput() === "buffered") return false;
 		let hasText = false;
-		for (const block of message.content) {
-			if (block.type === "toolCall" || block.type === "image" || block.type === "anthropicServerTool") return false;
-			if (block.type === "text" && hasNonWhitespace(block.text)) hasText = true;
+		{
+			const walked4 = first(message.content, (block): Returned<boolean> | undefined => {
+				if (block.type === "toolCall" || block.type === "image" || block.type === "anthropicServerTool")
+					return returning(false);
+				if (block.type === "text" && hasNonWhitespace(block.text)) hasText = true;
+			});
+			if (walked4) return walked4.value;
 		}
 		if (!hasText) return false;
 
@@ -1347,11 +1445,11 @@ export class TurnRecovery {
 		if (this.#pendingRetryErrors.length === 0) return [];
 		const branch = this.#host.sessionManager.getBranchView();
 		const branchById = new Map<string, SessionEntry>();
-		for (const entry of branch) {
+		each(branch, entry => {
 			branchById.set(entry.id, entry);
-		}
+		});
 		const retryErrors: RetryErrorUpdate[] = [];
-		for (const pending of this.#pendingRetryErrors) {
+		each(this.#pendingRetryErrors, pending => {
 			let entry = branchById.get(pending.entryId);
 			if (entry?.type !== "message" || entry.message.role !== "assistant") {
 				entry = branch.findLast(
@@ -1361,7 +1459,7 @@ export class TurnRecovery {
 						sessionMessagePersistenceKey(candidate.message) === pending.persistenceKey,
 				);
 			}
-			if (entry?.type !== "message" || entry.message.role !== "assistant") continue;
+			if (entry?.type !== "message" || entry.message.role !== "assistant") return;
 			let retryRecovery: AssistantRetryRecovery;
 			if (completion.status === "recovered") {
 				retryRecovery = {
@@ -1396,7 +1494,7 @@ export class TurnRecovery {
 				note: retryRecovery.note,
 				retryRecovery,
 			});
-		}
+		});
 		if (retryErrors.length > 0) {
 			await this.#host.sessionManager.rewriteEntries();
 		}
@@ -1603,9 +1701,23 @@ export class TurnRecovery {
 	/** The operator's latest typed request, which a text-only stop is judged against. */
 	#latestOperatorRequest(): string | undefined {
 		const messages = this.#host.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const request = operatorTitleText(messages[i]!);
-			if (request !== undefined) return request;
+		{
+			let cursor5 = messages.length - 1;
+			const spin9 = (i: number, budget9: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const request = operatorTitleText(messages[i]!);
+				if (request !== undefined) return returning(request);
+
+				if (budget9 === 0) {
+					cursor5 = i - 1;
+					return;
+				}
+				return spin9(i - 1, budget9 - 1);
+			};
+			{
+				const walked5 = unfold(() => spin9(cursor5, 64));
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+			}
 		}
 		return undefined;
 	}
@@ -1943,7 +2055,7 @@ export class TurnRecovery {
 				this.#host.sessionManager.branch(parentId);
 			}
 		});
-		for (const entry of kept) {
+		each(kept, entry => {
 			this.#host.sessionManager.appendCustomMessageEntry(
 				entry.customType,
 				entry.content,
@@ -1953,7 +2065,7 @@ export class TurnRecovery {
 				new Date(entry.timestamp).getTime(),
 				true,
 			);
-		}
+		});
 	}
 
 	/**
@@ -1996,9 +2108,23 @@ export class TurnRecovery {
 
 	/** Index of the last assistant message in `messages` that is `message`, or -1. */
 	#assistantIndex(messages: readonly AgentMessage[], message: AssistantMessage): number {
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const candidate = messages[i];
-			if (candidate.role === "assistant" && this.#isSameAssistantMessage(candidate, message)) return i;
+		{
+			let cursor6 = messages.length - 1;
+			const spin10 = (i: number, budget10: number): Returned<number> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const candidate = messages[i];
+				if (candidate.role === "assistant" && this.#isSameAssistantMessage(candidate, message)) return returning(i);
+
+				if (budget10 === 0) {
+					cursor6 = i - 1;
+					return;
+				}
+				return spin10(i - 1, budget10 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin10(cursor6, 64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+			}
 		}
 		return -1;
 	}
@@ -2176,13 +2302,16 @@ export class TurnRecovery {
 	 */
 	#unexecutedToolCallsReplaySafe(message: AssistantMessage): boolean {
 		const emittedToolCallIds = new Set<string>();
-		for (const block of message.content) {
-			if (block.type === "toolCall") {
-				emittedToolCallIds.add(block.id);
-				continue;
-			}
-			if (block.type === "image" || block.type === "anthropicServerTool") return false;
-			if (block.type === "text" && this.#textReplayUnsafe(block.text)) return false;
+		{
+			const walked7 = first(message.content, (block): Returned<boolean> | undefined => {
+				if (block.type === "toolCall") {
+					emittedToolCallIds.add(block.id);
+					return;
+				}
+				if (block.type === "image" || block.type === "anthropicServerTool") return returning(false);
+				if (block.type === "text" && this.#textReplayUnsafe(block.text)) return returning(false);
+			});
+			if (walked7) return walked7.value;
 		}
 		if (emittedToolCallIds.size === 0) return false;
 
@@ -2194,13 +2323,34 @@ export class TurnRecovery {
 		if (assistantIndex < 0) return false;
 
 		const unexecutedToolCallIds = new Set<string>();
-		for (let i = assistantIndex + 1; i < messages.length; i++) {
-			const candidate = messages[i];
-			if (candidate.role !== "toolResult" || !emittedToolCallIds.has(candidate.toolCallId)) continue;
-			// Every result for an emitted call is inspected, not just the first: a
-			// real result anywhere in the tail means the tool ran.
-			if (!isSyntheticToolResultMessage(candidate) || candidate.details?.executed !== false) return false;
-			unexecutedToolCallIds.add(candidate.toolCallId);
+		{
+			let cursor7 = assistantIndex + 1;
+			const spin11 = (i: number, budget11: number): Returned<boolean> | Break | undefined => {
+				if (!(i < messages.length)) return BREAK;
+				const candidate = messages[i];
+				if (candidate.role !== "toolResult" || !emittedToolCallIds.has(candidate.toolCallId)) {
+					if (budget11 === 0) {
+						cursor7 = i + 1;
+						return;
+					}
+					return spin11(i + 1, budget11 - 1);
+				}
+				// Every result for an emitted call is inspected, not just the first: a
+				// real result anywhere in the tail means the tool ran.
+				if (!isSyntheticToolResultMessage(candidate) || candidate.details?.executed !== false)
+					return returning(false);
+				unexecutedToolCallIds.add(candidate.toolCallId);
+
+				if (budget11 === 0) {
+					cursor7 = i + 1;
+					return;
+				}
+				return spin11(i + 1, budget11 - 1);
+			};
+			{
+				const walked8 = unfold(() => spin11(cursor7, 64));
+				if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
+			}
 		}
 		return unexecutedToolCallIds.size === emittedToolCallIds.size;
 	}
@@ -2232,10 +2382,10 @@ export class TurnRecovery {
 		// call has a matching result. A reasonless abort ends the turn and
 		// the agent loop pairs leftover calls with `executed: false`.
 		const resolvedToolCallIds: string[] = [];
-		for (const block of message.content) {
-			if (block.type !== "toolCall") continue;
+		each(message.content, block => {
+			if (block.type !== "toolCall") return;
 			resolvedToolCallIds.push(block.id);
-		}
+		});
 		if (resolvedToolCallIds.length === 0) return undefined;
 
 		const messages = this.#host.agent.state.messages;
@@ -2243,9 +2393,20 @@ export class TurnRecovery {
 		if (assistantIndex < 0) return undefined;
 
 		const unresolvedToolCallIds = new Set(resolvedToolCallIds);
-		for (let i = assistantIndex + 1; i < messages.length; i++) {
-			const candidate = messages[i];
-			if (candidate.role === "toolResult") unresolvedToolCallIds.delete(candidate.toolCallId);
+		{
+			let cursor8 = assistantIndex + 1;
+			const spin12 = (i: number, budget12: number): Break | undefined => {
+				if (!(i < messages.length)) return BREAK;
+				const candidate = messages[i];
+				if (candidate.role === "toolResult") unresolvedToolCallIds.delete(candidate.toolCallId);
+
+				if (budget12 === 0) {
+					cursor8 = i + 1;
+					return;
+				}
+				return spin12(i + 1, budget12 - 1);
+			};
+			unfold(() => spin12(cursor8, 64));
 		}
 		if (unresolvedToolCallIds.size > 0) return undefined;
 		return reasonlessAbort ? "reasonless-abort" : "stream-stall";
@@ -2418,22 +2579,22 @@ export class TurnRecovery {
 		validateRetryFallbackChains(this.#host.settings, this.#host.modelRegistry, message => definitive.add(message));
 		this.#pendingDiscoveryDeferredValidation = false;
 		let changed = false;
-		for (const message of Array.from(this.#fallbackChainWarnings)) {
-			if (definitive.has(message)) continue;
+		each(Array.from(this.#fallbackChainWarnings), message => {
+			if (definitive.has(message)) return;
 			const index = this.#host.configWarnings.indexOf(message);
 			if (index !== -1) {
 				this.#host.configWarnings.splice(index, 1);
 				changed = true;
 			}
 			this.#fallbackChainWarnings.delete(message);
-		}
-		for (const message of definitive) {
-			if (this.#fallbackChainWarnings.has(message)) continue;
+		});
+		each(definitive, message => {
+			if (this.#fallbackChainWarnings.has(message)) return;
 			logger.warn(message);
 			this.#fallbackChainWarnings.add(message);
 			this.#host.configWarnings.push(message);
 			changed = true;
-		}
+		});
 		return changed;
 	}
 
@@ -2706,51 +2867,80 @@ export class TurnRecovery {
 		signal: AbortSignal,
 	): Promise<{ role: string; selector: RetryFallbackSelector; apiKey: string } | undefined> {
 		const stale = () => signal.aborted || !routedModelsAreEqual(this.#host.model(), currentModel);
-		for (const role of this.retryFallbackChainKeys(currentSelector, currentModel)) {
-			for (const candidate of this.findRetryFallbackCandidates(role, currentSelector, currentModel)) {
-				if (this.isRetryFallbackSelectorSuppressed(candidate)) continue;
-				const resolved = resolveModelOverride([candidate.raw], this.#host.modelRegistry, this.#host.settings);
-				const candidateModel = resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
-				if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) continue;
-				if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider) continue;
-				const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
-				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) continue;
-				// Skip a candidate whose window cannot hold the live context so we
-				// never switch onto an oversized request (issue #8065).
-				if (!this.#host.contextFitsModel(candidateModel)) continue;
-				try {
-					const candidateHealth = await this.#modelUsageHealth(candidateModel, signal);
-					if (stale()) return undefined;
-					if (candidateHealth.state === "depleted" || candidateHealth.state === "reserve") continue;
-					if (candidateHealth.state === "healthy") {
-						const selected = candidateHealth.accounts.find(account => account.selected);
-						if (
-							selected &&
-							selected.state !== "healthy" &&
-							candidateHealth.accounts.some(account => account.state === "healthy")
-						) {
-							this.#host.modelRegistry.authStorage.sessions.release(
-								candidateModel.provider,
-								this.#host.sessionId(),
-							);
-						}
+		{
+			const walked10 = await firstAsync(
+				this.retryFallbackChainKeys(currentSelector, currentModel),
+				async (
+					role,
+				): Promise<
+					Returned<{ role: string; selector: RetryFallbackSelector; apiKey: string } | undefined> | undefined
+				> => {
+					{
+						const walked9 = await firstAsync(
+							this.findRetryFallbackCandidates(role, currentSelector, currentModel),
+							async (
+								candidate,
+							): Promise<
+								| Returned<{ role: string; selector: RetryFallbackSelector; apiKey: string } | undefined>
+								| undefined
+							> => {
+								if (this.isRetryFallbackSelectorSuppressed(candidate)) return;
+								const resolved = resolveModelOverride(
+									[candidate.raw],
+									this.#host.modelRegistry,
+									this.#host.settings,
+								);
+								const candidateModel =
+									resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
+								if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) return;
+								if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider)
+									return;
+								const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
+								if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) return;
+								// Skip a candidate whose window cannot hold the live context so we
+								// never switch onto an oversized request (issue #8065).
+								if (!this.#host.contextFitsModel(candidateModel)) return;
+								try {
+									const candidateHealth = await this.#modelUsageHealth(candidateModel, signal);
+									if (stale()) return returning(undefined);
+									if (candidateHealth.state === "depleted" || candidateHealth.state === "reserve") return;
+									if (candidateHealth.state === "healthy") {
+										const selected = candidateHealth.accounts.find(account => account.selected);
+										if (
+											selected &&
+											selected.state !== "healthy" &&
+											candidateHealth.accounts.some(account => account.state === "healthy")
+										) {
+											this.#host.modelRegistry.authStorage.sessions.release(
+												candidateModel.provider,
+												this.#host.sessionId(),
+											);
+										}
+									}
+								} catch {
+									if (stale()) return returning(undefined);
+									// Unknown usage fails open for an otherwise valid fallback.
+								}
+								if (stale()) return returning(undefined);
+								let apiKey: string | undefined;
+								try {
+									apiKey = await this.#host.modelRegistry.getApiKey(candidateModel, this.#host.sessionId(), {
+										signal,
+									});
+								} catch {
+									if (stale()) return returning(undefined);
+									return;
+								}
+								if (stale()) return returning(undefined);
+								if (!apiKey) return;
+								return returning({ role, selector: candidate, apiKey });
+							},
+						);
+						if (walked9) return walked9;
 					}
-				} catch {
-					if (stale()) return undefined;
-					// Unknown usage fails open for an otherwise valid fallback.
-				}
-				if (stale()) return undefined;
-				let apiKey: string | undefined;
-				try {
-					apiKey = await this.#host.modelRegistry.getApiKey(candidateModel, this.#host.sessionId(), { signal });
-				} catch {
-					if (stale()) return undefined;
-					continue;
-				}
-				if (stale()) return undefined;
-				if (!apiKey) continue;
-				return { role, selector: candidate, apiKey };
-			}
+				},
+			);
+			if (walked10) return walked10.value;
 		}
 		return undefined;
 	}
@@ -2942,148 +3132,176 @@ export class TurnRecovery {
 		const leftKey = sourceModel
 			? this.#fallbackWalkKey(sourceModel, this.#host.configuredThinkingLevel())
 			: undefined;
-		for (const role of this.retryFallbackChainKeys(currentSelector)) {
-			for (const selector of this.findRetryFallbackCandidates(role, currentSelector, undefined, options)) {
-				if (this.isRetryFallbackSelectorSuppressed(selector)) continue;
-				// A refusal walk visits any one model at most once per turn. Without this a
-				// pair of chains naming each other alternates: each hop is a model the walk
-				// has already been refused on, and the budget no longer stops it.
-				if (options?.refusalWalk && this.#refusalWalkTried.has(formatRetryFallbackBaseSelector(selector))) continue;
-				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
-				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
-				if (!candidate) continue;
-				if (cfgOffline.get(this.#host.settings) && candidate.provider !== sourceModel?.provider) continue;
-				// A model this saga already left is not a fresh chance: its failure was
-				// not the cooldown's, so re-entering it only re-runs the same failed
-				// request while the switch resets the retry budget (`A -> B -> A`).
-				// `wrapAround` is the long-usage-limit last resort: it deliberately
-				// revisits earlier cross-provider entries, whose cooldowns keep those
-				// revisits finite instead of this walk set.
-				if (
-					!options?.wrapAround &&
-					this.#fallbackWalkTried.has(this.#fallbackWalkKey(candidate, selector.thinkingLevel))
-				)
-					continue;
-				// A candidate that would leave the request exactly as it is — same
-				// routed model, same effective thinking level — is not a switch, and
-				// must never be applied: `findRetryFallbackCandidates` excludes the
-				// current model by selector STRING, while what gets applied is what
-				// `resolveModelOverride` resolves that string to, clamped. When those
-				// disagree, the swap "succeeds" onto the failing request, the caller
-				// sets `switchedModel`, and the retry budget is reset to 1 on every
-				// failure — an unbounded retry loop against a model that cannot work.
-				if (this.#isNoOpRetryFallback(candidate, selector)) continue;
-				// A provider quota bills only priced models; OpenCode Go's free models keep
-				// answering once its usage limit is reached (issue #23359).
-				if (
-					options?.exhaustedQuotaProvider === candidate.provider &&
-					getModelPricingStatus(candidate) === "fixed"
-				) {
-					continue;
-				}
-				// Redeeming Anthropic fallback credit replays the refused request's frozen
-				// body; the server validates thinking blocks across the boundary itself
-				// using the credit token.
-				const canRedeemFallbackCredit =
-					creditHandle !== undefined &&
-					candidate.api === "anthropic-messages" &&
-					candidate.provider === failedMessage.provider &&
-					creditTargets.includes(candidate.id) &&
-					Date.now() < creditHandle.expiresAt;
-				// Anthropic signatures and redacted blocks are model-bound, while the
-				// latest assistant response must remain byte-identical. While another
-				// attempt on the model that signed them is still allowed, prefer it to a
-				// same-provider model switch, which satisfies neither constraint; a later
-				// cross-provider candidate's message transform can demote the foreign
-				// thinking safely. A refusal, an account-policy denial, a non-retryable
-				// error, a wait past `retry.maxDelayMs` or a spent budget makes no such
-				// attempt, and, when `retry.rateLimitWalksChain` is on, a rate limit on
-				// the signer makes only a futile one, so the chain moves to the
-				// candidate.
-				// A classifier refusal is one of those: the source model declines the same
-				// request again, and Anthropic's documented retry for a refusal resends
-				// the history unchanged on another Claude model, which drops the thinking
-				// blocks it cannot read (preserved thinking, "Switching models
-				// mid-conversation").
-				// While the refusal's fallback credit can still be redeemed, only its
-				// targets pass, so an earlier non-target entry cannot forfeit the credit.
-				// An Anthropic-compatible proxy that will not verify a sibling model's
-				// signature is covered by the transport, not by skipping the hop: the
-				// `Invalid signature in thinking block` 400 escalates to a retry that
-				// replays no thinking and succeeds, and the session stops replaying it
-				// afterwards.
-				const creditLive =
-					creditHandle !== undefined && creditTargets.length > 0 && Date.now() < creditHandle.expiresAt;
-				const refusalKeepsCredit = options?.refusalWalk === true && creditLive;
-				if (
-					(signerRetryRemains || refusalKeepsCredit) &&
-					!canRedeemFallbackCredit &&
-					candidate.api === "anthropic-messages" &&
-					latestAssistant?.api === "anthropic-messages" &&
-					latestAssistant.provider === candidate.provider &&
-					latestAssistant.model !== candidate.id &&
-					latestAssistant.content.some(
-						block =>
-							(block.type === "thinking" && Boolean(block.thinkingSignature?.trim())) ||
-							block.type === "redactedThinking",
-					)
-				) {
-					continue;
-				}
-				// A candidate whose effort floor exceeds the per-spawn ceiling would be
-				// clamped UP past the cap by its model floor — skip it entirely.
-				const ceiling = this.#host.thinkingLevelCeiling(candidate);
-				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidate, ceiling)) continue;
-				// Skip a candidate whose window cannot hold the retry context. The
-				// failed assistant is excluded only when retry removes it; preserved
-				// unexecuted-tool turns remain part of the request (issue #8065).
-				if (!this.#host.contextFitsModel(candidate, options?.preserveFailedTurn ? undefined : failedMessage)) {
-					this.#contextFitRejections.push(`${candidate.provider}/${candidate.id}`);
-					continue;
-				}
-				// A session restricted to an OAuth account pool throws for a provider
-				// none of its pooled accounts can serve; that candidate is unavailable,
-				// exactly like one without a credential.
-				let apiKey: string | undefined;
-				try {
-					apiKey = await this.#host.modelRegistry.getApiKey(candidate, this.#host.sessionId());
-				} catch (error) {
-					if (!(error instanceof AIError.MissingApiKeyError)) throw error;
-				}
-				if (!apiKey) continue;
-				const previousEditMode = this.#host.resolveActiveEditMode();
-				const previousSystemPrompt = [...this.#host.agent.state.systemPrompt];
-				const previousTools = [...this.#host.agent.state.tools];
-				const previousWireTools = this.#host.agent.wireTools?.tools;
-				const applied = await this.applyRetryFallbackCandidate(role, selector, currentSelector, {
-					...options,
-					cause: failedTurnFallbackCause(failedMessage),
-				});
-				// Redemption replays the refused request's frozen `system` and `tools`. If the
-				// swap rebuilt either, the fallback model would be prompted with, and call tools
-				// through, a surface the agent no longer runs: send a fresh request instead.
-				const { systemPrompt, tools } = this.#host.agent.state;
-				const requestSurfaceUnchanged =
-					this.#host.resolveActiveEditMode() === previousEditMode &&
-					Bun.deepEquals(systemPrompt, previousSystemPrompt) &&
-					tools.length === previousTools.length &&
-					tools.every((tool, index) => tool === previousTools[index]) &&
-					Bun.deepEquals(this.#host.agent.wireTools?.tools, previousWireTools);
-				if (
-					applied &&
-					options?.pinFallback === true &&
-					creditHandle !== undefined &&
-					canRedeemFallbackCredit &&
-					requestSurfaceUnchanged
-				) {
-					this.#activeFallbackCreditRedemption = {
-						targetSelector: `${candidate.provider}/${candidate.id}`,
-						handle: creditHandle,
-					};
-				}
-				if (applied && leftKey) this.#fallbackWalkTried.add(leftKey);
-				return applied;
-			}
+		{
+			const walked12 = await firstAsync(
+				this.retryFallbackChainKeys(currentSelector),
+				async (role): Promise<Returned<boolean> | undefined> => {
+					{
+						const walked11 = await firstAsync(
+							this.findRetryFallbackCandidates(role, currentSelector, undefined, options),
+							async (selector): Promise<Returned<boolean> | undefined> => {
+								if (this.isRetryFallbackSelectorSuppressed(selector)) return;
+								// A refusal walk visits any one model at most once per turn. Without this a
+								// pair of chains naming each other alternates: each hop is a model the walk
+								// has already been refused on, and the budget no longer stops it.
+								if (
+									options?.refusalWalk &&
+									this.#refusalWalkTried.has(formatRetryFallbackBaseSelector(selector))
+								)
+									return;
+								const resolved = resolveModelOverride(
+									[selector.raw],
+									this.#host.modelRegistry,
+									this.#host.settings,
+								);
+								const candidate =
+									resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
+								if (!candidate) return;
+								if (cfgOffline.get(this.#host.settings) && candidate.provider !== sourceModel?.provider) return;
+								// A model this saga already left is not a fresh chance: its failure was
+								// not the cooldown's, so re-entering it only re-runs the same failed
+								// request while the switch resets the retry budget (`A -> B -> A`).
+								// `wrapAround` is the long-usage-limit last resort: it deliberately
+								// revisits earlier cross-provider entries, whose cooldowns keep those
+								// revisits finite instead of this walk set.
+								if (
+									!options?.wrapAround &&
+									this.#fallbackWalkTried.has(this.#fallbackWalkKey(candidate, selector.thinkingLevel))
+								)
+									return;
+								// A candidate that would leave the request exactly as it is — same
+								// routed model, same effective thinking level — is not a switch, and
+								// must never be applied: `findRetryFallbackCandidates` excludes the
+								// current model by selector STRING, while what gets applied is what
+								// `resolveModelOverride` resolves that string to, clamped. When those
+								// disagree, the swap "succeeds" onto the failing request, the caller
+								// sets `switchedModel`, and the retry budget is reset to 1 on every
+								// failure — an unbounded retry loop against a model that cannot work.
+								if (this.#isNoOpRetryFallback(candidate, selector)) return;
+								// A provider quota bills only priced models; OpenCode Go's free models keep
+								// answering once its usage limit is reached (issue #23359).
+								if (
+									options?.exhaustedQuotaProvider === candidate.provider &&
+									getModelPricingStatus(candidate) === "fixed"
+								) {
+									return;
+								}
+								// Redeeming Anthropic fallback credit replays the refused request's frozen
+								// body; the server validates thinking blocks across the boundary itself
+								// using the credit token.
+								const canRedeemFallbackCredit =
+									creditHandle !== undefined &&
+									candidate.api === "anthropic-messages" &&
+									candidate.provider === failedMessage.provider &&
+									creditTargets.includes(candidate.id) &&
+									Date.now() < creditHandle.expiresAt;
+								// Anthropic signatures and redacted blocks are model-bound, while the
+								// latest assistant response must remain byte-identical. While another
+								// attempt on the model that signed them is still allowed, prefer it to a
+								// same-provider model switch, which satisfies neither constraint; a later
+								// cross-provider candidate's message transform can demote the foreign
+								// thinking safely. A refusal, an account-policy denial, a non-retryable
+								// error, a wait past `retry.maxDelayMs` or a spent budget makes no such
+								// attempt, and, when `retry.rateLimitWalksChain` is on, a rate limit on
+								// the signer makes only a futile one, so the chain moves to the
+								// candidate.
+								// A classifier refusal is one of those: the source model declines the same
+								// request again, and Anthropic's documented retry for a refusal resends
+								// the history unchanged on another Claude model, which drops the thinking
+								// blocks it cannot read (preserved thinking, "Switching models
+								// mid-conversation").
+								// While the refusal's fallback credit can still be redeemed, only its
+								// targets pass, so an earlier non-target entry cannot forfeit the credit.
+								// An Anthropic-compatible proxy that will not verify a sibling model's
+								// signature is covered by the transport, not by skipping the hop: the
+								// `Invalid signature in thinking block` 400 escalates to a retry that
+								// replays no thinking and succeeds, and the session stops replaying it
+								// afterwards.
+								const creditLive =
+									creditHandle !== undefined &&
+									creditTargets.length > 0 &&
+									Date.now() < creditHandle.expiresAt;
+								const refusalKeepsCredit = options?.refusalWalk === true && creditLive;
+								if (
+									(signerRetryRemains || refusalKeepsCredit) &&
+									!canRedeemFallbackCredit &&
+									candidate.api === "anthropic-messages" &&
+									latestAssistant?.api === "anthropic-messages" &&
+									latestAssistant.provider === candidate.provider &&
+									latestAssistant.model !== candidate.id &&
+									latestAssistant.content.some(
+										block =>
+											(block.type === "thinking" && Boolean(block.thinkingSignature?.trim())) ||
+											block.type === "redactedThinking",
+									)
+								) {
+									return;
+								}
+								// A candidate whose effort floor exceeds the per-spawn ceiling would be
+								// clamped UP past the cap by its model floor — skip it entirely.
+								const ceiling = this.#host.thinkingLevelCeiling(candidate);
+								if (ceiling !== undefined && !modelSupportsEffortCeiling(candidate, ceiling)) return;
+								// Skip a candidate whose window cannot hold the retry context. The
+								// failed assistant is excluded only when retry removes it; preserved
+								// unexecuted-tool turns remain part of the request (issue #8065).
+								if (
+									!this.#host.contextFitsModel(
+										candidate,
+										options?.preserveFailedTurn ? undefined : failedMessage,
+									)
+								) {
+									this.#contextFitRejections.push(`${candidate.provider}/${candidate.id}`);
+									return;
+								}
+								// A session restricted to an OAuth account pool throws for a provider
+								// none of its pooled accounts can serve; that candidate is unavailable,
+								// exactly like one without a credential.
+								let apiKey: string | undefined;
+								try {
+									apiKey = await this.#host.modelRegistry.getApiKey(candidate, this.#host.sessionId());
+								} catch (error) {
+									if (!(error instanceof AIError.MissingApiKeyError)) throw error;
+								}
+								if (!apiKey) return;
+								const previousEditMode = this.#host.resolveActiveEditMode();
+								const previousSystemPrompt = [...this.#host.agent.state.systemPrompt];
+								const previousTools = [...this.#host.agent.state.tools];
+								const previousWireTools = this.#host.agent.wireTools?.tools;
+								const applied = await this.applyRetryFallbackCandidate(role, selector, currentSelector, {
+									...options,
+									cause: failedTurnFallbackCause(failedMessage),
+								});
+								// Redemption replays the refused request's frozen `system` and `tools`. If the
+								// swap rebuilt either, the fallback model would be prompted with, and call tools
+								// through, a surface the agent no longer runs: send a fresh request instead.
+								const { systemPrompt, tools } = this.#host.agent.state;
+								const requestSurfaceUnchanged =
+									this.#host.resolveActiveEditMode() === previousEditMode &&
+									Bun.deepEquals(systemPrompt, previousSystemPrompt) &&
+									tools.length === previousTools.length &&
+									tools.every((tool, index) => tool === previousTools[index]) &&
+									Bun.deepEquals(this.#host.agent.wireTools?.tools, previousWireTools);
+								if (
+									applied &&
+									options?.pinFallback === true &&
+									creditHandle !== undefined &&
+									canRedeemFallbackCredit &&
+									requestSurfaceUnchanged
+								) {
+									this.#activeFallbackCreditRedemption = {
+										targetSelector: `${candidate.provider}/${candidate.id}`,
+										handle: creditHandle,
+									};
+								}
+								if (applied && leftKey) this.#fallbackWalkTried.add(leftKey);
+								return returning(applied);
+							},
+						);
+						if (walked11) return walked11;
+					}
+				},
+			);
+			if (walked12) return walked12.value;
 		}
 
 		return false;
@@ -3541,24 +3759,32 @@ export class TurnRecovery {
 				const startedAtMs = Date.now();
 				const unblockAtMs = parsedRetryAfterMs === undefined ? undefined : startedAtMs + parsedRetryAfterMs;
 				try {
-					for (let attempt = 0; ; attempt++) {
-						const result = await this.#host.maybeAutoRedeemReset(unblockAtMs);
-						resetAbortController.signal.throwIfAborted();
-						if (result.restored) {
-							restored = true;
-							break;
-						}
-						if (result.retryAfterMs === undefined || attempt >= maxRetries) break;
-						// Only retry the safe eligibility read, never the reset mutation or
-						// model request. Respect provider pacing within the configured wait cap.
-						const readDelayMs = Math.max(
-							1_000,
-							result.retryAfterMs,
-							calculateRetryBackoffDelayMs(retrySettings.baseDelayMs, attempt + 1),
-						);
-						if (retrySettings.maxDelayMs > 0 && Date.now() - startedAtMs + readDelayMs > retrySettings.maxDelayMs)
-							break;
-						await sleepLong(readDelayMs, resetAbortController.signal);
+					{
+						let attempt = 0;
+						await unfoldAsync(async () => {
+							const result = await this.#host.maybeAutoRedeemReset(unblockAtMs);
+							resetAbortController.signal.throwIfAborted();
+							if (result.restored) {
+								restored = true;
+								return BREAK;
+							}
+							if (result.retryAfterMs === undefined || attempt >= maxRetries) return BREAK;
+							// Only retry the safe eligibility read, never the reset mutation or
+							// model request. Respect provider pacing within the configured wait cap.
+							const readDelayMs = Math.max(
+								1_000,
+								result.retryAfterMs,
+								calculateRetryBackoffDelayMs(retrySettings.baseDelayMs, attempt + 1),
+							);
+							if (
+								retrySettings.maxDelayMs > 0 &&
+								Date.now() - startedAtMs + readDelayMs > retrySettings.maxDelayMs
+							)
+								return BREAK;
+							await sleepLong(readDelayMs, resetAbortController.signal);
+
+							attempt++;
+						});
 					}
 				} catch (error) {
 					if (!resetAbortController.signal.aborted) throw error;
@@ -4248,35 +4474,39 @@ export class TurnRecovery {
 		onClaimed?: () => void,
 	): Promise<void> {
 		const deadline = Date.now() + 30_000;
-		for (;;) {
-			// A claim whose synchronous prefix throws (busy agent, missing
-			// model) returns an already-rejected promise. Probe for that
-			// before firing `onClaimed`: a busy-retry parked behind an
-			// autonomous run must not report that run's streaming as ours
-			// going live. The rejection handler rethrows, so the error
-			// still surfaces at the await below.
-			let claimFailed = false;
-			try {
-				const claim = this.#host.agent.prompt(messages, options).then(undefined, error => {
-					claimFailed = true;
-					throw error;
-				});
-				// One microtask turn: an already-rejected promise's reaction
-				// job is queued ahead of this await's continuation, so
-				// `claimFailed` is settled by the time we resume.
-				await Promise.resolve();
-				if (!claimFailed) onClaimed?.();
-				await claim;
-				return;
-			} catch (err) {
-				if (!(err instanceof AgentBusyError)) {
-					throw err;
-				}
-				if (Date.now() >= deadline) {
-					throw new Error("Timed out waiting for prior agent run to finish before prompting.");
-				}
-				await this.#host.agent.waitForIdle();
-			}
+		{
+			return (
+				await unfoldAsync(async () => {
+					// A claim whose synchronous prefix throws (busy agent, missing
+					// model) returns an already-rejected promise. Probe for that
+					// before firing `onClaimed`: a busy-retry parked behind an
+					// autonomous run must not report that run's streaming as ours
+					// going live. The rejection handler rethrows, so the error
+					// still surfaces at the await below.
+					let claimFailed = false;
+					try {
+						const claim = this.#host.agent.prompt(messages, options).then(undefined, error => {
+							claimFailed = true;
+							throw error;
+						});
+						// One microtask turn: an already-rejected promise's reaction
+						// job is queued ahead of this await's continuation, so
+						// `claimFailed` is settled by the time we resume.
+						await Promise.resolve();
+						if (!claimFailed) onClaimed?.();
+						await claim;
+						return returning(undefined);
+					} catch (err) {
+						if (!(err instanceof AgentBusyError)) {
+							throw err;
+						}
+						if (Date.now() >= deadline) {
+							throw new Error("Timed out waiting for prior agent run to finish before prompting.");
+						}
+						await this.#host.agent.waitForIdle();
+					}
+				})
+			).value;
 		}
 	}
 
@@ -4419,7 +4649,14 @@ export class TurnRecovery {
 		const messages = this.#host.agent.state.messages;
 		const end = conversationEnd(messages);
 		let tail = end;
-		while (tail > 0 && isCutOffAssistant(messages[tail - 1])) tail--;
+		{
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!(tail > 0 && isCutOffAssistant(messages[tail - 1]))) return BREAK;
+				tail--;
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
+		}
 		const prompt = unansweredPrompt(messages, tail);
 		if (prompt && tail < end) {
 			this.#host.agent.replaceMessages([...messages.slice(0, tail), ...messages.slice(end)]);

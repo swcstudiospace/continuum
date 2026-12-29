@@ -230,6 +230,19 @@ import {
 	cfgCompactionThresholdPercent,
 	cfgCompactionThresholdTokens,
 } from "../session/context-settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type { YieldItem } from "./task-details";
 
@@ -309,7 +322,22 @@ const STREAMING_TEXT: AgentStreaming = { kind: "text" };
 /** Whether two line lists hold the same lines in order. */
 function sameLines(a: readonly string[], b: readonly string[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i] !== b[i]) return returning(false);
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 
@@ -317,8 +345,11 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
 function sameFields(a: object, b: object): boolean {
 	const aKeys = Object.keys(a);
 	if (aKeys.length !== Object.keys(b).length) return false;
-	for (const key of aKeys) {
-		if (!Object.hasOwn(b, key) || a[key as keyof typeof a] !== b[key as keyof typeof b]) return false;
+	{
+		const walked1 = first(aKeys, (key): Returned<boolean> | undefined => {
+			if (!Object.hasOwn(b, key) || a[key as keyof typeof a] !== b[key as keyof typeof b]) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -374,17 +405,17 @@ function resolveSubagentRetryFallbackCandidates(
 	const candidates: SubagentRetryFallbackCandidate[] = [];
 	const seen = new Set<string>();
 	const disabledProviders = new Set(cfgDisabledProviders.get(settings));
-	for (const pattern of modelPatterns) {
+	each(modelPatterns, pattern => {
 		const resolved = resolveModelOverride([pattern], modelRegistry, settings);
-		if (!resolved.model) continue;
-		if (disabledProviders.has(resolved.model.provider)) continue;
+		if (!resolved.model) return;
+		if (disabledProviders.has(resolved.model.provider)) return;
 		const selector = resolved.explicitThinkingLevel
 			? formatModelSelectorValue(formatModelStringWithRouting(resolved.model), resolved.thinkingLevel)
 			: formatModelStringWithRouting(resolved.model);
-		if (seen.has(selector)) continue;
+		if (seen.has(selector)) return;
 		seen.add(selector);
 		candidates.push({ model: resolved.model, selector });
-	}
+	});
 	return candidates;
 }
 
@@ -491,7 +522,7 @@ export function collectIrcPeerRoster(
 		activity: peer.activity,
 	}));
 	let parkedCount = 0;
-	for (const ref of registry.list()) {
+	each(registry.list(), ref => {
 		if (
 			ref.id !== selfId &&
 			ref.kind !== "advisor" &&
@@ -500,7 +531,7 @@ export function collectIrcPeerRoster(
 		) {
 			parkedCount++;
 		}
-	}
+	});
 	return { peers, parkedCount, omittedCount };
 }
 
@@ -1107,14 +1138,25 @@ const PREVIEW_UNSAFE = /[\x00-\x08\x0b-\x1f\x7f-\x9f\ufffd]/;
 function formatToolArgsPreview(value: string, key: string): { value: string; key: string } {
 	const width = TRUNCATE_LENGTHS.CONTENT;
 	if (key !== "url" && homeCannotSpanSpaces()) {
-		for (let from = PREVIEW_PREFIX_CHARS; from * 2 <= value.length; from *= 4) {
-			const cut = value.indexOf(" ", from);
-			if (cut < 0) break;
-			const prefix = value.slice(0, cut + 1);
-			if (PREVIEW_UNSAFE.test(prefix) || !prefix.isWellFormed()) break;
-			const row = flattenLine(shortenToolArgumentPaths(replaceTabs(prefix), key));
-			if (truncateToWidth(row, width + PREVIEW_PREFIX_MARGIN) !== row) {
-				return { value: truncateToWidth(row, width), key };
+		{
+			let from = PREVIEW_PREFIX_CHARS;
+			const spin2 = (budget3: number): Returned<{ value: string; key: string }> | Break | undefined => {
+				if (!(from * 2 <= value.length)) return BREAK;
+				const cut = value.indexOf(" ", from);
+				if (cut < 0) return BREAK;
+				const prefix = value.slice(0, cut + 1);
+				if (PREVIEW_UNSAFE.test(prefix) || !prefix.isWellFormed()) return BREAK;
+				const row = flattenLine(shortenToolArgumentPaths(replaceTabs(prefix), key));
+				if (truncateToWidth(row, width + PREVIEW_PREFIX_MARGIN) !== row) {
+					return returning({ value: truncateToWidth(row, width), key });
+				}
+
+				from *= 4;
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin2(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 	}
@@ -1149,17 +1191,20 @@ function extractToolArgsPreview(
 	if (isEdit && Array.isArray(compoundEdits)) {
 		const paths = new Set<string>();
 		if (typeof args.path === "string" && args.path) paths.add(args.path);
-		for (const edit of compoundEdits) {
-			if (!isRecord(edit)) continue;
+		each(compoundEdits, edit => {
+			if (!isRecord(edit)) return;
 			if (typeof edit.path === "string" && edit.path) paths.add(edit.path);
 			if (typeof edit.rename === "string" && edit.rename) paths.add(edit.rename);
-		}
+		});
 		if (paths.size > 0) return formatToolArgsPreview([...paths].join(", "), "path");
 	}
-	for (const key of previewKeys) {
-		if (typeof args[key] === "string" && args[key]) {
-			return formatToolArgsPreview(args[key] as string, key);
-		}
+	{
+		const walked3 = first(previewKeys, (key): Returned<{ value: string; key: string } | undefined> | undefined => {
+			if (typeof args[key] === "string" && args[key]) {
+				return returning(formatToolArgsPreview(args[key] as string, key));
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -1171,9 +1216,12 @@ function getNumberField(record: Record<string, unknown>, key: string): number | 
 }
 
 function firstNumberField(record: Record<string, unknown>, keys: string[]): number | undefined {
-	for (const key of keys) {
-		const value = getNumberField(record, key);
-		if (value !== undefined) return value;
+	{
+		const walked4 = first(keys, (key): Returned<number | undefined> | undefined => {
+			const value = getNumberField(record, key);
+			if (value !== undefined) return returning(value);
+		});
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }
@@ -1432,10 +1480,10 @@ function inheritedSubagentServiceTiers(
 		return cfgTiers.get(baseSettings);
 	}
 	const tiers: ServiceTierByFamily = {};
-	for (const family of SERVICE_TIER_FAMILIES) {
+	each(SERVICE_TIER_FAMILIES, family => {
 		const tier = inheritedServiceTier?.[family];
 		if (isServiceTierForFamily(family, tier)) tiers[family] = tier;
-	}
+	});
 	return tiers;
 }
 
@@ -1839,7 +1887,9 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 	let yieldTurnStopPromise: Promise<void> | null = null;
 	const turnStopListeners = new Set<() => void>();
 	const notifyTurnStop = () => {
-		for (const listener of turnStopListeners) listener();
+		each(turnStopListeners, listener => {
+			listener();
+		});
 	};
 	/** Later steps remain: see {@link SubagentRunMonitor.holdForSteps}. */
 	let stepsHeld = false;
@@ -2155,10 +2205,13 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 		const last = lastEmittedProgress;
 		if (!last) return true;
 		let keys = 0;
-		for (const key in progress) {
-			keys++;
-			if (key !== "durationMs" && progress[key as keyof AgentProgress] !== last[key as keyof AgentProgress])
-				return true;
+		{
+			const walked5 = first(forInKeys(progress), (key): Returned<boolean> | undefined => {
+				keys++;
+				if (key !== "durationMs" && progress[key as keyof AgentProgress] !== last[key as keyof AgentProgress])
+					return returning(true);
+			});
+			if (walked5) return walked5.value;
 		}
 		return keys !== Object.keys(last).length;
 	};
@@ -2287,14 +2340,14 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 
 	const replaceRecentOutputFromContent = (content: unknown[]) => {
 		recentOutputTail = "";
-		for (const block of content) {
-			if (!block || typeof block !== "object") continue;
+		each(content, block => {
+			if (!block || typeof block !== "object") return;
 			const record = block as { type?: unknown; text?: unknown };
-			if (record.type !== "text" || typeof record.text !== "string") continue;
-			if (!record.text) continue;
+			if (record.type !== "text" || typeof record.text !== "string") return;
+			if (!record.text) return;
 			recentOutputTail += record.text;
 			trimRecentOutputTail();
-		}
+		});
 		recentOutputDirty = true;
 	};
 
@@ -2707,26 +2760,26 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 						let startedMoreWork = false;
 						let completedServerWork = false;
 						let reconciledTodos = false;
-						for (const block of messageContent) {
-							if (!isRecord(block)) continue;
+						each(messageContent, block => {
+							if (!isRecord(block)) return;
 							if (block.type === "text" && typeof block.text === "string") {
 								outputChunks.push(block.text);
 								if (block.text) turnText.push(block.text);
-								continue;
+								return;
 							}
-							if (block.type !== "toolCall" || typeof block.name !== "string") continue;
+							if (block.type !== "toolCall" || typeof block.name !== "string") return;
 							if (block.name === "yield") {
 								if (!yieldCalled) {
 									yieldCallPending = true;
 									flushProgress = true;
 								}
-								continue;
+								return;
 							}
 							if (answeringTodoReminder && block.name === "todo") reconciledTodos = true;
 							else if (isCursorExecResolved(block)) completedServerWork = true;
 							else startedMoreWork = true;
 							turnText.length = 0;
-						}
+						});
 						const text = turnText.join("\n");
 						const hasText = text.trim().length > 0;
 						// A reminder reply's failed attempt is retried: its calls never
@@ -2833,17 +2886,17 @@ function createSubagentRunMonitor(args: RunMonitorArgs): SubagentRunMonitor {
 				setStreaming(undefined);
 				// Extract final content from assistant messages only (not user prompts).
 				if (!resent && Array.isArray(event.messages)) {
-					for (const msg of event.messages) {
-						if ((msg as { role?: string })?.role !== "assistant") continue;
+					each(event.messages, msg => {
+						if ((msg as { role?: string })?.role !== "assistant") return;
 						const messageContent = getMessageContent(msg);
 						if (messageContent && Array.isArray(messageContent)) {
-							for (const block of messageContent) {
+							each(messageContent, block => {
 								if (block.type === "text" && block.text) {
 									finalOutputChunks.push(block.text);
 								}
-							}
+							});
 						}
-					}
+					});
 				}
 				flushProgress = true;
 				break;
@@ -3231,34 +3284,35 @@ async function driveSessionToResult(
 		text: string,
 		promptOptions: PromptOptions,
 		label: string,
-		{ forceFinalYield = false }: { forceFinalYield?: boolean } = {},
+		{ forceFinalYield = false, attempt = 1 }: { forceFinalYield?: boolean; attempt?: number } = {},
 	): Promise<void> => {
-		for (let attempt = 1; attempt <= MAX_PROMPT_DISPATCH_ATTEMPTS; attempt++) {
-			if (forceFinalYield) session.forcedFinalYield = true;
-			try {
-				await awaitAbortable(session.prompt(text, { ...promptOptions, runCommands: false, throwOnDrop: true }));
-				return;
-			} catch (err) {
-				if (!(err instanceof PromptDroppedError)) throw err;
-			}
-			const refusal = costCapRefusal();
-			if (refusal) throw new CostCapError(refusal);
-			if (forceFinalYield) session.forcedFinalYield = false;
-			if (attempt === MAX_PROMPT_DISPATCH_ATTEMPTS) {
-				throw new PromptDispatchError(`${label} dropped before provider dispatch after ${attempt} attempts`);
-			}
-			const deadline = AbortSignal.timeout(PROMPT_DISPATCH_IDLE_TIMEOUT_MS);
-			try {
-				await untilAborted(AbortSignal.any([abortSignal, deadline]), () => session.waitForIdle());
-			} catch (err) {
-				checkAbort();
-				if (deadline.aborted) {
-					throw new PromptDispatchError(`${label} dropped before provider dispatch; session did not become idle`);
-				}
-				throw err;
-			}
-			await untilAborted(abortSignal, () => Bun.sleep(250 * 2 ** (attempt - 1)));
+		// Recursion, not an async walk: a rejected prompt must reach the run's
+		// teardown without extra microtask turns.
+		if (forceFinalYield) session.forcedFinalYield = true;
+		try {
+			await awaitAbortable(session.prompt(text, { ...promptOptions, runCommands: false, throwOnDrop: true }));
+			return;
+		} catch (err) {
+			if (!(err instanceof PromptDroppedError)) throw err;
 		}
+		const refusal = costCapRefusal();
+		if (refusal) throw new CostCapError(refusal);
+		if (forceFinalYield) session.forcedFinalYield = false;
+		if (attempt === MAX_PROMPT_DISPATCH_ATTEMPTS) {
+			throw new PromptDispatchError(`${label} dropped before provider dispatch after ${attempt} attempts`);
+		}
+		const deadline = AbortSignal.timeout(PROMPT_DISPATCH_IDLE_TIMEOUT_MS);
+		try {
+			await untilAborted(AbortSignal.any([abortSignal, deadline]), () => session.waitForIdle());
+		} catch (err) {
+			checkAbort();
+			if (deadline.aborted) {
+				throw new PromptDispatchError(`${label} dropped before provider dispatch; session did not become idle`);
+			}
+			throw err;
+		}
+		await untilAborted(abortSignal, () => Bun.sleep(250 * 2 ** (attempt - 1)));
+		return dispatchPrompt(text, promptOptions, label, { forceFinalYield, attempt: attempt + 1 });
 	};
 
 	/**
@@ -3284,24 +3338,24 @@ async function driveSessionToResult(
 	try {
 		if (steps && !restore) recordStepsSent(session.sessionManager, steps.sent, steps.prompts);
 		monitor.holdForSteps(steps !== undefined && steps.sent < steps.prompts.length);
-		await runTurn(async () => {
-			// An IRC wake may own the session when this turn dispatches. Its prompt
-			// wins the race and this prompt throws AgentBusyError; back off through
-			// the caller hook and retry. Bounded so a wedged worker still resolves
-			// instead of hanging the batch.
-			let promptAttempts = 0;
-			for (;;) {
-				try {
-					if (restore) await awaitAbortable(session.restoreInterruptedTurn(continuing));
-					else await dispatchPrompt(task, { attribution: "agent", solutionSpace }, "initial prompt");
-					return;
-				} catch (error) {
-					promptAttempts++;
-					if (!(error instanceof AgentBusyError) || promptAttempts >= 3 || !onPromptBusy) throw error;
-					await onPromptBusy();
-				}
+		// An IRC wake may own the session when this turn dispatches. Its prompt
+		// wins the race and this prompt throws AgentBusyError; back off through
+		// the caller hook and retry. Bounded so a wedged worker still resolves
+		// instead of hanging the batch.
+		let promptAttempts = 0;
+		const sendInitialPrompt = async (): Promise<void> => {
+			try {
+				if (restore) await awaitAbortable(session.restoreInterruptedTurn(continuing));
+				else await dispatchPrompt(task, { attribution: "agent", solutionSpace }, "initial prompt");
+				return;
+			} catch (error) {
+				promptAttempts++;
+				if (!(error instanceof AgentBusyError) || promptAttempts >= 3 || !onPromptBusy) throw error;
+				await onPromptBusy();
 			}
-		});
+			return sendInitialPrompt();
+		};
+		await runTurn(sendInitialPrompt);
 
 		const runYieldLadder = (): Promise<void> =>
 			remindUntilYield({
@@ -3399,14 +3453,15 @@ async function driveSessionToResult(
 		};
 		const settle = async (): Promise<void> => {
 			let asyncPendingNoticeSent = false;
-			while (!abortSignal.aborted) {
+			await unfoldAsync(async () => {
+				if (abortSignal.aborted) return BREAK;
 				if (!monitor.yieldCalled()) {
 					await runYieldLadder();
 					if (
 						!monitor.yieldCalled() &&
 						(monitor.budgetStopRequested() || session.getLastAssistantMessage()?.stopReason === "error")
 					)
-						break;
+						return BREAK;
 				}
 				// Let the parked yield's turn-stop session abort settle before
 				// prompting again (mirrors waitForBudgetStop).
@@ -3425,14 +3480,14 @@ async function driveSessionToResult(
 							workPool: session.getWorkPoolYieldItems().length > 0,
 						});
 						await sendNotice(reminder, "pending-jobs reminder");
-						continue;
+						return;
 					}
 				}
 				if (pendingJobs?.mode === "handoff" && (yielded || !structured)) {
 					const jobs = session.handOffBashJobs?.(pendingJobs.parentId) ?? [];
 					if (jobs.length > 0) {
 						handedOffJobs.push(...jobs);
-						if (session.isRunActive) continue;
+						if (session.isRunActive) return;
 					}
 				}
 				if (!session.isRunActive) {
@@ -3446,14 +3501,14 @@ async function driveSessionToResult(
 							);
 						if (owned?.length) {
 							await awaitAbortable(Promise.all(owned.map(job => job.promise)));
-							continue;
+							return;
 						}
 					}
-					break;
+					return BREAK;
 				}
 				if (!yielded) {
 					await waitForRunEndOrTurnStop();
-					continue;
+					return;
 				}
 				if (!asyncPendingNoticeSent) {
 					asyncPendingNoticeSent = true;
@@ -3471,13 +3526,13 @@ async function driveSessionToResult(
 						await sendNotice(notice, "async-pending notice");
 						// Re-evaluate: the notice turn may have cancelled, watched, or
 						// absorbed the jobs — or already re-yielded.
-						continue;
+						return;
 					}
 				}
 				await waitForRunEndOrTurnStop();
 				// Results delivered before the run ended invalidated the
 				// recorded yield: the next iteration's ladder demands a fresh one.
-			}
+			});
 		};
 		await settle();
 
@@ -3485,27 +3540,39 @@ async function driveSessionToResult(
 		// accepted yield, or without `yield` a clean final message. A step that
 		// failed, was cut short by a budget stop, or ended the run (a failed
 		// yield terminates it) ends the chain with its result as the run's.
-		for (let next = steps?.sent ?? 0; steps && next < steps.prompts.length; next++) {
-			const delivered = structured
-				? monitor.yieldCalled()
-				: session.getLastAssistantMessage()?.stopReason === "stop";
-			if (!delivered || monitor.hasUnansweredToolResult() || abortSignal.aborted || monitor.budgetStopRequested()) {
-				break;
-			}
-			if (stepReports) {
-				const report = stepReport(monitor, structured, stepYieldStart);
-				if (report?.trim()) await awaitAbortable(sendStepReport(stepReports, report));
-			}
-			stepYieldStart = recordedYields(monitor.progress).length;
-			monitor.holdForSteps(next + 1 < steps.prompts.length);
-			monitor.beginStep();
-			resetYieldTurnState(session.getToolByName("yield"));
-			recordStepsSent(session.sessionManager, next + 1);
-			const stepPrompt = steps.prompts[next];
-			await runTurn(() =>
-				dispatchPrompt(stepPrompt, { attribution: "agent", solutionSpace }, `step prompt ${next + 1}`),
+		if (steps) {
+			await iterateAsync(
+				steps.sent,
+				next => next < steps.prompts.length,
+				next => next + 1,
+				async (next: number) => {
+					const delivered = structured
+						? monitor.yieldCalled()
+						: session.getLastAssistantMessage()?.stopReason === "stop";
+					if (
+						!delivered ||
+						monitor.hasUnansweredToolResult() ||
+						abortSignal.aborted ||
+						monitor.budgetStopRequested()
+					) {
+						return BREAK;
+					}
+					if (stepReports) {
+						const report = stepReport(monitor, structured, stepYieldStart);
+						if (report?.trim()) await awaitAbortable(sendStepReport(stepReports, report));
+					}
+					stepYieldStart = recordedYields(monitor.progress).length;
+					monitor.holdForSteps(next + 1 < steps.prompts.length);
+					monitor.beginStep();
+					resetYieldTurnState(session.getToolByName("yield"));
+					recordStepsSent(session.sessionManager, next + 1);
+					const stepPrompt = steps.prompts[next];
+					await runTurn(() =>
+						dispatchPrompt(stepPrompt, { attribution: "agent", solutionSpace }, `step prompt ${next + 1}`),
+					);
+					await settle();
+				},
 			);
-			await settle();
 		}
 
 		if (!monitor.yieldCalled()) {
@@ -3935,11 +4002,11 @@ interface WakeSource {
 
 function wakeSources(records: AgentMessage[], selfId: string): WakeSource[] {
 	const sources: WakeSource[] = [];
-	for (const record of records) {
-		if (record.role !== "custom") continue;
+	each(records, record => {
+		if (record.role !== "custom") return;
 		const details = record.details && typeof record.details === "object" ? record.details : undefined;
 		const from = details ? Reflect.get(details, "from") : undefined;
-		if (typeof from !== "string" || from === selfId || sources.some(source => source.from === from)) continue;
+		if (typeof from !== "string" || from === selfId || sources.some(source => source.from === from)) return;
 		// Automated wake-turn relays are answers, not wake sources: relaying one
 		// back would ping-pong two idle peers forever. A broadcast leg is not one
 		// either: it asks no one in particular, so relaying every woken peer's
@@ -3951,10 +4018,10 @@ function wakeSources(records: AgentMessage[], selfId: string): WakeSource[] {
 				Reflect.get(details, "broadcast") === true ||
 				Reflect.get(details, "progress") === true)
 		)
-			continue;
+			return;
 		const messageId = details ? Reflect.get(details, "id") : undefined;
 		sources.push({ from, messageId: typeof messageId === "string" ? messageId : undefined });
-	}
+	});
 	return sources;
 }
 
@@ -3994,8 +4061,8 @@ async function relayWakeTurnOutput(args: {
 	}
 	if (sources.length === 0) return;
 	const failed = wakeTurnFailed(args);
-	for (const source of sources) {
-		if (source.from === args.jobOwnerId) continue;
+	await eachAsync(sources, async source => {
+		if (source.from === args.jobOwnerId) return;
 		const alreadyMessaged = bus.sentSince(args.id, source.from, args.turnStartTime);
 		// A completed turn's answer would duplicate what the agent already sent
 		// this waker, so dedup stays. A failed/cancelled turn is a distinct
@@ -4003,9 +4070,9 @@ async function relayWakeTurnOutput(args: {
 		// "pinged you 'on it'", and suppressing the failure notice on a mere ping
 		// strands the waker exactly as before — one message later. So the failure
 		// lane always notifies, flavoured to acknowledge the earlier message.
-		if (alreadyMessaged && !failed) continue;
+		if (alreadyMessaged && !failed) return;
 		const body = buildWakeRelayBody({ ...args, alreadyMessaged });
-		if (!body) continue;
+		if (!body) return;
 		const receipt = await bus.send({
 			from: args.id,
 			to: source.from,
@@ -4016,7 +4083,7 @@ async function relayWakeTurnOutput(args: {
 		if (receipt.outcome === "failed") {
 			logger.warn("IRC wake-turn relay failed", { from: args.id, to: source.from, error: receipt.error });
 		}
-	}
+	});
 }
 
 /** Whether a wake turn died on an error, a cancellation, or a finalization throw instead of completing. */
@@ -4853,14 +4920,15 @@ async function driveFollowUpTurn(
 	// under the active turn or hanging the pool.
 	let ownershipWaits = 0;
 	const acquireOwnership = async (): Promise<void> => {
-		while (session.isStreaming && ownershipWaits < 3) {
+		await unfoldAsync(async () => {
+			if (!(session.isStreaming && ownershipWaits < 3)) return BREAK;
 			ownershipWaits++;
 			if (signal) {
 				await untilAborted(signal, () => session.waitForIdle());
 			} else {
 				await session.waitForIdle();
 			}
-		}
+		});
 		if (session.isStreaming) {
 			throw new Error(
 				`Subagent ${id} stayed busy through 3 ownership waits; refusing to install the pooled yield contract under an active turn`,
@@ -4875,17 +4943,22 @@ async function driveFollowUpTurn(
 	// again; genuine churn fails fast instead of driving a stale instance, and
 	// a released worker throws instead of driving a corpse. A replacement may
 	// already be streaming a wake, so ownership is reacquired every round.
-	for (let acquireAttempts = 0; ; acquireAttempts++) {
-		await session.setWorkPoolYieldItems(options.workPoolYieldItems ?? []);
-		const live = await ensureLocalLive(id);
-		if (live === session) break;
-		if (acquireAttempts >= 2) {
-			throw new Error(
-				`Subagent ${id} was replaced during every install attempt; refusing to drive a stale worker session`,
-			);
-		}
-		session = live;
-		await acquireOwnership();
+	{
+		let acquireAttempts = 0;
+		await unfoldAsync(async () => {
+			await session.setWorkPoolYieldItems(options.workPoolYieldItems ?? []);
+			const live = await ensureLocalLive(id);
+			if (live === session) return BREAK;
+			if (acquireAttempts >= 2) {
+				throw new Error(
+					`Subagent ${id} was replaced during every install attempt; refusing to drive a stale worker session`,
+				);
+			}
+			session = live;
+			await acquireOwnership();
+
+			acquireAttempts++;
+		});
 	}
 	// A kept-alive session reuses its YieldTool across turns; clear the prior
 	// run's incremental-section flag and retry counters so this turn's guards
@@ -5160,9 +5233,9 @@ function heldIrcRoster(inputs: SubagentPromptInputs, defaultPrompt: readonly str
 function recordIrcRender(inputs: SubagentPromptInputs, block: string, roster: IrcPeerRosterData): void {
 	const held = ownAttachedSession(inputs.id)?.baseSystemPrompt;
 	if (held) {
-		for (const rendered of inputs.ircRenders.keys()) {
+		each(inputs.ircRenders.keys(), rendered => {
 			if (!held.includes(rendered)) inputs.ircRenders.delete(rendered);
-		}
+		});
 	}
 	inputs.ircRenders.set(block, roster);
 }
@@ -6365,7 +6438,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			// skip persisting its starting model, effort and service tier.
 			const journalJudgment = journalJudgmentUsage(sessionManager);
 			if (journalJudgment) {
-				for (const usage of judgmentUsage) journalJudgment(usage);
+				each(judgmentUsage, usage => {
+					journalJudgment(usage);
+				});
 			}
 			sessionCreatedAt = performance.now();
 
@@ -6389,7 +6464,14 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			if (options.rootSessionId !== undefined) registry.setHistory(id, { rootSessionId: options.rootSessionId });
 			// Messages parked while this agent waited for a spawn slot or was starting.
 			const bus = IrcBus.existing();
-			for (let parked = bus?.take(id); parked; parked = bus?.take(id)) await session.deliverIrcMessage(parked);
+			{
+				let parked = bus?.take(id);
+				await unfoldAsync(async () => {
+					if (!parked) return BREAK;
+					await session.deliverIrcMessage(parked);
+					parked = bus?.take(id);
+				});
+			}
 			const runRef = registry.get(id);
 			if (runRef) {
 				// Agent Hub kills bypass this run's caller signal: lifecycle.release()
@@ -6530,16 +6612,17 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					filterActiveTools: toolNames => toolNames.filter(name => !isParentOwnedTool(name)),
 				}),
 			);
-			while (pendingExtensionMessages.length > 0) {
+			await unfoldAsync(async () => {
+				if (!(pendingExtensionMessages.length > 0)) return BREAK;
 				await awaitAbortable(Promise.all(pendingExtensionMessages.splice(0)));
-			}
+			});
 
 			unsubscribe = attachDrivingMonitor(monitor, session);
 
 			checkAbort();
 			// Autoload skills via sendCustomMessage (same mechanic as /skill:<name>)
 			if (options.autoloadSkills?.length) {
-				for (const skill of options.autoloadSkills) {
+				await eachAsync(options.autoloadSkills, async skill => {
 					const { message, details } = await buildSkillPromptMessage(skill, { args: "" }, "autoload", session);
 					await session.sendCustomMessage(
 						{
@@ -6550,7 +6633,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 						},
 						{ triggerTurn: false },
 					);
-				}
+				});
 			}
 
 			readyAt = performance.now();
@@ -6654,16 +6737,18 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 					monitor.abortKind() !== "shutdown"
 				) {
 					const filter = { ownerId: id };
-					for (;;) {
-						const writers = jobManager
-							.getAllJobs(filter)
-							.filter(
-								job =>
-									job.origin === "shellChild" &&
-									(job.status === "running" || (job.status === "cancelled" && job.endTime === undefined)),
-							);
-						if (!writers.length) break;
-						await Promise.all(writers.map(job => job.promise));
+					{
+						await unfoldAsync(async () => {
+							const writers = jobManager
+								.getAllJobs(filter)
+								.filter(
+									job =>
+										job.origin === "shellChild" &&
+										(job.status === "running" || (job.status === "cancelled" && job.endTime === undefined)),
+								);
+							if (!writers.length) return BREAK;
+							await Promise.all(writers.map(job => job.promise));
+						});
 					}
 				}
 				const reap = await jobManager.cancelAndReapOwnerJobs(id, cleanupDeadlineAt);

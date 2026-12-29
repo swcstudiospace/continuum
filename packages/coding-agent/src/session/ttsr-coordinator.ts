@@ -32,6 +32,7 @@ import type { AgentSessionEvent } from "./agent-session-events";
 import { escapeHarnessTags } from "./harness-tags";
 import type { SessionManager } from "./session-manager";
 import { TtsrToolInspector } from "./ttsr-outputs";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type TtsrContinueSkipReason =
 	| "aborted"
@@ -175,9 +176,9 @@ export class TtsrCoordinator {
 
 	/** Drops the agent loop's undelivered tool buckets; a running bridged call still delivers its own. */
 	#dropLoopToolBuckets(): void {
-		for (const toolCallId of this.#perToolInjections.keys()) {
+		each(this.#perToolInjections.keys(), toolCallId => {
 			if (!this.#bridgedToolCalls.has(toolCallId)) this.#perToolInjections.delete(toolCallId);
-		}
+		});
 	}
 	/** Checks one streamed message update and reports whether TTSR consumed it by aborting. */
 	async checkMessageUpdate(event: AgentEvent): Promise<boolean> {
@@ -322,15 +323,15 @@ export class TtsrCoordinator {
 			{ context: { source: "text" } },
 			{ context: { source: "thinking" } },
 		];
-		for (const [index, block] of message.content.entries()) {
+		each(message.content.entries(), ([index, block]) => {
 			if (block.type === "toolCall" && !this.#endedToolCalls.has(index)) {
 				streams.push({ context: this.#inspector.matchContext(block, index), toolCall: block });
 			}
-		}
-		for (const { context, toolCall } of streams) {
+		});
+		each(streams, ({ context, toolCall }) => {
 			const matches = this.#checkStream("", context, toolCall, SETTLE_CHECK);
 			if (matches.length > 0) this.#handleMatches(matches, context, message.timestamp);
-		}
+		});
 	}
 
 	/**
@@ -468,10 +469,10 @@ export class TtsrCoordinator {
 
 	#matchedExcerpts(rules: Rule[], context: TtsrMatchContext): Record<string, string> {
 		const matched: Record<string, string> = {};
-		for (const rule of rules) {
+		each(rules, rule => {
 			const excerpt = this.#manager?.matchExcerpt(rule.name, context);
 			if (excerpt) matched[rule.name] = excerpt;
-		}
+		});
 		return matched;
 	}
 
@@ -494,30 +495,32 @@ export class TtsrCoordinator {
 		// A rule that also matched prose is delivered by the prose path, which does not depend on the
 		// loop running the matched call: take it out of this message's tool buckets.
 		const names = new Set(rules.map(rule => rule.name));
-		for (const [toolCallId, bucket] of this.#perToolInjections) {
+		each(this.#perToolInjections, ([toolCallId, bucket]) => {
 			const kept = bucket.filter(rule => !names.has(rule.name));
 			if (kept.length === 0) this.#perToolInjections.delete(toolCallId);
 			else if (kept.length !== bucket.length) this.#perToolInjections.set(toolCallId, kept);
-		}
-		for (const rule of rules) {
-			if (seen.has(rule.name) || this.#deferredReservations.has(rule.name)) continue;
+		});
+		each(rules, rule => {
+			if (seen.has(rule.name) || this.#deferredReservations.has(rule.name)) return;
 			this.#pendingInjections.push(rule);
 			const excerpt = this.#manager?.matchExcerpt(rule.name, context);
 			if (excerpt !== undefined) this.#pendingExcerpts[rule.name] = excerpt;
 			seen.add(rule.name);
-		}
+		});
 	}
 
 	#reserveDeferredInjection(rules: Rule[]): number {
 		const deliveryId = ++this.#nextDeferredDeliveryId;
-		for (const rule of rules) this.#deferredReservations.set(rule.name, deliveryId);
+		each(rules, rule => {
+			this.#deferredReservations.set(rule.name, deliveryId);
+		});
 		return deliveryId;
 	}
 
 	#releaseDeferredReservation(deliveryId: number, ruleNames: string[]): void {
-		for (const ruleName of ruleNames) {
+		each(ruleNames, ruleName => {
 			if (this.#deferredReservations.get(ruleName) === deliveryId) this.#deferredReservations.delete(ruleName);
-		}
+		});
 	}
 
 	#extractToolCallId(matchContext: TtsrMatchContext): string | undefined {
@@ -541,15 +544,17 @@ export class TtsrCoordinator {
 			...this.#pendingInjections.map(rule => rule.name),
 			...this.#deferredReservations.keys(),
 		]);
-		for (const [otherId, otherBucket] of this.#perToolInjections) {
-			if (otherId === toolCallId) continue;
-			for (const rule of otherBucket) claimedElsewhere.add(rule.name);
-		}
-		for (const rule of rules) {
-			if (seen.has(rule.name) || claimedElsewhere.has(rule.name)) continue;
+		each(this.#perToolInjections, ([otherId, otherBucket]) => {
+			if (otherId === toolCallId) return;
+			each(otherBucket, rule => {
+				claimedElsewhere.add(rule.name);
+			});
+		});
+		each(rules, rule => {
+			if (seen.has(rule.name) || claimedElsewhere.has(rule.name)) return;
 			bucket.push(rule);
 			seen.add(rule.name);
-		}
+		});
 		if (bucket.length === 0) return;
 		this.#perToolInjections.set(toolCallId, bucket);
 	}
@@ -578,17 +583,36 @@ export class TtsrCoordinator {
 				seen = new Set();
 				this.#emittedTriggerRules.set(key, seen);
 			}
-			for (const match of matches) seen.add(match.name);
+			each(matches, match => {
+				seen.add(match.name);
+			});
 		}
 		this.#host.emitSessionEvent({ type: "ttsr_triggered", rules: matches }).catch(() => {});
 	}
 
 	#findAssistantIndex(targetTimestamp: number | undefined): number {
 		const messages = this.#host.agent.state.messages;
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index];
-			if (message.role === "assistant" && (targetTimestamp === undefined || message.timestamp === targetTimestamp)) {
-				return index;
+		{
+			let cursor = messages.length - 1;
+			const spin = (index: number, budget: number): Returned<number> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const message = messages[index];
+				if (
+					message.role === "assistant" &&
+					(targetTimestamp === undefined || message.timestamp === targetTimestamp)
+				) {
+					return returning(index);
+				}
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		return -1;
@@ -666,7 +690,7 @@ export class TtsrCoordinator {
 			return;
 		}
 		const generation = this.#host.sessionGeneration();
-		for (const output of this.#inspector.outputs(message)) {
+		each(this.#inspector.outputs(message), output => {
 			const pending: Promise<void> = this.#judgeOutput(output, generation)
 				.catch(error => {
 					logger.warn("TTSR judged rule check failed", {
@@ -676,7 +700,7 @@ export class TtsrCoordinator {
 				})
 				.finally(() => this.#pendingJudgments.delete(pending));
 			this.#pendingJudgments.add(pending);
-		}
+		});
 	}
 
 	/** One judge request per output: every eligible rule's question shares the billed state. */
@@ -751,15 +775,15 @@ export class TtsrCoordinator {
 		const entries = this.#inspector.entries(toolCall);
 		if (entries) {
 			const matches: Rule[] = [];
-			for (const entry of entries) {
+			each(entries, entry => {
 				matches.push(
-					...this.#manager.checkSnapshot(
+					...this.#manager!.checkSnapshot(
 						entry.digest,
 						this.#inspector.perFileContext(matchContext, entry.path),
 						options,
 					),
 				);
-			}
+			});
 			return matches;
 		}
 		const digest = this.#inspector.digest(toolCall);
@@ -781,14 +805,14 @@ export class TtsrCoordinator {
 		const entries = this.#inspector.entries(toolCall);
 		if (entries) {
 			const matches: Rule[] = [];
-			for (const entry of entries) {
+			await eachAsync(entries, async entry => {
 				matches.push(
-					...(await this.#manager.checkAstSnapshot(
+					...(await this.#manager!.checkAstSnapshot(
 						entry.digest,
 						this.#inspector.perFileContext(matchContext, entry.path),
 					)),
 				);
-			}
+			});
 			return matches;
 		}
 		const digest = this.#inspector.digest(toolCall);
@@ -857,7 +881,9 @@ export class TtsrCoordinator {
 					const target = messages[targetAssistantIndex];
 					const toolCallIds = new Set<string>();
 					if (target.role === "assistant") {
-						for (const block of target.content) if (block.type === "toolCall") toolCallIds.add(block.id);
+						each(target.content, block => {
+							if (block.type === "toolCall") toolCallIds.add(block.id);
+						});
 					}
 					let followsDroppedResult = false;
 					this.#host.agent.replaceMessages(

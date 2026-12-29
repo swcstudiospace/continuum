@@ -18,6 +18,7 @@ import {
 	titleUpdateFromSlot,
 } from "./session-title-slot";
 import { purgeDeletedSessionRows } from "./session-db-purge";
+import { BREAK, each, eachAsync, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SessionStorageIndexEntry {
 	path: string;
@@ -105,11 +106,11 @@ function normalizeByteLimit(maxBytes: number): number {
 function uniquePaths(paths: readonly string[]): string[] {
 	const out: string[] = [];
 	const seen = new Set<string>();
-	for (const path of paths) {
-		if (seen.has(path)) continue;
+	each(paths, path => {
+		if (seen.has(path)) return;
 		seen.add(path);
 		out.push(path);
-	}
+	});
 	return out;
 }
 function titleUpdateForIndex(entry: IndexEntry): SessionTitleUpdate | undefined {
@@ -162,12 +163,12 @@ export class IndexedSessionStorage implements SessionStorage {
 		await this.drain();
 		const rows = await this.#backend.loadIndex();
 		this.#index.clear();
-		for (const row of rows) {
+		each(rows, row => {
 			const title = row.titleUpdatedAt
 				? { title: row.title, source: row.titleSource, updatedAt: row.titleUpdatedAt }
 				: null;
 			this.#setIndex(row.path, row.size, row.mtimeMs, title);
-		}
+		});
 	}
 
 	async drain(): Promise<void> {
@@ -176,9 +177,10 @@ export class IndexedSessionStorage implements SessionStorage {
 		// just before a terminal seal is still on the wire with
 		// `trackDrain: false`, and a graceful shutdown (SessionManager.close)
 		// must not return while it can still publish under a reopened path.
-		while (this.#drainPending.size > 0 || this.#pathPending.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#drainPending.size > 0 || this.#pathPending.size > 0)) return BREAK;
 			await Promise.allSettled([...this.#drainPending, ...this.#pathPending.values()]);
-		}
+		});
 		const error = this.#firstDrainError;
 		this.#firstDrainError = undefined;
 		if (error) throw error;
@@ -265,11 +267,11 @@ export class IndexedSessionStorage implements SessionStorage {
 	listFilesSync(dir: string, pattern: string): string[] {
 		const resolvedDir = path.resolve(dir);
 		const out: string[] = [];
-		for (const key of this.#index.keys()) {
+		each(this.#index.keys(), key => {
 			const name = directChildKeyName(resolvedDir, key);
-			if (name === undefined || !matchesGlob(name, pattern)) continue;
+			if (name === undefined || !matchesGlob(name, pattern)) return;
 			out.push(key);
-		}
+		});
 		return out;
 	}
 
@@ -300,8 +302,11 @@ export class IndexedSessionStorage implements SessionStorage {
 	}
 
 	async scanLines(path: string, visit: (line: string) => boolean): Promise<void> {
-		for (const line of (await this.readText(path)).split("\n")) {
-			if (visit(line)) return;
+		{
+			const walked = first((await this.readText(path)).split("\n"), line => {
+				if (visit(line)) return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
 	}
 
@@ -420,28 +425,34 @@ export class IndexedSessionStorage implements SessionStorage {
 		const artifactsDir = sessionPath.slice(0, -6);
 		const prefix = artifactsDir.endsWith("/") ? artifactsDir : `${artifactsDir}/`;
 		const paths = [sessionPath];
-		for (const key of this.#index.keys()) {
+		each(this.#index.keys(), key => {
 			if (key.startsWith(prefix)) paths.push(key);
-		}
+		});
 
-		for (const path of paths) await this.#awaitPath(path);
+		await eachAsync(paths, async path => {
+			await this.#awaitPath(path);
+		});
 
 		const previous = new Map<string, IndexEntry>();
-		for (const path of paths) {
+		each(paths, path => {
 			const entry = this.#index.get(path);
 			if (entry) previous.set(path, entry);
 			this.#index.delete(path);
-		}
-		for (const [path, entry] of previous) {
+		});
+		each(previous, ([path, entry]) => {
 			this.#pushFrame(path, { mtimeMs: sessionEntry.mtimeMs, previous: entry, removal: true });
-		}
+		});
 
 		let removeError: Error | undefined;
 		try {
 			await this.#enqueuePaths(paths, () => this.#backend.remove(paths), { trackDrain: false });
-			for (const [path] of previous) this.#dropFrame(path, sessionEntry.mtimeMs);
+			each(previous, ([path]) => {
+				this.#dropFrame(path, sessionEntry.mtimeMs);
+			});
 		} catch (err) {
-			for (const [path] of previous) this.#failFrame(path, sessionEntry.mtimeMs);
+			each(previous, ([path]) => {
+				this.#failFrame(path, sessionEntry.mtimeMs);
+			});
 			removeError = toError(err);
 			// A backend that removes the transcript before artifacts or metadata
 			// (SQL deletes one path at a time; Redis deletes file keys before
@@ -662,20 +673,20 @@ export class IndexedSessionStorage implements SessionStorage {
 			throw error;
 		});
 		const tail = tracked.catch(() => {});
-		for (const path of unique) {
+		each(unique, path => {
 			this.#pathTails.set(path, tail);
 			this.#pathPending.set(path, tracked);
-		}
+		});
 		tail.finally(() => {
-			for (const path of unique) {
+			each(unique, path => {
 				if (this.#pathTails.get(path) === tail) this.#pathTails.delete(path);
-			}
+			});
 		});
 		tracked
 			.finally(() => {
-				for (const path of unique) {
+				each(unique, path => {
 					if (this.#pathPending.get(path) === tracked) this.#pathPending.delete(path);
-				}
+				});
 			})
 			.catch(() => {});
 		tracked.catch(() => {});

@@ -34,6 +34,7 @@ import { PREWALK_PLAN_MESSAGE_TYPE } from "./messages";
 import { PREWALK_MODEL_CHANGE_ROLE } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { cfgPrewalkAuto, cfgPrewalkAutoTarget, cfgPrewalkEscalateTimeoutMs, PREWALK_INITIAL_TARGET } from "./settings";
+import { type Break, BREAK, first, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 const PREWALK_CONTINUE_MESSAGE_TYPE = "prewalk-continue";
 const PREWALK_CHECKLIST_MESSAGE_TYPE = "prewalk-checklist";
 const MAX_PREWALK_CONTINUE_NUDGES = 2;
@@ -559,10 +560,10 @@ export class PrewalkCoordinator {
 		const todoGateOpen = this.#todoSeen || !this.#host.getActiveToolNames().includes("todo");
 		let actionTool: string | undefined;
 		if (todoGateOpen) {
-			for (const result of context.toolResults) {
+			first(context.toolResults, result => {
 				actionTool = prewalkImplementationTool(result);
-				if (actionTool) break;
-			}
+				if (actionTool) return BREAK;
+			});
 		}
 		if (!actionTool) {
 			if (!this.#planInjected) {
@@ -583,10 +584,14 @@ export class PrewalkCoordinator {
 
 		await this.#host.waitForSessionMessagePersistence(context.message);
 		if (this.#prewalk !== prewalk) return;
-		for (const toolResult of context.toolResults) {
-			await this.#host.waitForSessionMessagePersistence(toolResult);
-			if (this.#prewalk !== prewalk) return;
+		{
+			const walked = await firstAsync(context.toolResults, async toolResult => {
+				await this.#host.waitForSessionMessagePersistence(toolResult);
+				if (this.#prewalk !== prewalk) return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
+		if (this.#prewalk !== prewalk) return;
 		this.#scrubPlanNudge(liveMessages);
 		const target = prewalk.target;
 		if (this.#isNoop(prewalk)) {
@@ -780,10 +785,27 @@ export class PrewalkCoordinator {
 
 	#scrubPlanNudge(liveMessages?: AgentMessage[], includeContinuation = false): void {
 		if (liveMessages) {
-			for (let index = liveMessages.length - 1; index >= 0; index--) {
-				if (!isPrewalkPlanNudge(liveMessages[index])) continue;
-				invalidateMessageCache(liveMessages[index]);
-				liveMessages.splice(index, 1);
+			{
+				let cursor = liveMessages.length - 1;
+				const spin = (index: number, budget: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					if (!isPrewalkPlanNudge(liveMessages[index])) {
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					}
+					invalidateMessageCache(liveMessages[index]);
+					liveMessages.splice(index, 1);
+
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		}
 		const stateMessages = this.#host.agent.state.messages;

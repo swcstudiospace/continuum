@@ -30,6 +30,8 @@
  *
  * Exported for tests.
  */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export function normalizeAdvisorNote(note: string): string {
 	return note
 		.toLowerCase()
@@ -305,10 +307,27 @@ export class AdvisorEmissionGuard {
 			// still-pending slot (concern kicks out a queued nit). Same or lower
 			// rank — or a budget spent entirely on routed notes — is rate-limited.
 			let minIndex = -1;
-			for (let i = 0; i < this.#slots.length; i++) {
-				const slot = this.#slots[i]!;
-				if (!slot.pending) continue;
-				if (minIndex === -1 || slot.rank < this.#slots[minIndex]!.rank) minIndex = i;
+			{
+				let cursor = 0;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < this.#slots.length)) return BREAK;
+					const slot = this.#slots[i]!;
+					if (!slot.pending) {
+						if (budget2 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget2 - 1);
+					}
+					if (minIndex === -1 || slot.rank < this.#slots[minIndex]!.rank) minIndex = i;
+
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			if (minIndex !== -1 && rank > this.#slots[minIndex]!.rank) {
 				displacedKey = this.#slots[minIndex]!.key;
