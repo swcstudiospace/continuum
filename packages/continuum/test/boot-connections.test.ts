@@ -60,7 +60,8 @@ const SWARM_LIVE_OUT = JSON.stringify({
 		schema: "swarm.live.v1",
 		correlation_id: null,
 		stale: true,
-		stale_reason: "FileNotFoundError: task store not found: /home/administrator/src/repos/agent-swarm/.swarm/tasks.db",
+		stale_reason:
+			"FileNotFoundError: task store not found: /home/administrator/src/repos/agent-swarm/.swarm/tasks.db",
 		swarm: { state: "idle", running: 0, queued: 0, completed: 0, failed: 0 },
 	},
 });

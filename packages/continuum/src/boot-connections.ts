@@ -142,9 +142,9 @@ export const ULTRATHINK_REQUEST_SCRIPT = [
 	"export LC_ALL=C",
 	"line=$(sudo -n grep '^ULTRATHINK_CONNECTOR_KEY=' -- \"$1\" | tail -n 1)",
 	"key=$(printf '%s' \"$line\" | cut -d= -f2- | sed -e 's/\\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^\"//' -e 's/\"$//' -e \"s/^'//\" -e \"s/'$//\" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')",
-	"if [ -z \"$key\" ]; then echo \"no Ultrathink connector key readable in $1\"; exit 3; fi",
-	"case \"$key\" in *[![:graph:]]*) echo \"Ultrathink connector key in $1 is not a single token of visible ASCII\"; exit 3;; esac",
-	"printf 'x-connector-key: %s\\n' \"$key\" | sudo -n curl -s -m 90 --cacert \"$4\" --cert \"$5\" --key \"$6\" -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H @- -d @\"$3\" -- \"$2\"",
+	'if [ -z "$key" ]; then echo "no Ultrathink connector key readable in $1"; exit 3; fi',
+	'case "$key" in *[![:graph:]]*) echo "Ultrathink connector key in $1 is not a single token of visible ASCII"; exit 3;; esac',
+	'printf \'x-connector-key: %s\\n\' "$key" | sudo -n curl -s -m 90 --cacert "$4" --cert "$5" --key "$6" -X POST -H \'Content-Type: application/json\' -H \'Accept: application/json, text/event-stream\' -H @- -d @"$3" -- "$2"',
 ].join("\n");
 
 /**
@@ -158,10 +158,10 @@ export const ULTRATHINK_REQUEST_SCRIPT = [
  */
 export const SUBSTRATE_REQUEST_SCRIPT = [
 	"export LC_ALL=C",
-	"line=$(sudo -n grep \"^$4=\" -- \"$1\" | tail -n 1)",
+	'line=$(sudo -n grep "^$4=" -- "$1" | tail -n 1)',
 	"key=$(printf '%s' \"$line\" | cut -d= -f2- | cut -d, -f1 | sed -e 's/\\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')",
-	"if [ -z \"$key\" ]; then echo \"no substrate surface token readable in $1\"; exit 3; fi",
-	"case \"$key\" in *[![:graph:]]*) echo \"substrate surface token in $1 is not a single token of visible ASCII\"; exit 3;; esac",
+	'if [ -z "$key" ]; then echo "no substrate surface token readable in $1"; exit 3; fi',
+	'case "$key" in *[![:graph:]]*) echo "substrate surface token in $1 is not a single token of visible ASCII"; exit 3;; esac',
 	"printf 'Authorization: Bearer %s\\n' \"$key\" | sudo -n curl -s -m 90 -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H @- -d @\"$3\" -- \"$2\"",
 ].join("\n");
 
@@ -430,10 +430,10 @@ export class BootConnections {
 	}
 
 	async #readSwarm(): Promise<ProbeResult> {
-		const { exitCode, stdout, stderr } = await this.#transports.exec(
-			["python3", "scripts/swarm_live.py", "--json"],
-			{ cwd: this.#config.swarmRepo, timeoutMs: 60_000 },
-		);
+		const { exitCode, stdout, stderr } = await this.#transports.exec(["python3", "scripts/swarm_live.py", "--json"], {
+			cwd: this.#config.swarmRepo,
+			timeoutMs: 60_000,
+		});
 		return exitCode === 0
 			? parseSwarmLive(stdout)
 			: err(`swarm_live exec exit ${exitCode}: ${firstLine(stderr || stdout)}`);
@@ -473,11 +473,7 @@ export class BootConnections {
 	 * Cosmo's shape) and run the connection's request pipeline with
 	 * the body path among its positional arguments.
 	 */
-	async #postMcp(
-		script: string,
-		tool: string,
-		args: (bodyFile: string) => string[],
-	): Promise<CaptureResult> {
+	async #postMcp(script: string, tool: string, args: (bodyFile: string) => string[]): Promise<CaptureResult> {
 		const suffix = randomBytes(16).toString("hex");
 		const bodyFile = path.join(os.tmpdir(), `continuum-boot-connections-${suffix}.json`);
 		await fs.writeFile(bodyFile, mcpCallBody(tool), { mode: 0o600 });
