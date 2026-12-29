@@ -367,7 +367,9 @@ export async function switchCheckoutBranch(
 	options: { localBranch: string; startRef: string; expectedOid: string | undefined; force: boolean },
 	signal: AbortSignal | undefined,
 ): Promise<CheckoutSwitch> {
-	const { localBranch, startRef, expectedOid, force } = options;
+	const { localBranch, startRef, force } = options;
+	// Without a head id from the host, what was fetched is the head to compare with.
+	const expectedOid = options.expectedOid ?? (await repository.resolveRef(startRef, signal)) ?? undefined;
 	const folder = await fs.realpath(repository.info().repoRoot);
 	// The fetch before this can take minutes, in which someone may have edited the folder.
 	await assertCheckoutSwitchable(repository, localBranch, signal);
@@ -377,10 +379,18 @@ export async function switchCheckoutBranch(
 		if (differs && force) await repository.reset("hard", startRef, signal);
 		return { path: folder, reused: true, behindHead: differs && !force ? expectedOid : undefined };
 	}
+	const localBranchRef = toLocalBranchRef(localBranch);
+	const before = (await repository.refExists(localBranchRef, signal))
+		? await repository.resolveRef(localBranchRef, signal)
+		: undefined;
 	await syncCheckoutBranch(repository, localBranch, startRef, expectedOid, force, signal);
 	try {
 		await repository.checkout(localBranch, signal);
 	} catch (error) {
+		// Put the branch back as it was, so a refused switch leaves nothing changed. No signal: an
+		// aborted switch must still be undone.
+		if (before) await repository.createBranch(localBranch, before, true);
+		else await repository.deleteBranch(localBranch, true);
 		throw new ToolError(`Could not switch ${folder} to ${localBranch}: ${errorMessage(error)}`);
 	}
 	return { path: folder, previousBranch: current ?? formatShortSha(head ?? undefined), reused: false };

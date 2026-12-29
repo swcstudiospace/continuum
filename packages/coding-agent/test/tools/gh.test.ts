@@ -1097,8 +1097,11 @@ process.stdout.write(JSON.stringify(await github.run(process.cwd(), ["--version"
 			await fs.appendFile(path.join(fixture.repoRoot, ".git/info/exclude"), "OTHER.md\n");
 			const ignored = path.join(fixture.repoRoot, "OTHER.md");
 			await Bun.write(ignored, "mine\n");
+			const refs = runGit(fixture.repoRoot, ["for-each-ref", "refs/heads"]);
 			await expect(checkout("300")).rejects.toThrow("Could not switch");
 			expect(branch()).toBe("main");
+			// The branch made for the refused switch is gone again.
+			expect(runGit(fixture.repoRoot, ["for-each-ref", "refs/heads"])).toBe(refs);
 			expect(await Bun.file(ignored).text()).toBe("mine\n");
 			await fs.rm(ignored);
 		});
