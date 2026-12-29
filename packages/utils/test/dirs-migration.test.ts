@@ -365,6 +365,21 @@ describe("layout migration", () => {
 		expect(fs.existsSync(path.join(configRoot, MIGRATION_JOURNAL_FILE_NAME))).toBe(false);
 	});
 
+	it("keeps the earlier attempt's log when it takes a promotion back", () => {
+		seedLegacyFile(path.join("agent", "token"), "token\n");
+		seedLegacyFile(MIGRATION_LOG_FILE_NAME, "legacy log\n");
+		seedLegacyFile(path.join("agent", "sessions", "one.json"), "{}\n");
+		const clash = path.join(configRoot, "agent", "sessions");
+		fs.mkdirSync(path.dirname(clash), { recursive: true });
+		fs.writeFileSync(clash, "not a directory\n");
+		expect(ensureContinuumLayoutMigration({ home }).status).toBe("aborted");
+
+		fs.rmSync(clash);
+		expect(ensureContinuumLayoutMigration({ home }).status).toBe("migrated");
+		expect(readLog()).toContain("aborted during promotion");
+		expect(readLog()).not.toContain("legacy log");
+	});
+
 	it("sets aside a sidecar left in the new root without its database", () => {
 		seedLegacyFile(path.join("agent", "agent.db"), "legacy store");
 		fs.mkdirSync(path.join(configRoot, "agent"), { recursive: true });

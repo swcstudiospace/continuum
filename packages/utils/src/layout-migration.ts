@@ -327,7 +327,10 @@ function classifyLink({ legacyRoot, configRoot }: MigrationContext, entry: Layou
 			return "symlink into an uncopied location";
 		}
 		const from = path.dirname(path.join(configRoot, entry.relativePath));
-		linkTarget = path.relative(from, path.join(configRoot, inside)) || ".";
+		const to = path.join(configRoot, inside);
+		// A Windows junction holds an absolute target, resolved where the link is made: staging.
+		const junction = process.platform === "win32" && target.isDirectory();
+		linkTarget = junction ? to : path.relative(from, to) || ".";
 	}
 	return { ...entry, linkTarget, linksToDirectory: target.isDirectory() };
 }
@@ -525,7 +528,11 @@ function stageLegacyTree(
 		const hashed = index % sampleStep === 0;
 		if (stagedMatches(source(entry), staged(entry), entry.size, hashed)) return;
 		const size = fs.statSync(source(entry), { throwIfNoEntry: false })?.size ?? entry.size;
-		stageEntry(source(entry), staged(entry), entry);
+		if (!stageEntry(source(entry), staged(entry), entry)) {
+			kept.delete(entry.relativePath);
+			log(`removed by its owner during the copy: ${entry.relativePath}`);
+			return;
+		}
 		if (!stagedMatches(source(entry), staged(entry), size, hashed)) {
 			throw new Error(`verification failed: ${entry.relativePath} keeps changing or did not copy intact`);
 		}
@@ -566,6 +573,10 @@ function revertPartialPromotion(configRoot: string, log: (message: string) => vo
 	log(`took back ${reverted} files promoted by an unfinished attempt`);
 }
 
+function ownRecord(relativePath: string): boolean {
+	return relativePath === LAYOUT_FILE_NAME || relativePath === MIGRATION_LOG_FILE_NAME;
+}
+
 /**
  * Move staged entries into the new root. A file the new root already has is never overwritten:
  * the collision is logged and the new root's copy wins. A kind clash aborts instead, because
@@ -593,7 +604,10 @@ function promote(
 			return base !== undefined && entries.get(base)?.kind === "file" && present(base);
 		}),
 	);
-	const planned = [...entries.values()].filter(entry => entry.kind !== "directory" && !present(entry.relativePath));
+	// The marker and the log are the migration's own: an unfinished attempt never takes them back.
+	const planned = [...entries.values()].filter(
+		entry => entry.kind !== "directory" && !ownRecord(entry.relativePath) && !present(entry.relativePath),
+	);
 	const journal = path.join(configRoot, MIGRATION_JOURNAL_FILE_NAME);
 	removeEntry(journal);
 	fs.writeFileSync(journal, planned.map(entry => `${entry.relativePath}\n`).join(""), { flag: "wx" });
@@ -622,7 +636,7 @@ function promote(
 			if (!existing) fs.chmodSync(target, entry.mode | 0o700);
 			return;
 		}
-		if (relativePath === LAYOUT_FILE_NAME || relativePath === MIGRATION_LOG_FILE_NAME) {
+		if (ownRecord(relativePath)) {
 			log(`skipped legacy ${relativePath}: superseded by the migration's own record`);
 			return;
 		}
