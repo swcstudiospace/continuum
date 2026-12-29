@@ -556,7 +556,11 @@ describe("RpcLoopController", () => {
 
 	test.each([
 		["an abort", "paused", (controller: RpcLoopController): void => controller.stopForHostAbort()],
-		["a new /continuum loop prompt", "waiting", (controller: RpcLoopController): void => void controller.command("next")],
+		[
+			"a new /continuum loop prompt",
+			"waiting",
+			(controller: RpcLoopController): void => void controller.command("next"),
+		],
 	] as const)(
 		"a skill build that fails after %s leaves the loop it left behind alone",
 		async (_label, expected, act) => {

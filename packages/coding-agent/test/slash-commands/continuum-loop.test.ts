@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
 import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { executeAcpBuiltinSlashCommand as run } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
-import type {
-	LoopCommandResult,
-	SlashCommandRuntime,
-} from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import type { LoopCommandResult, SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 
 /**
  * Wave 3 rewire (G-S1/G-S4): loop mode's text-mode entry is the `loop`
