@@ -11,13 +11,30 @@
 # Re-run at every wave close; diff the output directory against the previous run.
 #
 # Usage: scripts/continuum/w1/mission-baseline.sh [output-dir]
-# Output defaults to /data/administrator/w1-baseline/<timestamp> when /data is
-# writable, else ./w1-baseline-out/<timestamp>. Nothing is written into the
-# repository tree or the real HOME.
+# Output defaults to /data/administrator/w1-baseline/<timestamp>. The output
+# directory must lie OUTSIDE the repository tree: if /data is not writable
+# and no output dir is given, the script refuses rather than writing into
+# the repo. Nothing is written into the repository tree or the real HOME.
+# Exit status is non-zero if any harness run failed or any level came back
+# empty — a failed baseline is never reported as success.
 set -u
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-if [ -w /data/administrator ]; then OUT="${1:-/data/administrator/w1-baseline/$STAMP}"; else OUT="${1:-$REPO_ROOT/w1-baseline-out/$STAMP}"; fi
+if [ -n "${1:-}" ]; then
+  OUT="$1"
+elif [ -w /data/administrator ]; then
+  OUT="/data/administrator/w1-baseline/$STAMP"
+else
+  echo "mission-baseline: /data/administrator is not writable and no output dir was given; refusing to write into the repository tree" >&2
+  exit 1
+fi
+OUT="$(realpath -m "$OUT")"
+case "$OUT/" in
+  "$REPO_ROOT"/*)
+    echo "mission-baseline: output dir must be outside the repository tree (got: $OUT)" >&2
+    exit 1
+    ;;
+esac
 mkdir -p "$OUT"
 ISO_HOME="$(mktemp -d)"
 trap 'rm -rf "$ISO_HOME"' EXIT
@@ -26,11 +43,23 @@ echo "repo: $REPO_ROOT" > "$OUT/meta.txt"
 git rev-parse HEAD >> "$OUT/meta.txt" 2>/dev/null
 date -u +%FT%TZ >> "$OUT/meta.txt"
 
+FAIL=0
+# capture <file> <cmd...>: run cmd under the isolated HOME, record its exit
+# code in the same file immediately (the $? of the command itself, taken
+# before anything else can overwrite it), and mark the baseline failed.
+capture() {
+  _file="$1"; shift
+  HOME="$ISO_HOME" "$@" > "$_file" 2>&1
+  _rc=$?
+  echo "exit=$_rc" >> "$_file"
+  [ "$_rc" -eq 0 ] || FAIL=1
+}
+
 # Level 1 — output
-HOME="$ISO_HOME" bun packages/coding-agent/src/cli.ts --version > "$OUT/output-version.txt" 2>&1; echo "exit=$?" >> "$OUT/output-version.txt"
-HOME="$ISO_HOME" bun packages/coding-agent/src/cli.ts --help > "$OUT/output-help.txt" 2>&1; echo "exit=$?" >> "$OUT/output-help.txt"
-HOME="$ISO_HOME" bun packages/coding-agent/src/cli.ts --smoke-test > "$OUT/output-smoke.txt" 2>&1; echo "exit=$?" >> "$OUT/output-smoke.txt"
-HOME="$ISO_HOME" bun packages/coding-agent/src/cli.ts stats --help > "$OUT/output-stats-help.txt" 2>&1; echo "exit=$?" >> "$OUT/output-stats-help.txt"
+capture "$OUT/output-version.txt" bun packages/coding-agent/src/cli.ts --version
+capture "$OUT/output-help.txt" bun packages/coding-agent/src/cli.ts --help
+capture "$OUT/output-smoke.txt" bun packages/coding-agent/src/cli.ts --smoke-test
+capture "$OUT/output-stats-help.txt" bun packages/coding-agent/src/cli.ts stats --help
 
 # Level 2 — state (what the smoke run created under the isolated HOME)
 # Bun populates its own install cache under the isolated HOME; that is the
@@ -39,11 +68,29 @@ HOME="$ISO_HOME" bun packages/coding-agent/src/cli.ts stats --help > "$OUT/outpu
 ( cd "$ISO_HOME" && find . -type f ! -path "./.bun/*" | sort ) > "$OUT/state-files.txt"
 ( cd "$ISO_HOME" && find . -type d ! -path "./.bun*" | sort ) > "$OUT/state-dirs.txt"
 
-# Level 3 — commands (registered names, sorted, one per line)
-grep -oE 'name: "[a-zA-Z0-9_-]+"' packages/coding-agent/src/cli-commands.ts | sed 's/name: "//; s/"//' | sort -u > "$OUT/commands-cli.txt"
-grep -rhoE 'name: "[a-z][a-z0-9_-]+"' packages/coding-agent/src/slash-commands/builtin-*.ts packages/coding-agent/src/continuum/command.ts | sed 's/name: "//; s/"//' | sort -u > "$OUT/commands-slash.txt"
+# Level 3 — commands (registered names, sorted, one per line). The pattern
+# accepts single-, double- and backtick-quoted names; an empty result means
+# the extraction broke (e.g. the registry moved), which fails the baseline
+# instead of silently recording an empty command surface.
+grep -oE "name: *['\"\`][A-Za-z0-9_-]+['\"\`]" packages/coding-agent/src/cli-commands.ts | sed -E "s/^name: *['\"\`]//; s/['\"\`]$//" | sort -u > "$OUT/commands-cli.txt"
+grep -rhoE "name: *['\"\`][A-Za-z0-9_-]+['\"\`]" packages/coding-agent/src/slash-commands/builtin-*.ts packages/coding-agent/src/continuum/command.ts | sed -E "s/^name: *['\"\`]//; s/['\"\`]$//" | sort -u > "$OUT/commands-slash.txt"
+for _f in commands-cli.txt commands-slash.txt; do
+  if [ ! -s "$OUT/$_f" ]; then
+    echo "mission-baseline: level-3 extraction produced no names for $_f — extraction is broken, not the command surface" >&2
+    FAIL=1
+  fi
+done
 
 # Hashes for one-line diffing between waves
-( cd "$OUT" && sha256sum output-*.txt state-*.txt commands-*.txt ) > "$OUT/SHA256SUMS.txt" 2>/dev/null || ( cd "$OUT" && shasum -a 256 output-*.txt state-*.txt commands-*.txt ) > "$OUT/SHA256SUMS.txt"
+if command -v sha256sum >/dev/null 2>&1; then
+  ( cd "$OUT" && sha256sum output-*.txt state-*.txt commands-*.txt ) > "$OUT/SHA256SUMS.txt"
+else
+  ( cd "$OUT" && shasum -a 256 output-*.txt state-*.txt commands-*.txt ) > "$OUT/SHA256SUMS.txt"
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "mission-baseline: INCOMPLETE — one or more harness runs failed or a level came back empty (see the exit= lines in $OUT)" >&2
+  exit 1
+fi
 echo "baseline written to $OUT"
 cat "$OUT/SHA256SUMS.txt"
