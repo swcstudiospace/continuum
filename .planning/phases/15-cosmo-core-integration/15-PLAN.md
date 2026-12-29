@@ -1,0 +1,81 @@
+# Phase 15 — Cosmo Core Integration into the Continuum Harness
+
+Programme record for the owner commission of 2026-12-30 06:32 AEDT (#gsd-poteto).
+Prompt verbatim: ~/workspace/programmes/continuum-harness-cosmo-core-integration-2026-12-30/PROMPT.md
+(the prompt ends mid-sentence on the UI clause — default recorded: remove Omp-derived
+visual patterns only, nothing further invented).
+
+## Step 0 — Ultrathink uplift
+
+- Attempt 1: session efa672e1-2d0d-4662-af5f-2d34302f176c, host-drive protocol
+  complete (21 sequences, 36 answers). Server verdict: invalid_plan
+  ("The planner produced an incomplete plan (invalid_plan)").
+- Owner ruling 2026-12-30 06:38 AEDT: "if we get invalid plans just proceed with
+  our original prompts." The programme therefore proceeds on the ORIGINAL prompt.
+  The wave tree below is the coordinator decomposition of the prompt substance.
+  It is NOT an uplift and is never labelled one.
+- This commission lifts the owner 2026-12-29 20:26 hold on the Cosmo-integration
+  layer for this scope.
+
+## Scope
+
+Complete port of the Cosmo Super Intelligence core into the Continuum Harness.
+Pi retained (standing regression gate). Graph Phase Continuum implemented
+natively on XState; loops design pattern removed from the Harness entirely.
+Data plane as in Cosmo: Databend ledger, Iceberg tables per data-mesh domain,
+NATS JetStream event currents; Harness-owned namespace on the shared plane.
+Core, Ultrathink, Substrate, Swarm connected from boot. The Harness leverages
+only Cosmo tools (105-tool roster) and skills (pack; count frozen at census).
+Complete UI redesign removing Omp visual patterns. Proper deployment with live
+end-to-end proof (workflow-testing law: unit tests + green CI are the floor).
+
+## Waves (Super Intelligence Waves = GSD-Core phases)
+
+- W1 Census & baseline — Cosmo census at frozen main baseline; Harness census;
+  boundary table; decomposition-as-data; port manifest (portable / host-bound).
+- W2 Data plane — Databend ledger, Iceberg domains, JetStream currents.
+- W3 Boot connections — Core, Ultrathink, Substrate, Swarm from boot.
+- W4 Continuum engine (XState) & loops removal.
+- W5 Cosmo core port (tools & skills) — consumes the Session Provider seam.
+- W6 UI redesign — Omp visual patterns removed.
+- W7 Deployment & proof — live end-to-end proof; closing census re-run.
+
+## Tracking
+
+- Kanban: parent goal_b843cf9f6bdb; children goal_0bd99003d539 (W1),
+  goal_0e73f1522e77 (W2), goal_1582fd8e9828 (W3), goal_6b43651f83e9 (W4),
+  goal_1cd02070f0dc (W5), goal_b01e8247b87c (W6), goal_6ba62d00a180 (W7).
+- Agent Tasks Space: task 162 (000-000-146).
+- Plane (SI project): parent SI-43; sub-issues SI-44 (W1), SI-45 (W2),
+  SI-46 (W3), SI-47 (W4), SI-48 (W5), SI-49 (W6), SI-50 (W7), each with a
+  Codeblocked PRD.
+- Governor: advisory PASS logged, lane continuum-cosmo-core-integration-20261230.
+
+## Coordination
+
+Sibling commission: Muse Session Provider (Space task 161; Plane SI-37;
+.planning phase 14). Its files are READ-ONLY to this programme; Wave 5 consumes
+its recorded interface against its landed code. Never run two build lanes in the
+same tree area concurrently.
+
+## Baselines (at scaffold, 2026-12-30 ~06:50 AEDT)
+
+- superintelligence HEAD == origin/main == cfb955dd52d8f0da431b1ae320ca550d4426577d
+- Cosmo origin/main == 3ccc43933ca81be874d944ece7d370a11f2156ba (Wave 1 census
+  freezes the port baseline; skills-pack count recorded as found at census).
+
+## Gate law (this commission)
+
+Questions take default answers; Decisions via HITL cards (main seat). Merge via
+PRs SKIPPING Muse Code Actions — no review leg, no review score claimed;
+all Green CIs required. Fresh Realm PASS per build lane; Texas work into /data;
+canonical folder reconciled the same run; no hand-made worktrees.
+
+## W1 record (2026-12-30, executor seat)
+
+- Frozen baselines: superintelligence HEAD == origin/main == 49259b363717801432ef65ffb54bb422f9e66d74; Cosmo origin/main == 14fe4039acca1a6cf86ae14a232fc3709b18bfa0 (the frozen port baseline).
+- Census: .planning/phases/15-cosmo-core-integration/15-CENSUS.md + 15-PORT-MANIFEST.json (this PR).
+- Counts: Cosmo static tool roster 130 at the frozen head (reconciled against the connector live-served snapshot of 105 in the census); skills 363 SKILL.json in 13 groups; Harness packages 17; loops-pattern removal surface enumerated in the census; UI inventory 377 files.
+- Manifest totals: tools 130 (PORTABLE 37 / ADAPT 77 / HOST-BOUND 16); skills 363 (PORTABLE 345 / ADAPT 18); subsystems 14 (ADAPT 8 / HOST-BOUND 6).
+- Gates: Realm PASS (this programme own receipt, muse-ssh tool calls 215→219); governor advisory PASS, lane continuum-cosmo-core-integration-20261230-w1.
+- Outcome: W1 complete on merge of this PR; W2 not started by this seat.
