@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type SettingTab =
 	| "appearance"
 	| "model"
@@ -35,6 +37,7 @@ export const TAB_GROUPS: Record<SettingTab, readonly string[]> = {
 	interaction: [
 		"Input",
 		"Approvals",
+		"Continuum",
 		"Notifications",
 		"Speech",
 		"Collab",
@@ -306,10 +309,10 @@ export function getAllSettingDefs(entries: readonly SettingsDisplayEntry[]): Set
 	let defs = definitions.get(entries);
 	if (!defs) {
 		defs = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			const def = entryToSettingDef(entry);
-			if (def) defs.push(def);
-		}
+			if (def) defs!.push(def);
+		});
 		definitions.set(entries, defs);
 	}
 	return defs;
