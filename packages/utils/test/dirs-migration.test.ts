@@ -288,6 +288,26 @@ describe("marker-governed home resolution", () => {
 		}
 	});
 
+	it("hard-stops with a clear message on a marker from a newer layout version", () => {
+		const home = tempHome();
+		try {
+			const current = path.join(home, ".continuum");
+			fs.mkdirSync(current, { recursive: true });
+			fs.writeFileSync(
+				path.join(current, LAYOUT_FILE_NAME),
+				JSON.stringify({
+					layoutVersion: 99,
+					migratedFrom: null,
+					completedAt: new Date().toISOString(),
+					sourceFileCount: 0,
+				}),
+			);
+			expect(() => probe(home, {}, report)).toThrow("newer than this build supports");
+		} finally {
+			fs.rmSync(home, { recursive: true, force: true });
+		}
+	});
+
 	it("resolves the current root once a valid marker exists", () => {
 		const home = tempHome();
 		try {

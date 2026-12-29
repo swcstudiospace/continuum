@@ -29,7 +29,7 @@ import { expandWindowsLongPath } from "@swcstudio/continuum-natives/path";
 import packageJson from "../package.json" with { type: "json" };
 import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
-import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
+import { BREAK, each, first, iterate } from "@swcstudio/continuum-kernel/unfold";
 
 /** The command users run, and the compiled binary's name. */
 export const CLI_NAME: string = "continuum";
@@ -599,14 +599,20 @@ interface LayoutTreeEntry {
 	readonly dereference?: boolean;
 }
 
-/** Collect every entry under `root` (recursive; a symlinked directory is an entry, never descended into). */
-function collectTreeEntries(root: string, relative: string, out: LayoutTreeEntry[]): void {
+/** Collect every entry under `root` (recursive; a symlinked directory is an entry, never descended into). `prune` drops a subtree by relative path before it is recorded or descended into. */
+function collectTreeEntries(
+	root: string,
+	relative: string,
+	out: LayoutTreeEntry[],
+	prune?: (relativePath: string) => boolean,
+): void {
 	each(fs.readdirSync(path.join(root, relative), { withFileTypes: true }), entry => {
 		const child = relative ? path.join(relative, entry.name) : entry.name;
+		if (prune?.(child)) return;
 		const stat = fs.lstatSync(path.join(root, child));
 		if (stat.isDirectory()) {
 			out.push({ relativePath: child, size: 0, kind: "directory" });
-			collectTreeEntries(root, child, out);
+			collectTreeEntries(root, child, out, prune);
 		} else if (stat.isSymbolicLink()) {
 			out.push({ relativePath: child, size: stat.size, kind: "symlink" });
 		} else if (stat.isFile()) {
@@ -617,9 +623,9 @@ function collectTreeEntries(root: string, relative: string, out: LayoutTreeEntry
 	});
 }
 
-function treeEntries(root: string): LayoutTreeEntry[] {
+function treeEntries(root: string, prune?: (relativePath: string) => boolean): LayoutTreeEntry[] {
 	const out: LayoutTreeEntry[] = [];
-	collectTreeEntries(root, "", out);
+	collectTreeEntries(root, "", out, prune);
 	return out;
 }
 
@@ -677,8 +683,26 @@ function isDirectory(target: string): boolean {
 	return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
 
+/** SHA-256 of a file, read in 1 MiB chunks so a multi-GB legacy file never loads whole into memory. */
 function hashFileContents(file: string): string {
-	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+	const hash = createHash("sha256");
+	const fd = fs.openSync(file, "r");
+	try {
+		const size = fs.fstatSync(fd).size;
+		const buffer = Buffer.allocUnsafe(1024 * 1024);
+		iterate(
+			0,
+			offset => offset < size,
+			offset => offset + buffer.length,
+			offset => {
+				const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), offset);
+				hash.update(buffer.subarray(0, read));
+			},
+		);
+	} finally {
+		fs.closeSync(fd);
+	}
+	return hash.digest("hex");
 }
 
 function writeLayoutMarker(configRoot: string, migratedFrom: string | null, sourceFileCount: number): ContinuumLayout {
@@ -689,14 +713,21 @@ function writeLayoutMarker(configRoot: string, migratedFrom: string | null, sour
 		sourceFileCount,
 	};
 	const pending = path.join(configRoot, `${LAYOUT_FILE_NAME}.tmp-${process.pid}`);
-	fs.writeFileSync(pending, `${JSON.stringify(layout, null, 2)}\n`);
+	// The pending path is predictable, so a planted symlink there is unlinked first and
+	// the write is exclusive: the marker never lands outside the config root.
+	if (fs.lstatSync(pending, { throwIfNoEntry: false })) fs.unlinkSync(pending);
+	fs.writeFileSync(pending, `${JSON.stringify(layout, null, 2)}\n`, { flag: "wx" });
 	fs.renameSync(pending, path.join(configRoot, LAYOUT_FILE_NAME));
 	return layout;
 }
 
 function appendMigrationLog(configRoot: string, lines: readonly string[]): void {
 	fs.mkdirSync(configRoot, { recursive: true });
-	fs.appendFileSync(path.join(configRoot, MIGRATION_LOG_FILE_NAME), `${lines.join("\n")}\n`);
+	const logPath = path.join(configRoot, MIGRATION_LOG_FILE_NAME);
+	// A planted symlink at the log path is unlinked, never followed: the log is the
+	// migration's own record and only ever lands inside the config root.
+	if (fs.lstatSync(logPath, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(logPath);
+	fs.appendFileSync(logPath, `${lines.join("\n")}\n`);
 }
 
 /** Create each known sublocation under `configRoot`; returns the ones absent from `legacyRelatives`. */
@@ -851,20 +882,23 @@ export function ensureContinuumLayoutMigration(
 	}
 
 	log(`migration started: legacy root ${legacyRoot} -> config root ${configRoot}`);
+	// The retired worktree location is pruned during the walk itself: it is not migrated
+	// and not even scanned — it stays in the legacy root, untouched.
+	let retiredPresent = false;
 	let collected: LayoutTreeEntry[];
 	try {
-		collected = treeEntries(legacyRoot);
+		collected = treeEntries(legacyRoot, relative => {
+			if (relative !== "wt") return false;
+			retiredPresent = true;
+			return true;
+		});
 	} catch (error) {
 		log(`migration aborted: legacy tree unreadable (${(error as Error).message}); continuing on the legacy root`);
 		flushLog();
 		return { ...base, status: "aborted", sourceFileCount: 0, error: (error as Error).message };
 	}
-	// The retired worktree location is not migrated: it stays in the legacy root, untouched.
-	const retiredPrefix = `wt${path.sep}`;
-	const entries = collected.filter(
-		entry => entry.relativePath !== "wt" && !entry.relativePath.startsWith(retiredPrefix),
-	);
-	if (entries.length !== collected.length) {
+	const entries = collected;
+	if (retiredPresent) {
 		log(
 			"retired location: wt/ present in the legacy root; not copied (worktree commands retired, owner ruling 2026-12-29)",
 		);
@@ -934,6 +968,9 @@ export function ensureContinuumLayoutMigration(
 	try {
 		fs.mkdirSync(configRoot, { recursive: true });
 		sweepStaleStaging(configRoot, log);
+		// Anything already at this process's own staging path is planted or stale (this
+		// process has not created it yet): remove it rather than copy through it.
+		clearStaging(staging);
 		fs.mkdirSync(staging, { recursive: true });
 		each(classified, entry => {
 			const staged = path.join(staging, entry.relativePath);
@@ -970,7 +1007,9 @@ export function ensureContinuumLayoutMigration(
 			`staged copy verified: ${files.length} files, sizes match, spot hashes match (${sample.length} of ${files.length} files, spread across the tree)`,
 		);
 	} catch (error) {
-		clearStaging(staging);
+		try {
+			clearStaging(staging);
+		} catch {}
 		log(`migration aborted: ${(error as Error).message}; continuing on the legacy root, no marker written`);
 		flushLog();
 		return { ...base, status: "aborted", sourceFileCount: files.length, skipped, error: (error as Error).message };
