@@ -627,14 +627,13 @@ function releaseOnceSettled(
 	void Promise.race([settled, deadline]).then(usable => releasePersistentShell(release, { reset: !usable }));
 }
 
-/** A surface label as it appears in a namespaced shell key (`loop-condition`). */
+/** A surface label as it appears in a namespaced shell key (`autoresearch`). */
 const SHELL_SESSION_LABEL = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 /**
  * Whether a shell cache key belongs to `agentSessionKey`, matching the session
  * key the shell was cached under: the id itself (the bash tool's own shells) or
- * one namespace of it, `<label>:<id>` (a `/loop` condition uses
- * `loop-condition:<id>`). A per-job `<id>:async:<jobId>` key names no session,
+ * one namespace of it, `<label>:<id>`. A per-job `<id>:async:<jobId>` key names no session,
  * and a label must read like one, so a key whose prefix is
  * a path (`/work/repo:main`) is another session's, not a namespace.
  * The id itself is matched before any colon is read, so a session whose own id

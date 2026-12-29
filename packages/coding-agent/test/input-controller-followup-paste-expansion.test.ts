@@ -16,7 +16,7 @@ describe("InputController.handleFollowUp collapsed-paste expansion", () => {
 	] as const)(
 		"expands a collapsed paste to its stored text before dispatch (streaming=%p)",
 		async (isStreaming, behavior) => {
-			const t = createInputContext({ ctx: { loopModeEnabled: false }, session: { isStreaming } });
+			const t = createInputContext({ session: { isStreaming } });
 			// A paste over the collapse threshold lands as a text chip.
 			expect(t.editor.field.handlers.onPaste?.({ text: LINES })).toBe(true);
 			expect(t.editor.richText()).toEqual([{ type: "paste", n: 1, content: LINES }, " "]);

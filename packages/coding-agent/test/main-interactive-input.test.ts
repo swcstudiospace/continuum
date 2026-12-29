@@ -42,7 +42,7 @@ it("readPipedInput reads redirected stdin when Bun reports isTTY as undefined", 
 	}
 });
 
-function createMode(options: { pendingStart?: boolean; skillCommands?: Map<string, Skill>; loopPrompt?: string } = {}) {
+function createMode(options: { pendingStart?: boolean; skillCommands?: Map<string, Skill> } = {}) {
 	return {
 		markPendingSubmissionStarted: vi.fn(() => options.pendingStart ?? true),
 		finishPendingSubmission: vi.fn(),
@@ -53,8 +53,6 @@ function createMode(options: { pendingStart?: boolean; skillCommands?: Map<strin
 		renderOptimisticSkillMessage: vi.fn(),
 		clearOptimisticSkillMessage: vi.fn(),
 		restoreDroppedPrompt: vi.fn(),
-		loopPrompt: options.loopPrompt,
-		pauseLoop: vi.fn(),
 	};
 }
 
@@ -127,39 +125,19 @@ describe("submitInteractiveInput", () => {
 		expect(mode.showError).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		{
-			name: "parks the loop when dispatch consumes the armed body locally",
-			text: "/body",
-			forwarded: false,
-			parks: true,
-		},
-		{ name: "keeps the loop armed when dispatch starts a turn", text: "/body", forwarded: true, parks: false },
-		{ name: "ignores local consumption of another body", text: "/other", forwarded: false, parks: false },
-	])("$name", async ({ text, forwarded, parks }) => {
-		const { mode } = await submit(
-			{ text },
-			createMode({ loopPrompt: "/body" }),
-			createSession(async () => forwarded),
-		);
-		expect(mode.pauseLoop).toHaveBeenCalledTimes(parks ? 1 : 0);
-		expect(mode.showError).not.toHaveBeenCalled();
-	});
-
-	it("parks the loop and shows the error when dispatch rejects the armed body", async () => {
+	it("shows the error when dispatch rejects", async () => {
 		const { mode, input } = await submit(
 			{ text: "failing body" },
-			createMode({ loopPrompt: "failing body" }),
+			createMode(),
 			createSession(async () => {
 				throw new Error("attachment too large");
 			}),
 		);
-		expect(mode.pauseLoop).toHaveBeenCalledTimes(1);
 		expect(mode.showError).toHaveBeenCalledWith("attachment too large");
 		expect(mode.finishPendingSubmission).toHaveBeenCalledWith(input);
 	});
 
-	it("routes a resubmitted /skill: prompt through promptCustomMessage instead of raw text (regression for #8137-style loop resubmit)", async () => {
+	it("routes a /skill: prompt through promptCustomMessage instead of raw text", async () => {
 		const skillDir = await projectWith("recap.md", "---\nname: recap\n---\nSummarize recent changes.\n");
 		const filePath = path.join(skillDir, ".continuum", "recap.md");
 		const skill: Skill = { name: "recap", description: "", filePath, baseDir: skillDir, source: "test" };
@@ -178,7 +156,7 @@ describe("submitInteractiveInput", () => {
 			expect.objectContaining({ streamingBehavior: "followUp" }),
 		);
 		// The row paints before the awaited dispatch, so a slow preflight does not
-		// leave a loop iteration invisible (issue #8895).
+		// leave the submission invisible (issue #8895).
 		expect(mode.renderOptimisticSkillMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ role: "custom", ...skillMessage }),
 			expect.anything(),

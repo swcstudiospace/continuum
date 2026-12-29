@@ -50,8 +50,6 @@ interface OpenPrompt {
 	ownOutcome?: RunOutcome;
 	/** The prompt's own message on the steer or follow-up queue: the last message `onPromptQueued` reported. */
 	queuedMessage?: AgentMessage;
-	/** Runs when a host queue edit takes {@link queuedMessage} back. */
-	onWithdrawn?: () => void;
 	/** Settled before the yield that carries its work (see {@link RpcPromptResults.observe}). */
 	waiting: boolean;
 	/**
@@ -147,14 +145,11 @@ export class RpcPromptResults {
 	 * The prompt pushed `messages` onto the steer or follow-up queue (`PromptOptions.onPromptQueued`);
 	 * its own message is the last. It then reports at the first yield after that message left the
 	 * queue, or `aborted` when {@link withdraw} sees a queue edit take it back.
-	 *
-	 * @param onWithdrawn runs when that edit takes the message back (a loop gives the prompt back)
 	 */
-	queued(ticket: RpcPromptTicket, messages: readonly AgentMessage[], onWithdrawn?: () => void): void {
+	queued(ticket: RpcPromptTicket, messages: readonly AgentMessage[]): void {
 		const open = this.#open.get(ticket);
 		if (!open || !this.#isQueued) return;
 		open.queuedMessage = messages.at(-1);
-		open.onWithdrawn = onWithdrawn;
 	}
 
 	/**
@@ -236,7 +231,6 @@ export class RpcPromptResults {
 		let withdrawn = false;
 		each(queued, ([ticket, open]) => {
 			if (this.#isQueued?.(open.queuedMessage!)) return;
-			open.onWithdrawn?.();
 			this.#report(ticket, true, { status: "aborted" });
 			withdrawn = true;
 		});

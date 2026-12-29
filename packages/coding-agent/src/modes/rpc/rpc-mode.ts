@@ -105,7 +105,6 @@ import { claimRpcInput, readRpcInputFrames } from "./rpc-input";
 import { pageRpcMessages, RPC_MESSAGES_PAGE_BUSY_ERROR, RpcMessagesPageError } from "./rpc-messages";
 import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
-import { RpcLoopController } from "./rpc-loop";
 import { RpcPlanController } from "./rpc-plan";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
@@ -399,11 +398,6 @@ export async function dispatchRpcSkillPrompt(input: {
 	extensionUserMessageTracker: RpcExtensionUserMessageTracker;
 	images?: ImageContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
-	/** Lets a loop waiting for its prompt take this skill invocation (see `RpcLoopController.capture`). */
-	loopCapture?: (
-		text: string,
-		start: (onReachedAgent: () => void, giveBack: () => void) => Promise<boolean>,
-	) => Promise<boolean>;
 }): Promise<RpcSkillCommandResult | "cancelled" | null> {
 	const invocation = resolveRpcSkillInvocation(input.session, input.message);
 	if (!invocation) return null;
@@ -417,23 +411,16 @@ export async function dispatchRpcSkillPrompt(input: {
 	// reports it separately as a prompt_result.
 	await watchAndReportPromptResult({
 		ticket: input.ticket,
-		startPrompt: onPromptAdmitted => {
-			// A skill prompt always goes to the model, so it reaches the agent when it is admitted.
-			const start = (onReachedAgent?: () => void, giveBack?: () => void) =>
-				runRpcSkillCommand(
-					input.session,
-					invocation,
-					input.streamingBehavior ?? "steer",
-					built,
-					() => {
-						onReachedAgent?.();
-						onPromptAdmitted();
-					},
-					input.images,
-					queued => input.results.queued(input.ticket, queued, giveBack),
-				);
-			return input.loopCapture ? input.loopCapture(input.message, start) : start();
-		},
+		startPrompt: onPromptAdmitted =>
+			runRpcSkillCommand(
+				input.session,
+				invocation,
+				input.streamingBehavior ?? "steer",
+				built,
+				onPromptAdmitted,
+				input.images,
+				queued => input.results.queued(input.ticket, queued),
+			),
 		results: input.results,
 		onError: input.onError,
 		extensionUserMessageTracker: input.extensionUserMessageTracker,
@@ -1868,37 +1855,12 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const extensionUserMessageTracker = new RpcExtensionUserMessageTracker();
 	const wordPredictor = new RpcWordPredictor();
 	const btw = new RpcBtwController(session, output);
-	// Loop mode re-sends its prompt after each yield; an iteration abandoned while waiting re-checks settlement.
-	const loopController = new RpcLoopController(session, {
-		onUpdate: loop => {
-			output({ type: "loop_updated", loop });
-			// The loop's last yield held goal continuation back; with the loop gone, the goal may go on.
-			if (loop === null) goalController.continuationUnblocked();
-		},
-		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
-		onIterationDropped: () => void settleWatcher.check(),
-		prepare: async (prompt, stale) => {
-			// A skill loop prompt is built (its file read) before the send, so the send itself admits at once.
-			const invocation = resolveRpcSkillInvocation(session, prompt);
-			// A drop rejects, so the loop sees that no turn will follow.
-			if (!invocation) return () => session.prompt(prompt, { throwOnDrop: true });
-			// A build the loop left behind stops before rendering, which can write to the transcript.
-			const built = await buildRpcSkillPrompt(session, invocation, () => !stale());
-			if (built === "cancelled") return null;
-			return () => runRpcSkillCommand(session, invocation, "steer", built);
-		},
-	});
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
-	// An active loop owns the next turn, so goal continuation waits for it to end.
-	const goalController = new RpcGoalController(
-		session,
-		() => void settleWatcher.check(),
-		() => loopController.enabled,
-	);
-	// A scheduled or held goal continuation, or a scheduled loop iteration, will start a turn: every settle
-	// report treats it as busy, and any report of "not settled" for that reason is later closed by `session_settled`.
+	const goalController = new RpcGoalController(session, () => void settleWatcher.check());
+	// A scheduled or held goal continuation will start a turn: every settle report treats it as busy, and any
+	// report of "not settled" for that reason is later closed by `session_settled`.
 	const scheduledTurn = watchedScheduledTurnProbe(
-		() => goalController.continuationPending || loopController.iterationPending,
+		() => goalController.continuationPending,
 		() => settleWatcher,
 	);
 	const settleWatcher = new RpcSessionSettleWatcher(session, output, scheduledTurn);
@@ -1926,12 +1888,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			response => parseValueDialogResponse(response, undefined),
 		),
 	);
-	// The session's one switch reconciler runs once a transcript change commits, whoever started it: a loop on
-	// another transcript ends, and plan mode is reconciled.
-	session.setSessionSwitchReconciler(async () => {
-		loopController.checkSession();
-		await planController.reconcileSessionSwitch();
-	});
+	// The session's one switch reconciler runs once a transcript change commits, whoever started it: plan mode is
+	// reconciled.
+	session.setSessionSwitchReconciler(() => planController.reconcileSessionSwitch());
 	const hostToolBridge = new RpcHostToolBridge(output);
 	const hostUriBridge = new RpcHostUriBridge(output);
 	// Live frames go straight to `output`, so `set_event_filter` (session events only) never drops them.
@@ -2279,10 +2238,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	// Output all agent events as JSON; prompt results follow the frame that settled them.
 	session.subscribe(event => {
 		sessionEvents.forward(event);
-		// Before the prompt-result and settle reports: a goal continuation or loop iteration decided at this
+		// Before the prompt-result and settle reports: a goal continuation decided at this
 		// agent_end is scheduled (and reported as pending) before either reads settlement.
 		goalController.observe(event);
-		loopController.observe(event);
 		promptResults.observe(event);
 		settleWatcher.observe(event);
 	});
@@ -2315,7 +2273,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				logger.error(message);
 				output({ type: "notice", level: "error", message, source: "btw-history" });
 			});
-			loopController.dispose();
 			// Close the realtime call (microphone, socket) before the session it delegates into.
 			dictationBridge.dispose();
 			await liveBridge.stop();
@@ -2343,7 +2300,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	};
 
 	// `--no-ui` hosts show no dialogs, so they cannot approve a plan (see `setPlanMode` below).
-	const hostFeatures: Record<SlashCommandHostFeature, boolean> = { plan: !options.headless, loop: true, goal: true };
+	const hostFeatures: Record<SlashCommandHostFeature, boolean> = { plan: !options.headless, goal: true };
 	const getAvailableCommands = async () => buildAvailableSlashCommands(session, hostFeatures);
 	const emitAvailableCommandsUpdate = async () => {
 		output({ type: "available_commands_update", commands: await getAvailableCommands() });
@@ -2418,7 +2375,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							extensionUserMessageTracker,
 							images,
 							isCurrent,
-							loopCapture: (skillText, start) => loopController.capture(skillText, start),
 						});
 						if (skillResult === "cancelled") return "cancelled";
 						if (skillResult) return "admitted";
@@ -2459,8 +2415,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							// `--no-ui` hosts show no dialogs, so they cannot approve a plan.
 							setPlanMode: options.headless ? undefined : enabled => planController.setEnabled(enabled),
 							// Only a prompt sent with a streamingBehavior can be queued behind a running turn.
-							runLoopCommand: args =>
-								loopController.command(args, { queued: command.streamingBehavior !== undefined }),
 							runGoalCommand: args =>
 								goalController.runCommand(args, {
 									queued: command.streamingBehavior !== undefined,
@@ -2508,7 +2462,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					} finally {
 						releaseSettle();
 					}
-					// The prompt a builtin hands back (`/loop 2 /skill:x`) can itself be a skill.
+					// The prompt a builtin hands back can itself be a skill.
 					if (typedText !== undefined) {
 						// A builtin that changed the transcript reported above; its prompt never lands in another one.
 						if (session.sessionManager.getSessionId() !== transcriptId) return "cancelled";
@@ -2521,21 +2475,15 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				}
 				await watchAndReportPromptResult({
 					ticket,
-					// A loop waiting for its prompt takes this one only once it reaches the agent:
-					// a prompt an extension or custom command handles locally is never repeated.
 					startPrompt: onPromptAdmitted =>
-						loopController.capture(text, (onPromptReachedAgent, giveBack) =>
-							session.prompt(text, {
-								images,
-								typedText,
-								...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
-								onPromptAdmitted,
-								onPromptReachedAgent,
-								// A queued prompt the host takes back is no longer the loop prompt.
-								onPromptQueued: queued => promptResults.queued(ticket, queued, giveBack),
-								throwOnDrop: true,
-							}),
-						),
+						session.prompt(text, {
+							images,
+							typedText,
+							...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
+							onPromptAdmitted,
+							onPromptQueued: queued => promptResults.queued(ticket, queued),
+							throwOnDrop: true,
+						}),
 					results: promptResults,
 					onError: onPromptError(command.id, command.type),
 					extensionUserMessageTracker,
@@ -2623,7 +2571,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "abort": {
 				goalController.stopForHostAbort();
-				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({ reason: USER_INTERRUPT_LABEL });
 				return success(id, "abort");
@@ -2635,7 +2582,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// abort()'s stranded-queue drain can run it.
 				const restored = promptResults.withdraw(() => session.clearQueue({ forInterrupt: true }));
 				goalController.stopForHostAbort();
-				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({
 					reason: USER_INTERRUPT_LABEL,
@@ -2672,7 +2618,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "abort_and_prompt": {
 				goalController.stopForHostAbort();
-				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({ reason: USER_INTERRUPT_LABEL });
 				const ticket = promptResults.begin(id);
@@ -2934,7 +2879,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					})),
 					contextUsage: session.getContextUsage(),
 					goal: session.getGoalModeState() ?? null,
-					loop: loopController.state,
 				};
 				return success(id, "get_state", state);
 			}

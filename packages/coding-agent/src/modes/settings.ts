@@ -1376,51 +1376,6 @@ export const cfgTuiVimStartMode = register({
 	},
 });
 
-export const cfgLoopMode = register({
-	id: "loop.mode",
-	type: "enum",
-	values: ["prompt", "compact", "reset"] as const,
-	default: "prompt",
-	ui: {
-		tab: "interaction",
-		group: "Input",
-		label: "Loop Mode",
-		description: "What happens between /loop iterations before re-submitting the prompt",
-		options: [
-			{
-				value: "prompt",
-				label: "Prompt",
-				description: "Re-submit the prompt as a follow-up message (current behavior)",
-			},
-			{
-				value: "compact",
-				label: "Compact",
-				description: "Compact the session context, then re-submit the prompt",
-			},
-			{ value: "reset", label: "Reset", description: "Start a new session, then re-submit the prompt" },
-		],
-	},
-});
-
-export const cfgLoopConditionTimeoutMs = register({
-	id: "loop.conditionTimeoutMs",
-	type: "number",
-	default: 30_000,
-	ui: {
-		tab: "interaction",
-		group: "Input",
-		label: "Loop Condition Timeout (ms)",
-		description:
-			"Max wait for a `/loop --while` / `--until` condition command before treating it as broken and stopping the loop. Set to 0 to wait indefinitely",
-		options: [
-			{ value: "0", label: "Unlimited" },
-			{ value: "10000", label: "10 seconds" },
-			{ value: "30000", label: "30 seconds" },
-			{ value: "120000", label: "2 minutes" },
-		],
-	},
-});
-
 // Input and startup
 export const cfgComposerRecallClearedDrafts = register({
 	id: "composer.recallClearedDrafts",

@@ -39,7 +39,7 @@ export const docsNav: ReadonlyArray<DocsNavGroup> = [
 		pages: [
 			{ path: "using", title: "Using Continuum", summary: "The prompt, the transcript, and steering a running turn." },
 			{ path: "plan", title: "Plan mode", summary: "Agree on a plan before any code changes." },
-			{ path: "goal", title: "Goals & loops", summary: "Let Continuum work toward an objective on its own." },
+			{ path: "goal", title: "Goals & autonomy", summary: "Let Continuum work toward an objective on its own." },
 			{ path: "tern", title: "Tern", summary: "A native terminal that gives Continuum live cards and panes." },
 			{ path: "voice", title: "Voice", summary: "Talk to Continuum and hear it answer." },
 		],

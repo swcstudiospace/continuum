@@ -8,7 +8,6 @@ import type { Model } from "@swcstudio/continuum-ai";
 import type { FastServiceTier } from "../../config/service-tier";
 import type { StatusLineSettings } from "../../modes/view-model/status-line/types";
 import type { JobWidgetView } from "../../tools/details/job-widget";
-import type { LoopConditionConfig, LoopLimitRuntime } from "../../modes/view-model/status-line/loop";
 import type { PromptCacheStatus, SessionTreePosition } from "../../modes/view-model/status-line/host";
 import type { AiuTotals } from "../../session/aiu-billing";
 import type { SessionSpend } from "../../session/session-entries";
@@ -185,11 +184,6 @@ export interface StatusFacts {
 	};
 	readonly vibe?: boolean;
 	readonly precise?: boolean;
-	readonly loop?: {
-		readonly state: "waiting" | "running" | "paused";
-		readonly limit?: LoopLimitRuntime;
-		readonly condition?: LoopConditionConfig;
-	};
 	readonly vim?: {
 		readonly mode: "insert" | "normal" | "visual" | "visual-line" | "replace";
 		readonly pending: string;

@@ -41,7 +41,6 @@ import {
 import { effectiveStatusSettings } from "../../ui/status/segments";
 import type { CollabStatus, StatusLineModel } from "../types";
 import { statusLineHost } from "../status-line-host";
-import type { LoopConditionConfig, LoopLimitRuntime } from "../view-model/status-line/loop";
 import {
 	type CodexResetFireworksEvent,
 	type CodexResetUsageSnapshot,
@@ -109,7 +108,6 @@ export interface StatusModes {
 	goal?: { enabled: boolean; paused: boolean };
 	vibe?: boolean;
 	precise?: boolean;
-	loop?: { state: "waiting" | "running" | "paused"; limit?: LoopLimitRuntime; condition?: LoopConditionConfig };
 	vim?: StatusFacts["vim"];
 	stream?: { viewers: number };
 	recording?: boolean;
@@ -526,7 +524,6 @@ export class SessionStatusLine implements StatusLineModel {
 	/** Merge mode and badge facts the app owns. */
 	setModes(update: Partial<StatusModes>): void {
 		this.#modes.set({ ...this.#modes.peek(), ...update });
-		this.#syncClock();
 	}
 
 	setAutoCompactEnabled(enabled: boolean): void {
@@ -672,10 +669,7 @@ export class SessionStatusLine implements StatusLineModel {
 	/** Tick the wall clock once a second while a segment shows time or a turn's active window is open. */
 	#syncClock(): void {
 		const segments = this.#segments();
-		const needs =
-			segments.includes("time") ||
-			(segments.includes("time_spent") && this.#meter().since !== undefined) ||
-			this.#modes.peek().loop?.limit?.kind === "duration";
+		const needs = segments.includes("time") || (segments.includes("time_spent") && this.#meter().since !== undefined);
 		if (needs && !this.#clockTimer) {
 			this.#clockTimer = setInterval(() => this.#clock.set(Date.now()), 1_000);
 			this.#clockTimer.unref?.();
@@ -820,7 +814,6 @@ export class SessionStatusLine implements StatusLineModel {
 				: {}),
 			...(modes.vibe ? { vibe: true } : {}),
 			...(modes.precise ? { precise: true } : {}),
-			...(modes.loop ? { loop: modes.loop } : {}),
 			...(modes.vim ? { vim: modes.vim } : {}),
 			...(collab ? { collab: { role: collab.role, participantCount: collab.participantCount } } : {}),
 			...(modes.stream ? { stream: modes.stream } : {}),

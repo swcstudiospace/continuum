@@ -102,7 +102,6 @@ import type { ConversationPosition } from "./utils/conversation-position";
 import type { ShowStatusOptions } from "./view-model/chrome/status-notice";
 import type { TrackSegment } from "./view-model/chrome/segment-track";
 import type { TurnUsageSummary } from "./view-model/overlays/usage-row";
-import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
 import type { ContextUsage } from "./view-model/status-line/types";
 
 export type CompactionQueuedMessage = {
@@ -682,11 +681,6 @@ export interface InteractiveModeContext {
 	preciseModeEnabled: boolean;
 	goalModeEnabled: boolean;
 	goalModePaused: boolean;
-	loopModeEnabled: boolean;
-	loopModePaused: boolean;
-	loopPrompt?: string;
-	loopLimit?: LoopLimitRuntime;
-	loopCondition?: LoopConditionConfig;
 	planModePlanFilePath?: string;
 	/** Ctrl+T: thinking hidden (reactive, see {@link toolOutputExpanded}). */
 	hideThinkingBlock: boolean;
@@ -1272,13 +1266,8 @@ export interface InteractiveModeContext {
 	): Promise<boolean>;
 	/** True while `/guided-goal` is interviewing the user and no goal record exists yet. */
 	isGuidedGoalInterviewActive(): boolean;
-	handleLoopCommand(args?: string): Promise<string | undefined>;
-	setLoopPrompt(prompt: string): void;
-	armLoopAutoSubmit(): void;
-	disableLoopMode(message?: string): void;
 	cancelGoalContinuation(): void;
 	disableGoalMode(message?: string): void;
-	pauseLoop(): void;
 	handlePlanApproval(details: PlanApprovalDetails): Promise<void>;
 	resolvePlanReview(reviewId: string, choice: PlanReviewChoice, input?: { feedback?: string; role?: string }): boolean;
 	getPendingPlanReview(): PlanReviewRequestedEvent | undefined;

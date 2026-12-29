@@ -123,14 +123,12 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 		return { session, provider, mode, modes, events };
 	}
 
-	function command(name: string, mode: "plan" | "loop"): ExtensionFactory {
+	function command(name: string): ExtensionFactory {
 		return pi =>
 			pi.registerCommand(name, {
-				description: `Enter ${mode} and submit an extension prompt`,
+				description: "Enter plan and submit an extension prompt",
 				handler: async (args, ctx) => {
-					const entered = await ctx.sessionModes!.set(
-						mode === "loop" ? { mode, action: "enter", prompt: args } : { mode, action: "enter" },
-					);
+					const entered = await ctx.sessionModes!.set({ mode: "plan", action: "enter" });
 					if (!entered.ok) throw new Error(entered.message);
 					pi.sendUserMessage(args);
 				},
@@ -153,7 +151,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 
 	it("a /mission command enters plan, sends its own prompt, and exits without approving or deleting the draft", async () => {
 		let planActiveDuringTurn: boolean | undefined;
-		const { session, provider, modes, events } = await tui(command("mission", "plan"));
+		const { session, provider, modes, events } = await tui(command("mission"));
 		const turnEnded = Promise.withResolvers<void>();
 		provider.fallback = () => {
 			planActiveDuringTurn = session.getPlanModeState()?.enabled === true;
@@ -401,24 +399,18 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 	it("reports slash-command changes to late readers and lets handlers chain transitions", async () => {
 		const { mode, modes, events } = await tui(pi => {
 			pi.on("mode_changed", async (event, ctx) => {
-				if (event.state.loop.status !== "active") return;
-				await ctx.sessionModes!.set({ mode: "loop", action: "exit" });
+				if (event.state.plan.status !== "active") return;
+				await ctx.sessionModes!.set({ mode: "plan", action: "exit" });
 			});
 		});
-		await mode.handleLoopCommand("3");
+		await mode.handlePlanModeCommand();
 		await Bun.sleep(0);
 		// The chaining handler runs first, so the recorder may see the nested exit before the entry.
-		expect(events.map(event => `${event.previous.loop.status}->${event.state.loop.status}`).sort()).toEqual([
+		expect(events.map(event => `${event.previous.plan.status}->${event.state.plan.status}`).sort()).toEqual([
 			"active->inactive",
 			"inactive->active",
 		]);
-		expect(modes.getState().loop.status).toBe("inactive");
-		await mode.handlePlanModeCommand();
-		await Bun.sleep(0);
-		expect(modes.getState().plan.status).toBe("active");
-		expect(
-			events.some(event => event.previous.plan.status === "inactive" && event.state.plan.status === "active"),
-		).toBe(true);
+		expect(modes.getState().plan.status).toBe("inactive");
 	});
 
 	it("refuses a nested call from the transition's own goal_updated handler instead of deadlocking", async () => {
@@ -439,11 +431,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 		for (const request of [
 			{ mode: "goal", action: "enter", objective: " " },
 			{ mode: "goal", action: "enter", objective: "x", tokenBudget: 0 },
-			{ mode: "loop", action: "enter", limit: { kind: "iterations", iterations: 1.5 } },
-			// Cannot be decremented, so the loop would never end.
-			{ mode: "loop", action: "enter", limit: { kind: "iterations", iterations: 1e20 } },
-			{ mode: "loop", action: "enter", condition: { command: "", until: true } },
-			{ mode: "loop", action: "enter", prompt: "  " },
+			{ mode: "loop", action: "enter", prompt: "repeat" },
 			{ mode: "goal", action: "resume" },
 			{ mode: "turbo", action: "enter" },
 		]) {
@@ -454,14 +442,13 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 			vibe: { status: "inactive" },
 			precise: { status: "inactive" },
 			goal: { status: "inactive" },
-			loop: { status: "inactive" },
 		});
 	});
 
 	it("refuses every transition when extension mode control is turned off, while state stays readable", async () => {
 		const { modes } = await tui(undefined, { "extensionHandlers.modeControl": false });
 		expect(refusal(await modes.set({ mode: "plan", action: "enter" }))).toBe("disabled");
-		expect(refusal(await modes.set({ mode: "loop", action: "exit" }))).toBe("disabled");
+		expect(refusal(await modes.set({ mode: "goal", action: "drop" }))).toBe("disabled");
 		expect(modes.getState().plan.status).toBe("inactive");
 	});
 
@@ -504,24 +491,6 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 		]);
 		expect(seenMidSwitch).toEqual([false]);
 		expect(changed(await modes.set({ mode: "vibe", action: "enter" }))).toBe(true);
-	});
-
-	it("repeats an extension's loop prompt after the turn it sent, and resumes a paused loop", async () => {
-		const { session, mode, modes } = await tui(command("grind", "loop"));
-		// The TUI sits idle waiting for input while the extension's turn runs.
-		const nextInput = mode.getUserInput();
-		await session.prompt("/grind polish the docs");
-		await session.waitForIdle();
-		// The loop's next iteration resolves the pending input with the extension's prompt.
-		expect(await nextInput).toMatchObject({ text: "polish the docs" });
-
-		mode.pauseLoop();
-		expect(modes.getState().loop.status).toBe("paused");
-		expect(changed(await modes.set({ mode: "loop", action: "enter" }))).toBe(true);
-		expect(modes.getState().loop.status).toBe("active");
-		expect(
-			refusal(await modes.set({ mode: "loop", action: "enter", limit: { kind: "iterations", iterations: 2 } })),
-		).toBe("invalid_request");
 	});
 
 	it("is absent outside the TUI so headless extensions can detect it", async () => {

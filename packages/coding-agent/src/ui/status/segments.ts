@@ -279,26 +279,6 @@ function thinkingToken(level: string): string {
 	return color === "thinkingOff" && level !== "off" ? "muted" : color;
 }
 
-function loopLimit(limit: NonNullable<StatusFacts["loop"]>["limit"], now: number): string | undefined {
-	if (!limit) return undefined;
-	if (limit.kind === "iterations") return `${limit.remaining}/${limit.initial}`;
-	const total = Math.max(0, Math.ceil((limit.deadlineMs - now) / 1_000));
-	const hours = Math.floor(total / 3_600);
-	const minutes = Math.floor((total % 3_600) / 60);
-	const seconds = total % 60;
-	if (hours > 0) return `${hours}h${minutes > 0 ? `${minutes}m` : ""} left`;
-	if (minutes > 0) return `${minutes}m${seconds > 0 ? `${seconds}s` : ""} left`;
-	return `${seconds}s left`;
-}
-
-/** Loop condition as `until: <command>`, cut to 40 columns. */
-function loopCondition(condition: NonNullable<NonNullable<StatusFacts["loop"]>["condition"]>): string {
-	const label = condition.until ? "until" : "while";
-	const command = sanitizeStatusText(condition.command);
-	const room = Math.max(1, 40 - label.length - 2);
-	return `${label}: ${command.length > room ? `${command.slice(0, Math.max(0, room - 1))}…` : command}`;
-}
-
 function modeSeg(input: SegInput): SegView | null {
 	const { facts } = input;
 	const accent = lookAccent(input, "accent");
@@ -371,27 +351,6 @@ function modeSeg(input: SegInput): SegView | null {
 				{ t: "Precise", s: accent },
 			],
 			"precise",
-		);
-	}
-	const loop = facts.loop;
-	if (loop) {
-		const paused = loop.state === "paused";
-		const color = paused ? "warning" : "customMessageLabel";
-		const state = loop.state === "waiting" ? "next prompt repeats" : loop.state;
-		const parts = [`Loop${loop.state === "waiting" ? ":" : ""} ${state}`];
-		const limit = loopLimit(loop.limit, facts.now);
-		if (limit) parts.push(limit);
-		if (loop.condition) parts.push(loopCondition(loop.condition));
-		const text = parts.join(" ");
-		return view(
-			input,
-			[span(text, color)],
-			[
-				{ icon: paused ? ["pause", "loop"] : ["loop"], s: color },
-				{ t: text, s: color },
-			],
-			paused ? "pause" : "loop",
-			paused ? "warning" : undefined,
 		);
 	}
 	return null;

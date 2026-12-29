@@ -453,8 +453,7 @@ export async function submitInteractiveInput(
 		| "clearOptimisticSkillMessage"
 		| "optimisticSkillMessagePending"
 		| "restoreDroppedPrompt"
-	> &
-		Partial<Pick<InteractiveMode, "loopPrompt" | "pauseLoop">>,
+	>,
 	session: Pick<AgentSession, "buildUserSkillPrompt" | "prompt" | "promptCustomMessage" | "resume" | "isStreaming">,
 	input: SubmittedUserInput,
 ): Promise<void> {
@@ -498,9 +497,8 @@ export async function submitInteractiveInput(
 				followUps: input.followUps,
 			});
 		} else {
-			let forwarded = false;
 			try {
-				forwarded = await session.prompt(input.text, {
+				await session.prompt(input.text, {
 					submittedAt: input.submittedAt,
 					...(input.richText && { richText: input.richText }),
 					images: input.images,
@@ -511,8 +509,6 @@ export async function submitInteractiveInput(
 			} catch (error: unknown) {
 				mode.showError(unknownErrorMessage(error));
 			}
-			// An armed loop body that failed or was consumed locally parks the loop instead of re-looping.
-			if (!forwarded && mode.loopPrompt === input.text) mode.pauseLoop?.();
 		}
 	} catch (error: unknown) {
 		mode.showError(unknownErrorMessage(error));

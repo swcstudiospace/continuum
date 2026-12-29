@@ -57,6 +57,12 @@
 - Spotlight now keeps the `== a.ts` or `==> a.log <==` line a command printed above each section when shortening `bash` output other than test logs, instead of leaving lines under the previous section's label ([#24432](https://github.com/can1357/oh-my-pi/pull/24432) by [@will-bogusz](https://github.com/will-bogusz))
 - Returning to a long session within minutes of a recap or composer prediction no longer compacts a prompt the provider still has cached ([#24502](https://github.com/can1357/oh-my-pi/pull/24502) by [@will-bogusz](https://github.com/will-bogusz))
 
+### Removed
+
+- Loop mode is gone: `/loop` and its count, duration, `--while` and `--until` forms, the status line's Loop badge, and the `loop.mode` and `loop.conditionTimeoutMs` settings. Leftover `loop.*` keys in a config file are ignored. Use `/goal` to keep the agent working across turns.
+- **Breaking for RPC clients:** `/loop` no longer runs over RPC, `get_state` no longer has `loop`, and `loop_updated` frames and `source: "loop"` notices are no longer sent. The Go, Python and Rust SDKs drop their `Loop*` types, and `RpcClient` drops `onLoopUpdated()`.
+- **Breaking for extensions:** `ctx.sessionModes` no longer has a loop mode: `getState()` and `mode_changed` omit `loop`, and `set({ mode: "loop" })` returns `invalid_request`.
+
 ## [19.8.15] - 2026-12-27
 
 ### Added

@@ -56,6 +56,15 @@ describe("InputController orphaned submit", () => {
 		expect(t.editor.pendingImages).toHaveLength(0);
 	});
 
+	it("submits prose and expands boundary-delimited emoticons even without a trailing space", async () => {
+		const t = createContext();
+		// A paste or restored draft bypasses inline expansion; submit must still expand it.
+		t.editor.setText("report embedded:D and (:D then :-)");
+		t.editor.submit();
+		await t.controller.waitForSubmissionDispatches();
+		expect(t.session.prompt.mock.calls.map(([text]) => text)).toEqual(["report embedded:D and (😃 then 🙂"]);
+	});
+
 	it("reports a dispatch exception in the UI, preserves the draft and accepts the next Enter", async () => {
 		const t = createContext();
 		t.fn.flushPendingExecRuns.mockImplementationOnce(() => {
