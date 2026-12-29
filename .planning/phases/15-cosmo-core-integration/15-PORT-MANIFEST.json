@@ -1,0 +1,1257 @@
+{
+ "programme": "continuum-harness-cosmo-core-integration-2026-12-30",
+ "wave": "W1",
+ "frozen_baselines": {
+  "superintelligence": "49259b363717801432ef65ffb54bb422f9e66d74",
+  "cosmo": "14fe4039acca1a6cf86ae14a232fc3709b18bfa0"
+ },
+ "tools": [
+  {
+   "name": "qua_gates_run",
+   "group": "gate_trio",
+   "host_home": "CosmoHost.KeptTools (gate runner over the host tree)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Gate semantics port; the runner must execute the Harness's own gates, not Cosmo's tree"
+  },
+  {
+   "name": "qua_secret_scan",
+   "group": "gate_trio",
+   "host_home": "CosmoHost.KeptTools (gate runner over the host tree)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Gate semantics port; the runner must execute the Harness's own gates, not Cosmo's tree"
+  },
+  {
+   "name": "qua_supply_chain_check",
+   "group": "gate_trio",
+   "host_home": "CosmoHost.KeptTools (gate runner over the host tree)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Gate semantics port; the runner must execute the Harness's own gates, not Cosmo's tree"
+  },
+  {
+   "name": "lead_roster_status",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "lead_doctor",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "lead_brief",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "lead_receipt_check",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "omega_capacity",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "durable_status",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "cron_jobs_list",
+   "group": "desk_reads",
+   "host_home": "CosmoHost.KeptTools / desk legs",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk reads are data operations over roster/ledger/schedule state"
+  },
+  {
+   "name": "ult_status",
+   "group": "ult_reads",
+   "host_home": "CosmoHost.Connections.Ultrathink",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Reads ride the Ultrathink connection built in W3"
+  },
+  {
+   "name": "ult_ship_assess",
+   "group": "ult_reads",
+   "host_home": "CosmoHost.Connections.Ultrathink",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Reads ride the Ultrathink connection built in W3"
+  },
+  {
+   "name": "ult_sessions_list",
+   "group": "ult_reads",
+   "host_home": "CosmoHost.Connections.Ultrathink",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Reads ride the Ultrathink connection built in W3"
+  },
+  {
+   "name": "ult_session_get",
+   "group": "ult_reads",
+   "host_home": "CosmoHost.Connections.Ultrathink",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Reads ride the Ultrathink connection built in W3"
+  },
+  {
+   "name": "skill_read",
+   "group": "bounded_actions",
+   "host_home": "CosmoHost.ToolPacks / Forge / Dispatch (Session Provider seam)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "skill_read is data-portable; forge_run and dispatch adapt to the Harness forge and the Session Provider seam"
+  },
+  {
+   "name": "forge_run",
+   "group": "bounded_actions",
+   "host_home": "CosmoHost.ToolPacks / Forge / Dispatch (Session Provider seam)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "skill_read is data-portable; forge_run and dispatch adapt to the Harness forge and the Session Provider seam"
+  },
+  {
+   "name": "dispatch",
+   "group": "bounded_actions",
+   "host_home": "CosmoHost.ToolPacks / Forge / Dispatch (Session Provider seam)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "skill_read is data-portable; forge_run and dispatch adapt to the Harness forge and the Session Provider seam"
+  },
+  {
+   "name": "lead_docs_search",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_ownership_resolve",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_event_emit",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_render_prompt",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_intake_next",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_intake_ack",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_graph_register",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_graph_state",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_bus_start",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "lead_bus_wait",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "sys_index_query",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "sys_events_query",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "sys_cache",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "sys_contract_propose",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "sys_design_artifact_get",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "qua_receipt_approve",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "qua_contract_ack",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "qua_contract_ack_status",
+   "group": "desk_core",
+   "host_home": "CosmoHost.DeskCore",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Desk-core tools are file/ledger data operations with approval semantics carried as data"
+  },
+  {
+   "name": "cron_job_create",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "cron_job_remove",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "ult_track_complete",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "ult_session_mark",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "substrate_graph_claim",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "substrate_graph_release",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "substrate_graph_complete",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "substrate_graph_heartbeat",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "infra_db_health",
+   "group": "state_writes",
+   "host_home": "CosmoHost.StateWrites",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Writes ride the W3 connections (Ultrathink, Substrate) and the Harness scheduler"
+  },
+  {
+   "name": "ast_grep",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "ast_edit",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "checkpoint",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "substrate_solana_anchor_construct",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "substrate_solana_anchor_verify",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "mob_artifact_size_delta",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "mob_lint_baseline_diff",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "mob_entitlements_diff",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "mob_review_risk_check",
+   "group": "bounded_compute",
+   "host_home": "CosmoHost.BoundedCompute (Rust NIF vessel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Served from the Rust NIF vessel; the Harness consumes the surface, it does not re-host the NIFs in W5"
+  },
+  {
+   "name": "lsp_diagnostics",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "lsp_definition",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "lsp_references",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "lsp_hover",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "lsp_symbols",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "lsp_status",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "sys_lsp_diagnostics",
+   "group": "lsp_tools",
+   "host_home": "CosmoHost LSP broker",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Broker pattern adapts to the Harness's native TypeScript language services"
+  },
+  {
+   "name": "book_title_register",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_title_get",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_asset_ingest",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_asset_list",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_profile_list",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_render_personalised",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_render_catalogue",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_preflight_get",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_colouring_assemble",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_order_intake",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_order_get",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_fulfil_plan",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_fulfil_submit",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_catalogue_sync",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "book_status",
+   "group": "books",
+   "host_home": "CosmoHost.Books.* (native books_compose for renders)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; native compose renders stay behind the Books native surface; fulfil stays paper-gated"
+  },
+  {
+   "name": "store_candidate_add",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_candidate_list",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_candidate_get",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_margin_evaluate",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_margin_get",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_provenance_record",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_provenance_get",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_gate_check",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_compliance_check",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_listing_draft",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_listing_validate",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_listing_submit",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_tags_set",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_tags_query",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_upsell_plan",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_upsell_get",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_keepa_get",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_fees_estimate",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "store_status",
+   "group": "storefront",
+   "host_home": "CosmoHost.Storefront.* (Connections.Keepa / SpApi)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Tool logic ports; Keepa/SP-API credentials and connections adapt in W3/W5"
+  },
+  {
+   "name": "agentos_fs_list",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_fs_read",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_fs_stat",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_fs_write",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_fs_move",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_fs_remove",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "agentos_exec",
+   "group": "agentos",
+   "host_home": "CosmoHost.AgentOS (Rust cosmo_executor / cosmo_agentos_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Executor is the Rust cosmo_executor/agentos_port native; Harness consumes it as a host surface"
+  },
+  {
+   "name": "web_fetch",
+   "group": "web",
+   "host_home": "CosmoHost.Web",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Fetch/extract/search are transport-level data operations"
+  },
+  {
+   "name": "web_extract",
+   "group": "web",
+   "host_home": "CosmoHost.Web",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Fetch/extract/search are transport-level data operations"
+  },
+  {
+   "name": "web_search",
+   "group": "web",
+   "host_home": "CosmoHost.Web",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Fetch/extract/search are transport-level data operations"
+  },
+  {
+   "name": "mcp_call",
+   "group": "mcp",
+   "host_home": "CosmoHost.McpCall",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "MCP client call adapts to the Harness's MCP client surface"
+  },
+  {
+   "name": "mcp_tools",
+   "group": "mcp",
+   "host_home": "CosmoHost.McpCall",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "MCP client call adapts to the Harness's MCP client surface"
+  },
+  {
+   "name": "dap_stop",
+   "group": "dap",
+   "host_home": "CosmoHost.DapStop",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Debug-adapter stop adapts to the Harness debugger surface"
+  },
+  {
+   "name": "web_preview_check",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "web_vercel_deployments",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_railway_status",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_railway_logs",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_railway_variable_names",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_tailscale_status",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_vps_units",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "web_vercel_promote",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "web_vercel_rollback",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "infra_railway_redeploy",
+   "group": "ops",
+   "host_home": "CosmoHost.EstateOps / Connections",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Estate ops reads/writes adapt to the estate APIs from the Harness host"
+  },
+  {
+   "name": "skill_view",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_get",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_list",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "skill_manage",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "manage_skill",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_upsert",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_delete",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_refine",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "harness_rollback",
+   "group": "authoring",
+   "host_home": "CosmoHost skill/harness authoring surface",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "Skill/harness authoring operates on skills-as-data, which ports as data"
+  },
+  {
+   "name": "a2a_discover",
+   "group": "a2a",
+   "host_home": "CosmoHost.A2a",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "A2A peer protocol adapts to the Harness's agent surfaces"
+  },
+  {
+   "name": "a2a_task",
+   "group": "a2a",
+   "host_home": "CosmoHost.A2a",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "A2A peer protocol adapts to the Harness's agent surfaces"
+  },
+  {
+   "name": "a2a_send",
+   "group": "a2a",
+   "host_home": "CosmoHost.A2a",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "A2A peer protocol adapts to the Harness's agent surfaces"
+  },
+  {
+   "name": "app_tools_load",
+   "group": "pack_machinery",
+   "host_home": "CosmoHost.ToolPacks",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Dynamic tool-pack mounting adapts to the Harness tool registry"
+  }
+ ],
+ "skill_groups": [
+  {
+   "group": "books",
+   "count": 1,
+   "path": "cosmo_host/priv/skills/books/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "commands",
+   "count": 19,
+   "path": "cosmo_host/priv/skills/commands/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "core",
+   "count": 33,
+   "path": "cosmo_host/priv/skills/core/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "evot",
+   "count": 4,
+   "path": "cosmo_host/priv/skills/evot/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "hermes",
+   "count": 183,
+   "path": "cosmo_host/priv/skills/hermes/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "omp",
+   "count": 18,
+   "path": "cosmo_host/priv/skills/omp/",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Omp-derived group: ported as data, visual/pattern provenance reviewed in W6"
+  },
+  {
+   "group": "prime-agent",
+   "count": 17,
+   "path": "cosmo_host/priv/skills/prime-agent/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "prompts",
+   "count": 2,
+   "path": "cosmo_host/priv/skills/prompts/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "quantum-rainforest",
+   "count": 30,
+   "path": "cosmo_host/priv/skills/quantum-rainforest/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "redteam",
+   "count": 47,
+   "path": "cosmo_host/priv/skills/redteam/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "roster",
+   "count": 1,
+   "path": "cosmo_host/priv/skills/roster/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "storefront",
+   "count": 1,
+   "path": "cosmo_host/priv/skills/storefront/",
+   "classification": "PORTABLE",
+   "wave": "W5",
+   "reason": "SKILL.json XML-tagged data; ports as data unchanged"
+  },
+  {
+   "group": "trading",
+   "count": 7,
+   "path": "cosmo_host/priv/skills/trading/",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Paper-mode constraints travel with the skill data"
+  }
+ ],
+ "subsystems": [
+  {
+   "name": "cosmo_host Phoenix/Elixir application (273 .ex files under cosmo_host/lib)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "The host runtime itself stays on Texas; the Harness ports its tool/skill surface, not the BEAM host"
+  },
+  {
+   "name": "kernel Rust crates (kernel/core: canonical, continuums, cycle, deploy, distro_port, edit, evidence, image, kernel_port, linkcheck, main, phase, protocol, skill_call, skill_identity, states, tool_call, turn, verify_port)",
+   "classification": "HOST-BOUND",
+   "wave": "W4",
+   "reason": "Kernel phase decisions are the twin the W4 XState engine must conform to, not code the TS Harness re-hosts"
+  },
+  {
+   "name": "cosmo_host/native Rust NIFs and ports (books_compose, cosmo_agentos_port, cosmo_executor, cosmo_kernel)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Native binaries stay host-side; surfaces consumed through their protocols"
+  },
+  {
+   "name": "Graph Phase Continuum implementation (CosmoHost.Continuum.*: Machine, Driver, Ledger, Node, Flow, Branches, Reconciler, States)",
+   "classification": "ADAPT",
+   "wave": "W4",
+   "reason": "Semantics (5 phases, 9 events, evidence-guarded LAND) adapt onto the Harness XState machine in packages/continuum"
+  },
+  {
+   "name": "Databend ledger (continuum_* tables, kanbanos_bridge database)",
+   "classification": "ADAPT",
+   "wave": "W2",
+   "reason": "Shared estate plane; Harness takes its own namespace on the same ledger pattern"
+  },
+  {
+   "name": "Iceberg archive tier (Polaris catalog, Databend external catalogs; consumer trading_core/iceberg_replay in-repo)",
+   "classification": "HOST-BOUND",
+   "wave": "W2",
+   "reason": "Archive wiring lives in estate substrate services, not in either repo; Harness adopts the pattern, not the machinery"
+  },
+  {
+   "name": "NATS JetStream flow (streams CONTINUUM_MACHINES, KANBANOS_BRIDGE kb.> subjects)",
+   "classification": "ADAPT",
+   "wave": "W2",
+   "reason": "Harness publishes/subscribes its own currents on the shared plane"
+  },
+  {
+   "name": "Data Mesh continuum (CosmoHost.DataMesh + Registry: continuum_data_products, continuum_data_contracts)",
+   "classification": "ADAPT",
+   "wave": "W2",
+   "reason": "Domain-layer pattern adapts to Harness data-mesh domains"
+  },
+  {
+   "name": "Event Currents continuum (CosmoHost.EventCurrents + Registry: continuum_current_streams, continuum_current_checkpoints, continuum_current_seed_caps)",
+   "classification": "ADAPT",
+   "wave": "W2",
+   "reason": "Stream/checkpoint registry pattern adapts to Harness event currents"
+  },
+  {
+   "name": "Boot connections (CosmoHost.Connections: Core, Ultrathink, Substrate, Swarm, Realm, Continuum, Keepa, SpApi)",
+   "classification": "ADAPT",
+   "wave": "W3",
+   "reason": "Connection patterns adapt; the four commissioned boot connections are Core, Ultrathink, Substrate, Swarm"
+  },
+  {
+   "name": "Session Provider apparatus (session-provider/: Python muse_session_provider + contracts + bridge service)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Owned by the sibling Session Provider programme; W5 consumes its recorded seam only"
+  },
+  {
+   "name": "CognitiveOS (CosmoHost.CognitiveOS.* + continuum_cognitiveos_* tables; Quantum Rainforest pack served as data)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "QR/CognitiveOS content is data; runtime tables adapt to the W2 plane"
+  },
+  {
+   "name": "Forge (CosmoHost.Forge.*: registry, runs, sandbox, trial, verifier)",
+   "classification": "ADAPT",
+   "wave": "W5",
+   "reason": "Forge trial semantics adapt; forged artefacts stay shadow/quarantined"
+  },
+  {
+   "name": "Wanda client (CosmoHost.WandaClient.*)",
+   "classification": "HOST-BOUND",
+   "wave": "W5",
+   "reason": "Wanda was removed from the plan by owner ruling 2026-12-29 (D10); client stays dormant in Cosmo, not ported"
+  }
+ ],
+ "totals": {
+  "tools": 130,
+  "tools_by_classification": {
+   "ADAPT": 77,
+   "PORTABLE": 37,
+   "HOST-BOUND": 16
+  },
+  "skills": 363,
+  "skill_groups": 13,
+  "subsystems": 14,
+  "subsystems_by_classification": {
+   "HOST-BOUND": 6,
+   "ADAPT": 8
+  }
+ }
+}

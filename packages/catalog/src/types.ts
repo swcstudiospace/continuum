@@ -21,6 +21,7 @@ export type KnownApi =
 	| "cursor-agent"
 	| "gitlab-duo-agent"
 	| "devin-agent"
+	| "claude-session-agent"
 	| "antigravity-acp"
 	| "apple-foundation-models";
 export type Api = KnownApi | (string & {});

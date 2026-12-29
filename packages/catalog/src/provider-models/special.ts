@@ -435,6 +435,19 @@ export function localModelManagerOptions(): ModelManagerOptions<"local-inference
 	};
 }
 
+/**
+ * Claude Session Provider (continuum phase 14): one seeded model — the
+ * session itself — served by the bridge's loopback host face. Keyless and
+ * static: the seat roster behind the bridge is not a model catalog.
+ */
+export function claudeSessionModelManagerOptions(): ModelManagerOptions<"claude-session-agent"> {
+	return {
+		providerId: "claude-session",
+		cacheProviderId: resolveModelCacheProviderId("claude-session"),
+		staticModels: seedModels<"claude-session-agent">("claude-session"),
+	};
+}
+
 export function webModelManagerOptions(): ModelManagerOptions<"web-search"> {
 	return {
 		providerId: "web",

@@ -1,0 +1,22 @@
+// Catalog entry for "claude-session" (continuum phase 14): the Muse
+// Session Provider. One seeded model — the session itself — served by the
+// bridge's host face. The seed's base-url is the local:// deployment label
+// (the bundled catalog carries no network endpoints); the provider resolves
+// the real bridge URL at runtime (bridgeUrl option, else the loopback
+// default). The seat behind the bridge executes the work (and any tools)
+// on its own side, so the model declares no tool support.
+
+provider "claude-session" {
+	default-model "claude-session"
+	allow-unauthenticated #true
+
+	seed api="claude-session-agent" base-url="local://claude-session-bridge" bundle="always" {
+		model "claude-session" name="Claude Session (Muse)" {
+			reasoning #false
+			input "text"
+			cost input=0 output=0 cache-read=0 cache-write=0
+			limits
+			supports-tools #false
+		}
+	}
+}

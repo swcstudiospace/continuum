@@ -1,0 +1,96 @@
+# Phase 15 — Cosmo Core Integration into the Continuum Harness
+
+Programme record for the owner commission of 2026-12-30 06:32 AEDT (#gsd-poteto).
+Prompt verbatim: ~/workspace/programmes/continuum-harness-cosmo-core-integration-2026-12-30/PROMPT.md
+(the prompt ends mid-sentence on the UI clause — default recorded: remove Omp-derived
+visual patterns only, nothing further invented).
+
+## Step 0 — Ultrathink uplift
+
+- Attempt 1: session efa672e1-2d0d-4662-af5f-2d34302f176c, host-drive protocol
+  complete (21 sequences, 36 answers). Server verdict: invalid_plan
+  ("The planner produced an incomplete plan (invalid_plan)").
+- Owner ruling 2026-12-30 06:38 AEDT: "if we get invalid plans just proceed with
+  our original prompts." The programme therefore proceeds on the ORIGINAL prompt.
+  The wave tree below is the coordinator decomposition of the prompt substance.
+  It is NOT an uplift and is never labelled one.
+- This commission lifts the owner 2026-12-29 20:26 hold on the Cosmo-integration
+  layer for this scope.
+
+## Scope
+
+Complete port of the Cosmo Super Intelligence core into the Continuum Harness.
+Pi retained (standing regression gate). Graph Phase Continuum implemented
+natively on XState; loops design pattern removed from the Harness entirely.
+Data plane as in Cosmo: Databend ledger, Iceberg tables per data-mesh domain,
+NATS JetStream event currents; Harness-owned namespace on the shared plane.
+Core, Ultrathink, Substrate, Swarm connected from boot. The Harness leverages
+only Cosmo tools (105-tool roster) and skills (pack; count frozen at census).
+Complete UI redesign removing Omp visual patterns. Proper deployment with live
+end-to-end proof (workflow-testing law: unit tests + green CI are the floor).
+
+## Waves (Super Intelligence Waves = GSD-Core phases)
+
+- W1 Census & baseline — Cosmo census at frozen main baseline; Harness census;
+  boundary table; decomposition-as-data; port manifest (portable / host-bound).
+- W2 Data plane — Databend ledger, Iceberg domains, JetStream currents.
+- W3 Boot connections — Core, Ultrathink, Substrate, Swarm from boot.
+- W4 Continuum engine (XState) & loops removal.
+- W5 Cosmo core port (tools & skills) — consumes the Session Provider seam.
+- W6 UI redesign — Omp visual patterns removed.
+- W7 Deployment & proof — live end-to-end proof; closing census re-run.
+
+## Tracking
+
+- Kanban: parent goal_b843cf9f6bdb; children goal_0bd99003d539 (W1),
+  goal_0e73f1522e77 (W2), goal_1582fd8e9828 (W3), goal_6b43651f83e9 (W4),
+  goal_1cd02070f0dc (W5), goal_b01e8247b87c (W6), goal_6ba62d00a180 (W7).
+- Agent Tasks Space: task 162 (000-000-146).
+- Plane (SI project): parent SI-43; sub-issues SI-44 (W1), SI-45 (W2),
+  SI-46 (W3), SI-47 (W4), SI-48 (W5), SI-49 (W6), SI-50 (W7), each with a
+  Codeblocked PRD.
+- Governor: advisory PASS logged, lane continuum-cosmo-core-integration-20261230.
+
+## Coordination
+
+Sibling commission: Muse Session Provider (Space task 161; Plane SI-37;
+.planning phase 14). Its files are READ-ONLY to this programme; Wave 5 consumes
+its recorded interface against its landed code. Never run two build lanes in the
+same tree area concurrently.
+
+## Baselines (at scaffold, 2026-12-30 ~06:50 AEDT)
+
+- superintelligence HEAD == origin/main == cfb955dd52d8f0da431b1ae320ca550d4426577d
+- Cosmo origin/main == 3ccc43933ca81be874d944ece7d370a11f2156ba (Wave 1 census
+  freezes the port baseline; skills-pack count recorded as found at census).
+
+## Gate law (this commission)
+
+Questions take default answers; Decisions via HITL cards (main seat). Merge via
+PRs SKIPPING Muse Code Actions — no review leg, no review score claimed;
+all Green CIs required. Fresh Realm PASS per build lane; Texas work into /data;
+canonical folder reconciled the same run; no hand-made worktrees.
+
+## W1 record (2026-12-30, executor seat)
+
+- Frozen baselines: superintelligence HEAD == origin/main == 49259b363717801432ef65ffb54bb422f9e66d74; Cosmo origin/main == 14fe4039acca1a6cf86ae14a232fc3709b18bfa0 (the frozen port baseline).
+- Census: .planning/phases/15-cosmo-core-integration/15-CENSUS.md + 15-PORT-MANIFEST.json (this PR).
+- Counts: Cosmo static tool roster 130 at the frozen head (reconciled against the connector live-served snapshot of 105 in the census); skills 363 SKILL.json in 13 groups; Harness packages 17; loops-pattern removal surface enumerated in the census; UI inventory 377 files.
+- Manifest totals: tools 130 (PORTABLE 37 / ADAPT 77 / HOST-BOUND 16); skills 363 (PORTABLE 345 / ADAPT 18); subsystems 14 (ADAPT 8 / HOST-BOUND 6).
+- Gates: Realm PASS (this programme own receipt, muse-ssh tool calls 215→219); governor advisory PASS, lane continuum-cosmo-core-integration-20261230-w1.
+- Outcome: W1 complete on merge of this PR; W2 not started by this seat.
+
+## W2 record (2026-12-30, resumption executor seat)
+
+- Gates: Realm PASS (this lane's own probe with a designated session held live; receipt superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w2-resumption.json — labelled_mcp_probe outcome='done', tool calls 237→239); governor advisory PASS + released, lane continuum-cosmo-core-integration-20261230-w2. Broken W2 clone removed; fresh --shared scratch clone /data/administrator/scratch/continuum-cosmo-core-w2, branch w2/data-plane (two copy-based clones failed mid-copy under load; no execution-risk check fired).
+- Built in packages/continuum: Databend ledger (src/ledger.ts), JetStream flow (src/flow.ts, new dependency nats ^2.29.3), Event Currents registry (src/event-currents.ts), Data Mesh registry (src/data-mesh.ts), namespace/config + Iceberg HOST-BOUND adoption record (src/data-plane.ts). Zero loop statements (gate-verified).
+- Namespace created on the live plane: Databend database continuum_harness (9 continuum_* tables) + JetStream stream CONTINUUM_HARNESS (harness.continuum.>). Provisioning note: omega_plane holds no CreateDatabase/Grant path to a new database, so the database was created by the estate Databend app principal (namespace owner); the omega_plane grant awaits the Databend root principal — full record in 15-W2-DATA-PLANE.md.
+- Proof (live run w2-live-1798580167781, from the built code): ledger append → read-back + idempotent re-append; publish → consume (seq-matched) → receipt → ack → checkpoint advance verified by independent read-back; data-mesh product + contract round trip; event-current registry round trip; Iceberg binding product harness-archive-tier registered. Package suite 128 pass / 1 skip / 0 fail; typecheck clean; loop gate 0.
+- Outcome: W2 complete on merge of this PR; W3 not started by this seat.
+
+## W3 record (2026-12-30, resumption executor seat)
+
+- Gates: the first W3 executor stopped at the runtime execution-risk check on its fresh clone; the owner stamped the resumption (Decision card widget-90c38476b869, 2026-12-30 08:52 AEDT, sentence verbatim in the scaffold record). Realm PASS on this lane's own probe with a designated session held live (receipt superintelligence-binding-receipt-2026-12-30-cosmo-core-integration-w3-resumption.json — labelled_mcp_probe outcome='done', tool calls 251→253); governor advisory PASS + released, lane continuum-cosmo-core-integration-20261230-w3. Built in the stamped clone /data/administrator/scratch/continuum-cosmo-core-w3, branch w3/boot-connections at a9e55c3e.
+- Built in packages/continuum: src/boot-connections.ts — the four boot connections (Core, Ultrathink, Substrate, Swarm) adapted from Cosmo's Connections pattern: fixed set in ADR order, boot() probes all four in parallel and records per-connection entries, failures land as per-connection errors and never reroute (degradation leg). Transports reach each system's existing surface as the estate's connectors do: Core's tool_registry.py --validate; Ultrathink's loopback MCP over mTLS with the connector key read in-pipeline; Substrate's loopback MCP with the muse surface token read in-pipeline (recorded adaptation: Cosmo's reference read predates the FR-21 anonymous-off flip); Swarm's swarm_live.py. Zero loop statements (gate-verified).
+- Proof (live, cold boot, run 2026-12-29T22:01Z): core ok (registry valid, 79 tools); ultrathink ok (ultrathink_sessions: 5 recent, {invalid 2, running 1, planned 2}); substrate ok (planning_status: 68 checkouts, 18 ok / 50 unavailable, as answered); swarm ok (swarm_live source stale — Task Store absent, the owner-accepted on-demand model's estate state, named in the summary). Live degradation leg passed (dead core path degrades its own entry; boot completes). Package suite 141 pass / 3 skip / 0 fail; typecheck clean; loop gate 0. Full record: 15-W3-BOOT-CONNECTIONS.md.
+- Outcome: W3 complete on merge of this PR; W4 not started by this seat.

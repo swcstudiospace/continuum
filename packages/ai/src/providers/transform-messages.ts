@@ -675,6 +675,7 @@ const DIRECT_REPLAY_APIS: Record<KnownApi, boolean> = {
 	"cursor-agent": false,
 	"gitlab-duo-agent": false,
 	"devin-agent": false,
+	"claude-session-agent": false,
 	"antigravity-acp": false,
 	"kiro-api": true,
 };

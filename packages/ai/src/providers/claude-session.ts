@@ -1,0 +1,626 @@
+/**
+ * Claude Session Provider (`claude-session` / api `claude-session-agent`).
+ *
+ * Continuum phase 14 (PR-2): a Harness provider whose model calls are worked
+ * by a Muse session seated on the other side of the Muse Session
+ * Provider bridge (the kanbanos-bridge apparatus). The Harness task's session
+ * IS a Muse session: starting a task through this provider runs the staged
+ * start transaction at the head of the stream function —
+ *
+ *   PROVISION        POST the turn's dispatch to the bridge (kanbanos face).
+ *   CREATE_SPACE_TASK the claiming seat creates the task's Agent Tasks Space
+ *                    Task seat-side (where the artifact surface lives) and
+ *                    reports it back on the dispatch as a `session.event`
+ *                    whose payload kind is `space.task` (the bridge's seat
+ *                    event vocabulary: session.event / tool_call / job.stage
+ *                    / session.heartbeat).
+ *   BIND             the host sink writes the binding (Space Task id +
+ *                    dispatch identity) into the Harness session record —
+ *                    wired by the host to `SessionManager.appendCustomEntry`.
+ *   CONFIRM          the sink resolved with the record entry's id.
+ *
+ * The transaction runs once per Harness task identity (the per-api options
+ * bag carries it, contract §8a); later turns of the same task provision fresh
+ * dispatches against the established binding. Any stage failure fails the
+ * stream with a named outcome — a task that cannot bind is visibly FAILED,
+ * never silently unbound. No new transport is built here: the provider speaks
+ * the bridge's existing host face over loopback HTTP, and no public surface
+ * is added.
+ *
+ * Binding reuse across turns rides on the host's `providerSessionState` map
+ * (the session layer supplies it, as for every provider); a host that omits
+ * the map gets the full transaction per stream — through the same binding
+ * sink, so the re-bind is on the record, never silent.
+ *
+ * Registration posture (contract §4): the provider's auth rules carry
+ * `disabled "<reason>"`, so it is registered but turned off for general
+ * selection; a host starts it by direct reference after opting the id back in
+ * (`setUnpausedProviders`). Enablement is the PR-3 flip.
+ *
+ * Timeout ownership: the waits are seat-speed (a Muse session claims and
+ * works the dispatch), so the provider handles its own timeouts — the stage
+ * deadlines plus the caller's abort — and registers with
+ * PROVIDER_HANDLED_STREAM_TIMEOUTS so the shared stream watchdogs do not
+ * race it (hello-world attempts 1–2, W2 record: the shared first-event
+ * watchdog does not count a `start` event as progress, and a seat round
+ * trip legitimately takes minutes).
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { first, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import type { FetchImpl } from "@swcstudio/continuum-utils";
+import * as AIError from "../error";
+import type { AssistantMessage, Context, Model, ProviderSessionState, StreamOptions } from "../types";
+import { AssistantMessageEventStream } from "../utils/event-stream";
+import { createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
+
+/**
+ * The binding written into the Harness session record at the BIND stage
+ * (contract §8b): which Space Task the Harness task owns, and the dispatch
+ * identity that created it. `entryId` is filled in by the CONFIRM stage with
+ * the id the sink returned for the record entry.
+ */
+export interface ClaudeSessionBinding {
+	taskId: string;
+	spaceTaskId: string;
+	followId?: string;
+	dispatchId: string;
+	correlationId: string;
+	provider: string;
+	api: string;
+	boundAt: string;
+	entryId?: string;
+}
+
+/** The binding record's custom-entry type in the Harness session record. */
+export const CLAUDE_SESSION_BINDING_ENTRY_TYPE = "claude-session-binding";
+
+/**
+ * The seat-side creation report: a `session.event` dispatch event whose
+ * payload `kind` is `space.task`, carrying `space_task_id` (and `follow_id`
+ * when the Space issued one). A bare `space.task` event class is also
+ * accepted — the live bridge refuses it, but a future vocabulary revision
+ * may not.
+ */
+export const CLAUDE_SESSION_SPACE_TASK_KIND = "space.task";
+
+const DEFAULT_BRIDGE_URL = "http://127.0.0.1:18743";
+const DEFAULT_TIER = "ember";
+const DEFAULT_POLL_INTERVAL_MS = 1_000;
+const DEFAULT_SPACE_TASK_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_COMPLETION_TIMEOUT_MS = 60 * 60_000;
+/** Consecutive bridge read failures tolerated while polling before the stage fails. */
+const MAX_CONSECUTIVE_READ_FAILURES = 5;
+
+export interface ClaudeSessionOptions extends StreamOptions {
+	/**
+	 * Harness task identity (contract §8a): the binding key. One Space Task is
+	 * created per identity. Falls back to `sessionId`; with neither, each
+	 * stream is its own task.
+	 */
+	taskId?: string;
+	/** Bridge base URL. Defaults to an http(s) model baseUrl, then the loopback default. */
+	bridgeUrl?: string;
+	/**
+	 * Bearer token for the bridge's kanbanos (host) face. Falls back to the
+	 * `CLAUDE_SESSION_BRIDGE_TOKEN` environment variable. The value is an
+	 * operator secret: it is never logged or recorded.
+	 */
+	bridgeToken?: string;
+	/** Dispatch tier on the bridge roster (default `ember`; `wonder` needs `tierReason`). */
+	tier?: string;
+	/** Escalation reason, required by the bridge when `tier` is `wonder`. */
+	tierReason?: string;
+	/** Dispatch title; defaults to the task identity. */
+	title?: string;
+	/**
+	 * Host sink for the BIND stage: persists the binding into the Harness
+	 * session record and resolves with the record entry's id (the host wires
+	 * this to `SessionManager.appendCustomEntry`). Absent sink = the BIND
+	 * stage fails named (`binding_sink_missing`): this provider never runs a
+	 * task it cannot bind.
+	 */
+	recordBinding?: (binding: ClaudeSessionBinding) => string | Promise<string>;
+	/** Poll cadence for bridge reads (tests and the proof harness shrink this). */
+	pollIntervalMs?: number;
+	/** CREATE_SPACE_TASK stage deadline. */
+	spaceTaskTimeoutMs?: number;
+	/** Per-turn completion deadline. */
+	completionTimeoutMs?: number;
+}
+
+/** A stage of the start transaction (or the completion wait) failed, named. */
+export class ClaudeSessionStageError extends Error {
+	readonly stage: string;
+	readonly outcome: string;
+	/** HTTP status of the bridge response, when the failure came from one. */
+	readonly httpStatus?: number;
+	constructor(stage: string, outcome: string, detail: string, httpStatus?: number) {
+		super(`claude-session ${stage} failed (${outcome}): ${detail}`);
+		this.name = "ClaudeSessionStageError";
+		this.stage = stage;
+		this.outcome = outcome;
+		this.httpStatus = httpStatus;
+	}
+}
+
+interface ClaudeSessionProviderSessionState extends ProviderSessionState {
+	binding?: ClaudeSessionBinding;
+	turnCount: number;
+}
+
+function createClaudeSessionProviderSessionState(): ClaudeSessionProviderSessionState {
+	return {
+		turnCount: 0,
+		close(): void {
+			// Nothing held open: bridge calls are per-request HTTP.
+		},
+	};
+}
+
+function getClaudeSessionProviderSessionState(
+	providerSessionState: Map<string, ProviderSessionState> | undefined,
+	taskId: string,
+): ClaudeSessionProviderSessionState {
+	if (!providerSessionState) return createClaudeSessionProviderSessionState();
+	const key = `claude-session:${taskId}`;
+	const existing = providerSessionState.get(key) as ClaudeSessionProviderSessionState | undefined;
+	if (existing) return existing;
+	const created = createClaudeSessionProviderSessionState();
+	providerSessionState.set(key, created);
+	return created;
+}
+
+interface BridgeDispatch {
+	dispatch_id: string;
+	status: string;
+	correlation_id?: string;
+	summary?: string;
+	claimed_by?: string;
+}
+
+interface BridgeEvent {
+	seq: number;
+	class: string;
+	author: string;
+	payload: Record<string, unknown>;
+	ts: string;
+}
+
+class BridgeClient {
+	readonly #baseUrl: string;
+	readonly #token: string;
+	readonly #fetch: FetchImpl;
+	readonly #signal: AbortSignal | undefined;
+
+	constructor(baseUrl: string, token: string, fetchImpl: FetchImpl | undefined, signal?: AbortSignal) {
+		this.#baseUrl = baseUrl.replace(/\/+$/, "");
+		this.#token = token;
+		this.#fetch = fetchImpl ?? fetch;
+		this.#signal = signal;
+	}
+
+	async #call<T>(method: string, path: string, stage: string, body?: unknown): Promise<T> {
+		let response: Response;
+		try {
+			response = await this.#fetch(`${this.#baseUrl}${path}`, {
+				method,
+				headers: {
+					Authorization: `Bearer ${this.#token}`,
+					...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+				},
+				...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+				...(this.#signal ? { signal: this.#signal } : {}),
+			});
+		} catch (error) {
+			if (this.#signal?.aborted) throw abortError(this.#signal);
+			throw new ClaudeSessionStageError(
+				stage,
+				"bridge_unreachable",
+				`${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		const text = await response.text();
+		let parsed: Record<string, unknown> = {};
+		try {
+			parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+		} catch {
+			parsed = { raw: text };
+		}
+		if (!response.ok) {
+			const code = typeof parsed.error_code === "string" ? parsed.error_code : `http_${response.status}`;
+			const detail =
+				typeof parsed.detail === "string"
+					? parsed.detail
+					: typeof parsed.message === "string"
+						? parsed.message
+						: text.slice(0, 300);
+			throw new ClaudeSessionStageError(stage, "bridge_refused", `${code}: ${detail}`, response.status);
+		}
+		return parsed as T;
+	}
+
+	createDispatch(body: Record<string, unknown>): Promise<BridgeDispatch> {
+		return this.#call<BridgeDispatch>("POST", "/dispatch", "provision", body);
+	}
+
+	getDispatch(dispatchId: string): Promise<BridgeDispatch> {
+		return this.#call<BridgeDispatch>("GET", `/dispatch/${encodeURIComponent(dispatchId)}`, "poll");
+	}
+
+	async listEvents(dispatchId: string, after: number): Promise<BridgeEvent[]> {
+		const page = await this.#call<{ events: BridgeEvent[] }>(
+			"GET",
+			`/dispatch/${encodeURIComponent(dispatchId)}/events?after=${after}&limit=500`,
+			"poll",
+		);
+		return page.events ?? [];
+	}
+
+	async cancelDispatch(dispatchId: string, reason: string): Promise<void> {
+		await this.#call("POST", `/dispatch/${encodeURIComponent(dispatchId)}/cancel`, "cancel", { reason });
+	}
+}
+
+const TERMINAL_DISPATCH_STATUSES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+function abortError(signal: AbortSignal | undefined): Error {
+	return signal?.reason instanceof Error ? signal.reason : new Error("claude-session stream aborted by caller");
+}
+
+async function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+	if (signal?.aborted) throw abortError(signal);
+	if (ms <= 0) return;
+	await new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(abortError(signal));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+/** The turn's prompt: the last user message's text (string or text blocks). */
+function lastUserText(context: Context): string {
+	const found = first([...context.messages].reverse(), message => {
+		if (message.role !== "user") return undefined;
+		if (typeof message.content === "string") return message.content;
+		return message.content
+			.filter(block => block.type === "text")
+			.map(block => (block.type === "text" ? block.text : ""))
+			.join("\n");
+	});
+	return found ?? "";
+}
+
+function correlationIdFor(taskId: string): string {
+	return `corr-cs-${createHash("sha256").update(taskId).digest("hex").slice(0, 16)}`;
+}
+
+interface PollTolerances {
+	failures: number;
+}
+
+/** Poll-tolerant bridge read: brief bridge unavailability is not a stage failure. */
+async function readWithTolerance<T>(read: () => Promise<T>, tolerances: PollTolerances): Promise<T | undefined> {
+	try {
+		const value = await read();
+		tolerances.failures = 0;
+		return value;
+	} catch (error) {
+		// Transient bridge faults — unreachable, or a 5xx refusal (the bridge
+		// answers UPSTREAM_ERROR "timed out" under load) — are tolerated within
+		// the consecutive-failure budget; a 4xx refusal is a real answer.
+		const transient =
+			error instanceof ClaudeSessionStageError &&
+			(error.outcome === "bridge_unreachable" || (error.httpStatus !== undefined && error.httpStatus >= 500));
+		if (transient) {
+			tolerances.failures++;
+			if (tolerances.failures <= MAX_CONSECUTIVE_READ_FAILURES) return undefined;
+		}
+		throw error;
+	}
+}
+
+/**
+ * CREATE_SPACE_TASK stage: wait for the claiming seat's seat-side creation
+ * report (a `session.event` with payload kind `space.task`) on the task's
+ * first dispatch.
+ */
+async function awaitSpaceTask(
+	bridge: BridgeClient,
+	dispatchId: string,
+	options: ClaudeSessionOptions,
+): Promise<{ spaceTaskId: string; followId?: string }> {
+	const deadline = Date.now() + (options.spaceTaskTimeoutMs ?? DEFAULT_SPACE_TASK_TIMEOUT_MS);
+	const pollMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+	const tolerances: PollTolerances = { failures: 0 };
+	let after = 0;
+	const scanEvents = async (): Promise<{ spaceTaskId: string; followId?: string } | undefined> => {
+		const events = await readWithTolerance(() => bridge.listEvents(dispatchId, after), tolerances);
+		if (!events) return undefined;
+		return first(events, event => {
+			after = Math.max(after, event.seq);
+			const isReport =
+				event.class === CLAUDE_SESSION_SPACE_TASK_KIND ||
+				(event.class === "session.event" && event.payload.kind === CLAUDE_SESSION_SPACE_TASK_KIND);
+			if (!isReport) return undefined;
+			const spaceTaskId = event.payload.space_task_id;
+			if (typeof spaceTaskId !== "string" || spaceTaskId.length === 0) return undefined;
+			const followId = event.payload.follow_id;
+			return {
+				spaceTaskId,
+				...(typeof followId === "string" && followId.length > 0 ? { followId } : {}),
+			};
+		});
+	};
+	return unfoldAsync(async () => {
+		if (options.signal?.aborted) {
+			await bridge.cancelDispatch(dispatchId, "caller aborted").catch(() => undefined);
+			throw abortError(options.signal);
+		}
+		const reported = await scanEvents();
+		if (reported) return reported;
+		const dispatch = await readWithTolerance(() => bridge.getDispatch(dispatchId), tolerances);
+		if (dispatch && TERMINAL_DISPATCH_STATUSES.has(dispatch.status)) {
+			if (dispatch.status === "FAILED") {
+				throw new ClaudeSessionStageError(
+					"create_space_task",
+					"dispatch_failed",
+					dispatch.summary || "the dispatch failed before its seat created the Space Task",
+				);
+			}
+			if (dispatch.status === "CANCELLED") {
+				throw new ClaudeSessionStageError(
+					"create_space_task",
+					"dispatch_cancelled",
+					dispatch.summary || "the dispatch was cancelled before its seat created the Space Task",
+				);
+			}
+			// A fast seat can post its creation report and complete the dispatch
+			// between this stage's two reads; scan the event list once more before
+			// declaring the report missing.
+			const lateReport = await scanEvents();
+			if (lateReport) return lateReport;
+			throw new ClaudeSessionStageError(
+				"create_space_task",
+				"space_task_missing",
+				"the dispatch completed without a seat-side Space Task creation report",
+			);
+		}
+		if (Date.now() >= deadline) {
+			await bridge.cancelDispatch(dispatchId, "space task creation timed out").catch(() => undefined);
+			throw new ClaudeSessionStageError(
+				"create_space_task",
+				"space_task_timeout",
+				`no seat reported a Space Task for dispatch ${dispatchId} within the stage deadline`,
+			);
+		}
+		await sleepUnlessAborted(pollMs, options.signal);
+		return undefined;
+	});
+}
+
+/** Completion wait: poll the dispatch to its terminal state; return its summary. */
+async function awaitDispatchCompletion(
+	bridge: BridgeClient,
+	dispatchId: string,
+	options: ClaudeSessionOptions,
+): Promise<string> {
+	const deadline = Date.now() + (options.completionTimeoutMs ?? DEFAULT_COMPLETION_TIMEOUT_MS);
+	const pollMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+	const tolerances: PollTolerances = { failures: 0 };
+	return unfoldAsync(async () => {
+		if (options.signal?.aborted) {
+			await bridge.cancelDispatch(dispatchId, "caller aborted").catch(() => undefined);
+			throw abortError(options.signal);
+		}
+		const dispatch = await readWithTolerance(() => bridge.getDispatch(dispatchId), tolerances);
+		if (dispatch) {
+			if (dispatch.status === "COMPLETED") {
+				return dispatch.summary && dispatch.summary.length > 0
+					? dispatch.summary
+					: "(the Muse session completed without a summary)";
+			}
+			if (dispatch.status === "FAILED") {
+				throw new ClaudeSessionStageError(
+					"completion",
+					"dispatch_failed",
+					dispatch.summary || "the Muse session reported failure",
+				);
+			}
+			if (dispatch.status === "CANCELLED") {
+				throw new ClaudeSessionStageError(
+					"completion",
+					"dispatch_cancelled",
+					dispatch.summary || "the dispatch was cancelled",
+				);
+			}
+		}
+		if (Date.now() >= deadline) {
+			throw new ClaudeSessionStageError(
+				"completion",
+				"dispatch_timeout",
+				`dispatch ${dispatchId} did not reach a terminal state within the completion deadline`,
+			);
+		}
+		await sleepUnlessAborted(pollMs, options.signal);
+		return undefined;
+	});
+}
+
+/**
+ * The bridge token is a host credential: it is only ever sent to a loopback
+ * bridge or over https (review F-6). Anything else is refused before any
+ * request is made.
+ */
+function assertBridgeUrlAllowed(bridgeUrl: string): void {
+	let parsed: URL;
+	try {
+		parsed = new URL(bridgeUrl);
+	} catch {
+		throw new ClaudeSessionStageError("provision", "bridge_url_refused", `unparseable bridge URL: ${bridgeUrl}`);
+	}
+	const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]";
+	if (parsed.protocol === "https:" || (parsed.protocol === "http:" && loopback)) return;
+	throw new ClaudeSessionStageError(
+		"provision",
+		"bridge_url_refused",
+		`bridge URL must be loopback http or https, got ${parsed.protocol}//${parsed.host}`,
+	);
+}
+
+/**
+ * CREATE_SPACE_TASK → BIND → CONFIRM for a task's first dispatch: wait for
+ * the seat's seat-side creation report, then persist the binding through the
+ * host sink and keep it in the provider session state.
+ */
+async function runStartTransaction(
+	bridge: BridgeClient,
+	dispatchId: string,
+	args: {
+		taskId: string;
+		correlationId: string;
+		provider: string;
+		api: string;
+		options: ClaudeSessionOptions;
+		state: ClaudeSessionProviderSessionState;
+	},
+): Promise<void> {
+	const { taskId, correlationId, provider, api, options, state } = args;
+	// CREATE_SPACE_TASK — seat-side, reported back as a dispatch event.
+	const spaceTask = await awaitSpaceTask(bridge, dispatchId, options);
+	// BIND + CONFIRM — the host sink persists the binding into the
+	// Harness session record and resolves with the entry's id.
+	if (!options.recordBinding) {
+		throw new ClaudeSessionStageError(
+			"bind",
+			"binding_sink_missing",
+			"no recordBinding sink: the host must wire the binding to the Harness session record",
+		);
+	}
+	const binding: ClaudeSessionBinding = {
+		taskId,
+		spaceTaskId: spaceTask.spaceTaskId,
+		...(spaceTask.followId ? { followId: spaceTask.followId } : {}),
+		dispatchId,
+		correlationId,
+		provider,
+		api,
+		boundAt: new Date().toISOString(),
+	};
+	let entryId: string;
+	try {
+		entryId = await options.recordBinding(binding);
+	} catch (error) {
+		throw new ClaudeSessionStageError(
+			"bind",
+			"binding_failed",
+			error instanceof Error ? error.message : String(error),
+		);
+	}
+	if (!entryId) {
+		throw new ClaudeSessionStageError(
+			"bind",
+			"binding_failed",
+			"the binding sink resolved without a session-record entry id",
+		);
+	}
+	state.binding = { ...binding, entryId };
+}
+
+export const streamClaudeSession = (
+	model: Model<"claude-session-agent">,
+	context: Context,
+	options?: ClaudeSessionOptions,
+): AssistantMessageEventStream => {
+	const stream = new AssistantMessageEventStream();
+	const startTime = performance.now();
+	const output: AssistantMessage = createInitialAssistantMessage(model.api, model.provider, model.id);
+	void (async () => {
+		try {
+			stream.push({ type: "start", partial: output });
+			const opts: ClaudeSessionOptions = options ?? {};
+			const taskId = opts.taskId ?? opts.sessionId ?? `cst-${randomUUID()}`;
+			const state = getClaudeSessionProviderSessionState(opts.providerSessionState, taskId);
+			// The turn number (and with it the idempotency key) is committed only
+			// once PROVISION succeeds: a failed attempt is retried under the same
+			// key, so the bridge suppresses a duplicate instead of double-starting
+			// the turn (review F-1).
+			const turnNumber = state.turnCount + 1;
+
+			const token = opts.bridgeToken ?? process.env.CLAUDE_SESSION_BRIDGE_TOKEN;
+			if (!token) {
+				throw new ClaudeSessionStageError(
+					"provision",
+					"bridge_token_missing",
+					"no bridge token: pass bridgeToken or set CLAUDE_SESSION_BRIDGE_TOKEN on the Harness host",
+				);
+			}
+			const bridgeUrl =
+				opts.bridgeUrl ?? (model.baseUrl?.startsWith("http") ? model.baseUrl : undefined) ?? DEFAULT_BRIDGE_URL;
+			assertBridgeUrlAllowed(bridgeUrl);
+			const bridge = new BridgeClient(bridgeUrl, token, opts.fetch, opts.signal);
+
+			const prompt = lastUserText(context);
+			if (!prompt.trim()) {
+				throw new ClaudeSessionStageError("provision", "empty_prompt", "the turn carries no user text to dispatch");
+			}
+			const correlationId = correlationIdFor(taskId);
+
+			// PROVISION — one dispatch per turn; the idempotency key makes a
+			// retried turn return its original dispatch instead of duplicating it.
+			const dispatch = await bridge.createDispatch({
+				contract_version: "1.0.0",
+				plugin_id: "muse-session-provider",
+				correlation_id: correlationId,
+				idempotency_key: `claude-session:${taskId}:turn-${turnNumber}`,
+				caller: { harness: "continuum" },
+				tool: "session.dispatch",
+				arguments: {
+					prompt,
+					tier: opts.tier ?? DEFAULT_TIER,
+					...(opts.tierReason ? { reason: opts.tierReason } : {}),
+					title: opts.title ?? `Continuum task ${taskId}`,
+					board_ref: `continuum:${taskId}`,
+				},
+			});
+			state.turnCount = turnNumber;
+			const dispatchId = dispatch.dispatch_id;
+
+			if (!state.binding) {
+				try {
+					await runStartTransaction(bridge, dispatchId, {
+						taskId,
+						correlationId,
+						provider: model.provider,
+						api: model.api,
+						options: opts,
+						state,
+					});
+				} catch (error) {
+					// A task that cannot bind must not be worked: cancel the dispatch
+					// so its seat stands down (review F-4). Best-effort — a dispatch
+					// that already reached a terminal state refuses the cancel.
+					await bridge.cancelDispatch(dispatchId, "start transaction failed").catch(() => undefined);
+					throw error;
+				}
+			}
+
+			const summary = await awaitDispatchCompletion(bridge, dispatchId, opts);
+			output.content = [{ type: "text", text: summary }];
+			stream.push({ type: "text_start", contentIndex: 0, partial: output });
+			stream.push({ type: "text_delta", contentIndex: 0, delta: summary, partial: output });
+			stream.push({ type: "text_end", contentIndex: 0, content: summary, partial: output });
+			finishStream(stream, output, "stop", startTime, undefined);
+		} catch (error) {
+			const result = await AIError.finalize(error, { api: model.api, signal: options?.signal });
+			failStream(stream, output, result, startTime, undefined);
+		}
+	})();
+	return stream;
+};

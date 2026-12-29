@@ -27,7 +27,8 @@
 		"fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
 	},
 	"dependencies": {
-		"xstate": "catalog:"
+		"xstate": "catalog:",
+		"nats": "^2.29.3"
 	},
 	"devDependencies": {
 		"@types/bun": "catalog:"

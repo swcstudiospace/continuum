@@ -327,6 +327,18 @@ export const streamDevin = createLazyProviderStream(
 	mod => mod.streamDevin,
 );
 
+/**
+ * Stream the Claude Session Provider with provider-owned timeout handling:
+ * a turn waits on a Muse seat at human speed (the start transaction's
+ * stage deadlines and the caller's abort govern), so the shared first-event
+ * / idle watchdogs must not race it.
+ */
+export const streamClaudeSession = createLazyProviderStream(
+	() => import("./claude-session"),
+	mod => mod.streamClaudeSession,
+	PROVIDER_HANDLED_STREAM_TIMEOUTS,
+);
+
 /** Stream the Antigravity CLI (`agy acp`) through the shared watchdog. */
 export const streamAntigravityCli = createLazyProviderStream(
 	() => import("./antigravity-cli"),
