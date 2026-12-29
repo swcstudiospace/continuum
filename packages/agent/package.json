@@ -3,19 +3,19 @@
   "name": "@oh-my-pi/pi-agent-core",
   "version": "19.8.15",
   "description": "General-purpose agent with transport abstraction, state management, and attachment support",
-  "homepage": "https://omp.sh",
+  "homepage": "https://github.com/swcstudiospace/continuum",
   "author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
   "contributors": [
     "Mario Zechner"
   ],
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/swcstudiospace/continuum.git",
     "directory": "packages/agent"
   },
   "bugs": {
-    "url": "https://github.com/can1357/oh-my-pi/issues"
+    "url": "https://github.com/swcstudiospace/continuum/issues"
   },
   "keywords": [
     "ai",

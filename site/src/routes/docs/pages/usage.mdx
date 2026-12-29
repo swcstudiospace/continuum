@@ -5,7 +5,7 @@ title: Speed, usage & cost
 lede: Tune response speed with service tiers, track plan limits and saved resets, rotate across accounts, and monitor spend.
 ---
 
-omp gives you direct controls over how fast providers serve requests, how subscription allowances are spent, and how much a session costs. Speed switches apply immediately for the current session; persistent tier settings, account rotation, and spend caps work both interactively and in automation.
+Continuum gives you direct controls over how fast providers serve requests, how subscription allowances are spent, and how much a session costs. Speed switches apply immediately for the current session; persistent tier settings, account rotation, and spend caps work both interactively and in automation.
 
 Common commands you can run right away:
 
@@ -18,8 +18,8 @@ Common commands you can run right away:
 From the shell:
 
 ```sh
-omp usage
-omp --warn-cost 5 --max-cost 15 "Refactor the test suite"
+continuum usage
+continuum --warn-cost 5 --max-cost 15 "Refactor the test suite"
 ```
 
 ## Change speed with `/fast`, `/ultrafast`, and `/slow`
@@ -32,7 +32,7 @@ Speed commands toggle provider service tiers for the current session without cha
 | `/ultrafast [on\|off]` | Requests the lowest-latency serving tier where advertised. Legacy `/fast ultra` also turns it on. | Supported OpenAI API preview and Codex/relay models |
 | `/slow [on\|off\|status]` | Trades latency for lower cost or extended availability. | OpenAI & Google (`flex` tier: cheaper, slower); Anthropic subscriptions (continues at low priority after hitting the session limit when Anthropic offers it) |
 
-If an OpenAI/Codex account serving a turn rejects a faster tier, omp retries that turn at standard speed instead of failing.
+If an OpenAI/Codex account serving a turn rejects a faster tier, Continuum retries that turn at standard speed instead of failing.
 
 ### Service tiers in plain words
 
@@ -58,27 +58,27 @@ tier:
   advisor: none       # keep advisor calls on standard speed
 ```
 
-For a single launch on OpenAI models, pass `--service-tier <value>` (for example `omp --service-tier flex`).
+For a single launch on OpenAI models, pass `--service-tier <value>` (for example `continuum --service-tier flex`).
 
 ### Anthropic slow mode
 
-On a Claude subscription, `/slow on` sets `providers.anthropic.slowMode: auto`. When your session hits its 5-hour limit and Anthropic offers a low-priority lane, omp switches to it automatically after any short wrap-up allowance. Your weekly limit still applies, and responses may pause while waiting for spare capacity. Run `/slow off` to return to standard behavior.
+On a Claude subscription, `/slow on` sets `providers.anthropic.slowMode: auto`. When your session hits its 5-hour limit and Anthropic offers a low-priority lane, Continuum switches to it automatically after any short wrap-up allowance. Your weekly limit still applies, and responses may pause while waiting for spare capacity. Run `/slow off` to return to standard behavior.
 
 ## Check usage limits and history
 
 Inside a session, run `/usage` (or `/usage show`) to view live quota windows, remaining allowances, plan tiers, and reset countdowns across your authenticated accounts (such as Claude 5-hour/weekly/extra-usage meters, ChatGPT/Codex 5-hour/weekly/Spark meters, Kiro monthly/bonus/add-on credits, ClinePass windows, GitHub Copilot, and LiteLLM).
 
-From the shell, `omp usage` prints the same breakdown with extra reporting options:
+From the shell, `continuum usage` prints the same breakdown with extra reporting options:
 
 ```sh
-omp usage                         # live breakdown across all providers
-omp usage --provider anthropic    # filter to one provider
-omp usage --redact                # shorten emails/IDs for sharing screenshots
-omp usage --json                  # machine-readable output
-omp usage --history --days 30     # recorded hourly usage-limit snapshots
-omp usage clients --days 30       # per-machine / per-app token burn (broker/gateway)
-omp usage accounts                # OAuth identity keys for account pools (no tokens)
-omp usage invalidate              # clear cached usage reports
+continuum usage                         # live breakdown across all providers
+continuum usage --provider anthropic    # filter to one provider
+continuum usage --redact                # shorten emails/IDs for sharing screenshots
+continuum usage --json                  # machine-readable output
+continuum usage --history --days 30     # recorded hourly usage-limit snapshots
+continuum usage clients --days 30       # per-machine / per-app token burn (broker/gateway)
+continuum usage accounts                # OAuth identity keys for account pools (no tokens)
+continuum usage invalidate              # clear cached usage reports
 ```
 
 > **Note:** Usage reporting depends on what each provider exposes. Providers that do not publish quota numbers, such as pay-as-you-go API keys, do not appear in `/usage`.
@@ -88,13 +88,13 @@ omp usage invalidate              # clear cached usage reports
 When your ChatGPT (Codex) or Claude subscription has saved rate-limit reset credits, list or redeem them from either a session or the shell:
 
 ```sh
-omp usage reset                # list saved resets with each account's <provider>/<id>
-omp usage reset codex/3        # spend one saved reset on account 3
+continuum usage reset                # list saved resets with each account's <provider>/<id>
+continuum usage reset codex/3        # spend one saved reset on account 3
 ```
 
 Inside a session, run `/usage reset` to open a picker, or `/usage reset <provider>/active` to spend a reset on the active account.
 
-You can also let omp redeem saved resets automatically when an account is blocked for a long wait, or salvage credits about to expire. Codex (`codexResets.*`) and Claude (`claudeResets.*`) are configured independently, and each window (`autoRedeem5h`, `autoRedeemWeekly`, plus `claudeResets.autoRedeemFable`) defaults to `unset`:
+You can also let Continuum redeem saved resets automatically when an account is blocked for a long wait, or salvage credits about to expire. Codex (`codexResets.*`) and Claude (`claudeResets.*`) are configured independently, and each window (`autoRedeem5h`, `autoRedeemWeekly`, plus `claudeResets.autoRedeemFable`) defaults to `unset`:
 
 - `unset` — asks interactively before spending; never spends in headless runs.
 - `yes` — spends eligible resets automatically without asking.
@@ -104,7 +104,7 @@ You can also let omp redeem saved resets automatically when an account is blocke
 
 If you hold multiple subscriptions, organizations, or workspaces on the same provider—for example a personal Claude Max account and a Team seat, or two ChatGPT workspaces—run `/login <provider>` again and sign in to each one.
 
-omp automatically:
+Continuum automatically:
 
 - routes models that require a specific plan (such as Codex `-spark` models on Pro) to an eligible account;
 - spreads load across accounts by remaining allowance; and
@@ -119,7 +119,7 @@ retry:
   usageReservePolicy: confirm   # confirm | auto | fail-closed
 ```
 
-When you want specific subagents to use only a subset of your OAuth accounts, list their identity keys (from `omp usage accounts`) in `task.agentAccountPools`:
+When you want specific subagents to use only a subset of your OAuth accounts, list their identity keys (from `continuum usage accounts`) in `task.agentAccountPools`:
 
 ```yaml
 task:
@@ -133,20 +133,20 @@ A pooled provider uses only the listed accounts for that agent and never falls b
 
 ## Track and cap cost
 
-omp tracks token usage and measured cost across the main session and its subagents:
+Continuum tracks token usage and measured cost across the main session and its subagents:
 
 - **Status line:** the built-in `cost` segment displays running session spend (included in the default status-line presets; see [Themes & status line](/docs/themes) to customize segments).
 - **Agent Hub (`Alt+A`):** shows per-subagent tokens, requests, active time, and measured cost.
-- **Local stats dashboard:** run `/stats` inside a session (or `omp stats` from the shell) to open a local web dashboard summarizing token usage and cost across your saved sessions.
+- **Local stats dashboard:** run `/stats` inside a session (or `continuum stats` from the shell) to open a local web dashboard summarizing token usage and cost across your saved sessions.
 - **Spend caps:** pass `--warn-cost <usd>` to warn once when total session spend (subagents included) reaches a threshold, and `--max-cost <usd>` to stop sending new model requests once the cap is reached (requests already in flight finish; `--print` mode exits with code `3`).
 
 ```sh
-omp --print --warn-cost 2 --max-cost 5 "Update the API client and run tests"
+continuum --print --warn-cost 2 --max-cost 5 "Update the API client and run tests"
 ```
 
 ### Prompt caching and cache warming
 
-Prompt caching lowers both latency and token cost on long sessions. Two settings control how omp manages cache lifetime on supported providers (Anthropic, Bedrock, OpenRouter, OpenAI):
+Prompt caching lowers both latency and token cost on long sessions. Two settings control how Continuum manages cache lifetime on supported providers (Anthropic, Bedrock, OpenRouter, OpenAI):
 
 - `providers.cacheRetention` (`auto` default, `short`, `long`, `none`): `auto` uses the provider default (1 hour for Anthropic OAuth subscriptions, 5 minutes for API keys); `long` requests longer TTL where supported; `none` disables prompt caching.
 - `providers.cacheWarming` (`idle` default, `streaming`, `off`): refreshes a warm prompt prefix shortly before it expires so multi-step tool runs or brief pauses do not pay full cache-write cost again. Set to `off` if you never want background keepalive requests between turns.
@@ -178,9 +178,9 @@ Prompt caching lowers both latency and token cost on long sessions. Two settings
 | Symptom | Fix |
 |---|---|
 | `Fast mode is unavailable for the current model.` | The active model or provider route does not support priority/fast serving (for example Claude on Bedrock or Vertex). Switch models or run at standard speed. |
-| `/usage` omits a provider you are signed in to | That provider does not expose a quota API (such as standard pay-as-you-go API keys). Run `omp usage invalidate` if a supported provider shows stale numbers. |
+| `/usage` omits a provider you are signed in to | That provider does not expose a quota API (such as standard pay-as-you-go API keys). Run `continuum usage invalidate` if a supported provider shows stale numbers. |
 | Cost shows `$0` for a model | Subscription plans marked **included** or custom models without pricing metadata do not report per-token USD charges. |
-| `omp --max-cost` finishes slightly above the cap | Requests already in flight when the limit is crossed are allowed to complete before omp stops sending new requests. |
+| `continuum --max-cost` finishes slightly above the cap | Requests already in flight when the limit is crossed are allowed to complete before Continuum stops sending new requests. |
 
 ## Related
 

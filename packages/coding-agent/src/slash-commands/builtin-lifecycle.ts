@@ -1002,7 +1002,7 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 	{
 		name: "restart",
 		icon: "restart",
-		description: "Restart omp with the same launch flags, resuming this session and its running subagents",
+		description: "Restart Continuum with the same launch flags, resuming this session and its running subagents",
 		handleTui: clearThen(ctx => ctx.restart()),
 	},
 ];

@@ -1,6 +1,8 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-catalog
 
-Model catalog for [omp](https://github.com/can1357/oh-my-pi): bundled model database, provider discovery, model identity, classification, and equivalence.
+Model catalog for [Continuum](https://github.com/swcstudiospace/continuum): bundled model database, provider discovery, model identity, classification, and equivalence.
 
 ## What's inside
 
@@ -32,8 +34,14 @@ Model- or provider-conditional policy (identity, effort ladders, wire quirks, mo
 
 ## Install
 
-```sh
-bun add @oh-my-pi/pi-catalog
+Continuum does not publish to npm: `@oh-my-pi/pi-catalog` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+
+```json
+{
+	"dependencies": {
+		"@oh-my-pi/pi-catalog": "catalog:"
+	}
+}
 ```
 
 Ships TypeScript source directly (no build step); requires Bun ≥ 1.4.4.
@@ -56,11 +64,15 @@ Timestamps are Unix milliseconds; omitted timestamps use the current time for sc
 
 `ModelCost.timeBased` is optional typed metadata (`TimeBasedCost`): `offPeakMultiplier`, `peakWindows` (UTC `weekdays`, Sunday = 0, and start-inclusive/end-exclusive `startMinute`/`endMinute`), and optional `effectiveRates`. Each effective rate is a complete `TokenCost` with an `effectiveFrom` Unix-millisecond timestamp and optional `longContext` tier, replacing the base card from that instant. A schedule with no peak windows at a 1x off-peak multiplier has no recurring tariff, only dated rate cards: `cost-patch`/`cost-fallback` `effective-rates` compile to one, so a row built before a scheduled price change still prices later requests at the new card.
 
-Pass the request-start timestamp when estimating request usage, then preserve the resulting monetary amounts rather than repricing history at display time. OMP does this using the assistant message timestamp; it is an estimation convention, not a claim about server billing across boundaries. Prefer monetary costs reported by a provider when available.
+Pass the request-start timestamp when estimating request usage, then preserve the resulting monetary amounts rather than repricing history at display time. Continuum does this using the assistant message timestamp; it is an estimation convention, not a claim about server billing across boundaries. Prefer monetary costs reported by a provider when available.
 
 Schedules are materialized from the [`time-based-cost` KDL axis](src/compat/rules/README.md#time-based-pricing); this does not add a `timeBased` input field to the coding agent's `models.yml`. See [user-facing pricing behavior](../../docs/models.md#usage-costs-and-time-based-pricing) for DeepSeek rates, dates, and footer indicators.
 
 ## References
 
-- [Monorepo README](https://github.com/can1357/oh-my-pi#readme)
+- [Monorepo README](https://github.com/swcstudiospace/continuum#readme)
 - [CHANGELOG](./CHANGELOG.md)
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

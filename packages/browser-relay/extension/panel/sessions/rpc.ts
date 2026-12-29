@@ -271,7 +271,7 @@ export class RpcPanelSession implements PanelSession {
 			this.#rpcState?.sessionName ||
 			this.#info.title ||
 			this.#info.cwd.split(/[\\/]/).filter(Boolean).at(-1) ||
-			"omp"
+			"Continuum"
 		);
 	}
 
@@ -832,7 +832,7 @@ export class RpcPanelSession implements PanelSession {
 	#endExited(exited: NonNullable<RpcSessionInfo["exited"]>): void {
 		const tail = exited.stderr.trim().split("\n").slice(-3).join("\n");
 		const code = exited.code === null ? "a signal" : `code ${exited.code}`;
-		this.#end(tail ? `omp exited with ${code}: ${tail}` : `omp exited with ${code}`);
+		this.#end(tail ? `Continuum exited with ${code}: ${tail}` : `Continuum exited with ${code}`);
 	}
 
 	#end(reason: string): void {

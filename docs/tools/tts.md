@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # tts
 
 > Generate a speech audio file from text using the speech model role and write it to `output_path`.

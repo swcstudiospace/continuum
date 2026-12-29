@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # edit
 
 > Applies source edits. The default [sloppy mode](#sloppy-mode-default) uses `@@:open path` and raw `@@:find` / `@@:rep` pairs.

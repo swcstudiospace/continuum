@@ -25,10 +25,10 @@ export default class Render extends Command {
 	};
 
 	static examples = [
-		"omp render",
-		"omp render 01a0285c --plain",
-		"omp render ~/.omp/agent/sessions/--work-pi--/big.jsonl -q -t --repaint 5",
-		"omp render -w 200 > thread.ansi",
+		"continuum render",
+		"continuum render 01a0285c --plain",
+		"continuum render ~/.omp/agent/sessions/--work-pi--/big.jsonl -q -t --repaint 5",
+		"continuum render -w 200 > thread.ansi",
 	];
 
 	async run(): Promise<void> {

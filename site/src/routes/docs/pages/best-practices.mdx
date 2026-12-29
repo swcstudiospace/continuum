@@ -5,7 +5,7 @@ title: Best practices
 lede: Write prompts that land on the first pass, verify changes reliably, and keep long sessions sharp.
 ---
 
-Good results with omp come less from clever wording and more from giving clear constraints, a real verification step, and clean context. These habits save turns on both small fixes and multi-file refactors.
+Good results with Continuum come less from clever wording and more from giving clear constraints, a real verification step, and clean context. These habits save turns on both small fixes and multi-file refactors.
 
 ## Write prompts with four parts
 
@@ -26,13 +26,13 @@ Constraints: keep the public fetchWithRetry signature unchanged and do not add d
 Done when: a new test covers both delta-seconds and HTTP-date Retry-After headers and `bun test test/http/client.test.ts` passes.
 ```
 
-You do not need to paste file contents — pointing omp to the right area and stating what must not change is enough.
+You do not need to paste file contents — pointing Continuum to the right area and stating what must not change is enough.
 
 ## Plan before large changes
 
 Use [Plan mode](/docs/plan) (`/plan` or `Alt+Shift+P`) whenever a task touches several files, alters a schema or API, or has multiple valid designs.
 
-In Plan mode, omp inspects the repository without editing files and writes a concrete plan for you to review. Catching a wrong assumption in a 20-line plan takes seconds; unwinding edits across ten files takes minutes. Once you approve the plan, omp implements it step by step.
+In Plan mode, Continuum inspects the repository without editing files and writes a concrete plan for you to review. Catching a wrong assumption in a 20-line plan takes seconds; unwinding edits across ten files takes minutes. Once you approve the plan, Continuum implements it step by step.
 
 For tasks that benefit from a stronger planner and a faster implementer, enable [Prewalk](/docs/prewalk) to pair your `plan` model with your everyday coding model automatically.
 
@@ -51,13 +51,13 @@ Keep context files concise. Every line in `AGENTS.md` is sent on every turn:
 
 ## Verify every change
 
-Never stop at "looks right." Give omp a fast, local check to run — a focused unit test, typecheck, or linter target — rather than the entire test suite on every edit.
+Never stop at "looks right." Give Continuum a fast, local check to run — a focused unit test, typecheck, or linter target — rather than the entire test suite on every edit.
 
 Before wrapping up a change:
 
 - Open `/git` to read the split diff and stage hunks, or run `/review` for an automated review of your local diff or a pull request.
-- Run `/commit` when you are working in a tree alongside your own edits or other tools: it stages and commits only the changes omp and its subagents made.
-- If a check fails, let omp read the failure output and fix the root cause instead of patching around symptoms.
+- Run `/commit` when you are working in a tree alongside your own edits or other tools: it stages and commits only the changes Continuum and its subagents made.
+- If a check fails, let Continuum read the failure output and fix the root cause instead of patching around symptoms.
 
 See [Code review](/docs/review) and [Commits & git](/docs/commit).
 
@@ -66,7 +66,7 @@ See [Code review](/docs/review) and [Commits & git](/docs/commit).
 Keep your main session focused on one thread of work and offload side tracks:
 
 - **Quick side question without cluttering context:** use `/btw` (or start a message with `?`) for an answer that stays outside your main transcript, or `/tan` for a short exploratory tangent.
-- **Parallel independent work:** ask omp to fan out independent investigations or edits across [Subagents](/docs/subagents) (for example, auditing three packages in parallel). Press `Alt+A` to open Agent Hub, watch progress, or steer a worker.
+- **Parallel independent work:** ask Continuum to fan out independent investigations or edits across [Subagents](/docs/subagents) (for example, auditing three packages in parallel). Press `Alt+A` to open Agent Hub, watch progress, or steer a worker.
 - **Objective, unattended iteration:** use [Goals & loops](/docs/goal) (`/goal` or `/loop --until <command>`) when you have an automated pass/fail command such as a test suite or benchmark.
 - **Continuous second-opinion review:** enable [Advisor](/docs/advisor) on sensitive refactors so a second model flags gaps while you work.
 

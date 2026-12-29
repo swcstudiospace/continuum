@@ -18,7 +18,7 @@ import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, formatDuration } from "@oh-my-pi/pi-utils";
 import { keyLabel } from "../../../keys/hints";
 import {
 	collapseCommand,
@@ -133,7 +133,7 @@ defineRolePainter("col", "omp.app.ps", (node, cx): Block => {
 	const last = model.lastRefresh();
 
 	const header = (title: string): string => {
-		const left = ` ${pen.bold("omp ps")} ${pen.dim("·")} ${title}`;
+		const left = ` ${pen.bold(`${CLI_NAME} ps`)} ${pen.dim("·")} ${title}`;
 		const right = pen.dim(last ? `updated ${formatDuration(now - last)} ago` : "updating…");
 		const pad = Math.max(1, width - visibleWidth(left) - visibleWidth(right) - 1);
 		return truncate(`${left}${" ".repeat(pad)}${right}`, width);

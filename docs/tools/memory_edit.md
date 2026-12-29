@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # memory_edit
 
 > Update, forget, or invalidate Mnemopi long-term memories by id.

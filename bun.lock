@@ -88,6 +88,7 @@
       "version": "19.8.15",
       "bin": {
         "omp": "src/cli.ts",
+        "continuum": "src/cli.ts",
       },
       "dependencies": {
         "@babel/parser": "catalog:",

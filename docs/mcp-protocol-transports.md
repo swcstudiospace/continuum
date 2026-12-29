@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # MCP protocol and transport internals
 
 How coding-agent speaks MCP: which revision, where each protocol concern lives, and how the host reaches servers.

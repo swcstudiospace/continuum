@@ -24,10 +24,10 @@ export function NotFound({ standalone = false }: { standalone?: boolean }) {
 			)}
 			<ul>
 				<li>
-					<Link to="/docs/quickstart">Quickstart</Link> to install omp and run your first task.
+					<Link to="/docs/quickstart">Quickstart</Link> to install Continuum and run your first task.
 				</li>
 				<li>
-					<Link to="/docs/settings">Settings</Link> to change how omp works.
+					<Link to="/docs/settings">Settings</Link> to change how Continuum works.
 				</li>
 				<li>
 					<Link to="/docs/slash">Slash commands</Link> for commands you can use during a session.

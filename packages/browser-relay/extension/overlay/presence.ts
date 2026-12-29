@@ -3,7 +3,7 @@
  * needs-input tag, the group pill for a conversation's other tabs, and the toast for a Stop that went nowhere.
  */
 import type { OverlayEvent, TabActivity } from "../messages";
-import { el, icon, ompMark, skipMotion, svg } from "./dom";
+import { continuumMark, el, icon, skipMotion, svg } from "./dom";
 import type { Point } from "./motion";
 import { each } from "@oh-my-pi/pi-continuum/unfold";
 
@@ -24,7 +24,7 @@ const LABEL_EXIT_MS = 150;
 const LABEL_ENTER_DELAY_MS = 210;
 const LABEL_ENTER_MS = 250;
 
-const STOP_FAILED = "Stop didn’t reach omp — open the panel";
+const STOP_FAILED = "Stop didn’t reach Continuum — open the panel";
 
 function button(className: string, label: string, ...children: (Node | string)[]): HTMLButtonElement {
 	const node = el("button", className, ...children);
@@ -95,14 +95,14 @@ export class Presence {
 		});
 		const stopGlyph = el("span", "stop-glyph");
 		stopGlyph.setAttribute("aria-hidden", "true");
-		this.#stop = button("stop", "Stop omp", stopGlyph, this.#stopText);
+		this.#stop = button("stop", "Stop Continuum", stopGlyph, this.#stopText);
 		this.#stop.addEventListener("click", () => this.#pressStop());
 		this.#live.append(this.#liveText);
 		this.#tag.setAttribute("role", "group");
-		this.#tag.setAttribute("aria-label", "omp");
+		this.#tag.setAttribute("aria-label", "Continuum");
 		this.#tag.append(
-			ompMark(),
-			el("span", "tag-label", el("span", "tag-title", "omp is working"), this.#live),
+			continuumMark(),
+			el("span", "tag-label", el("span", "tag-title", "Continuum is working"), this.#live),
 			this.#move,
 			this.#openButton(),
 			this.#stop,
@@ -111,10 +111,10 @@ export class Presence {
 		const dot = el("span", "dot");
 		dot.setAttribute("aria-hidden", "true");
 		this.#ask.setAttribute("role", "group");
-		this.#ask.setAttribute("aria-label", "omp");
-		this.#ask.append(dot, "omp needs you", this.#openButton());
+		this.#ask.setAttribute("aria-label", "Continuum");
+		this.#ask.append(dot, "Continuum needs you", this.#openButton());
 
-		const open = button("", "Open omp", panelIcon(), el("span", "tip", "Open omp"));
+		const open = button("", "Open Continuum", panelIcon(), el("span", "tip", "Open Continuum"));
 		open.addEventListener("click", () => this.#emit("open"));
 		const dismiss = button("", "Dismiss", icon(svg("path", { d: "M4 4l8 8M12 4l-8 8" })), el("span", "tip", "Dismiss"));
 		dismiss.addEventListener("click", () => {
@@ -125,7 +125,7 @@ export class Presence {
 		const rule = el("span", "rule");
 		rule.setAttribute("aria-hidden", "true");
 		this.#pill.setAttribute("role", "group");
-		this.#pill.setAttribute("aria-label", "omp");
+		this.#pill.setAttribute("aria-label", "Continuum");
 		this.#pill.append(this.#pillLead, this.#pillText, rule, open, dismiss);
 
 		this.#toast.setAttribute("role", "status");
@@ -188,7 +188,7 @@ export class Presence {
 	}
 
 	#openButton(): HTMLButtonElement {
-		const open = button("open", "Open omp", "Open omp");
+		const open = button("open", "Open Continuum", "Open Continuum");
 		open.addEventListener("click", () => this.#emit("open"));
 		return open;
 	}
@@ -210,11 +210,11 @@ export class Presence {
 		const pill = !main && activity.state !== "idle" && activity.session !== this.#dismissed;
 		this.#pill.classList.toggle("on", pill);
 		if (pill) {
-			const lead = working ? ompMark() : el("span", "dot");
+			const lead = working ? continuumMark() : el("span", "dot");
 			lead.setAttribute("aria-hidden", "true");
 			this.#pillLead.classList.toggle("on", !working);
 			this.#pillLead.replaceChildren(lead);
-			this.#pillText.textContent = working ? "omp is working in this group" : "omp needs you in this group";
+			this.#pillText.textContent = working ? "Continuum is working in this group" : "Continuum needs you in this group";
 		}
 	}
 
@@ -252,7 +252,7 @@ export class Presence {
 		this.#moveTip.textContent = label;
 	}
 
-	/** Swap the live verb after “omp is working”, resizing the tag smoothly around it. */
+	/** Swap the live verb after “Continuum is working”, resizing the tag smoothly around it. */
 	#setLabel(label: string | undefined, animate: boolean): void {
 		if (label === this.#label) return;
 		this.#label = label;

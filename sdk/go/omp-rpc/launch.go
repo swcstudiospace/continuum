@@ -5,14 +5,14 @@ import (
 	"strings"
 )
 
-// LaunchOptions are typed startup flags for `omp --mode rpc`, matching the
+// LaunchOptions are typed startup flags for `continuum --mode rpc`, matching the
 // Python client's keyword options. Command builds the server command for
 // Start; set its Dir, Env, and Stderr there. Empty fields pass no flag.
 //
 //	cmd := omprpc.LaunchOptions{SessionID: hostID, NoSkills: true}.Command()
 //	client, err := omprpc.Start(ctx, cmd)
 type LaunchOptions struct {
-	// Executable is the program to run; "omp" when empty.
+	// Executable is the program to run; "continuum" when empty.
 	Executable string
 	// Provider is --provider.
 	Provider string
@@ -53,7 +53,7 @@ type LaunchOptions struct {
 func (o LaunchOptions) Command() *exec.Cmd {
 	program := o.Executable
 	if program == "" {
-		program = "omp"
+		program = "continuum"
 	}
 	args := []string{"--mode", "rpc"}
 	for _, flag := range []struct{ name, value string }{

@@ -3,8 +3,8 @@
 	"name": "@oh-my-pi/pi-continuum",
 	"version": "19.8.15",
 	"description": "Graph Phase Continuum: loop-free control flow, the Wanda tool gate and the Cosmo graph for omp",
-	"homepage": "https://omp.sh",
-	"license": "MIT",
+	"homepage": "https://github.com/swcstudiospace/continuum",
+	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/swcstudiospace/continuum.git",

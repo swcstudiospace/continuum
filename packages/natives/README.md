@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-natives
 
 Native Rust functionality via N-API.
@@ -124,8 +126,9 @@ bun run check
 
 ## Architecture
 
-`@oh-my-pi/pi-natives` publishes a small core package plus generated
-platform-specific optional dependency packages:
+The release pipeline packages `@oh-my-pi/pi-natives` as a small core package plus
+generated platform-specific optional dependency packages (the releases on npm are
+upstream Oh My Pi's):
 
 ```
 crates/natives/       # Rust source (workspace member)
@@ -148,3 +151,7 @@ and `package.json`. Release publishing generates one leaf package per supported
 `optionalDependencies`, so package managers install only the host platform's
 native addon. x64 addons are built for the x86-64-v2 floor; hot
 paths pick AVX2 and newer extensions at runtime through CPU-feature detection.
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

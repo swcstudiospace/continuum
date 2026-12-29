@@ -79,7 +79,7 @@ function watchInputWait(command: string, settings: Settings, session: PtySession
 		release = holdBlockedStatus({ state: "blocked", kind: "question", msg: `Console: ${command}` });
 		if (Date.now() - lastInput < USER_PRESENT_MS || cfgPtyNotify.get(settings) === "off") return;
 		notifyTerminal({
-			title: "omp",
+			title: "Continuum",
 			body: "Console waiting for input",
 			type: "console",
 			urgency: "normal",

@@ -10,7 +10,7 @@ import { styledText } from "./layout";
 
 /** `orbit` is a ring with a dot circling it natively; here an arc travelling around the cell. */
 const SPINNER_STYLES: Readonly<Record<string, readonly string[]>> = {
-	braille: ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"],
+	braille: ["⠣", "⠋", "⠙", "⠜", "⡔", "⣄", "⣠", "⢢"],
 	starburst: ["✶", "✸", "✹", "✺", "✹", "✸"],
 	orbit: ["◜", "◠", "◝", "◞", "◡", "◟"],
 };

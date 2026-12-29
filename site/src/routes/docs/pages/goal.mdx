@@ -1,17 +1,17 @@
 ---
-group: Using omp
+group: Using Continuum
 slug: goal
 title: Goals & loops
-lede: Let omp work across multiple turns toward an objective, repeat a prompt on a schedule or condition, or hill-climb a measured metric.
+lede: Let Continuum work across multiple turns toward an objective, repeat a prompt on a schedule or condition, or hill-climb a measured metric.
 ---
 
-Most tasks fit in one turn or a short back-and-forth. When work requires many iterations—a repository-wide migration, a repeated check until a command passes, or optimizing a metric—use one of omp's autonomy loops instead of re-prompting by hand.
+Most tasks fit in one turn or a short back-and-forth. When work requires many iterations—a repository-wide migration, a repeated check until a command passes, or optimizing a metric—use one of Continuum's autonomy loops instead of re-prompting by hand.
 
 ## Choose the right autonomy loop
 
 | You want to… | Use | How it decides to stop |
 | --- | --- | --- |
-| Complete a multi-step engineering objective with a clear finish line | `/goal` or `/guided-goal` | omp verifies every deliverable and completes, hits your token budget, or you pause/drop it |
+| Complete a multi-step engineering objective with a clear finish line | `/goal` or `/guided-goal` | Continuum verifies every deliverable and completes, hits your token budget, or you pause/drop it |
 | Repeat one prompt for a count, a duration, or while/until a shell command passes | `/loop` | Count or duration runs out, `--until`/`--while` condition triggers, or you run `/loop` again |
 | Build an eval for an LLM flow and improve it on held-out test cases | `/ratchet` | The gate reports plateau or done, or you stop it |
 | Optimize code against a repeatable `./autoresearch.sh` benchmark metric | `/autoresearch` | Segment iteration cap (`max_iterations`), `/autoresearch off`, or a turn that logs no new run |
@@ -20,14 +20,14 @@ If you only want to send a single prompt later (for example, after a rate-limit 
 
 ## Goal mode (`/goal` and `/guided-goal`)
 
-Goal mode keeps omp working turn after turn toward a durable objective stored in the session. State the deliverables, verification checks, and boundaries up front, then add a token budget as a guardrail:
+Goal mode keeps Continuum working turn after turn toward a durable objective stored in the session. State the deliverables, verification checks, and boundaries up front, then add a token budget as a guardrail:
 
 ```text
 /goal Migrate the importer to streaming. Update every caller and user-facing doc, keep error behavior unchanged, and finish only after importer tests and typecheck pass.
 /goal budget 200000
 ```
 
-You can also start in goal mode from the shell with `omp --goal "<objective>"`, or run bare `/goal` in a session to open a multiline editor.
+You can also start in goal mode from the shell with `continuum --goal "<objective>"`, or run bare `/goal` in a session to open a multiline editor.
 
 If the finish line is still fuzzy, start with `/guided-goal`:
 
@@ -39,7 +39,7 @@ If the finish line is still fuzzy, start with `/guided-goal`:
 
 ### Steer, inspect, and stop a goal
 
-While a goal is active, omp pauses briefly after each productive turn and then continues automatically. Typing in the composer, attaching an image, or pressing `Escape` takes control before the next turn starts. You can steer at any time with an ordinary message.
+While a goal is active, Continuum pauses briefly after each productive turn and then continues automatically. Typing in the composer, attaching an image, or pressing `Escape` takes control before the next turn starts. You can steer at any time with an ordinary message.
 
 | Command | What it does |
 | --- | --- |
@@ -56,11 +56,11 @@ Pressing `Escape` during an active goal turn interrupts that turn and saves the 
 
 ### Token budgets and completion
 
-> **Warning:** A token budget is a safety guardrail, not a definition of success. When usage reaches the cap, status changes to `budget-limited` and omp sends one wrap-up turn summarizing progress and remaining work. Never treat `budget-limited`, a wrap-up reply, or an error as completion.
+> **Warning:** A token budget is a safety guardrail, not a definition of success. When usage reaches the cap, status changes to `budget-limited` and Continuum sends one wrap-up turn summarizing progress and remaining work. Never treat `budget-limited`, a wrap-up reply, or an error as completion.
 
 Goal mode has no token cap by default. In `/goal budget <N>`, `N` is the **total** budget for the goal, not extra tokens added to the remaining balance. Accounting counts input, output, and cache-write tokens (cache-read tokens are excluded), and an in-flight turn can cross the exact number before stopping. To continue a `budget-limited` goal, set a higher total with `/goal budget <N>` or remove the cap with `/goal budget off`.
 
-When omp verifies every deliverable and finishes, you see **Goal mode completed** and automatic continuation stops. Compaction preserves the active goal. Reopening a persisted session from a cold start restores a previously active goal as **paused** so it never resumes unattended.
+When Continuum verifies every deliverable and finishes, you see **Goal mode completed** and automatic continuation stops. Compaction preserves the active goal. Reopening a persisted session from a cold start restores a previously active goal as **paused** so it never resumes unattended.
 
 ### Goal settings
 
@@ -97,7 +97,7 @@ Only the exit code matters (stdout is ignored):
 
 - Exit `0`: condition is true—`--until` stops the loop as satisfied; `--while` runs the next iteration.
 - Exit `1`: condition is false—`--until` runs the next iteration; `--while` stops the loop cleanly.
-- Any other exit code (such as `2` or `127`) or a timeout: omp treats the condition command itself as broken, disables Loop, and reports the error instead of pretending work succeeded.
+- Any other exit code (such as `2` or `127`) or a timeout: Continuum treats the condition command itself as broken, disables Loop, and reports the error instead of pretending work succeeded.
 
 Condition commands run in an isolated shell session so `cd` inside a check cannot move your session's working directory.
 
@@ -124,16 +124,16 @@ Condition commands run in an isolated shell session so `cd` inside a check canno
 
 How a ratchet run works:
 
-1. omp reads your code and sends one clarifying form covering the flow, input source, goal, editable paths, and stop rule.
+1. Continuum reads your code and sends one clarifying form covering the flow, input source, goal, editable paths, and stop rule.
 2. You explicitly approve three checkpoints: inputs, grader, and plan.
-3. omp iterates one change per round inside the approved paths, letting an analyzer inspect training cases only while the gate evaluates held-out test cases. Changes that do not win on held-out cases are rejected.
+3. Continuum iterates one change per round inside the approved paths, letting an analyzer inspect training cases only while the gate evaluates held-out test cases. Changes that do not win on held-out cases are rejected.
 4. The loop stops when the gate reports plateau or done, or when you interrupt with `Escape`.
 
 `/ratchet` requires the `eval` and `task` tools to be active. Building and approving a new ratchet flow requires an interactive session; headless sessions can only continue a flow whose approvals are already current.
 
 ## Optimize a benchmark metric with `/autoresearch`
 
-`/autoresearch` turns the session into a benchmark-driven optimization loop. omp writes a `./autoresearch.sh` script that exits `0` and prints `METRIC <name>=<value>`, runs it, logs the metric, edits code, and repeats.
+`/autoresearch` turns the session into a benchmark-driven optimization loop. Continuum writes a `./autoresearch.sh` script that exits `0` and prints `METRIC <name>=<value>`, runs it, logs the metric, edits code, and repeats.
 
 ```text
 /autoresearch Reduce p95 query latency in src/search.ts
@@ -164,7 +164,7 @@ Sending any prompt pauses the loop for that turn without turning autoresearch of
 
 | Symptom | Fix |
 | --- | --- |
-| Goal shows **paused** after `Escape` or reopening omp | Review partial changes, then run `/goal resume`. |
+| Goal shows **paused** after `Escape` or reopening Continuum | Review partial changes, then run `/goal resume`. |
 | Goal shows **budget-limited** | Run `/goal show`, then raise the total cap with `/goal budget <N>` or run `/goal budget off`. |
 | Active goal stopped auto-continuing | Clear any unsent draft or image in the composer, or send a normal message to resume. |
 | Loop is still repeating but its status badge disappeared | Plan, Prewalk, Goal, and Vibe take display priority in the mode segment. Type `/loop` in autocomplete to inspect its state, or run `/loop` to stop it. |
@@ -175,6 +175,6 @@ Sending any prompt pauses the loop for that turn without turning autoresearch of
 ## Related
 
 - [Plan mode](/docs/plan): review and approve an approach before autonomous implementation.
-- [Using omp](/docs/using): steering, queueing, and interrupting active turns.
+- [Using Continuum](/docs/using): steering, queueing, and interrupting active turns.
 - [Vibe mode](/docs/vibe): direct a team of parallel persistent worker sessions.
-- [Tool approvals](/docs/approvals): control what omp can run on its own while looping.
+- [Tool approvals](/docs/approvals): control what Continuum can run on its own while looping.

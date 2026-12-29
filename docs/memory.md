@@ -1,6 +1,8 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Autonomous Memory
 
-omp supports five memory modes. Memory is disabled by default; select one backend via `/settings` or `config.yml`:
+Continuum supports five memory modes. Memory is disabled by default; select one backend via `/settings` or `config.yml`:
 
 | `memory.backend` | Storage and behavior                                                                               | Guide                                                   |
 | ---------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |

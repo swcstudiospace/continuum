@@ -46,7 +46,7 @@ import { resolvePluginStdioPaths } from "./substitute-plugin-root";
 import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "omp-plugins";
-const DISPLAY_NAME = "OMP Extension Packages";
+const DISPLAY_NAME = "Continuum Extension Packages";
 const DESCRIPTION =
 	"Sub-discovery (skills, hooks, tools, commands, rules, prompts, .mcp.json) inside extension packages";
 const PRIORITY = 90;

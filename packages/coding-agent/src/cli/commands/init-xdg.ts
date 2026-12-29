@@ -2,8 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
-
-const APP_NAME = "omp";
+import { STORAGE_NAME } from "@oh-my-pi/pi-utils";
 
 export async function initXdg(): Promise<void> {
 	if (process.platform !== "linux" && process.platform !== "darwin") {
@@ -15,7 +14,11 @@ export async function initXdg(): Promise<void> {
 	const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local/state");
 	const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
 
-	const dirs = [path.join(dataHome, APP_NAME), path.join(stateHome, APP_NAME), path.join(cacheHome, APP_NAME)];
+	const dirs = [
+		path.join(dataHome, STORAGE_NAME),
+		path.join(stateHome, STORAGE_NAME),
+		path.join(cacheHome, STORAGE_NAME),
+	];
 
 	await eachAsync(dirs, async dir => {
 		await fs.mkdir(dir, { recursive: true });
@@ -24,5 +27,5 @@ export async function initXdg(): Promise<void> {
 
 	console.log("\nXDG directories initialized.");
 	console.log("Ensure XDG_DATA_HOME, XDG_STATE_HOME, and XDG_CACHE_HOME");
-	console.log("are set in your shell profile for omp to use them.");
+	console.log("are set in your shell profile for Continuum to use them.");
 }

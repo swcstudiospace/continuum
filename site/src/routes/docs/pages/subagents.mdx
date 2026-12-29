@@ -5,7 +5,7 @@ title: Subagents
 lede: Split a job across parallel agents, watch them work, and steer or stop each one without leaving your session.
 ---
 
-A subagent is a separate omp session that your main agent starts for one assignment. It has its own context window, its own model, and its own transcript. When it finishes, its result comes back to the main agent, which integrates the work.
+A subagent is a separate Continuum session that your main agent starts for one assignment. It has its own context window, its own model, and its own transcript. When it finishes, its result comes back to the main agent, which integrates the work.
 
 Use subagents when a job splits into pieces that do not depend on each other: research in three parts of a codebase, edits in separate packages, or a review that should not share the author's context. Keep small or strictly sequential work in the main session. If you want the main session to do nothing but coordinate, use [Vibe mode](/docs/vibe) instead.
 
@@ -50,7 +50,7 @@ Type `^` in the prompt, pick a model, and finish the sentence:
 Have ^ review this change while you keep fixing the tests.
 ```
 
-Typing `^` opens a model picker and inserts the model you choose as a chip. omp runs a general-purpose subagent on that model.
+Typing `^` opens a model picker and inserts the model you choose as a chip. Continuum runs a general-purpose subagent on that model.
 
 ## Watch and steer subagents
 
@@ -141,7 +141,7 @@ For stronger separation, let subagents work in isolated copies of the repository
 1. Open `/settings`, go to the **Tasks** tab, and turn on **Allow Isolated Subagents** (`task.isolation.enabled`).
 2. Ask for it: "Run the three implementation subagents isolated."
 
-Isolation is per task. The main agent marks each task that should get its own copy; the rest stay in the shared checkout. When an isolated subagent succeeds, omp applies its changes back to your checkout.
+Isolation is per task. The main agent marks each task that should get its own copy; the rest stay in the shared checkout. When an isolated subagent succeeds, Continuum applies its changes back to your checkout.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -177,7 +177,7 @@ Every subagent is a separate model session, so parallel work multiplies requests
 | Setting | Default | What it does |
 |---|---|---|
 | `task.maxConcurrency` | `32` | How many subagents run at once. Extra ones queue. `0` is unlimited. |
-| `task.softRequestBudget` | `200` | Requests a subagent may make before omp asks it to wrap up. At 1.5 times the budget, omp stops it and takes its partial findings. `0` disables the guard. `scout` and `sonic` are capped at 100. |
+| `task.softRequestBudget` | `200` | Requests a subagent may make before Continuum asks it to wrap up. At 1.5 times the budget, Continuum stops it and takes its partial findings. `0` disables the guard. `scout` and `sonic` are capped at 100. |
 | `task.maxRuntimeMs` | `0` | Wall-clock limit per subagent in milliseconds. `0` means no limit. |
 | `task.agentIdleTtlMs` | `420000` | How long an idle subagent stays in memory before it is parked (7 minutes). `0` turns the timer off; `task.maxIdleAgents` still applies. |
 | `task.maxIdleAgents` | `16` | How many finished subagents stay in memory at once. Past this, the ones idle longest are parked right away, before their idle timer runs out. `0` removes the limit. |
@@ -186,11 +186,11 @@ Every subagent is a separate model session, so parallel work multiplies requests
 
 A subagent has no prompt to ask you on, so it does not stop for per-call approval. Scope each assignment, and prefer a read-only agent such as `scout` for research. See [Tool approvals](/docs/approvals).
 
-## Work with agents in other omp sessions
+## Work with agents in other Continuum sessions
 
-omp sessions running on the same machine can find each other. Your agent can read another session's agent output and send it a message, for example to ask the session working on the API what it changed.
+Continuum sessions running on the same machine can find each other. Your agent can read another session's agent output and send it a message, for example to ask the session working on the API what it changed.
 
-Type `@` in the prompt to reference a live omp session in the same project. Type `@chat:` to include sessions from other projects, which are labeled with their folder.
+Type `@` in the prompt to reference a live Continuum session in the same project. Type `@chat:` to include sessions from other projects, which are labeled with their folder.
 
 This is on by default. To turn it off, set `task.crossInstance` to `false` (`/settings`, **Tasks** tab, **Cross-Instance Agent Messaging**).
 
@@ -231,7 +231,7 @@ Choices you make in `/agents` are saved in your settings and win over the file's
 
 | Symptom | Fix |
 |---|---|
-| omp does the work itself instead of delegating. | Ask explicitly ("use three subagents, one per package"), or set `task.eager` to `preferred` or `always`. |
+| Continuum does the work itself instead of delegating. | Ask explicitly ("use three subagents, one per package"), or set `task.eager` to `preferred` or `always`. |
 | A named agent is unknown. | Open `/agents`. Check the exact, case-sensitive name and that the agent is enabled. Press `Ctrl+R` after editing a file. |
 | A subagent stays queued. | Running agents have reached `task.maxConcurrency`, or the provider is rate-limiting. Wait, or reduce the number of agents. |
 | A subagent cannot start its own subagents. | `task.maxRecursionDepth` is `1` by default. Set it to `2` or higher. |

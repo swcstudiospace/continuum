@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # learn
 
 > Capture a reusable lesson into long-term memory and optionally create or update a managed skill.

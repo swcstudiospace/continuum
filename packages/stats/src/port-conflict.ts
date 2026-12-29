@@ -22,7 +22,15 @@ import {
 const STATS_PROBE_TIMEOUT_MS = 3_000;
 const PROCESS_EXIT_POLL_MS = 50;
 const PROCESS_EXIT_POLLS = 10;
-const STATS_RUNTIME_IMAGES: Record<string, true> = { bun: true, node: true, omp: true, "omp-stats": true };
+/** `omp` images are kept so an upstream or pre-rename dashboard is still recognized. */
+const STATS_RUNTIME_IMAGES: Record<string, true> = {
+	bun: true,
+	node: true,
+	continuum: true,
+	"continuum-stats": true,
+	omp: true,
+	"omp-stats": true,
+};
 
 interface PortHolder {
 	pid: number;
@@ -285,11 +293,13 @@ async function reclaimStatsPort(port: number, probe: "replaceable" | "occupied")
 		.replace(/ \(deleted\)$/, "");
 	const normalizedCommand = holder.commandLine.toLowerCase().replaceAll("\\", "/");
 	const hasStatsIdentity =
+		normalizedImage === "continuum-stats" ||
 		normalizedImage === "omp-stats" ||
-		/(?:^|[/"'\s])omp-stats(?:\.exe)?(?:["'\s]|$)/.test(normalizedCommand) ||
+		/(?:^|[/"'\s])(?:continuum|omp)-stats(?:\.exe)?(?:["'\s]|$)/.test(normalizedCommand) ||
 		/\/packages\/stats\/src\/index\.ts(?:["'\s]|$)/.test(normalizedCommand) ||
-		(normalizedImage === "omp" && /(?:^|\s)stats(?:\s|$)/.test(normalizedCommand)) ||
-		/(?:^|\/)omp(?:\.exe)?["'\s]+stats(?:["'\s]|$)/.test(normalizedCommand);
+		((normalizedImage === "continuum" || normalizedImage === "omp") &&
+			/(?:^|\s)stats(?:\s|$)/.test(normalizedCommand)) ||
+		/(?:^|\/)(?:continuum|omp)(?:\.exe)?["'\s]+stats(?:["'\s]|$)/.test(normalizedCommand);
 	const hasDashboardIdentity = probe === "replaceable";
 	if (!STATS_RUNTIME_IMAGES[normalizedImage] || (!hasStatsIdentity && !hasDashboardIdentity)) {
 		logger.debug("Stats dashboard port held by an unidentified process", { port, holder });

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # `/tree` Command Reference
 
 `/tree` opens the interactive **Session Tree** navigator. It lets you jump to any entry in the current session file and continue from that point.

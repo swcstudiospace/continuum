@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- The standalone dashboard command is now `continuum-stats` (was `omp-stats`).
+
+### Changed
+
+- The dashboard shows the Continuum name, mark and colours.
+
 ## [19.8.15] - 2026-12-27
 
 ### Fixed

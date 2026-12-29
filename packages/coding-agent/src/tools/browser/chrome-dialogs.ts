@@ -77,7 +77,7 @@ export async function answerChromeDialog(
 		if (!dialog) {
 			const open = dialogs.map(entry => `${entry.id} (${entry.kind})`).join(", ");
 			throw new ToolError(
-				`No browser popup ${id} is open over omp's tabs${open ? `; open: ${open}` : ""}. browser.chromeDialogs() lists them.`,
+				`No browser popup ${id} is open over Continuum's tabs${open ? `; open: ${open}` : ""}. browser.chromeDialogs() lists them.`,
 			);
 		}
 		const wanted = buttonKey(button);
@@ -115,7 +115,7 @@ async function withAccessibility<T>(
 	return await sources.withAx(async ax => {
 		if (!ax.granted) {
 			throw new ToolError(
-				`${helper} reads the browser's popups through macOS Accessibility, which this omp process is not allowed: grant its terminal (or omp) access in System Settings › Privacy & Security › Accessibility.`,
+				`${helper} reads the browser's popups through macOS Accessibility, which this Continuum process is not allowed: grant its terminal (or Continuum) access in System Settings › Privacy & Security › Accessibility.`,
 			);
 		}
 		return await use(ax);

@@ -2,7 +2,7 @@ import { MDXProvider } from "@mdx-js/react";
 import type { MDXComponents } from "mdx/types";
 import type { ComponentType } from "react";
 import { Link } from "react-router-dom";
-import { truncateDescription } from "../../seo";
+import { docsTitle, truncateDescription } from "../../seo";
 import { Seo } from "../Seo";
 import { PageHeader } from "./PageHeader";
 import { Prose } from "./Prose";
@@ -49,7 +49,7 @@ export function defineMdxPage(Body: ComponentType, meta: MdxMeta): DocsPageCompo
 		return (
 			<>
 				<Seo
-					title={meta.slug === "" ? "Docs — omp" : `${meta.title} — omp docs`}
+					title={docsTitle(meta.slug, meta.title)}
 					description={truncateDescription(meta.description ?? meta.lede ?? "") || undefined}
 					path={meta.slug === "" ? "/docs" : `/docs/${meta.slug}`}
 				/>

@@ -9,8 +9,8 @@ function galleryFileChanges(extraRoutes: readonly string[] = []) {
 	const changes = new FileChanges();
 	changes.add({
 		path: "src/config.ts",
-		before: 'export const name = "omp";\nexport const retries = 3;\nexport const verbose = false;\n',
-		after: 'export const name = "omp";\nexport const retries = 5;\nexport const verbose = false;\n',
+		before: 'export const name = "continuum";\nexport const retries = 3;\nexport const verbose = false;\n',
+		after: 'export const name = "continuum";\nexport const retries = 5;\nexport const verbose = false;\n',
 	});
 	changes.add({ path: "src/generated/routes.ts", before: null, after: 'export const routes = ["/", "/login"];\n' });
 	changes.add({

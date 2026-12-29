@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/omptype
 
 Fast, ArkType-compatible schema validation for JavaScript and TypeScript.
@@ -6,13 +8,17 @@ keeping construction cheap without giving up hot-path validation speed.
 
 ## Installation
 
-```sh
-npm install @oh-my-pi/omptype
-# or
-bun add @oh-my-pi/omptype
+Continuum does not publish to npm: `@oh-my-pi/omptype` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+
+```json
+{
+	"dependencies": {
+		"@oh-my-pi/omptype": "catalog:"
+	}
+}
 ```
 
-Runs on Node 20+ (published as compiled ESM with bundled type declarations)
+Runs on Node 20+ (builds to compiled ESM with bundled type declarations)
 and Bun 1.4.4+ (which resolves the TypeScript source directly via the `bun`
 export condition). No runtime dependencies.
 
@@ -159,4 +165,4 @@ measurements.
 
 ## License
 
-MIT
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

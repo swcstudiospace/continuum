@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Provider compat reference: OpenAI compat flags, reasoning levels, and tool handling
 
 Reference for four subsystems of `packages/ai` (with type definitions in `packages/catalog`):

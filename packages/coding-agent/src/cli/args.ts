@@ -2,7 +2,7 @@
  * CLI argument parsing and validation
  */
 import * as path from "node:path";
-import { $env, APP_NAME } from "@oh-my-pi/pi-utils";
+import { $env, CLI_NAME } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import type { MotionMode } from "../config/motion-presets";
 import type { ServiceTierOpenAISettingValue } from "../config/service-tier";
@@ -373,7 +373,7 @@ const writeStderr: Write = text => {
 
 function writeUsageError(write: Write, message: string): void {
 	write(`${chalk.red(`Error: ${message}`)}\n`);
-	write(`Run \`${APP_NAME} --help\` for available flags.\n`);
+	write(`Run \`${CLI_NAME} --help\` for available flags.\n`);
 }
 
 /** Write an error listing the unrecognized flags; `true` when there were any (caller exits non-zero). */

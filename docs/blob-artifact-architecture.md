@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Blob and artifact storage architecture
 
 This document describes how coding-agent stores large/binary payloads outside session JSONL, how truncated tool output is persisted, and how internal URLs (`local://N.log` spills, `agent://`) resolve back to stored data.
@@ -167,7 +169,7 @@ Failure behavior:
 - with no session available: throws `No session - local:// unavailable`,
 - a missing spill reads like any missing `local://` file: `Local file not found: local://<id>.log`.
 
-Old sessions' `artifact://N` links are not migrated and no longer resolve. `omp stats` still recognizes `artifact://N` reads recorded in old sessions.
+Old sessions' `artifact://N` links are not migrated and no longer resolve. `continuum stats` still recognizes `artifact://N` reads recorded in old sessions.
 
 ### `agent://<id>`
 

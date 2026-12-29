@@ -5,7 +5,7 @@ title: Models & roles
 lede: Pick models, adjust thinking effort, save presets, route work through built-in roles, and configure fallback chains.
 ---
 
-omp separates **which model runs a request** from **how a task behaves**:
+Continuum separates **which model runs a request** from **how a task behaves**:
 
 - A **model** is a concrete `provider/model-id`, such as `anthropic/claude-opus-5-5` or `openai-codex/gpt-6.1-sol`.
 - A **role** is a named routing slot—such as `default`, `smol`, or `slow`—that resolves to a model. Features and subagents point at roles, so changing a role updates everything that uses it.
@@ -13,17 +13,17 @@ omp separates **which model runs a request** from **how a task behaves**:
 
 Subagents layer behavior, instructions, and tool limits on top of roles; see [Subagents](/docs/subagents) for configuring specialists.
 
-You do not need to configure roles to start. Once a provider is authenticated, omp picks usable models automatically for unassigned built-in roles. Pin a role when you want predictable quality, latency, cost, or provider routing.
+You do not need to configure roles to start. Once a provider is authenticated, Continuum picks usable models automatically for unassigned built-in roles. Pin a role when you want predictable quality, latency, cost, or provider routing.
 
 ## Quick actions
 
 | Action | In a session | From the shell |
 |---|---|---|
 | Open the model hub (models, roles, cycle order, fallbacks) | `/model` or `Alt+M` | — |
-| Switch model for this session only | `/switch <model>` or `Alt+P` | `omp --model <selector>` |
+| Switch model for this session only | `/switch <model>` or `Alt+P` | `continuum --model <selector>` |
 | Cycle through your role models | `Ctrl+P` / `Shift+Ctrl+P` | — |
-| Change thinking effort | `/effort <level>` or `Shift+Tab` | `omp --thinking <level>` |
-| Switch a saved model preset | `/modelpreset switch <name>` | `omp --preset <name>` |
+| Change thinking effort | `/effort <level>` or `Shift+Tab` | `continuum --thinking <level>` |
+| Switch a saved model preset | `/modelpreset switch <name>` | `continuum --preset <name>` |
 
 ## Switch models in a session
 
@@ -49,7 +49,7 @@ If a model supports an opt-in larger context window, toggle it for the session w
 
 ## Set thinking effort
 
-For reasoning-capable models, set how much thinking budget omp requests with `/effort` or cycle through available levels with `Shift+Tab`:
+For reasoning-capable models, set how much thinking budget Continuum requests with `/effort` or cycle through available levels with `Shift+Tab`:
 
 ```text
 /effort high
@@ -57,13 +57,13 @@ For reasoning-capable models, set how much thinking budget omp requests with `/e
 /effort
 ```
 
-Running `/effort` with no argument opens the thinking selector in the TUI (or prints the active level and available options). Ordinary levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`. If you pick a depth a model does not support, omp snaps it to the nearest level that model accepts.
+Running `/effort` with no argument opens the thinking selector in the TUI (or prints the active level and available options). Ordinary levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`. If you pick a depth a model does not support, Continuum snaps it to the nearest level that model accepts.
 
-On supported Codex models, use `/effort persistent` or `omp --model openai-codex/gpt-6.3-astra:persistent` for long-running tasks. Persistent asks the agent to follow work through to a verified result. The main agent gets time reminders and a task deadline (by default 24 hours, renewed after 12 hours of work). This does not extend a hard timeout or override a stop request. Neither `max` nor `auto` selects Persistent.
+On supported Codex models, use `/effort persistent` or `continuum --model openai-codex/gpt-6.3-astra:persistent` for long-running tasks. Persistent asks the agent to follow work through to a verified result. The main agent gets time reminders and a task deadline (by default 24 hours, renewed after 12 hours of work). This does not extend a hard timeout or override a stop request. Neither `max` nor `auto` selects Persistent.
 
 You can also set effort per launch or pin it to a role:
 
-- Launch flag: `omp --thinking xhigh`
+- Launch flag: `continuum --thinking xhigh`
 - Config default: `defaultThinkingLevel` (default `high`)
 - Role or selector suffix: `openai-codex/gpt-6.1-sol:xhigh`
 
@@ -71,7 +71,7 @@ To hide thinking blocks in the transcript without turning reasoning off, pass `-
 
 ## Assign built-in roles
 
-Open `/model` (or press `Alt+M`) and open **Roles** to view both your explicit assignments and omp's automatic selections.
+Open `/model` (or press `Alt+M`) and open **Roles** to view both your explicit assignments and Continuum's automatic selections.
 
 1. Select a role.
 2. Pick a model from the available catalog (locked providers start `/login`).
@@ -161,14 +161,14 @@ Switch presets in a session (or run `/modelpreset` with no arguments to pick fro
 To launch one session on a preset without modifying your saved config, pass `--preset`:
 
 ```sh
-omp --preset deep "Audit the migration script"
+continuum --preset deep "Audit the migration script"
 ```
 
 Preset names must start with a letter and contain only letters, digits, `-`, or `_`. `/modelpreset save` writes to global `~/.omp/agent/config.yml` under `modelPresets`; project configs may also define presets for that repository.
 
 ## Configure retry fallback chains
 
-Role assignments pick your preferred model. **Retry fallback chains** tell omp which model to try next when a request fails or hits a quota limit.
+Role assignments pick your preferred model. **Retry fallback chains** tell Continuum which model to try next when a request fails or hits a quota limit.
 
 Configure them in `/model` under **Roles** (add fallback rows under a role, or pick **New fallback**), or in `~/.omp/agent/config.yml`:
 
@@ -195,7 +195,7 @@ Entries are tried from top to bottom; entries without valid credentials or catal
 | `provider/*` | Protects any model from that provider. | Keeps the failing model ID and tries it on the named provider. |
 | `provider/prefix/*` | Protects IDs under that provider-side prefix. | Re-prefixes the bare model ID (for example `google/gemini-4-neon` to `openrouter/google/gemini-4-neon`). |
 
-By default, omp switches on any provider error (`retry.fallbackOn: any`) and returns to the primary model once its cooldown expires (`retry.fallbackRevertPolicy: cooldown-expiry`). If you want omp to switch before hitting a hard subscription cap, enable `retry.usageAwareFallback: true` (see [Speed, usage & cost](/docs/usage#rotate-across-multiple-accounts)).
+By default, Continuum switches on any provider error (`retry.fallbackOn: any`) and returns to the primary model once its cooldown expires (`retry.fallbackRevertPolicy: cooldown-expiry`). If you want Continuum to switch before hitting a hard subscription cap, enable `retry.usageAwareFallback: true` (see [Speed, usage & cost](/docs/usage#rotate-across-multiple-accounts)).
 
 ## Settings
 
@@ -227,7 +227,7 @@ By default, omp switches on any provider error (`retry.fallbackOn: any`) and ret
 | `Ctrl+P` says only one role model is available | Open `/model` → **Roles** and make sure at least two roles in `cycleOrder` resolve to authenticated models. |
 | A role resolves to the same model as `default` | Unassigned roles often inherit `default` automatically. Pin the role explicitly in `/model` → **Roles** if you want a separate model. |
 | A fallback chain never triggers | Confirm `retry.modelFallback` is `true`, check `retry.fallbackOn`, verify the key matches the active role or `provider/model-id`, and confirm the fallback provider has valid credentials. |
-| `Unknown model` when switching or launching | Run `omp models find <name>` to see exact available `provider/model-id` selectors, or `omp models refresh` for newly released models. |
+| `Unknown model` when switching or launching | Run `continuum models find <name>` to see exact available `provider/model-id` selectors, or `continuum models refresh` for newly released models. |
 | Image inspection reports no vision model | Assign `modelRoles.vision` to a model that supports image input; assigning a text-only model does not enable vision. |
 | Role changes disappear in another repository | Check `modelRoleStorage`. With `project`, assignments saved to `.omp/config.yml` apply only inside that repo. |
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # `/handoff` generation pipeline
 
 This document describes how the coding-agent implements `/handoff`: trigger path, oneshot generation, in-session compaction commit, persistence, and UI behavior.
@@ -22,7 +24,7 @@ Does not cover:
 - [`src/slash-commands/builtin-registry.ts`](../packages/coding-agent/src/slash-commands/builtin-registry.ts)
 - [`src/modes/controllers/command-controller.ts`](../packages/coding-agent/src/modes/controllers/command-controller.ts)
 - [`src/modes/controllers/input-controller.ts`](../packages/coding-agent/src/modes/controllers/input-controller.ts)
-- [`src/session/session-handoff.ts`](../packages/coding-agent/src/session/session-handoff.ts)
+- [`src/session/compaction/handoff.ts`](../packages/coding-agent/src/session/compaction/handoff.ts)
 - [`src/session/session-maintenance.ts`](../packages/coding-agent/src/session/session-maintenance.ts)
 - [`src/session/agent-session.ts`](../packages/coding-agent/src/session/agent-session.ts)
 - [`packages/agent/src/compaction/compaction.ts`](../packages/agent/src/compaction/compaction.ts)

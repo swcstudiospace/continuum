@@ -6,7 +6,7 @@
 #   natives-builder — Rust + Bun → pi_natives.linux-<arch>.node
 #   wheel-builder   — omp_rpc Python wheel
 #   pi-base         — python + bun + rustup launcher + natives + omp_rpc
-#                     + /usr/local/bin/omp shim
+#                     + /usr/local/bin/continuum shim
 #   pi-runtime      — pi-base + pi source + bun install      (DEFAULT, runnable)
 #
 # Build:
@@ -15,7 +15,7 @@
 #
 # Run:
 #     docker run --rm oh-my-pi/pi:dev --help
-#     docker run --rm -it -v "$PWD":/work oh-my-pi/pi:dev cli    # interactive omp
+#     docker run --rm -it -v "$PWD":/work oh-my-pi/pi:dev cli    # interactive continuum
 #
 # Consume as a base in another Dockerfile:
 #     ARG PI_BASE=oh-my-pi/pi:dev
@@ -124,7 +124,7 @@ COPY sdk/python/omp-rpc /src
 RUN python -m build --wheel --outdir /out
 
 ############################
-# 3) pi-base — python + bun + rustup + natives + omp_rpc + omp shim
+# 3) pi-base — python + bun + rustup + natives + omp_rpc + continuum shim
 #
 # Sharable runtime base. Derived images (pi-runtime below, downstream images)
 # extend this and overlay their own source tree. Default PI_ROOT=/work/pi is
@@ -180,10 +180,10 @@ COPY --from=natives-builder /out/natives-seed/ /opt/pi-natives-seed/
 COPY --from=wheel-builder /out/*.whl /tmp/wheels/
 RUN pip install /tmp/wheels/omp_rpc-*.whl && rm -rf /tmp/wheels
 
-# Legal payload for the OMP license and the native addon installed above.
-COPY LICENSE packages/natives/THIRD-PARTY-NOTICES.txt /usr/share/doc/omp/
+# Legal payload: the Continuum license, upstream notices and the native addon installed above.
+COPY LICENSE NOTICE packages/natives/THIRD-PARTY-NOTICES.txt /usr/share/doc/continuum/
 
-# `omp` shim — runs the coding-agent CLI against $PI_ROOT via Bun. Derived
+# `continuum` shim — runs the coding-agent CLI against $PI_ROOT via Bun. Derived
 # images override PI_ROOT to point at wherever their pi source lives.
 RUN printf '%s\n' \
     '#!/usr/bin/env bash' \
@@ -194,8 +194,8 @@ RUN printf '%s\n' \
     '  exit 127' \
     'fi' \
     'exec bun "$PI_ROOT/packages/coding-agent/src/cli.ts" "$@"' \
-    > /usr/local/bin/omp \
-    && chmod +x /usr/local/bin/omp
+    > /usr/local/bin/continuum \
+    && chmod +x /usr/local/bin/continuum
 
 ############################
 # 4) pi-runtime — pi-base + pi source + bun install (DEFAULT)
@@ -231,5 +231,5 @@ COPY . /pi/
 RUN bun --cwd=packages/coding-agent run gen:export-viewer && \
     bun --cwd=packages/browser-relay run gen:embedded
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/omp"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/continuum"]
 CMD ["--help"]

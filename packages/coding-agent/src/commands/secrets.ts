@@ -7,7 +7,7 @@ import { SecretStoreError, UserSecretStore } from "../secrets/store";
 import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const USAGE =
-	"Use `omp secrets [list]`, `omp secrets add <name> [--stdin]`, `omp secrets rm <name>`, or `omp secrets rename <old> <new>`. Secret values are never accepted as arguments.";
+	"Use `continuum secrets [list]`, `continuum secrets add <name> [--stdin]`, `continuum secrets rm <name>`, or `continuum secrets rename <old> <new>`. Secret values are never accepted as arguments.";
 const UNENCRYPTED_NOTICE = "storage: agent.db (OS keychain unavailable)";
 
 async function readMaskedSecret(): Promise<string> {

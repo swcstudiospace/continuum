@@ -63,8 +63,8 @@ function formatCost(n: number, unpricedRequests = 0): string {
 }
 
 /**
- * Print the dashboard summary to the console. Shared by `omp stats --summary`
- * and the standalone `omp-stats --sync`.
+ * Print the dashboard summary to the console. Shared by `continuum stats --summary`
+ * and the standalone `continuum-stats --sync`.
  */
 export async function printStatsSummary(): Promise<void> {
 	const stats = await getDashboardStats();
@@ -112,7 +112,7 @@ export async function printStatsSummary(): Promise<void> {
 	console.log("");
 }
 
-/** Parsed arguments for the standalone `omp-stats` entry point. */
+/** Parsed arguments for the standalone `continuum-stats` entry point. */
 export interface StandaloneStatsArgs {
 	port: number;
 	host: string;
@@ -121,7 +121,7 @@ export interface StandaloneStatsArgs {
 	help: boolean;
 }
 
-/** Parse the standalone `omp-stats` arguments used by the production entry point. */
+/** Parse the standalone `continuum-stats` arguments used by the production entry point. */
 export function parseStandaloneStatsArgs(args: string[]): StandaloneStatsArgs {
 	const { values } = parseArgs({
 		args,
@@ -151,10 +151,10 @@ async function main(): Promise<void> {
 
 	if (values.help) {
 		console.log(`
-omp-stats - AI Usage Statistics Dashboard
+continuum-stats - AI Usage Statistics Dashboard
 
 Usage:
-  omp-stats [options]
+  continuum-stats [options]
 
 Options:
   -p, --port <port>  Port for the dashboard server (default: 3847)
@@ -164,10 +164,10 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  omp-stats              # Start dashboard server
-  omp-stats --json       # Print stats as JSON
-  omp-stats --host 0.0.0.0 # Explicitly expose on all IPv4 interfaces
-  omp-stats --sync       # Sync and show summary
+  continuum-stats              # Start dashboard server
+  continuum-stats --json       # Print stats as JSON
+  continuum-stats --host 0.0.0.0 # Explicitly expose on all IPv4 interfaces
+  continuum-stats --sync       # Sync and show summary
 `);
 		return;
 	}

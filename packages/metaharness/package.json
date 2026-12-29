@@ -4,15 +4,15 @@
   "name": "@oh-my-pi/pi-metaharness",
   "version": "0.0.1",
   "description": "Unified benchmark runners plus Harbor run storage, REST/SSE APIs, and a live web dashboard",
-  "homepage": "https://omp.sh",
+  "homepage": "https://github.com/swcstudiospace/continuum",
   "author": {
     "name": "Stencil Labs, Inc.",
     "url": "https://stencil.so"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/can1357/oh-my-pi.git",
+    "url": "git+https://github.com/swcstudiospace/continuum.git",
     "directory": "packages/metaharness"
   },
   "bin": {

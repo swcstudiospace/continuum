@@ -42,7 +42,7 @@ const kind = (params: BrowserParams, settings: Record<string, unknown>, env: Rec
 const ENGINE = { PI_BROWSER_WEBKIT_PATH: engineDir };
 const EMPTY = { PI_BROWSER_WEBKIT_PATH: emptyDir };
 
-describe("resolveBrowserKind with omp's WebKit host", () => {
+describe("resolveBrowserKind with Continuum's WebKit host", () => {
 	it.each<[string, BrowserParams, Record<string, unknown>, Record<string, string>, string]>([
 		// The env override is not a fallback chain: one that holds no host hides the setting.
 		[
@@ -117,7 +117,7 @@ describe("resolveBrowserKind with omp's WebKit host", () => {
 		expect(await kind(OPEN, { "browser.webkitPath": executable }, {})).toEqual(webkit);
 	});
 
-	it("keeps a subagent on omp's WebKit host even when the parent's relay and panes are enabled", async () => {
+	it("keeps a subagent on Continuum's WebKit host even when the parent's relay and panes are enabled", async () => {
 		const child = { ...session({ "browser.relay": true }), taskDepth: 1 };
 		const env = { ...ENGINE, PI_BROWSER_RELAY: "1", PI_BROWSER_TERN: "1", PI_BROWSER_CMUX: "1", ...PANE, ...CMUX };
 		expect(await resolveBrowserKind(OPEN, child, env)).toEqual({ kind: "webkit", path: executable });
@@ -158,7 +158,7 @@ describe("resolveBrowserKind with omp's WebKit host", () => {
 	it('fails a required app: "webkit" when the host is unavailable, never a quiet Chromium', async () => {
 		const required = { ...OPEN, app: "webkit" } as const;
 		for (const env of [EMPTY, { ...ENGINE, PI_BROWSER_WEBKIT: "0" }]) {
-			await expect(kind(required, {}, env)).rejects.toThrow(/app: "webkit" requires omp's WebKit engine/);
+			await expect(kind(required, {}, env)).rejects.toThrow(/app: "webkit" requires Continuum's WebKit engine/);
 		}
 	});
 

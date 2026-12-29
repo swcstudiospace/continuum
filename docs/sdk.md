@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # SDK
 
 The SDK is the in-process integration surface for `@oh-my-pi/pi-coding-agent`.
@@ -7,11 +9,21 @@ If you need cross-language/process isolation, use RPC mode instead.
 
 ## Installation
 
-```bash
-bun add @oh-my-pi/pi-coding-agent
+Continuum's SDK comes from a source checkout; the `@oh-my-pi/pi-coding-agent` package on npm is upstream Oh My Pi, not Continuum.
+
+```sh
+git clone https://github.com/swcstudiospace/continuum
+cd continuum
+bun setup      # workspaces, the native addon (needs Rust), and the `continuum` command
 ```
 
-Requires Bun 1.4.4 or newer. Before the first model-backed prompt, configure
+`bun setup` registers the package with `bun link`. In your own project, link it:
+
+```sh
+bun link @oh-my-pi/pi-coding-agent
+```
+
+Update with `git pull && bun setup` in the checkout. Requires Bun 1.4.4 or newer and the Rust toolchain in `rust-toolchain.toml`. Before the first model-backed prompt, configure
 credentials for a provider or run a keyless local provider; see
 [Providers](./providers.md). Session construction can succeed without an
 available model, but prompting cannot.
@@ -60,7 +72,7 @@ await session.dispose();
 
 ## Process shutdown
 
-Importing the SDK installs no signal or fatal-error handlers; the host owns its process lifecycle. OMP's registered cleanup still runs when the process exits. To run it earlier in an asynchronous shutdown, call `postmortem.cleanup()` from `@oh-my-pi/pi-utils` after disposing sessions.
+Importing the SDK installs no signal or fatal-error handlers; the host owns its process lifecycle. Continuum's registered cleanup still runs when the process exits. To run it earlier in an asynchronous shutdown, call `postmortem.cleanup()` from `@oh-my-pi/pi-utils` after disposing sessions.
 
 ## What `createAgentSession()` discovers by default
 

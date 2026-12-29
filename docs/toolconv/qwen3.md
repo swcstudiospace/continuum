@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Qwen3 tool-calling format (Hermes convention)
 
 Tool-calling convention of Alibaba's **Qwen3** family (`Qwen/Qwen3-*`: dense `0.6B–32B` and MoE `30B-A3B`/`235B-A22B`; same template line as `Qwen2.5-*` and `QwQ-32B`). It is the **Hermes** convention — the XML+JSON format originated by NousResearch's Hermes 2 Pro and adopted verbatim by Qwen, plus a long tail of community fine-tunes. The envelope is **ChatML**: every turn is `<|im_start|>{role}\n{body}<|im_end|>\n`. Available tools are advertised in the system turn inside a `<tools>…</tools>` block (one JSON spec per line); the model emits each call as a `<tool_call>\n{json}\n</tool_call>` block whose `arguments` is a **nested JSON object** (not a stringified JSON); tool results are fed back inside `<tool_response>…</tool_response>`. Hybrid reasoning is carried in `<think>…</think>`. The format ships in the model's own `chat_template`, so an inference server enables it with no extra template: vLLM uses `--enable-auto-tool-choice --tool-call-parser hermes` (pair with `--reasoning-parser deepseek_r1` for the thinking split); SGLang exposes the matching parsers (e.g. `--reasoning-parser qwen3`).
@@ -5,9 +7,9 @@ Tool-calling convention of Alibaba's **Qwen3** family (`Qwen/Qwen3-*`: dense `0.
 Verified against: Qwen's canonical function-calling guide (`qwen.readthedocs.io/en/latest/framework/function_call.html`, read in full incl. the Qwen-Agent + vLLM sections), the byte-exact `chat_template` field of `Qwen/Qwen3-8B`'s `tokenizer_config.json` (HF resolve-cache commit `b968826d9c46dd6066d109eabc6255188de91218`, rendered locally with Jinja2 for the raw streams below) and its `added_tokens_decoder` for token IDs, the NousResearch `Hermes-Function-Calling` README, and the vLLM tool-calling docs (`hermes` parser + Qwen models section).
 
 The template/tokenizer details below refer to the Qwen3-8B reference listed
-above, not every later Qwen deployment. OMP's owned converter does not execute
+above, not every later Qwen deployment. Continuum's owned converter does not execute
 that template or apply `enable_thinking`; see
-[omp / pi converter behavior](#omp--pi-converter-behavior) for the implemented
+[Continuum / pi converter behavior](#continuum--pi-converter-behavior) for the implemented
 request and scanner behavior.
 
 ## Special tokens
@@ -193,7 +195,7 @@ message.tool_calls = [
 ]
 ```
 
-## omp / pi converter behavior
+## Continuum / pi converter behavior
 
 The repository's `qwen3` dialect is an **owned in-band converter**. Select it
 with `tools.format: qwen3` in agent configuration or `PI_DIALECT=qwen3`.
@@ -206,7 +208,7 @@ tool catalog to the system prompt, removes native provider tools and tool
 choice, rewrites earlier calls/results as text, and scans streamed output back
 into canonical pi events. `hermes` remains a separate selectable dialect even
 though both emit the same basic JSON-in-`<tool_call>` convention (see
-[hermes.md](hermes.md)). OMP uses `packages/ai/src/dialect/prompt-template.md`,
+[hermes.md](hermes.md)). Continuum uses `packages/ai/src/dialect/prompt-template.md`,
 not the upstream Qwen template's byte-exact system preamble.
 
 The catalog's family-affinity helper maps model ids classified as `qwen` to
@@ -215,7 +217,7 @@ simple substring check. The default `tools.format: auto` uses that fallback
 only when the model has `supportsTools: false`; otherwise it keeps native
 tools. For a Coder endpoint requiring its native XML protocol, set
 `tools.format: native`, unset `PI_DIALECT`, and configure the serving endpoint's
-`qwen3_xml` parser. `qwen3_xml` is not an OMP-owned dialect or a valid
+`qwen3_xml` parser. `qwen3_xml` is not a Continuum-owned dialect or a valid
 `tools.format` value.
 
 There is a separate `QwenXmlInbandScanner` in
@@ -226,7 +228,7 @@ section closes. This is a recovery helper, not a selectable owned dialect.
 Automatic healer selection currently chooses Kimi, DSML, or thinking-only,
 not this mode.
 
-The omp renderer always writes a nested `arguments` object and renders
+The Continuum renderer always writes a nested `arguments` object and renders
 parallel calls newline-separated. Results become newline-delimited
 `<tool_response>` blocks inside the synthetic user history message. Results
 carry neither name nor id and have no success/error marker; images are retained
@@ -276,14 +278,14 @@ double dispatch.
 - **Reasoning models + stopword templates:** Qwen warns against ReAct-style stopword tool templates for Qwen3, since reasoning text may contain the stopwords and corrupt parsing — use this native Hermes template instead.
 - **Robustness:** the format is prompt/template-driven, so malformed output is possible
   (truncated JSON, missing `</tool_call>`, prose mixed into a call, or stringified
-  arguments). vLLM may fall back to content depending on its parser path; omp's
+  arguments). vLLM may fall back to content depending on its parser path; Continuum's
   owned scanner consumes recognized blocks; a block without a recoverable name
   produces no call, but an already-started partial call survives a later parse
   failure. Named / `required` tool choice can route
   through vLLM's structured-outputs backend when using vLLM native tools, but
   owned mode sends no native provider tool definition and therefore cannot rely
   on that backend.
-- **Version/scope:** this `hermes` template covers `Qwen3-*`, `Qwen2.5-*`, and `QwQ-32B`. It does **not** cover `Qwen3-Coder`, which uses a different XML scheme parsed by a serving engine's `qwen3_xml` parser. OMP has no `qwen3_xml` owned dialect; use `tools.format=native` and configure that parser at the endpoint.
+- **Version/scope:** this `hermes` template covers `Qwen3-*`, `Qwen2.5-*`, and `QwQ-32B`. It does **not** cover `Qwen3-Coder`, which uses a different XML scheme parsed by a serving engine's `qwen3_xml` parser. Continuum has no `qwen3_xml` owned dialect; use `tools.format=native` and configure that parser at the endpoint.
 
 ## Sources
 

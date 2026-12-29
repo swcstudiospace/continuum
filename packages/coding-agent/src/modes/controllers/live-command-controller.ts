@@ -446,7 +446,7 @@ export class LiveCommandController {
 		const mode = cfgLiveSleepPrevention.get(this.#ctx.settings);
 		if (mode === "off") return;
 		this.#powerAssertion = startPowerAssertion({
-			reason: "omp live call",
+			reason: "Continuum live call",
 			idle: true,
 			display: mode === "display",
 			system: false,

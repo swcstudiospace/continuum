@@ -9,15 +9,15 @@
 		"llm",
 		"models"
 	],
-	"homepage": "https://omp.sh",
+	"homepage": "https://github.com/swcstudiospace/continuum",
 	"bugs": {
-		"url": "https://github.com/can1357/oh-my-pi/issues"
+		"url": "https://github.com/swcstudiospace/continuum/issues"
 	},
-	"license": "MIT",
+	"license": "AGPL-3.0-only",
 	"author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/can1357/oh-my-pi.git",
+		"url": "git+https://github.com/swcstudiospace/continuum.git",
 		"directory": "packages/catalog"
 	},
 	"files": [

@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # grep
 
 > Grep file contents with a regex across files, directories, globs, and internal URLs.

@@ -43,7 +43,7 @@ import { BROKER_CALLBACK_PORT_ENV, resolveCallbackPort } from "@oh-my-pi/pi-ai/r
 import { authPolicyFor, providerDeviceBound } from "@oh-my-pi/pi-catalog/compat/auth";
 import {
 	$which,
-	APP_NAME,
+	CLI_NAME,
 	getAgentDbPath,
 	getConfigRootDir,
 	getProjectDir,
@@ -244,7 +244,9 @@ async function runServe(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 
 async function runLogin(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	if (flags.via && !flags.provider) {
-		throw new Error("Usage: omp auth-broker login <provider> --via=user@host (provider required for remote login)");
+		throw new Error(
+			"Usage: continuum auth-broker login <provider> --via=user@host (provider required for remote login)",
+		);
 	}
 	if (flags.via && flags.extensions?.length) {
 		throw new Error(
@@ -321,7 +323,7 @@ export function remoteLoginSshArgs(provider: string, via: string, noExtensions =
 		"-o",
 		"ExitOnForwardFailure=yes",
 		via,
-		`env ${BROKER_CALLBACK_PORT_ENV}=${port} ${APP_NAME} auth-broker login ${provider}${noExtensions ? " --no-extensions" : ""}`,
+		`env ${BROKER_CALLBACK_PORT_ENV}=${port} ${CLI_NAME} auth-broker login ${provider}${noExtensions ? " --no-extensions" : ""}`,
 	];
 }
 
@@ -485,7 +487,7 @@ async function loadImportPlan(
 		if (!provider) {
 			skipped.push({
 				file,
-				reason: `cannot determine omp provider from type=${json.type ?? "?"} (pass --provider to override)`,
+				reason: `cannot determine Continuum provider from type=${json.type ?? "?"} (pass --provider to override)`,
 			});
 			return;
 		}
@@ -531,7 +533,9 @@ function describeImportEntry(entry: ImportPlanEntry): string {
 async function runImport(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	const target = flags.source;
 	if (!target) {
-		throw new Error("Usage: omp auth-broker import <file|dir> [--provider=<id>] [--include-disabled] [--dry-run]");
+		throw new Error(
+			"Usage: continuum auth-broker import <file|dir> [--provider=<id>] [--include-disabled] [--dry-run]",
+		);
 	}
 	const resolvedTarget = path.resolve(target.startsWith("~") ? target.replace(/^~/, os.homedir()) : target);
 	const { entries, skipped } = await loadImportPlan(resolvedTarget, flags.provider, flags.includeDisabled === true);
@@ -664,7 +668,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 	}
 	if (flags.fromLocal !== true) {
 		throw new Error(
-			"`omp auth-broker migrate` requires an explicit source. Pass `--from-local` to migrate from the local SQLite store and env vars.",
+			"`continuum auth-broker migrate` requires an explicit source. Pass `--from-local` to migrate from the local SQLite store and env vars.",
 		);
 	}
 
@@ -834,7 +838,7 @@ async function runStatus(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 		} else {
 			const skew =
 				health.version !== undefined && health.version !== VERSION
-					? ` ${chalk.yellow(`differs from this omp (${VERSION})`)}`
+					? ` ${chalk.yellow(`differs from this Continuum (${VERSION})`)}`
 					: "";
 			process.stdout.write(`${chalk.green("OK")} ${cfg.url} (version=${health.version ?? "unknown"})${skew}\n`);
 		}

@@ -15,7 +15,7 @@ export const OMP_SECURITY_WORKFLOW_VERSION = "1.0.0";
 export function createNativeSecurityProducer(): SecurityProducer {
 	return {
 		kind: "omp-native",
-		name: "OMP Native Security",
+		name: "Continuum Native Security",
 		version: OMP_SECURITY_WORKFLOW_VERSION,
 	};
 }

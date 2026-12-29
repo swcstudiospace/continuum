@@ -66,7 +66,7 @@ function renderContextGaugeState(state: GalleryFixtureState, width: number): rea
 /** Prompt-cache lifecycle per gallery state; `error` shows the ways it is not cached. */
 const PROMPT_CACHE_CASES: Record<GalleryFixtureState, readonly { status: PromptCacheStatus; note: string }[]> = {
 	streaming: [
-		{ status: GALLERY_PROMPT_CACHE.warm, note: "cached — omp refreshes it before the 5m tier lapses" },
+		{ status: GALLERY_PROMPT_CACHE.warm, note: "cached — Continuum refreshes it before the 5m tier lapses" },
 		{ status: GALLERY_PROMPT_CACHE.persistentHit, note: "untracked lifetime — the last reply read the cache" },
 	],
 	progress: [{ status: GALLERY_PROMPT_CACHE.likelyWarm, note: "likely cached — read off a reopened session" }],

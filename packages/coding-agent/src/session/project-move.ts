@@ -594,7 +594,8 @@ export async function moveProject(
 		[sessions, getTerminalSessionsDir(), getCustomSessionFilesDir(), ...stores.map(([, file]) => file)],
 		internal => {
 			const canonical = physicalPath(internal);
-			if (rebase(canonical) !== canonical) throw new CliUsageError("Cannot move the active OMP profile directory");
+			if (rebase(canonical) !== canonical)
+				throw new CliUsageError("Cannot move the active Continuum profile directory");
 		},
 	);
 
@@ -612,7 +613,9 @@ export async function moveProject(
 	const marker = path.join(sessions, ".project-move-incomplete.json");
 	try {
 		if (await lstat(marker))
-			throw new CliUsageError(`A previous OMP project move was interrupted; inspect ${marker} before retrying`);
+			throw new CliUsageError(
+				`A previous Continuum project move was interrupted; inspect ${marker} before retrying`,
+			);
 		const active = broker?.owners ?? [];
 		let plan = await planSessions(roots, sessions, rebase, virtual, active);
 		const paths = new Map<string, string>();
@@ -709,7 +712,7 @@ export async function moveProject(
 		const transcriptDb = getTranscriptIndexDbPath();
 		if (await lstat(transcriptDb)) {
 			const indexLock = tryAcquireFileLock(`${transcriptDb}.sync`);
-			if (!indexLock) throw new CliUsageError("OMP transcript indexing is in progress; retry shortly");
+			if (!indexLock) throw new CliUsageError("Continuum transcript indexing is in progress; retry shortly");
 			locks.push(indexLock);
 		}
 		// The copy lands beside the destination so publishing it stays an atomic rename.
@@ -817,7 +820,7 @@ export async function moveProject(
 		}
 		if (hasFsCode(err, "EXDEV"))
 			throw new CliUsageError(
-				"Source and destination are on different mounts; move the directory yourself, then run `omp mv --virtual`",
+				"Source and destination are on different mounts; move the directory yourself, then run `continuum mv --virtual`",
 			);
 		throw err;
 	} finally {

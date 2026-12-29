@@ -40,9 +40,9 @@ export default class Say extends Command {
 	};
 
 	static examples = [
-		'omp say "hello world"',
-		"omp say --file notes.md --voice edwin --speed 1.2",
-		'omp say "hello world" --out /tmp/hello.wav',
+		'continuum say "hello world"',
+		"continuum say --file notes.md --voice edwin --speed 1.2",
+		'continuum say "hello world" --out /tmp/hello.wav',
 	];
 
 	async run(): Promise<void> {
@@ -162,7 +162,7 @@ export default class Say extends Command {
 	#synthesisFailed(model: string): void {
 		process.stderr.write(
 			chalk.red(
-				`error: could not synthesize with local TTS model "${model}". Run \`omp setup speech\` to install it.\n`,
+				`error: could not synthesize with local TTS model "${model}". Run \`continuum setup speech\` to install it.\n`,
 			),
 		);
 	}

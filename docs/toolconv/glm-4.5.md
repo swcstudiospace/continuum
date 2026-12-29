@@ -1,10 +1,12 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # GLM-4.5 / GLM-4.6 tool-calling format
 
 Native tool-calling convention of Zhipu AI / Z.ai's **GLM-4.5** family (`zai-org/GLM-4.5` 355B-A32B and `zai-org/GLM-4.5-Air` 106B-A12B, `model_type: "glm4_moe"`), shared byte-for-byte by **GLM-4.6**. Unlike the JSON-in-a-tag conventions used by most families, GLM emits each tool call as an **XML-like** block: `<tool_call>{name}` followed by alternating `<arg_key>`/`<arg_value>` element pairs, closed by `</tool_call>`. The prompt is a GLM-style sequence opened by `[gMASK]<sop>` with turn markers `<|system|>`, `<|user|>`, `<|assistant|>`, `<|observation|>`. An inference server turns the raw stream into OpenAI-style `tool_calls` with a parser plus a reasoning parser: both vLLM and SGLang expose `--tool-call-parser glm45 --reasoning-parser glm45` (vLLM additionally needs `--enable-auto-tool-choice`). Tool calling and reasoning are driven entirely by the bundled `chat_template.jinja`; thinking mode is on by default and is disabled per-request with `chat_template_kwargs={"enable_thinking": False}`.
 
 This document was verified against the authoritative `chat_template.jinja` from the HF repo (fetched raw and **rendered locally with Jinja2** — `trim_blocks=True, lstrip_blocks=True`, transformers' `tojson` filter — to produce the byte-exact streams below), `tokenizer_config.json` and `generation_config.json` for the exact token IDs and stop tokens, the model card, and the vLLM (`Glm4MoeModelToolParser`) and SGLang (`Glm4MoeDetector`) parser sources. The HF `resolve`/`blob` web paths redirect to the model-card API; the byte-exact source was obtained via the `resolve/main/...:raw` cache (template commit `cbb2c7cfb52fa128a9660cb1a7a78e017899e115`). The GLM-4.5 and GLM-4.6 `chat_template.jinja` files are identical (same content hash `41478957…`).
 
-The native template/server sections below provide format background. OMP implements its own decoded-text `glm` scanner and renderer in `packages/ai/src/dialect/glm.ts`, not the upstream Jinja template or Python parsers. Its different history, thinking, coercion, and recovery behavior is described under _omp / pi converter behavior_.
+The native template/server sections below provide format background. Continuum implements its own decoded-text `glm` scanner and renderer in `packages/ai/src/dialect/glm.ts`, not the upstream Jinja template or Python parsers. Its different history, thinking, coercion, and recovery behavior is described under _Continuum / pi converter behavior_.
 
 ## Special tokens
 
@@ -294,11 +296,11 @@ With a server parser active (`--tool-call-parser glm45 --reasoning-parser glm45`
   structural newlines: the function name can sit directly before the first
   `<arg_key>`, zero-argument calls can be `<tool_call>func</tool_call>`, and
   parallel calls can abut. vLLM/SGLang require their distinct GLM-4.7
-  parsers for this variant. omp's repository scanner is intentionally broader:
+  parsers for this variant. Continuum's repository scanner is intentionally broader:
   it accepts newline, `<arg_key>`, or `</tool_call>` as the name delimiter, so
   the same `glm` dialect scanner handles both layouts.
 
-## omp / pi converter behavior
+## Continuum / pi converter behavior
 
 The repository's `glm` dialect is an **owned in-band converter**. Set
 `tools.format` to `glm` to force it. `PI_DIALECT=glm` (also `1` or `true`) is
@@ -355,7 +357,7 @@ forwarded if the provider emits them; the first native/in-band channel wins.
 
 ## Sources
 
-- OMP implementation: `packages/ai/src/dialect/glm.ts`, `coercion.ts` (`buildArgShapes`, `decodeValue`), `history.ts`, `owned-stream.ts`, `catalog.ts`; selection: `packages/catalog/src/identity/dialect.ts`, `packages/coding-agent/src/sdk.ts` (`resolveDialect`), `packages/agent/src/agent-loop.ts` (`resolveOwnedDialectFromEnv`).
+- Continuum implementation: `packages/ai/src/dialect/glm.ts`, `coercion.ts` (`buildArgShapes`, `decodeValue`), `history.ts`, `owned-stream.ts`, `catalog.ts`; selection: `packages/catalog/src/identity/dialect.ts`, `packages/coding-agent/src/sdk.ts` (`resolveDialect`), `packages/agent/src/agent-loop.ts` (`resolveOwnedDialectFromEnv`).
 - Chat template (authoritative; rendered locally for the byte-exact streams), GLM-4.5 commit `cbb2c7c…`: https://huggingface.co/zai-org/GLM-4.5/resolve/main/chat_template.jinja — the `blob`/web path redirects to the model-card API; verified via the raw `resolve/main` cache.
 - Identical GLM-4.6 template (same content hash, confirming shared format): https://huggingface.co/zai-org/GLM-4.6/resolve/main/chat_template.jinja
 - Special-token IDs and `special` flags (`added_tokens_decoder`, `additional_special_tokens`): https://huggingface.co/zai-org/GLM-4.5/resolve/main/tokenizer_config.json

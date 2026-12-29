@@ -435,7 +435,7 @@ export class DebugTools {
 		const suppressed = isNotificationSuppressed(Bun.env);
 		if (!suppressed && driver) {
 			const notification: TerminalNotification = {
-				title: this.#host.viewSession.sessionManager.getSessionName() || "omp",
+				title: this.#host.viewSession.sessionManager.getSessionName() || "Continuum",
 				body: "Terminal protocol test",
 				type: "test",
 				actions: "focus",

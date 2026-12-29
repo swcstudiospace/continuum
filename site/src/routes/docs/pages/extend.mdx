@@ -1,23 +1,23 @@
 ---
 group: Customize
 slug: extend
-title: Ways to extend omp
-lede: Pick the right way to customize omp for what you want to change.
+title: Ways to extend Continuum
+lede: Pick the right way to customize Continuum for what you want to change.
 ---
 
-omp has several ways to change how it behaves, from a Markdown file of instructions to TypeScript that runs inside the agent. They differ in who triggers them, how much context they use, and how much work they take to write. Start with the simplest one that does the job.
+Continuum has several ways to change how it behaves, from a Markdown file of instructions to TypeScript that runs inside the agent. They differ in who triggers them, how much context they use, and how much work they take to write. Start with the simplest one that does the job.
 
 ## Choose a mechanism
 
 | You want to | Use | Page |
 |---|---|---|
-| Tell omp how your project builds, tests, and is laid out | A context file (`AGENTS.md`) | [Context files](/docs/context-files) |
+| Tell Continuum how your project builds, tests, and is laid out | A context file (`AGENTS.md`) | [Context files](/docs/context-files) |
 | Keep a few hard rules in force for the whole session | `RULES.md` | [Context files](/docs/context-files) |
 | Teach a workflow that loads only when a task needs it | A skill | [Skills](/docs/skills) |
 | Save a prompt you type often as a `/command` | A prompt template | [Prompt templates & keywords](/docs/prompt-templates) |
 | Ask for deeper thinking or parallel work in one message | A magic keyword | [Prompt templates & keywords](/docs/prompt-templates#magic-keywords) |
 | Stop a specific mistake the moment the model writes it | A stream rule | [Stream rules](/docs/ttsr) |
-| Give omp access to an external service or data source | An MCP server | [MCP servers](/docs/mcp) |
+| Give Continuum access to an external service or data source | An MCP server | [MCP servers](/docs/mcp) |
 | Install something another person packaged | A plugin | [Plugins & marketplaces](/docs/plugins) |
 | Run your own code on agent events, or add tools and commands | An extension | [Authoring extensions](/docs/extension-authoring) |
 | Hand a kind of work to a specialist with its own model and tools | A subagent | [Subagents](/docs/subagents) |
@@ -38,7 +38,7 @@ The main cost of a customization is context: text that the model reads on every 
 | Stream rule | The model's own output | Only when the rule fires |
 | MCP server | The model, by calling its tools | Its tool descriptions; results when called |
 | Subagent | The model, by delegating | A short description; the work happens in a separate context |
-| Extension | Events inside omp | Whatever its tools and hooks add |
+| Extension | Events inside Continuum | Whatever its tools and hooks add |
 
 ## When to pick each one
 
@@ -48,7 +48,7 @@ Use a context file for facts that apply to nearly every task in a project: the b
 
 ### Skills
 
-Use a skill for a procedure that matters sometimes: how to cut a release, how to review a migration, how to write tests in one package. omp shows the model each skill's name and description, and the model reads the full playbook only when the task matches. Skills can carry scripts and reference files next to their instructions.
+Use a skill for a procedure that matters sometimes: how to cut a release, how to review a migration, how to write tests in one package. Continuum shows the model each skill's name and description, and the model reads the full playbook only when the task matches. Skills can carry scripts and reference files next to their instructions.
 
 ### Prompt templates
 
@@ -60,11 +60,11 @@ Use a magic keyword when you want a different way of working for one message wit
 
 ### Stream rules
 
-Use a stream rule for a mistake you can describe with a pattern: a banned API, an unsafe shell fragment, a phrase the model keeps repeating. The rule stays out of context until the model produces a match, then omp stops the output and supplies the correction. Choose a context file instead for guidance that applies before any mistake is made.
+Use a stream rule for a mistake you can describe with a pattern: a banned API, an unsafe shell fragment, a phrase the model keeps repeating. The rule stays out of context until the model produces a match, then Continuum stops the output and supplies the correction. Choose a context file instead for guidance that applies before any mistake is made.
 
 ### MCP servers
 
-Use an MCP server when omp needs to reach something outside your repository: an issue tracker, a database, a design tool. MCP is an open protocol, so a server written for another agent works with omp. Choose a skill instead when a few shell commands and instructions already cover the job.
+Use an MCP server when Continuum needs to reach something outside your repository: an issue tracker, a database, a design tool. MCP is an open protocol, so a server written for another agent works with Continuum. Choose a skill instead when a few shell commands and instructions already cover the job.
 
 ### Plugins
 
@@ -72,15 +72,15 @@ Use a plugin when you want to install a ready-made bundle. A plugin can package 
 
 ### Extensions
 
-Use an extension when Markdown is not enough. An extension is TypeScript that runs inside omp. It can react to events such as a tool call starting, block or change that call, add tools the model can use, and add slash commands with their own logic. Extensions take the most work and have the most power, so reach for them last.
+Use an extension when Markdown is not enough. An extension is TypeScript that runs inside Continuum. It can react to events such as a tool call starting, block or change that call, add tools the model can use, and add slash commands with their own logic. Extensions take the most work and have the most power, so reach for them last.
 
 ### Subagents
 
-Use a subagent to give a kind of work its own context, model, and tool list. omp ships with several, and you can define more as Markdown files. Delegated work does not fill the main conversation; only the result comes back.
+Use a subagent to give a kind of work its own context, model, and tool list. Continuum ships with several, and you can define more as Markdown files. Delegated work does not fill the main conversation; only the result comes back.
 
 ### Themes
 
-Use a theme to change how omp looks. Themes are JSON files that set colors and symbols. They do not change what the model sees or does.
+Use a theme to change how Continuum looks. Themes are JSON files that set colors and symbols. They do not change what the model sees or does.
 
 ## Where the files go
 
@@ -97,11 +97,11 @@ Most customizations are files in one of two places: your user directory, which a
 | Extension | `.omp/extensions/` | `~/.omp/agent/extensions/` |
 | Theme | none | `~/.omp/agent/themes/<name>.json` |
 
-omp also reads some project files written for other agents, such as `CLAUDE.md` and `.claude/skills/`. It never reads another agent's files from your home directory. See [Coming from other agents](/docs/coming-from).
+Continuum also reads some project files written for other agents, such as `CLAUDE.md` and `.claude/skills/`. It never reads another agent's files from your home directory. See [Coming from other agents](/docs/coming-from).
 
 ## See what is loaded
 
-Run `/extensions` in a session. The dashboard lists what omp found: context files, skills, rules, commands, MCP servers, and extensions, each with its source and whether it is active, disabled, or shadowed by another item of the same name. You can turn items off from there.
+Run `/extensions` in a session. The dashboard lists what Continuum found: context files, skills, rules, commands, MCP servers, and extensions, each with its source and whether it is active, disabled, or shadowed by another item of the same name. You can turn items off from there.
 
 Run `/context` to see how much of the context window each loaded file and skill uses.
 

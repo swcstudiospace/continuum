@@ -3380,7 +3380,7 @@ pub struct SessionState {
 	/// The user's thinking selector: `auto` while auto mode picks the effort, else `thinkingLevel`.
 	#[serde(rename = "configuredThinkingLevel", default, skip_serializing_if = "Option::is_none")]
 	pub configured_thinking_level: Option<ConfiguredThinkingLevel>,
-	/// Selectors the active model accepts, as omp's thinking selector lists them: `off`, `auto`, then its efforts.
+	/// Selectors the active model accepts, as Continuum's thinking selector lists them: `off`, `auto`, then its efforts.
 	#[serde(rename = "thinkingLevels", default, skip_serializing_if = "Option::is_none")]
 	pub thinking_levels: Option<Vec<ConfiguredThinkingLevel>>,
 	#[serde(rename = "isStreaming", default = "default_session_state_is_streaming")]
@@ -3393,7 +3393,7 @@ pub struct SessionState {
 	pub follow_up_mode: QueueMode,
 	#[serde(rename = "interruptMode", default = "default_session_state_interrupt_mode")]
 	pub interrupt_mode: InterruptMode,
-	/// Texts that, submitted alone, are omp's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`.
+	/// Texts that, submitted alone, are Continuum's continue shortcut: clients send `resume` instead of a prompt. Absent from hosts that predate it, where they are `.` and `c`.
 	#[serde(rename = "continueShortcuts", default, skip_serializing_if = "Option::is_none")]
 	pub continue_shortcuts: Option<Vec<String>>,
 	#[serde(rename = "sessionFile", default, skip_serializing_if = "Option::is_none")]
@@ -3602,7 +3602,7 @@ pub struct ModelPickerRole {
 	pub auto: Option<bool>,
 }
 
-/// One row of omp's session model picker.
+/// One row of Continuum's session model picker.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelPickerRow {
 	pub provider: String,
@@ -4655,7 +4655,7 @@ impl PromptStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PromptError {
 	pub message: String,
-	/// Transient: resubmitting later may succeed (omp's own retries are exhausted).
+	/// Transient: resubmitting later may succeed (Continuum's own retries are exhausted).
 	pub retryable: bool,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub provider: Option<String>,
@@ -4663,7 +4663,7 @@ pub struct PromptError {
 	pub model: Option<String>,
 	#[serde(rename = "httpStatus", default, skip_serializing_if = "Option::is_none")]
 	pub http_status: Option<i64>,
-	/// `cost_cap`: the session reached `session.maxCost` (`--max-cost`) and omp did not send the next request.
+	/// `cost_cap`: the session reached `session.maxCost` (`--max-cost`) and Continuum did not send the next request.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub code: Option<LitCostCap>,
 }
@@ -6087,7 +6087,7 @@ pub struct GetModelPickerParams {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetThinkingLevelParams {
-	/// `auto` lets omp pick the effort per turn.
+	/// `auto` lets Continuum pick the effort per turn.
 	pub level: ConfiguredThinkingLevel,
 }
 
@@ -7547,7 +7547,7 @@ impl Command for GetAvailableModelsCommand {
 	}
 }
 
-/// Model picker rows ordered and ranked as omp's session model picker shows them; a query starting with `@` lists quick roles.
+/// Model picker rows ordered and ranked as Continuum's session model picker shows them; a query starting with `@` lists quick roles.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct GetModelPickerCommand {
 	/// Search text; blank browses every model, `provider/` limits matches to a provider.
@@ -7571,7 +7571,7 @@ impl Command for GetModelPickerCommand {
 /// Set the thinking level.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetThinkingLevelCommand {
-	/// `auto` lets omp pick the effort per turn.
+	/// `auto` lets Continuum pick the effort per turn.
 	pub level: ConfiguredThinkingLevel,
 }
 

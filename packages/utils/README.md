@@ -1,6 +1,8 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-utils
 
-Shared utilities for [omp](https://github.com/can1357/oh-my-pi) packages. Zero ceremony, Bun-first.
+Shared utilities for [Continuum](https://github.com/swcstudiospace/continuum) packages. Zero ceremony, Bun-first.
 
 ## Notable modules
 
@@ -8,7 +10,7 @@ Shared utilities for [omp](https://github.com/can1357/oh-my-pi) packages. Zero c
 | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | `logger`                                                                                                           | Centralized logger writing to `~/.omp/logs/` (`bun test`: temp dir), rotating, never stdout  |
 | `prompt`                                                                                                           | Jinja-style prompt templating and formatting helpers                                         |
-| `dirs`                                                                                                             | Path helpers for omp config directories (`~/.omp`, XDG-aware on Linux)                       |
+| `dirs`                                                                                                             | Path helpers for Continuum config directories (`~/.omp`, XDG-aware on Linux)                       |
 | `stream`                                                                                                           | `readStream` / `readLines` helpers over `ReadableStream`                                     |
 | `ptree` / `procmgr`                                                                                                | Process trees, `ChildProcess` wrapper, process lifecycle management                          |
 | `postmortem`                                                                                                       | Cleanup callbacks on exit, signals, and fatal exceptions                                     |
@@ -25,13 +27,23 @@ Import from the root barrel or per-module subpaths (`@oh-my-pi/pi-utils/<module>
 
 ## Install
 
-```sh
-bun add @oh-my-pi/pi-utils
+Continuum does not publish to npm: `@oh-my-pi/pi-utils` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+
+```json
+{
+	"dependencies": {
+		"@oh-my-pi/pi-utils": "catalog:"
+	}
+}
 ```
 
 Ships TypeScript source directly (no build step); requires Bun ≥ 1.4.4.
 
 ## References
 
-- [Monorepo README](https://github.com/can1357/oh-my-pi#readme)
+- [Monorepo README](https://github.com/swcstudiospace/continuum#readme)
 - [CHANGELOG](./CHANGELOG.md)
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

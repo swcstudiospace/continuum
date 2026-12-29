@@ -7,7 +7,7 @@
  *   the last row. Too few rows for a body: the head alone, cut to the screen.
  *   Right after the splash the frame dissolves in over it, top to bottom.
  * - the outro (`omp.setup.outro`): the pulsing mark, "Setup saved", and a bar
- *   filling over the outro's length, on a starfield.
+ *   filling over the outro's length, over the splash's currents.
  * - done: blank rows.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
@@ -15,7 +15,7 @@ import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import { markRows, PULSE_MS } from "../../welcome/logo";
-import { centered, splashRows, starRow } from "./splash";
+import { centered, currents, splashRows } from "./splash";
 import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the wizard root. */
@@ -129,22 +129,9 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	);
 	const top = Math.max(0, Math.floor((height - content.length) / 2));
 	const t = cx.reduceMotion ? 0 : cx.now();
-	const rows: string[] = [];
-	{
-		let cursor = 0;
-		const spin2 = (y: number, budget3: number): Break | undefined => {
-			if (!(y < height)) return BREAK;
-			const at = y - top;
-			rows.push(at >= 0 && at < content.length ? content[at]! : starRow(theme, y, width, t, 11));
-
-			if (budget3 === 0) {
-				cursor = y + 1;
-				return;
-			}
-			return spin2(y + 1, budget3 - 1);
-		};
-		unfold(() => spin2(cursor, 64));
-	}
+	// The mark heads the content; the currents weave round it and run under the whole block.
+	const backdrop = currents(theme.depth, width, height, t, top, content.length);
+	const rows = Array.from({ length: height }, (_, y) => content[y - top] ?? backdrop(y));
 	return { rows, hits: [{ row: 0, col: 0, width, height, node, act: "continue" }] };
 }
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # github
 
 > Dispatch GitHub CLI operations for repositories, repository files, pull requests, search, and Actions run watching.

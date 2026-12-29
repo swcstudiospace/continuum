@@ -5,7 +5,7 @@ title: Tool approvals
 lede: Choose which tool calls run automatically, which ask for confirmation, and which are blocked.
 ---
 
-Tool approvals sit between a model proposing a tool call and omp running it with your user account's permissions. They control file reads and writes, shell commands, code evaluation, browser and desktop control, MCP tools, and subagents.
+Tool approvals sit between a model proposing a tool call and Continuum running it with your user account's permissions. They control file reads and writes, shell commands, code evaluation, browser and desktop control, MCP tools, and subagents.
 
 Approvals are a confirmation boundary, **not** an operating-system sandbox. Once you approve a shell command or script, it runs with your account's normal filesystem and network access.
 
@@ -20,10 +20,10 @@ tools:
 You can also change **Tool Approval** in `/settings`, or override it for one launch without editing config:
 
 ```sh
-omp --approval-mode write
-omp --approval-mode always-ask-cached
-omp --approval-mode always-ask
-omp --yolo "apply the reviewed migration"   # alias for --auto-approve
+continuum --approval-mode write
+continuum --approval-mode always-ask-cached
+continuum --approval-mode always-ask
+continuum --yolo "apply the reviewed migration"   # alias for --auto-approve
 ```
 
 ## Choose an approval mode
@@ -126,7 +126,7 @@ tools:
 
 ## Block calls automatically with the tool interceptor
 
-The **tool interceptor** (`toolInterceptor.enabled: true`, off by default) checks tool calls *before* an approval prompt appears. When a rule matches, omp blocks the call automatically and returns your `message` to the model as guidance—so the model corrects itself without interrupting you.
+The **tool interceptor** (`toolInterceptor.enabled: true`, off by default) checks tool calls *before* an approval prompt appears. When a rule matches, Continuum blocks the call automatically and returns your `message` to the model as guidance—so the model corrects itself without interrupting you.
 
 Each rule in `toolInterceptor.rules` can match with a regex `pattern`, a natural-language yes/no `question` evaluated by your `judge` model role (default probability `threshold: 0.7`), or both (`pattern` acts as a fast prefilter before calling the judge):
 
@@ -160,9 +160,9 @@ In an interactive session, pending approval prompts dock above the composer and 
 
 **Approve `<tool>` for this session** appears only for prompts raised by the approval mode—never for explicit `prompt` policies, critical bash overrides, restricted folders, or provider safety checks.
 
-## How omp resolves a decision
+## How Continuum resolves a decision
 
-For every tool call, omp evaluates policies on the final arguments in this order:
+For every tool call, Continuum evaluates policies on the final arguments in this order:
 
 1. A tool-declared `deny` always blocks.
 2. Your `tools.approval.<tool>: deny` blocks next.
@@ -178,7 +178,7 @@ Separately, desktop control (`computer`) has two strict gates: `computer.control
 
 - **Headless / CI (`--print`):** no user can answer a prompt, so any call resolving to `prompt` fails closed with `requires approval but no interactive UI available`. Pair `tools.approvalMode: yolo` with explicit `deny` entries for tools the job should not touch, and run in an isolated account or container.
 - **Subagents:** run headless with ordinary tier decisions at `yolo` because approving the parent `task` call is their authorization boundary. Subagents still inherit `tools.approval` (`deny` blocks; `prompt` fails closed) and `tools.restrictedFolders`.
-- **ACP editors (`omp acp`):** share the same global, project, and `--config` settings. However, even though the schema default is `yolo`, an ACP session without an *explicit* `yolo` opt-in still routes unmatched `bash` calls and destructive file operations (`delete`, `move`, file deletion/rename in `edit`) through the editor's permission prompt. Pass `omp acp --yolo` (or set `tools.approvalMode: yolo` explicitly in config) for unattended ACP sessions. See [Editors (ACP)](/docs/acp).
+- **ACP editors (`continuum acp`):** share the same global, project, and `--config` settings. However, even though the schema default is `yolo`, an ACP session without an *explicit* `yolo` opt-in still routes unmatched `bash` calls and destructive file operations (`delete`, `move`, file deletion/rename in `edit`) through the editor's permission prompt. Pass `continuum acp --yolo` (or set `tools.approvalMode: yolo` explicitly in config) for unattended ACP sessions. See [Editors (ACP)](/docs/acp).
 
 ## Settings
 
@@ -200,7 +200,7 @@ Configuration layers resolve from highest to lowest: runtime flags (`--approval-
 
 | Symptom | Fix |
 |---|---|
-| A call fails with `requires approval but no interactive UI available` | You are running headless (`--print` or a subagent) and a call resolved to `prompt`. Audit with `omp config get tools.approvalMode` and `omp config get tools.approval`, then set `yolo` with narrow `allow`/`deny` rules or run interactively. |
+| A call fails with `requires approval but no interactive UI available` | You are running headless (`--print` or a subagent) and a call resolved to `prompt`. Audit with `continuum config get tools.approvalMode` and `continuum config get tools.approval`, then set `yolo` with narrow `allow`/`deny` rules or run interactively. |
 | A call prompts even in `yolo` | Check `tools.restrictedFolders`, explicit `tools.approval.<tool>: prompt`, `bash.patterns` `prompt` rules, `computer.control`, or ACP's default gate for `bash`/destructive edits. |
 | `bash.patterns` did not block a command | Check rule order (first match wins) and check whether the model ran the command via `eval` instead of `bash`. Gate `eval` in `tools.approval`. |
 | Ask and remember keeps asking for a folder you approved | Folder grants cover direct children only, not subfolders; recursive searches need a tree grant. Run `/forget-approvals` if you want to start clean. |

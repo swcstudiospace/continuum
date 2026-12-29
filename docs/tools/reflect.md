@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # reflect
 
 > Synthesize an answer over the active long-term memory backend.

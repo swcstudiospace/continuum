@@ -2,12 +2,12 @@
 group: Reference & help
 slug: tools
 title: Built-in tools
-lede: See what each built-in tool lets omp do, whether it is on, and how to turn it on or off.
+lede: See what each built-in tool lets Continuum do, whether it is on, and how to turn it on or off.
 ---
 
-A tool is one action omp can take: read a file, run a command, search the web, start a subagent. You do not call tools yourself. You describe the outcome, and omp picks the tools.
+A tool is one action Continuum can take: read a file, run a command, search the web, start a subagent. You do not call tools yourself. You describe the outcome, and Continuum picks the tools.
 
-This page covers the tools that ship with omp. MCP servers, extensions, and plugins add more; see [Ways to extend omp](/docs/extend).
+This page covers the tools that ship with Continuum. MCP servers, extensions, and plugins add more; see [Ways to extend Continuum](/docs/extend).
 
 ## See which tools are active
 
@@ -17,22 +17,22 @@ Run this in a session:
 /tools
 ```
 
-It lists the tools omp can use right now. The list depends on your settings, the launch flags, installed programs, and connected MCP servers.
+It lists the tools Continuum can use right now. The list depends on your settings, the launch flags, installed programs, and connected MCP servers.
 
 ## Turn a tool on or off
 
 | You want to | Do this |
 |---|---|
-| Change a tool for good | Open `/settings`, go to **Tools**, and use the switches under **Available Tools**. Or set the key from the tables below: `omp config set github.enabled true`. |
-| Limit one session to a few tools | Start with `omp --tools read,grep,glob`. A tool that is off in settings stays off. |
+| Change a tool for good | Open `/settings`, go to **Tools**, and use the switches under **Available Tools**. Or set the key from the tables below: `continuum config set github.enabled true`. |
+| Limit one session to a few tools | Start with `continuum --tools read,grep,glob`. A tool that is off in settings stays off. |
 | Run with built-in tools only | Add `--no-tools`. Only the tools named in `--tools` load: no MCP servers, language servers, extensions, custom tools, or memory. |
 | Keep a tool but be asked first | Set `tools.approval.<tool>` to `prompt`, or `deny` to block it. See [Tool approvals](/docs/approvals). |
 
-Turning a tool on does not skip approvals. Whether omp asks before using a tool is a separate setting, `tools.approvalMode`.
+Turning a tool on does not skip approvals. Whether Continuum asks before using a tool is a separate setting, `tools.approvalMode`.
 
 ## Files and search
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `read` | Read files, directories, web pages, PDFs and office documents, archives, images, and SQLite databases. | On | Always available. `fetch.enabled` controls reading URLs (on). |
 | `glob` | Find files by name pattern. | On | `glob.enabled` |
@@ -44,7 +44,7 @@ See [Files & shell](/docs/files).
 
 ## Editing
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `edit` | Change existing files in place. | On | `edit.mode: none` removes it. |
 | `write` | Create or overwrite files. | On | Always available. |
@@ -54,7 +54,7 @@ See [Editing code](/docs/editing).
 
 ## Running code
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `bash` | Run shell commands: builds, tests, git, and one-off programs. | On | `bash.enabled` |
 | `eval` | Run Python or JavaScript in a kernel that keeps its state between calls. | On | `eval.py` and `eval.js` |
@@ -65,9 +65,9 @@ See [Files & shell](/docs/files) and [Code intelligence & debugging](/docs/code-
 
 ### Capabilities inside `eval`
 
-Three capabilities are not separate tools. omp reaches them through `eval`, so they need `eval` to be on.
+Three capabilities are not separate tools. Continuum reaches them through `eval`, so they need `eval` to be on.
 
-| Capability | What it lets omp do | Default | Setting |
+| Capability | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | Browser | Open pages, click, fill forms, and take screenshots in a real browser. | On | `browser.enabled` |
 | Desktop control | See the screen and operate apps with the mouse and keyboard. | Off | `computer.enabled`, or `/computer` for one session |
@@ -77,7 +77,7 @@ See [Web & browser](/docs/web) and [Desktop control](/docs/computer).
 
 ## Web
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `web_search` | Search the web and return results with sources. | On | `web_search.enabled` |
 
@@ -85,7 +85,7 @@ Reading a known URL is part of `read`. See [Web & browser](/docs/web).
 
 ## Delegation and background work
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `task` | Start subagents that work in parallel and report back. | On | `task.maxRecursionDepth` (default `1`): the main session can start subagents; subagents cannot start their own. |
 | `wait` | Wait for a job result or a message. If the wait window elapses, show any new complete output lines from running jobs. | On | — |
@@ -96,7 +96,7 @@ See [Subagents](/docs/subagents).
 
 ## GitHub and GitLab
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `github` | View repositories and files, search issues, pull requests, and code, create, update, check out, and push pull requests, and watch Actions runs. Uses the `gh` command-line tool. | Off | `github.enabled` |
 | `gitlab` | Read and act on projects, issues, merge requests, and pipelines. Uses the `glab` command-line tool. | Off | `gitlab.enabled` |
@@ -105,7 +105,7 @@ See [GitHub & GitLab](/docs/github).
 
 ## Context
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `checkpoint` | Mark a point in the conversation before exploratory work. | Off | `checkpoint.enabled` |
 | `rewind` | Return the conversation to a checkpoint and keep only a short report of what happened after it. It does not undo file changes. | Off | `checkpoint.enabled` |
@@ -118,20 +118,20 @@ See [Context & compaction](/docs/context).
 
 Memory is off until you pick a backend with `memory.backend`.
 
-| Tool | What it lets omp do | Available when |
+| Tool | What it lets Continuum do | Available when |
 |---|---|---|
 | `recall` | Search long-term memory. | `memory.backend` is `hindsight` or `mnemopi` |
 | `retain` | Store a fact in long-term memory. | `memory.backend` is `hindsight` or `mnemopi` |
 | `reflect` | Answer a question from what memory holds. | `memory.backend` is `hindsight` or `mnemopi` |
 | `memory_edit` | Edit or forget stored memories. | `memory.backend` is `mnemopi` |
 | `learn` | Save a reusable lesson. | `autolearn.enabled` is on and `memory.backend` is `local`, `hindsight`, or `mnemopi` |
-| `manage_skill` | Create, update, or delete skills that omp maintains itself. | `autolearn.enabled` is on |
+| `manage_skill` | Create, update, or delete skills that Continuum maintains itself. | `autolearn.enabled` is on |
 
 See [Memory](/docs/memory) and [Skills](/docs/skills).
 
 ## Security and media
 
-| Tool | What it lets omp do | Default | Setting |
+| Tool | What it lets Continuum do | Default | Setting |
 |---|---|---|---|
 | `security_scan` | Run security scans on the project. | Off | `security.enabled` |
 | `generate_image` | Create or edit images from a description. | Off | `generate_image.enabled` |
@@ -141,12 +141,12 @@ See [Security scans](/docs/security) and [Voice](/docs/voice).
 
 ## Tools run as commands
 
-With `tools.commands` on (the default), omp keeps the most-used tools loaded and runs the rarely used ones as shell commands. This saves context on every request. It changes how a tool is called, not what is allowed: approvals apply the same way.
+With `tools.commands` on (the default), Continuum keeps the most-used tools loaded and runs the rarely used ones as shell commands. This saves context on every request. It changes how a tool is called, not what is allowed: approvals apply the same way.
 
 Two things follow from this:
 
 - A rarely used tool, such as `github` or `debug`, shows up in the transcript as a shell command.
-- These tools need `bash` to be on. With `bash` off, omp loads them the regular way.
+- These tools need `bash` to be on. With `bash` off, Continuum loads them the regular way.
 
 Set `tools.commands` to `false` to load every enabled tool directly.
 
@@ -168,11 +168,11 @@ Set `tools.commands` to `false` to load every enabled tool directly.
 | `lsp` or `debug` does nothing for a language | The language server or debug adapter for that language is not installed. See [Code intelligence & debugging](/docs/code-intelligence). |
 | A subagent cannot start subagents | That is the default. Raise `task.maxRecursionDepth`. |
 | Memory tools are missing | Set `memory.backend`. See [Memory](/docs/memory). |
-| omp asks before every tool call | That is the approval mode, not the tool switch. See [Tool approvals](/docs/approvals). |
+| Continuum asks before every tool call | That is the approval mode, not the tool switch. See [Tool approvals](/docs/approvals). |
 
 ## Related
 
 - [Tool approvals](/docs/approvals): choose what runs on its own and what asks first
 - [Settings](/docs/settings): where the keys on this page live
-- [Ways to extend omp](/docs/extend): add tools of your own
-- [How omp works](/docs/how-it-works): how tools fit into a turn
+- [Ways to extend Continuum](/docs/extend): add tools of your own
+- [How Continuum works](/docs/how-it-works): how tools fit into a turn

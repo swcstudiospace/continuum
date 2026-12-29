@@ -487,7 +487,7 @@ function dryRun(
 	}
 	each(marked, index => {
 		errors.push(
-			`rules[${index}]: matches \`${TOOL_CALL_MARK}<tool-name> <intent>\` lines, which are omp's markers of the subagent's tool calls, not its output; match the literal text of the result lines that report progress, or skip if none do`,
+			`rules[${index}]: matches \`${TOOL_CALL_MARK}<tool-name> <intent>\` lines, which are Continuum's markers of the subagent's tool calls, not its output; match the literal text of the result lines that report progress, or skip if none do`,
 		);
 	});
 	each(numeric, ([field, where]) => {

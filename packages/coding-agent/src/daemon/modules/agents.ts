@@ -110,7 +110,7 @@ class RoomUnit implements ModuleUnit {
 						receipt: {
 							to,
 							outcome: "failed",
-							error: `No live omp instance with pid ${message.toPid}.`,
+							error: `No live Continuum instance with pid ${message.toPid}.`,
 						},
 					});
 					return;

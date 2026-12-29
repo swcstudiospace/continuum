@@ -11,7 +11,7 @@ import { applyBinaryPatch } from "@oh-my-pi/pi-natives";
 import {
 	$which,
 	$whichAll,
-	APP_NAME,
+	CLI_NAME,
 	compareVersions,
 	formatBytes,
 	getProjectDir,
@@ -44,7 +44,7 @@ import {
 	fetchBuild,
 	type UpdateChannel,
 } from "./build-service";
-import { isSourceCheckout, managedInstallName } from "./managed-install";
+import { isSourceCheckout, managedInstallName, RELEASES_PUBLISHED } from "./managed-install";
 import {
 	DEFAULT_NPM_REGISTRY,
 	loadNpmRegistryResolver,
@@ -70,6 +70,8 @@ import {
 export { isSourceCheckout };
 
 const PACKAGE = "@oh-my-pi/pi-coding-agent";
+/** The command upstream releases install; this updater only installs those. */
+const UPSTREAM_COMMAND = "omp";
 const HOMEBREW_FORMULA = "can1357/tap/omp";
 const MISE_TOOL = "github:can1357/oh-my-pi";
 const MISE_SHORTHAND = "oh-my-pi";
@@ -262,7 +264,7 @@ async function getHomebrewFormulaPrefix(): Promise<string | undefined> {
 	if (!$which("brew")) return undefined;
 	{
 		const walked = await firstAsync(
-			[HOMEBREW_FORMULA, APP_NAME],
+			[HOMEBREW_FORMULA, UPSTREAM_COMMAND],
 			async (formula): Promise<Returned<string | undefined> | undefined> => {
 				try {
 					const result = await $`brew --prefix ${formula}`.quiet().nothrow();
@@ -301,7 +303,7 @@ function isMiseShim(filePath: string): boolean {
  */
 async function followMiseShim(ompPath: string): Promise<string> {
 	if (!isMiseShim(ompPath) || !$which("mise")) return ompPath;
-	const which = await $`mise which ${APP_NAME}`.quiet().nothrow();
+	const which = await $`mise which ${UPSTREAM_COMMAND}`.quiet().nothrow();
 	return (which.exitCode === 0 && which.text().trim()) || ompPath;
 }
 
@@ -323,7 +325,7 @@ async function getMiseTool(ompPath: string, launcher: string): Promise<string | 
 	// every tool, so an unresolved shim says nothing about its owner.
 	const binDir = path.dirname(launcher);
 	if (!isMiseShim(launcher) && ($which("npm", { PATH: binDir }) || $which("bun", { PATH: binDir }))) return undefined;
-	const which = await $`mise which ${APP_NAME} --plugin`.quiet().nothrow();
+	const which = await $`mise which ${UPSTREAM_COMMAND} --plugin`.quiet().nothrow();
 	const active = which.exitCode === 0 ? which.text().trim() : "";
 	if (isShim) return active || undefined;
 	// With several tools providing omp, PATH can select a different install than `mise which`.
@@ -379,7 +381,7 @@ function tryRealpath(p: string): string | undefined {
  * package-manager probes `omp update` runs.
  */
 export async function canSelfUpdate(): Promise<boolean> {
-	if (isSourceCheckout()) return false;
+	if (!RELEASES_PUBLISHED || isSourceCheckout()) return false;
 	if (isPathInDirectory(isCompiledBinary() ? process.execPath : import.meta.dir, NIX_STORE_DIR)) return false;
 	return (await managedInstallName(process.execPath)) === undefined;
 }
@@ -646,7 +648,7 @@ async function resolveEffectiveOmp(): Promise<EffectiveOmp | undefined> {
 	// A shim with no active mise tool forwards to the next omp on PATH: update that one.
 	// With none, stay on mise; a binary update would overwrite mise through the shim.
 	if (!miseTool && $which("mise") && isMiseShim(launcher)) {
-		const next = $whichAll(APP_NAME).find(candidate => !isMiseShim(candidate));
+		const next = $whichAll(UPSTREAM_COMMAND).find(candidate => !isMiseShim(candidate));
 		if (next) {
 			launcher = next;
 			miseTool = await getMiseTool(next, next);
@@ -696,7 +698,7 @@ async function resolveUpdateTarget(options: {
 
 	if (bunBinDir) return { method: "bun" };
 
-	throw new Error(`Could not resolve ${APP_NAME} binary path in PATH`);
+	throw new Error(`Could not resolve ${UPSTREAM_COMMAND} binary path in PATH`);
 }
 
 /** Bound on `omp.rename` hops so a broken pointer chain cannot loop forever. */
@@ -727,7 +729,7 @@ async function fetchLatestManifest(
 		}
 	};
 	const noCanary = () =>
-		new Error(`No canary release has been published for ${pkg} yet. Try \`${APP_NAME} update --stable\`.`);
+		new Error(`No canary release has been published for ${pkg} yet. Try \`${CLI_NAME} update --stable\`.`);
 
 	const fromPackument = (packument: unknown): Record<string, unknown> => {
 		const distTags = isRecord(packument) ? packument["dist-tags"] : undefined;
@@ -1069,20 +1071,22 @@ async function pruneBunCacheAfterGlobalInstall(): Promise<BunInstallCachePruneRe
  * Resolve the path that `omp` maps to in the user's PATH.
  */
 function resolveOmpPath(): string | undefined {
-	return $which(APP_NAME) ?? undefined;
+	return $which(UPSTREAM_COMMAND) ?? undefined;
 }
 
 /**
- * Parse the version a launcher reports from `omp --version` output
- * (`omp/X.Y.Z`, or a prerelease such as `omp/X.Y.Z-canary.1`).
+ * Parse the version a launcher reports from `--version` output
+ * (`continuum/X.Y.Z`, `omp/X.Y.Z` from upstream releases, or a prerelease such
+ * as `omp/X.Y.Z-canary.1`).
  *
  * The prerelease suffix is preserved so a correctly installed canary build
  * verifies as up to date instead of appearing to report a stale `X.Y.Z` and
  * being mistaken for an unreplaced launcher.
  */
 export function parseReportedVersion(output: string): string | undefined {
-	if (!output.startsWith(`${APP_NAME}/`)) return undefined;
-	return output.slice(APP_NAME.length + 1).match(/^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
+	const name = [CLI_NAME, UPSTREAM_COMMAND].find(candidate => output.startsWith(`${candidate}/`));
+	if (name === undefined) return undefined;
+	return output.slice(name.length + 1).match(/^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
 }
 
 async function reportedVersionAtPath(binaryPath: string): Promise<string | undefined> {
@@ -1143,10 +1147,10 @@ async function validateExistingUpdateTarget(targetPath: string): Promise<void> {
 	if (!hasShebang && (await reportedVersionAtPath(targetPath)) !== undefined) return;
 
 	const reason = hasShebang
-		? "is a shebang script, not an OMP binary"
-		: "does not report an OMP version when run directly";
+		? "is a shebang script, not a Continuum binary"
+		: "does not report a Continuum version when run directly";
 	throw new Error(
-		`Refusing to replace ${targetPath}: the resolved foreign symlink target ${reason}. Point PATH directly at the OMP binary you want to update, or reinstall with: ${installerHint()}`,
+		`Refusing to replace ${targetPath}: the resolved foreign symlink target ${reason}. Point PATH directly at the Continuum binary you want to update, or reinstall with: ${installerHint()}`,
 	);
 }
 
@@ -1156,7 +1160,7 @@ async function validateExistingUpdateTarget(targetPath: string): Promise<void> {
 export async function verifyInstalledVersion(expectedVersion: string): Promise<InstalledVersionVerification> {
 	// A fresh lookup: the install may have moved what PATH resolves to (a Windows
 	// shim takeover retires `omp.cmd` for `omp.exe`) since the target was resolved.
-	const ompPath = $which(APP_NAME, { cache: WhichCachePolicy.Fresh }) ?? undefined;
+	const ompPath = $which(UPSTREAM_COMMAND, { cache: WhichCachePolicy.Fresh }) ?? undefined;
 	if (!ompPath) return { ok: false };
 	// A mise shim is a symlink to mise itself, which only acts as omp when run by the
 	// shim's name: follow it to the install, or run an unresolved shim as is.
@@ -1173,7 +1177,7 @@ function printVerifiedVersion(expectedVersion: string, binaryPath?: string): voi
 
 function formatVerificationFailure(result: InstalledVersionVerification, expectedVersion: string): string {
 	if (result.actual) {
-		return `${APP_NAME} at ${result.path} still reports ${result.actual} (expected ${expectedVersion})`;
+		return `${UPSTREAM_COMMAND} at ${result.path} still reports ${result.actual} (expected ${expectedVersion})`;
 	}
 	return `could not verify updated version${result.path ? ` at ${result.path}` : ""}`;
 }
@@ -1367,7 +1371,7 @@ export async function replaceBinaryForUpdate(options: BinaryReplacementOptions):
 		const verification = await options.verifyInstalledVersion(options.expectedVersion);
 		if (!verification.ok) {
 			throw new Error(
-				`${formatVerificationFailure(verification, options.expectedVersion)}; restored previous ${APP_NAME} binary`,
+				`${formatVerificationFailure(verification, options.expectedVersion)}; restored previous ${UPSTREAM_COMMAND} binary`,
 			);
 		}
 
@@ -1612,7 +1616,7 @@ export async function cleanupUnusedHomebrewKegs(brewPath?: string): Promise<void
 		if (!path.isAbsolute(rack) || !(await homebrewRackMatches(rack, inventory.versions))) return;
 		{
 			const walked5 = await firstAsync(inventory.versions, async version => {
-				const image = path.join(rack, version, "bin", APP_NAME);
+				const image = path.join(rack, version, "bin", UPSTREAM_COMMAND);
 				if (!(await Bun.file(image).exists())) return returning(undefined);
 				if (version !== inventory.linked && !(await executableAppearsUnused(image))) return returning(undefined);
 			});
@@ -1953,7 +1957,7 @@ export async function updateViaManager(
 	}
 	console.log(
 		chalk.yellow(
-			`\n${steps.manager} did not install a working ${APP_NAME} ${release.version} launcher (${formatVerificationFailure(result, release.version)}); installing the standalone binary at ${launcherPath}.`,
+			`\n${steps.manager} did not install a working ${UPSTREAM_COMMAND} ${release.version} launcher (${formatVerificationFailure(result, release.version)}); installing the standalone binary at ${launcherPath}.`,
 		),
 	);
 	try {
@@ -2184,7 +2188,7 @@ export async function updateViaBinaryAt(
 		return result;
 	});
 	await finishVerifiedUpdate({ ...verification, path: verification.path ?? targetPath }, build.version);
-	console.log(chalk.dim(`Restart ${APP_NAME} to use the new version`));
+	console.log(chalk.dim(`Restart Continuum to use the new version`));
 }
 
 /**
@@ -2196,10 +2200,10 @@ export async function updateViaBinaryAt(
  * launching the replaced install.
  */
 const SHIM_FORWARDERS: Record<string, string> = {
-	"": `#!/bin/sh\nexec "$(dirname "$0")/${APP_NAME}.exe" "$@"\n`,
-	".cmd": `@"%~dp0${APP_NAME}.exe" %*\r\n`,
-	".bat": `@"%~dp0${APP_NAME}.exe" %*\r\n`,
-	".ps1": `& "$PSScriptRoot\\${APP_NAME}.exe" @args\nexit $LASTEXITCODE\n`,
+	"": `#!/bin/sh\nexec "$(dirname "$0")/${UPSTREAM_COMMAND}.exe" "$@"\n`,
+	".cmd": `@"%~dp0${UPSTREAM_COMMAND}.exe" %*\r\n`,
+	".bat": `@"%~dp0${UPSTREAM_COMMAND}.exe" %*\r\n`,
+	".ps1": `& "$PSScriptRoot\\${UPSTREAM_COMMAND}.exe" @args\nexit $LASTEXITCODE\n`,
 };
 
 /**
@@ -2222,7 +2226,7 @@ export async function updateViaShimTakeover(
 	options: BuildDownloadOptions & { verifyBinary?: typeof verifyBinaryAtPath } = {},
 ): Promise<void> {
 	const launcherDir = path.dirname(shimPath);
-	const exePath = path.join(launcherDir, `${APP_NAME}.exe`);
+	const exePath = path.join(launcherDir, `${UPSTREAM_COMMAND}.exe`);
 	const attempt = `${Date.now()}.${process.pid}.${updateAttemptSeq++}`;
 	const tempPath = `${exePath}.${attempt}.new`;
 	await downloadBuild(build, { basePath: exePath, patchPath: `${exePath}.${attempt}.patch`, tempPath }, options);
@@ -2233,7 +2237,7 @@ export async function updateViaShimTakeover(
 	// never retire the same shims or reclaim a live run's backup before its
 	// verification can roll it back.
 	const verification = await withFileLock(exePath, async () => {
-		console.log(chalk.dim(`Installing ${APP_NAME}.exe beside the script launcher...`));
+		console.log(chalk.dim(`Installing ${UPSTREAM_COMMAND}.exe beside the script launcher...`));
 		await fs.promises.rename(tempPath, exePath);
 		// Retire the shims so PATH resolution lands on the new exe. Renamed, not
 		// deleted: restorable on verification failure, and Windows permits
@@ -2244,7 +2248,7 @@ export async function updateViaShimTakeover(
 		const backupSuffix = `${attempt}.bak`;
 		const retired: Array<{ launcher: string; backup: string }> = [];
 		await eachAsync(["", ".cmd", ".ps1", ".bat"], async ext => {
-			const launcher = path.join(launcherDir, `${APP_NAME}${ext}`);
+			const launcher = path.join(launcherDir, `${UPSTREAM_COMMAND}${ext}`);
 			const backup = `${launcher}.${backupSuffix}`;
 			try {
 				await fs.promises.rename(launcher, backup);
@@ -2279,7 +2283,7 @@ export async function updateViaShimTakeover(
 			});
 			await unlinkIfExists(exePath);
 			throw new Error(
-				`${formatVerificationFailure(verification, build.version)}; restored previous ${APP_NAME} launcher`,
+				`${formatVerificationFailure(verification, build.version)}; restored previous ${UPSTREAM_COMMAND} launcher`,
 			);
 		}
 		await eachAsync(retired, async ({ backup }) => {
@@ -2287,7 +2291,7 @@ export async function updateViaShimTakeover(
 		});
 		// Reclaim exe backups and retired-shim leftovers from earlier attempts.
 		await eachAsync([".exe", "", ".cmd", ".ps1", ".bat"], async ext => {
-			await sweepStaleUpdateArtifacts(path.join(launcherDir, `${APP_NAME}${ext}`));
+			await sweepStaleUpdateArtifacts(path.join(launcherDir, `${UPSTREAM_COMMAND}${ext}`));
 		});
 		return verification;
 	});
@@ -2302,20 +2306,15 @@ export async function updateViaShimTakeover(
 		);
 	});
 	await finishVerifiedUpdate({ ...verification, path: exePath }, build.version);
-	console.log(chalk.dim(`Restart ${APP_NAME} to use the new version`));
+	console.log(chalk.dim(`Restart Continuum to use the new version`));
 }
 
 /**
- * Platform-appropriate installer one-liner for recovery instructions.
- *
- * Forces the installer's binary mode (`--binary` / `-Binary`): the default
- * mode prefers a bun-based install whenever bun is present, which would send
- * a user recovering from a binary-only release straight back through bun.
+ * Continuum source install for recovery instructions: upstream installers
+ * would install Oh My Pi instead.
  */
 function installerHint(): string {
-	return process.platform === "win32"
-		? "& ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary"
-		: "curl -fsSL https://omp.sh/install | sh -s -- --binary";
+	return "git clone https://github.com/swcstudiospace/continuum && cd continuum && bun setup";
 }
 
 /** Persisted channel, or undefined when settings are unavailable (SDK/test embedding without `Settings.init()`). */
@@ -2385,7 +2384,7 @@ function acquireInstallLock(): FileLockHandle {
 	const dir = getUpdateStateDir();
 	fs.mkdirSync(dir, { recursive: true });
 	const lock = tryAcquireFileLock(path.join(dir, "install"));
-	if (!lock) throw new Error(`Another ${APP_NAME} update is already running; try again once it finishes.`);
+	if (!lock) throw new Error(`Another ${CLI_NAME} update is already running; try again once it finishes.`);
 	return lock;
 }
 
@@ -2496,7 +2495,8 @@ async function updateToStandaloneBinary(
 	}
 	// Without package-manager routing only a Windows script launcher resolves
 	// to a manager (the bun/npm bin-dir probes are skipped), so its path is known.
-	if (target.method !== "npm" || !target.path) throw new Error(`Could not resolve ${APP_NAME} launcher path in PATH`);
+	if (target.method !== "npm" || !target.path)
+		throw new Error(`Could not resolve ${UPSTREAM_COMMAND} launcher path in PATH`);
 	console.log(chalk.dim("This release ships as a standalone binary; replacing the script launcher."));
 	await updateViaShimTakeover(target.path, build, { onProgress });
 	console.log(chalk.yellow(unmanaged));
@@ -2538,7 +2538,7 @@ async function runManagedUpdate(
 		if (target.method === "nix") {
 			const reason = "This installation is managed by Nix and cannot update itself.";
 			console.log(chalk.yellow(reason));
-			console.log(chalk.dim("Update the flake input or profile that provides omp, then rebuild."));
+			console.log(chalk.dim("Update the flake input or profile that provides Continuum, then rebuild."));
 			return { kind: "unsupported", reason };
 		}
 		const installing = (): void => request.onProgress?.({ phase: "installing", version: release.version });

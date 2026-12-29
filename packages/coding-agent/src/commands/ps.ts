@@ -41,15 +41,15 @@ export default class Ps extends Command {
 	};
 
 	static examples = [
-		"omp ps",
-		"omp ps --all",
-		"omp ps logs web --follow",
-		"omp ps stop web",
-		"omp ps kill web",
-		"omp ps send web 'rs\\n'",
-		"omp ps send web --signal SIGINT",
-		"omp ps mode web persist",
-		"omp ps info web",
+		"continuum ps",
+		"continuum ps --all",
+		"continuum ps logs web --follow",
+		"continuum ps stop web",
+		"continuum ps kill web",
+		"continuum ps send web 'rs\\n'",
+		"continuum ps send web --signal SIGINT",
+		"continuum ps mode web persist",
+		"continuum ps info web",
 	];
 
 	async run(): Promise<void> {

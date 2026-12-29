@@ -1,6 +1,8 @@
+<p align="center"><img src="../../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # SDK Examples
 
-Programmatic usage of omp-coding-agent via `createAgentSession()`.
+Programmatic usage of the coding agent (`@oh-my-pi/pi-coding-agent`) via `createAgentSession()`.
 
 ## Examples
 

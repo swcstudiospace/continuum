@@ -1,11 +1,20 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-agent-core
 
 Stateful agent with tool execution and event streaming. Built on `@oh-my-pi/pi-ai`.
 
 ## Installation
 
-```bash
-npm install @oh-my-pi/pi-agent-core @oh-my-pi/pi-catalog
+Continuum does not publish to npm: `@oh-my-pi/pi-agent-core`, `@oh-my-pi/pi-catalog` on the npm registry are upstream Oh My Pi's. Use these packages from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on them through the root catalog:
+
+```json
+{
+	"dependencies": {
+		"@oh-my-pi/pi-agent-core": "catalog:",
+		"@oh-my-pi/pi-catalog": "catalog:"
+	}
+}
 ```
 
 ## Quick Start
@@ -473,4 +482,4 @@ recorded as `"skipped"` even though they never start a span.
 
 ## License
 
-MIT
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

@@ -2,14 +2,14 @@
 group: Tools & capabilities
 slug: github
 title: GitHub & GitLab
-lede: Let omp read issues, review and update pull requests, check out PR branches safely, and follow CI, using your own gh or glab sign-in.
+lede: Let Continuum read issues, review and update pull requests, check out PR branches safely, and follow CI, using your own gh or glab sign-in.
 ---
 
-omp works with GitHub through the GitHub CLI (`gh`) and with GitLab through the GitLab CLI (`glab`). It sees exactly what your signed-in account sees and stores no separate token of its own.
+Continuum works with GitHub through the GitHub CLI (`gh`) and with GitLab through the GitLab CLI (`glab`). It sees exactly what your signed-in account sees and stores no separate token of its own.
 
 There are two layers:
 
-- **References** such as `pr://482` and `issue://731` let omp read a pull request or issue. They work as soon as `gh` is signed in.
+- **References** such as `pr://482` and `issue://731` let Continuum read a pull request or issue. They work as soon as `gh` is signed in.
 - **The `github` and `gitlab` tools** add searching, pull request creation and updates, isolated PR checkouts, pushing, and CI watching. Both are off by default.
 
 ## Set up GitHub
@@ -17,7 +17,7 @@ There are two layers:
 ```sh
 gh auth login
 gh auth status
-omp config set github.enabled true
+continuum config set github.enabled true
 ```
 
 You can also turn it on in `/settings` under **Tools → Available Tools → GitHub CLI**. If a running session does not pick up the tool, start a new one.
@@ -29,11 +29,11 @@ Review PR #482. Summarize the behavior change, point out risky code paths, and l
 Do not check it out or change anything.
 ```
 
-Start omp inside a checkout whose remote points at GitHub and short numbers like `#482` mean that repository. Anywhere else, name the repository as `owner/repo`.
+Start Continuum inside a checkout whose remote points at GitHub and short numbers like `#482` mean that repository. Anywhere else, name the repository as `owner/repo`.
 
-## What omp can do on GitHub
+## What Continuum can do on GitHub
 
-| Ask omp to | Needs the `github` tool | Approval |
+| Ask Continuum to | Needs the `github` tool | Approval |
 |---|---|---|
 | Read an issue or pull request with its discussion | No | Read |
 | Read a PR's changed files, one file's diff, or the full diff | No | Read |
@@ -49,7 +49,7 @@ Start omp inside a checkout whose remote points at GitHub and short numbers like
 
 "Approval" is the level your [approval mode](/docs/approvals) compares against: reads usually run freely, and execute-level actions ask first in stricter modes.
 
-The `github` tool has no operations for creating, editing, commenting on, or closing issues, or for merging a pull request. omp can still do those by running `gh` in the shell, which follows your shell approval rules.
+The `github` tool has no operations for creating, editing, commenting on, or closing issues, or for merging a pull request. Continuum can still do those by running `gh` in the shell, which follows your shell approval rules.
 
 ### Read issues and pull requests
 
@@ -57,7 +57,7 @@ The `github` tool has no operations for creating, editing, commenting on, or clo
 Read issue #731, trace the affected code in this checkout, and explain the most likely root cause.
 ```
 
-In the prompt, type `#482` and omp offers to complete it as a pull request or an issue, because GitHub numbers them together. Type `pr #482` or `issue #482` to pick one. You can also write the reference yourself:
+In the prompt, type `#482` and Continuum offers to complete it as a pull request or an issue, because GitHub numbers them together. Type `pr #482` or `issue #482` to pick one. You can also write the reference yourself:
 
 | Reference | Meaning |
 |---|---|
@@ -93,7 +93,7 @@ Searches default to the current repository. Name an organization, user, or repos
 Check out PR 482 in its own worktree, run the targeted tests, fix the failing redirect test, and show me the diff.
 ```
 
-omp never switches your current working tree to a PR. It creates a separate git worktree on a local branch named `pr-482` and reports the path. Checking out the same PR again reuses that worktree. Several PRs can be checked out in one request.
+Continuum never switches your current working tree to a PR. It creates a separate git worktree on a local branch named `pr-482` and reports the path. Checking out the same PR again reuses that worktree. Several PRs can be checked out in one request.
 
 When you approve the fix:
 
@@ -101,7 +101,7 @@ When you approve the fix:
 Commit the change and push it back to PR 482's branch, then watch CI.
 ```
 
-omp can push only a branch it checked out this way, because the checkout records where the PR's branch lives, including forks. A push still fails if the PR author has disabled maintainer edits or your account lacks permission.
+Continuum can push only a branch it checked out this way, because the checkout records where the PR's branch lives, including forks. A push still fails if the PR author has disabled maintainer edits or your account lacks permission.
 
 ### Create and update pull requests
 
@@ -110,7 +110,7 @@ Create a draft PR from the current branch into main. Fill the title and body fro
 add the bug label, and request review from octocat.
 ```
 
-After a PR exists, omp can update it:
+After a PR exists, Continuum can update it:
 
 | Change | Example request |
 |---|---|
@@ -127,9 +127,9 @@ Updates add reviewers, assignees, and labels; they do not remove existing ones. 
 Watch GitHub Actions for the current commit. If a job fails, summarize the failure.
 ```
 
-omp follows every workflow run for the commit, updates the card while jobs run, and stops early when a job fails. The result shows the end of each failed job's log; the full logs are saved with the session so omp can read further. You can also paste a run URL to watch one run.
+Continuum follows every workflow run for the commit, updates the card while jobs run, and stops early when a job fails. The result shows the end of each failed job's log; the full logs are saved with the session so Continuum can read further. You can also paste a run URL to watch one run.
 
-To have omp fix failures and push until CI passes, use `/green`. See [Code review](/docs/review).
+To have Continuum fix failures and push until CI passes, use `/green`. See [Code review](/docs/review).
 
 ## Set up GitLab
 
@@ -137,12 +137,12 @@ GitLab support is a separate, opt-in tool with the same shape.
 
 ```sh
 glab auth login
-omp config set gitlab.enabled true
+continuum config set gitlab.enabled true
 ```
 
 Or turn on **Tools → Available Tools → GitLab CLI** in `/settings`.
 
-| Area | What omp can do |
+| Area | What Continuum can do |
 |---|---|
 | Projects and files | View a project, read a file, list a folder, read an issue |
 | Merge requests | Create, update, check out into its own worktree, push back |
@@ -164,11 +164,11 @@ Merge requests have references too:
 
 Nested groups are supported: write the project as `group/subgroup/project`.
 
-> **Note:** When a GitLab token is set in your environment (`GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, or `OAUTH_TOKEN`), omp only contacts gitlab.com, the host named by `GITLAB_HOST`, hosts in your `glab` configuration, and the GitLab host of the current checkout. This keeps the token from being sent to an unexpected server.
+> **Note:** When a GitLab token is set in your environment (`GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, or `OAUTH_TOKEN`), Continuum only contacts gitlab.com, the host named by `GITLAB_HOST`, hosts in your `glab` configuration, and the GitLab host of the current checkout. This keeps the token from being sent to an unexpected server.
 
 ## Permissions and cached data
 
-- **Your account is the limit.** omp cannot get around organization SSO, repository permissions, branch protection, or fork restrictions.
+- **Your account is the limit.** Continuum cannot get around organization SSO, repository permissions, branch protection, or fork restrictions.
 - **Checkouts are isolated.** PR and MR checkouts go to separate worktrees and never switch the branch you are on.
 - **Views are cached.** Issue, PR, and MR views and diffs are cached in `~/.omp/cache/github-cache.db`. The cache can hold private issue bodies, comments, reviews, and diffs, so treat it as sensitive. A cached view is reused for 5 minutes, and nothing is kept longer than 7 days. Diffs are checked against the latest revision on every read.
 
@@ -190,13 +190,13 @@ See [Settings](/docs/settings) for where to change them.
 
 | Symptom | Fix |
 |---|---|
-| omp says it has no GitHub tool | Check that `gh --version` works and that `omp config get github.enabled` prints `true`. Start a new session after enabling it. The tool is hidden when `gh` is not on `PATH`. |
+| Continuum says it has no GitHub tool | Check that `gh --version` works and that `continuum config get github.enabled` prints `true`. Start a new session after enabling it. The tool is hidden when `gh` is not on `PATH`. |
 | **GitHub CLI is not authenticated. Run `gh auth login`.** | Run `gh auth login`. For an organization repository, make sure SSO is authorized for your token. |
 | **GitLab CLI is not authenticated. Run `glab auth login`.** | Run `glab auth login` for the right host. |
-| **GitHub repository context is unavailable.** | Start omp inside a GitHub checkout, or name the repository as `owner/repo`. |
+| **GitHub repository context is unavailable.** | Start Continuum inside a GitHub checkout, or name the repository as `owner/repo`. |
 | A PR or issue looks out of date | Views are cached for up to 5 minutes. Ask again later, lower `github.cache.softTtlSec`, or turn off `github.cache.enabled`. |
-| Checkout fails because `pr-482` already exists | A local branch with that name points at a different commit. Ask omp what differs before you let it reset the branch. |
-| **branch … has no PR push metadata; check it out via op: pr_checkout first** | omp can push only PR branches it checked out itself. Ask it to check out the PR first. |
+| Checkout fails because `pr-482` already exists | A local branch with that name points at a different commit. Ask Continuum what differs before you let it reset the branch. |
+| **branch … has no PR push metadata; check it out via op: pr_checkout first** | Continuum can push only PR branches it checked out itself. Ask it to check out the PR first. |
 | A push is rejected | The PR author disabled maintainer edits, or branch protection applies. Fix that on GitHub. |
 | No CI runs appear | Push the commit first. If you know the run, paste its URL. |
 

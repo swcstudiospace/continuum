@@ -86,6 +86,7 @@ async function bundleExtension(outDir: string): Promise<void> {
 	await Promise.all([
 		...staticFiles.map(name => Bun.write(path.join(outDir, name), Bun.file(path.join(source, name)))),
 		Bun.write(path.join(outDir, "LICENSE"), Bun.file(path.resolve(root, "../../LICENSE"))),
+		Bun.write(path.join(outDir, "NOTICE"), Bun.file(path.resolve(root, "../../NOTICE"))),
 	]);
 	await eachAsync(
 		["panel.css", "icons/omp-16.png", "icons/omp-32.png", "icons/omp-48.png", "icons/omp-128.png"],
@@ -103,7 +104,7 @@ async function writeEmbedded(extensionDir: string): Promise<{ build: string; jso
 	const files: Record<string, string | { base64: string }> = {};
 	await eachAsync(names, async name => {
 		const file = Bun.file(path.join(extensionDir, name));
-		const isText = name === "LICENSE" || /\.(?:css|html|js|json|map|svg|txt)$/.test(name);
+		const isText = name === "LICENSE" || name === "NOTICE" || /\.(?:css|html|js|json|map|svg|txt)$/.test(name);
 		files[name] = isText ? await file.text() : { base64: Buffer.from(await file.arrayBuffer()).toBase64() };
 	});
 	const build = await buildId(extensionDir, names);

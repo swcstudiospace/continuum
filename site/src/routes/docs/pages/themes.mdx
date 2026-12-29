@@ -5,18 +5,18 @@ title: Themes & status line
 lede: Pick a color theme, write your own palette, swap individual symbols, and choose what the status line shows.
 ---
 
-A theme sets the colors of everything omp draws: text, borders, Markdown, syntax highlighting, diffs, and the status line. It can also change the symbols omp uses for icons and key hints. The status line is the row of segments next to the prompt that shows the model, the path, git state, context use, and cost.
+A theme sets the colors of everything Continuum draws: text, borders, Markdown, syntax highlighting, diffs, and the status line. It can also change the symbols Continuum uses for icons and key hints. The status line is the row of segments next to the prompt that shows the model, the path, git state, context use, and cost.
 
 ## Choose a theme
 
 Run `/settings`, open **Appearance**, and select **Dark Theme** or **Light Theme**. Moving through the list previews each theme. Press `Enter` to keep one or `Esc` to go back to the previous theme.
 
-omp keeps two theme slots and uses the one that matches your terminal background. When your terminal switches between dark and light, omp follows.
+Continuum keeps two theme slots and uses the one that matches your terminal background. When your terminal switches between dark and light, Continuum follows.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `theme.dark` | `titanium` | Theme for dark terminal backgrounds. |
-| `theme.light` | `light` | Theme for light terminal backgrounds. |
+| `theme.dark` | `continuum` | Theme for dark terminal backgrounds. |
+| `theme.light` | `continuum-light` | Theme for light terminal backgrounds. |
 | `symbolPreset` | `unicode` | Symbol set: `unicode`, `nerd` (needs a Nerd Font), or `ascii`. |
 | `colorBlindMode` | `false` | Show diff additions in blue instead of green. |
 | `tui.colorfulMarkdown` | `true` | Color headings, bold, italics, and inline code from the terminal palette. |
@@ -29,9 +29,9 @@ theme:
   light: light-solarized
 ```
 
-omp ships about a hundred themes, including `dark-dracula`, `dark-nord`, `dark-gruvbox`, `dark-tokyo-night`, `light-github`, and `dark-terminal`, which uses your terminal's own colors. The list in `/settings` is the full catalog.
+Continuum ships about a hundred themes, including `titanium`, `light`, `dark-dracula`, `dark-nord`, `dark-gruvbox`, `dark-tokyo-night`, `light-github`, and `dark-terminal`, which uses your terminal's own colors. The list in `/settings` is the full catalog.
 
-If omp cannot tell whether your terminal is dark or light, it uses the dark slot.
+If Continuum cannot tell whether your terminal is dark or light, it uses the dark slot.
 
 ## Write your own theme
 
@@ -135,7 +135,7 @@ Save this as `~/.omp/agent/themes/ink.json`:
 
 Then open `/settings` and select `ink` under **Dark Theme**.
 
-While a custom theme is active, omp watches its file. Save a valid change and the screen repaints. If you save a broken file, omp keeps the last version that loaded.
+While a custom theme is active, Continuum watches its file. Save a valid change and the screen repaints. If you save a broken file, Continuum keeps the last version that loaded.
 
 ### Color values
 
@@ -153,10 +153,10 @@ These keys are optional:
 | Key | When you leave it out |
 |---|---|
 | `assistantMessageText` | The assistant's prose uses the terminal's default text color. |
-| `mdExtensionLink` | omp derives a muted version of `mdLink`. |
+| `mdExtensionLink` | Continuum derives a muted version of `mdLink`. |
 | `thinkingMax` | Uses `thinkingXhigh`. |
 | `btwMode` | Uses `accent`. |
-| `subagent1` to `subagent6` | omp picks subagent name colors that contrast with the theme. |
+| `subagent1` to `subagent6` | Continuum picks subagent name colors that contrast with the theme. |
 
 A custom theme cannot reuse the name of a bundled theme. The bundled one wins.
 
@@ -186,7 +186,7 @@ A theme can pick a symbol preset and replace individual symbols. Add a `symbols`
 | `status.*`, `nav.*`, `tree.*`, `icon.*`, `tool.*` | Status marks, cursors, tree lines, and icons. |
 | `boxRound.*`, `boxSharp.*` | Border corners, edges, and junctions. |
 
-omp ignores keys it does not know. The `symbolPreset` setting, when you set it, overrides the theme's `preset`.
+Continuum ignores keys it does not know. The `symbolPreset` setting, when you set it, overrides the theme's `preset`.
 
 ## Configure the status line
 
@@ -227,7 +227,7 @@ A few segments take options under `statusLine.segmentOptions`:
 | `model.maxLength` | none | Cut longer model labels at this many columns. |
 | `path.abbreviate` | `true` | Shorten your home directory to `~`. |
 | `usage.showResetCredits` | `true` | Show the saved-resets badge next to your usage limits. |
-| `pi.showProfile` | `true` | Tag the omp mark with the active profile name. |
+| `pi.showProfile` | `true` | Tag the Continuum mark with the active profile name. |
 
 Other status line settings:
 
@@ -242,7 +242,7 @@ Other status line settings:
 
 ## When a theme fails to load
 
-If the selected theme is missing or invalid, omp uses the built-in `dark` theme and shows a warning with the reason:
+If the selected theme is missing or invalid, Continuum uses the built-in `dark` theme and shows a warning with the reason:
 
 **Theme "ink" could not load; using "dark".** followed by the error.
 
@@ -252,15 +252,15 @@ Fix the file, or pick another theme in `/settings`.
 
 | Symptom | Fix |
 |---|---|
-| Your theme is not in the list | Put the file directly in `~/.omp/agent/themes/` with a `.json` extension, then close and reopen `/settings`. omp does not read themes from a project folder. |
+| Your theme is not in the list | Put the file directly in `~/.omp/agent/themes/` with a `.json` extension, then close and reopen `/settings`. Continuum does not read themes from a project folder. |
 | A different theme shows than the one you picked | You set the slot your terminal is not using. Set both **Dark Theme** and **Light Theme**. |
 | The warning lists missing colors | Add every required key from the example above. |
 | The warning reports a bad color or variable | Use `#RRGGBB`, a number from `0` to `255`, `""`, or a name defined in `vars`. Check for variables that point at each other. |
-| Saving the file does not repaint | Select the theme first. omp only watches the active custom theme. |
+| Saving the file does not repaint | Select the theme first. Continuum only watches the active custom theme. |
 | Separators or icons show as boxes | Your font lacks the glyphs. Set `symbolPreset` to `unicode` or `ascii`, and `statusLine.separator` to `slash` or `pipe`. |
 
 ## Related
 
 - [Settings](/docs/settings): where `config.yml` lives and how to edit it.
-- [Using omp](/docs/using): the prompt and transcript the theme colors.
+- [Using Continuum](/docs/using): the prompt and transcript the theme colors.
 - [Keybindings](/docs/keybindings): change the keys the `key.*` symbols label.

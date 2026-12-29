@@ -1,6 +1,6 @@
 /**
  * The Continuum brand mark for terminals: a half-block lemniscate painted with a
- * diagonal pink → violet → cyan gradient, the half-block `continuum` wordmark,
+ * diagonal Ember → Pulse → Iris gradient, the half-block `continuum` wordmark,
  * and the pulse that travels round the lemniscate during the intro.
  */
 import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
@@ -65,15 +65,15 @@ const PATH_INDEX: readonly (readonly number[])[] = MARK.map((row, y) =>
 /** Cells the pulse's tail fades over. */
 const TAIL = 10;
 
-/** Gradient stops along the diagonal (truecolor). */
+/** Gradient stops along the diagonal (truecolor): Ember, Pulse, Iris. */
 const STOPS: readonly (readonly [number, number, number])[] = [
-	[248, 79, 204],
-	[147, 98, 244],
-	[0, 219, 228],
+	[255, 165, 61],
+	[255, 92, 122],
+	[122, 92, 255],
 ];
 
 /** The gradient on the 256-color palette. */
-const RAMP_256 = [206, 170, 134, 99, 69, 74, 44];
+const RAMP_256 = [215, 209, 204, 168, 134, 99];
 
 /** The pulse: `at` counts laps of the path (its fraction is the head's place), `strength` in [0, 1]. */
 export interface Pulse {
@@ -95,8 +95,14 @@ function cellSgr(t: number, depth: ColorDepth, glow: number): string {
 		};
 		return `\x1b[38;2;${channel(0)};${channel(1)};${channel(2)}m`;
 	}
-	const index = glow > 0.66 ? 231 : glow > 0.33 ? 189 : RAMP_256[Math.round(t * (RAMP_256.length - 1))];
+	const index = glow > 0.66 ? 231 : glow > 0.33 ? 223 : RAMP_256[Math.round(t * (RAMP_256.length - 1))];
 	return `\x1b[38;5;${index}m`;
+}
+
+/** Foreground SGR of one gradient stop: 0 Ember, 1 Pulse, 2 Iris. */
+export function stopSgr(stop: 0 | 1 | 2, depth: ColorDepth): string {
+	// 0.4 lands on the ramp's Pulse entry; the truecolor stop sits halfway.
+	return cellSgr(stop === 1 && depth !== "truecolor" ? 0.4 : stop / 2, depth, 0);
 }
 
 /** The half-block `ch` at twice its size: its top and bottom rows. */
@@ -143,9 +149,9 @@ export function introMark(progress: number, depth: ColorDepth): string[] {
 const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
   <defs>
     <linearGradient id="c" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f84fcc"/>
-      <stop offset="0.5" stop-color="#9362f4"/>
-      <stop offset="1" stop-color="#00dbe4"/>
+      <stop offset="0" stop-color="#FFA53D"/>
+      <stop offset="0.5" stop-color="#FF5C7A"/>
+      <stop offset="1" stop-color="#7A5CFF"/>
     </linearGradient>
   </defs>
   <path d="M60 30C72 14 81 10 91 10C103 10 112 19 112 30S103 50 91 50C81 50 72 46 60 30C48 14 39 10 29 10C17 10 8 19 8 30S17 50 29 50C39 50 48 46 60 30Z" fill="none" stroke="url(#c)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>

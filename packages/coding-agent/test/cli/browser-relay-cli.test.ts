@@ -221,7 +221,7 @@ describe("omp browser-relay install", () => {
 		stopWorker = runExtensionWorker(runningScript, port, manifestOnDisk, extensionIdForPath(installed));
 		await settled.promise;
 		expect(await relayExtensionNotice(`http://127.0.0.1:${port}`)).toContain(
-			`installed by omp 18.6.1; this is omp ${VERSION}`,
+			`installed by Continuum 18.6.1; this is Continuum ${VERSION}`,
 		);
 	});
 });

@@ -1473,7 +1473,7 @@ async function loadClaudePluginRoots(
 		if (ompRegistry) {
 			pushRegistryRoots(ompRegistry, roots, warnings, { dedupeInstallPaths: true });
 		} else {
-			warnings.push(`Failed to parse OMP plugin registry: ${ompRegistryPath}`);
+			warnings.push(`Failed to parse Continuum plugin registry: ${ompRegistryPath}`);
 		}
 	}
 

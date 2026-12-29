@@ -102,13 +102,13 @@ interface PackageManifest {
 
 const repoRoot = path.join(import.meta.dir, "..");
 const isDryRun = process.argv.includes("--dry-run");
-const MIT_LICENSE = "LICENSE";
+const LICENSE_FILE = "LICENSE";
 
 /** Selects the legal payload contract for a publishable first-party package. */
 function legalPayloadFiles(license: string | undefined): string[] {
 	switch (license) {
-		case "MIT":
-			return [MIT_LICENSE];
+		case "AGPL-3.0-only":
+			return [LICENSE_FILE];
 		default:
 			throw new Error(`Unsupported package license: ${license ?? "<missing>"}`);
 	}
@@ -743,7 +743,7 @@ async function publishNativeLeafPackage(tag: string): Promise<string[]> {
 	const pkgDir = path.join(repoRoot, pkg.dir);
 	const coreManifest = (await Bun.file(path.join(pkgDir, "package.json")).json()) as PackageManifest;
 	if (typeof coreManifest.version !== "string") throw new Error(`Missing version in ${pkg.dir}/package.json`);
-	await stageLegalPayloads(pkgDir, coreManifest.license ?? "MIT", !isDryRun);
+	await stageLegalPayloads(pkgDir, coreManifest.license ?? "AGPL-3.0-only", !isDryRun);
 	const leaves = await generateNpmPackages({
 		packageDir: pkgDir,
 		dryRun: isDryRun,

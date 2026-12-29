@@ -108,8 +108,9 @@ pub(super) fn names_url(spec: &SpawnSpec<'_>) -> bool {
 				|| spec.env.iter().any(|(name, value)| env_url(name, value))))
 }
 
-/// Whether `argv` runs `omp`: as the program, or as the command a wrapper
-/// (`nice omp …`, `npx omp …`) is given ahead of any URL.
+/// Whether `argv` runs `continuum` (or upstream `omp`): as the program, or as
+/// the command a wrapper (`nice continuum …`, `npx omp …`) is given ahead of
+/// any URL.
 fn runs_omp(argv: &[BString]) -> bool {
 	argv
 		.iter()
@@ -117,13 +118,16 @@ fn runs_omp(argv: &[BString]) -> bool {
 		.any(|arg| is_omp(arg))
 }
 
-/// Whether `word` names the `omp` program, by any path.
+/// Whether `word` names the `continuum` or `omp` program, by any path.
 fn is_omp(word: &[u8]) -> bool {
 	let name = word
 		.rsplit(|&b| b == b'/' || (cfg!(windows) && b == b'\\'))
 		.next()
 		.unwrap_or(word);
-	name == b"omp" || (cfg!(windows) && name.eq_ignore_ascii_case(b"omp.exe"))
+	name == b"continuum"
+		|| name == b"omp"
+		|| (cfg!(windows)
+			&& (name.eq_ignore_ascii_case(b"continuum.exe") || name.eq_ignore_ascii_case(b"omp.exe")))
 }
 
 /// Whether the environment variable `name` holds a URL to resolve. `PWD`

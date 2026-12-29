@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Filesystem listing cache architecture contract
 
 This document defines the shared directory-listing cache implemented by `crates/xfs` and consumed by native discovery APIs exposed to `packages/coding-agent`.

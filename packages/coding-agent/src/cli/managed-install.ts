@@ -10,6 +10,12 @@ import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { isCompiledBinary } from "@oh-my-pi/pi-utils/env";
 
+/**
+ * Continuum publishes no release downloads yet. The updater's release sources are upstream Oh My
+ * Pi's, so installing from them would replace Continuum with it.
+ */
+export const RELEASES_PUBLISHED: boolean = false;
+
 /** Source checkouts (including `bun link`) update through git, not the installer. */
 export function isSourceCheckout(): boolean {
 	return !isCompiledBinary() && !import.meta.dir.split(path.sep).includes("node_modules");

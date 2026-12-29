@@ -1,4 +1,4 @@
-//! Typed startup flags for `omp --mode rpc`, so a host need not assemble the
+//! Typed startup flags for `continuum --mode rpc`, so a host need not assemble the
 //! server's argv by hand.
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 use crate::wire::ThinkingLevel;
 
-/// Startup flags for `omp --mode rpc`, matching the Python client's keyword
+/// Startup flags for `continuum --mode rpc`, matching the Python client's keyword
 /// options. [`LaunchOptions::process`] builds the server command for
 /// [`Client::spawn`](crate::Client::spawn); set its working directory and
 /// environment there.
@@ -20,7 +20,7 @@ use crate::wire::ThinkingLevel;
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
-	/// Program to run; `omp` when unset.
+	/// Program to run; `continuum` when unset.
 	pub executable:           Option<PathBuf>,
 	/// `--provider`.
 	pub provider:             Option<String>,
@@ -60,7 +60,7 @@ impl LaunchOptions {
 	/// The server command: the executable with `--mode rpc`, each flag set
 	/// here, then [`Self::extra_args`].
 	pub fn process(&self) -> Process {
-		let mut process = Process::new(self.executable.as_deref().unwrap_or(Path::new("omp")));
+		let mut process = Process::new(self.executable.as_deref().unwrap_or(Path::new("continuum")));
 		process.args(["--mode", "rpc"]);
 		let values = [
 			("--provider", &self.provider),

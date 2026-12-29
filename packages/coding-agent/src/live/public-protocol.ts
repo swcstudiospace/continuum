@@ -155,7 +155,7 @@ export function toPublicLiveMessage(message: LiveClientMessage): PublicLiveClien
 		case "session.close":
 			return message;
 		default:
-			throw new Error(`${STENCIL_LIVE_LABEL} has no equivalent of omp's ${message.type} message`);
+			throw new Error(`${STENCIL_LIVE_LABEL} has no equivalent of Continuum's ${message.type} message`);
 	}
 }
 

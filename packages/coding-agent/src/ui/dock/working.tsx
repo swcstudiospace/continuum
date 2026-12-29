@@ -55,7 +55,7 @@ export interface WorkingAccent {
 }
 
 /** The label's look: animated sweep, scanner, or none (`display.shimmer`). */
-export type WorkingShimmer = "classic" | "kitt" | "disabled";
+export type WorkingShimmer = "classic" | "kitt" | "tide" | "disabled";
 
 /** What the working row shows. */
 export interface WorkingSpec {
@@ -137,7 +137,7 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 	const spec = props.spec;
 	const now = props.now ?? Date.now;
 	const variant = spec.variant;
-	const shimmer = spec.shimmer ?? "classic";
+	const shimmer = spec.shimmer ?? "tide";
 	// Natively the terminal clocks spinner, elapsed and shimmer; omp only moves a retry ring and a live label.
 	const tick = signal(0);
 	const live = typeof spec.label === "function";
@@ -193,7 +193,14 @@ export function WorkingRow(props: WorkingRowProps): JSXNode {
 			{shimmer === "disabled" ? (
 				<text key="label" spans={spans} role="omp.working.label" />
 			) : (
-				<shimmer key="label" spans={spans} mode={shimmer} palette={palette} role="omp.working.label" />
+				// Native terminals do not know `tide`; they sweep `classic`.
+				<shimmer
+					key="label"
+					spans={spans}
+					mode={shimmer === "tide" ? "classic" : shimmer}
+					palette={palette}
+					role="omp.working.label"
+				/>
 			)}
 			<row key="fill" grow={1} />
 			{variant?.kind === "compaction" && <progress key="progress" value={null} />}

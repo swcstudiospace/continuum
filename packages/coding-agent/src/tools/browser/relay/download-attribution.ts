@@ -185,7 +185,7 @@ export class DownloadAttributor {
 				});
 				if (walked1) return walked1.value;
 			}
-			return { kind: "none", reason: "it started in a tab omp does not drive" };
+			return { kind: "none", reason: "it started in a tab Continuum does not drive" };
 		}
 		const origins = new Set<string>();
 		each([item.referrer, item.url, item.finalUrl], url => {
@@ -197,7 +197,7 @@ export class DownloadAttributor {
 		);
 		if (matched.length === 1) return { kind: "tab", tabKey: matched[0]! };
 		if (matched.length > 1) return { kind: "ambiguous", tabKeys: matched };
-		return { kind: "none", reason: "neither its page nor its URL belongs to a tab omp drives" };
+		return { kind: "none", reason: "neither its page nor its URL belongs to a tab Continuum drives" };
 	}
 
 	/** `tabKey`, then the tab that opened it, and so on. */

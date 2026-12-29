@@ -11,7 +11,7 @@ export const OVERLAY_CSS = `
 	--font:"Inter var","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
 	--mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
 	--glass:rgba(10,10,11,.92);--line:rgba(255,255,255,.14);
-	--ink:#ededef;--muted:#a0a0a8;--faint:#6c6c74;--cyan:#5ad8e6;
+	--ink:#ededef;--muted:#a0a0a8;--faint:#6c6c74;--focus:#7a5cff;
 	--float:0 10px 28px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.12);
 	--ease:cubic-bezier(.16,1,.3,1);
 	position:fixed;inset:0;pointer-events:none;color-scheme:dark;
@@ -29,7 +29,7 @@ export const OVERLAY_CSS = `
 	background:var(--glass);border:1px solid var(--line);
 	-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
 }
-.mark{width:14px;height:14px;flex:none}
+.mark{width:22px;height:10px;flex:none}
 .icon{width:16px;height:16px;flex:none}
 
 button{
@@ -40,7 +40,7 @@ button{
 	cursor:pointer;pointer-events:auto;
 	transition:background-color .12s ease,color .12s ease,opacity .12s ease;
 }
-button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 button:active{transform:translateY(.5px)}
 .open{background:rgba(255,255,255,.08)}
 .open:hover{background:rgba(255,255,255,.14)}
@@ -60,10 +60,10 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 .glow.on,.frame.on{opacity:1}
 .glow::before{
 	content:"";position:absolute;inset:0;
-	box-shadow:inset 0 0 22px rgba(237,74,191,.35),inset 0 0 44px rgba(237,74,191,.2),inset 0 0 66px rgba(90,216,230,.1);
+	box-shadow:inset 0 0 22px rgba(255,92,122,.35),inset 0 0 44px rgba(255,92,122,.2),inset 0 0 66px rgba(122,92,255,.1);
 }
 .glow.on::before{animation:omp-pulse 2s ease-in-out infinite}
-.frame{border:3px solid transparent;border-image:linear-gradient(100deg,#5ad8e6,#ed4abf) 1}
+.frame{border:3px solid transparent;border-image:linear-gradient(100deg,#ffa53d,#ff5c7a,#7a5cff) 1}
 @keyframes omp-pulse{0%,100%{opacity:.6}50%{opacity:1}}
 
 /* ---- working tag ---- */
@@ -156,8 +156,8 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 .scrim{position:absolute;inset:0;pointer-events:auto;cursor:crosshair;touch-action:none;animation:omp-fade .12s ease}
 @keyframes omp-fade{from{opacity:0}}
 .outline{
-	position:absolute;left:0;top:0;border:2px solid var(--cyan);border-radius:4px;
-	background:rgba(90,216,230,.08);box-shadow:0 0 0 4px rgba(90,216,230,.18);
+	position:absolute;left:0;top:0;border:2px solid var(--focus);border-radius:4px;
+	background:rgba(122,92,255,.08);box-shadow:0 0 0 4px rgba(122,92,255,.18);
 	transition:transform .07s ease-out,width .07s ease-out,height .07s ease-out;
 }
 .pick-chip,.size{
@@ -178,7 +178,7 @@ kbd{
 	color:var(--ink);background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);
 }
 .shade{position:absolute;background:rgba(0,0,0,.35)}
-.sel{position:absolute;left:0;top:0;border:1px dashed var(--cyan)}
+.sel{position:absolute;left:0;top:0;border:1px dashed var(--focus)}
 
 /* ---- media ---- */
 @media (pointer:coarse),(hover:none){

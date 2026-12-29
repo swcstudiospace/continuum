@@ -350,12 +350,12 @@ function puppeteerHandle(
 /** Why a relay that is not ready cannot be used. */
 const RELAY_FAILURES: Partial<Record<RelayWaitOutcome, (cdpUrl: string) => string>> = {
 	unreachable: cdpUrl =>
-		`Nothing serves the omp browser relay at ${cdpUrl}: Chrome is not running with the omp extension. Open Chrome; if the extension is loaded, run \`omp browser-relay install\` to register its native host.`,
+		`Nothing serves the Continuum browser relay at ${cdpUrl}: Chrome is not running with the Continuum extension. Open Chrome; if the extension is loaded, run \`continuum browser-relay install\` to register its native host.`,
 	"no-extension": cdpUrl =>
-		`The omp browser relay at ${cdpUrl} is up, but its browser never said hello. Reload the omp extension in Chrome.`,
+		`The Continuum browser relay at ${cdpUrl} is up, but its browser never said hello. Reload the Continuum extension in Chrome.`,
 	"outdated-relay": cdpUrl =>
-		`The browser relay at ${cdpUrl} comes from an older omp. Run \`omp browser-relay install\` with this omp, then reload the omp extension in Chrome.`,
-	"outdated-extension": () => `The omp extension is out of date. ${UPDATE_RELAY_EXTENSION}`,
+		`The browser relay at ${cdpUrl} comes from an older Continuum. Run \`continuum browser-relay install\` with this Continuum, then reload the Continuum extension in Chrome.`,
+	"outdated-extension": () => `The Continuum extension is out of date. ${UPDATE_RELAY_EXTENSION}`,
 };
 
 async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Promise<PuppeteerBrowserHandle> {
@@ -367,7 +367,7 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 			? ""
 			: `, and no runnable native host launcher at ${shortenPath(launcher)}`;
 		throw new ToolError(
-			`No omp browser relay found: omp has no relay endpoint to use${noLauncher}. Chrome may be closed, the omp extension not loaded, or its native host unregistered or failing to start. Open Chrome if it is closed. If it is open with the omp extension, run \`omp browser-relay install --no-chrome\` to register its native host without restarting Chrome, then reload the extension. Without the extension, \`omp browser-relay install\` sets the relay up and tries to load it into Chrome, which can restart Chrome. Or configure browser.relayUrl.`,
+			`No Continuum browser relay found: Continuum has no relay endpoint to use${noLauncher}. Chrome may be closed, the Continuum extension not loaded, or its native host unregistered or failing to start. Open Chrome if it is closed. If it is open with the Continuum extension, run \`continuum browser-relay install --no-chrome\` to register its native host without restarting Chrome, then reload the extension. Without the extension, \`continuum browser-relay install\` sets the relay up and tries to load it into Chrome, which can restart Chrome. Or configure browser.relayUrl.`,
 		);
 	}
 	const cdpUrl = normalizeConnectedCdpUrl(kind.cdpUrl);
@@ -381,7 +381,7 @@ async function openRelayHandle(kind: RelayKind, opts: AcquireBrowserOptions): Pr
 				: outcome === "no-extension"
 					? "the Windows relay has not heard from Chrome"
 					: "the Windows relay or Chrome extension is incompatible";
-		throw new ToolError(`Cannot connect to the Windows omp browser relay at ${cdpUrl}: ${reason}.`);
+		throw new ToolError(`Cannot connect to the Windows Continuum browser relay at ${cdpUrl}: ${reason}.`);
 	}
 	// A host from an older omp keeps serving across upgrades. Restart an incompatible one from the installed omp,
 	// and a compatible older one only while no CDP client uses it; an older one that stays is still usable.

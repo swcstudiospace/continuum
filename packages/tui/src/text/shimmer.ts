@@ -1,9 +1,10 @@
 /**
  * The shimmer as a text terminal draws it: a soft band of light travelling
  * 20 cells a second along the text (`classic`), entering and leaving through
- * a margin, or a scanner head bouncing between its ends with a fading trail
- * (`kitt`). Each grapheme falls in one of three tiers (low, mid, high) by the
- * band's intensity over it; the caller styles the tiers.
+ * a margin, a scanner head bouncing between its ends with a fading trail
+ * (`kitt`), or two `classic` bands entering from opposite ends and flowing
+ * toward each other (`tide`). Each grapheme falls in one of three tiers (low,
+ * mid, high) by the band's intensity over it; the caller styles the tiers.
  */
 import { pieces } from "./width";
 import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
@@ -18,7 +19,7 @@ export interface ShimmerTiers {
 	readonly high: TierStyle;
 }
 
-export type ShimmerMode = "classic" | "kitt";
+export type ShimmerMode = "classic" | "kitt" | "tide";
 
 /** Band travel in cells per second, whatever the text's length. */
 const SPEED = 20;
@@ -56,8 +57,13 @@ export function shimmerText(text: string, now: number, mode: ShimmerMode, tiers:
 	const total = graphemes.length;
 	if (total === 0) return "";
 	const travel = (now / 1000) * SPEED;
+	const position = travel % (total + PADDING * 2);
 	const intensity: (index: number) => number =
-		mode === "kitt" ? kitt(total, travel) : index => classic(index, travel % (total + PADDING * 2));
+		mode === "kitt"
+			? kitt(total, travel)
+			: mode === "tide"
+				? index => Math.max(classic(index, position), classic(total - 1 - index, position))
+				: index => classic(index, position);
 	let out = "";
 	let run = "";
 	let runTier: keyof ShimmerTiers | undefined;

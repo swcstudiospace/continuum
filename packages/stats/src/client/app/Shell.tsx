@@ -59,17 +59,37 @@ export function Shell({ section, onSectionChange, range, onRangeChange, children
 					<Menu size={16} />
 				</button>
 				<div className="topbar-brand">
-					<svg className="topbar-mark" viewBox="0 0 64 64" width="22" height="22" aria-hidden="true">
+					<svg
+						className="topbar-mark"
+						viewBox="0.5 2.5 119 55"
+						width="28"
+						height="13"
+						fill="none"
+						aria-hidden="true"
+					>
 						<defs>
-							<linearGradient id="omp-mark-grad" x1="0" y1="0" x2="1" y2="1">
-								<stop offset="0" stopColor="oklch(0.7 0.24 340)" />
-								<stop offset=".5" stopColor="oklch(0.62 0.21 295)" />
-								<stop offset="1" stopColor="oklch(0.81 0.14 200)" />
+							<linearGradient
+								id="continuum-mark-grad"
+								gradientUnits="userSpaceOnUse"
+								x1="2.5"
+								y1="4.5"
+								x2="117.5"
+								y2="55.5"
+							>
+								<stop offset="0" stopColor="#FFA53D" />
+								<stop offset=".5" stopColor="#FF5C7A" />
+								<stop offset="1" stopColor="#7A5CFF" />
 							</linearGradient>
 						</defs>
-						<path fill="url(#omp-mark-grad)" d="M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z" />
+						<path
+							stroke="url(#continuum-mark-grad)"
+							strokeWidth="11"
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							d="M60 30C72 14 81 10 91 10C103 10 112 19 112 30S103 50 91 50C81 50 72 46 60 30C48 14 39 10 29 10C17 10 8 19 8 30S17 50 29 50C39 50 48 46 60 30Z"
+						/>
 					</svg>
-					<span>omp</span>
+					<span>Continuum</span>
 					<span className="topbar-slash">/</span>
 					<span className="topbar-title">stats</span>
 				</div>

@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # todo
 
 > Applies one mutation to the session todo list and returns a text summary plus the full phase/task state.

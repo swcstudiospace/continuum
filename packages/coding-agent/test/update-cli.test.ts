@@ -127,19 +127,25 @@ async function linkAlias(alias: string, target: string, relative = false): Promi
 }
 
 describe("update command plugin dispatch", () => {
-	it("routes -l to plugin upgrade and other flags to the app updater", async () => {
-		const config: CliConfig = { bin: "omp", version: "0.0.0-test", commands: new Map() };
+	it("routes -l to plugin upgrade and never runs the upstream app updater", async () => {
+		const config: CliConfig = { bin: "continuum", version: "0.0.0-test", commands: new Map() };
 		const pluginSpy = spyOn(pluginCli, "runPluginCommand").mockResolvedValue(undefined);
 		const updateSpy = spyOn(updateCli, "runUpdateCommand").mockResolvedValue({ kind: "current" });
+		// Even outside a source checkout: Continuum publishes no releases, so the updater
+		// could only install upstream Oh My Pi over it.
+		const sourceSpy = spyOn(updateCli, "isSourceCheckout").mockReturnValue(false);
+		const log = spyOn(console, "log").mockImplementation(() => {});
 
 		await new Update(["-l"], config).run();
 		expect(pluginSpy).toHaveBeenCalledWith({ action: "upgrade", args: [], flags: {} });
-		expect(updateSpy).not.toHaveBeenCalled();
 
 		pluginSpy.mockClear();
 		await new Update(["--check", "--force"], config).run();
-		expect(updateSpy).toHaveBeenCalledWith({ force: true, check: true, channel: undefined });
+		expect(updateSpy).not.toHaveBeenCalled();
 		expect(pluginSpy).not.toHaveBeenCalled();
+		expect(log).toHaveBeenCalledWith(expect.stringContaining("git pull && bun setup"));
+		log.mockRestore();
+		sourceSpy.mockRestore();
 	});
 });
 
@@ -280,9 +286,9 @@ describe("update-cli install target detection", () => {
 			(target: string) => `Refusing to replace ${target}`,
 		],
 		[
-			"a native executable that does not report an OMP version",
+			"a native executable that does not report a Continuum version",
 			(target: string) => fs.copyFile(process.execPath, target),
-			() => "does not report an OMP version when run directly",
+			() => "does not report a Continuum version when run directly",
 		],
 	])("refuses to overwrite %s behind a foreign symlink", async (_, setup, error) => {
 		const dir = await makeTempDir();
@@ -714,9 +720,9 @@ describe("migrateRenamedInstall transaction", () => {
 	it.each<[NodeJS.Platform, number[], boolean[], RegExp, string]>([
 		// A failed new install leaves the old one untouched.
 		["linux", [1], [], /left untouched/, "install"],
-		["linux", [0, 0], [false, false], /curl -fsSL https:\/\/omp\.sh\/install/, restored],
+		["linux", [0, 0], [false, false], /git clone https:\/\/github\.com\/swcstudiospace\/continuum/, restored],
 		// Windows gets the PowerShell hint and never a `| sh` pipe.
-		["win32", [0, 0], [false, false], /^(?!.*\| sh).*irm https:\/\/omp\.sh\/install\.ps1/s, restored],
+		["win32", [0, 0], [false, false], /git clone https:\/\/github\.com\/swcstudiospace\/continuum/, restored],
 	])("on %s, install %j / verify %j aborts with %s", async (platform, install, verify, hint, calls) => {
 		const scripted = scriptedSteps(install, verify);
 		await withPlatform(platform, () =>

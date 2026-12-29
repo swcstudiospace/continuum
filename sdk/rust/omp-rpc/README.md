@@ -1,6 +1,8 @@
+<p align="center"><img src="../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # omp-rpc (Rust)
 
-Rust client for the omp RPC protocol: JSON lines over the stdio of `omp --mode rpc`.
+Rust client for the Continuum RPC protocol: JSON lines over the stdio of `continuum --mode rpc`.
 
 - `src/wire.rs` is **generated** from the wire schema (`packages/coding-agent/src/modes/rpc/wire/rpc-wire.schema.json`). It contains serde types for every frame and the `RpcNotification`, `RpcServerFrame`, and `RpcInbound` unions; a frame of an unrecognized type decodes to `Unknown(Value)`. Each command gets a `<Name>Command` struct that implements `Command`. Do not edit the file by hand; regenerate it from the repository root with `bun run gen:rpc`.
 - `src/client.rs` is a blocking transport over any reader/writer pair (`Client::spawn` for a process, `Client::from_io` for pipes). It can:
@@ -13,12 +15,12 @@ Rust client for the omp RPC protocol: JSON lines over the stdio of `omp --mode r
    - shut down with `close` (or by dropping the client)
 
    Every other frame reaches you through the event receiver as an `Event`.
-- `src/launch.rs` holds `LaunchOptions`: typed `omp --mode rpc` startup flags (`session_id`, `model`, …) that `process()` turns into the command for `Client::spawn`.
+- `src/launch.rs` holds `LaunchOptions`: typed `continuum --mode rpc` startup flags (`session_id`, `model`, …) that `process()` turns into the command for `Client::spawn`.
 
 ```rust
 use omp_rpc::*;
 
-// Opens the session with this id, or starts one under it; `process()` builds `omp --mode rpc ...`.
+// Opens the session with this id, or starts one under it; `process()` builds `continuum --mode rpc ...`.
 let options = LaunchOptions { session_id: Some(host_id), ..LaunchOptions::default() };
 let (client, events) = Client::spawn(options.process(), ClientOptions::default())?; // waits for `ready`, negotiates v2
 let state = client.call(&GetStateCommand {})?;
@@ -118,3 +120,7 @@ Once the server sends `host_uri_cancel`, nothing is sent for that request, even 
 `cargo test` runs the wire tests and the transport tests, which use a scripted server on in-memory pipes.
 
 `cargo test -- --ignored --nocapture` also runs two smoke tests against the repository's server (`bun packages/coding-agent/src/cli.ts --mode rpc`). The first never calls a model. The second uses the scripted model in `packages/coding-agent/test/rpc-wire/fake-openai-server.ts`.
+
+## License
+
+AGPL-3.0-only — see [LICENSE](../../../LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (see [NOTICE](../../../NOTICE)).

@@ -36,9 +36,11 @@ interface ThemeItem {
 }
 
 const CURATED: readonly ThemeItem[] = [
-	{ value: "auto", label: "Match terminal", detail: "Titanium in dark terminals, Light in light terminals" },
-	{ value: "theme:titanium", label: "Titanium", detail: "Default dark theme" },
-	{ value: "theme:light", label: "Light", detail: "Default light theme" },
+	{ value: "auto", label: "Match terminal", detail: "Continuum in dark terminals, Continuum Light in light ones" },
+	{ value: "theme:continuum", label: "Continuum", detail: "Default dark theme" },
+	{ value: "theme:continuum-light", label: "Continuum Light", detail: "Default light theme" },
+	{ value: "theme:titanium", label: "Titanium", detail: "Cool steel dark theme" },
+	{ value: "theme:light", label: "Light", detail: "Plain light theme" },
 	{ value: "colorblind", label: "Colorblind colors", detail: "Adjust red/green contrast" },
 	{ value: "ansi", label: "ANSI-safe", detail: "ASCII glyphs with the dark terminal theme" },
 	{ value: "browse", label: "Browse all…", detail: "Show every built-in and custom theme" },
@@ -91,9 +93,8 @@ class ThemeSceneModel {
 	}
 
 	#curatedFor(theme: string): string {
-		if (theme === "titanium") return "theme:titanium";
-		if (theme === "light") return "theme:light";
-		return "auto";
+		const value = `theme:${theme}`;
+		return CURATED.some(item => item.value === value) ? value : "auto";
 	}
 
 	get searchable(): boolean {
@@ -174,8 +175,8 @@ class ThemeSceneModel {
 		if (!look || this.#finished) return;
 		this.#finished = true;
 		if (value === "auto") {
-			host.saveTheme("dark", "titanium");
-			host.saveTheme("light", "light");
+			host.saveTheme("dark", "continuum");
+			host.saveTheme("light", "continuum-light");
 		} else if (value === "colorblind") host.saveColorBlindMode(true);
 		else if (value === "ansi") {
 			host.saveSymbolPreset("ascii");

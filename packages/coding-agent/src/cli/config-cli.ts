@@ -1,5 +1,5 @@
-/** `omp config <command>` handlers; the settings registry (`config/registry.ts`) is the source of truth. */
-import { APP_NAME, getAgentDir, isRecord } from "@oh-my-pi/pi-utils";
+/** `continuum config <command>` handlers; the settings registry (`config/registry.ts`) is the source of truth. */
+import { CLI_NAME, getAgentDir, isRecord } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { orderedSettings } from "../config/all-settings";
 import { acknowledgeDefaultIfTracked } from "../modes/default-changes";
@@ -30,7 +30,7 @@ export interface ConfigCommandArgs {
 /** Printed instead of a credential value in human output only. */
 const REDACTED = "********";
 
-const LIST_HINT = `\nRun '${APP_NAME} config list' to see available keys`;
+const LIST_HINT = `\nRun '${CLI_NAME} config list' to see available keys`;
 
 /** Messages for layers that shadow the global config; `env` is handled separately. */
 const LAYER_OVERRIDES: Partial<Record<string, string>> = {
@@ -165,7 +165,7 @@ async function handleListLayer(scope: ConfigScope, json: boolean | undefined): P
 
 /** The setting named by `key`, or exit with `usage` / an unknown-setting error. */
 function requireSetting(key: string | undefined, usage: string): AnySetting {
-	if (!key) fail(`Usage: ${APP_NAME} config ${usage}`, LIST_HINT);
+	if (!key) fail(`Usage: ${CLI_NAME} config ${usage}`, LIST_HINT);
 	return lookup(key) ?? fail(`Unknown setting: ${key}`, LIST_HINT);
 }
 

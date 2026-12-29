@@ -31,10 +31,10 @@ resolver = "3"
 version = "19.8.15"
 edition = "2024"
 rust-version = "1.101"
-license = "MIT"
+license = "AGPL-3.0-only"
 authors = ["Stencil Labs, Inc."]
-homepage = "https://omp.sh/"
-repository = "https://github.com/can1357/oh-my-pi"
+homepage = "https://swcstudiospace.github.io/continuum/"
+repository = "https://github.com/swcstudiospace/continuum"
 
 [patch.crates-io]
 # Backport Metal 4.1 shader support without upgrading the Candle stack.

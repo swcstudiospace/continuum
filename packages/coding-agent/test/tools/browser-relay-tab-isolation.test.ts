@@ -678,7 +678,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 						return shown(result);
 					},
 					(error: unknown) => {
-						if (!(error instanceof Error) || !error.message.includes("omp could not reattach to the tab"))
+						if (!(error instanceof Error) || !error.message.includes("Continuum could not reattach to the tab"))
 							throw error;
 						return error.message;
 					},

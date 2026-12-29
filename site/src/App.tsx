@@ -5,7 +5,7 @@ import { NotFound } from "./routes/docs/NotFound";
 import { Landing } from "./routes/Landing";
 
 const DocsRoute = lazy(() => import("./routes/Docs").then(m => ({ default: m.DocsRoute })));
-/* Dev-only social-card artboard; screenshotted into public/og-image.png. */
+/* Dev-only preview of the 1200×630 social card. */
 const OgCard = lazy(() => import("./routes/OgCard").then(m => ({ default: m.OgCard })));
 
 /* Top-level fallback for the docs shell. Keeps the nav visible while

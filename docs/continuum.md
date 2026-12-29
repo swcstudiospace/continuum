@@ -1,6 +1,8 @@
-# Continuum: omp without loop statements
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-This fork (`swcstudiospace/continuum`) holds no loop statements in first-party source. Repetition is a step function that a kernel repeats. Upstream omp keeps writing loops, so the rewrite is mechanical and upstream merges go through it.
+# Continuum: work without loop statements
+
+Continuum ([`swcstudiospace/continuum`](https://github.com/swcstudiospace/continuum)), a fork of [Oh My Pi](https://github.com/can1357/oh-my-pi), holds no loop statements in first-party source. Repetition is a step function that a kernel repeats. Upstream Oh My Pi still writes loops, so the rewrite is mechanical and upstream merges go through it.
 
 ## The pattern
 

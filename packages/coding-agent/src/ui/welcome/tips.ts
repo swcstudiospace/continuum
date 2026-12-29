@@ -1,8 +1,7 @@
 /**
  * Welcome tips: one line of `tips.txt` per tip, picked once per session.
  *
- * A tip may carry markers and placeholders:
- * - `[NO-TERN] ` (leading): a Tern pitch, left out while a TSP surface is live.
+ * A tip may carry a marker and placeholders:
  * - ` [NEW]` (trailing): a fresh affordance, picked 4× as often and tagged.
  * - `{key:ctrl+r}`, `{keys:up,down}`, `{tap:left}`, `{action:<keybinding>}`:
  *   keys, formatted through the symbol preset.
@@ -13,7 +12,6 @@ import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import tipsText from "./tips.txt" with { type: "text" };
 import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
-const NO_TERN = /^\[NO-TERN\]\s*/;
 const NEW = /\s*\[NEW\]\s*$/;
 /** Pick weight of a `[NEW]` tip; others weigh 1. */
 const NEW_WEIGHT = 4;
@@ -28,19 +26,16 @@ export function welcomeTip(options: {
 	readonly nagRoll: number;
 	readonly tipRoll: number;
 	readonly preset: string;
-	readonly tern: boolean;
 }): string | undefined {
 	if (options.preset === "unicode" && options.nagRoll < 0.1) return "Please use nerdfont 😭.";
-	// Tern pitches are dropped under Tern and unmarked otherwise.
-	const tips = options.tern ? LINES.filter(line => !NO_TERN.test(line)) : LINES.map(line => line.replace(NO_TERN, ""));
-	const weights = tips.map(tip => (NEW.test(tip) ? NEW_WEIGHT : 1));
+	const weights = LINES.map(tip => (NEW.test(tip) ? NEW_WEIGHT : 1));
 	let left = options.tipRoll * weights.reduce((sum, weight) => sum + weight, 0);
 	{
 		let cursor2 = 0;
 		const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
-			if (!(i < tips.length)) return BREAK;
+			if (!(i < LINES.length)) return BREAK;
 			left -= weights[i]!;
-			if (left < 0) return returning(tips[i]);
+			if (left < 0) return returning(LINES[i]);
 
 			if (budget === 0) {
 				cursor2 = i + 1;
@@ -53,7 +48,7 @@ export function welcomeTip(options: {
 			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
-	return tips.at(-1);
+	return LINES.at(-1);
 }
 
 /** Whether `tip` ends in the `[NEW]` marker. */

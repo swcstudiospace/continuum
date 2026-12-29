@@ -59,7 +59,9 @@ export async function runBrowserRelayCommand(args: BrowserRelayCommandArgs): Pro
 async function runSync(): Promise<void> {
 	const results = await syncRelayInstalls();
 	if (results.length === 0) {
-		console.log("No omp extension directories registered. Use `omp browser-relay install` to register one.");
+		console.log(
+			"No Continuum extension directories registered. Use `continuum browser-relay install` to register one.",
+		);
 		return;
 	}
 	let failed = false;
@@ -120,7 +122,7 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 			`Skipped the native host manifest ${manifest}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	});
-	console.log(`Installed the omp extension to ${dir}`);
+	console.log(`Installed the Continuum extension to ${dir}`);
 	const extensionId = extensionIdForPath(dir);
 	const browserName = preference === "auto" ? "Chrome" : relayBrowserName(preference);
 	const requestedProfile = args.chrome === false ? undefined : args.profile;
@@ -184,7 +186,7 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 	if (loaded.length > 0) {
 		console.log("");
 		console.log(
-			`Optional: \`omp config set browser.relay true\` makes the browser tool drive this ${browserName} by default.`,
+			`Optional: \`continuum config set browser.relay true\` makes the browser tool drive this ${browserName} by default.`,
 		);
 		return;
 	}
@@ -199,9 +201,9 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 		`  open chrome://extensions${developerMode ? "" : ", turn on Developer mode"}, click "Load unpacked" and pick ${dir}`,
 	);
 	console.log(
-		"From then on omp updates and reloads it by itself. Its toolbar badge shows 'on' while its native host serves the relay.",
+		"From then on Continuum updates and reloads it by itself. Its toolbar badge shows 'on' while its native host serves the relay.",
 	);
 	console.log(
-		`Optional: \`omp config set browser.relay true\` makes the browser tool drive this ${browserName} by default.`,
+		`Optional: \`continuum config set browser.relay true\` makes the browser tool drive this ${browserName} by default.`,
 	);
 }

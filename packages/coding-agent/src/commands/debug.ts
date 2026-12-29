@@ -17,7 +17,7 @@ export default class Debug extends Command {
 			required: true,
 			options: [...DEBUG_ACTIONS],
 		}),
-		pid: Args.string({ description: "Process id of the running omp", required: true }),
+		pid: Args.string({ description: "Process id of the running Continuum", required: true }),
 	};
 
 	static flags = {
@@ -29,10 +29,10 @@ export default class Debug extends Command {
 	};
 
 	static examples = [
-		"omp debug profile 12345",
-		"omp debug profile 12345 --seconds 3",
-		"omp debug report 12345",
-		"omp debug memory 12345 --json",
+		"continuum debug profile 12345",
+		"continuum debug profile 12345 --seconds 3",
+		"continuum debug report 12345",
+		"continuum debug memory 12345 --json",
 	];
 
 	async run(): Promise<void> {

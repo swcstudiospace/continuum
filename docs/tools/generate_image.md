@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # generate_image
 
 > Generate or edit images and write generated image files to temporary paths.

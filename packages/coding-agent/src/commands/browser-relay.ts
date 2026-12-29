@@ -5,7 +5,7 @@ import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { BROWSER_RELAY_ACTIONS, runBrowserRelayCommand } from "../cli/browser-relay-cli";
 import { browserRelayHelp } from "../cli/command-help";
 
-/** Install or sync the omp Chrome extension; Chrome launches its native host. */
+/** Install or sync the Continuum Chrome extension; Chrome launches its native host. */
 export default class BrowserRelay extends Command {
 	static description = browserRelayHelp.description;
 
@@ -31,9 +31,9 @@ export default class BrowserRelay extends Command {
 	};
 
 	static examples = [
-		"omp browser-relay install    # install the omp extension, register it in Chrome and add its native host",
-		"omp browser-relay sync       # sync every registered extension directory",
-		'omp browser-relay chill      # restart Chrome without the "started debugging this browser" infobar',
+		"continuum browser-relay install    # install the Continuum extension, register it in Chrome and add its native host",
+		"continuum browser-relay sync       # sync every registered extension directory",
+		'continuum browser-relay chill      # restart Chrome without the "started debugging this browser" infobar',
 	];
 
 	async run(): Promise<void> {

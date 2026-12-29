@@ -13,10 +13,10 @@ fn argv(options: &LaunchOptions) -> (String, Vec<String>) {
 }
 
 #[test]
-fn default_launch_runs_omp_in_rpc_mode_without_titles() {
+fn default_launch_runs_continuum_in_rpc_mode_without_titles() {
 	assert_eq!(
 		argv(&LaunchOptions::default()),
-		("omp".into(), vec!["--mode".into(), "rpc".into(), "--no-title".into()])
+		("continuum".into(), vec!["--mode".into(), "rpc".into(), "--no-title".into()])
 	);
 }
 

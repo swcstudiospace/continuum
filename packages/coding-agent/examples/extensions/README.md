@@ -1,12 +1,14 @@
+<p align="center"><img src="../../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Extension Examples
 
-Example extensions for pi-coding-agent.
+Example extensions for Continuum.
 
 ## Usage
 
 ```bash
 # Load an extension with --extension flag
-pi --extension examples/extensions/permission-gate.ts
+continuum --extension examples/extensions/permission-gate.ts
 
 # Or copy to extensions directory for auto-discovery
 cp permission-gate.ts ~/.omp/agent/extensions/
@@ -74,7 +76,7 @@ cp permission-gate.ts ~/.omp/agent/extensions/
 
 ## Writing Extensions
 
-See [docs/extensions.md](../../docs/extensions.md) for full documentation.
+See [docs/extensions.md](../../../../docs/extensions.md) for full documentation.
 
 ```typescript
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";

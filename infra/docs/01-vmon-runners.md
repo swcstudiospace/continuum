@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # 01 — vmon runners: labels, setup, trust split, operations
 
 CI jobs that need the self-hosted toolchain run on vmon (vibemon) sandboxes. vmon creates one sandbox per queued `workflow_job`, registers a just-in-time (JIT) runner in it for exactly that job, and kills it when the job completes. This repo only chooses labels and supplies the template ([02-omp-ci-template.md](02-omp-ci-template.md)); the runner service itself is part of vmon and is operated with the vmon cluster on cherry, horse and xeon.
@@ -47,7 +49,7 @@ Workflows detect a vmon runner by **`VMON_CI=1`** (set in the runner's `.env` by
 
 Done by a vmon cluster admin (dashboard `/ci` pages, or `vmon admin ci …`):
 
-1. **GitHub App.** vmon's CI GitHub App exists (created through the dashboard's manifest flow) and its webhook URL is the build.stencil.so relay route, which forwards to the vmon driver over the tailnet.
+1. **GitHub App.** vmon's CI GitHub App exists (created through the dashboard's manifest flow) and its webhook URL is upstream's build.stencil.so relay route, which forwards to the vmon driver over the tailnet.
 2. **Install** the app on `<OWNER>` with access to `<OWNER>/<REPO>` (the app's manifest already carries the permissions and the `workflow_job` event vmon needs).
 3. **Link** the installation to the vmon **CI team** (the team whose API key builds `omp-ci`). Jobs of unlinked installations are refused.
 4. **Public-repo policy.** `<OWNER>/<REPO>` is public, and vmon refuses public-repo jobs by default. Enable it for the account with an explicit allow-list, never `anyone`:

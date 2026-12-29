@@ -146,7 +146,7 @@ async function openModel(modelSpec: string, storage: AuthStorage, roles: Setting
 	const { provider, model } = resolveModelSpec(modelSpec, roles);
 	if (!(await storage.keys.get(provider))) {
 		throw new Error(
-			`no credentials for provider "${provider}" via ${SOURCE_LABEL} (check broker or run \`omp login\`)`,
+			`no credentials for provider "${provider}" via ${SOURCE_LABEL} (check broker or run \`continuum login\`)`,
 		);
 	}
 	return { model, apiKey: storage.keys.resolver(provider), spec: modelSpec };

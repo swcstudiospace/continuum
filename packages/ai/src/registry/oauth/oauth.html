@@ -4,7 +4,7 @@
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="color-scheme" content="dark light" />
-		<title>omp · authentication</title>
+		<title>Continuum · authentication</title>
 		<style>
 			:root {
 				--bg: #000;
@@ -15,17 +15,18 @@
 				--line-1: rgb(255 255 255 / 0.07);
 				--line-2: rgb(255 255 255 / 0.12);
 				--top-lit: rgb(255 255 255 / 0.22);
-				--accent-a: #22d3ee;
-				--accent-b: #f472b6;
-				--accent-gradient: linear-gradient(135deg, var(--accent-a), var(--accent-b));
+				--accent-a: #ffa53d;
+				--accent-mid: #ff5c7a;
+				--accent-b: #7a5cff;
+				--accent-gradient: linear-gradient(135deg, var(--accent-a), var(--accent-mid), var(--accent-b));
 				--ok: #4ade80;
 				--ok-soft: rgb(74 222 128 / 0.12);
 				--bad: #f87171;
 				--bad-soft: rgb(248 113 113 / 0.12);
 				--pending: #a1a1aa;
 				--pending-soft: rgb(161 161 170 / 0.12);
-				--glow-a: rgb(34 211 238 / 0.1);
-				--glow-b: rgb(244 114 182 / 0.08);
+				--glow-a: rgb(255 165 61 / 0.1);
+				--glow-b: rgb(122 92 255 / 0.1);
 				--shadow: 0 30px 60px -20px rgb(0 0 0 / 0.8);
 				--btn-bg: #f4f4f5;
 				--btn-fg: #000;
@@ -46,16 +47,17 @@
 					--line-1: rgb(0 0 0 / 0.08);
 					--line-2: rgb(0 0 0 / 0.12);
 					--top-lit: rgb(0 0 0 / 0.04);
-					--accent-a: #0891b2;
-					--accent-b: #db2777;
+					--accent-a: #b35c00;
+					--accent-mid: #d6335a;
+					--accent-b: #5b3fd9;
 					--ok: #16a34a;
 					--ok-soft: rgb(22 163 74 / 0.1);
 					--bad: #dc2626;
 					--bad-soft: rgb(220 38 38 / 0.1);
 					--pending: #71717a;
 					--pending-soft: rgb(113 113 122 / 0.1);
-					--glow-a: rgb(8 145 178 / 0.08);
-					--glow-b: rgb(219 39 119 / 0.06);
+					--glow-a: rgb(255 165 61 / 0.1);
+					--glow-b: rgb(122 92 255 / 0.07);
 					--shadow: 0 20px 50px -24px rgb(0 0 0 / 0.18);
 					--btn-bg: #111113;
 					--btn-fg: #fff;
@@ -126,7 +128,7 @@
 				gap: 0.6rem;
 				margin-bottom: 1.75rem;
 			}
-			.omp-mark {
+			.mark {
 				flex: none;
 				display: block;
 			}
@@ -277,17 +279,17 @@
 		<span aria-hidden="true" class="glow"></span>
 		<div id="app" class="container">
 			<div class="brand">
-				<svg class="omp-mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+				<svg class="mark" viewBox="0.5 2.5 119 55" width="32" height="15" fill="none" aria-hidden="true">
 					<defs>
-						<linearGradient id="omp-mark-grad" x1="0" y1="0" x2="1" y2="1">
-							<stop offset="0" stop-color="oklch(0.7 0.24 340)" />
-							<stop offset=".5" stop-color="oklch(0.62 0.21 295)" />
-							<stop offset="1" stop-color="oklch(0.81 0.14 200)" />
+						<linearGradient id="continuum-mark-grad" gradientUnits="userSpaceOnUse" x1="2.5" y1="4.5" x2="117.5" y2="55.5">
+							<stop offset="0" stop-color="#FFA53D" />
+							<stop offset=".5" stop-color="#FF5C7A" />
+							<stop offset="1" stop-color="#7A5CFF" />
 						</linearGradient>
 					</defs>
-					<path fill="url(#omp-mark-grad)" d="M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z" />
+					<path stroke="url(#continuum-mark-grad)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" d="M60 30C72 14 81 10 91 10C103 10 112 19 112 30S103 50 91 50C81 50 72 46 60 30C48 14 39 10 29 10C17 10 8 19 8 30S17 50 29 50C39 50 48 46 60 30Z" />
 				</svg>
-				<span class="wordmark">omp</span>
+				<span class="wordmark">Continuum</span>
 				<span class="wordmark-sub">oauth</span>
 			</div>
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Staged-action command runtime
 
 Pending previews and plan approval finalize through the special commands implemented in `packages/coding-agent/src/tools/resolve.ts`. `specialToolCommands(session)` returns the tools behind them: `resolve`, `reject`, `propose`, and `report_issue` when Auto-QA is enabled. Each has one required string field, so the command form is:

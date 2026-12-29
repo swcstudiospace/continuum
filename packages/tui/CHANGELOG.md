@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `continuum` and `continuum-light` built-in themes and a `tide` shimmer mode.
+
+### Changed
+
+- Braille spinners draw a figure-eight comet.
+
 ## [19.8.15] - 2026-12-27
 
 ### Fixed

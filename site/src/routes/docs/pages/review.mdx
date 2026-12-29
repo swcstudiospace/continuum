@@ -5,14 +5,14 @@ title: Code review
 lede: Get a strict, read-only review of a diff, pull request, or plan, add your own notes, and drive CI to green.
 ---
 
-omp has four review commands. Each has a different job:
+Continuum has four review commands. Each has a different job:
 
 | You want | Use |
 |---|---|
-| omp to find bugs in a diff, a pull request, or a merge request | `/review` |
-| To write your own notes on a diff, file, or reply and hand them to omp | `/annotate` |
-| To comment on omp's plan before you approve it | `/plan-review` |
-| omp to keep fixing and pushing until CI passes | `/green` |
+| Continuum to find bugs in a diff, a pull request, or a merge request | `/review` |
+| To write your own notes on a diff, file, or reply and hand them to Continuum | `/annotate` |
+| To comment on Continuum's plan before you approve it | `/plan-review` |
+| Continuum to keep fixing and pushing until CI passes | `/green` |
 
 `/review` is stricter than asking "review this". It pins an exact diff, drops generated noise, and reports only provable bugs that the diff introduced, each tied to changed lines. Style, documentation nits, and older defects are out of scope. Use an ordinary prompt when you want design advice instead.
 
@@ -22,7 +22,7 @@ omp has four review commands. Each has a different job:
 /review
 ```
 
-omp opens the **Review Mode** menu:
+Continuum opens the **Review Mode** menu:
 
 | Choice | Reviews |
 |---|---|
@@ -52,7 +52,7 @@ Give `/review` a target and it starts right away. Any words after the target are
 
 GitLab merge request URLs and `mr://` references work the same way. Pull requests need the GitHub CLI (`gh`), and merge requests need the GitLab CLI (`glab`), each signed in to an account that can read the repository. See [GitHub & GitLab](/docs/github).
 
-A pull or merge request review is tied to the diff omp fetched. It does not mix in files from your local checkout, which may be on another revision. omp checks for a newer revision before it reuses a cached diff.
+A pull or merge request review is tied to the diff Continuum fetched. It does not mix in files from your local checkout, which may be on another revision. Continuum checks for a newer revision before it reuses a cached diff.
 
 Good focus text names a failure boundary:
 
@@ -63,7 +63,7 @@ Good focus text names a failure boundary:
 
 ## What gets reviewed
 
-Before the review, omp removes files that only add noise and tells you which ones it skipped:
+Before the review, Continuum removes files that only add noise and tells you which ones it skipped:
 
 - Lock files such as `package-lock.json`, `Cargo.lock`, and `poetry.lock`
 - Minified files, generated files, snapshots, and source maps
@@ -71,7 +71,7 @@ Before the review, omp removes files that only add noise and tells you which one
 
 If nothing is left, the review stops with **No reviewable files (all changes filtered out)** instead of reporting a clean result.
 
-omp hands the diff to one or more `reviewer` subagents. A small change gets one reviewer; a large one is split across several that run in parallel, with related files and their tests kept together. Reviewers can read code and run read-only version-control commands. They cannot edit files or start builds.
+Continuum hands the diff to one or more `reviewer` subagents. A small change gets one reviewer; a large one is split across several that run in parallel, with related files and their tests kept together. Reviewers can read code and run read-only version-control commands. They cannot edit files or start builds.
 
 ## Read the result
 
@@ -110,13 +110,13 @@ After a large fix, run `/review` again.
 
 ## Add your own notes with `/annotate`
 
-`/annotate` opens a fullscreen view of some content and lets you attach notes to lines. When you finish, the notes become a structured message for omp. Use it when you already know what you think and want to say it precisely.
+`/annotate` opens a fullscreen view of some content and lets you attach notes to lines. When you finish, the notes become a structured message for Continuum. Use it when you already know what you think and want to say it precisely.
 
 | Command | Annotates |
 |---|---|
 | `/annotate` | Opens the **Select content to annotate** menu |
 | `/annotate code-review` | A diff: the same targets and arguments as `/review` |
-| `/annotate last` | omp's latest reply |
+| `/annotate last` | Continuum's latest reply |
 | `/annotate session` | A message or code block you pick from this session |
 | `/annotate src/auth.ts` | A file |
 | `/annotate "some text"` | Literal text in quotes |
@@ -142,7 +142,7 @@ Notes on text sources are always pasted into the prompt, never sent for you. Unf
 
 ## Comment on a plan with `/plan-review`
 
-In [Plan mode](/docs/plan), omp shows its plan in a review view before any code changes. `/plan-review` opens that view again for the latest plan, for example after you closed it to check something. Press `a` to annotate a section or line. When the plan has notes, **Refine plan** sends them back to omp for another pass. **Save** writes the plan to a file and keeps the review open.
+In [Plan mode](/docs/plan), Continuum shows its plan in a review view before any code changes. `/plan-review` opens that view again for the latest plan, for example after you closed it to check something. Press `a` to annotate a section or line. When the plan has notes, **Refine plan** sends them back to Continuum for another pass. **Save** writes the plan to a file and keeps the review open.
 
 `/plan-review` works only while plan mode is active.
 
@@ -152,19 +152,19 @@ In [Plan mode](/docs/plan), omp shows its plan in a review view before any code 
 /green
 ```
 
-`/green` tells omp to keep going until CI passes for the current branch. omp watches the workflow runs for the current commit, reads the logs of any failed job, makes the smallest correct fix, pushes, and watches the new commit. It repeats until the latest commit is green.
+`/green` tells Continuum to keep going until CI passes for the current branch. Continuum watches the workflow runs for the current commit, reads the logs of any failed job, makes the smallest correct fix, pushes, and watches the new commit. It repeats until the latest commit is green.
 
 It uses the GitHub tool's Actions watch when that tool is enabled, and the `gh` CLI otherwise.
 
-> **Warning:** `/green` pushes commits to your remote as part of the loop; whether each push asks first depends on your [approval mode](/docs/approvals). If the current commit carries a tag, omp moves that tag to each new commit and pushes branch and tag together. Run it on a branch where that is acceptable.
+> **Warning:** `/green` pushes commits to your remote as part of the loop; whether each push asks first depends on your [approval mode](/docs/approvals). If the current commit carries a tag, Continuum moves that tag to each new commit and pushes branch and tag together. Run it on a branch where that is acceptable.
 
 ## Review without the interactive UI
 
-In [headless runs](/docs/headless) there is no menu. Give a target, or omp reviews recent changes with your words as the focus:
+In [headless runs](/docs/headless) there is no menu. Give a target, or Continuum reviews recent changes with your words as the focus:
 
 ```sh
-omp -p "/review https://github.com/acme/widgets/pull/418 focus on API compatibility"
-omp -p "/review focus on authentication regressions"
+continuum -p "/review https://github.com/acme/widgets/pull/418 focus on API compatibility"
+continuum -p "/review focus on authentication regressions"
 ```
 
 `/annotate code-review` behaves like `/review` here. Other `/annotate` sources need the interactive UI.
@@ -177,9 +177,9 @@ omp -p "/review focus on authentication regressions"
 | **No diff content found** | Changes exist but produce no diff, usually because they are only untracked files. Stage them and run `/review` again. |
 | **No changes between `base` and `branch`** | You picked the current branch, or a base that already contains your work. Pick another base. |
 | **No common history between `base` and `branch`** | The two branches are unrelated. Pick the branch you actually forked from. |
-| **No git branches found**, **No commits found** | Run omp inside the repository you mean to review. |
+| **No git branches found**, **No commits found** | Run Continuum inside the repository you mean to review. |
 | **No reviewable files (all changes filtered out)** | Every changed file was noise. This is not a clean review; ask in a normal prompt if those files matter. |
-| **No repository in …; use /review `<dir>` or /review owner/repo#N** | omp is not inside a checkout. Name the folder or the full reference. |
+| **No repository in …; use /review `<dir>` or /review owner/repo#N** | Continuum is not inside a checkout. Name the folder or the full reference. |
 | **Cannot resolve #N in …** | `gh` or `glab` could not work out the repository. Use the full `owner/repo#N` form or a URL. |
 | **Failed to fetch PR diff for …**, **Failed to fetch MR diff for …** | Check `gh auth status` or `glab auth status`, and that your account can read the repository. |
 | A pull request you mentioned is not in the menu | Only the three most recent are listed. Pass it as an argument. |

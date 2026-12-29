@@ -30,6 +30,7 @@ import { flattenRichText, type RichText, type RichTextPart, type TspText } from 
 import { legacyTextToRichText, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
 import {
 	$env,
+	CLI_NAME,
 	errorMessage,
 	formatDuration,
 	formatNumber,
@@ -5355,7 +5356,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.syncIdleMaintenanceView();
 		if (cfgCompletionNotify.get(settings) !== "off") {
 			notifyTerminal({
-				title: this.sessionManager.getSessionName() || "omp",
+				title: this.sessionManager.getSessionName() || "Continuum",
 				body: "Plan ready for approval",
 				type: "completion",
 				actions: "focus",
@@ -6803,10 +6804,10 @@ export class InteractiveMode implements InteractiveModeContext {
 					const payload = [
 						`Tool: ${grievance.tool} (${grievance.source})`,
 						preview ?? grievance.report,
-						`Model: ${grievance.model} · omp ${grievance.version}`,
+						`Model: ${grievance.model} · Continuum ${grievance.version}`,
 					].join("\n");
 					const choice = await this.#extensionUiController.showCollabAwareSelector(
-						`${headline}\n${body}\n\n${payload}\n\nYes also sends later reports without asking; review them with \`omp grievances\`.`,
+						`${headline}\n${body}\n\n${payload}\n\nYes also sends later reports without asking; review them with \`${CLI_NAME} grievances\`.`,
 						preview === undefined ? ["Yes", "No"] : ["Yes", "No", AUTOQA_SHOW_FULL_REPORT],
 						undefined,
 						{ kind: "permission" },
@@ -8092,7 +8093,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			await active.stop();
 			this.statusLine.setModes({ recording: false });
 			this.showStatus(
-				`Saved ${formatDuration(elapsed)} recording to ${active.path} · replay: omp play · share: omp clip`,
+				`Saved ${formatDuration(elapsed)} recording to ${active.path} · replay: ${CLI_NAME} play · share: ${CLI_NAME} clip`,
 			);
 			return;
 		}

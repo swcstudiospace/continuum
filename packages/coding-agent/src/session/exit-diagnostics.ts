@@ -196,7 +196,7 @@ function lastToolBatch(entries: readonly SessionEntry[]): { index: number; callI
 }
 
 /** Why an interrupted-turn abort record ends a turn its process never finished. */
-export const INTERRUPTED_TURN_ERROR = "Previous OMP process exited before completing the turn.";
+export const INTERRUPTED_TURN_ERROR = "Previous Continuum process exited before completing the turn.";
 
 /** How exit recovery reads a branch whose last process may have died without recording its exit. */
 export interface InterruptedTurnOptions {
@@ -355,12 +355,15 @@ function findUnfinishedTurn(
 	return { tail, previousAssistant, recordedAt: exit.recordedAt };
 }
 
+/** Error text of records persisted by upstream Oh My Pi, which shares the session store. */
+const UPSTREAM_INTERRUPTED_TURN_ERROR = "Previous OMP process exited before completing the turn.";
+
 /** Whether `message` is the record exit recovery closed an unfinished turn with. */
 export function isInterruptedTurnAbort(message: AgentMessage): boolean {
 	return (
 		message.role === "assistant" &&
 		message.stopReason === "aborted" &&
-		message.errorMessage === INTERRUPTED_TURN_ERROR
+		(message.errorMessage === INTERRUPTED_TURN_ERROR || message.errorMessage === UPSTREAM_INTERRUPTED_TURN_ERROR)
 	);
 }
 
@@ -563,7 +566,7 @@ export function createInterruptedToolResults(
 					text:
 						context === "fork"
 							? "Owned by the parent session, which may still be running this tool; its outcome is unknown."
-							: "Previous OMP process exited before this tool returned; its outcome is unknown.",
+							: "Previous Continuum process exited before this tool returned; its outcome is unknown.",
 				},
 			],
 			isError: true,
@@ -786,7 +789,7 @@ export function describePendingToolCalls(entries: readonly SessionEntry[]): stri
 	if (pending.length === 0) return undefined;
 	const formatted = pending.map(formatPendingToolCall).join(", ");
 	const noun = pending.length === 1 ? "tool call" : "tool calls";
-	return `Previous session ended while ${pending.length} ${noun} remained pending: ${formatted}. The prior OMP process exited before recording tool result(s).`;
+	return `Previous session ended while ${pending.length} ${noun} remained pending: ${formatted}. The prior Continuum process exited before recording tool result(s).`;
 }
 
 function isSettledJobStatus(status: unknown): boolean {
@@ -925,7 +928,7 @@ export function restoreTerminatedBashJobs(
 		manager.publishFailed(
 			"bash",
 			label,
-			`Previous OMP process exited before background job ${id} delivered its final result; its outcome is unknown. Its subprocess may still be running or may have partially completed — verify before rerunning.`,
+			`Previous Continuum process exited before background job ${id} delivered its final result; its outcome is unknown. Its subprocess may still be running or may have partially completed — verify before rerunning.`,
 			{ id, ownerId },
 		);
 	});

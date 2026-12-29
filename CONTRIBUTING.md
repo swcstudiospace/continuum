@@ -1,39 +1,47 @@
-# Contributing to omp
+<p align="center"><img src="assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
+# Contributing to Continuum
 
 Pull requests are welcome. Keep them focused, understand the work you submit,
 and be prepared to explain and maintain it.
 
-> [!NOTE]
-> Pull requests are **temporarily open to everyone** as a trial. We previously
-> required a vouch before accepting PRs; that requirement is lifted for now
-> while we evaluate how open contributions go. Depending on the results, the
-> vouch system may return.
+## Development setup
+
+Continuum is developed and installed from source:
+
+```sh
+git clone https://github.com/swcstudiospace/continuum
+cd continuum
+bun setup      # workspaces, the native addon (needs Rust), and the `continuum` command
+continuum
+```
+
+Requires Bun ≥ 1.4.4 and the Rust toolchain in `rust-toolchain.toml`. Update with
+`git pull && bun setup`; do not run `continuum update` on a source checkout (it
+looks for upstream releases).
+
+For coding-agent development commands and repository structure, see
+[`packages/coding-agent/DEVELOPMENT.md`](packages/coding-agent/DEVELOPMENT.md).
+
+## No loop statements
+
+First-party source holds no loop statements (`for`, `for…of`, `for…in`, `while`,
+`do`). Use array methods or `@oh-my-pi/pi-continuum/unfold`. CI enforces this;
+run the gate before opening a pull request:
+
+```sh
+bun scripts/continuum/check-no-loops.ts
+```
 
 ## Before you start
-
-### Small changes
 
 Bug fixes, documentation updates, and narrowly scoped improvements can go
 straight to a pull request.
 
-### Major changes
-
-Discuss major features and broad architectural or behavioral changes in
-[Discord](https://discord.gg/4NMW9cdXZa) **before writing the implementation**.
-This includes new subsystems, large UI changes, new dependencies, and changes
-that span several packages. A GitHub issue is not a substitute for this
-discussion, and prior discussion does not guarantee that a pull request will be
-merged.
-
-### Do not open an issue for work you are about to submit
-
-If you intend to implement a change yourself, **do not create an issue for it
-first**. robomp treats actionable issues as work to pick up and may start the
-same fix in parallel, wasting compute and maintainer time.
-
-Open an issue when you are reporting a problem or proposing work that you are
-not already turning into a pull request. If a relevant issue already exists,
-link it from your pull request instead of creating another one.
+Discuss major features and broad architectural or behavioral changes in a
+[GitHub issue](https://github.com/swcstudiospace/continuum/issues) **before writing the implementation**. This includes
+new subsystems, large UI changes, new dependencies, and changes that span several
+packages. Prior discussion does not guarantee that a pull request will be merged.
 
 ## AI-assisted contributions
 
@@ -61,7 +69,7 @@ One honest line is enough:
 > I reviewed the full diff; this change fixes duplicate PR reviews by reusing
 > the existing delivery guard.
 
-You **MUST verify that the change works as intended**. `bun check` and automated
+You **MUST verify that the change works as intended**. `bun run check` and automated
 tests are expected where relevant, but they are not proof that the behavior
 works. Exercise the changed path yourself and report the exact scenario and
 result in the pull request:
@@ -71,7 +79,7 @@ result in the pull request:
 - for a feature, launch the product and use the feature end to end; and
 - for a UI change, interact with it and inspect the rendered result.
 
-“`bun check` passes” by itself is not sufficient verification. For coding-agent
+“`bun run check` passes” by itself is not sufficient verification. For coding-agent
 development commands and repository structure, see
 [`packages/coding-agent/DEVELOPMENT.md`](packages/coding-agent/DEVELOPMENT.md).
 
@@ -81,14 +89,23 @@ agreed scope.
 
 ## Contribution licensing
 
-A contribution intentionally submitted for inclusion in OMP is licensed under
-the MIT License.
+A contribution intentionally submitted for inclusion in Continuum is licensed
+under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`); see
+[`LICENSE`](LICENSE).
 
 This policy does not relicense third-party or vendored code. You must have the
 right to submit your contribution and must preserve applicable copyright,
 license, attribution, and notice material. Submitting a contribution does not
 require signing a Contributor License Agreement (CLA) or certifying a
 Developer Certificate of Origin (DCO).
+
+## Upstream attribution
+
+Continuum is built on [Oh My Pi](https://github.com/can1357/oh-my-pi) by Can
+Bölük and Stencil Labs, Inc., itself a fork of
+[Pi](https://github.com/badlogic/pi-mono) by Mario Zechner. Their code is used
+under the MIT License; see [`NOTICE`](NOTICE). Keep those notices intact.
+Upstream changes are merged through `scripts/continuum/upstream-merge.ts`.
 
 ## Review
 

@@ -271,12 +271,12 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
 
 function unreachableError(lastError: Error | undefined, startingPid: number | undefined): Error {
 	return new Error(
-		`The omp daemon did not answer at ${daemonAddress()} within ${START_TIMEOUT_MS / 1000}s: ` +
+		`The Continuum daemon did not answer at ${daemonAddress()} within ${START_TIMEOUT_MS / 1000}s: ` +
 			`${lastError?.message ?? "endpoint unavailable"}. Runtime dir: ${daemonDir()}. ` +
 			(startingPid === undefined
 				? ""
 				: `Process ${startingPid} was launched but has not started; no other is launched until it exits. `) +
-			"Run `omp --smoke-test` to verify daemon startup, or `omp ps` to inspect it.",
+			"Run `continuum --smoke-test` to verify daemon startup, or `continuum ps` to inspect it.",
 	);
 }
 
@@ -310,7 +310,7 @@ function handshake(conn: IpcConnection, token: string, handlers: LinkHandlers): 
 	let welcomed = false;
 	const timer = setTimeout(() => {
 		conn.destroy();
-		reject(new DaemonTimeoutError("The omp daemon did not answer the hello"));
+		reject(new DaemonTimeoutError("The Continuum daemon did not answer the hello"));
 	}, HELLO_TIMEOUT_MS);
 	conn.start(
 		line => {
@@ -346,7 +346,7 @@ function handshake(conn: IpcConnection, token: string, handlers: LinkHandlers): 
 				// Accepted, then dropped by a daemon that is closing its transport.
 				reject(
 					new DaemonTransientError(
-						`The omp daemon closed the connection during the hello${reason ? `: ${reason}` : ""}`,
+						`The Continuum daemon closed the connection during the hello${reason ? `: ${reason}` : ""}`,
 					),
 				);
 				return;
@@ -743,7 +743,7 @@ class DaemonConnection implements DaemonClient {
 		} else {
 			// Never create anything for a daemon that may not exist.
 			const existing = await readToken();
-			if (!existing && !this.#options.strictProbe) throw new Error("No omp daemon is running");
+			if (!existing && !this.#options.strictProbe) throw new Error("No Continuum daemon is running");
 			token = existing ?? "";
 		}
 		let link = await this.#establish(token, this.#options.spawn ? "start" : "probe");
@@ -856,7 +856,7 @@ class DaemonConnection implements DaemonClient {
 			await withTimeout(
 				link.closed,
 				START_TIMEOUT_MS,
-				"The omp daemon did not restart after an upgrade request; keeping the older build",
+				"The Continuum daemon did not restart after an upgrade request; keeping the older build",
 			);
 		} catch (error) {
 			logger.warn(toError(error).message, { build: link.welcome.daemon.build });

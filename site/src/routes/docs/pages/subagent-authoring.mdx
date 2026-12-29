@@ -2,7 +2,7 @@
 group: Build & integrate
 slug: subagent-authoring
 title: Authoring subagents
-lede: Define a named specialist in one Markdown file, give it the tools and model it needs, and have omp delegate to it by name.
+lede: Define a named specialist in one Markdown file, give it the tools and model it needs, and have Continuum delegate to it by name.
 ---
 
 A subagent definition is a Markdown file: frontmatter that names the agent and sets its tools and model, and a body that becomes its system prompt. Write one when you keep delegating the same kind of work, such as reviewing API changes or checking migrations.
@@ -30,9 +30,9 @@ Then ask for it by name:
 
 > Use the api-reviewer subagent to review the current branch.
 
-omp reads agent files again before each delegation. You do not need to restart after you add or edit one.
+Continuum reads agent files again before each delegation. You do not need to restart after you add or edit one.
 
-To check that omp found the file, run `/agents`. Press `Ctrl+R` there to reload the list, and `Space` to enable or disable the selected agent.
+To check that Continuum found the file, run `/agents`. Press `Ctrl+R` there to reload the list, and `Space` to enable or disable the selected agent.
 
 ## Choose where it lives
 
@@ -42,18 +42,18 @@ To check that omp found the file, run `/agents`. Press `Ctrl+R` there to reload 
 | User | `~/.omp/agent/agents/<name>.md` | Your own agents, in every project. |
 | Plugin | `agents/<name>.md` inside the plugin | Agents you distribute. See [Authoring extensions](/docs/extension-authoring#package-an-extension-as-a-plugin). |
 
-With a named profile, the user folder is `~/.omp/profiles/<name>/agent/agents/`. For the project folder, omp uses the nearest `.omp/agents` directory at or above the current directory.
+With a named profile, the user folder is `~/.omp/profiles/<name>/agent/agents/`. For the project folder, Continuum uses the nearest `.omp/agents` directory at or above the current directory.
 
 When two definitions share a name, the first one in this order wins:
 
 1. Project
 2. User
 3. Extension packages, then marketplace plugins
-4. The agents that ship with omp
+4. The agents that ship with Continuum
 
 Names are case-sensitive. A project or user agent with the same name as a bundled one replaces it.
 
-omp does not read `.claude/agents` or `.codex/agents`. Their file formats differ.
+Continuum does not read `.claude/agents` or `.codex/agents`. Their file formats differ.
 
 ## Frontmatter fields
 
@@ -63,7 +63,7 @@ Only `name` and `description` are required. Keys can be written in kebab-case or
 |---|---|---|
 | `name` | required | The name you and the model use to pick the agent. `main` and `sub` are reserved. |
 | `description` | required | When to use the agent. The main model reads this to decide whether to delegate. |
-| `tools` | omp's default tools | The built-in tools the agent may use, as a comma-separated string or a list. |
+| `tools` | Continuum's default tools | The built-in tools the agent may use, as a comma-separated string or a list. |
 | `model` | the parent session's model | One model, or several tried in order. A value such as `"@smol"` points at a [model role](/docs/roles). |
 | `thinking-level` | the model's own setting | `off`, `auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `persistent`, subject to the model and task effort cap. |
 | `spawns` | none | Agents this agent may delegate to: names, or `*` for any. |
@@ -103,10 +103,10 @@ Write the `description` for the model that decides when to delegate. "Review dat
 
 Things to know:
 
-- Leave `tools` out and the agent gets omp's default tools. That suits a general worker, not a reviewer.
+- Leave `tools` out and the agent gets Continuum's default tools. That suits a general worker, not a reviewer.
 - `tools: []` gives the agent no built-in tools.
 - Tools from MCP servers and extensions are added on top of the list.
-- You do not list the tool an agent uses to hand back a structured result. omp adds it.
+- You do not list the tool an agent uses to hand back a structured result. Continuum adds it.
 
 For the exact tool names, see [Built-in tools](/docs/tools).
 
@@ -129,7 +129,7 @@ modelRoles:
   review: openai/gpt-5.4:high
 ```
 
-`model` also accepts a concrete model such as `openai/gpt-5-mini`, or a list. omp tries the entries in order and uses the first one that is available.
+`model` also accepts a concrete model such as `openai/gpt-5-mini`, or a list. Continuum tries the entries in order and uses the first one that is available.
 
 You can override an agent's model without editing its file. In `/agents`, select the agent and set its model, prewalk, or advisor. These choices are stored in `task.agentModelOverrides`, `task.agentPrewalk`, and `task.agentAdvisor`, and they win over the frontmatter.
 
@@ -150,7 +150,7 @@ spawns: api-reviewer, scout
 | Setting | Default | What it does |
 |---|---|---|
 | `task.maxRecursionDepth` | `1` | Generations of subagents allowed. `1` lets the main session delegate, but not its subagents. `0` turns subagents off. `-1` is unlimited. |
-| `task.disabledAgents` | none | Agent names omp refuses to start. |
+| `task.disabledAgents` | none | Agent names Continuum refuses to start. |
 
 With the default depth, an agent's `spawns` has no effect. Raise `task.maxRecursionDepth` to `2` to let your agents delegate.
 
@@ -181,15 +181,15 @@ output:
 ---
 ```
 
-The agent then returns an object that omp checks against the schema, instead of a prose message. Without `structured: true`, the schema applies only when the `task.structured` setting is on.
+The agent then returns an object that Continuum checks against the schema, instead of a prose message. Without `structured: true`, the schema applies only when the `task.structured` setting is on.
 
 ## Start from a bundled agent
 
-omp ships with `task`, `sonic`, `scout`, `reviewer`, and `security-reviewer`. To copy their definitions to disk as a starting point:
+Continuum ships with `task`, `sonic`, `scout`, `reviewer`, and `security-reviewer`. To copy their definitions to disk as a starting point:
 
 ```sh
-omp agents unpack            # into ~/.omp/agent/agents
-omp agents unpack --project  # into .omp/agents
+continuum agents unpack            # into ~/.omp/agent/agents
+continuum agents unpack --project  # into .omp/agents
 ```
 
 Add `--force` to overwrite files that exist. Delete the copies you do not change. Each one you keep replaces the bundled agent of the same name, and stops receiving updates.
@@ -201,7 +201,7 @@ Add `--force` to overwrite files that exist. Delete the copies you do not change
 | The agent is missing from `/agents` | Press `Ctrl+R`. Check that the file ends in `.md`, sits directly in an `agents` folder, and has both `name` and `description`. A file with broken frontmatter is skipped. |
 | **Unknown agent "name". Available: ...** | The name does not match exactly. Names are case-sensitive. |
 | The wrong definition runs | `/agents` shows the file that won. Look for the same `name` in a project or user folder. |
-| omp does not pick the agent on its own | Ask for it by name, and make the `description` say what sets it apart. Check that it is enabled in `/agents`. |
+| Continuum does not pick the agent on its own | Ask for it by name, and make the `description` say what sets it apart. Check that it is enabled in `/agents`. |
 | The model does not resolve | Check that the model or the role in `model` is set up and signed in. List more than one model for a fallback. |
 | The agent cannot use a tool | Add the tool's exact name to `tools`. |
 | The agent cannot delegate | Set `spawns`, and raise `task.maxRecursionDepth` above `1`. |

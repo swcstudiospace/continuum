@@ -1,45 +1,44 @@
-import { StencilMark } from "./StencilMark";
+import { Link } from "react-router-dom";
+import { REPO } from "../seo";
+import { ContinuumMark } from "./ContinuumMark";
 
-/**
- * Bottom lockup, borrowed from the stencil.so landing: the Stencil mark and
- * wordmark with the legal links and copyright chip opposite. Product links
- * live in the nav; a bottom scrim keeps both legible over the artwork. The
- * privacy link must stay on the home page: Google's OAuth brand verification
- * checks for it.
- */
+/** Bottom lockup: the mark, license and source links, and the upstream attribution. */
 export function Footer() {
 	return (
-		<footer className="relative">
-			<span
-				aria-hidden
-				className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#09090b] via-[#09090b]/55 to-transparent pointer-events-none"
-			/>
-			<div className="w-full px-5 sm:px-8 pb-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 relative">
-				<a
-					href="https://stencil.so"
-					target="_blank"
-					rel="noreferrer noopener"
-					aria-label="Stencil Labs"
-					title="Stencil Labs"
-					className="inline-flex items-center gap-2.5 text-[var(--fg)]"
-				>
-					<StencilMark size={26} />
-					<span className="font-brand text-[17px] font-semibold tracking-tight">Stencil</span>
-				</a>
-
-				<div className="flex items-center gap-5">
-					<nav aria-label="Legal" className="mono-fig flex gap-4 text-[10px] uppercase tracking-[0.22em]">
-						<a href="https://stencil.so/legal/terms" className="text-[var(--fg-dim)] hover:text-[var(--fg)]">
-							Terms
-						</a>
-						<a href="https://stencil.so/legal/privacy" className="text-[var(--fg-dim)] hover:text-[var(--fg)]">
-							Privacy
-						</a>
-					</nav>
-					<p className="mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)] border hairline bg-[#09090b]/70 px-2.5 py-1">
-						Stencil Labs, Inc. © 2026
-					</p>
+		<footer className="relative border-t hairline">
+			<div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-x-8 gap-y-4 px-5 sm:px-8 py-6">
+				<div className="flex items-center gap-2.5 text-[var(--fg)]">
+					<ContinuumMark size={34} />
+					<span className="font-brand text-[15px] font-semibold tracking-tight">Continuum</span>
 				</div>
+
+				<p className="text-[12px] text-[var(--fg-faint)]">
+					Built on{" "}
+					<a href="https://github.com/can1357/oh-my-pi" className="link text-[var(--fg-dim)]">
+						Oh My Pi
+					</a>{" "}
+					by Can Bölük, itself a fork of{" "}
+					<a href="https://github.com/badlogic/pi-mono" className="link text-[var(--fg-dim)]">
+						Pi
+					</a>{" "}
+					by Mario Zechner.
+				</p>
+
+				<nav aria-label="Legal" className="mono-fig flex gap-4 text-[10px] uppercase tracking-[0.22em]">
+					<a href={`${REPO}/blob/main/LICENSE`} className="text-[var(--fg-dim)] hover:text-[var(--fg)]">
+						AGPL-3.0
+					</a>
+					<Link to="/docs/privacy" className="text-[var(--fg-dim)] hover:text-[var(--fg)]">
+						Privacy
+					</Link>
+					<a href={REPO} className="text-[var(--fg-dim)] hover:text-[var(--fg)]">
+						Source
+					</a>
+				</nav>
+
+				<p className="w-full mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">
+					© 2026 swcstudiospace and the Continuum contributors
+				</p>
 			</div>
 		</footer>
 	);

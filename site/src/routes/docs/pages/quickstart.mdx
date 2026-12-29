@@ -2,36 +2,33 @@
 group: Get started
 slug: quickstart
 title: Quickstart
-lede: Install omp, sign in to a model provider, finish a first coding task, and resume the session later.
+lede: Install Continuum, sign in to a model provider, finish a first coding task, and resume the session later.
 ---
 
 This guide takes you from a fresh terminal to a completed, verified code change. You need no configuration file to start.
 
-## 1. Install omp
+## 1. Install Continuum
 
-On macOS or Linux:
+Continuum installs from source. You need Git, Bun 1.4.4 or newer, and the Rust toolchain named in `rust-toolchain.toml`.
 
 ```sh
-curl -fsSL https://omp.sh/install | sh
-```
-
-On Windows (PowerShell):
-
-```powershell
-irm https://omp.sh/install.ps1 | iex
+git clone https://github.com/swcstudiospace/continuum
+cd continuum
+bun setup      # workspaces, the native addon (needs Rust), and the `continuum` command
+continuum
 ```
 
 Check that the command is on your `PATH`:
 
 ```sh
-omp --version
+continuum --version
 ```
 
-You should see the installed version number. If your shell cannot find `omp`, run the `PATH` line printed by the installer and open a new terminal. For Homebrew, Bun, Nix, or mise installs, see [Install & update](/docs/install).
+You should see the version number. If your shell cannot find `continuum`, add the folder that `bun pm -g bin` prints to your `PATH` and open a new terminal. To update later, run `git pull && bun setup` in the checkout. See [Install & update](/docs/install).
 
-## 2. Open a project and launch omp
+## 2. Open a project and launch Continuum
 
-Change into a repository you know. The directory where you launch `omp` becomes the project root for the session.
+Change into a repository you know. The directory where you launch `continuum` becomes the project root for the session.
 
 ```sh
 cd ~/code/my-project
@@ -46,7 +43,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 Start the interactive app:
 
 ```sh
-omp
+continuum
 ```
 
 ## 3. Sign in and pick a model
@@ -58,9 +55,9 @@ Your first interactive launch opens the six-step setup wizard:
 3. **Choose glyph mode:** Pick **Nerd Font**, **Unicode**, or **ASCII** based on which preview row renders cleanly.
 4. **Choose composer shape:** Pick your prompt and status-line layout.
 5. **Pick a theme:** Move through the list to preview themes live, then press `Enter` to save.
-6. **Keep omp up to date:** Choose **Update automatically** (background updates applied on your next launch) or **Notify me** (startup notice only).
+6. **Keep Continuum up to date:** Choose **Update automatically** (background updates applied on your next launch) or **Notify me** (startup notice only). A source checkout never installs updates in the background; update it with `git pull && bun setup`.
 
-**Note:** If you previously ran omp with another agent's home-directory configuration enabled (such as `~/.claude`, `~/.codex`, or `~/.config/opencode`), omp shows a one-time prompt offering to **Keep, symlinked**, **Keep, copied**, or **Don't keep** those files in `~/.omp/agent`, since omp now reads only project-level files from other agents.
+**Note:** If you previously ran Continuum with another agent's home-directory configuration enabled (such as `~/.claude`, `~/.codex`, or `~/.config/opencode`), Continuum shows a one-time prompt offering to **Keep, symlinked**, **Keep, copied**, or **Don't keep** those files in `~/.omp/agent`, since Continuum now reads only project-level files from other agents.
 
 After the wizard finishes, the composer prompt opens in your project directory with your active model and git branch in the status line. Later launches go straight to the prompt. Use `/login` to add providers, `/model` to change your default model, or `/setup` to re-run the wizard.
 
@@ -72,12 +69,12 @@ Type a concrete request with a clear way to verify the result:
 Inspect this project for one small bug or inconsistency that can be verified locally. Explain what you found, make the smallest safe fix, and run the most relevant check.
 ```
 
-Press `Enter`. As omp works, you see:
+Press `Enter`. As Continuum works, you see:
 
 - **Tool cards** for file reads, searches, edits, and shell commands. Press `Ctrl+O` to expand or collapse full tool output and diffs, or `Ctrl+Shift+O` to cycle tool display between detailed, concise (one row per call), and hidden.
 - **Streamed reasoning and final summary** explaining what changed and what the check reported.
 
-If omp starts heading in the wrong direction mid-turn, press `Esc` to stop the turn and send a correction, or type a message and press `Enter` to steer it.
+If Continuum starts heading in the wrong direction mid-turn, press `Esc` to stop the turn and send a correction, or type a message and press `Enter` to steer it.
 
 ## 5. Review the change
 
@@ -90,35 +87,35 @@ Before accepting the edit, inspect it from the same session.
 Show me the diff and explain each changed file. Do not make more changes.
 ```
 
-When the change looks right, ask omp to verify once more or run `/commit` to commit only the files omp changed without disturbing unrelated edits in your working tree.
+When the change looks right, ask Continuum to verify once more or run `/commit` to commit only the files Continuum changed without disturbing unrelated edits in your working tree.
 
 ## 6. Exit and resume later
 
-Press `Ctrl+D` or enter `/exit` (or type `exit`, `quit`, or `q` in an empty session) to leave. omp saves every session locally automatically.
+Press `Ctrl+D` or enter `/exit` (or type `exit`, `quit`, or `q` in an empty session) to leave. Continuum saves every session locally automatically.
 
 To pick up the most recent session in the same project directory:
 
 ```sh
-omp --continue
+continuum --continue
 ```
 
 The transcript and model reopen right where you left off. To choose from recent sessions instead — including sessions across all projects by pressing `Tab` in the picker — run:
 
 ```sh
-omp --resume
+continuum --resume
 ```
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| No models appear in **Choose your default model** | Press `Esc` to finish setup, then run `/login` to sign in or export a provider API key and restart `omp` |
+| No models appear in **Choose your default model** | Press `Esc` to finish setup, then run `/login` to sign in or export a provider API key and restart `continuum` |
 | Icons look like boxes or question marks | Run `/setup` and switch **Choose glyph mode** to **Unicode** or **ASCII** |
 | `Shift+Enter` sends the message instead of adding a newline | Use `Ctrl+J` or `Alt+Enter` in terminals that do not distinguish `Shift+Enter` |
 
 ## Related
 
-- [Using omp](/docs/using): master the composer, steering, follow-up queues, and shell shortcuts.
-- [How omp works](/docs/how-it-works): understand sessions, tools, approvals, compaction, and subagents.
+- [Using Continuum](/docs/using): master the composer, steering, follow-up queues, and shell shortcuts.
+- [How Continuum works](/docs/how-it-works): understand sessions, tools, approvals, compaction, and subagents.
 - [Providers](/docs/providers): connect additional OAuth accounts, API keys, and local endpoints.
 - [Best practices](/docs/best-practices): prompt clearly, plan before big changes, and keep sessions lean.

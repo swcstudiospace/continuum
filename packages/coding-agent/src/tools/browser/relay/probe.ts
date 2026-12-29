@@ -123,7 +123,7 @@ export async function resolveWslRelay(local: RelayKind, signal?: AbortSignal, bo
 	if (windows && discovered.cdpUrl === windows.cdpUrl && discovered.windowsInstance === windows.windowsInstance) {
 		// Windows can still see its relay when WSL's loopback no longer reaches it.
 		throw new ToolError(
-			`The bound Windows omp browser relay at ${windows.cdpUrl} did not answer from WSL. Retry or close the tab before reopening it.`,
+			`The bound Windows Continuum browser relay at ${windows.cdpUrl} did not answer from WSL. Retry or close the tab before reopening it.`,
 		);
 	}
 	return discovered;
@@ -220,7 +220,8 @@ export async function requestRelayRestart(
 }
 
 /** The steps that replace an out-of-date relay extension. */
-export const UPDATE_RELAY_EXTENSION = "Run `omp browser-relay install` and reload the omp extension in Chrome.";
+export const UPDATE_RELAY_EXTENSION =
+	"Run `continuum browser-relay install` and reload the Continuum extension in Chrome.";
 
 /** Notice for an open through a ready relay whose extension an older omp installed (relay fixes stay inactive), or null. */
 export async function relayExtensionNotice(cdpUrl: string, signal?: AbortSignal): Promise<string | null> {
@@ -228,6 +229,6 @@ export async function relayExtensionNotice(cdpUrl: string, signal?: AbortSignal)
 	if (response === null || response.status < 200 || response.status >= 300) return null;
 	const installedBy = response.body?.ompExtensionVersion;
 	if (typeof installedBy !== "string" || !isOlderOmpVersion(installedBy, VERSION)) return null;
-	const origin = installedBy === "" ? "an older omp" : `omp ${installedBy}; this is omp ${VERSION}`;
-	return `The omp extension is out of date (installed by ${origin}). ${UPDATE_RELAY_EXTENSION}`;
+	const origin = installedBy === "" ? "an older Continuum" : `Continuum ${installedBy}; this is Continuum ${VERSION}`;
+	return `The Continuum extension is out of date (installed by ${origin}). ${UPDATE_RELAY_EXTENSION}`;
 }

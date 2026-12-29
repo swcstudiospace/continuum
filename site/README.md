@@ -1,14 +1,15 @@
 # site
 
-omp.sh — landing and docs for [omp](https://github.com/can1357/oh-my-pi),
-a [Stencil](https://stencil.so) product. React + Vite + Tailwind v4.
+Landing page and docs for [Continuum](https://github.com/swcstudiospace/continuum),
+served at <https://swcstudiospace.github.io/continuum>. React + Vite + Tailwind v4.
 
 ```bash
 bun install
-bun run dev      # local dev
+bun run dev      # local dev, at /continuum/
 bun run build    # production build to dist/
+bun run deploy   # build and publish dist/ to the gh-pages branch
 ```
 
-Deploys to Cloudflare Pages: `bun run deploy` (`bun run site:deploy` from the repo root).
-
 See `AGENTS.md` for the design system and editing rules.
+
+Licensed AGPL-3.0-only, see [LICENSE](../LICENSE).

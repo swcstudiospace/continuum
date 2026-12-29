@@ -219,8 +219,8 @@ describe("symbols", () => {
 	it("switches glyphs and spinners with the preset", () => {
 		const ascii = createTheme(builtinThemes().dark!, { symbolPreset: "ascii" });
 		expect(ascii.symbols.symbol("status.success")).toBe("[+]");
-		expect(ascii.symbols.spinnerFrames).toEqual(["[|]", "[/]", "[-]", "[\\]"]);
-		expect(dark.symbols.spinnerFrames).toEqual(["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"]);
+		expect(ascii.symbols.spinnerFrames).toEqual(["o..", ".o.", "..o", ".o."]);
+		expect(dark.symbols.spinnerFrames).toEqual(["⠣", "⠋", "⠙", "⠜", "⡔", "⣄", "⣠", "⢢"]);
 	});
 
 	it("tints language icons with brand colors, else muted", () => {

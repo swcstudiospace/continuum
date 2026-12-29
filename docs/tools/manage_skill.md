@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # manage_skill
 
 > Create, update, or delete an isolated managed skill.

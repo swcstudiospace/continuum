@@ -36,10 +36,10 @@ const windowsPowerShellProfile = path.join(
 describe("profile alias installer", () => {
 	it.each([
 		{
-			label: "a bash function that forwards subcommands through omp",
+			label: "a bash function that forwards subcommands through continuum",
 			options: { shellPath: "/bin/bash", platform: "linux" },
 			configPath: "/home/me/.bashrc",
-			lines: ["omp-work() {", 'command omp --profile=work "$@"'],
+			lines: ["omp-work() {", 'command continuum --profile=work "$@"'],
 		},
 		{
 			label: "a zsh alias under ZDOTDIR",
@@ -51,7 +51,7 @@ describe("profile alias installer", () => {
 			label: "a fish function that forwards argv",
 			options: { shellPath: "/opt/homebrew/bin/fish", platform: "darwin" },
 			configPath: "/home/me/.config/fish/conf.d/omp-profiles.fish",
-			lines: ["function omp-work --wraps omp", "command omp --profile=work $argv"],
+			lines: ["function omp-work --wraps continuum", "command continuum --profile=work $argv"],
 		},
 		{
 			label: "a fish function under XDG_CONFIG_HOME",
@@ -61,14 +61,14 @@ describe("profile alias installer", () => {
 				env: { XDG_CONFIG_HOME: "/home/me/.dotfiles/config" },
 			},
 			configPath: "/home/me/.dotfiles/config/fish/conf.d/omp-profiles.fish",
-			lines: ["function omp-work --wraps omp"],
+			lines: ["function omp-work --wraps continuum"],
 		},
 		// PowerShell aliases cannot carry arguments.
 		{
 			label: "a PowerShell function",
 			options: { shellPath: "pwsh.exe", platform: "win32", homeDir: WIN_HOME },
 			configPath: pwshProfile,
-			lines: ["function omp-work", "& omp --profile=work @args"],
+			lines: ["function omp-work", "& continuum --profile=work @args"],
 		},
 	] as Array<{ label: string; options: Partial<ProfileAliasInstallOptions>; configPath: string; lines: string[] }>)(
 		"writes $label",
@@ -80,7 +80,9 @@ describe("profile alias installer", () => {
 	);
 
 	it("reports the forwarded command and can target the current source invocation", async () => {
-		expect((await install({ shellPath: "/bin/bash", platform: "linux" })).result.command).toBe("omp --profile=work");
+		expect((await install({ shellPath: "/bin/bash", platform: "linux" })).result.command).toBe(
+			"continuum --profile=work",
+		);
 
 		const script = "/repo/packages/coding-agent/src/cli.ts";
 		const { result, content } = await install({
@@ -124,7 +126,7 @@ describe("profile alias installer", () => {
 		const { result, content } = await install({ platform: "win32", homeDir: WIN_HOME, env });
 		expect(result.shell).toBe(shell);
 		expect(result.configPath).toBe(configPath);
-		expect(content).toContain("& omp --profile=work @args");
+		expect(content).toContain("& continuum --profile=work @args");
 	});
 
 	it.each([
@@ -169,7 +171,7 @@ describe("profile alias installer", () => {
 		const { content } = await install({ shellPath: "/bin/zsh", platform: "darwin" }, { "/home/me/.zshrc": previous });
 		expect(content).toContain("before");
 		expect(content).toContain("after");
-		expect(content).toContain('command omp --profile=work "$@"');
+		expect(content).toContain('command continuum --profile=work "$@"');
 		expect(content).not.toContain("--profile=old");
 	});
 
@@ -196,8 +198,8 @@ describe("profile alias installer", () => {
 	});
 
 	it.each([
-		{ options: { aliasName: "omp", shellPath: "/bin/bash" }, error: "Refusing to shadow" },
-		{ options: { aliasName: "OMP", shellPath: "/bin/bash" }, error: "Refusing to shadow" },
+		{ options: { aliasName: "continuum", shellPath: "/bin/bash" }, error: "Refusing to shadow" },
+		{ options: { aliasName: "CONTINUUM", shellPath: "/bin/bash" }, error: "Refusing to shadow" },
 		{ options: { aliasName: "if", shellPath: "/bin/bash", platform: "linux" }, error: "reserved word" },
 		{ options: { aliasName: "end", shellPath: "/opt/homebrew/bin/fish", platform: "linux" }, error: "reserved word" },
 		{ options: { aliasName: "foreach", shellPath: "pwsh.exe", platform: "win32" }, error: "reserved word" },
@@ -205,7 +207,7 @@ describe("profile alias installer", () => {
 		{ options: { shellPath: "/bin/sh", platform: "linux" }, error: 'Unsupported shell "sh"' },
 		{
 			options: { profile: "work'; touch /tmp/pwn; #", shellPath: "/bin/bash", platform: "linux" },
-			error: "Invalid OMP profile",
+			error: "Invalid Continuum profile",
 		},
 	] as Array<{ options: Partial<ProfileAliasInstallOptions>; error: string }>)(
 		"rejects $options before writing",
@@ -261,6 +263,6 @@ describe("resolveProfileAliasCommandFromProcess", () => {
 				argv: ["bun", "/$bunfs/root/packages/coding-agent/src/cli.js"],
 				compiled: true,
 			}),
-		).toEqual({ display: "omp", posix: "omp", fish: "omp", powerShell: "omp" });
+		).toEqual({ display: "continuum", posix: "continuum", fish: "continuum", powerShell: "continuum" });
 	});
 });

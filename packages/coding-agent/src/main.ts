@@ -9,7 +9,7 @@ import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
 import { ensureSqliteLockShim, errorMessage, hasFsCode, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
 import { bindAgentMesh } from "./irc/mesh";
 import {
-	APP_NAME,
+	CLI_NAME,
 	directoryIsMissing,
 	getAgentDir,
 	getLogPath,
@@ -45,7 +45,7 @@ import type * as BuildService from "./cli/build-service";
 import type * as AutoUpdate from "./cli/auto-update";
 import type * as UpdateCli from "./cli/update-cli";
 import { applyStartupCwd } from "./cli/startup-cwd";
-import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
+import { isSourceCheckout, managedInstallName, RELEASES_PUBLISHED } from "./cli/managed-install";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
 import { type HydrateStartupModelCaches, ModelRegistry } from "./config/model-registry";
 import {
@@ -296,7 +296,7 @@ function schemaLaunchPickerError(flag: string): CliUsageError {
 	const fix =
 		flag === "--resume"
 			? "pass a session id to --resume"
-			: `import with plain \`${APP_NAME} ${flag}\` first, then pass its id to --resume`;
+			: `import with plain \`${CLI_NAME} ${flag}\` first, then pass its id to --resume`;
 	return new CliUsageError(`--output-schema cannot open the session picker; ${fix}.`);
 }
 
@@ -322,7 +322,7 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 	}
 	try {
 		// Checkouts update through git and a manager (Tern) updates its own omp.
-		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
+		if (!RELEASES_PUBLISHED || isSourceCheckout() || (await managedInstallName(process.execPath))) return;
 		const channel = cfgUpdateChannel.get(settings);
 		// Naming the running version lets the build service prepare the patch `omp update` will use.
 		let version: string;
@@ -358,7 +358,7 @@ function rejectNoUiWithoutRpc(args: Pick<Args, "noUi" | "mode">): void {
 function exitWithoutTerminal(): never {
 	process.stderr.write(
 		`${chalk.red("Error: interactive mode requires a terminal, but stdin is not a TTY.")}\n` +
-			`Pass a prompt (\`${APP_NAME} -p "…"\`), pipe one on stdin, or use \`--mode rpc\`.\n`,
+			`Pass a prompt (\`${CLI_NAME} -p "…"\`), pipe one on stdin, or use \`--mode rpc\`.\n`,
 	);
 	process.exit(2);
 }
@@ -1042,7 +1042,7 @@ function isForeignSessionImport(parsed: Pick<Args, "fromClaude" | "fromCodex" | 
 }
 
 const SESSION_NOT_FOUND_HINT =
-	"Run `omp --resume` without an argument to pick from recent sessions, or `omp` to start a new one.";
+	"Run `continuum --resume` without an argument to pick from recent sessions, or `continuum` to start a new one.";
 
 function sessionNotFound(sessionArg: string): SessionResolutionError {
 	return new SessionResolutionError(`Session "${sessionArg}" not found.`, SESSION_NOT_FOUND_HINT);
@@ -1124,7 +1124,7 @@ async function openRelocatedSession(
 		// Its directory is gone, so it cannot be resumed in place either.
 		throw new SessionResolutionError(
 			err.message,
-			"Close the session in the other omp process, then resume it again.",
+			"Close the session in the other Continuum process, then resume it again.",
 		);
 	}
 }
@@ -2217,7 +2217,7 @@ export async function runRootCommand(
 		// SQLite runs on OFD locks; without them reading a live store in-process can corrupt it (#15586).
 		if (process.platform === "linux" && !ensureSqliteLockShim()) {
 			startupWarning(
-				"SQLite lock protection is unavailable with this Bun build: reading omp's own databases from inside omp (e.g. `grep -r ~/.omp`, `cp ~/.omp/agent/agent.db`) can corrupt them. Avoid it, and report this with your Bun version (#15586).",
+				"SQLite lock protection is unavailable with this Bun build: reading Continuum's own databases from inside Continuum (e.g. `grep -r ~/.omp`, `cp ~/.omp/agent/agent.db`) can corrupt them. Avoid it, and report this with your Bun version (#15586).",
 			);
 		}
 		const buildStartupSessionOptions = async (manager: SessionManager | undefined) => {
@@ -2685,7 +2685,7 @@ export async function runRootCommand(
 					});
 				}
 				process.stderr.write(
-					`\nRun \`${APP_NAME} models find <pattern>\` to search, or \`${APP_NAME} models\` to list all.\n`,
+					`\nRun \`${CLI_NAME} models find <pattern>\` to search, or \`${CLI_NAME} models\` to list all.\n`,
 				);
 				process.exit(1);
 			}

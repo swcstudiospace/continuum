@@ -16,7 +16,7 @@ import { getSeenDefaultsPath, isEnoent, isRecord, logger } from "@oh-my-pi/pi-ut
 import type { AnySetting, Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { cfgCompactionMethodOrder } from "../session/context-settings";
-import { cfgSteeringTarget } from "./settings";
+import { cfgDisplayShimmer, cfgSteeringTarget, cfgThemeDark, cfgThemeLight } from "./settings";
 import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
@@ -91,13 +91,32 @@ function changed<T>(
 /** Every change, oldest first for each setting. */
 export const DEFAULT_CHANGES: readonly DefaultChange[] = [
 	changed(cfgSteeringTarget, "aside", {
-		about: "What happens to a message you send while omp is working.",
-		before: "omp answers on the side with an extra request and keeps working. Only instructions reach the task.",
-		now: "Your message goes straight into the running task, and omp takes it from there.",
+		about: "What happens to a message you send while Continuum is working.",
+		before:
+			"Continuum answers on the side with an extra request and keeps working. Only instructions reach the task.",
+		now: "Your message goes straight into the running task, and Continuum takes it from there.",
 		why: "Every message reaches the task right away, with no side answer or extra request in between.",
 	}),
 	changed(cfgCompactionMethodOrder, ["remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"], {
 		unannounced: "Only swaps two fallback methods; whoever set an order chose it deliberately and keeps it.",
+	}),
+	changed(cfgThemeDark, "titanium", {
+		about: "The colors used on dark terminal backgrounds.",
+		before: "Titanium: cool steel grays with electric blue.",
+		now: "Continuum: ink surfaces with violet, amber and pink.",
+		why: "It is Continuum's own look, with warm headings that stand out.",
+	}),
+	changed(cfgThemeLight, "light", {
+		about: "The colors used on light terminal backgrounds.",
+		before: "The plain Light theme.",
+		now: "Continuum Light: paper surfaces with violet, amber and pink.",
+		why: "It matches the dark Continuum theme and keeps text easy to read.",
+	}),
+	changed(cfgDisplayShimmer, "classic", {
+		about: "How working and loading messages animate.",
+		before: "One band of light sweeps across the text.",
+		now: "Two bands of light flow toward each other.",
+		why: "It is Continuum's own motion, and it shows activity across the whole line.",
 	}),
 ];
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # wait
 
 > Block until the next background result, peer message, or steering interrupt when there is no other work to do.

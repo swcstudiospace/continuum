@@ -16,7 +16,7 @@ import {
 	PASTE_CODE_LOGIN_PROVIDERS,
 } from "@oh-my-pi/pi-ai";
 import { providerDisplayName, providerLoginNotice, providerManageUrl } from "@oh-my-pi/pi-catalog/compat/auth";
-import { APP_NAME } from "@oh-my-pi/pi-utils";
+import { CLI_NAME } from "@oh-my-pi/pi-utils";
 import { openPath } from "../utils/open";
 import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
@@ -243,6 +243,6 @@ export function loginFollowUps(
 		lines.push({ tone: "warning", text: notice });
 	}
 	const manageUrl = providerManageUrl(providerId);
-	if (manageUrl) lines.push({ tone: "dim", text: `Manage ${APP_NAME}'s access: ${manageUrl}` });
+	if (manageUrl) lines.push({ tone: "dim", text: `Manage ${CLI_NAME}'s access: ${manageUrl}` });
 	return lines;
 }
