@@ -5,6 +5,7 @@
  * registry engines. `auth/_order.kdl` pins `/login` display order and the
  * menus that gather related sign-in methods.
  */
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 import type {
 	CompiledApiKeyLogin,
 	CompiledAuth,
@@ -36,6 +37,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ORDER_FILE = "auth/_order.kdl";
 /** Hook names and logo ids. */
@@ -59,13 +61,17 @@ function children(node: KdlNodeView, properties: readonly string[]): KdlNodeView
 }
 
 /** A block's children, rejecting a repeated child name when it is reached. */
-function* uniqueChildren(node: KdlNodeView): Generator<KdlNodeView> {
+function uniqueChildren(node: KdlNodeView): Generator<KdlNodeView> {
 	const seen = new Set<string>();
-	for (const child of children(node, [])) {
+	const all = children(node, []);
+	let index = 0;
+	return generate<KdlNodeView>(() => {
+		const child = all[index++];
+		if (!child) return end();
 		if (seen.has(child.name)) malformed(child);
 		seen.add(child.name);
-		yield child;
-	}
+		return emit(child);
+	});
 }
 
 function leaf(node: KdlNodeView, properties: readonly string[]): void {
@@ -132,36 +138,36 @@ function authValue(node: KdlNodeView, extraProps: readonly string[] = []): Compi
 		if (!envProp) malformed(node);
 		env.push(envProp);
 	}
-	for (const child of node.children ?? []) {
+	each(node.children ?? [], child => {
 		if (child.name !== "env") unexpected(child, node.name);
 		env.push(...stringList(child));
-	}
+	});
 	if (env.length > 0) result.env = env;
 	return result;
 }
 
 function stringMap(node: KdlNodeView): Record<string, string> {
 	const map: Record<string, string> = {};
-	for (const child of children(node, [])) {
+	each(children(node, []), child => {
 		leaf(child, []);
 		if (child.name in map) malformed(child);
 		const values = positionalStrings(child);
 		if (values.length !== 1) malformed(child);
 		map[child.name] = values[0];
-	}
+	});
 	return map;
 }
 
 /** `params { key "value"; n 42 }`: strings are templated at request time, numbers sent as numbers. */
 function paramMap(node: KdlNodeView): Record<string, string | number> {
 	const map: Record<string, string | number> = {};
-	for (const child of children(node, [])) {
+	each(children(node, []), child => {
 		leaf(child, []);
 		if (child.name in map || child.args.length !== 1) malformed(child);
 		const value = child.args[0];
 		if (typeof value !== "string" && typeof value !== "number") malformed(child);
 		map[child.name] = value;
-	}
+	});
 	return map;
 }
 
@@ -196,7 +202,7 @@ function request(node: KdlNodeView, defaults?: Partial<CompiledOAuthRequest>): C
 	};
 	const timeout = propInt(node, "timeout-ms");
 	if (timeout !== undefined) result.timeoutMs = timeout;
-	for (const child of node.children ?? []) {
+	each(node.children ?? [], child => {
 		switch (child.name) {
 			case "params":
 				result.params = paramMap(child);
@@ -207,7 +213,7 @@ function request(node: KdlNodeView, defaults?: Partial<CompiledOAuthRequest>): C
 			default:
 				unexpected(child, node.name);
 		}
-	}
+	});
 	return result;
 }
 
@@ -278,7 +284,7 @@ function credentialMap(node: KdlNodeView | undefined, base?: CompiledCredentialM
 				expires: { mode: "seconds", path: "expires_in", skewMs: DEFAULT_SKEW_MS },
 			};
 	if (!node) return map;
-	for (const child of uniqueChildren(node)) {
+	each(uniqueChildren(node), child => {
 		switch (child.name) {
 			case "access":
 				map.access = credentialField(child);
@@ -299,7 +305,7 @@ function credentialMap(node: KdlNodeView | undefined, base?: CompiledCredentialM
 				map[key] = credentialField(child);
 			}
 		}
-	}
+	});
 	return map;
 }
 
@@ -416,7 +422,7 @@ function validation(node: KdlNodeView): CompiledAuthValidation {
 
 function apiKeyLogin(node: KdlNodeView): CompiledApiKeyLogin {
 	const login: Partial<CompiledApiKeyLogin> = { kind: "api-key" };
-	for (const child of uniqueChildren(node)) {
+	each(uniqueChildren(node), child => {
 		switch (child.name) {
 			case "auth-url":
 				leaf(child, []);
@@ -449,7 +455,7 @@ function apiKeyLogin(node: KdlNodeView): CompiledApiKeyLogin {
 			default:
 				unexpected(child, "login api-key");
 		}
-	}
+	});
 	if (!login.prompt) malformed(node, "login api-key prompt");
 	if ((login.authUrl === undefined) !== (login.instructions === undefined)) malformed(node, "login api-key auth-url");
 	return login as CompiledApiKeyLogin;
@@ -553,8 +559,8 @@ function oauthCodeLogin(node: KdlNodeView): CompiledOAuthCodeLogin {
 		authorizeParams: {},
 	};
 	let credentialNode: KdlNodeView | undefined;
-	for (const child of uniqueChildren(node)) {
-		if (grantLoginChild(login, child)) continue;
+	each(uniqueChildren(node), child => {
+		if (grantLoginChild(login, child)) return;
 		switch (child.name) {
 			case "client-secret":
 				login.clientSecret = authValue(child);
@@ -597,7 +603,7 @@ function oauthCodeLogin(node: KdlNodeView): CompiledOAuthCodeLogin {
 			default:
 				unexpected(child, "login oauth-code");
 		}
-	}
+	});
 	if (!login.authorizeUrl) malformed(node, "login oauth-code authorize-url");
 	if (!login.callback) malformed(node, "login oauth-code callback");
 	if (!login.token) malformed(node, "login oauth-code token");
@@ -608,8 +614,8 @@ function oauthCodeLogin(node: KdlNodeView): CompiledOAuthCodeLogin {
 function deviceCodeLogin(node: KdlNodeView): CompiledDeviceCodeLogin {
 	const login: Partial<CompiledDeviceCodeLogin> = { kind: "device-code", scopes: [], scopeSeparator: " " };
 	let credentialNode: KdlNodeView | undefined;
-	for (const child of uniqueChildren(node)) {
-		if (grantLoginChild(login, child)) continue;
+	each(uniqueChildren(node), child => {
+		if (grantLoginChild(login, child)) return;
 		switch (child.name) {
 			case "headers-hook":
 				leaf(child, []);
@@ -649,7 +655,7 @@ function deviceCodeLogin(node: KdlNodeView): CompiledDeviceCodeLogin {
 			default:
 				unexpected(child, "login device-code");
 		}
-	}
+	});
 	if (!login.clientId) malformed(node, "login device-code client-id");
 	if (!login.device || !login.token) malformed(node, "login device-code device/token");
 	login.response ??= {
@@ -698,16 +704,16 @@ function refreshNode(node: KdlNodeView, login: CompiledLogin | undefined): Compi
 			leaf(node, ["hook"]);
 			return refresh;
 		}
-		for (const child of children(node, ["hook"])) {
+		each(children(node, ["hook"]), child => {
 			if (child.name !== "window-ms" || refresh.windowMs !== undefined) unexpected(child, "refresh");
 			refresh.windowMs = singleInt(child);
-		}
+		});
 		return refresh;
 	}
 	const grant = login && (login.kind === "oauth-code" || login.kind === "device-code") ? login : undefined;
 	const refresh: Partial<Extract<CompiledRefresh, { kind: "request" }>> = { kind: "request", require: [] };
 	let credentialNode: KdlNodeView | undefined;
-	for (const child of uniqueChildren(node)) {
+	each(uniqueChildren(node), child => {
 		switch (child.name) {
 			case "token":
 				refresh.token = request(child, grant?.token);
@@ -746,7 +752,7 @@ function refreshNode(node: KdlNodeView, login: CompiledLogin | undefined): Compi
 			default:
 				unexpected(child, "refresh");
 		}
-	}
+	});
 	if (!refresh.token) {
 		if (!grant) malformed(node, "refresh token");
 		refresh.token = { ...grant.token, params: {}, headers: {}, standard: true };
@@ -765,7 +771,7 @@ function provider(node: KdlNodeView): CompiledAuthProvider {
 	const id = singleString(node);
 	const result: Partial<CompiledAuthProvider> = { id, apiKeyFormat: "bearer" };
 	let refreshChild: KdlNodeView | undefined;
-	for (const child of uniqueChildren(node)) {
+	each(uniqueChildren(node), child => {
 		switch (child.name) {
 			case "name":
 				leaf(child, []);
@@ -916,7 +922,7 @@ function provider(node: KdlNodeView): CompiledAuthProvider {
 			default:
 				unexpected(child, "auth");
 		}
-	}
+	});
 	if (!result.name) malformed(node, "auth name");
 	if (refreshChild) result.refresh = refreshNode(refreshChild, result.login);
 	const login = result.login;
@@ -960,7 +966,7 @@ function applyLoginGroup(
 	if (!title.trim() || !label.trim() || members.length < 2) malformed(node);
 	if (titles.has(title)) throw new CompatCompileError(node.file, node.line, `duplicate login-group "${title}"`);
 	titles.add(title);
-	for (const [index, id] of members.entries()) {
+	each(members.entries(), ([index, id]) => {
 		const entry = providers.get(id);
 		if (!entry?.login || entry.showInLoginList === false || entry.loginGroup) {
 			throw new CompatCompileError(
@@ -970,7 +976,7 @@ function applyLoginGroup(
 			);
 		}
 		entry.loginGroup = { title, label, order: index + 1 };
-	}
+	});
 }
 
 /** Compiles the auth sources (`auth/*.kdl`) into display-ordered providers. */
@@ -979,18 +985,18 @@ export function compileAuth(sources: { file: string; text: string }[]): Compiled
 	const groups: KdlNodeView[] = [];
 	let order: string[] | undefined;
 	let orderFile: { file: string; line: number } | undefined;
-	for (const source of sources) {
-		for (const node of parseKdl(source.file, source.text)) {
+	each(sources, source => {
+		each(parseKdl(source.file, source.text), node => {
 			if (source.file === ORDER_FILE) {
 				if (node.name === "login-group") {
 					groups.push(node);
-					continue;
+					return;
 				}
 				if (node.name !== "login-order" || order) malformed(node);
 				leaf(node, []);
 				order = positionalStrings(node);
 				orderFile = { file: node.file, line: node.line };
-				continue;
+				return;
 			}
 			if (node.name !== "auth") unexpected(node, "document root");
 			const compiled = provider(node);
@@ -998,13 +1004,15 @@ export function compileAuth(sources: { file: string; text: string }[]): Compiled
 				throw new CompatCompileError(node.file, node.line, `duplicate auth provider "${compiled.id}"`);
 			}
 			providers.set(compiled.id, compiled);
-		}
-	}
+		});
+	});
 	const titles = new Set<string>();
-	for (const node of groups) applyLoginGroup(node, providers, titles);
+	each(groups, node => {
+		applyLoginGroup(node, providers, titles);
+	});
 	const ordered: CompiledAuthProvider[] = [];
 	const placed = new Set<string>();
-	for (const id of order ?? []) {
+	each(order ?? [], id => {
 		const entry = providers.get(id);
 		if (!entry || placed.has(id)) {
 			throw new CompatCompileError(
@@ -1015,17 +1023,20 @@ export function compileAuth(sources: { file: string; text: string }[]): Compiled
 		}
 		placed.add(id);
 		ordered.push(entry);
-	}
-	for (const [id, entry] of [...providers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-		if (placed.has(id)) continue;
-		if (entry.login && entry.showInLoginList !== false) {
-			throw new CompatCompileError(
-				orderFile?.file ?? ORDER_FILE,
-				orderFile?.line,
-				`loginable provider "${id}" is missing from login-order`,
-			);
-		}
-		ordered.push(entry);
-	}
+	});
+	each(
+		[...providers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+		([id, entry]) => {
+			if (placed.has(id)) return;
+			if (entry.login && entry.showInLoginList !== false) {
+				throw new CompatCompileError(
+					orderFile?.file ?? ORDER_FILE,
+					orderFile?.line,
+					`loginable provider "${id}" is missing from login-order`,
+				);
+			}
+			ordered.push(entry);
+		},
+	);
 	return { providers: ordered };
 }

@@ -59,6 +59,7 @@ import { endpointTypes, providerEntry } from "./providers";
 import { compareRevision, parseRevision, type Revision } from "./revision";
 import { classifyModel, stripThinkingVariantSuffix } from "./taxonomy";
 import type { ModelIdentity, ResolvedAxes, ResolveTarget } from "./types";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Result of resolving one model spec through the compat engine. */
 export interface ResolvedModelPolicy<TApi extends Api = Api> {
@@ -147,12 +148,12 @@ let keyRecords: Record<string, AxisKeyInfo> | undefined;
 function getKeyRecords(): Record<string, AxisKeyInfo> {
 	if (!keyRecords) {
 		keyRecords = {};
-		for (const directive in AXES) {
+		each(forInKeys(AXES), directive => {
 			const axis = AXES[directive];
 			if (axis.set === "wire" && axis.records) {
-				keyRecords[axis.key] = { records: axis.records };
+				keyRecords![axis.key] = { records: axis.records };
 			}
-		}
+		});
 	}
 	return keyRecords;
 }
@@ -167,11 +168,11 @@ function applyWireAxes(compat: object, wire: Record<string, unknown>, api: Api):
 	const records = API_COMPAT_RECORDS[api];
 	if (!records) return;
 	const info = getKeyRecords();
-	for (const key in wire) {
+	each(forInKeys(wire), key => {
 		const meta = info[key];
-		if (!meta?.records.some(record => records.includes(record))) continue;
+		if (!meta?.records.some(record => records.includes(record))) return;
 		Reflect.set(compat, key, wire[key]);
-	}
+	});
 }
 /**
  * Preserves legacy per-key merge semantics for map-valued effort remaps: a
@@ -192,10 +193,13 @@ function overlayEffortMapAxis(
 function effortList(value: unknown): readonly Effort[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const out: Effort[] = [];
-	for (const entry of value) {
-		const effort = THINKING_EFFORTS.find(candidate => candidate === entry);
-		if (effort === undefined) return undefined;
-		out.push(effort);
+	{
+		const walked = first(value, (entry): Returned<readonly Effort[] | undefined> | undefined => {
+			const effort = THINKING_EFFORTS.find(candidate => candidate === entry);
+			if (effort === undefined) return returning(undefined);
+			out.push(effort);
+		});
+		if (walked) return walked.value;
 	}
 	return out;
 }
@@ -212,13 +216,13 @@ function effortRecord(value: unknown): Partial<Record<Effort, string>> | undefin
 	if (typeof value !== "object" || value === null) return undefined;
 	const out: Partial<Record<Effort, string>> = {};
 	let any = false;
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const effort = effortValue(key);
 		const mapped: unknown = Reflect.get(value, key);
-		if (effort === undefined || typeof mapped !== "string") continue;
+		if (effort === undefined || typeof mapped !== "string") return;
 		out[effort] = mapped;
 		any = true;
-	}
+	});
 	return any ? out : undefined;
 }
 
@@ -226,13 +230,13 @@ function effortNumberRecord(value: unknown): Partial<Record<Effort, number>> | u
 	if (typeof value !== "object" || value === null) return undefined;
 	const out: Partial<Record<Effort, number>> = {};
 	let any = false;
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const effort = effortValue(key);
 		const mapped: unknown = Reflect.get(value, key);
-		if (effort === undefined || typeof mapped !== "number") continue;
+		if (effort === undefined || typeof mapped !== "number") return;
 		out[effort] = mapped;
 		any = true;
-	}
+	});
 	return any ? out : undefined;
 }
 
@@ -311,7 +315,9 @@ class OpenAIEndpoint {
 		this.official = isOfficialOpenAIEndpoint(provider, baseUrl);
 		this.loopback = hasLocalLoopbackBaseUrl(baseUrl);
 		let knownHost = false;
-		for (const host in this.hosts.model) knownHost ||= this.hosts.model[host as KnownHost];
+		each(forInKeys(this.hosts.model), host => {
+			knownHost ||= this.hosts.model[host as KnownHost];
+		});
 		this.knownHost = knownHost;
 	}
 }
@@ -851,9 +857,9 @@ function resolveOpenAIResponsesPolicy(
 		// no longer declares (xhigh-capable SKUs keep xhigh unmapped).
 		const canonical = effortRecord(axes.wire.reasoningEffortMap) ?? {};
 		compat.reasoningEffortMap = { ...compat.reasoningEffortMap, ...canonical };
-		for (const key of [Effort.XHigh, Effort.Max]) {
+		each([Effort.XHigh, Effort.Max], key => {
 			if (!(key in canonical)) delete compat.reasoningEffortMap[key];
-		}
+		});
 	}
 	if (spec.compat?.reasoningDisableMode === undefined && !("reasoningDisableMode" in axes.wire)) {
 		compat.reasoningDisableMode = resolveReasoningDisableMode(compat.thinkingFormat);
@@ -1154,12 +1160,12 @@ function filterEffortMap(
 	efforts: readonly Effort[],
 ): Partial<Record<Effort, string>> | undefined {
 	let filtered: Partial<Record<Effort, string>> | undefined;
-	for (const effort of efforts) {
+	each(efforts, effort => {
 		const mapped = map[effort];
-		if (mapped === undefined) continue;
+		if (mapped === undefined) return;
 		filtered ??= {};
 		filtered[effort] = mapped;
-	}
+	});
 	return filtered;
 }
 
@@ -1337,8 +1343,15 @@ function hasUnverifiedThinkingDialect(spec: ModelSpec<Api>, axes: ResolvedAxes):
 	if (!specUsesApi(spec, "openai-completions") || spec.providerType !== undefined) return false;
 	if (providerEntry(spec.provider) !== undefined || Object.hasOwn(endpointTypes(), spec.provider)) return false;
 	// Configured, rule-owned or variant-level dialect controls are authoritative.
-	for (const source of [spec.compat, spec.compat?.whenThinking, axes.wire]) {
-		if (source?.thinkingFormat !== undefined || source?.reasoningDisableMode !== undefined) return false;
+	{
+		const walked1 = first(
+			[spec.compat, spec.compat?.whenThinking, axes.wire],
+			(source): Returned<boolean> | undefined => {
+				if (source?.thinkingFormat !== undefined || source?.reasoningDisableMode !== undefined)
+					return returning(false);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return !openAIEndpoint(spec.provider, spec.baseUrl ?? "").knownHost;
 }
@@ -1399,12 +1412,12 @@ function effortAliases(
 	efforts: readonly Effort[],
 ): Partial<Record<Effort, string>> | undefined {
 	let aliases: Partial<Record<Effort, string>> | undefined;
-	for (const effort of STANDARD_EFFORTS) {
+	each(STANDARD_EFFORTS, effort => {
 		const target = effortValue(map[effort]);
-		if (efforts.includes(effort) || target === undefined || !efforts.includes(target)) continue;
+		if (efforts.includes(effort) || target === undefined || !efforts.includes(target)) return;
 		aliases ??= {};
 		aliases[effort] = target;
-	}
+	});
 	return aliases;
 }
 

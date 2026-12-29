@@ -1,3 +1,4 @@
+import { eachAsync } from "@oh-my-pi/pi-continuum";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import type {
 	AgentToolCall,
@@ -30,10 +31,11 @@ export function canonicalJson(value: unknown, ancestors = new Set<object>()): st
 		ancestors.add(value);
 		try {
 			const entries: string[] = [];
-			for (let index = 0; index < value.length; index++) {
+			// `Array.from` visits holes, which `map` and `forEach` would skip.
+			Array.from(value, (item, index) => {
 				if (!(index in value)) throw new Error("Sparse arrays are not JSON values");
-				entries.push(canonicalJson(value[index], ancestors));
-			}
+				entries.push(canonicalJson(item, ancestors));
+			});
 			return `[${entries.join(",")}]`;
 		} finally {
 			ancestors.delete(value);
@@ -170,11 +172,11 @@ export class SpeculativeOperationCoordinator {
 	 */
 	async reconcileFinalCalls(calls: ReadonlyMap<string, AgentToolCall>): Promise<void> {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- discardStreamSession mutates the map during iteration
-		for (const toolCallId of [...this.#streamSessions.keys()]) {
+		await eachAsync([...this.#streamSessions.keys()], async toolCallId => {
 			const finalCall = calls.get(toolCallId);
 			if (!finalCall) {
 				await this.discardStreamSession(toolCallId, "final outer tool call changed");
-				continue;
+				return;
 			}
 			// A hook or argument transform may replace arguments while keeping the
 			// ID: the session planned from the original code, so releasing its
@@ -184,7 +186,7 @@ export class SpeculativeOperationCoordinator {
 			if (session && args !== undefined && !session.matchesFinalArgs(args as Record<string, unknown>)) {
 				await this.discardStreamSession(toolCallId, "final outer tool call arguments changed");
 			}
-		}
+		});
 	}
 
 	/** Host-gated permission for a stream session to start effectful work; denies without a host. */

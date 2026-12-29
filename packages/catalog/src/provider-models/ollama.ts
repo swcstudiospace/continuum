@@ -4,6 +4,7 @@ import type { ModelManagerOptions } from "../model-manager";
 import type { Api, FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch } from "../utils";
 import { createBundledReferenceMap, createReferenceResolver } from "./bundled-references";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface OllamaCloudModelManagerConfig {
 	apiKey?: string;
@@ -102,13 +103,16 @@ function getContextWindow(modelInfo: Record<string, unknown> | undefined): numbe
 	if (!modelInfo) {
 		return undefined;
 	}
-	for (const [key, value] of Object.entries(modelInfo)) {
-		if (typeof value !== "number") {
-			continue;
-		}
-		if (key.endsWith(".context_length") || key.endsWith(".num_ctx") || key.endsWith(".context_window")) {
-			return value;
-		}
+	{
+		const walked = first(Object.entries(modelInfo), ([key, value]): Returned<number | undefined> | undefined => {
+			if (typeof value !== "number") {
+				return;
+			}
+			if (key.endsWith(".context_length") || key.endsWith(".num_ctx") || key.endsWith(".context_window")) {
+				return returning(value);
+			}
+		});
+		if (walked) return walked.value;
 	}
 }
 

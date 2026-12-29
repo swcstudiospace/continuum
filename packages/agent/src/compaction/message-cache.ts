@@ -91,5 +91,5 @@ export function isEstimateCacheable(message: AgentMessage): boolean {
 export function invalidateMessageCache(message: AgentMessage): void {
 	const versioned = message as VersionedMessage;
 	versioned[kEstimateVersion] = ((versioned[kEstimateVersion] ?? 0) + 1) | 0;
-	for (const invalidate of externalInvalidators) invalidate(message);
+	externalInvalidators.forEach(invalidate => invalidate(message));
 }

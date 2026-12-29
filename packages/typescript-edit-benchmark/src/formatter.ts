@@ -4,6 +4,7 @@
 import * as path from "node:path";
 import * as prettier from "prettier";
 import { listFiles } from "./shared";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PRETTIER_OPTIONS: prettier.Options = {
 	printWidth: 100,
@@ -58,12 +59,12 @@ export async function formatContent(filePath: string, content: string): Promise<
 export async function formatDirectory(rootDir: string): Promise<void> {
 	const files = await listFiles(rootDir);
 
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const fullPath = path.join(rootDir, file);
 		const content = await Bun.file(fullPath).text();
 		const result = await formatContent(fullPath, content);
 		if (result.didFormat && result.formatted !== content) {
 			await Bun.write(fullPath, result.formatted);
 		}
-	}
+	});
 }

@@ -4,6 +4,7 @@
  * missing its id or token limits is skipped, an unrecognised request schema
  * leaves the model without thinking controls.
  */
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import { readBoundedJson } from "@oh-my-pi/pi-utils/bounded-json";
 import { Effort } from "../effort";
@@ -17,6 +18,7 @@ import {
 	kiroRuntimeBaseUrl,
 } from "../wire/kiro";
 import { kiroCliServiceHeaders } from "../wire/kiro-cli";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -68,25 +70,30 @@ export async function kiroManagementRequest(
 }
 
 /** Pages of a `nextToken`-paged listing; a missing or repeated token ends it. `first` reuses a fetched page. */
-async function* listPages(
+function listPages(
 	options: ManagementOptions & { target: KiroManagementTarget; body: Record<string, unknown>; first?: unknown },
 ): AsyncGenerator<Record<string, unknown>> {
 	const seen = new Set<string>();
 	let page = options.first;
 	let nextToken: string | undefined;
-	while (true) {
+	let done = false;
+	return generateAsync<Record<string, unknown>>(async () => {
+		if (done) return end();
 		page ??= await kiroManagementRequest({
 			...options,
 			body: { ...options.body, ...(nextToken ? { nextToken } : {}) },
 		});
 		if (!isRecord(page)) throw new Error(`${options.target}: invalid response`);
-		yield page;
-		const token = page.nextToken;
-		if (typeof token !== "string" || token.length === 0 || seen.has(token)) return;
-		seen.add(token);
-		nextToken = token;
-		page = undefined;
-	}
+		const current = page;
+		const token = current.nextToken;
+		if (typeof token !== "string" || token.length === 0 || seen.has(token)) done = true;
+		else {
+			seen.add(token);
+			nextToken = token;
+			page = undefined;
+		}
+		return emit(current);
+	});
 }
 
 export interface KiroProfile {
@@ -97,13 +104,13 @@ export interface KiroProfile {
 /** Every profile visible in `region`; entries without a valid profile ARN are skipped. */
 export async function listKiroProfiles(options: ManagementOptions): Promise<KiroProfile[]> {
 	const profiles: KiroProfile[] = [];
-	for await (const page of listPages({ ...options, target: "ListAvailableProfiles", body: {} })) {
-		for (const entry of Array.isArray(page.profiles) ? page.profiles : []) {
-			if (!isRecord(entry) || kiroProfileRegion(entry.arn) === undefined) continue;
+	await forAwait(listPages({ ...options, target: "ListAvailableProfiles", body: {} }), async page => {
+		each(Array.isArray(page.profiles) ? page.profiles : [], entry => {
+			if (!isRecord(entry) || kiroProfileRegion(entry.arn) === undefined) return;
 			const name = typeof entry.profileName === "string" && entry.profileName ? entry.profileName : undefined;
 			profiles.push({ arn: entry.arn as string, ...(name ? { name } : {}) });
-		}
-	}
+		});
+	});
 	return profiles;
 }
 
@@ -139,9 +146,9 @@ function isPositiveInteger(value: unknown): value is number {
 /** `schema.properties[k0].properties[k1]…`, or undefined when any step is missing. */
 function schemaAt(schema: unknown, ...keys: string[]): Record<string, unknown> | undefined {
 	let node = schema;
-	for (const key of keys) {
+	each(keys, key => {
 		node = isRecord(node) && isRecord(node.properties) ? node.properties[key] : undefined;
-	}
+	});
 	return isRecord(node) ? node : undefined;
 }
 
@@ -262,20 +269,23 @@ export async function fetchKiroModels(options: {
 		const baseUrl = kiroRuntimeBaseUrl(region);
 		const profileArn = credential.kind === "oauth" ? credential.profileArn : undefined;
 		const models = new Map<string, ModelSpec<"kiro-api">>();
-		for await (const page of listPages({
-			region,
-			token: credential.token,
-			fetch,
-			signal,
-			target: "ListAvailableModels",
-			body: { origin: "KIRO_CLI", ...(profileArn ? { profileArn } : {}) },
-			first,
-		})) {
-			for (const raw of Array.isArray(page.models) ? page.models : []) {
-				const model = mapModel(raw, baseUrl);
-				if (model && !models.has(model.id)) models.set(model.id, model);
-			}
-		}
+		await forAwait(
+			listPages({
+				region,
+				token: credential.token,
+				fetch,
+				signal,
+				target: "ListAvailableModels",
+				body: { origin: "KIRO_CLI", ...(profileArn ? { profileArn } : {}) },
+				first,
+			}),
+			async page => {
+				each(Array.isArray(page.models) ? page.models : [], raw => {
+					const model = mapModel(raw, baseUrl);
+					if (model && !models.has(model.id)) models.set(model.id, model);
+				});
+			},
+		);
 		if (models.size === 0) logger.warn("Kiro model discovery returned no usable models");
 		return models.size > 0 ? [...models.values()] : null;
 	} catch (error) {

@@ -15,6 +15,7 @@
  *   with `{ summary, shortSummary? }`.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum";
 import { attach, create, Flag, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
 import { isUnresolvedBlobRef, UNRESOLVED_BLOB_IMAGE_PLACEHOLDER } from "@oh-my-pi/pi-ai/utils/blob-ref";
 import { getCodexAttestationHeader } from "@oh-my-pi/pi-ai/providers/openai-codex-attestation";
@@ -120,7 +121,9 @@ function collectRemoteCompactionEstimate(value: unknown, tokenizer: Tokenizer, p
 		return;
 	}
 	if (Array.isArray(value)) {
-		for (const item of value) collectRemoteCompactionEstimate(item, tokenizer, parts);
+		value.forEach(item => {
+			collectRemoteCompactionEstimate(item, tokenizer, parts);
+		});
 		return;
 	}
 	if (value === null || typeof value !== "object") {
@@ -145,15 +148,15 @@ function collectRemoteCompactionEstimate(value: unknown, tokenizer: Tokenizer, p
 		parts.imageTokens += cached.tokens;
 		return;
 	}
-	for (const key in record) {
+	Object.keys(record).forEach(key => {
 		const item = record[key];
 		// Opaque encrypted reasoning/compaction state: its local base64 size far
 		// exceeds what the provider bills, so it stays out of the fit estimate
 		// (same policy as `MessageCountOptions.excludeEncryptedReasoning`).
-		if (item === undefined || (key === "encrypted_content" && typeof item === "string")) continue;
+		if (item === undefined || (key === "encrypted_content" && typeof item === "string")) return;
 		parts.framing.push(key);
 		collectRemoteCompactionEstimate(item, tokenizer, parts);
-	}
+	});
 }
 
 /**
@@ -251,11 +254,11 @@ function isToolResultImageAttachment(item: Record<string, unknown>): boolean {
 
 	let hasLabel = false;
 	let hasImage = false;
-	for (const block of item.content) {
-		if (!isRecord(block)) continue;
+	item.content.forEach(block => {
+		if (!isRecord(block)) return;
 		if (block.type === "input_text" && block.text === TOOL_RESULT_IMAGE_ATTACHMENT_TEXT) hasLabel = true;
 		if (block.type === "input_image") hasImage = true;
-	}
+	});
 	return hasLabel && hasImage;
 }
 
@@ -299,24 +302,27 @@ export function trimRemoteCompactionInputToContextWindow<T>(
 	let rewrittenInput: Array<T | Record<string, unknown>> | undefined;
 	let after = before;
 	let rewrittenOutputs = 0;
-	for (let index = input.length - 1; index >= 0 && !after.fits; index--) {
+	let cursor = input.length - 1;
+	unfold(() => {
+		if (cursor < 0 || after.fits) return true;
+		const index = cursor--;
 		const item = input[index];
-		if (!isRecord(item)) break;
+		if (!isRecord(item)) return true;
 		// Tool and effort updates can follow the last result without starting another turn.
 		if (
 			item.type === "additional_tools" ||
 			item.type === "configuration_update" ||
 			isToolResultImageAttachment(item)
 		) {
-			continue;
+			return;
 		}
 		const rewritten = rewriteToolOutputForContextWindow(item);
-		if (!rewritten) break;
+		if (!rewritten) return true;
 		rewrittenInput ??= input.slice();
 		rewrittenInput[index] = rewritten;
 		rewrittenOutputs++;
 		after = probeRemoteCompactionInputBudget(rewrittenInput, tokenizer, instructions, tools, contextWindow);
-	}
+	});
 
 	// Rewrites that reach a full fit are kept. When they cannot, and the text
 	// already fit, the overflow is image-only: rewriting cannot shrink the image
@@ -542,8 +548,8 @@ function addOpenAiCallIds(
 	videoMetadataCallIds?: Set<string>,
 	videoReadCallIds?: Set<string>,
 ): void {
-	for (const item of items) {
-		if (typeof item.call_id !== "string") continue;
+	items.forEach(item => {
+		if (typeof item.call_id !== "string") return;
 		if (item.type === "function_call") {
 			knownCallIds.add(item.call_id);
 		} else if (item.type === "custom_tool_call") {
@@ -559,7 +565,7 @@ function addOpenAiCallIds(
 			knownCallIds.add(item.call_id);
 			videoReadCallIds?.add(item.call_id);
 		}
-	}
+	});
 }
 
 function computerHistoryNote(item: Record<string, unknown>): Record<string, unknown> {
@@ -592,14 +598,13 @@ function degradeUnresolvedBlobHistoryItem(item: Record<string, unknown>): Record
 	if (asPart) return asPart;
 	if (!Array.isArray(item.content)) return undefined;
 	let content: unknown[] | undefined;
-	for (let i = 0; i < item.content.length; i++) {
-		const part = item.content[i];
-		if (!part || typeof part !== "object") continue;
+	item.content.forEach((part, i) => {
+		if (!part || typeof part !== "object") return;
 		const rewritten = degradeUnresolvedBlobImagePart(part as Record<string, unknown>);
-		if (!rewritten) continue;
-		content ??= [...item.content];
+		if (!rewritten) return;
+		content ??= [...(item.content as unknown[])];
 		content[i] = rewritten;
-	}
+	});
 	return content ? { ...item, content } : undefined;
 }
 
@@ -608,12 +613,12 @@ export function degradeUnresolvedBlobHistoryItems(
 	items: Array<Record<string, unknown>>,
 ): Array<Record<string, unknown>> {
 	let copied: Array<Record<string, unknown>> | undefined;
-	for (let i = 0; i < items.length; i++) {
-		const rewritten = degradeUnresolvedBlobHistoryItem(items[i]!);
-		if (!rewritten) continue;
+	items.forEach((item, i) => {
+		const rewritten = degradeUnresolvedBlobHistoryItem(item);
+		if (!rewritten) return;
 		copied ??= [...items];
 		copied[i] = rewritten;
-	}
+	});
 	return copied ?? items;
 }
 
@@ -711,17 +716,17 @@ export function buildOpenAiNativeHistory(
 	const videoReadCallIds = new Set<string>();
 	const demotedComputerCallIds = new Set<string>();
 	addOpenAiCallIds(input, knownCallIds, customCallIds, computerCallIds, videoMetadataCallIds, videoReadCallIds);
-	for (const message of transformedMessages) {
+	transformedMessages.forEach(message => {
 		if (message.role === "user" || message.role === "developer") {
 			const providerPayload = (message as { providerPayload?: AssistantMessage["providerPayload"] }).providerPayload;
 			const rawHistoryItems = getOpenAIResponsesHistoryItems(providerPayload, model.provider);
 			if (rawHistoryItems) {
 				if (model.supportsComputerUse !== true) {
-					for (const item of rawHistoryItems) {
+					rawHistoryItems.forEach(item => {
 						if (item.type === "computer_call" && typeof item.call_id === "string") {
 							demotedComputerCallIds.add(item.call_id);
 						}
-					}
+					});
 				}
 				const historyItems = adaptComputerHistoryForCompaction(
 					degradeUnresolvedBlobHistoryItems(dropMalformedOpenAIResponsesToolCalls(rawHistoryItems)),
@@ -738,7 +743,7 @@ export function buildOpenAiNativeHistory(
 					videoReadCallIds,
 				);
 				msgIndex++;
-				continue;
+				return;
 			}
 
 			const contentBlocks: Array<Record<string, unknown>> = [];
@@ -747,11 +752,11 @@ export function buildOpenAiNativeHistory(
 					contentBlocks.push({ type: "input_text", text: message.content.toWellFormed() });
 				}
 			} else {
-				for (const block of message.content) {
+				message.content.forEach(block => {
 					if (block.type === "text") {
-						if (!block.text || block.text.trim().length === 0) continue;
+						if (!block.text || block.text.trim().length === 0) return;
 						contentBlocks.push({ type: "input_text", text: block.text.toWellFormed() });
-						continue;
+						return;
 					}
 					if (block.type === "image") {
 						// Unresolved `blob:sha256:` refs must not become poisoned data
@@ -761,18 +766,18 @@ export function buildOpenAiNativeHistory(
 								type: "input_text",
 								text: UNRESOLVED_BLOB_IMAGE_PLACEHOLDER,
 							});
-							continue;
+							return;
 						}
 						contentBlocks.push({
 							type: "input_image",
 							detail: "auto",
 							image_url: block.url ?? `data:${block.mimeType};base64,${block.data}`,
 						});
-						continue;
+						return;
 					}
 					if (block.type === "audio" && supportsAudio) {
 						contentBlocks.push(convertResponsesInputAudio(block) as unknown as Record<string, unknown>);
-						continue;
+						return;
 					}
 					if (block.type === "video") {
 						if (supportsVideoRead) {
@@ -787,13 +792,13 @@ export function buildOpenAiNativeHistory(
 							});
 						}
 					}
-				}
+				});
 			}
 			if (contentBlocks.length > 0) {
 				input.push({ type: "message", role: message.role, content: contentBlocks });
 			}
 			msgIndex++;
-			continue;
+			return;
 		}
 
 		if (message.role === "assistant") {
@@ -806,11 +811,11 @@ export function buildOpenAiNativeHistory(
 			if (providerPayload) {
 				if (!providerPayload.dt) demotedComputerCallIds.clear();
 				if (model.supportsComputerUse !== true) {
-					for (const item of providerPayload.items) {
+					providerPayload.items.forEach(item => {
 						if (item.type === "computer_call" && typeof item.call_id === "string") {
 							demotedComputerCallIds.add(item.call_id);
 						}
-					}
+					});
 				}
 				const historyItems = adaptComputerHistoryForCompaction(
 					degradeUnresolvedBlobHistoryItems(dropMalformedOpenAIResponsesToolCalls(providerPayload.items)),
@@ -844,12 +849,12 @@ export function buildOpenAiNativeHistory(
 					);
 				}
 				msgIndex++;
-				continue;
+				return;
 			}
 			const isDifferentModel =
 				assistant.model !== model.id && assistant.provider === model.provider && assistant.api === model.api;
 
-			for (const block of assistant.content) {
+			assistant.content.forEach(block => {
 				if (block.type === "thinking" && assistant.stopReason !== "error" && block.thinkingSignature) {
 					try {
 						const reasoningItem = JSON.parse(block.thinkingSignature) as Record<string, unknown>;
@@ -862,11 +867,11 @@ export function buildOpenAiNativeHistory(
 							provider: assistant.provider,
 						});
 					}
-					continue;
+					return;
 				}
 
 				if (block.type === "text") {
-					if (!block.text || block.text.trim().length === 0) continue;
+					if (!block.text || block.text.trim().length === 0) return;
 					const parsedSignature = parseTextSignature(block.textSignature);
 					let msgId = parsedSignature?.id;
 					if (!msgId) {
@@ -882,7 +887,7 @@ export function buildOpenAiNativeHistory(
 						id: msgId,
 						phase: parsedSignature?.phase,
 					});
-					continue;
+					return;
 				}
 
 				if (block.type === "toolCall") {
@@ -899,12 +904,12 @@ export function buildOpenAiNativeHistory(
 						if (model.supportsComputerUse !== true) {
 							input.push(computerHistoryNote(computerCall));
 							demotedComputerCallIds.add(normalized.callId);
-							continue;
+							return;
 						}
 						knownCallIds.add(normalized.callId);
 						computerCallIds.add(normalized.callId);
 						input.push(computerCall);
-						continue;
+						return;
 					}
 					if (block.providerMetadata?.type === "video_metadata") {
 						const callItem: Record<string, unknown> = {
@@ -919,12 +924,12 @@ export function buildOpenAiNativeHistory(
 						};
 						if (!supportsVideoRead) {
 							input.push(videoHistoryNote(callItem));
-							continue;
+							return;
 						}
 						knownCallIds.add(normalized.callId);
 						videoMetadataCallIds.add(normalized.callId);
 						input.push(callItem);
-						continue;
+						return;
 					}
 					if (block.providerMetadata?.type === "video_read") {
 						const callItem: Record<string, unknown> = {
@@ -949,12 +954,12 @@ export function buildOpenAiNativeHistory(
 						};
 						if (!supportsVideoRead) {
 							input.push(videoHistoryNote(callItem));
-							continue;
+							return;
 						}
 						knownCallIds.add(normalized.callId);
 						videoReadCallIds.add(normalized.callId);
 						input.push(callItem);
-						continue;
+						return;
 					}
 					let itemId: string | undefined = normalized.itemId;
 					if (
@@ -974,7 +979,7 @@ export function buildOpenAiNativeHistory(
 							name: block.customWireName,
 							input: rawInput,
 						});
-						continue;
+						return;
 					}
 					input.push({
 						type: "function_call",
@@ -984,10 +989,10 @@ export function buildOpenAiNativeHistory(
 						arguments: stringifyJson(block.arguments) ?? "null",
 					});
 				}
-			}
+			});
 
 			msgIndex++;
-			continue;
+			return;
 		}
 
 		if (message.role === "toolResult") {
@@ -1008,11 +1013,11 @@ export function buildOpenAiNativeHistory(
 				input.push(computerHistoryNote(resultItem));
 				demotedComputerCallIds.delete(normalized.callId);
 				msgIndex++;
-				continue;
+				return;
 			}
 			if (!knownCallIds.has(normalized.callId)) {
 				msgIndex++;
-				continue;
+				return;
 			}
 			if (videoMetadataCallIds.has(normalized.callId)) {
 				input.push({
@@ -1026,7 +1031,7 @@ export function buildOpenAiNativeHistory(
 							: outputText || "Video metadata unavailable.",
 				});
 				msgIndex++;
-				continue;
+				return;
 			}
 			if (videoReadCallIds.has(normalized.callId)) {
 				input.push({
@@ -1041,7 +1046,7 @@ export function buildOpenAiNativeHistory(
 							: outputText || "Video read unavailable.",
 				});
 				msgIndex++;
-				continue;
+				return;
 			}
 			if (computerCallIds.has(normalized.callId)) {
 				if (message.providerMetadata?.type === "computer") {
@@ -1052,7 +1057,7 @@ export function buildOpenAiNativeHistory(
 						acknowledged_safety_checks: structuredCloneJSON(message.providerMetadata.acknowledgedSafetyChecks),
 					});
 					msgIndex++;
-					continue;
+					return;
 				}
 
 				const callIndex = input.findLastIndex(
@@ -1065,7 +1070,7 @@ export function buildOpenAiNativeHistory(
 				knownCallIds.delete(normalized.callId);
 				computerCallIds.delete(normalized.callId);
 				msgIndex++;
-				continue;
+				return;
 			}
 
 			input.push({
@@ -1076,11 +1081,11 @@ export function buildOpenAiNativeHistory(
 		}
 
 		msgIndex++;
-	}
+	});
 
-	for (let index = 0; index < input.length; index++) {
-		input[index] = stripOpenAIResponsesInternalMetadataForReplay(input[index]!);
-	}
+	input.forEach((item, index) => {
+		input[index] = stripOpenAIResponsesInternalMetadataForReplay(item);
+	});
 	return stripOpenAIResponsesOutputOnlyStatusesForReplay(hoistInterleavedResponsesToolBatchMessages(input));
 }
 
@@ -1324,7 +1329,7 @@ export async function requestRemoteCompaction(
 		const configuredHeaders = model ? (await withResolvedHeaders(model, signal)).headers : undefined;
 		// `set` replaces case-insensitively, so a configured `authorization` overrides the default bearer.
 		if (configuredHeaders) {
-			for (const name in configuredHeaders) headers.set(name, configuredHeaders[name]!);
+			Object.keys(configuredHeaders).forEach(name => headers.set(name, configuredHeaders[name]!));
 		}
 	}
 

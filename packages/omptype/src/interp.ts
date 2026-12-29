@@ -10,6 +10,16 @@
  */
 import { MISSING, OmpErrors } from "./errors";
 import { expectedOf, hasAlias, hasMorph, type IR } from "./ir";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const own = Object.prototype.hasOwnProperty;
 /** Return an independent runtime value for a prevalidated static default. */
@@ -153,71 +163,146 @@ function checkNode(ir: IR, v: unknown): boolean {
 			if (!Array.isArray(v)) return false;
 			if (ir.min !== undefined && v.length < ir.min) return false;
 			if (ir.max !== undefined && v.length > ir.max) return false;
-			for (const element of v) if (!checks(ir.el, element)) return false;
+			{
+				const walked = firstKernel(v, (element): Returned<boolean> | undefined => {
+					if (!checks(ir.el, element)) return returning(false);
+				});
+				if (walked) return walked.value;
+			}
 			return true;
 		}
 		case "tuple": {
 			if (!Array.isArray(v)) return false;
 			let required = ir.postfix.length;
-			for (const item of ir.prefix) if (!item.opt && !item.hasDefault) required++;
+			each(ir.prefix, item => {
+				if (!item.opt && !item.hasDefault) required++;
+			});
 			if (v.length < required) return false;
 			if (ir.variadic === undefined && v.length > ir.prefix.length + ir.postfix.length) return false;
 			const postfixStart = v.length - ir.postfix.length;
 			const prefixCount = Math.min(ir.prefix.length, postfixStart);
-			for (let index = 0; index < prefixCount; index++) {
-				if (!checks(ir.prefix[index].val, v[index])) return false;
-			}
-			for (let index = prefixCount; index < ir.prefix.length; index++) {
-				const item = ir.prefix[index];
-				if (!item.opt && !item.hasDefault) return false;
-			}
-			if (ir.variadic !== undefined) {
-				for (let index = prefixCount; index < postfixStart; index++) {
-					if (!checks(ir.variadic, v[index])) return false;
+			{
+				let cursor2 = 0;
+				const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+					if (!(index < prefixCount)) return BREAK;
+					if (!checks(ir.prefix[index].val, v[index])) return returning(false);
+
+					if (budget === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				};
+				{
+					const walked1 = unfold(() => spin(cursor2, 64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 				}
 			}
-			for (let index = 0; index < ir.postfix.length; index++) {
-				if (!checks(ir.postfix[index], v[postfixStart + index])) return false;
+			{
+				let cursor3 = prefixCount;
+				const spin2 = (index: number, budget2: number): Returned<boolean> | Break | undefined => {
+					if (!(index < ir.prefix.length)) return BREAK;
+					const item = ir.prefix[index];
+					if (!item.opt && !item.hasDefault) return returning(false);
+
+					if (budget2 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				};
+				{
+					const walked2 = unfold(() => spin2(cursor3, 64));
+					if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+				}
+			}
+			if (ir.variadic !== undefined) {
+				{
+					let cursor4 = prefixCount;
+					const spin3 = (index: number, budget3: number): Returned<boolean> | Break | undefined => {
+						if (!(index < postfixStart)) return BREAK;
+						if (!checks(ir.variadic!, v[index])) return returning(false);
+
+						if (budget3 === 0) {
+							cursor4 = index + 1;
+							return;
+						}
+						return spin3(index + 1, budget3 - 1);
+					};
+					{
+						const walked3 = unfold(() => spin3(cursor4, 64));
+						if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+					}
+				}
+			}
+			{
+				let cursor5 = 0;
+				const spin4 = (index: number, budget4: number): Returned<boolean> | Break | undefined => {
+					if (!(index < ir.postfix.length)) return BREAK;
+					if (!checks(ir.postfix[index], v[postfixStart + index])) return returning(false);
+
+					if (budget4 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin4(cursor5, 64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+				}
 			}
 			return true;
 		}
 		case "object": {
 			if (typeof v !== "object" || v === null) return false;
 			const rec = v as Record<PropertyKey, unknown>;
-			for (const p of ir.props) {
-				const present = p.key in rec;
-				if (!present) {
-					if (!p.opt && !p.hasDefault) return false;
-					continue;
-				}
-				if (!checks(p.val, rec[p.key])) return false;
-			}
-			for (const key in rec) {
-				if (!own.call(rec, key)) continue;
-				if (ir.index !== undefined && !checks(ir.index, rec[key])) return false;
-				let patternMatched = false;
-				if (ir.patternIndexes !== undefined) {
-					for (const pattern of ir.patternIndexes) {
-						if (!checks(pattern.key, key)) continue;
-						patternMatched = true;
-						if (!checks(pattern.val, rec[key])) return false;
+			{
+				const walked5 = firstKernel(ir.props, (p): Returned<boolean> | undefined => {
+					const present = p.key in rec;
+					if (!present) {
+						if (!p.opt && !p.hasDefault) return returning(false);
+						return;
 					}
-				}
-				if (
-					ir.extras === "reject" &&
-					ir.index === undefined &&
-					!patternMatched &&
-					!ir.props.some(prop => prop.key === key)
-				) {
-					return false;
-				}
+					if (!checks(p.val, rec[p.key])) return returning(false);
+				});
+				if (walked5) return walked5.value;
 			}
-			for (const key of Object.getOwnPropertySymbols(rec)) {
-				if (!Object.prototype.propertyIsEnumerable.call(rec, key)) continue;
-				if (ir.symbolIndex !== undefined && !checks(ir.symbolIndex, rec[key])) return false;
-				if (ir.extras === "reject" && ir.symbolIndex === undefined && !ir.props.some(prop => prop.key === key)) {
-					return false;
-				}
+			{
+				const walked7 = firstKernel(forInKeys(rec), (key): Returned<boolean> | undefined => {
+					if (!own.call(rec, key)) return;
+					if (ir.index !== undefined && !checks(ir.index, rec[key])) return returning(false);
+					let patternMatched = false;
+					if (ir.patternIndexes !== undefined) {
+						{
+							const walked6 = firstKernel(ir.patternIndexes, (pattern): Returned<boolean> | undefined => {
+								if (!checks(pattern.key, key)) return;
+								patternMatched = true;
+								if (!checks(pattern.val, rec[key])) return returning(false);
+							});
+							if (walked6) return walked6;
+						}
+					}
+					if (
+						ir.extras === "reject" &&
+						ir.index === undefined &&
+						!patternMatched &&
+						!ir.props.some(prop => prop.key === key)
+					) {
+						return returning(false);
+					}
+				});
+				if (walked7) return walked7.value;
+			}
+			{
+				const walked8 = firstKernel(Object.getOwnPropertySymbols(rec), (key): Returned<boolean> | undefined => {
+					if (!Object.prototype.propertyIsEnumerable.call(rec, key)) return;
+					if (ir.symbolIndex !== undefined && !checks(ir.symbolIndex, rec[key])) return returning(false);
+					if (ir.extras === "reject" && ir.symbolIndex === undefined && !ir.props.some(prop => prop.key === key)) {
+						return returning(false);
+					}
+				});
+				if (walked8) return walked8.value;
 			}
 			return true;
 		}
@@ -262,8 +347,11 @@ function visit(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 function visitFinish(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 	const out = visitNode(ir, v, path);
 	if (!(out instanceof OmpErrors) || ir.cfg === undefined) return out;
-	for (const error of out) {
-		if (error.path.length !== path.length) return out;
+	{
+		const walked9 = firstKernel(out, (error): Returned<unknown> | undefined => {
+			if (error.path.length !== path.length) return returning(out);
+		});
+		if (walked9) return walked9.value;
 	}
 	return out.configure(ir.cfg);
 }
@@ -296,9 +384,12 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 		}
 		case "intersection": {
 			let output = v;
-			for (const member of ir.members) {
-				output = visit(member, output, path);
-				if (output instanceof OmpErrors) return output;
+			{
+				const walked10 = firstKernel(ir.members, (member): Returned<unknown> | undefined => {
+					output = visit(member, output, path);
+					if (output instanceof OmpErrors) return returning(output);
+				});
+				if (walked10) return walked10.value;
 			}
 			return output;
 		}
@@ -311,23 +402,29 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 		}
 		case "union": {
 			// fast path: any pure member matching returns the input unchanged
-			for (const m of ir.members) {
-				if (m.k !== "sub" && checks(m, v)) {
-					if (hasMorph(m)) break;
-					return v;
-				}
+			{
+				const walked11 = firstKernel(ir.members, (m): Returned<unknown> | Break | undefined => {
+					if (m.k !== "sub" && checks(m, v)) {
+						if (hasMorph(m)) return BREAK;
+						return returning(v);
+					}
+				});
+				if (walked11 !== undefined && walked11 !== BREAK) return walked11.value;
 			}
 			let targeted: OmpErrors | undefined;
 			let targetCount = 0;
-			for (const member of ir.members) {
-				if (member.k === "sub" || hasMorph(member)) {
-					const out = visit(member, v, path);
-					if (!(out instanceof OmpErrors)) return out;
-					if (kindMatches(unwrapBase(member), v)) {
-						targetCount++;
-						targeted ??= out;
+			{
+				const walked12 = firstKernel(ir.members, (member): Returned<unknown> | undefined => {
+					if (member.k === "sub" || hasMorph(member)) {
+						const out = visit(member, v, path);
+						if (!(out instanceof OmpErrors)) return returning(out);
+						if (kindMatches(unwrapBase(member), v)) {
+							targetCount++;
+							targeted ??= out;
+						}
 					}
-				}
+				});
+				if (walked12) return walked12.value;
 			}
 			if (targetCount === 1 && targeted !== undefined) return targeted;
 			return ir.members.some(canRefineUnionFailure) ? unionFail(ir, v, path) : fail(path, expectedOf(ir), v);
@@ -341,15 +438,28 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 			const out = morph ? new Array<unknown>(v.length) : v;
 			let errors: OmpErrors | undefined;
 			const target = morph ? out : undefined;
-			for (let index = 0; index < v.length; index++) {
-				errors = visitInto(errors, ir.el, v[index], index, path, target);
+			{
+				let cursor6 = 0;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index < v.length)) return BREAK;
+					errors = visitInto(errors, ir.el, v[index], index, path, target);
+
+					if (budget5 === 0) {
+						cursor6 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor6, 64));
 			}
 			return errors ?? out;
 		}
 		case "tuple": {
 			if (!Array.isArray(v)) return fail(path, "an array", v);
 			let required = ir.postfix.length;
-			for (const item of ir.prefix) if (!item.opt && !item.hasDefault) required++;
+			each(ir.prefix, item => {
+				if (!item.opt && !item.hasDefault) required++;
+			});
 			if (v.length < required) return fail(path, `an array of at least length ${required}`, v);
 			const maximum = ir.prefix.length + ir.postfix.length;
 			if (ir.variadic === undefined && v.length > maximum) {
@@ -361,30 +471,71 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 			const output = morph ? [...v] : v;
 			const target = morph ? output : undefined;
 			let errors: OmpErrors | undefined;
-			for (let index = 0; index < prefixCount; index++) {
-				errors = visitInto(errors, ir.prefix[index].val, v[index], index, path, target);
-			}
-			for (let index = prefixCount; index < ir.prefix.length; index++) {
-				const item = ir.prefix[index];
-				if (item.hasDefault && morph) {
-					const payload = item.def;
-					if (item.defFactory && typeof payload === "function") {
-						errors = visitInto(errors, item.val, payload(), index, path, output);
-					} else {
-						output[index] = materializeDefault(payload);
+			{
+				let cursor7 = 0;
+				const spin6 = (index: number, budget6: number): Break | undefined => {
+					if (!(index < prefixCount)) return BREAK;
+					errors = visitInto(errors, ir.prefix[index].val, v[index], index, path, target);
+
+					if (budget6 === 0) {
+						cursor7 = index + 1;
+						return;
 					}
-				} else if (!item.opt) {
-					errors = failInto(errors, path, index, expectedOf(item.val), MISSING);
-				}
+					return spin6(index + 1, budget6 - 1);
+				};
+				unfold(() => spin6(cursor7, 64));
+			}
+			{
+				let index = prefixCount;
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(index < ir.prefix.length)) return BREAK;
+					const item = ir.prefix[index];
+					if (item.hasDefault && morph) {
+						const payload = item.def;
+						if (item.defFactory && typeof payload === "function") {
+							errors = visitInto(errors, item.val, payload(), index, path, output);
+						} else {
+							output[index] = materializeDefault(payload);
+						}
+					} else if (!item.opt) {
+						errors = failInto(errors, path, index, expectedOf(item.val), MISSING);
+					}
+
+					index++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
 			}
 			if (ir.variadic !== undefined) {
-				for (let index = prefixCount; index < postfixStart; index++) {
-					errors = visitInto(errors, ir.variadic, v[index], index, path, target);
+				{
+					let cursor8 = prefixCount;
+					const spin8 = (index: number, budget8: number): Break | undefined => {
+						if (!(index < postfixStart)) return BREAK;
+						errors = visitInto(errors, ir.variadic!, v[index], index, path, target);
+
+						if (budget8 === 0) {
+							cursor8 = index + 1;
+							return;
+						}
+						return spin8(index + 1, budget8 - 1);
+					};
+					unfold(() => spin8(cursor8, 64));
 				}
 			}
-			for (let index = 0; index < ir.postfix.length; index++) {
-				const inputIndex = postfixStart + index;
-				errors = visitInto(errors, ir.postfix[index], v[inputIndex], inputIndex, path, target);
+			{
+				let cursor9 = 0;
+				const spin9 = (index: number, budget9: number): Break | undefined => {
+					if (!(index < ir.postfix.length)) return BREAK;
+					const inputIndex = postfixStart + index;
+					errors = visitInto(errors, ir.postfix[index], v[inputIndex], inputIndex, path, target);
+
+					if (budget9 === 0) {
+						cursor9 = index + 1;
+						return;
+					}
+					return spin9(index + 1, budget9 - 1);
+				};
+				unfold(() => spin9(cursor9, 64));
 			}
 			return errors ?? output;
 		}
@@ -406,7 +557,7 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 					out = { ...rec };
 				}
 			}
-			for (const p of ir.props) {
+			each(ir.props, p => {
 				if (!(p.key in rec)) {
 					if (p.hasDefault && out) {
 						const payload = p.def;
@@ -418,43 +569,43 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 						} else {
 							out[p.key] = materializeDefault(payload);
 						}
-						continue;
+						return;
 					}
-					if (p.opt || p.hasDefault) continue;
+					if (p.opt || p.hasDefault) return;
 					errors = failInto(errors, path, p.key, expectedOf(p.val), MISSING);
-					continue;
+					return;
 				}
 				path.push(p.key);
 				const result = visit(p.val, rec[p.key], path);
 				path.pop();
 				errors = collectVisit(errors, result, p.key, out);
-			}
-			for (const key in rec) {
-				if (!own.call(rec, key)) continue;
+			});
+			each(forInKeys(rec), key => {
+				if (!own.call(rec, key)) return;
 				let indexed = false;
 				if (ir.index !== undefined) {
 					indexed = true;
 					errors = visitInto(errors, ir.index, rec[key], key, path, out);
 				}
 				if (ir.patternIndexes !== undefined) {
-					for (const pattern of ir.patternIndexes) {
-						if (!checks(pattern.key, key)) continue;
+					each(ir.patternIndexes, pattern => {
+						if (!checks(pattern.key, key)) return;
 						indexed = true;
 						errors = visitInto(errors, pattern.val, rec[key], key, path, out);
-					}
+					});
 				}
 				if (ir.extras === "reject" && !indexed && !ir.props.some(prop => prop.key === key)) {
 					errors = failInto(errors, path, key, "removed", rec[key]);
 				}
-			}
-			for (const key of Object.getOwnPropertySymbols(rec)) {
-				if (!Object.prototype.propertyIsEnumerable.call(rec, key)) continue;
+			});
+			each(Object.getOwnPropertySymbols(rec), key => {
+				if (!Object.prototype.propertyIsEnumerable.call(rec, key)) return;
 				if (ir.symbolIndex !== undefined) {
 					errors = visitInto(errors, ir.symbolIndex, rec[key], key, path, out);
 				} else if (ir.extras === "reject" && !ir.props.some(prop => prop.key === key)) {
 					errors = failInto(errors, path, key, "removed", rec[key]);
 				}
-			}
+			});
 			return errors ?? out ?? v;
 		}
 		case "string": {
@@ -519,7 +670,19 @@ function visitNode(ir: IR, v: unknown, path: PropertyKey[]): unknown {
 }
 
 function prefixAll(errs: OmpErrors, path: PropertyKey[]): OmpErrors {
-	for (let i = path.length - 1; i >= 0; i--) errs.prefix(path[i]);
+	{
+		let cursor10 = path.length - 1;
+		const spin10 = (i: number, budget10: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			errs.prefix(path[i]);
+			if (budget10 === 0) {
+				cursor10 = i - 1;
+				return;
+			}
+			return spin10(i - 1, budget10 - 1);
+		};
+		unfold(() => spin10(cursor10, 64));
+	}
 	return errs;
 }
 
@@ -540,15 +703,15 @@ export function canRefineUnionFailure(member: IR): boolean {
  */
 export function unionFail(ir: IR & { k: "union" }, v: unknown, path: PropertyKey[], expected?: string): OmpErrors {
 	let best: IR | undefined;
-	for (const member of ir.members) {
+	firstKernel(ir.members, member => {
 		const base = unwrapBase(member);
-		if (!kindMatches(base, v)) continue;
+		if (!kindMatches(base, v)) return;
 		if (best !== undefined) {
 			best = undefined;
-			break;
+			return BREAK;
 		}
 		best = member;
-	}
+	});
 	if (best === undefined) {
 		const discriminated = discriminateFailure(ir.members, v, path);
 		if (discriminated !== undefined) return discriminated;
@@ -570,22 +733,22 @@ export function unionFail(ir: IR & { k: "union" }, v: unknown, path: PropertyKey
 			);
 			const alternatives: OmpErrors[] = [];
 			if (common.length !== 0) {
-				for (const entry of common) {
+				each(common, entry => {
 					const expectations = new Set<string>();
-					for (const branch of branches) {
-						for (const candidate of branch) {
+					each(branches, branch => {
+						each(branch, candidate => {
 							if (pathsEqual(candidate.path, entry.path)) {
 								expectations.add(candidate.expected.endsWith(" instance") ? "an object" : candidate.expected);
 							}
-						}
-					}
+						});
+					});
 					alternatives.push(
 						new OmpErrors(entry.path, [...expectations].join(" or "), entry.data, { preserveActual: true }),
 					);
-				}
+				});
 			} else {
-				for (const branch of branches) {
-					for (const entry of branch) {
+				each(branches, branch => {
+					each(branch, entry => {
 						alternatives.push(
 							new OmpErrors(
 								entry.path,
@@ -594,11 +757,23 @@ export function unionFail(ir: IR & { k: "union" }, v: unknown, path: PropertyKey
 								{ preserveActual: true },
 							),
 						);
-					}
-				}
+					});
+				});
 			}
 			const combined = alternatives[0];
-			for (let index = 1; index < alternatives.length; index++) combined.append(alternatives[index]);
+			{
+				let cursor11 = 1;
+				const spin11 = (index: number, budget11: number): Break | undefined => {
+					if (!(index < alternatives.length)) return BREAK;
+					combined.append(alternatives[index]);
+					if (budget11 === 0) {
+						cursor11 = index + 1;
+						return;
+					}
+					return spin11(index + 1, budget11 - 1);
+				};
+				unfold(() => spin11(cursor11, 64));
+			}
 			return alternatives.length === 1 ? combined : combined.asAlternatives();
 		}
 	}
@@ -627,12 +802,12 @@ function collectDiscriminants(member: IR, prefix: PropertyKey[] = [], seen = new
 	if (member.k === "refine") return collectDiscriminants(member.base, prefix, seen);
 	if (member.k !== "object") return [];
 	const result: LiteralDiscriminant[] = [];
-	for (const property of member.props) {
+	each(member.props, property => {
 		const propertyPath = [...prefix, property.key];
 		const value = unwrapBase(property.val);
 		if (value.k === "lit") result.push({ path: propertyPath, value: value.v });
 		else result.push(...collectDiscriminants(property.val, propertyPath, new Set(seen)));
-	}
+	});
 	return result;
 }
 
@@ -642,11 +817,14 @@ function pathsEqual(left: readonly PropertyKey[], right: readonly PropertyKey[])
 
 function valueAtPath(value: unknown, path: readonly PropertyKey[]): { present: boolean; value?: unknown } {
 	let cursor = value;
-	for (const key of path) {
-		if ((typeof cursor !== "object" && typeof cursor !== "function") || cursor === null || !(key in cursor)) {
-			return { present: false };
-		}
-		cursor = (cursor as Record<PropertyKey, unknown>)[key];
+	{
+		const walked13 = firstKernel(path, (key): Returned<{ present: boolean; value?: unknown }> | undefined => {
+			if ((typeof cursor !== "object" && typeof cursor !== "function") || cursor === null || !(key in cursor)) {
+				return returning({ present: false });
+			}
+			cursor = (cursor as Record<PropertyKey, unknown>)[key];
+		});
+		if (walked13) return walked13.value;
 	}
 	return { present: true, value: cursor };
 }
@@ -655,51 +833,75 @@ function discriminateFailure(members: IR[], value: unknown, path: PropertyKey[])
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
 	const byMember = members.map(member => collectDiscriminants(member));
 	const candidates: { path: PropertyKey[]; distinct: number; declared: number }[] = [];
-	for (const discriminants of byMember) {
-		for (const discriminant of discriminants) {
-			if (candidates.some(candidate => pathsEqual(candidate.path, discriminant.path))) continue;
+	each(byMember, discriminants => {
+		each(discriminants, discriminant => {
+			if (candidates.some(candidate => pathsEqual(candidate.path, discriminant.path))) return;
 			const values: unknown[] = [];
 			let declared = 0;
-			for (const branch of byMember) {
+			each(byMember, branch => {
 				const match = branch.find(candidate => pathsEqual(candidate.path, discriminant.path));
-				if (match === undefined) continue;
+				if (match === undefined) return;
 				declared++;
 				if (!values.some(candidate => Object.is(candidate, match.value))) values.push(match.value);
-			}
+			});
 			if (values.length > 1) candidates.push({ path: discriminant.path, distinct: values.length, declared });
-		}
-	}
+		});
+	});
 	candidates.sort((left, right) => right.distinct - left.distinct || right.declared - left.declared);
-	for (const candidate of candidates) {
-		const actual = valueAtPath(value, candidate.path);
-		const exact: IR[] = [];
-		const defaults: IR[] = [];
-		const expectedMembers: IR[] = [];
-		for (let index = 0; index < members.length; index++) {
-			const discriminant = byMember[index].find(item => pathsEqual(item.path, candidate.path));
-			if (discriminant === undefined) {
-				defaults.push(members[index]);
-				continue;
+	{
+		const walked14 = firstKernel(candidates, (candidate): Returned<OmpErrors | undefined> | undefined => {
+			const actual = valueAtPath(value, candidate.path);
+			const exact: IR[] = [];
+			const defaults: IR[] = [];
+			const expectedMembers: IR[] = [];
+			{
+				let cursor12 = 0;
+				const spin12 = (index: number, budget12: number): Break | undefined => {
+					if (!(index < members.length)) return BREAK;
+					const discriminant = byMember[index].find(item => pathsEqual(item.path, candidate.path));
+					if (discriminant === undefined) {
+						defaults.push(members[index]);
+						{
+							if (budget12 === 0) {
+								cursor12 = index + 1;
+								return;
+							}
+							return spin12(index + 1, budget12 - 1);
+						}
+					}
+					expectedMembers.push({ k: "lit", v: discriminant.value });
+					if (actual.present && Object.is(actual.value, discriminant.value)) exact.push(members[index]);
+
+					if (budget12 === 0) {
+						cursor12 = index + 1;
+						return;
+					}
+					return spin12(index + 1, budget12 - 1);
+				};
+				unfold(() => spin12(cursor12, 64));
 			}
-			expectedMembers.push({ k: "lit", v: discriminant.value });
-			if (actual.present && Object.is(actual.value, discriminant.value)) exact.push(members[index]);
-		}
-		if (!actual.present) {
-			if (defaults.length !== 0 && defaults.length < members.length) {
-				return discriminateFailure(defaults, value, path);
+			if (!actual.present) {
+				if (defaults.length !== 0 && defaults.length < members.length) {
+					return returning(discriminateFailure(defaults, value, path));
+				}
+				return returning(
+					fail([...path, ...candidate.path], expectedOf({ k: "union", members: expectedMembers }), undefined),
+				);
 			}
-			return fail([...path, ...candidate.path], expectedOf({ k: "union", members: expectedMembers }), undefined);
-		}
-		if (exact.length === 0) {
-			if (defaults.length !== 0) return discriminateFailure(defaults, value, path);
-			return fail([...path, ...candidate.path], expectedOf({ k: "union", members: expectedMembers }), actual.value);
-		}
-		if (exact.length === 1) {
-			const result = visit(exact[0], value, path);
-			return result instanceof OmpErrors ? result : undefined;
-		}
-		const nested = discriminateFailure(exact, value, path);
-		if (nested !== undefined) return nested;
+			if (exact.length === 0) {
+				if (defaults.length !== 0) return returning(discriminateFailure(defaults, value, path));
+				return returning(
+					fail([...path, ...candidate.path], expectedOf({ k: "union", members: expectedMembers }), actual.value),
+				);
+			}
+			if (exact.length === 1) {
+				const result = visit(exact[0], value, path);
+				return returning(result instanceof OmpErrors ? result : undefined);
+			}
+			const nested = discriminateFailure(exact, value, path);
+			if (nested !== undefined) return returning(nested);
+		});
+		if (walked14) return walked14.value;
 	}
 	return undefined;
 }

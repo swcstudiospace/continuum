@@ -9,6 +9,8 @@
  */
 
 /** Context supplied to configurable error formatters. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ErrorContext {
 	readonly code: string;
 	readonly path: readonly PropertyKey[];
@@ -208,11 +210,11 @@ function describeExpectation(expected: string): { description: string; rule?: un
 
 function formatPath(path: readonly PropertyKey[]): string {
 	let out = "";
-	for (const key of path) {
+	each(path, key => {
 		if (typeof key === "number") out += `[${key}]`;
 		else if (typeof key === "symbol") out += `[${String(key)}]`;
 		else out += out.length === 0 ? key : `.${key}`;
-	}
+	});
 	return out;
 }
 
@@ -335,14 +337,18 @@ export class OmpErrors implements Iterable<OmpError> {
 	append(other: OmpErrors): this {
 		this.#entries ??= [this.#getEntry()];
 		const entries = this.#entries;
-		for (const entry of other) entries.push(entry);
+		each(other, entry => {
+			entries.push(entry);
+		});
 		return this;
 	}
 
 	/** Prefix every failure path with `key` when nesting sub-schemas. */
 	prefix(key: PropertyKey): this {
 		if (this.#entries) {
-			for (const entry of this.#entries) entry.prefix(key);
+			each(this.#entries, entry => {
+				entry.prefix(key);
+			});
 		} else {
 			const path = this.#path;
 			this.#path = path === undefined ? [key] : Array.isArray(path) ? [key, ...path] : [key, path];
@@ -354,7 +360,9 @@ export class OmpErrors implements Iterable<OmpError> {
 	/** Apply schema-local message formatting without rebuilding failures. */
 	configure(config: ErrorConfig): this {
 		if (this.#entries) {
-			for (const entry of this.#entries) entry.configure(config);
+			each(this.#entries, entry => {
+				entry.configure(config);
+			});
 		} else {
 			this.#config = { ...this.#config, ...config };
 			this.#entry = undefined;
@@ -364,23 +372,27 @@ export class OmpErrors implements Iterable<OmpError> {
 
 	get byPath(): Readonly<Record<string, OmpError>> {
 		const result: Record<string, OmpError> = {};
-		for (const entry of this) result[entry.path.map(String).join(".")] = entry;
+		each(this, entry => {
+			result[entry.path.map(String).join(".")] = entry;
+		});
 		return result;
 	}
 
 	map<result>(fn: (error: OmpError, index: number, errors: OmpErrors) => result): result[] {
 		const result: result[] = [];
 		let index = 0;
-		for (const entry of this) result.push(fn(entry, index++, this));
+		each(this, entry => {
+			result.push(fn(entry, index++, this));
+		});
 		return result;
 	}
 
 	filter(fn: (error: OmpError, index: number, errors: OmpErrors) => unknown): OmpError[] {
 		const result: OmpError[] = [];
 		let index = 0;
-		for (const entry of this) {
+		each(this, entry => {
 			if (fn(entry, index++, this)) result.push(entry);
-		}
+		});
 		return result;
 	}
 

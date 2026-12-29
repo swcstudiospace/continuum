@@ -19,6 +19,7 @@ import {
 	VOCAB_VALIDATION,
 } from "./resolve";
 import { compilePattern, isInheritedName } from "./runtime";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Boolean check for one `format` name; returning false rejects the string. */
 export type FormatCheck = (value: string) => boolean;
@@ -215,11 +216,11 @@ const EMPTY_SCOPE: Scope = { key: "", anchors: new Map() };
 function enter(scope: Scope, resource: Resource): Scope {
 	if (resource.dynamicAnchors.size === 0) return scope;
 	let anchors: Map<string, Resource> | undefined;
-	for (const name of resource.dynamicAnchors.keys()) {
-		if (scope.anchors.has(name)) continue;
+	each(resource.dynamicAnchors.keys(), name => {
+		if (scope.anchors.has(name)) return;
 		anchors ??= new Map(scope.anchors);
 		anchors.set(name, resource);
-	}
+	});
 	if (anchors === undefined) return scope;
 	const key = [...anchors]
 		.map(([name, owner]) => `${name}\u0001${owner.uri}`)
@@ -236,7 +237,12 @@ function isNode(value: unknown): value is Node {
 
 function stringList(value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) return undefined;
-	for (const item of value) if (typeof item !== "string") return undefined;
+	{
+		const walked = first(value, (item): Returned<string[] | undefined> | undefined => {
+			if (typeof item !== "string") return returning(undefined);
+		});
+		if (walked) return walked.value;
+	}
 	return value as string[];
 }
 
@@ -281,7 +287,9 @@ export class Planner {
 		memo.set(schema, plan);
 		this.#fill(plan, schema, location, scope);
 		let flags = 0;
-		for (const field in plan) flags |= FIELD_FLAGS[field] ?? 0;
+		each(forInKeys(plan), field => {
+			flags |= FIELD_FLAGS[field] ?? 0;
+		});
 		if (flags === 0) {
 			// Type-only schemas (`{ "type": "string", "description": … }`) have no subschemas, so
 			// nothing captured `plan` while filling it; every one of them shares a plan per mask.
@@ -341,7 +349,7 @@ export class Planner {
 		const validation = (vocab & VOCAB_VALIDATION) !== 0;
 		const applicator = (vocab & VOCAB_APPLICATOR) !== 0;
 		const unevaluated = draft !== "7" && (vocab & VOCAB_UNEVALUATED) !== 0;
-		for (const key in node) {
+		each(forInKeys(node), key => {
 			const value = node[key];
 			switch (key) {
 				case "$dynamicRef":
@@ -396,7 +404,7 @@ export class Planner {
 				case "dependentRequired":
 				case "dependencies":
 					if (!isNode(value)) break;
-					for (const property in value) {
+					each(forInKeys(value), property => {
 						const dependency = value[property];
 						if (Array.isArray(dependency)) {
 							const required = validation ? stringList(dependency) : undefined;
@@ -414,17 +422,17 @@ export class Planner {
 								inherited: isInheritedName(property),
 							});
 						}
-					}
+					});
 					break;
 				case "dependentSchemas":
 					if (!applicator || !isNode(value)) break;
-					for (const property in value) {
+					each(forInKeys(value), property => {
 						(plan.dependentSchemas ??= []).push({
 							key: property,
 							plan: this.#child(value[property], location, scope),
 							inherited: isInheritedName(property),
 						});
-					}
+					});
 					break;
 				case "format": {
 					const check = typeof value === "string" ? this.#formats?.[value] : undefined;
@@ -455,12 +463,12 @@ export class Planner {
 					break;
 				case "patternProperties":
 					if (!applicator || !isNode(value)) break;
-					for (const source in value) {
+					each(forInKeys(value), source => {
 						(plan.patternProperties ??= []).push({
 							pattern: pattern(source),
 							plan: this.#child(value[source], location, scope),
 						});
-					}
+					});
 					break;
 				case "additionalProperties":
 				case "propertyNames":
@@ -489,19 +497,19 @@ export class Planner {
 					if (unevaluated) plan[key] = this.#child(value, location, scope);
 					break;
 			}
-		}
+		});
 	}
 
 	#properties(plan: Plan, properties: Node, location: Location, scope: Scope): void {
 		const entries: KeyPlan[] = [];
-		for (const key in properties) {
+		each(forInKeys(properties), key => {
 			const value = properties[key];
 			entries.push({ key, plan: this.#child(value, location, scope), inherited: isInheritedName(key) });
 			if (isNode(value) && "default" in value) {
 				(plan.defaults ??= []).push({ key, value: value.default });
 				this.sawDefaults = true;
 			}
-		}
+		});
 		if (entries.length > 0) plan.properties = entries;
 	}
 }
@@ -525,7 +533,9 @@ function typeFlags(value: unknown): number {
 	if (typeof value === "string") return TYPE_FLAGS[value] ?? T_ANY;
 	if (!Array.isArray(value)) return T_ANY;
 	let types = 0;
-	for (const name of value) types |= typeof name === "string" ? (TYPE_FLAGS[name] ?? 0) : 0;
+	each(value, name => {
+		types |= typeof name === "string" ? (TYPE_FLAGS[name] ?? 0) : 0;
+	});
 	return types;
 }
 

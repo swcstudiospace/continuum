@@ -90,11 +90,8 @@ function findScopedLeafPackageDir(platformTag, addonFilename) {
 	}
 	const leafName = `pi-natives-${platformTag}`;
 	const leaves = names.filter(name => name === leafName || name.startsWith(`${leafName}@${packageJson.version}@`));
-	for (const name of leaves) {
-		const dir = path.join(scopeDir, name);
-		if (fs.existsSync(path.join(dir, addonFilename))) return dir;
-	}
-	return null;
+	const leaf = leaves.find(name => fs.existsSync(path.join(scopeDir, name, addonFilename)));
+	return leaf === undefined ? null : path.join(scopeDir, leaf);
 }
 
 function resolveLeafPackageDir(platformTag, addonFilename) {
@@ -205,12 +202,8 @@ function isOlderReleaseVersion(candidate, current) {
 	// 19.4.11 is older, 19.4.11 itself and anything above stays.
 	const currentParts = parseReleaseVersion(current.replace(/-[0-9A-Za-z.-]+$/, ""));
 	if (!candidateParts || !currentParts) return false;
-	for (let index = 0; index < candidateParts.length; index++) {
-		if (candidateParts[index] !== currentParts[index]) {
-			return candidateParts[index] < currentParts[index];
-		}
-	}
-	return false;
+	const index = candidateParts.findIndex((part, at) => part !== currentParts[at]);
+	return index !== -1 && candidateParts[index] < currentParts[index];
 }
 
 // A concurrently starting older OMP binary creates or refreshes this directory
@@ -247,9 +240,9 @@ export function nativeCacheHolders(dir) {
 		// lsof walks every process's descriptors: about 1 s per 1,000 processes.
 		// `-b` would skip the stat calls `+D` needs to match the tree.
 		const result = childProcess.spawnSync("/usr/sbin/lsof", ["-nP", "-Fp", "+D", dir], { timeout: 5_000 });
-		for (const line of (result.stdout?.toString() ?? "").split("\n")) {
+		(result.stdout?.toString() ?? "").split("\n").forEach(line => {
 			if (line.startsWith("p")) holders.push(Number(line.slice(1)));
-		}
+		});
 		// lsof exits 1 with no output when no process holds a file in the tree.
 		// Failed, killed, or warning probes are incomplete.
 		const complete =
@@ -262,8 +255,8 @@ export function nativeCacheHolders(dir) {
 		// dlopen closes its descriptor, but the file remains in the process's
 		// memory map until it exits. /proc escapes newline in mapped paths.
 		const prefix = `${fs.realpathSync(dir)}/`.replaceAll("\n", "\\012");
-		for (const pid of fs.readdirSync("/proc")) {
-			if (!/^\d+$/.test(pid)) continue;
+		fs.readdirSync("/proc").forEach(pid => {
+			if (!/^\d+$/.test(pid)) return;
 			const procDir = `/proc/${pid}`;
 			try {
 				if (fs.readFileSync(`${procDir}/maps`, "utf8").includes(prefix)) holders.push(Number(pid));
@@ -274,10 +267,10 @@ export function nativeCacheHolders(dir) {
 				// those as holders would disable cleanup on every host, so a cache
 				// is reclaimed under sessions this process cannot inspect.
 				if (err.code === "ENOENT" || err.code === "ESRCH" || err.code === "EACCES" || err.code === "EPERM")
-					continue;
+					return;
 				throw err;
 			}
-		}
+		});
 	}
 	return { holders, complete: true };
 }
@@ -324,15 +317,15 @@ export function cleanupStaleNativeVersions({ nativesDir, currentVersion, inUse =
 		return removed;
 	}
 
-	for (const entry of entries) {
-		if (!entry.isDirectory() || !isOlderReleaseVersion(entry.name, currentVersion)) continue;
+	entries.forEach(entry => {
+		if (!entry.isDirectory() || !isOlderReleaseVersion(entry.name, currentVersion)) return;
 		const targetPath = path.join(nativesDir, entry.name);
 		try {
 			if (removeIdleNativeCache(targetPath, inUse)) removed.push(targetPath);
 		} catch {
 			// Stale caches are opportunistic cleanup only.
 		}
-	}
+	});
 	return removed;
 }
 
@@ -478,15 +471,15 @@ export function pruneStaleEmbeddedAddons({ targetDir, keepHash, inUse = nativeCa
 	} catch {
 		return removed;
 	}
-	for (const entry of entries) {
-		if (!entry.isDirectory() || !entry.name.startsWith(EMBEDDED_ADDON_DIR_PREFIX) || entry.name === keep) continue;
+	entries.forEach(entry => {
+		if (!entry.isDirectory() || !entry.name.startsWith(EMBEDDED_ADDON_DIR_PREFIX) || entry.name === keep) return;
 		const dir = path.join(targetDir, entry.name);
 		try {
 			if (removeIdleNativeCache(dir, inUse)) removed.push(dir);
 		} catch {
 			// Cache cleanup must not prevent startup.
 		}
-	}
+	});
 	return removed;
 }
 
@@ -986,7 +979,8 @@ export function loadNative() {
 		staged: stagedCandidate,
 	});
 
-	for (const candidate of runtimeCandidates) {
+	let loaded = null;
+	runtimeCandidates.some(candidate => {
 		try {
 			startupMarker(`native:require:${path.basename(candidate)}`);
 			const bindings = openNativeAddon(candidate);
@@ -1003,12 +997,15 @@ export function loadNative() {
 				if (embeddedFile) pruneStaleEmbeddedAddons({ targetDir: ctx.versionedDir, keepHash: embeddedFile.hash });
 			}
 			startupMarker("native:loadNative:done");
-			return bindings;
+			loaded = bindings;
+			return true;
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			errors.push(`${candidate}: ${message}`);
+			return false;
 		}
-	}
+	});
+	if (loaded) return loaded;
 
 	if (!SUPPORTED_PLATFORMS.includes(ctx.platformTag)) {
 		throw new Error(

@@ -19,6 +19,8 @@
  */
 
 /** Vendor whose infrastructure performed an inbound fetch. */
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export type ImageFetcherVendor = "openai" | "anthropic" | "xai" | "google";
 
 /** Registry key for a known fetcher. */
@@ -123,10 +125,13 @@ function headerValue(headers: InboundHeaders, name: string): string | undefined 
 	if (headers instanceof Headers) return headers.get(name) ?? undefined;
 	const direct = headers[name];
 	if (direct !== undefined) return Array.isArray(direct) ? direct[0] : (direct as string);
-	for (const key in headers) {
-		if (key.toLowerCase() !== name) continue;
-		const value = headers[key];
-		return Array.isArray(value) ? value[0] : (value as string | undefined);
+	{
+		const walked = first(forInKeys(headers), (key): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() !== name) return;
+			const value = headers[key];
+			return returning(Array.isArray(value) ? value[0] : (value as string | undefined));
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -142,18 +147,21 @@ function headerValue(headers: InboundHeaders, name: string): string | undefined 
 export function identifyImageFetcher(headers: InboundHeaders): ImageFetcherMatch | null {
 	const agent = headerValue(headers, "user-agent");
 	if (!agent) return null;
-	for (const id in IMAGE_FETCHERS) {
-		const identity = IMAGE_FETCHERS[id as ImageFetcherId];
-		const { userAgent } = identity;
-		const matched = typeof userAgent === "string" ? agent === userAgent : userAgent.test(agent);
-		if (!matched) continue;
-		return {
-			id: id as ImageFetcherId,
-			identity,
-			corroborated:
-				identity.markerHeaders.length > 0 &&
-				identity.markerHeaders.every(header => headerValue(headers, header) !== undefined),
-		};
+	{
+		const walked1 = first(forInKeys(IMAGE_FETCHERS), (id): Returned<ImageFetcherMatch | null> | undefined => {
+			const identity = IMAGE_FETCHERS[id as ImageFetcherId];
+			const { userAgent } = identity;
+			const matched = typeof userAgent === "string" ? agent === userAgent : userAgent.test(agent);
+			if (!matched) return;
+			return returning({
+				id: id as ImageFetcherId,
+				identity,
+				corroborated:
+					identity.markerHeaders.length > 0 &&
+					identity.markerHeaders.every(header => headerValue(headers, header) !== undefined),
+			});
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }

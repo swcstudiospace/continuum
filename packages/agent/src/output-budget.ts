@@ -1,3 +1,4 @@
+import { first, unfold } from "@oh-my-pi/pi-continuum";
 import type { Context, Model, Tool } from "@oh-my-pi/pi-ai";
 import { outputFitHeadway, stopsOutputAtContextWindow } from "@oh-my-pi/pi-catalog/compat/output-limits";
 import { stringifyJson } from "@oh-my-pi/pi-utils";
@@ -128,7 +129,7 @@ function countFraming(items: readonly unknown[] | undefined, tokenizer: Tokenize
 
 function toolFragments(tools: readonly Tool[]): string[] {
 	const fragments: string[] = [];
-	for (const tool of tools) fragments.push(tool.name, tool.description, stringifyJson(tool.parameters) ?? "");
+	tools.forEach(tool => fragments.push(tool.name, tool.description, stringifyJson(tool.parameters) ?? ""));
 	return fragments;
 }
 
@@ -145,9 +146,11 @@ function countPromptTokens(context: Context, tokenizer: Tokenizer): number {
 	}
 	const tailStart = usageTailStart(messages, anchor.index);
 	let tail = 0;
-	for (let index = tailStart; index < messages.length; index++) {
-		tail += tokenizer.countMessage(messages[index]);
-	}
+	let index = tailStart;
+	unfold(() => {
+		if (index >= messages.length) return true;
+		tail += tokenizer.countMessage(messages[index++]);
+	});
 	return anchor.tokens + withMargin(tail) + (messages.length - tailStart) * MESSAGE_FRAMING_TOKENS;
 }
 
@@ -184,10 +187,10 @@ export function countContextOverrun(context: Context, model: Model, tokenizer: T
 	if (!contextWindow || contextWindow <= 0) return undefined;
 	const budget = contextWindow - OUTPUT_FIT_HEADWAY_TOKENS - MIN_FITTED_OUTPUT_TOKENS;
 	let tokens = countFramingTokens(context, tokenizer);
-	for (const message of context.messages) {
-		if (tokens > budget) break;
+	first(context.messages, message => {
+		if (tokens > budget) return true;
 		// Encrypted reasoning bytes overstate what the provider bills; a floor leaves them out.
 		tokens += tokenizer.countMessage(message, { excludeEncryptedReasoning: true });
-	}
+	});
 	return tokens > budget ? tokens : undefined;
 }

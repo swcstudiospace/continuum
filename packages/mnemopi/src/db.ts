@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { dbPath } from "./config";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SqlitePageSize = number | "os";
 
@@ -107,9 +108,9 @@ export function loadExtensions(db: Database, extensions: string | readonly strin
 		if (extensions) (db as ExtensionDatabase).loadExtension(extensions);
 		return;
 	}
-	for (const extension of extensions) {
+	each(extensions, extension => {
 		if (extension) (db as ExtensionDatabase).loadExtension(extension);
-	}
+	});
 }
 
 /** Opens a deferred transaction this helper owns and marks `db` as inside it. */

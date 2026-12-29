@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import { dbPath } from "../config";
 import { closeQuietly, openDatabase, transaction } from "../db";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const ENTITY_STOP_WORD_VALUES = [
 	"assistant",
@@ -90,8 +91,11 @@ function normalizeRow(row: AnnotationRow): AnnotationRow {
 function isNoisyMention(value: string): boolean {
 	const words = value.split(/\s+/).filter(Boolean);
 	if (words.length === 0) return false;
-	for (const word of words) {
-		if (ENTITY_STOP_WORDS.has(word.toLowerCase())) return true;
+	{
+		const walked = first(words, (word): Returned<boolean> | undefined => {
+			if (ENTITY_STOP_WORDS.has(word.toLowerCase())) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -162,7 +166,9 @@ export class AnnotationStore {
 			"INSERT OR IGNORE INTO annotations (memory_id, kind, value, source, confidence) VALUES (?, ?, ?, ?, ?)",
 		);
 		transaction(this.db, () => {
-			for (const value of rows) insert.run(memoryId, kind, value, source, confidence);
+			each(rows, value => {
+				insert.run(memoryId, kind, value, source, confidence);
+			});
 		});
 		return rows.length;
 	}

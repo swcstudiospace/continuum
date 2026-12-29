@@ -18,6 +18,7 @@
  * - `hasContextTokenUsage(usage)`: the report must carry usable context numbers.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum";
 import type { AssistantMessage, Message, ToolCall } from "@oh-my-pi/pi-ai";
 import { isCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import type { MessageCountOptions, Tokenizer } from "../tokenizer";
@@ -56,11 +57,11 @@ export function isTranscriptUsageAnchor(message: AgentMessage): message is Assis
  */
 function newestPrunedAt(messages: readonly AgentMessage[]): number {
 	let rewriteAt = Number.NEGATIVE_INFINITY;
-	for (const message of messages) {
+	messages.forEach(message => {
 		if (message.role === "toolResult" && message.prunedAt !== undefined) {
 			rewriteAt = Math.max(rewriteAt, message.prunedAt);
 		}
-	}
+	});
 	return rewriteAt;
 }
 
@@ -81,18 +82,20 @@ export function usageTailStart(messages: readonly AgentMessage[], anchorIndex: n
 	let index = anchorIndex + 1;
 	if (anchor?.role !== "assistant" || anchor.api !== "cursor-agent") return index;
 	const calls = new Map<string, ToolCall>();
-	for (const block of anchor.content) {
+	anchor.content.forEach(block => {
 		if (block.type === "toolCall") calls.set(block.id, block);
-	}
+	});
 	if (calls.size === 0) return index;
 	const completedAt = anchor.completedAt;
-	for (; index < messages.length; index++) {
+	unfold(() => {
+		if (index >= messages.length) return true;
 		const message = messages[index];
-		if (message.role !== "toolResult") break;
+		if (message.role !== "toolResult") return true;
 		const call = calls.get(message.toolCallId);
-		if (call === undefined) break;
-		if (!isCursorExecResolved(call) && !(completedAt !== undefined && message.timestamp <= completedAt)) break;
-	}
+		if (call === undefined) return true;
+		if (!isCursorExecResolved(call) && !(completedAt !== undefined && message.timestamp <= completedAt)) return true;
+		index++;
+	});
 	return index;
 }
 
@@ -119,12 +122,14 @@ export function findTranscriptUsageAnchor(
 	options?: TranscriptUsageAnchorOptions,
 ): TranscriptUsageAnchor | undefined {
 	const rewriteAt = options?.skipPrunedAnchors === true ? newestPrunedAt(messages) : Number.NEGATIVE_INFINITY;
-	for (let index = messages.length - 1; index >= fromIndex; index--) {
-		const message = messages[index];
-		if (!isTranscriptUsageAnchor(message) || message.timestamp <= rewriteAt) continue;
-		return { index, message, tokens: calculateContextTokens(message.usage) };
-	}
-	return undefined;
+	let index = messages.length - 1;
+	return unfold<{ readonly found: TranscriptUsageAnchor | undefined }>(() => {
+		if (index < fromIndex) return { found: undefined };
+		const at = index--;
+		const message = messages[at];
+		if (!isTranscriptUsageAnchor(message) || message.timestamp <= rewriteAt) return;
+		return { found: { index: at, message, tokens: calculateContextTokens(message.usage) } };
+	}).found;
 }
 
 /**
@@ -143,8 +148,7 @@ export function findRequestUsageAnchor(messages: readonly Message[]): Transcript
 	let rewriteAt = Number.NEGATIVE_INFINITY;
 	let anchorIndex = -1;
 	let anchor: AssistantMessage | undefined;
-	for (let index = 0; index < messages.length; index++) {
-		const message = messages[index];
+	messages.forEach((message, index) => {
 		if (message.role === "user" && message.historyRewriteAt !== undefined) {
 			rewriteAt = Math.max(rewriteAt, message.historyRewriteAt, message.timestamp);
 		} else if (message.role === "toolResult" && message.prunedAt !== undefined) {
@@ -153,7 +157,7 @@ export function findRequestUsageAnchor(messages: readonly Message[]): Transcript
 			anchorIndex = index;
 			anchor = message;
 		}
-	}
+	});
 	return anchor && { index: anchorIndex, message: anchor, tokens: calculateContextTokens(anchor.usage) };
 }
 
@@ -199,8 +203,10 @@ export function estimateTranscriptTokens(
 	});
 	let total = anchor?.tokens ?? 0;
 	const tailStart = anchor ? usageTailStart(messages, anchor.index) : (options?.countFromIndex ?? 0);
-	for (let index = tailStart; index < messages.length; index++) {
-		total += tokenizer.countMessage(messages[index], estimateOptions);
-	}
+	let index = tailStart;
+	unfold(() => {
+		if (index >= messages.length) return true;
+		total += tokenizer.countMessage(messages[index++], estimateOptions);
+	});
 	return total;
 }

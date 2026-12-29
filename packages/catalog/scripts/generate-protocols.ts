@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { generateProtoTs, ProtoContext, parseProto } from "./proto-parser";
+import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const PACKAGES_DIR = path.resolve(import.meta.dir, "../..");
 const CURSOR_PROTO = path.join(PACKAGES_DIR, "ai/src/providers/cursor/proto/agent.proto");
@@ -65,30 +66,32 @@ async function collectCursorMessages(): Promise<string[]> {
 	const addSymbol = (symbol: string) => symbols.add(symbol.endsWith("Schema") ? symbol.slice(0, -6) : symbol);
 	const sourceFiles = await collectTypeScriptFiles(CURSOR_CONSUMER_DIRS);
 
-	for (const sourceFile of sourceFiles) {
+	await eachAsync(sourceFiles, async sourceFile => {
 		const source = await Bun.file(sourceFile).text();
-		for (const match of source.matchAll(importPattern)) {
+		each(source.matchAll(importPattern), match => {
 			const modulePath = match[2];
-			if (!modulePath.endsWith("cursor-proto")) continue;
-			for (const specifier of match[1].split(",")) {
+			if (!modulePath.endsWith("cursor-proto")) return;
+			each(match[1].split(","), specifier => {
 				const symbol = specifier
 					.trim()
 					.replace(/^type\s+/, "")
 					.replace(/\s+as\s+.+$/, "");
-				if (!symbol) continue;
+				if (!symbol) return;
 				addSymbol(symbol);
-			}
-		}
-		for (const [, namespace, modulePath] of source.matchAll(namespacePattern)) {
-			if (!modulePath.endsWith("cursor-proto")) continue;
+			});
+		});
+		each(source.matchAll(namespacePattern), ([, namespace, modulePath]) => {
+			if (!modulePath.endsWith("cursor-proto")) return;
 			const alias = namespace.replaceAll("$", "\\$");
-			for (const [, member] of source.matchAll(new RegExp(`(?<![\\w$.])${alias}\\.([\\w$]+)`, "g"))) {
+			each(source.matchAll(new RegExp(`(?<![\\w$.])${alias}\\.([\\w$]+)`, "g")), ([, member]) => {
 				addSymbol(member);
-			}
-		}
-	}
+			});
+		});
+	});
 
-	for (const enumName of CURSOR_ENUMS) symbols.delete(enumName);
+	each(CURSOR_ENUMS, enumName => {
+		symbols.delete(enumName);
+	});
 	if (symbols.size === 0) throw new Error("No Cursor protocol consumers found");
 	return [...symbols].sort();
 }
@@ -96,11 +99,11 @@ async function collectCursorMessages(): Promise<string[]> {
 async function collectTypeScriptFiles(directories: string[]): Promise<string[]> {
 	const files: string[] = [];
 	const glob = new Bun.Glob("**/*.ts");
-	for (const directory of directories) {
-		for await (const relativePath of glob.scan({ cwd: directory, onlyFiles: true })) {
+	await eachAsync(directories, async directory => {
+		await forAwait(glob.scan({ cwd: directory, onlyFiles: true }), async relativePath => {
 			files.push(path.join(directory, relativePath));
-		}
-	}
+		});
+	});
 	return files.sort();
 }
 
@@ -108,12 +111,14 @@ async function parseProtoDirectory(directory: string): Promise<ProtoContext> {
 	const context = new ProtoContext();
 	const paths: string[] = [];
 	const glob = new Bun.Glob("**/*.proto");
-	for await (const relativePath of glob.scan({ cwd: directory, onlyFiles: true })) paths.push(relativePath);
+	await forAwait(glob.scan({ cwd: directory, onlyFiles: true }), async relativePath => {
+		paths.push(relativePath);
+	});
 
-	for (const relativePath of paths.sort()) {
+	await eachAsync(paths.sort(), async relativePath => {
 		const source = await Bun.file(path.join(directory, relativePath)).text();
 		context.addFile(parseProto(source, relativePath));
-	}
+	});
 	return context;
 }
 

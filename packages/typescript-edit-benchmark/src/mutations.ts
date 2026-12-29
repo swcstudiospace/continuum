@@ -9,6 +9,16 @@ import {
 	traverse as traverseRegex,
 } from "regexp-tree";
 import type { AstRegExp, Quantifier as RegexQuantifier } from "regexp-tree/ast";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Code mutations for edit benchmark generation.
@@ -47,9 +57,20 @@ function randomChoice<T>(arr: T[], rng: () => number): T {
 function randomSample<T>(arr: T[], count: number, rng: () => number): T[] {
 	const copy = [...arr];
 	const result: T[] = [];
-	for (let i = 0; i < count && copy.length > 0; i++) {
-		const idx = Math.floor(rng() * copy.length);
-		result.push(copy.splice(idx, 1)[0]);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < count && copy.length > 0)) return BREAK;
+			const idx = Math.floor(rng() * copy.length);
+			result.push(copy.splice(idx, 1)[0]);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return result;
 }
@@ -103,22 +124,32 @@ function isAstObject(value: unknown): value is Record<string, unknown> {
  */
 function normalizeTypeCasts(root: t.File): void {
 	const stack: unknown[] = [root];
-	while (stack.length > 0) {
-		const value = stack.pop();
-		if (Array.isArray(value)) {
-			for (const item of value) stack.push(item);
-			continue;
-		}
-		if (!isAstObject(value)) continue;
-		if (value.type === "TSTypeCastExpression") {
-			const annotation = value.typeAnnotation;
-			value.type = "TSAsExpression";
-			value.typeAnnotation =
-				isAstObject(annotation) && annotation.type === "TSTypeAnnotation" ? annotation.typeAnnotation : annotation;
-		}
-		for (const key in value) {
-			if (!AST_METADATA_KEYS.has(key)) stack.push(value[key]);
-		}
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const value = stack.pop();
+			if (Array.isArray(value)) {
+				each(value, item => {
+					stack.push(item);
+				});
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (!isAstObject(value)) return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			if (value.type === "TSTypeCastExpression") {
+				const annotation = value.typeAnnotation;
+				value.type = "TSAsExpression";
+				value.typeAnnotation =
+					isAstObject(annotation) && annotation.type === "TSTypeAnnotation"
+						? annotation.typeAnnotation
+						: annotation;
+			}
+			each(forInKeys(value), key => {
+				if (!AST_METADATA_KEYS.has(key)) stack.push(value[key]);
+			});
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 }
 
@@ -128,10 +159,13 @@ function parseCode(code: string): Parsed | null {
 		["typescript", "jsx", "decorators-legacy"],
 	];
 
-	for (const plugins of pluginSets) {
-		try {
-			return { ast: parseWithPlugins(code, plugins), code };
-		} catch {}
+	{
+		const walked = firstKernel(pluginSets, (plugins): Returned<Parsed | null> | undefined => {
+			try {
+				return returning({ ast: parseWithPlugins(code, plugins), code });
+			} catch {}
+		});
+		if (walked) return walked.value;
 	}
 
 	return null;
@@ -182,15 +216,18 @@ function applySourceEdits(content: string, edits: SourceEdit[]): string | null {
 	const sorted = [...edits].sort((a, b) => b.start - a.start);
 	let previousStart = content.length + 1;
 	let out = content;
-	for (const edit of sorted) {
-		if (edit.start < 0 || edit.end < edit.start || edit.end > out.length) {
-			return null;
-		}
-		if (edit.end > previousStart) {
-			return null;
-		}
-		out = `${out.slice(0, edit.start)}${edit.replacement}${out.slice(edit.end)}`;
-		previousStart = edit.start;
+	{
+		const walked1 = firstKernel(sorted, (edit): Returned<string | null> | undefined => {
+			if (edit.start < 0 || edit.end < edit.start || edit.end > out.length) {
+				return returning(null);
+			}
+			if (edit.end > previousStart) {
+				return returning(null);
+			}
+			out = `${out.slice(0, edit.start)}${edit.replacement}${out.slice(edit.end)}`;
+			previousStart = edit.start;
+		});
+		if (walked1) return walked1.value;
 	}
 	return out;
 }
@@ -763,13 +800,13 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 		const bindings: Array<{ name: string; binding: Binding }> = [];
 		candidate.path.traverse({
 			Scope: path => {
-				for (const [name, binding] of Object.entries(path.scope.bindings)) {
-					if (name.length < 2) continue;
-					if (name.startsWith("_")) continue;
-					if (name === "arguments") continue;
-					if (this.#keywords.has(name)) continue;
+				each(Object.entries(path.scope.bindings), ([name, binding]) => {
+					if (name.length < 2) return;
+					if (name.startsWith("_")) return;
+					if (name === "arguments") return;
+					if (this.#keywords.has(name)) return;
 					bindings.push({ name, binding });
-				}
+				});
 			},
 		});
 
@@ -797,13 +834,13 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 
 		const refPaths = chosen.binding.referencePaths.filter((p): p is NodePath<t.Identifier> => t.isIdentifier(p.node));
 		const lineMap = new Map<number, NodePath<t.Identifier>[]>();
-		for (const refPath of refPaths) {
+		each(refPaths, refPath => {
 			const line = refPath.node.loc?.start.line;
-			if (!line) continue;
+			if (!line) return;
 			const list = lineMap.get(line) ?? [];
 			list.push(refPath);
 			lineMap.set(line, list);
-		}
+		});
 
 		const lines = [...lineMap.keys()];
 		if (lines.length < 2) return null;
@@ -812,11 +849,11 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 		const chosenLines = randomSample(lines, editCount, rng);
 
 		const selectedPaths: NodePath<t.Identifier>[] = [];
-		for (const line of chosenLines) {
+		each(chosenLines, line => {
 			const options = lineMap.get(line) ?? [];
-			if (options.length === 0) continue;
+			if (options.length === 0) return;
 			selectedPaths.push(randomChoice(options, rng));
-		}
+		});
 		if (selectedPaths.length < 2) return null;
 		return { chosen, mutated, chosenLines, selectedPaths };
 	}
@@ -829,12 +866,12 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 		const { chosen, mutated, chosenLines, selectedPaths } = selection;
 
 		const edits: SourceEdit[] = [];
-		for (const selectedPath of selectedPaths) {
+		each(selectedPaths, selectedPath => {
 			const range = nodeRange(selectedPath.node);
 			if (range) {
 				edits.push({ ...range, replacement: mutated });
 			}
-		}
+		});
 
 		const bindingId = chosen.binding.identifier;
 		const bindingLine = bindingId.loc?.start.line;
@@ -846,9 +883,9 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 		}
 
 		const deduped = new Map<string, SourceEdit>();
-		for (const edit of edits) {
+		each(edits, edit => {
 			deduped.set(`${edit.start}:${edit.end}`, edit);
-		}
+		});
 		if (deduped.size < 2) return [content, noopInfo()];
 
 		const mutatedContent = applySourceEdits(content, Array.from(deduped.values()));
@@ -870,9 +907,9 @@ class IdentifierMultiEditMutation extends BaseAstMutation {
 		if (!selection) return noopInfo();
 		const { chosen, mutated, chosenLines, selectedPaths } = selection;
 
-		for (const selectedPath of selectedPaths) {
+		each(selectedPaths, selectedPath => {
 			selectedPath.node.name = mutated;
-		}
+		});
 
 		const bindingId = chosen.binding.identifier;
 		const bindingLine = bindingId.loc?.start.line;
@@ -908,14 +945,14 @@ class DuplicateLineLiteralFlipMutation extends BaseAstMutation {
 		});
 
 		const counts = new Map<string, number>();
-		for (const statement of statements) {
+		each(statements, statement => {
 			counts.set(statement.text, (counts.get(statement.text) ?? 0) + 1);
-		}
+		});
 
-		for (const statement of statements) {
-			if ((counts.get(statement.text) ?? 0) < 2) continue;
+		each(statements, statement => {
+			if ((counts.get(statement.text) ?? 0) < 2) return;
 			out.push({ path: statement.path, meta: { group: statement.text } });
-		}
+		});
 
 		return out;
 	}
@@ -988,24 +1025,83 @@ class SwapAdjacentLinesMutation extends BaseAstMutation {
 			path: NodePath<t.Program | t.BlockStatement>,
 			body: Array<t.Statement | t.ModuleDeclaration>,
 		): void => {
-			for (let i = 0; i < body.length - 1; i++) {
-				const left = body[i];
-				const right = body[i + 1];
-				if (!left || !right) continue;
-				if (!t.isStatement(left) || !t.isStatement(right)) continue;
-				if (!left.loc || !right.loc) continue;
-				if (left.loc.start.line !== left.loc.end.line) continue;
-				if (right.loc.start.line !== right.loc.end.line) continue;
+			{
+				let cursor2 = 0;
+				const spin3 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < body.length - 1)) return BREAK;
+					const left = body[i];
+					const right = body[i + 1];
+					if (!left || !right) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					if (!t.isStatement(left) || !t.isStatement(right)) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					if (!left.loc || !right.loc) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					if (left.loc.start.line !== left.loc.end.line) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					if (right.loc.start.line !== right.loc.end.line) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
 
-				const leftText = snippetFromSource(parsed.code, left, "").trim();
-				const rightText = snippetFromSource(parsed.code, right, "").trim();
-				if (!leftText || !rightText) continue;
-				if (leftText === rightText) continue;
+					const leftText = snippetFromSource(parsed.code, left, "").trim();
+					const rightText = snippetFromSource(parsed.code, right, "").trim();
+					if (!leftText || !rightText) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					if (leftText === rightText) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
 
-				const gap = right.loc.start.line - left.loc.end.line;
-				if (gap > 2) continue;
+					const gap = right.loc.start.line - left.loc.end.line;
+					if (gap > 2) {
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
 
-				out.push({ path, meta: { index: i } });
+					out.push({ path, meta: { index: i } });
+
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
 			}
 		};
 
@@ -1175,23 +1271,76 @@ class SwapSiblingBlocksMutation implements Mutation {
 		const lineSpan = (node: t.Node): number => (node.loc ? node.loc.end.line - node.loc.start.line + 1 : 0);
 
 		const considerList = (body: Array<t.Statement | t.ModuleDeclaration>): void => {
-			for (let i = 0; i < body.length - 1; i++) {
-				const left = body[i];
-				const right = body[i + 1];
-				if (!left || !right || !t.isStatement(left) || !t.isStatement(right)) continue;
-				if (!left.loc || !right.loc) continue;
-				if (t.isImportDeclaration(left) || t.isImportDeclaration(right)) continue;
-				const leftSpan = lineSpan(left);
-				const rightSpan = lineSpan(right);
-				// At least one true block; bounded total so prompts stay readable.
-				if (Math.max(leftSpan, rightSpan) < 3) continue;
-				if (leftSpan > 80 || rightSpan > 80 || leftSpan + rightSpan > 120) continue;
-				const gap = right.loc.start.line - left.loc.end.line;
-				if (gap > 2) continue;
-				const leftText = snippetFromSource(parsed.code, left, "").trim();
-				const rightText = snippetFromSource(parsed.code, right, "").trim();
-				if (!leftText || !rightText || leftText === rightText) continue;
-				out.push({ left, right });
+			{
+				let cursor3 = 0;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < body.length - 1)) return BREAK;
+					const left = body[i];
+					const right = body[i + 1];
+					if (!left || !right || !t.isStatement(left) || !t.isStatement(right)) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					if (!left.loc || !right.loc) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					if (t.isImportDeclaration(left) || t.isImportDeclaration(right)) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					const leftSpan = lineSpan(left);
+					const rightSpan = lineSpan(right);
+					// At least one true block; bounded total so prompts stay readable.
+					if (Math.max(leftSpan, rightSpan) < 3) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					if (leftSpan > 80 || rightSpan > 80 || leftSpan + rightSpan > 120) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					const gap = right.loc.start.line - left.loc.end.line;
+					if (gap > 2) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					const leftText = snippetFromSource(parsed.code, left, "").trim();
+					const rightText = snippetFromSource(parsed.code, right, "").trim();
+					if (!leftText || !rightText || leftText === rightText) {
+						if (budget4 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget4 - 1);
+					}
+					out.push({ left, right });
+
+					if (budget4 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor3, 64));
 			}
 		};
 
@@ -1246,10 +1395,14 @@ class DuplicateBlockMutation implements Mutation {
 		};
 		traverse(parsed.ast, {
 			Program: path => {
-				for (const statement of path.node.body) consider(statement);
+				each(path.node.body, statement => {
+					consider(statement);
+				});
 			},
 			BlockStatement: path => {
-				for (const statement of path.node.body) consider(statement);
+				each(path.node.body, statement => {
+					consider(statement);
+				});
 			},
 		});
 		return out;
@@ -1298,18 +1451,64 @@ class MoveDistantBlockMutation implements Mutation {
 
 		const considerList = (body: Array<t.Statement | t.ModuleDeclaration>): void => {
 			if (body.length < 5) return;
-			for (let from = 0; from < body.length - 1; from++) {
-				const moved = body[from];
-				const next = body[from + 1];
-				if (!moved || !next || !t.isStatement(moved) || !t.isStatement(next)) continue;
-				if (!moved.loc || t.isImportDeclaration(moved)) continue;
-				const span = moved.loc.end.line - moved.loc.start.line + 1;
-				if (span < 3 || span > 60) continue;
-				for (let to = from + 3; to < body.length; to++) {
-					const target = body[to];
-					if (!target || !t.isStatement(target) || !target.loc) continue;
-					out.push({ moved, next, target });
-				}
+			{
+				let cursor4 = 0;
+				const spin6 = (from: number, budget5: number): Break | undefined => {
+					if (!(from < body.length - 1)) return BREAK;
+					const moved = body[from];
+					const next = body[from + 1];
+					if (!moved || !next || !t.isStatement(moved) || !t.isStatement(next)) {
+						if (budget5 === 0) {
+							cursor4 = from + 1;
+							return;
+						}
+						return spin6(from + 1, budget5 - 1);
+					}
+					if (!moved.loc || t.isImportDeclaration(moved)) {
+						if (budget5 === 0) {
+							cursor4 = from + 1;
+							return;
+						}
+						return spin6(from + 1, budget5 - 1);
+					}
+					const span = moved.loc.end.line - moved.loc.start.line + 1;
+					if (span < 3 || span > 60) {
+						if (budget5 === 0) {
+							cursor4 = from + 1;
+							return;
+						}
+						return spin6(from + 1, budget5 - 1);
+					}
+					{
+						let cursor5 = from + 3;
+						const spin5 = (to: number, budget6: number): Break | undefined => {
+							if (!(to < body.length)) return BREAK;
+							const target = body[to];
+							if (!target || !t.isStatement(target) || !target.loc) {
+								if (budget6 === 0) {
+									cursor5 = to + 1;
+									return;
+								}
+								return spin5(to + 1, budget6 - 1);
+							}
+							out.push({ moved, next, target });
+
+							if (budget6 === 0) {
+								cursor5 = to + 1;
+								return;
+							}
+							return spin5(to + 1, budget6 - 1);
+						};
+						unfold(() => spin5(cursor5, 64));
+					}
+
+					if (budget5 === 0) {
+						cursor4 = from + 1;
+						return;
+					}
+					return spin6(from + 1, budget5 - 1);
+				};
+				unfold(() => spin6(cursor4, 64));
 			}
 		};
 
@@ -1373,13 +1572,16 @@ class CompositeMultiEditMutation implements Mutation {
 
 	canApply(content: string): boolean {
 		let applicable = 0;
-		for (const part of this.#parts) {
-			try {
-				if (part.canApply(content)) applicable++;
-			} catch {
-				// Unparseable for this part; skip.
-			}
-			if (applicable >= 2) return true;
+		{
+			const walked2 = firstKernel(this.#parts, (part): Returned<boolean> | undefined => {
+				try {
+					if (part.canApply(content)) applicable++;
+				} catch {
+					// Unparseable for this part; skip.
+				}
+				if (applicable >= 2) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -1399,17 +1601,17 @@ class CompositeMultiEditMutation implements Mutation {
 		let current = content;
 		let firstInfo: MutationInfo | null = null;
 		let applied = 0;
-		for (const part of parts) {
+		each(parts, part => {
 			try {
 				const [next, info] = part.mutate(current, rng);
-				if (next === current || info.lineNumber === 0) continue;
+				if (next === current || info.lineNumber === 0) return;
 				current = next;
 				firstInfo ??= info;
 				applied++;
 			} catch {
 				// A part failing on already-mutated content just shrinks the composite.
 			}
-		}
+		});
 		if (applied < 2 || !firstInfo) return [content, noopInfo()];
 		return [current, firstInfo];
 	}

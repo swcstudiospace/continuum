@@ -25,6 +25,7 @@ import {
 } from "./plan";
 import { compileSimplePattern } from "./pattern";
 import { codePointLength, isInheritedName, isMultipleOf, jsonEqual, jsonIncludes, uniqueItems } from "./runtime";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const HELPERS = {
 	eq: jsonEqual,
@@ -136,15 +137,38 @@ class Generator {
 	program(root: Plan): { code: string; refs: unknown[] } {
 		const entry = this.#fn(root);
 		const functions: string[] = [];
-		for (let index = 0; index < this.#queue.length; index++) {
-			const plan = this.#queue[index];
-			this.#inlining.add(plan);
-			const body = this.#emitInline(plan, "x", "return false", T_ANY);
-			this.#inlining.delete(plan);
-			functions.push(`function ${this.#functions.get(plan)}(x){${body}return true}`);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < this.#queue.length)) return BREAK;
+				const plan = this.#queue[index];
+				this.#inlining.add(plan);
+				const body = this.#emitInline(plan, "x", "return false", T_ANY);
+				this.#inlining.delete(plan);
+				functions.push(`function ${this.#functions.get(plan)}(x){${body}return true}`);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		let prelude = "const{eq,inc,uniq,mult,cpl,own}=H;";
-		for (let index = 0; index < this.#refs.length; index++) prelude += `const r${index}=R[${index}];`;
+		{
+			let cursor2 = 0;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < this.#refs.length)) return BREAK;
+				prelude += `const r${index}=R[${index}];`;
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
+		}
 		return { code: `${prelude}${this.#helpers.join("")}${functions.join("")}return ${entry};`, refs: this.#refs };
 	}
 
@@ -213,7 +237,10 @@ class Generator {
 		out += this.#emitArray(plan, x, fail, kind);
 		out += this.#emitObject(plan, x, fail, kind);
 		if (plan.refs !== undefined) out += this.#emitRefs(plan.refs, x, fail);
-		if (plan.allOf !== undefined) for (const branch of plan.allOf) out += this.#emit(branch, x, fail, kind);
+		if (plan.allOf !== undefined)
+			each(plan.allOf, branch => {
+				out += this.#emit(branch, x, fail, kind);
+			});
 		if (plan.anyOf !== undefined) out += this.#emitUnion(plan.anyOf, x, fail, kind, false);
 		if (plan.oneOf !== undefined) out += this.#emitUnion(plan.oneOf, x, fail, kind, true);
 		if (plan.not !== undefined) {
@@ -232,11 +259,14 @@ class Generator {
 
 	#emitRefs(refs: readonly Plan[], x: string, fail: string): string {
 		let out = "";
-		for (const ref of refs) {
-			const target = unwrapRef(ref);
-			if (target.types === 0) return `${fail};`;
-			if (target.empty) continue;
-			out += `if(!${this.#fn(target)}(${x}))${fail};`;
+		{
+			const walked = first(refs, (ref): Returned<string> | undefined => {
+				const target = unwrapRef(ref);
+				if (target.types === 0) return returning(`${fail};`);
+				if (target.empty) return;
+				out += `if(!${this.#fn(target)}(${x}))${fail};`;
+			});
+			if (walked) return walked.value;
 		}
 		return out;
 	}
@@ -302,11 +332,28 @@ class Generator {
 		if (plan.minItems !== undefined && plan.minItems > 0) out += `if(${n}<${plan.minItems})${fail};`;
 		if (plan.maxItems !== undefined) out += `if(${n}>${plan.maxItems})${fail};`;
 		const prefix = plan.prefixItems ?? [];
-		for (let index = 0; index < prefix.length; index++) {
-			const item = prefix[index];
-			if (item.empty) continue;
-			const element = this.#name("e");
-			out += `if(${n}>${index}){const ${element}=${x}[${index}];${this.#emit(item, element, fail, 0)}}`;
+		{
+			let cursor3 = 0;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < prefix.length)) return BREAK;
+				const item = prefix[index];
+				if (item.empty) {
+					if (budget3 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget3 - 1);
+				}
+				const element = this.#name("e");
+				out += `if(${n}>${index}){const ${element}=${x}[${index}];${this.#emit(item, element, fail, 0)}}`;
+
+				if (budget3 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin3(index + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		if (plan.items !== undefined && !plan.items.empty) {
 			if (plan.items.types === 0) {
@@ -347,9 +394,9 @@ class Generator {
 		const required = new Set(plan.required);
 		const properties = plan.properties ?? [];
 		const declared = new Set(properties.map(property => property.key));
-		for (const key of required) {
+		each(required, key => {
 			if (!declared.has(key)) out += `if(${this.#get(x, key)}===undefined)${fail};`;
-		}
+		});
 		// Closed objects whose required keys are all declared: when the key count equals the number of
 		// declared keys present, no other key exists; otherwise a slow pass finds the undeclared one.
 		const additional = plan.additionalProperties;
@@ -363,7 +410,7 @@ class Generator {
 			[...required].every(key => declared.has(key));
 		const present = this.#name("pc");
 		let optional = false;
-		for (const property of properties) {
+		each(properties, property => {
 			const isRequired = required.has(property.key);
 			if (property.plan.empty) {
 				if (isRequired) out += `if(${this.#get(x, property.key)}===undefined)${fail};`;
@@ -371,7 +418,7 @@ class Generator {
 					out += `if(${this.#get(x, property.key)}!==undefined)${present}++;`;
 					optional = true;
 				}
-				continue;
+				return;
 			}
 			const value = this.#name("p");
 			const check = this.#emit(property.plan, value, fail, 0);
@@ -381,7 +428,7 @@ class Generator {
 				out += `if(${value}!==undefined){${counted ? `${present}++;` : ""}${check}}`;
 				optional ||= counted;
 			}
-		}
+		});
 		if (counted) {
 			const key = this.#name("k");
 			const count = this.#name("c");
@@ -393,15 +440,15 @@ class Generator {
 			out += this.#emitKeys(plan, x, fail, declared);
 		}
 		if (plan.dependentRequired !== undefined) {
-			for (const dependency of plan.dependentRequired) {
+			each(plan.dependentRequired, dependency => {
 				const missing = dependency.required.map(key => `${this.#get(x, key)}===undefined`).join("||");
 				out += `if(${this.#get(x, dependency.key)}!==undefined&&(${missing}))${fail};`;
-			}
+			});
 		}
 		if (plan.dependentSchemas !== undefined) {
-			for (const dependency of plan.dependentSchemas) {
+			each(plan.dependentSchemas, dependency => {
 				out += `if(${this.#get(x, dependency.key)}!==undefined){${this.#emit(dependency.plan, x, fail, T_OBJECT)}}`;
-			}
+			});
 		}
 		if (out === "" || kind === T_OBJECT) return out;
 		return `if(typeof ${x}==="object"&&${x}!==null&&!Array.isArray(${x})){${out}}`;
@@ -426,14 +473,14 @@ class Generator {
 			const matched = this.#name("m");
 			const tracking = checkAdditional && (patterns !== undefined || declared.size > 0);
 			if (tracking) body += `let ${matched}=${this.#isDeclared(key, declared)};`;
-			for (const { pattern, plan: patternPlan } of patterns ?? []) {
+			each(patterns ?? [], ({ pattern, plan: patternPlan }) => {
 				const value = this.#name("v");
 				const check = patternPlan.empty
 					? ""
 					: `const ${value}=${x}[${key}];${this.#emit(patternPlan, value, fail, 0)}`;
 				const mark = tracking ? `${matched}=true;` : "";
 				if (check !== "" || mark !== "") body += `if(${this.#ref(pattern)}.test(${key})){${mark}${check}}`;
-			}
+			});
 			if (checkAdditional) {
 				const value = this.#name("v");
 				const check =
@@ -462,15 +509,15 @@ class Generator {
 		const discriminator = findDiscriminator(branches);
 		if (discriminator !== undefined) {
 			const byBranch = new Map<number, unknown[]>();
-			for (const [tag, index] of discriminator.branches) {
+			each(discriminator.branches, ([tag, index]) => {
 				const tags = byBranch.get(index);
 				if (tags === undefined) byBranch.set(index, [tag]);
 				else tags.push(tag);
-			}
+			});
 			let cases = "";
-			for (const [index, tags] of byBranch) {
+			each(byBranch, ([index, tags]) => {
 				cases += `${tags.map(tag => `case ${literal(tag)}:`).join("")}{${this.#emit(branches[index], x, fail, T_OBJECT)}break;}`;
-			}
+			});
 			const guard = kind === T_OBJECT ? "" : `if(${typeMismatch(T_OBJECT, x)})${fail};`;
 			return `${guard}switch(${this.#get(x, discriminator.key)}){${cases}default:${fail};}`;
 		}
@@ -478,18 +525,18 @@ class Generator {
 		if (exclusive) {
 			const count = this.#name("c");
 			let out = `let ${count}=0;`;
-			for (const branch of branches) {
+			each(branches, branch => {
 				const label = this.#name("L");
 				out += `${label}:{${this.#emit(branch, x, `break ${label}`, kind)}if(++${count}>1)${fail};}`;
-			}
+			});
 			return `${out}if(${count}===0)${fail};`;
 		}
 		const done = this.#name("L");
 		let out = `${done}:{`;
-		for (const branch of branches) {
+		each(branches, branch => {
 			const label = this.#name("L");
 			out += `${label}:{${this.#emit(branch, x, `break ${label}`, kind)}break ${done};}`;
-		}
+		});
 		return `${out}${fail};}`;
 	}
 }

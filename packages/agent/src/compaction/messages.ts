@@ -104,11 +104,10 @@ function getPrunedToolResultContent(message: ToolResultMessage): UserContentBloc
 	if (firstTextIndex < 0) return [{ type: "text", text }, ...message.content];
 
 	const content: UserContentBlock[] = [];
-	for (let index = 0; index < message.content.length; index++) {
-		const block = message.content[index];
+	message.content.forEach((block, index) => {
 		if (block.type !== "text") content.push(block);
 		else if (index === firstTextIndex) content.push({ type: "text", text });
-	}
+	});
 	return content;
 }
 

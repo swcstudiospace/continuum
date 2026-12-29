@@ -14,6 +14,7 @@ import {
 import { getMnemopiRuntimeOptions } from "./runtime-options";
 import { clipToWindow, DEFAULT_INPUT_CHARS } from "./text-window";
 import { envFlag, envInt, envString } from "../util/env";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 function llmEnabled(): boolean {
 	return envFlag("MNEMOPI_LLM_ENABLED", true);
@@ -116,32 +117,32 @@ function normalizeFactArray(items: unknown, options: FactArrayOptions): string[]
 		return [];
 	}
 	const out: string[] = [];
-	for (const item of items) {
+	first(items, item => {
 		let text: string | null = null;
 		if (typeof item === "string") {
 			text = item.trim();
 		} else if (isRecord(item)) {
 			const parts: string[] = [];
-			for (const key of options.fields) {
+			first(options.fields, key => {
 				const candidate = item[key];
 				if (typeof candidate === "string") {
 					const trimmed = candidate.trim();
 					if (trimmed !== "") {
 						parts.push(trimmed);
-						if (options.joinFields !== true) break;
+						if (options.joinFields !== true) return BREAK;
 					}
 				}
-			}
+			});
 			text = parts.length > 0 ? parts.join(" ") : null;
 		}
 		if (text !== null && text !== "") {
 			const normalized = normalizeFact(text);
 			if (normalized !== "") {
 				out.push(normalized);
-				if (out.length >= STRUCTURED_CATEGORY_LIMIT) break;
+				if (out.length >= STRUCTURED_CATEGORY_LIMIT) return BREAK;
 			}
 		}
-	}
+	});
 	return out;
 }
 
@@ -170,13 +171,13 @@ function normalizeKgArray(items: unknown): ExtractedKgTriple[] {
 		return [];
 	}
 	const out: ExtractedKgTriple[] = [];
-	for (const item of items) {
+	first(items, item => {
 		const triple = normalizeKgTriple(item);
 		if (triple !== null) {
 			out.push(triple);
-			if (out.length >= STRUCTURED_CATEGORY_LIMIT) break;
+			if (out.length >= STRUCTURED_CATEGORY_LIMIT) return BREAK;
 		}
-	}
+	});
 	return out;
 }
 
@@ -233,7 +234,7 @@ export function parseExtractedFactCategories(rawOutput: string | null | undefine
 			}
 		}
 		const cleaned: string[] = [];
-		for (const line of raw.split("\n")) {
+		first(raw.split("\n"), line => {
 			const fact = line.replace(/^[\s\d.\-*]+/, "").trim();
 			if (fact.length > 10) {
 				const normalized = normalizeFact(fact);
@@ -241,8 +242,8 @@ export function parseExtractedFactCategories(rawOutput: string | null | undefine
 					cleaned.push(normalized);
 				}
 			}
-			if (cleaned.length >= PLAIN_LINE_FACT_LIMIT) break;
-		}
+			if (cleaned.length >= PLAIN_LINE_FACT_LIMIT) return BREAK;
+		});
 		return { ...emptyFactCategories(), facts: cleaned };
 	});
 }
@@ -267,7 +268,7 @@ export function heuristicExtractFacts(text: string): string[] {
 		}
 		const facts: string[] = [];
 		const clauses = normalized.split(/(?:[.!?;]+|\s+and\s+|\s+but\s+)/i);
-		for (const clause of clauses) {
+		each(clauses, clause => {
 			const c = clause.trim();
 			let value = /\bmy name is\s+([^,.!?;]+)/i.exec(c)?.[1];
 			if (value !== undefined) addUnique(facts, `The user's name is ${value}`);
@@ -295,7 +296,7 @@ export function heuristicExtractFacts(text: string): string[] {
 			if (instruction?.[1] !== undefined && instruction[2] !== undefined) {
 				addUnique(facts, `Instruction: ${instruction[1].toLowerCase()} ${instruction[2]}`);
 			}
-		}
+		});
 		return facts.slice(0, 5);
 	});
 }

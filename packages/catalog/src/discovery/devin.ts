@@ -15,6 +15,7 @@ import {
 	ModelDimensionKind,
 } from "./devin-proto";
 import { create, toBinary } from "./protobuf";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEVIN_GET_CLI_MODEL_CONFIGS_PATH = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs";
 
@@ -116,13 +117,13 @@ function devinCostDenominatorTokens(denominator: string): number {
  */
 function devinModelCost(config: ClientModelConfig): ModelCost {
 	const cost: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-	for (const dimension of config.modelDimensions) {
+	first(config.modelDimensions, dimension => {
 		const label = dimension.label.trim().toLowerCase();
 		if (label === DEVIN_SIDEKICK_LABEL) {
-			break;
+			return BREAK;
 		}
 		if (dimension.kind !== ModelDimensionKind.COST && dimension.kind !== ModelDimensionKind.COST_FUZZY) {
-			continue;
+			return;
 		}
 		// Dimension values arrive as protobuf floats: round off float32 noise
 		// (0.1 decodes as 0.10000000149011612) at sub-cent precision.
@@ -139,7 +140,7 @@ function devinModelCost(config: ClientModelConfig): ModelCost {
 				cost.output = perMillion;
 				break;
 		}
-	}
+	});
 	return cost;
 }
 
@@ -198,9 +199,9 @@ function collectDevinFamilyLane(lanes: Map<string, DevinFamilyLane>, config: Cli
 	let thinking: boolean | undefined;
 	let fast = false;
 	let oneMillionContext = false;
-	for (const entry of metadata.entries) {
+	each(metadata.entries, entry => {
 		const value = entry.value;
-		if (value === undefined) continue;
+		if (value === undefined) return;
 		// Keys collapse punctuation to spaces ("Reasoning Effort" -> "reasoning
 		// effort"); effort names drop it entirely ("X High" and "XHigh" -> "xhigh").
 		const key = entry.key
@@ -209,20 +210,20 @@ function collectDevinFamilyLane(lanes: Map<string, DevinFamilyLane>, config: Cli
 			.trim();
 		if (key === DEVIN_FAMILY_FAST_KEY) {
 			fast = value.order === DEVIN_FAMILY_FAST_ORDER;
-			continue;
+			return;
 		}
 		if (key === DEVIN_FAMILY_THINKING_KEY) {
 			thinking = value.order === DEVIN_FAMILY_THINKING_ORDER;
-			continue;
+			return;
 		}
 		if (key === DEVIN_FAMILY_CONTEXT_1M_KEY) {
 			oneMillionContext = value.order === DEVIN_FAMILY_CONTEXT_1M_ORDER;
-			continue;
+			return;
 		}
 		if (DEVIN_FAMILY_EFFORT_KEYS[key]) {
 			effort = DEVIN_FAMILY_EFFORT_BY_NAME[value.name.toLowerCase().replace(/[^a-z0-9]+/g, "")];
 		}
-	}
+	});
 	// Claude's paired non-thinking and thinking configs share the same "High"
 	// effort label; its explicit Thinking axis decides whether the route is off.
 	if (thinking === false) effort = "off";
@@ -256,9 +257,9 @@ function collectDevinFamilyLane(lanes: Map<string, DevinFamilyLane>, config: Cli
  */
 function devinDynamicFamilies(lanes: Iterable<DevinFamilyLane>): EffortVariantFamily[] {
 	const families: EffortVariantFamily[] = [];
-	for (const lane of lanes) {
+	each(lanes, lane => {
 		const efforts = STANDARD_EFFORTS.filter(effort => lane.routing[effort] !== undefined);
-		if (efforts.length === 0) continue;
+		if (efforts.length === 0) return;
 		const defaultMember = lane.defaultMember;
 		const members =
 			defaultMember === undefined
@@ -284,7 +285,7 @@ function devinDynamicFamilies(lanes: Iterable<DevinFamilyLane>): EffortVariantFa
 				...(lane.routing.off === undefined ? { requiresEffort: true } : {}),
 			},
 		});
-	}
+	});
 	return families;
 }
 
@@ -447,17 +448,17 @@ function normalizeDevinModels(
 	const seen = new Set<string>();
 	const lanes = new Map<string, DevinFamilyLane>();
 
-	for (const config of configs) {
+	each(configs, config => {
 		if (config.disabled) {
-			continue;
+			return;
 		}
 		const displayOption = config.modelInfo?.displayOption ?? DisplayOption.UNSPECIFIED;
 		if (DEVIN_INTERNAL_MODEL_DISPLAYS.has(displayOption)) {
-			continue;
+			return;
 		}
 		const uid = config.modelUid.trim();
 		if (!uid || seen.has(uid) || isDevinFusionPairing(uid)) {
-			continue;
+			return;
 		}
 		seen.add(uid);
 		const isRouter = displayOption === DisplayOption.MODEL_ROUTER || config.modelInfo?.isModelRouter === true;
@@ -475,7 +476,7 @@ function normalizeDevinModels(
 		if (!isRouter) {
 			collectDevinFamilyLane(lanes, config, uid);
 		}
-	}
+	});
 
 	// Server-declared families first — they are live truth for wire uids, per
 	// effort routes, and the native default. The static table then collapses
@@ -514,22 +515,22 @@ const DEVIN_ROUTE_LEVELS: readonly (Effort | "off")[] = ["off", ...STANDARD_EFFO
 function foldDevinFastLanes(specs: ModelSpec<"devin-agent">[]): ModelSpec<"devin-agent">[] {
 	const byId = new Map(specs.map(spec => [spec.id, spec]));
 	const folded = new Set<ModelSpec<"devin-agent">>();
-	for (const fast of specs) {
-		if (!fast.id.endsWith(DEVIN_FAST_LANE_SUFFIX)) continue;
+	each(specs, fast => {
+		if (!fast.id.endsWith(DEVIN_FAST_LANE_SUFFIX)) return;
 		const standard = byId.get(fast.id.slice(0, -DEVIN_FAST_LANE_SUFFIX.length));
-		if (standard === undefined) continue;
+		if (standard === undefined) return;
 		const routes: Record<string, string> = {};
 		const standardRouting = standard.thinking?.effortRouting;
 		const fastRouting = fast.thinking?.effortRouting;
-		for (const level of DEVIN_ROUTE_LEVELS) {
+		each(DEVIN_ROUTE_LEVELS, level => {
 			const wireId = standardRouting?.[level];
 			const fastWireId = fastRouting?.[level];
 			if (wireId !== undefined && fastWireId !== undefined) routes[wireId] ??= fastWireId;
-		}
+		});
 		routes[standard.requestModelId ?? standard.id] ??= fast.requestModelId ?? fast.id;
 		standard.priorityLane = { id: fast.id, routes, cost: fast.cost };
 		if (fast.isProviderDefault) standard.isProviderDefault = true;
 		folded.add(fast);
-	}
+	});
 	return specs.filter(spec => !folded.has(spec));
 }

@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type QueryIntentCategory = "temporal" | "factual" | "entity" | "preference" | "procedural" | "general";
 
 export interface QueryIntent {
@@ -81,14 +83,14 @@ export function classifyIntent(query: string): QueryIntent {
 	let bestScore = 0.0;
 	const signals: QueryIntentCategory[] = [];
 
-	for (const [category, patterns] of INTENT_PATTERNS) {
+	each(INTENT_PATTERNS, ([category, patterns]) => {
 		let matches = 0;
-		for (const pattern of patterns) {
+		each(patterns, pattern => {
 			if (pattern.test(queryLower)) {
 				matches += 1;
 				signals.push(category);
 			}
-		}
+		});
 
 		if (matches > 0) {
 			const score = Math.min(0.3 + matches * 0.15, 1.0);
@@ -97,7 +99,7 @@ export function classifyIntent(query: string): QueryIntent {
 				bestIntent = category;
 			}
 		}
-	}
+	});
 
 	const weights = INTENT_WEIGHTS[bestIntent];
 	return {

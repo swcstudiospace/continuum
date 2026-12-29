@@ -39,10 +39,5 @@ export function toProviderReplayMessage(message: Message): Message | undefined {
 
 /** Applies {@link toProviderReplayMessage} to live provider replay. */
 export function filterProviderReplayMessages(messages: readonly Message[]): Message[] {
-	const replayed: Message[] = [];
-	for (const message of messages) {
-		const replay = toProviderReplayMessage(message);
-		if (replay) replayed.push(replay);
-	}
-	return replayed;
+	return messages.flatMap(message => toProviderReplayMessage(message) ?? []);
 }

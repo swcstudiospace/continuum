@@ -1,6 +1,7 @@
 /** Agent class that uses the agent-loop directly.
  * No transport abstraction - calls streamSimple via the loop.
  */
+import { eachAsync, first, firstAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
 import { isPromise } from "node:util/types";
 import {
 	type ApiKey,
@@ -92,6 +93,9 @@ function defaultConvertToLlm(messages: AgentMessage[]): Message[] {
 		),
 	);
 }
+
+/** Outcome of one pumped loop event: keep reading (`undefined`) or stop. */
+type PumpStep = "ended" | "superseded" | undefined;
 
 /**
  * The real result of a call a dispatched request already sent without one, as
@@ -799,8 +803,12 @@ export class Agent {
 			pruneDescriptions: pinned.pruned,
 		};
 		const known = new Map<string, Tool>();
-		for (const tool of pinned.standby) known.set(tool.name, tool);
-		for (const tool of pinned.tools) known.set(tool.name, tool);
+		pinned.standby.forEach(tool => {
+			known.set(tool.name, tool);
+		});
+		pinned.tools.forEach(tool => {
+			known.set(tool.name, tool);
+		});
 		const keep = (tool: Tool): Tool => known.get(tool.name) ?? tool;
 		let fresh: { tools: Tool[]; standby: Tool[] };
 		try {
@@ -822,11 +830,11 @@ export class Agent {
 		const active = new Set(tools.map(tool => tool.name));
 		const standby = fresh.standby.map(keep);
 		const declared = new Set(standby.map(tool => tool.name));
-		for (const tool of [...pinned.tools, ...pinned.standby]) {
-			if (active.has(tool.name) || declared.has(tool.name)) continue;
+		[...pinned.tools, ...pinned.standby].forEach(tool => {
+			if (active.has(tool.name) || declared.has(tool.name)) return;
 			declared.add(tool.name);
 			standby.push(tool);
-		}
+		});
 		this.#wireTools = {
 			...pinned,
 			tools,
@@ -1184,12 +1192,12 @@ export class Agent {
 
 		const names = new Set(baseTools.map(tool => tool.name));
 		let merged: AgentTool[] | undefined;
-		for (const tool of cursorTools) {
-			if (names.has(tool.name)) continue;
+		cursorTools.forEach(tool => {
+			if (names.has(tool.name)) return;
 			merged ??= baseTools.slice();
 			merged.push(tool);
 			names.add(tool.name);
-		}
+		});
 		return merged ?? baseTools;
 	}
 
@@ -1311,11 +1319,17 @@ export class Agent {
 	}
 
 	async #runBeforeModelCallHooks(signal: AbortSignal | undefined, context: AgentContext): Promise<void> {
-		for (const hook of this.#beforeModelCallHooks) await hook(signal, context);
+		if (this.#beforeModelCallHooks.size > 0)
+			await eachAsync(this.#beforeModelCallHooks, async hook => {
+				await hook(signal, context);
+			});
 	}
 
 	async #runBeforeQueuedMessageDequeueHooks(signal?: AbortSignal): Promise<void> {
-		for (const hook of this.#beforeQueuedMessageDequeueHooks) await hook(signal);
+		if (this.#beforeQueuedMessageDequeueHooks.size > 0)
+			await eachAsync(this.#beforeQueuedMessageDequeueHooks, async hook => {
+				await hook(signal);
+			});
 	}
 
 	/**
@@ -1384,9 +1398,9 @@ export class Agent {
 
 	#cancelQueuedMessagePreparation(queue: QueuedMessageQueue, restore = false): void {
 		if (!restore) {
-			for (const delivery of this.#queuedMessageDeliveries) {
+			this.#queuedMessageDeliveries.forEach(delivery => {
 				if (delivery.queue === queue) this.#queuedMessageDeliveries.delete(delivery);
-			}
+			});
 		}
 		const claim = this.#queuedMessageClaims[queue];
 		if (!claim) return;
@@ -1414,13 +1428,11 @@ export class Agent {
 			restored.steering.push(entry.message);
 			return false;
 		});
-		for (const delivery of this.#queuedMessageDeliveries) {
-			if (delivery.controller !== controller) continue;
+		this.#queuedMessageDeliveries.forEach(delivery => {
+			if (delivery.controller !== controller) return;
 			this.#queuedMessageDeliveries.delete(delivery);
-			for (let i = delivery.next; i < delivery.messages.length; i++) {
-				restored[delivery.queue].push(delivery.messages[i]);
-			}
-		}
+			restored[delivery.queue].push(...delivery.messages.slice(delivery.next));
+		});
 		if (restored.steering.length === 0 && restored.followUp.length === 0) return;
 		this.queuedMessageGate?.release([...restored.steering, ...restored.followUp]);
 		if (restored.steering.length > 0) {
@@ -1434,17 +1446,17 @@ export class Agent {
 	/** Move steering live steering took out of the queue-delivery records into {@link #liveSteered}. */
 	#adoptLiveSteering(taken: readonly AgentMessage[]): void {
 		let adopted = false;
-		for (const delivery of this.#queuedMessageDeliveries) {
+		this.#queuedMessageDeliveries.forEach(delivery => {
 			const pending = delivery.messages.slice(delivery.next);
 			const kept = pending.filter(message => !taken.includes(message));
-			if (kept.length === pending.length) continue;
+			if (kept.length === pending.length) return;
 			let last: LiveSteeredEntry | undefined;
 			adopted = true;
-			for (const message of pending) {
-				if (!taken.includes(message)) continue;
+			pending.forEach(message => {
+				if (!taken.includes(message)) return;
 				last = { message, controller: delivery.controller };
 				this.#liveSteered.push(last);
-			}
+			});
 			if (kept.length === 0) {
 				// The delivery record goes away; keep its context withdrawable with the adopted batch.
 				if (last && delivery.additional.length > 0) last.additional = delivery.additional;
@@ -1453,7 +1465,7 @@ export class Agent {
 				delivery.messages = kept;
 				delivery.next = 0;
 			}
-		}
+		});
 		// The adopted messages move into #liveSteered, which queue snapshots
 		// (peekLiveSteeredMessages) count as still pending; listeners must hear
 		// about the swap or their queue view goes stale for the rest of the turn.
@@ -1471,20 +1483,24 @@ export class Agent {
 		const suppress = (message: AgentMessage, controller: AbortController | undefined) => {
 			if (controller) this.#withdrawnMessages.set(message, controller);
 		};
-		for (const { message, controller, additional } of this.#liveSteered) {
+		this.#liveSteered.forEach(({ message, controller, additional }) => {
 			withdrawn.steering.push(message);
 			suppress(message, controller);
-			for (const context of additional ?? []) suppress(context, controller);
-		}
+			(additional ?? []).forEach(context => {
+				suppress(context, controller);
+			});
+		});
 		// Every snapshot counts live-steered and delivering messages as pending, so clearing
 		// them is a queue change even when the caller re-queues them right after.
 		const hadUndelivered = this.#liveSteered.length > 0 || this.#queuedMessageDeliveries.size > 0;
 		this.#liveSteered = [];
-		for (const delivery of this.#queuedMessageDeliveries) {
+		this.#queuedMessageDeliveries.forEach(delivery => {
 			const pending = delivery.messages.slice(delivery.next);
 			withdrawn[delivery.queue].push(...pending);
-			for (const message of [...pending, ...delivery.additional]) suppress(message, delivery.controller);
-		}
+			[...pending, ...delivery.additional].forEach(message => {
+				suppress(message, delivery.controller);
+			});
+		});
 		this.#queuedMessageDeliveries.clear();
 		if (withdrawn.steering.length > 0 || withdrawn.followUp.length > 0) {
 			this.queuedMessageGate?.release([...withdrawn.steering, ...withdrawn.followUp]);
@@ -1671,7 +1687,7 @@ export class Agent {
 	 *  delivery state, so AgentSession's `queue_update` coalescing observes
 	 *  a consistent snapshot across enqueue, preparation, delivery, and restore. */
 	#emitQueueChanged(): void {
-		for (const listener of this.#queueListeners) {
+		this.#queueListeners.forEach(listener => {
 			try {
 				listener();
 			} catch (err) {
@@ -1679,12 +1695,12 @@ export class Agent {
 					error: err instanceof Error ? err.message : String(err),
 				});
 			}
-		}
+		});
 	}
 
 	/** Report a safe-boundary park/resume transition; a throwing observer never disrupts the loop. */
 	#emitPauseChanged(paused: boolean): void {
-		for (const listener of this.#pauseListeners) {
+		this.#pauseListeners.forEach(listener => {
 			try {
 				listener(paused);
 			} catch (err) {
@@ -1692,7 +1708,7 @@ export class Agent {
 					error: err instanceof Error ? err.message : String(err),
 				});
 			}
-		}
+		});
 	}
 
 	replaceQueues(steering: AgentMessage[], followUp: AgentMessage[]) {
@@ -1749,13 +1765,13 @@ export class Agent {
 			this.#emitQueueChanged();
 			return;
 		}
-		for (const delivery of this.#queuedMessageDeliveries) {
-			if (delivery.messages[delivery.next] !== m) continue;
+		first(this.#queuedMessageDeliveries, delivery => {
+			if (delivery.messages[delivery.next] !== m) return;
 			if (++delivery.next === delivery.messages.length) this.#queuedMessageDeliveries.delete(delivery);
 			// It stops showing as on its way ({@link peekDeliveringMessages}) now that it is recorded.
 			this.#emitQueueChanged();
-			break;
-		}
+			return true;
+		});
 	}
 
 	popMessage(): AgentMessage | undefined {
@@ -1852,16 +1868,13 @@ export class Agent {
 	}
 
 	#isUndeliveredQueuedMessage(message: AgentMessage): boolean {
-		for (const entry of this.#liveSteered) {
-			if (entry.message === message || entry.additional?.includes(message)) return true;
+		if (this.#liveSteered.some(entry => entry.message === message || entry.additional?.includes(message))) {
+			return true;
 		}
-		for (const delivery of this.#queuedMessageDeliveries) {
-			if (delivery.additional.includes(message)) return true;
-			for (let i = delivery.next; i < delivery.messages.length; i++) {
-				if (delivery.messages[i] === message) return true;
-			}
-		}
-		return false;
+		const delivering = first(this.#queuedMessageDeliveries, delivery => {
+			if (delivery.additional.includes(message) || delivery.messages.includes(message, delivery.next)) return true;
+		});
+		return delivering === true;
 	}
 
 	/** Dequeued messages not yet in the transcript: steering a provider took into its
@@ -1877,10 +1890,10 @@ export class Agent {
 	 *  so queue displays keep listing them until then. */
 	peekDeliveringMessages(queue?: QueuedMessageQueue): AgentMessage[] {
 		const messages: AgentMessage[] = [];
-		for (const delivery of this.#queuedMessageDeliveries) {
-			if (queue !== undefined && delivery.queue !== queue) continue;
-			for (let i = delivery.next; i < delivery.messages.length; i++) messages.push(delivery.messages[i]);
-		}
+		this.#queuedMessageDeliveries.forEach(delivery => {
+			if (queue !== undefined && delivery.queue !== queue) return;
+			messages.push(...delivery.messages.slice(delivery.next));
+		});
 		return messages;
 	}
 
@@ -1894,7 +1907,9 @@ export class Agent {
 	/** Nonblocking snapshot of the latest results, including provisional payloads while transforms are pending. */
 	getPendingToolResults(): readonly ToolResultMessage[] {
 		const results = this.#cursorToolResultDrain?.map(({ toolResult }) => toolResult) ?? [];
-		for (const { toolResult } of this.#cursorToolResultBuffer) results.push(toolResult);
+		this.#cursorToolResultBuffer.forEach(({ toolResult }) => {
+			results.push(toolResult);
+		});
 		return results;
 	}
 
@@ -1914,7 +1929,10 @@ export class Agent {
 	#dequeueMessages(queue: readonly AgentMessage[], mode: "all" | "one-at-a-time"): AgentMessage[] {
 		if (mode === "all") return queue.slice();
 		let count = Math.min(1, queue.length);
-		while (count < queue.length && this.#queuedMessageGrouping?.(queue[count - 1], queue[count])) count++;
+		unfold(() => {
+			if (count >= queue.length || !this.#queuedMessageGrouping?.(queue[count - 1], queue[count])) return true;
+			count++;
+		});
 		return queue.slice(0, count);
 	}
 
@@ -1931,19 +1949,22 @@ export class Agent {
 		if (!gate || batch.length === 0) return batch;
 		let claimedEarlier: AgentMessage[] | undefined;
 		let dropped = false;
-		while (batch.length > 0) {
+		unfold(() => {
+			if (batch.length === 0) return true;
 			const veto = gate.claim(queue, batch);
-			if (veto.length === 0) break;
+			if (veto.length === 0) return true;
 			const drop = new Set(veto);
 			const pending = queue === "steering" ? this.#steeringQueue : this.#followUpQueue;
 			const kept = pending.filter(message => !drop.has(message));
-			if (kept.length === pending.length) break;
-			for (const message of batch) if (!drop.has(message)) (claimedEarlier ??= []).push(message);
+			if (kept.length === pending.length) return true;
+			batch.forEach(message => {
+				if (!drop.has(message)) (claimedEarlier ??= []).push(message);
+			});
 			if (queue === "steering") this.#steeringQueue = kept;
 			else this.#followUpQueue = kept;
 			dropped = true;
 			batch = this.#dequeueMessages(kept, mode);
-		}
+		});
 		if (claimedEarlier) {
 			const final = new Set(batch);
 			const stale = claimedEarlier.filter(message => !final.has(message));
@@ -1995,15 +2016,15 @@ export class Agent {
 	/** Records the tool calls a dispatched request sent without a result. */
 	#noteDispatchedContext(context: Context): void {
 		let resolved: Set<string> | undefined;
-		for (const message of context.messages) {
+		context.messages.forEach(message => {
 			if (message.role === "toolResult") (resolved ??= new Set()).add(message.toolCallId);
-		}
-		for (const message of context.messages) {
-			if (message.role !== "assistant") continue;
-			for (const block of message.content) {
+		});
+		context.messages.forEach(message => {
+			if (message.role !== "assistant") return;
+			message.content.forEach(block => {
 				if (block.type === "toolCall" && !resolved?.has(block.id)) this.#toolCallsSentUnresolved.add(block.id);
-			}
-		}
+			});
+		});
 	}
 
 	/**
@@ -2057,7 +2078,9 @@ export class Agent {
 
 	#notifySteeringWaiters(): void {
 		const waiters = [...this.#steeringWaiters];
-		for (const resolve of waiters) resolve();
+		waiters.forEach(resolve => {
+			resolve();
+		});
 	}
 
 	reset() {
@@ -2411,11 +2434,10 @@ export class Agent {
 					? async (context, signal) => {
 							const result = (await this.#beforeModelCall?.(context, signal)) || undefined;
 							if (result?.stop) return result;
-							for (const callback of this.#additionalBeforeModelCalls) {
+							return firstAsync(this.#additionalBeforeModelCalls, async callback => {
 								const callbackResult = (await callback(context, signal)) || undefined;
-								if (callbackResult?.stop) return callbackResult;
-							}
-							return undefined;
+								return callbackResult?.stop ? callbackResult : undefined;
+							});
 						}
 					: undefined,
 			cursorExecHandlers: this.#cursorExecHandlers,
@@ -2514,7 +2536,7 @@ export class Agent {
 			telemetry: this.#telemetry,
 		};
 
-		let partial: AgentMessage | null = null;
+		let partial = null as AgentMessage | null;
 		const completedToolCallIds = new Set<string>();
 		let turnOpen = false;
 
@@ -2523,14 +2545,18 @@ export class Agent {
 				? agentLoop(messages, context, config, loopSignal, this.streamFn)
 				: agentLoopContinue(context, config, loopSignal, this.streamFn);
 
-			for await (let event of stream) {
-				if (this.#abortController !== loopAbortController) return;
+			const events = stream[Symbol.asyncIterator]();
+			// Applies one stream event to the state; only the Cursor split suspends.
+			const consume = (next: IteratorResult<AgentEvent>): PumpStep | Promise<PumpStep> => {
+				if (next.done) return "ended";
+				let event = next.value;
+				if (this.#abortController !== loopAbortController) return "superseded";
 				// Withdrawn input the loop already holds for this run never reaches the transcript.
 				if (
 					(event.type === "message_start" || event.type === "message_end") &&
 					this.#withdrawnMessages.get(event.message) === loopAbortController
 				) {
-					continue;
+					return;
 				}
 				if (event.type === "agent_end") {
 					const messages = event.messages.filter(m => this.#withdrawnMessages.get(m) !== loopAbortController);
@@ -2565,8 +2591,10 @@ export class Agent {
 						// Check if this is an assistant message with buffered Cursor tool results.
 						// If so, split the message to emit tool results at the correct position.
 						if (event.message.role === "assistant" && this.#cursorToolResultBuffer.length > 0) {
-							await this.#emitCursorSplitAssistantMessage(event.message as AssistantMessage);
-							continue; // Skip default emit - split method handles everything
+							// The split method handles everything, so the default emit is skipped.
+							return this.#emitCursorSplitAssistantMessage(event.message as AssistantMessage).then(
+								() => undefined,
+							);
 						}
 						this.#state.streamMessage = null;
 						this.appendMessage(event.message);
@@ -2594,6 +2622,15 @@ export class Agent {
 
 				// Emit to listeners
 				this.#emit(event);
+			};
+			const abandon = async (error: unknown): Promise<never> => {
+				await events.return?.();
+				throw error;
+			};
+			const pumped = await unfoldAsync<"ended" | "superseded">(() => events.next().then(consume).catch(abandon));
+			if (pumped === "superseded") {
+				await events.return?.();
+				return;
 			}
 
 			// Handle any remaining partial message
@@ -2654,7 +2691,9 @@ export class Agent {
 				this.#cursorToolResultBuffer.map(({ additionalContext }) => additionalContext),
 			);
 			const retainedToolCallIds = new Set(completedToolCallIds);
-			for (const { toolCallId } of bufferedCursorResults) retainedToolCallIds.add(toolCallId);
+			bufferedCursorResults.forEach(({ toolCallId }) => {
+				retainedToolCallIds.add(toolCallId);
+			});
 			const errorMsg: AssistantMessage =
 				shouldEmitVisibleError && assistantPartial
 					? {
@@ -2701,15 +2740,15 @@ export class Agent {
 				const toolResults: ToolResultMessage[] = [];
 				this.#cursorToolResultBuffer = [];
 				const bufferedCursorToolCallIds = new Set(bufferedCursorResults.map(({ toolCallId }) => toolCallId));
-				for (const toolResult of bufferedCursorResults) {
+				bufferedCursorResults.forEach(toolResult => {
 					this.appendMessage(toolResult);
 					this.#emit({ type: "message_start", message: toolResult });
 					this.#emit({ type: "message_end", message: toolResult });
 					toolResults.push(toolResult);
-				}
-				for (const block of errorMsg.content) {
-					if (block.type !== "toolCall") continue;
-					if (bufferedCursorToolCallIds.has(block.id)) continue;
+				});
+				errorMsg.content.forEach(block => {
+					if (block.type !== "toolCall") return;
+					if (bufferedCursorToolCallIds.has(block.id)) return;
 					const toolResult = transformToolResultMessage(
 						createSyntheticToolResultMessage(block, "error", errorMessage),
 						this.#transformToolResult,
@@ -2732,7 +2771,7 @@ export class Agent {
 					this.#emit({ type: "message_start", message: toolResult });
 					this.#emit({ type: "message_end", message: toolResult });
 					toolResults.push(toolResult);
-				}
+				});
 				const agentEndMessages: AgentMessage[] = [errorMsg, ...toolResults];
 				if (bufferedCursorContext !== undefined) {
 					agentEndMessages.push(this.#emitCursorAdditionalContext(bufferedCursorContext));
@@ -2778,7 +2817,7 @@ export class Agent {
 	}
 
 	#emit(e: AgentEvent) {
-		for (const listener of this.#listeners) {
+		this.#listeners.forEach(listener => {
 			try {
 				const result = listener(e) as unknown;
 				if (isPromise(result)) {
@@ -2787,7 +2826,7 @@ export class Agent {
 			} catch (error) {
 				logger.warn("Agent listener threw", { event: e.type, error });
 			}
-		}
+		});
 	}
 
 	/**
@@ -2818,11 +2857,11 @@ export class Agent {
 			this.appendMessage(assistantMessage);
 			this.#emit({ type: "message_end", message: assistantMessage });
 
-			for (const { toolResult } of buffer) {
+			buffer.forEach(({ toolResult }) => {
 				this.#emit({ type: "message_start", message: toolResult });
 				this.appendMessage(toolResult);
 				this.#emit({ type: "message_end", message: toolResult });
-			}
+			});
 			const additionalContext = joinAdditionalContext(buffer.map(entry => entry.additionalContext));
 			if (additionalContext !== undefined) this.#emitCursorAdditionalContext(additionalContext);
 		} finally {

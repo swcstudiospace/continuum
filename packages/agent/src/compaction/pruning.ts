@@ -2,6 +2,7 @@
  * Tool output pruning utilities for compaction.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum";
 import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
 import { isAlternateFormReadSelector } from "@oh-my-pi/pi-utils";
 import type { Tokenizer } from "../tokenizer";
@@ -125,7 +126,9 @@ function blankToolResult(message: ToolResultMessage, notice: string, prunedAt: n
 /** Combine per-message restore steps into one {@link PruneResult.undo}. */
 function undoAll(steps: Array<() => void>): () => void {
 	return () => {
-		for (const step of steps) step();
+		steps.forEach(step => {
+			step();
+		});
 	};
 }
 
@@ -248,11 +251,13 @@ function cacheLookbackFloor(
 		later = block;
 	};
 	let floor = entries.length;
-	for (let i = entries.length - 1; i >= start; i--) {
-		const message = getMessageFromEntry(entries[i]);
+	let i = entries.length - 1;
+	return unfold<number>(() => {
+		if (i < start) return start;
+		const at = i--;
+		const message = getMessageFromEntry(entries[at]);
 		const sent = message === undefined ? [] : convertToLlm([message]);
-		for (let m = sent.length - 1; m >= 0; m--) {
-			const llm = sent[m];
+		sent.toReversed().forEach(llm => {
 			if (llm.role === "toolResult") {
 				if (later !== "tool_result") runHoistsImages = false;
 				add("tool_result");
@@ -260,7 +265,9 @@ function cacheLookbackFloor(
 				// them after the result run behind one explanatory text block.
 				let images = 0;
 				if (llm.isError) {
-					for (const block of llm.content) if (block.type === "image") images++;
+					llm.content.forEach(block => {
+						if (block.type === "image") images++;
+					});
 				}
 				if (images > 0) {
 					positions += runHoistsImages ? images : images + 1;
@@ -271,29 +278,28 @@ function cacheLookbackFloor(
 				// The converter pads consecutive assistant turns with a user turn and
 				// drops assistant images, blank text, and turns left empty.
 				let pad = newerIsAssistant;
-				for (let b = llm.content.length - 1; b >= 0; b--) {
-					const block = llm.content[b];
-					if (block.type === "image" || (block.type === "text" && block.text.trim().length === 0)) continue;
+				llm.content.toReversed().forEach(block => {
+					if (block.type === "image" || (block.type === "text" && block.text.trim().length === 0)) return;
 					if (pad) {
 						add(undefined);
 						pad = false;
 					}
 					add(block.type === "toolCall" ? "tool_use" : undefined);
 					newerIsAssistant = true;
-				}
+				});
 			} else {
 				// The converter drops blank user/developer turns.
 				const blocks =
 					typeof llm.content === "string" ? (llm.content.trim().length > 0 ? 1 : 0) : llm.content.length;
-				if (blocks === 0) continue;
-				for (let b = blocks; b > 0; b--) add(undefined);
+				if (blocks === 0) return;
+				positions += blocks;
+				later = undefined;
 				newerIsAssistant = false;
 			}
-		}
+		});
 		if (positions >= lookback) return floor;
-		if (message?.role === "assistant") floor = i;
-	}
-	return start;
+		if (message?.role === "assistant") floor = at;
+	});
 }
 
 function createPrunedNotice(tokens: number): string {
@@ -323,10 +329,10 @@ function estimatePrunedSavings(tokens: number, notice: string): number {
  */
 function resolveBoundaryIndex(entries: readonly SessionEntry[], keepBoundaryId: string | undefined): number {
 	if (keepBoundaryId === undefined) return 0;
-	for (let i = entries.length - 1; i >= 0; i--) {
-		if (entries[i].id === keepBoundaryId) return i;
-	}
-	return 0;
+	return Math.max(
+		0,
+		entries.findLastIndex(entry => entry.id === keepBoundaryId),
+	);
 }
 
 /**
@@ -397,15 +403,18 @@ function collectSupersededResults(
 	// stopping at `start` yields exactly the full scan's candidates at/after it.
 	const candidates: SupersedeCandidate[] = [];
 	const newerByKey = new Map<string, NewerResults>();
-	for (let i = entries.length - 1; i >= start; i--) {
-		const entry = entries[i];
+	let i = entries.length - 1;
+	unfold(() => {
+		if (i < start) return true;
+		const at = i--;
+		const entry = entries[at];
 		const message = getToolResultMessage(entry);
-		if (!message || message.prunedAt !== undefined) continue;
+		if (!message || message.prunedAt !== undefined) return;
 		const toolCall = toolCalls.get(message.toolCallId);
-		if (!toolCall) continue;
-		if (isProtectedToolResult(message, toolCall, protectedTools)) continue;
+		if (!toolCall) return;
+		if (isProtectedToolResult(message, toolCall, protectedTools)) return;
 		const key = supersedeKey(toolCall.name, toolCall.arguments as Record<string, unknown>, message);
-		if (key === undefined) continue;
+		if (key === undefined) return;
 		const separator = key.indexOf("\u0000");
 		const sameKey = newerByKey.get(key);
 		const parent = separator >= 0 ? newerByKey.get(key.slice(0, separator)) : undefined;
@@ -418,15 +427,15 @@ function collectSupersededResults(
 			newer.complete = supersedeComplete?.(message) ?? true;
 		}
 		newerByKey.set(key, newer);
-		if (!superseded) continue;
+		if (!superseded) return;
 		candidates.push({
 			entry: entry as SessionMessageEntry,
 			message,
-			index: i,
+			index: at,
 			tokens: tokenizer.countMessage(message as AgentMessage),
 			notice: SUPERSEDED_NOTICE,
 		});
-	}
+	});
 	return candidates.reverse();
 }
 
@@ -445,16 +454,19 @@ function collectUselessResults(
 	exclude: ReadonlySet<ToolResultMessage>,
 ): SupersedeCandidate[] {
 	const candidates: SupersedeCandidate[] = [];
-	for (let i = start; i < entries.length; i++) {
-		const entry = entries[i];
+	let i = start;
+	unfold(() => {
+		if (i >= entries.length) return true;
+		const at = i++;
+		const entry = entries[at];
 		const message = getToolResultMessage(entry);
-		if (message?.useless !== true || message.prunedAt !== undefined || message.isError === true) continue;
-		if (exclude.has(message)) continue;
-		if (isProtectedToolResult(message, toolCalls.get(message.toolCallId), protectedTools)) continue;
+		if (message?.useless !== true || message.prunedAt !== undefined || message.isError === true) return;
+		if (exclude.has(message)) return;
+		if (isProtectedToolResult(message, toolCalls.get(message.toolCallId), protectedTools)) return;
 		const tokens = tokenizer.countMessage(message as AgentMessage);
-		if (estimatePrunedSavings(tokens, USELESS_NOTICE) <= 0) continue;
-		candidates.push({ entry: entry as SessionMessageEntry, message, index: i, tokens, notice: USELESS_NOTICE });
-	}
+		if (estimatePrunedSavings(tokens, USELESS_NOTICE) <= 0) return;
+		candidates.push({ entry: entry as SessionMessageEntry, message, index: at, tokens, notice: USELESS_NOTICE });
+	});
 	return candidates;
 }
 
@@ -488,28 +500,21 @@ function selectSupersededCandidates(
 		: [];
 	if (config.pruneUseless) {
 		const exclude = new Set(candidates.map(candidate => candidate.message));
-		for (const candidate of collectUselessResults(
-			entries,
-			boundaryIndex,
-			tokenizer,
-			toolCalls,
-			config.protectedTools,
-			exclude,
-		)) {
-			candidates.push(candidate);
-		}
+		collectUselessResults(entries, boundaryIndex, tokenizer, toolCalls, config.protectedTools, exclude).forEach(
+			candidate => {
+				candidates.push(candidate);
+			},
+		);
 		candidates.sort((a, b) => a.index - b.index);
 	}
 	if (candidates.length === 0) return [];
 
 	const now = config.now ?? Date.now();
 	let lastMessageTimestamp: number | undefined;
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry.type !== "message") continue;
-		const timestamp = (entry.message as AgentMessage).timestamp;
+	const lastMessage = entries.findLast(entry => entry.type === "message");
+	if (lastMessage) {
+		const timestamp = (lastMessage.message as AgentMessage).timestamp;
 		if (typeof timestamp === "number") lastMessageTimestamp = timestamp;
-		break;
 	}
 	const idle =
 		lastMessageTimestamp !== undefined && now - lastMessageTimestamp >= (config.idleFlushMs ?? DEFAULT_IDLE_FLUSH_MS);
@@ -536,11 +541,16 @@ function selectSupersededCandidates(
 	const toPrune: SupersedeCandidate[] = [];
 	let suffixTokens = 0;
 	let next = candidates.length - 1;
-	for (let i = entries.length - 1; next >= 0 && suffixTokens <= suffixTokenLimit && i >= lookbackFloor; i--) {
-		while (next >= 0 && candidates[next].index === i) toPrune.push(candidates[next--]);
-		const entry = entries[i];
+	let i = entries.length - 1;
+	unfold(() => {
+		if (next < 0 || suffixTokens > suffixTokenLimit || i < lookbackFloor) return true;
+		unfold(() => {
+			if (next < 0 || candidates[next].index !== i) return true;
+			toPrune.push(candidates[next--]);
+		});
+		const entry = entries[i--];
 		if (entry.type === "message") suffixTokens += tokenizer.countMessage(entry.message as AgentMessage);
-	}
+	});
 	toPrune.reverse();
 	return toPrune;
 }
@@ -581,7 +591,9 @@ export function pruneSupersededToolResults(
 	if (toPrune.length === 0) return NOTHING_PRUNED;
 
 	let tokensSaved = 0;
-	for (const candidate of toPrune) tokensSaved += estimatePrunedSavings(candidate.tokens, candidate.notice);
+	toPrune.forEach(candidate => {
+		tokensSaved += estimatePrunedSavings(candidate.tokens, candidate.notice);
+	});
 
 	const prunedAt = Date.now();
 	const steps = toPrune.map(candidate => blankToolResult(candidate.message, candidate.notice, prunedAt));
@@ -641,15 +653,18 @@ export function pruneToolOutputs(
 	// Tokens of every message strictly after entry `i` (cache guard only).
 	let messageSuffix = 0;
 
-	for (let i = entries.length - 1; i >= boundaryIndex; i--) {
-		const entry = entries[i];
+	let i = entries.length - 1;
+	unfold(() => {
+		if (i < boundaryIndex) return true;
+		const at = i--;
+		const entry = entries[at];
 		const suffixAfter = messageSuffix;
 		const message = getToolResultMessage(entry);
 		if (!message) {
 			if (cacheWarmSuffixTokens !== undefined && entry.type === "message") {
 				messageSuffix += tokenizer.countMessage(entry.message as AgentMessage);
 			}
-			continue;
+			return;
 		}
 
 		const tokens = tokenizer.countMessage(message as AgentMessage);
@@ -662,11 +677,12 @@ export function pruneToolOutputs(
 		// Both only worsen walking back, so every older result is in the warm
 		// prefix too. Deeper, still-cached superseded/useless copies are left for
 		// compaction/shake.
-		if (cacheWarmSuffixTokens !== undefined && (suffixAfter > cacheWarmSuffixTokens || i < lookbackFloor)) break;
+		if (cacheWarmSuffixTokens !== undefined && (suffixAfter > cacheWarmSuffixTokens || at < lookbackFloor))
+			return true;
 
 		if (message.prunedAt !== undefined) {
 			accumulatedTokens += tokens;
-			continue;
+			return;
 		}
 
 		// Superseded and useless results bypass the age-based protect window
@@ -684,14 +700,14 @@ export function pruneToolOutputs(
 				isProtectedToolResult(message, toolCalls.get(message.toolCallId), config.protectedTools))
 		) {
 			accumulatedTokens += tokens;
-			continue;
+			return;
 		}
 
 		candidates.push({ entry: entry as SessionMessageEntry, tokens, superseded, useless });
 		accumulatedTokens += tokens;
-	}
+	});
 
-	for (const candidate of candidates) {
+	candidates.forEach(candidate => {
 		tokensSaved += estimatePrunedSavings(
 			candidate.tokens,
 			candidate.superseded
@@ -700,7 +716,7 @@ export function pruneToolOutputs(
 					? USELESS_NOTICE
 					: createPrunedNotice(candidate.tokens),
 		);
-	}
+	});
 
 	if (tokensSaved < config.minimumSavings || candidates.length === 0) {
 		return NOTHING_PRUNED;

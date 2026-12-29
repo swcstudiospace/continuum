@@ -14,6 +14,7 @@ import type { CompiledCascade, CompiledRule, CompiledSelector } from "../../src/
 import { collectAxis } from "./compile-axes";
 import { ENDPOINT_TYPE_NODE, PROVIDER_CATALOG_NODES } from "./compile-providers";
 import { type KdlNodeView, malformed, parseKdl, unexpected } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHILD_ON = 1 << 0;
 const CHILD_CLASS = 1 << 1;
@@ -40,12 +41,12 @@ interface RuleScope {
 /** `priority=` (and `token=` on `models`) are the only named entries selectors accept. */
 function nodePriority(node: KdlNodeView): number {
 	let priority: number | undefined;
-	for (const prop of node.props) {
-		if (node.name === "models" && prop.name === "token") continue;
+	each(node.props, prop => {
+		if (node.name === "models" && prop.name === "token") return;
 		if (prop.name !== "priority" || priority !== undefined) malformed(node);
 		if (typeof prop.value !== "number" || !Number.isSafeInteger(prop.value)) malformed(node);
 		priority = prop.value;
-	}
+	});
 	return priority ?? 0;
 }
 
@@ -56,15 +57,15 @@ function requiredName(node: KdlNodeView): string {
 
 function selectorArguments(node: KdlNodeView): CompiledSelector[] {
 	const selectors: CompiledSelector[] = [];
-	for (const value of node.args) {
+	each(node.args, value => {
 		if (typeof value !== "string" || !value) malformed(node);
 		selectors.push(value.includes("*") ? { kind: "glob", value: value.toLowerCase() } : { kind: "exact", value });
-	}
-	for (const prop of node.props) {
-		if (prop.name === "priority") continue;
+	});
+	each(node.props, prop => {
+		if (prop.name === "priority") return;
 		if (prop.name !== "token" || typeof prop.value !== "string" || !prop.value) malformed(node);
 		selectors.push({ kind: "token", value: prop.value.toLowerCase() });
-	}
+	});
 	if (selectors.length === 0) malformed(node);
 	return selectors;
 }
@@ -86,8 +87,8 @@ function parseScope(node: KdlNodeView, scope: RuleScope, allowed: number, rules:
 	// `compile-providers.ts` owns them. Only a provider root skips them — a root
 	// `on-api` scope rejects them like any other non-axis directive.
 	const isProviderRoot = scope.providers !== undefined && allowed === PROVIDER_CHILDREN;
-	for (const child of node.children ?? []) {
-		if (isProviderRoot && (PROVIDER_CATALOG_NODES.has(child.name) || child.name === ENDPOINT_TYPE_NODE)) continue;
+	each(node.children ?? [], child => {
+		if (isProviderRoot && (PROVIDER_CATALOG_NODES.has(child.name) || child.name === ENDPOINT_TYPE_NODE)) return;
 		let kind: number;
 		let nextAllowed: number;
 		switch (child.name) {
@@ -117,7 +118,7 @@ function parseScope(node: KdlNodeView, scope: RuleScope, allowed: number, rules:
 				break;
 			default:
 				collectAxis(child, axes);
-				continue;
+				return;
 		}
 		if ((allowed & kind) === 0) unexpected(child, node.name);
 		if (kind === CHILD_API && scope.apis !== undefined) unexpected(child, node.name);
@@ -149,7 +150,7 @@ function parseScope(node: KdlNodeView, scope: RuleScope, allowed: number, rules:
 				break;
 		}
 		parseScope(child, nested, nextAllowed, rules);
-	}
+	});
 	if (
 		Object.keys(axes.wire).length === 0 &&
 		Object.keys(axes.thinking).length === 0 &&
@@ -174,8 +175,8 @@ function parseScope(node: KdlNodeView, scope: RuleScope, allowed: number, rules:
 /** Compiles every cascade source (`file` is rules-relative) into one rule list. */
 export function compileCascade(sources: readonly { file: string; text: string }[]): CompiledCascade {
 	const rules: CompiledRule[] = [];
-	for (const { file, text } of sources) {
-		for (const node of parseKdl(file, text)) {
+	each(sources, ({ file, text }) => {
+		each(parseKdl(file, text), node => {
 			switch (node.name) {
 				case "class":
 					parseScope(node, { class: requiredName(node) }, CLASS_CHILDREN, rules);
@@ -189,7 +190,7 @@ export function compileCascade(sources: readonly { file: string; text: string }[
 				default:
 					unexpected(node, "document root");
 			}
-		}
-	}
+		});
+	});
 	return { rules };
 }

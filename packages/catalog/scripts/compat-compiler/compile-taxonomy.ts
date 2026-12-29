@@ -36,6 +36,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MATCHER_KINDS: Record<string, CompiledMatcher["kind"]> = {
 	exact: "exact",
@@ -106,10 +107,10 @@ const OVERRIDE_PROPS = [
 function parseOverride(node: KdlNodeView): CompiledIdentityOverride {
 	validateProps(node, OVERRIDE_PROPS);
 	if (node.args.length > 0 || node.children) malformed(node);
-	for (const name of ["class", "family"]) {
+	each(["class", "family"], name => {
 		const value = propString(node, name);
 		if (value !== undefined && value === "") malformed(node);
-	}
+	});
 	const model = propString(node, "model");
 	const glob = propString(node, "glob");
 	if ((model === undefined) === (glob === undefined) || model === "" || glob === "") malformed(node);
@@ -162,13 +163,13 @@ function parseClass(node: KdlNodeView): CompiledClass {
 		skipBare: [],
 		overrides: [],
 	};
-	for (const child of node.children) {
+	each(node.children, child => {
 		if (MATCHER_KINDS[child.name]) cls.matchers.push(parseMatcher(child));
 		else if (child.name === "family") cls.families.push(parseFamily(child));
 		else if (child.name === "revision") parseRevisionRule(child, cls);
 		else if (child.name === "override") cls.overrides.push(parseOverride(child));
 		else unexpected(child, "class");
-	}
+	});
 	return cls;
 }
 
@@ -187,7 +188,7 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 	const suffixes = new Set<string>();
 	const familyKeys = new Set<string>();
 	const aliasKeys = new Set<string>();
-	for (const child of node.children) {
+	each(node.children, child => {
 		switch (child.name) {
 			case "variant-family":
 				collapse.variantFamilies.push(parseVariantFamily(child));
@@ -206,10 +207,13 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 			}
 			case "pair-token":
 				validateProps(child, []);
-				for (const token of positionalStrings(child).map(value => value.toLowerCase())) {
-					if (!token || collapse.pairTokens.includes(token)) malformed(child);
-					collapse.pairTokens.push(token);
-				}
+				each(
+					positionalStrings(child).map(value => value.toLowerCase()),
+					token => {
+						if (!token || collapse.pairTokens.includes(token)) malformed(child);
+						collapse.pairTokens.push(token);
+					},
+				);
 				if (child.children || collapse.pairTokens.length === 0) malformed(child);
 				break;
 			case "thinking-suffix":
@@ -272,11 +276,11 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 				if (!provider || !logical || child.children) malformed(child);
 				const key = `${provider}\0${logical}`;
 				if (familyKeys.has(key) || aliasKeys.has(key)) malformed(child);
-				for (const alias of aliases) {
+				each(aliases, alias => {
 					const aliasKey = `${provider}\0${alias}`;
 					if (!alias || alias === logical || familyKeys.has(aliasKey) || aliasKeys.has(aliasKey)) malformed(child);
 					aliasKeys.add(aliasKey);
-				}
+				});
 				familyKeys.add(key);
 				collapse.effortFamilies.push({ provider, logical, aliases });
 				break;
@@ -284,7 +288,7 @@ function parseCollapse(node: KdlNodeView): CompiledCollapse {
 			default:
 				unexpected(child, "collapse");
 		}
-	}
+	});
 	return collapse;
 }
 
@@ -317,7 +321,7 @@ function parseVariantFamily(node: KdlNodeView): CompiledVariantFamily {
 		if (!templated || parseRevisionConstraint(revision) === undefined) malformed(node);
 		family.revision = revision;
 	}
-	for (const child of node.children) {
+	each(node.children, child => {
 		validateProps(child, []);
 		if (child.children) malformed(child);
 		if (
@@ -332,7 +336,7 @@ function parseVariantFamily(node: KdlNodeView): CompiledVariantFamily {
 			else if (child.name === "suppress-when-off") family.suppressWhenOff = flag;
 			else if (child.name === "no-thinking") family.noThinking = flag;
 			else family.preserveAbsentEffortRoutes = flag;
-			continue;
+			return;
 		}
 		const values = positionalStrings(child);
 		switch (child.name) {
@@ -396,7 +400,7 @@ function parseVariantFamily(node: KdlNodeView): CompiledVariantFamily {
 			default:
 				unexpected(child, "variant-family");
 		}
-	}
+	});
 	if (family.members.length === 0) malformed(node);
 	const wireIds = [
 		...family.members,
@@ -428,24 +432,30 @@ function parseDiscovery(node: KdlNodeView): CompiledDiscovery {
 		displayTokens: [],
 	};
 	const grouped = new Set<string>();
-	for (const child of node.children) {
+	each(node.children, child => {
 		validateProps(child, []);
 		const args = positionalStrings(child);
 		if (args.length === 0 || args.some(value => !value) || child.children) malformed(child);
 		switch (child.name) {
 			case "recover-canonical-params":
-				for (const provider of args.map(value => value.toLowerCase())) {
-					if (discovery.canonicalRecovery.includes(provider)) malformed(child);
-					discovery.canonicalRecovery.push(provider);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					provider => {
+						if (discovery.canonicalRecovery.includes(provider)) malformed(child);
+						discovery.canonicalRecovery.push(provider);
+					},
+				);
 				break;
 			case "borrow-responses-route": {
 				const group: string[] = [];
-				for (const provider of args.map(value => value.toLowerCase())) {
-					if (grouped.has(provider)) malformed(child);
-					grouped.add(provider);
-					group.push(provider);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					provider => {
+						if (grouped.has(provider)) malformed(child);
+						grouped.add(provider);
+						group.push(provider);
+					},
+				);
 				discovery.responsesHintGroups.push(group);
 				break;
 			}
@@ -464,33 +474,45 @@ function parseDiscovery(node: KdlNodeView): CompiledDiscovery {
 				break;
 			}
 			case "billing-variant-suffix":
-				for (const suffix of args.map(value => value.toLowerCase())) {
-					if (suffix === "-" || discovery.billingVariantSuffixes.includes(suffix)) malformed(child);
-					discovery.billingVariantSuffixes.push(suffix);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					suffix => {
+						if (suffix === "-" || discovery.billingVariantSuffixes.includes(suffix)) malformed(child);
+						discovery.billingVariantSuffixes.push(suffix);
+					},
+				);
 				break;
 			case "trailing-marker":
-				for (const marker of args.map(value => value.toLowerCase())) {
-					if (!marker || discovery.trailingMarkers.includes(marker)) malformed(child);
-					discovery.trailingMarkers.push(marker);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					marker => {
+						if (!marker || discovery.trailingMarkers.includes(marker)) malformed(child);
+						discovery.trailingMarkers.push(marker);
+					},
+				);
 				break;
 			case "reference-only-trailing-marker":
-				for (const marker of args.map(value => value.toLowerCase())) {
-					if (!marker || discovery.referenceOnlyTrailingMarkers.includes(marker)) malformed(child);
-					discovery.referenceOnlyTrailingMarkers.push(marker);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					marker => {
+						if (!marker || discovery.referenceOnlyTrailingMarkers.includes(marker)) malformed(child);
+						discovery.referenceOnlyTrailingMarkers.push(marker);
+					},
+				);
 				break;
 			case "frontier-fold-trailing-marker":
-				for (const marker of args.map(value => value.toLowerCase())) {
-					// A subset of the reference-only markers declared before it.
-					if (
-						!discovery.referenceOnlyTrailingMarkers.includes(marker) ||
-						discovery.frontierTrailingMarkers.includes(marker)
-					)
-						malformed(child);
-					discovery.frontierTrailingMarkers.push(marker);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					marker => {
+						// A subset of the reference-only markers declared before it.
+						if (
+							!discovery.referenceOnlyTrailingMarkers.includes(marker) ||
+							discovery.frontierTrailingMarkers.includes(marker)
+						)
+							malformed(child);
+						discovery.frontierTrailingMarkers.push(marker);
+					},
+				);
 				break;
 			case "pro-reasoning-alias": {
 				const [provider, ...bases] = args;
@@ -507,42 +529,54 @@ function parseDiscovery(node: KdlNodeView): CompiledDiscovery {
 				break;
 			}
 			case "pro-reasoning-sweep":
-				for (const provider of args.map(value => value.toLowerCase())) {
-					if (discovery.proReasoningSweep.includes(provider)) malformed(child);
-					discovery.proReasoningSweep.push(provider);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					provider => {
+						if (discovery.proReasoningSweep.includes(provider)) malformed(child);
+						discovery.proReasoningSweep.push(provider);
+					},
+				);
 				break;
 			case "canonical-family-token":
-				for (const token of args.map(value => value.toLowerCase())) {
-					if (!token || discovery.canonicalFamilyTokens.includes(token)) malformed(child);
-					discovery.canonicalFamilyTokens.push(token);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					token => {
+						if (!token || discovery.canonicalFamilyTokens.includes(token)) malformed(child);
+						discovery.canonicalFamilyTokens.push(token);
+					},
+				);
 				break;
 			case "wrapper-prefix":
-				for (const prefix of args.map(value => value.toLowerCase())) {
-					if (!prefix || discovery.wrapperPrefixes.includes(prefix)) malformed(child);
-					discovery.wrapperPrefixes.push(prefix);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					prefix => {
+						if (!prefix || discovery.wrapperPrefixes.includes(prefix)) malformed(child);
+						discovery.wrapperPrefixes.push(prefix);
+					},
+				);
 				break;
 			case "synthetic-prefix":
-				for (const prefix of args.map(value => value.toLowerCase())) {
-					if (!prefix || discovery.syntheticPrefixes.includes(prefix)) malformed(child);
-					discovery.syntheticPrefixes.push(prefix);
-				}
+				each(
+					args.map(value => value.toLowerCase()),
+					prefix => {
+						if (!prefix || discovery.syntheticPrefixes.includes(prefix)) malformed(child);
+						discovery.syntheticPrefixes.push(prefix);
+					},
+				);
 				break;
 			case "display-token":
-				for (const token of args) {
+				each(args, token => {
 					const lower = token.toLowerCase();
 					if (!/^[a-z]+$/.test(lower) || discovery.displayTokens.some(seen => seen.toLowerCase() === lower)) {
 						malformed(child);
 					}
 					discovery.displayTokens.push(token);
-				}
+				});
 				break;
 			default:
 				unexpected(child, "discovery");
 		}
-	}
+	});
 	if (
 		discovery.canonicalRecovery.length === 0 &&
 		discovery.responsesHintGroups.length === 0 &&
@@ -563,8 +597,8 @@ export function compileTaxonomy(sources: readonly { file: string; text: string }
 	const overrideIds = new Set<string>();
 	const overrideKeys = new Set<string>();
 
-	for (const { file, text } of sources) {
-		for (const node of parseKdl(file, text)) {
+	each(sources, ({ file, text }) => {
+		each(parseKdl(file, text), node => {
 			switch (node.name) {
 				case "class": {
 					const cls = parseClass(node);
@@ -572,7 +606,7 @@ export function compileTaxonomy(sources: readonly { file: string; text: string }
 						throw new CompatCompileError(file, node.line, `duplicate class \`${cls.id}\``);
 					}
 					classNames.add(cls.id);
-					for (const override of cls.overrides) {
+					each(cls.overrides, override => {
 						if (overrideIds.has(override.id)) {
 							throw new CompatCompileError(file, node.line, `duplicate override id \`${override.id}\``);
 						}
@@ -585,7 +619,7 @@ export function compileTaxonomy(sources: readonly { file: string; text: string }
 							throw new CompatCompileError(file, node.line, `duplicate override ${label} for \`${selector}\``);
 						}
 						overrideKeys.add(key);
-					}
+					});
 					classes.push(cls);
 					break;
 				}
@@ -600,8 +634,8 @@ export function compileTaxonomy(sources: readonly { file: string; text: string }
 				default:
 					unexpected(node, "taxonomy");
 			}
-		}
-	}
+		});
+	});
 	if (!collapse || collapse.suffixes.length === 0) {
 		throw new CompatCompileError("taxonomy", undefined, "missing non-empty `collapse` definition");
 	}

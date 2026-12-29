@@ -1,5 +1,6 @@
 import type { FormDataEntryValue } from "./infer";
 import type { IR, MorphContext } from "./ir";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const NUMERIC = /^(?:(?!^-0\.?0*$)(?:-?(?:(?:0|[1-9]\d*)(?:\.\d+)?)|\.\d+?))$/;
 const INTEGER = /^[+-]?(?:0|[1-9]\d*)$/;
@@ -95,14 +96,25 @@ function isLuhnValid(input: string): boolean {
 	const value = input.replace(/[ -]+/g, "");
 	let sum = 0;
 	let double = false;
-	for (let index = value.length - 1; index >= 0; index--) {
-		let digit = Number(value[index]);
-		if (double) {
-			digit *= 2;
-			if (digit > 9) digit -= 9;
-		}
-		sum += digit;
-		double = !double;
+	{
+		let cursor = value.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			let digit = Number(value[index]);
+			if (double) {
+				digit *= 2;
+				if (digit > 9) digit -= 9;
+			}
+			sum += digit;
+			double = !double;
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return value.length > 0 && sum % 10 === 0;
 }
@@ -183,10 +195,10 @@ const keywordFactories: Record<string, () => IR> = {
 		input: instance(FormData, "FormData"),
 		fn: value => {
 			const out: Record<string, FormDataEntryValue | FormDataEntryValue[]> = {};
-			for (const [key, entry] of (value as FormData).entries()) {
+			each((value as FormData).entries(), ([key, entry]) => {
 				const current = out[key];
 				out[key] = current === undefined ? entry : Array.isArray(current) ? [...current, entry] : [current, entry];
-			}
+			});
 			return out;
 		},
 		out: { k: "object", props: [], index: { k: "unknown" }, extras: "keep" },
@@ -369,22 +381,30 @@ export function templateIR(source: string): IR {
 	let patternSource = "^";
 	let index = 0;
 	const placeholder = /\$\{(string|number|bigint|boolean)\}/g;
-	for (let match = placeholder.exec(source); match; match = placeholder.exec(source)) {
-		patternSource += RegExp.escape(source.slice(index, match.index));
-		switch (match[1]) {
-			case "number":
-				patternSource += "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)";
-				break;
-			case "bigint":
-				patternSource += "[+-]?\\d+";
-				break;
-			case "boolean":
-				patternSource += "(?:true|false)";
-				break;
-			default:
-				patternSource += ".*";
-		}
-		index = match.index + match[0].length;
+	{
+		let match = placeholder.exec(source);
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!match) return BREAK;
+			patternSource += RegExp.escape(source.slice(index, match.index));
+			switch (match[1]) {
+				case "number":
+					patternSource += "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)";
+					break;
+				case "bigint":
+					patternSource += "[+-]?\\d+";
+					break;
+				case "boolean":
+					patternSource += "(?:true|false)";
+					break;
+				default:
+					patternSource += ".*";
+			}
+			index = match.index + match[0].length;
+
+			match = placeholder.exec(source);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	patternSource += `${RegExp.escape(source.slice(index))}$`;
 	return pattern(new RegExp(patternSource), `a string matching \`${source}\``);

@@ -13,6 +13,7 @@ import {
 import type * as Fastembed from "fastembed";
 import type * as Ort from "onnxruntime-node";
 import packageManifest from "../../package.json" with { type: "json" };
+import { BREAK, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 type FastembedModule = typeof Fastembed;
 type OrtModule = typeof Ort;
@@ -123,10 +124,10 @@ export async function prepareWindowsFastembedRuntime({
 	}
 	const dllGlob = new Bun.Glob(`bin/napi-*/win32/${arch}/onnxruntime.dll`);
 	let dllDir: string | undefined;
-	for await (const dll of dllGlob.scan({ cwd: ortPackageDir, absolute: true, onlyFiles: true })) {
+	await forAwait(dllGlob.scan({ cwd: ortPackageDir, absolute: true, onlyFiles: true }), async dll => {
 		dllDir = path.dirname(dll);
-		break;
-	}
+		return BREAK;
+	});
 	if (!dllDir) {
 		throw new Error(`Cannot find module onnxruntime-node Windows DLL for ${arch} beside ${ortEntry}`);
 	}

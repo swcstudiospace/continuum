@@ -31,6 +31,7 @@ import {
 	type ModelSpec,
 } from "./types";
 import { cleanModelName } from "./utils";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 function numberField(source: object, key: string): number | undefined {
 	const value: unknown = Reflect.get(source, key);
@@ -295,7 +296,7 @@ function scheduledRates(
 	if (dates.length === 0) return undefined;
 	const periods: EffectiveTokenCost[] = [];
 	let previousPrice: string | undefined;
-	for (const effectiveFrom of [EARLIEST_EFFECTIVE_FROM, ...dates]) {
+	each([EARLIEST_EFFECTIVE_FROM, ...dates], effectiveFrom => {
 		const { input, output, cacheRead, cacheWrite, longContext } = correctedCost(
 			upstream,
 			catalog,
@@ -304,10 +305,10 @@ function scheduledRates(
 		);
 		const price = { input, output, cacheRead, cacheWrite, ...(longContext && { longContext }) };
 		const key = JSON.stringify(price);
-		if (key === previousPrice) continue;
+		if (key === previousPrice) return;
 		previousPrice = key;
 		periods.push({ effectiveFrom, ...price });
-	}
+	});
 	return periods.length > 1 ? periods : undefined;
 }
 
@@ -444,15 +445,15 @@ export function buildDiscoveredModel(spec: ModelSpec<Api>, providerType: string)
  */
 export function nextBuildPriceChange(cost: ModelCost, now: number): number {
 	let next = Number.POSITIVE_INFINITY;
-	for (const instant of rules.priceChanges) {
+	first(rules.priceChanges, instant => {
 		if (instant > now) {
 			next = instant;
-			break;
+			return BREAK;
 		}
-	}
-	for (const rate of cost.timeBased?.effectiveRates ?? []) {
+	});
+	each(cost.timeBased?.effectiveRates ?? [], rate => {
 		if (rate.effectiveFrom > now && rate.effectiveFrom < next) next = rate.effectiveFrom;
-	}
+	});
 	return next;
 }
 

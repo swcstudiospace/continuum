@@ -22,6 +22,7 @@ import {
 	type Provider,
 } from "./types";
 import { isRecord } from "./utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cache age after which a discovered roster is stale, unless a manager sets `cacheTtlMs`. */
 export const DEFAULT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -177,10 +178,27 @@ function materializeStaticModels<TApi extends Api>(
 	}
 	if (isBundledModelSlice(value)) return value as readonly Model<TApi>[];
 	const out: Model<TApi>[] = [];
-	for (let index = 0; index < value.length; index++) {
-		const item: ModelSpec<TApi> | Model<TApi> = value[index];
-		if (item === null || typeof item !== "object" || typeof item.id !== "string") continue;
-		out.push(isBuiltModel<TApi>(item) ? item : buildModel(item));
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const item: ModelSpec<TApi> | Model<TApi> = value[index];
+			if (item === null || typeof item !== "object" || typeof item.id !== "string") {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			out.push(isBuiltModel<TApi>(item) ? item : buildModel(item));
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -217,8 +235,8 @@ function restoreCachedModelHeaders<TApi extends Api>(
 	const unrestorableIds = new Set(unrestorableHeaderModelIds);
 	const staticById = new Map(staticModels.map(model => [model.id, model]));
 	const unresolvedModelIds = new Set<string>();
-	for (const model of cachedModels) {
-		if (!omittedIds.has(model.id)) continue;
+	each(cachedModels, model => {
+		if (!omittedIds.has(model.id)) return;
 		const unrestorable = unrestorableIds.has(model.id);
 		// Current unrestorable markers prove that neither same-id nor request-model
 		// static headers matched the live model. Only the old id-only writer's
@@ -235,7 +253,7 @@ function restoreCachedModelHeaders<TApi extends Api>(
 			// of dropping the model on this offline read.
 			if (!unrestorable && restorableHeaderFallback) {
 				model.headers = { ...restorableHeaderFallback };
-				continue;
+				return;
 			}
 			const configured = restoreCachedHeaders?.(model);
 			if (configured?.headers || configured?.resolveHeaders) {
@@ -244,11 +262,11 @@ function restoreCachedModelHeaders<TApi extends Api>(
 			} else {
 				unresolvedModelIds.add(model.id);
 			}
-			continue;
+			return;
 		}
 		model.headers = staticModel.headers;
 		model.resolveHeaders = staticModel.resolveHeaders;
-	}
+	});
 	return { models: cachedModels, unresolvedModelIds };
 }
 
@@ -633,12 +651,12 @@ function prepareCacheModelsForStaticMismatch<TApi extends Api>(
 	const droppedIds = ids && ids.length > 0 ? new Set(ids) : undefined;
 	const staticIds = staticModels.length > 0 ? new Set(staticModels.map(model => model.id)) : undefined;
 	const sanitizedModels: Model<TApi>[] = [];
-	for (const model of models) {
+	each(models, model => {
 		if (droppedIds?.has(model.id)) {
-			continue;
+			return;
 		}
 		sanitizedModels.push(staticIds?.has(model.id) ? { ...model, contextWindow: null, maxTokens: null } : model);
-	}
+	});
 	return sanitizedModels;
 }
 
@@ -704,7 +722,9 @@ async function mergeCachedModels<TApi extends Api>(
 ): Promise<readonly Model<TApi>[]> {
 	if (!options.matchesStatic) return await mergeDynamicModels(staticModels, cacheModels, options.authority);
 	const merged = new Map<string, Model<TApi>>(staticModels.map(model => [model.id, model]));
-	for (const cachedModel of cacheModels) merged.set(cachedModel.id, cachedModel);
+	each(cacheModels, cachedModel => {
+		merged.set(cachedModel.id, cachedModel);
+	});
 	return Array.from(merged.values());
 }
 

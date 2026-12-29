@@ -35,6 +35,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function ensureContainer(node: KdlNodeView, properties: readonly string[]): KdlNodeView[] {
 	validateProps(node, properties);
@@ -54,8 +55,8 @@ function ensureLeaf(node: KdlNodeView, properties: readonly string[]): void {
  */
 function matchListFromProps(node: KdlNodeView, skip: readonly string[]): CompiledMatchList {
 	const match: CompiledMatchList = {};
-	for (const prop of node.props) {
-		if (skip.includes(prop.name)) continue;
+	each(node.props, prop => {
+		if (skip.includes(prop.name)) return;
 		if (typeof prop.value !== "string" || !prop.value) malformed(node);
 		switch (prop.name) {
 			case "exact":
@@ -81,7 +82,7 @@ function matchListFromProps(node: KdlNodeView, skip: readonly string[]): Compile
 			default:
 				unexpected({ ...node, name: prop.name }, node.name);
 		}
-	}
+	});
 	return match;
 }
 
@@ -105,7 +106,7 @@ function parseResponsesHeuristic(node: KdlNodeView): CompiledResponsesHeuristic 
 	let include: string[] | undefined;
 	let excludePrefix: string[] | undefined;
 	let excludeSubstring: string[] | undefined;
-	for (const child of children) {
+	each(children, child => {
 		validateProps(child, []);
 		const values = positionalStrings(child);
 		if (values.length === 0 || child.children) malformed(child);
@@ -125,7 +126,7 @@ function parseResponsesHeuristic(node: KdlNodeView): CompiledResponsesHeuristic 
 			default:
 				unexpected(child, "openai-responses-heuristic");
 		}
-	}
+	});
 	if (!include || !excludePrefix || !excludeSubstring) malformed(node);
 	return { includePrefixes: include, excludePrefixes: excludePrefix, excludeSubstrings: excludeSubstring };
 }
@@ -135,7 +136,7 @@ function parseModelOperations(node: KdlNodeView): CompiledModelOperations {
 	const provider = requiredProp(node, "provider");
 	const match: CompiledMatchList = {};
 	const operations: string[] = [];
-	for (const child of children) {
+	each(children, child => {
 		validateProps(child, []);
 		const values = positionalStrings(child);
 		if (values.length === 0 || child.children) malformed(child);
@@ -154,7 +155,7 @@ function parseModelOperations(node: KdlNodeView): CompiledModelOperations {
 			default:
 				unexpected(child, "model-operations");
 		}
-	}
+	});
 	if (!provider || !hasMatchers(match) || operations.length === 0) malformed(node);
 	return { provider, models: match, operations };
 }
@@ -170,7 +171,7 @@ function parseQuotaTiers(node: KdlNodeView): CompiledQuotaRule {
 		tiers: [],
 		fallbacks: [],
 	};
-	for (const child of children) {
+	each(children, child => {
 		switch (child.name) {
 			case "tier": {
 				validateProps(child, []);
@@ -190,7 +191,7 @@ function parseQuotaTiers(node: KdlNodeView): CompiledQuotaRule {
 			default:
 				unexpected(child, "quota-tiers");
 		}
-	}
+	});
 	if (!provider || rule.tiers.length === 0) malformed(node);
 	return rule;
 }
@@ -204,7 +205,7 @@ function parseApiRoutes(node: KdlNodeView): CompiledApiRoutes {
 		if (!defaultApi) malformed(node);
 		routes.default = defaultApi;
 	}
-	for (const child of children) {
+	each(children, child => {
 		if (child.name !== "route") unexpected(child, "api-routes");
 		if (child.children) malformed(child);
 		const values = positionalStrings(child);
@@ -215,7 +216,7 @@ function parseApiRoutes(node: KdlNodeView): CompiledApiRoutes {
 		const strip = propBool(child, "strip-prefix");
 		if (strip !== undefined) route.stripPrefix = strip;
 		routes.routes.push(route);
-	}
+	});
 	if (!provider || routes.routes.length === 0) malformed(node);
 	return routes;
 }
@@ -224,7 +225,7 @@ function parseModelLimits(node: KdlNodeView): CompiledModelLimits {
 	const children = ensureContainer(node, ["provider"]);
 	const provider = requiredProp(node, "provider");
 	const rule: CompiledModelLimits = { provider, limits: [] };
-	for (const child of children) {
+	each(children, child => {
 		if (child.name !== "limits") unexpected(child, "model-limits");
 		ensureLeaf(child, ["context", "max-tokens"]);
 		const values = positionalStrings(child);
@@ -236,7 +237,7 @@ function parseModelLimits(node: KdlNodeView): CompiledModelLimits {
 		if (context !== undefined) limit.context = context;
 		if (maxTokens !== undefined) limit.maxTokens = maxTokens;
 		rule.limits.push(limit);
-	}
+	});
 	if (!provider || rule.limits.length === 0) malformed(node);
 	return rule;
 }
@@ -264,7 +265,7 @@ function parsePlanRequirement(node: KdlNodeView): CompiledPlanRequirement {
 	const children = ensureContainer(node, ["provider"]);
 	const provider = requiredProp(node, "provider");
 	const rule: CompiledPlanRequirement = { provider, tiers: [] };
-	for (const child of children) {
+	each(children, child => {
 		if (child.name !== "tier") unexpected(child, "plan-requirement");
 		if (child.children) malformed(child);
 		const values = positionalStrings(child);
@@ -272,7 +273,7 @@ function parsePlanRequirement(node: KdlNodeView): CompiledPlanRequirement {
 		const match = matchListFromProps(child, []);
 		if (!hasMatchers(match)) malformed(child);
 		rule.tiers.push({ tier: values[0], match });
-	}
+	});
 	if (!provider || rule.tiers.length === 0) malformed(node);
 	return rule;
 }
@@ -283,14 +284,14 @@ function parsePricingPeer(node: KdlNodeView): CompiledPricingPeer {
 	// `peers="a" "b"` — first peer is the property value, the rest positional.
 	const peers = [requiredProp(node, "peers"), ...positionalStrings(node)];
 	const rule: CompiledPricingPeer = { provider, peers, aliases: [] };
-	for (const child of node.children ?? []) {
+	each(node.children ?? [], child => {
 		if (child.name !== "alias") unexpected(child, "pricing-peer");
 		ensureLeaf(child, ["peer-id"]);
 		const values = positionalStrings(child);
 		const peerId = requiredProp(child, "peer-id");
 		if (values.length !== 1 || !values[0] || !peerId) malformed(child);
 		rule.aliases.push({ model: values[0], peerId });
-	}
+	});
 	if (!provider || peers.some(peer => !peer)) malformed(node);
 	return rule;
 }
@@ -302,13 +303,13 @@ function parseRoleDefaults(node: KdlNodeView): { role: string; models: string[] 
 	if (roles.length !== 1 || !roles[0] || !node.children) malformed(node);
 	const children = node.children;
 	const models: string[] = [];
-	for (const child of children) {
+	each(children, child => {
 		if (child.name !== "model") unexpected(child, "role-defaults");
 		ensureLeaf(child, []);
 		const values = positionalStrings(child);
 		if (values.length !== 1 || !values[0] || models.includes(values[0])) malformed(child);
 		models.push(values[0]);
-	}
+	});
 	if (models.length === 0) malformed(node);
 	return { role: roles[0], models };
 }
@@ -340,18 +341,18 @@ export function compileBehavior(source: { file: string; text: string } | undefin
 	}
 	const root = nodes[0];
 	if (root.name !== "behavior" || root.args.length > 0 || root.props.length > 0) malformed(root);
-	for (const node of ensureContainer(root, [])) {
+	each(ensureContainer(root, []), node => {
 		switch (node.name) {
 			case "model-tokenizer": {
 				ensureLeaf(node, []);
 				const [name, ...ids] = positionalStrings(node);
 				const tokenizer = MODEL_TOKENIZERS.find(value => value === name);
 				if (!tokenizer || ids.length === 0) malformed(node);
-				for (const id of ids) {
+				each(ids, id => {
 					const bare = id.toLowerCase();
 					if (!bare || bare.includes("/") || Object.hasOwn(behavior.modelTokenizers, bare)) malformed(node);
 					behavior.modelTokenizers[bare] = tokenizer;
-				}
+				});
 				break;
 			}
 			case "openai-responses-heuristic":
@@ -452,6 +453,6 @@ export function compileBehavior(source: { file: string; text: string } | undefin
 			default:
 				unexpected(node, "behavior");
 		}
-	}
+	});
 	return behavior;
 }

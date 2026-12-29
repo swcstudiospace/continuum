@@ -13,6 +13,16 @@ import type {
 	TokenCost,
 	Usage,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Static bundled model registry loaded from `models.json`.
@@ -46,13 +56,13 @@ function getProviderModels(provider: string): Map<string, Model<Api>> | undefine
 	if (!rawModels) return undefined;
 
 	const providerModels = new Map<string, Model<Api>>();
-	for (const id in rawModels) {
+	each(forInKeys(rawModels), id => {
 		const row = rawModels[id];
 		// Rows baked before the compat engine (and stale cache snapshots) lack
 		// `identity`; classify lazily so consumers can rely on the field.
 		row.identity ??= classifyModel(provider, id, { lenient: true });
 		providerModels.set(id, row);
-	}
+	});
 	modelRegistry.set(provider, providerModels);
 	return providerModels;
 }
@@ -171,8 +181,12 @@ function isPeakPricingPeriod(schedule: TimeBasedCost, timestamp: number): boolea
 	const day = Math.floor(timestamp / 86_400_000);
 	const weekday = (((day + 4) % 7) + 7) % 7;
 	const minute = Math.floor((timestamp - day * 86_400_000) / 60_000);
-	for (const window of schedule.peakWindows) {
-		if (minute >= window.startMinute && minute < window.endMinute && window.weekdays.includes(weekday)) return true;
+	{
+		const walked = first(schedule.peakWindows, (window): Returned<boolean> | undefined => {
+			if (minute >= window.startMinute && minute < window.endMinute && window.weekdays.includes(weekday))
+				return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -208,21 +222,49 @@ export function getNextTimeBasedPricingTransition(cost: ModelCost, timestamp?: n
 	const horizon = now + 7 * 86_400_000;
 	let next = Infinity;
 	// All changes occur at window edges; one UTC week covers the entire recurrence.
-	for (let offset = 0; offset <= 7; offset++) {
-		const day = firstDay + offset;
-		const weekday = (((day + 4) % 7) + 7) % 7;
-		for (const window of schedule.peakWindows) {
-			if (!window.weekdays.includes(weekday)) continue;
-			for (let edge = 0; edge < 2; edge++) {
-				const minute = edge === 0 ? window.startMinute : window.endMinute;
-				const candidate = day * 86_400_000 + minute * 60_000;
-				if (candidate <= now || candidate > horizon || candidate >= next) continue;
-				// Overlapping/touching windows can hide an edge, including at midnight.
-				if (isPeakPricingPeriod(schedule, candidate - 1) !== isPeakPricingPeriod(schedule, candidate)) {
-					next = candidate;
+	{
+		let cursor = 0;
+		const spin2 = (offset: number, budget: number): Break | undefined => {
+			if (!(offset <= 7)) return BREAK;
+			const day = firstDay + offset;
+			const weekday = (((day + 4) % 7) + 7) % 7;
+			each(schedule.peakWindows, window => {
+				if (!window.weekdays.includes(weekday)) return;
+				{
+					let cursor2 = 0;
+					const spin = (edge: number, budget2: number): Break | undefined => {
+						if (!(edge < 2)) return BREAK;
+						const minute = edge === 0 ? window.startMinute : window.endMinute;
+						const candidate = day * 86_400_000 + minute * 60_000;
+						if (candidate <= now || candidate > horizon || candidate >= next) {
+							if (budget2 === 0) {
+								cursor2 = edge + 1;
+								return;
+							}
+							return spin(edge + 1, budget2 - 1);
+						}
+						// Overlapping/touching windows can hide an edge, including at midnight.
+						if (isPeakPricingPeriod(schedule, candidate - 1) !== isPeakPricingPeriod(schedule, candidate)) {
+							next = candidate;
+						}
+
+						if (budget2 === 0) {
+							cursor2 = edge + 1;
+							return;
+						}
+						return spin(edge + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
 				}
+			});
+
+			if (budget === 0) {
+				cursor = offset + 1;
+				return;
 			}
-		}
+			return spin2(offset + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return next === Infinity ? undefined : next;
 }

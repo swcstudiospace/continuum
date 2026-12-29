@@ -48,14 +48,22 @@ export function containsLegacyVersionSentinel(bytes, version) {
 	if (version.length === 0) return false;
 	const haystack = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const needle = Buffer.from(`__piNativesV${version.replace(/[^A-Za-z0-9]/g, "_")}`, "utf8");
-	for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-		const next = haystack[at + needle.length];
-		const continues =
-			next !== undefined &&
-			((next >= 0x30 && next <= 0x39) || (next >= 0x41 && next <= 0x5a) || (next >= 0x61 && next <= 0x7a) || next === 0x5f);
-		if (!continues) return true;
-	}
-	return false;
+	return hasTerminatedMatch(haystack, needle, 0);
+}
+
+/**
+ * True when some occurrence of `needle` at or after `from` is not followed by an
+ * identifier byte. Recurses once per longer export name sharing the prefix; an
+ * addon carries only a handful.
+ */
+function hasTerminatedMatch(haystack, needle, from) {
+	const at = haystack.indexOf(needle, from);
+	if (at === -1) return false;
+	const next = haystack[at + needle.length];
+	const continues =
+		next !== undefined &&
+		((next >= 0x30 && next <= 0x39) || (next >= 0x41 && next <= 0x5a) || (next >= 0x61 && next <= 0x7a) || next === 0x5f);
+	return !continues || hasTerminatedMatch(haystack, needle, at + 1);
 }
 
 /**
@@ -75,11 +83,8 @@ export function bindingsReleaseVersion(bindings) {
 			return null;
 		}
 	}
-	for (const key of Object.keys(bindings)) {
-		const match = LEGACY_SENTINEL_RE.exec(key);
-		if (match) return match[1].replace(/_/g, ".");
-	}
-	return null;
+	const sentinel = Object.keys(bindings).find(key => LEGACY_SENTINEL_RE.test(key));
+	return sentinel === undefined ? null : LEGACY_SENTINEL_RE.exec(sentinel)[1].replace(/_/g, ".");
 }
 
 /**

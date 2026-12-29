@@ -57,6 +57,7 @@ import type {
 	RememberOptions,
 	SleepResult,
 } from "./types";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export { clipRecallContent } from "./recall";
 export { initBeam } from "./schema";
@@ -217,9 +218,10 @@ export class BeamMemory implements BeamMemoryState {
 	}
 
 	async flushExtractions(): Promise<void> {
-		while (this.pendingExtractions.size > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.pendingExtractions.size > 0)) return BREAK;
 			await Promise.allSettled(this.pendingExtractions);
-		}
+		});
 	}
 
 	remember(content: string, options: RememberOptions = {}): string {

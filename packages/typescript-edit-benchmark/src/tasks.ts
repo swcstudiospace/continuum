@@ -8,6 +8,7 @@
 /// <reference types="./bun-imports.d.ts" />
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface EditTask {
 	id: string;
@@ -43,7 +44,7 @@ async function listFiles(rootDir: string, subPath = ""): Promise<string[]> {
 	const entries = await fs.readdir(path.join(rootDir, subPath), { withFileTypes: true });
 	const files: string[] = [];
 
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const relativePath = path.join(subPath, entry.name);
 		const absolutePath = path.join(rootDir, relativePath);
 		if (entry.isDirectory()) {
@@ -56,7 +57,7 @@ async function listFiles(rootDir: string, subPath = ""): Promise<string[]> {
 				files.push(relativePath);
 			}
 		}
-	}
+	});
 
 	return files.sort();
 }
@@ -65,8 +66,8 @@ export async function loadTasksFromDir(fixturesDir: string): Promise<EditTask[]>
 	const entries = await fs.readdir(fixturesDir, { withFileTypes: true });
 	const tasks: EditTask[] = [];
 
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory()) return;
 		const challengeDir = path.join(fixturesDir, entry.name);
 		const promptPath = path.join(challengeDir, "prompt.md");
 		const inputDir = path.join(challengeDir, "input");
@@ -101,7 +102,7 @@ export async function loadTasksFromDir(fixturesDir: string): Promise<EditTask[]>
 			files,
 			metadata,
 		});
-	}
+	});
 
 	return tasks.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -115,8 +116,8 @@ export async function validateFixturesFromDir(fixturesPath: string): Promise<Fix
 	const entries = await fs.readdir(fixturesPath, { withFileTypes: true });
 	const issues: FixtureValidationIssue[] = [];
 
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory()) return;
 		const taskId = entry.name;
 		const challengeDir = path.join(fixturesPath, entry.name);
 		const promptPath = path.join(challengeDir, "prompt.md");
@@ -150,23 +151,23 @@ export async function validateFixturesFromDir(fixturesPath: string): Promise<Fix
 			issues.push({ taskId, message: "expected directory is empty" });
 		}
 
-		for (const file of inputFiles) {
+		await eachAsync(inputFiles, async file => {
 			const content = await Bun.file(path.join(inputDir, file)).text();
 			if (content.length === 0) {
 				issues.push({ taskId, message: `input/${file} is empty` });
 			}
-		}
-		for (const file of expectedFiles) {
+		});
+		await eachAsync(expectedFiles, async file => {
 			const content = await Bun.file(path.join(expectedDir, file)).text();
 			if (content.length === 0) {
 				issues.push({ taskId, message: `expected/${file} is empty` });
 			}
-		}
+		});
 
 		const metadataFile = Bun.file(metadataPath);
 		if (!(await metadataFile.exists())) {
 			issues.push({ taskId, message: "metadata.json is missing" });
-			continue;
+			return;
 		}
 		let metadata: Record<string, unknown> | undefined;
 		try {
@@ -174,12 +175,12 @@ export async function validateFixturesFromDir(fixturesPath: string): Promise<Fix
 		} catch (err) {
 			const error = err instanceof Error ? err.message : String(err);
 			issues.push({ taskId, message: `metadata.json is invalid JSON: ${error}` });
-			continue;
+			return;
 		}
 
 		if (typeof metadata.file_path !== "string" || metadata.file_path.trim().length === 0) {
 			issues.push({ taskId, message: "metadata.json missing file_path" });
-			continue;
+			return;
 		}
 		const fileName = path.basename(metadata.file_path);
 		if (!inputFiles.some(file => path.basename(file) === fileName)) {
@@ -194,7 +195,7 @@ export async function validateFixturesFromDir(fixturesPath: string): Promise<Fix
 				message: `metadata file_path ${metadata.file_path} not found in expected files`,
 			});
 		}
-	}
+	});
 
 	return issues;
 }

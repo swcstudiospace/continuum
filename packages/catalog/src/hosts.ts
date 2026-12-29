@@ -12,6 +12,16 @@
  */
 
 import { $env } from "@oh-my-pi/pi-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface HostClassSpec {
 	/** Provider ids that imply this host class regardless of baseUrl. */
@@ -102,11 +112,14 @@ export function hostMatchesUrl(baseUrl: string | undefined, host: KnownHost): bo
 	const cached = matches.get(host);
 	if (cached !== undefined) return cached;
 	const spec: HostClassSpec = KNOWN_HOSTS[host];
-	for (const marker of spec.urlMarkers) {
-		if (includesAsciiCaseInsensitive(baseUrl, marker)) {
-			matches.set(host, true);
-			return true;
-		}
+	{
+		const walked = first(spec.urlMarkers, (marker): Returned<boolean> | undefined => {
+			if (includesAsciiCaseInsensitive(baseUrl, marker)) {
+				matches.set(host, true);
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	matches.set(host, false);
 	return false;
@@ -114,13 +127,19 @@ export function hostMatchesUrl(baseUrl: string | undefined, host: KnownHost): bo
 
 function matchesProvider(id: string, spec: HostClassSpec): boolean {
 	if (spec.providers) {
-		for (const provider of spec.providers) {
-			if (id === provider) return true;
+		{
+			const walked1 = first(spec.providers, (provider): Returned<boolean> | undefined => {
+				if (id === provider) return returning(true);
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 	if (spec.providerPrefixes) {
-		for (const prefix of spec.providerPrefixes) {
-			if (id.startsWith(prefix)) return true;
+		{
+			const walked2 = first(spec.providerPrefixes, (prefix): Returned<boolean> | undefined => {
+				if (id.startsWith(prefix)) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 	}
 	return false;
@@ -138,10 +157,10 @@ function classifyHostClasses<K extends KnownHost>(
 ) {
 	const url: Record<K, boolean> = Object.create(null);
 	const model: Record<K, boolean> = Object.create(null);
-	for (const host in classes) {
+	each(forInKeys(classes) as K[], host => {
 		url[host] = hostMatchesUrl(baseUrl, host);
 		model[host] = url[host] || matchesProvider(provider, classes[host]);
-	}
+	});
 	return { url, model };
 }
 
@@ -153,12 +172,33 @@ export function classifyEndpointHosts(provider: string, baseUrl: string) {
 function includesAsciiCaseInsensitive(value: string, lowerNeedle: string): boolean {
 	const needleLength = lowerNeedle.length;
 	const end = value.length - needleLength;
-	for (let start = 0; start <= end; start++) {
-		let offset = 0;
-		for (; offset < needleLength; offset++) {
-			if ((value.charCodeAt(start + offset) | 0x20) !== lowerNeedle.charCodeAt(offset)) break;
+	{
+		let cursor = 0;
+		const spin2 = (start: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(start <= end)) return BREAK;
+			let offset = 0;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(offset < needleLength)) return BREAK;
+					if ((value.charCodeAt(start + offset) | 0x20) !== lowerNeedle.charCodeAt(offset)) return BREAK;
+
+					offset++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (offset === needleLength) return returning(true);
+
+			if (budget === 0) {
+				cursor = start + 1;
+				return;
+			}
+			return spin2(start + 1, budget - 1);
+		};
+		{
+			const walked3 = unfold(() => spin2(cursor, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		if (offset === needleLength) return true;
 	}
 	return false;
 }

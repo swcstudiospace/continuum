@@ -27,6 +27,15 @@ import {
 	GetUsableModelsResponseSchema,
 } from "./cursor-proto";
 import { create, fromBinary, toBinary, type MessageCodec, type ProtoMessage } from "./protobuf";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_MAX_TOKENS = 64_000;
@@ -175,14 +184,16 @@ export async function fetchCursorUsableModels(
 	// Rich variants carry `legacy_slug`; retain an otherwise-unrepresented
 	// usable row so schema drift cannot hide a model the run endpoint accepts.
 	const representedIds = new Set<string>();
-	for (const model of richModels) {
+	each(richModels, model => {
 		representedIds.add(model.id);
 		representedIds.add(model.requestModelId ?? model.id);
-		for (const routeId of Object.keys(model.cursorModelRoutes ?? {})) representedIds.add(routeId);
-	}
-	for (const model of legacyModels) {
+		each(Object.keys(model.cursorModelRoutes ?? {}), routeId => {
+			representedIds.add(routeId);
+		});
+	});
+	each(legacyModels, model => {
 		if (!representedIds.has(model.id) && !richCatalogIds.has(model.id)) richModels.push(model);
-	}
+	});
 	return richModels.sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -285,24 +296,24 @@ function normalizeCustomModelIds(customModelIds: readonly string[] | undefined):
 		return [];
 	}
 	const normalized = new Set<string>();
-	for (const value of customModelIds) {
+	each(customModelIds, value => {
 		if (typeof value !== "string") {
-			continue;
+			return;
 		}
 		const trimmed = value.trim();
 		if (!trimmed) {
-			continue;
+			return;
 		}
 		normalized.add(trimmed);
-	}
+	});
 	return [...normalized];
 }
 
 function createCursorReferenceMap(): Map<string, ModelSpec<"cursor-agent">> {
 	const references = new Map<string, ModelSpec<"cursor-agent">>();
-	for (const model of getBundledModels("cursor")) {
+	each(getBundledModels("cursor"), model => {
 		references.set(model.id, toModelSpec(model as Model<"cursor-agent">));
-	}
+	});
 	return references;
 }
 
@@ -326,24 +337,33 @@ function decodeConnectUnaryBody(payload: Uint8Array): Uint8Array | null {
 	}
 
 	let offset = 0;
-	while (offset + 5 <= payload.length) {
-		const flags = payload[offset];
-		const view = new DataView(payload.buffer, payload.byteOffset + offset, payload.byteLength - offset);
-		const messageLength = view.getUint32(1, false);
-		const frameEnd = offset + 5 + messageLength;
-		if (frameEnd > payload.length) {
-			return null;
-		}
-		const compressionFlagSet = (flags & 0b0000_0001) !== 0;
-		if (compressionFlagSet) {
-			return null;
-		}
-		const endStreamFlagSet = (flags & 0b0000_0010) !== 0;
-		if (!endStreamFlagSet) {
-			return payload.subarray(offset + 5, frameEnd);
-		}
+	{
+		const spin = (budget: number): Returned<Uint8Array | null> | Break | undefined => {
+			if (!(offset + 5 <= payload.length)) return BREAK;
+			const flags = payload[offset];
+			const view = new DataView(payload.buffer, payload.byteOffset + offset, payload.byteLength - offset);
+			const messageLength = view.getUint32(1, false);
+			const frameEnd = offset + 5 + messageLength;
+			if (frameEnd > payload.length) {
+				return returning(null);
+			}
+			const compressionFlagSet = (flags & 0b0000_0001) !== 0;
+			if (compressionFlagSet) {
+				return returning(null);
+			}
+			const endStreamFlagSet = (flags & 0b0000_0010) !== 0;
+			if (!endStreamFlagSet) {
+				return returning(payload.subarray(offset + 5, frameEnd));
+			}
 
-		offset = frameEnd;
+			offset = frameEnd;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 
 	return null;
@@ -382,13 +402,13 @@ interface NormalizedRichVariant {
 
 function collectRichCursorCatalogIds(models: readonly AvailableModelsResponse_ModelDetails[]): Set<string> {
 	const ids = new Set<string>();
-	for (const details of models) {
+	each(models, details => {
 		const baseId = details.name.trim();
 		if (baseId) ids.add(baseId);
-		for (const id of [...details.legacySlugs, ...details.idAliases]) {
+		each([...details.legacySlugs, ...details.idAliases], id => {
 			if (id.trim()) ids.add(id.trim());
-		}
-		for (const [index, variant] of details.variants.entries()) {
+		});
+		each(details.variants.entries(), ([index, variant]) => {
 			const parameters = variant.parameterValues
 				.map(parameter => ({ id: parameter.id.trim(), value: parameter.value.trim() }))
 				.filter(parameter => parameter.id.length > 0);
@@ -398,8 +418,8 @@ function collectRichCursorCatalogIds(models: readonly AvailableModelsResponse_Mo
 				variant.variantStringRepresentation?.trim() ||
 				(parameterSuffix ? `${baseId}@${parameterSuffix}` : `${baseId}@variant-${index + 1}`);
 			if (id) ids.add(id);
-		}
-	}
+		});
+	});
 	return ids;
 }
 
@@ -438,19 +458,19 @@ function cursorVariantCostMultiplier(
 	entry: NormalizedRichVariant,
 ): number {
 	let multiplier = 1;
-	for (const parameter of entry.parameters) {
+	each(entry.parameters, parameter => {
 		const selected = cursorParameterValue(details, parameter);
-		if (selected?.increasesModelCost !== true) continue;
-		for (const description of [selected.markdownTooltip, selected.definitionTooltip]) {
+		if (selected?.increasesModelCost !== true) return;
+		firstKernel([selected.markdownTooltip, selected.definitionTooltip], description => {
 			const match = description ? /\b(\d+(?:\.\d+)?)\s*[x×](?![a-z])/i.exec(description) : undefined;
-			if (!match?.[1]) continue;
+			if (!match?.[1]) return;
 			const parameterMultiplier = Number(match[1]);
 			if (Number.isFinite(parameterMultiplier) && parameterMultiplier > 0) {
 				multiplier *= parameterMultiplier;
-				break;
+				return BREAK;
 			}
-		}
-	}
+		});
+	});
 	return multiplier;
 }
 
@@ -503,9 +523,9 @@ function resolveRichCursorCardCost(
 	const entryClass = priceClass(entry.parameters);
 	const ownSlugs = [laneId, entry.id];
 	const baseSlugs = [details.name.trim()];
-	for (const variant of details.variants) {
+	each(details.variants, variant => {
 		const slug = variant.legacySlug?.trim();
-		if (!slug) continue;
+		if (!slug) return;
 		const parameters = variant.parameterValues.map(parameter => ({
 			id: parameter.id.trim(),
 			value: parameter.value.trim(),
@@ -515,18 +535,21 @@ function resolveRichCursorCardCost(
 		} else if (!parameters.some(parameter => cursorParameterValue(details, parameter)?.increasesModelCost === true)) {
 			baseSlugs.push(slug);
 		}
-	}
+	});
 	let base: TokenCost | undefined;
-	for (const slug of ownSlugs) {
-		const card = resolveCursorCardAxes(slug);
-		if (card.patch) return card.patch;
-		base ??= card.fallback;
+	{
+		const walked1 = firstKernel(ownSlugs, (slug): Returned<ModelCost | undefined> | undefined => {
+			const card = resolveCursorCardAxes(slug);
+			if (card.patch) return returning(card.patch);
+			base ??= card.fallback;
+		});
+		if (walked1) return walked1.value;
 	}
-	for (const slug of baseSlugs) {
-		if (base) break;
+	firstKernel(baseSlugs, slug => {
+		if (base) return BREAK;
 		const card = resolveCursorCardAxes(slug);
 		base = card.patch ?? card.fallback;
-	}
+	});
 	return base && scaleTokenCost(base, cursorVariantCostMultiplier(details, entry));
 }
 
@@ -564,32 +587,35 @@ function normalizeRichCursorModels(
 	defaultMaxMode: boolean | undefined,
 ): ModelSpec<"cursor-agent">[] {
 	const normalized: ModelSpec<"cursor-agent">[] = [];
-	for (const details of models) {
+	each(models, details => {
 		const baseId = details.name.trim();
-		if (!baseId || details.supportsAgent === false || details.isChatOnly === true) continue;
+		if (!baseId || details.supportsAgent === false || details.isChatOnly === true) return;
 		// OMP always sends Cursor's zero-data-retention header. Advertising a
 		// retention-required model would expose a route every invocation rejects.
-		if (details.requiresDataRetention === true) continue;
+		if (details.requiresDataRetention === true) return;
 		// AvailableModels is not filtered by GetUsableModels, so models Cursor
 		// hides from its own picker or serves only to inline Cmd-K edits stay out.
-		if (details.isHidden === true || details.onlySupportsCmdK === true) continue;
+		if (details.isHidden === true || details.onlySupportsCmdK === true) return;
 
 		const variants = normalizeRichCursorVariants(details, baseId);
-		if (variants.length === 0) continue;
+		if (variants.length === 0) return;
 		// The bare lane id belongs to Cursor's flagged default configuration, so
 		// seed axis defaults from it before falling back to first-seen values;
 		// otherwise lane names would follow the server's variant order.
 		const defaultRank = (entry: NormalizedRichVariant): number =>
 			entry.variant?.isDefaultNonMaxConfig === true ? 0 : entry.variant?.isDefaultMaxConfig === true ? 1 : 2;
 		const parameterDefaults = new Map<string, string>();
-		for (const entry of variants.toSorted((left, right) => defaultRank(left) - defaultRank(right))) {
-			for (const parameter of cursorLaneParameters(entry.parameters)) {
-				if (!parameterDefaults.has(parameter.id)) parameterDefaults.set(parameter.id, parameter.value);
-			}
-		}
+		each(
+			variants.toSorted((left, right) => defaultRank(left) - defaultRank(right)),
+			entry => {
+				each(cursorLaneParameters(entry.parameters), parameter => {
+					if (!parameterDefaults.has(parameter.id)) parameterDefaults.set(parameter.id, parameter.value);
+				});
+			},
+		);
 
 		const lanes = new Map<string, NormalizedRichVariant[]>();
-		for (const entry of variants) {
+		each(variants, entry => {
 			const dimensions = cursorLaneParameters(entry.parameters);
 			const key = JSON.stringify([dimensions, entry.variant?.isMaxMode === true]);
 			const lane = lanes.get(key);
@@ -598,12 +624,12 @@ function normalizeRichCursorModels(
 			} else {
 				lanes.set(key, [entry]);
 			}
-		}
+		});
 
 		const claimedLaneIds = new Set<string>();
-		for (const entries of lanes.values()) {
+		each(lanes.values(), entries => {
 			const first = entries[0];
-			if (!first) continue;
+			if (!first) return;
 			const dimensions = cursorLaneParameters(first.parameters);
 			const richLaneId = cursorLaneId(
 				baseId,
@@ -626,8 +652,8 @@ function normalizeRichCursorModels(
 					defaultMaxMode,
 				),
 			);
-		}
-	}
+		});
+	});
 	return normalized.sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -641,8 +667,8 @@ function normalizeRichCursorVariants(
 
 	const variants: NormalizedRichVariant[] = [];
 	const seenRoutes = new Set<string>();
-	for (const [index, variant] of details.variants.entries()) {
-		if (isRichVariantBlocked(details, variant)) continue;
+	each(details.variants.entries(), ([index, variant]) => {
+		if (isRichVariantBlocked(details, variant)) return;
 		const parameters = variant.parameterValues
 			.map(parameter => ({ id: parameter.id.trim(), value: parameter.value.trim() }))
 			.filter(parameter => parameter.id.length > 0);
@@ -652,7 +678,7 @@ function normalizeRichCursorVariants(
 			variant.variantStringRepresentation?.trim() ||
 			(parameterSuffix ? `${baseId}@${parameterSuffix}` : `${baseId}@variant-${index + 1}`);
 		const routeSignature = `${parameterSuffix}\u0000${variant.isMaxMode === true ? "max" : "standard"}`;
-		if (seenRoutes.has(routeSignature)) continue;
+		if (seenRoutes.has(routeSignature)) return;
 		seenRoutes.add(routeSignature);
 		variants.push({
 			id,
@@ -660,7 +686,7 @@ function normalizeRichCursorVariants(
 			variant,
 			effort: cursorVariantEffort(parameters),
 		});
-	}
+	});
 	return variants;
 }
 
@@ -699,30 +725,36 @@ function cursorLaneId(
 	claimed: Set<string>,
 ): string {
 	const suffixes: string[] = [];
-	for (const parameter of parameters) {
+	each(parameters, parameter => {
 		const id = slugify(parameter.id);
 		const value = slugify(parameter.value);
 		// Boolean lanes are named by their `true` side regardless of variant
 		// order: Cursor lists `composer-2.5`'s Fast variant first, and treating
 		// that as the default would hand the bare id to the Fast route.
-		if (!id || !value || parameter.value === "false") continue;
+		if (!id || !value || parameter.value === "false") return;
 		if (parameter.value === "true") {
 			suffixes.push(id);
 		} else if (parameter.value === defaults.get(parameter.id)) {
-			continue;
+			return;
 		} else if (parameter.id === "context") {
 			suffixes.push(value);
 		} else {
 			suffixes.push(`${id}-${value}`);
 		}
-	}
+	});
 	const root = [baseId, ...suffixes].join("-");
 	let candidate = root;
 	if (claimed.has(candidate)) candidate = `${root}-${isMaxMode ? "max-mode" : "standard"}`;
 	let duplicate = 2;
-	while (claimed.has(candidate)) {
-		candidate = `${root}-${duplicate}`;
-		duplicate += 1;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!claimed.has(candidate)) return BREAK;
+			candidate = `${root}-${duplicate}`;
+			duplicate += 1;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	claimed.add(candidate);
 	return candidate;
@@ -738,12 +770,15 @@ function cursorLaneId(
  */
 function reviewedCursorLaneId(entries: readonly NormalizedRichVariant[], claimed: Set<string>): string | undefined {
 	let familyId: string | undefined;
-	for (const entry of entries) {
-		const slug = entry.variant?.legacySlug?.trim();
-		const owner = slug ? reviewedVariantFamilyId("cursor", slug) : undefined;
-		if (owner === undefined) continue;
-		if (familyId !== undefined && owner !== familyId) return undefined;
-		familyId = owner;
+	{
+		const walked2 = firstKernel(entries, (entry): Returned<string | undefined> | undefined => {
+			const slug = entry.variant?.legacySlug?.trim();
+			const owner = slug ? reviewedVariantFamilyId("cursor", slug) : undefined;
+			if (owner === undefined) return;
+			if (familyId !== undefined && owner !== familyId) return returning(undefined);
+			familyId = owner;
+		});
+		if (walked2) return walked2.value;
 	}
 	if (familyId === undefined || claimed.has(familyId)) return undefined;
 	claimed.add(familyId);
@@ -779,7 +814,7 @@ function buildRichCursorLane(
 		entry.effort === undefined &&
 		entry.parameters.some(parameter => parameter.id === "thinking" && parameter.value.toLowerCase() === "true");
 	const selectedByEffort = new Map<CursorRouteEffort | "thinking" | "fixed", NormalizedRichVariant>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		const slot = entry.effort ?? (isThinkingToggle(entry) ? "thinking" : "fixed");
 		const current = selectedByEffort.get(slot);
 		if (
@@ -789,14 +824,14 @@ function buildRichCursorLane(
 		) {
 			selectedByEffort.set(slot, entry);
 		}
-	}
+	});
 	const selected = [...selectedByEffort.values()];
 	if (selected.length === 0) return [];
 
 	const routeKeys = new Map<NormalizedRichVariant, string>();
 	const usedRouteKeys = new Set<string>();
 	const routes: Record<string, CursorModelRoute> = {};
-	for (const entry of selected) {
+	each(selected, entry => {
 		let routeKey = entry.id;
 		if (usedRouteKeys.has(routeKey)) {
 			routeKey =
@@ -805,9 +840,15 @@ function buildRichCursorLane(
 		}
 		let duplicate = 2;
 		const root = routeKey;
-		while (usedRouteKeys.has(routeKey)) {
-			routeKey = `${root}#${duplicate}`;
-			duplicate += 1;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!usedRouteKeys.has(routeKey)) return BREAK;
+				routeKey = `${root}#${duplicate}`;
+				duplicate += 1;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		usedRouteKeys.add(routeKey);
 		routeKeys.set(entry, routeKey);
@@ -816,15 +857,15 @@ function buildRichCursorLane(
 			parameters: entry.parameters,
 			...(entry.variant?.isMaxMode === undefined ? undefined : { maxMode: entry.variant.isMaxMode }),
 		};
-	}
+	});
 
 	const members: ModelSpec<"cursor-agent">[] = [];
 	const routing: Partial<Record<CursorRouteEffort, string>> = {};
 	let defaultMember: string | undefined;
 	let thinkingToggleMember: ModelSpec<"cursor-agent"> | undefined;
-	for (const entry of selected) {
+	each(selected, entry => {
 		const routeKey = routeKeys.get(entry);
-		if (!routeKey) continue;
+		if (!routeKey) return;
 		const variant = entry.variant;
 		const reference =
 			references.get(entry.id) ??
@@ -909,7 +950,7 @@ function buildRichCursorLane(
 		if (entry.effort !== undefined) routing[entry.effort] = routeKey;
 		else if (isThinkingToggle(entry)) thinkingToggleMember = members.at(-1);
 		if (isProviderDefault) defaultMember = routeKey;
-	}
+	});
 	if (members.length === 0) return [];
 	// A `thinking=true` variant without an effort axis is the lane's thinking
 	// route for every effort the model supports, mirroring the bare/`-thinking`
@@ -922,11 +963,11 @@ function buildRichCursorLane(
 		const surfaceEfforts = thinkingToggleMember.thinking?.efforts.length
 			? thinkingToggleMember.thinking.efforts
 			: (resolveModelPolicy({ ...policySpec, reasoning: true, thinking: undefined }).thinking?.efforts ?? []);
-		for (const effort of surfaceEfforts) {
-			if (routing[effort] !== undefined) continue;
-			routing[effort] = thinkingToggleMember.id;
+		each(surfaceEfforts, effort => {
+			if (routing[effort] !== undefined) return;
+			routing[effort] = thinkingToggleMember!.id;
 			toggleEfforts.push(effort);
-		}
+		});
 	}
 
 	defaultMember ??= selected
@@ -1026,14 +1067,17 @@ function parseCursorContextWindow(value: string | undefined): number | undefined
 }
 
 function isRichVariantBlocked(details: AvailableModelsResponse_ModelDetails, variant: RichCursorVariant): boolean {
-	for (const parameter of variant.parameterValues) {
-		const definition = details.parameterDefinitions.find(candidate => candidate.id === parameter.id);
-		const values = [
-			...(definition?.parameterType?.booleanParameter?.values ?? []),
-			...(definition?.parameterType?.enumParameter?.values ?? []),
-		];
-		const value = values.find(candidate => candidate.value === parameter.value);
-		if (value?.blockedByAdminAllowlist === true) return true;
+	{
+		const walked3 = firstKernel(variant.parameterValues, (parameter): Returned<boolean> | undefined => {
+			const definition = details.parameterDefinitions.find(candidate => candidate.id === parameter.id);
+			const values = [
+				...(definition?.parameterType?.booleanParameter?.values ?? []),
+				...(definition?.parameterType?.enumParameter?.values ?? []),
+			];
+			const value = values.find(candidate => candidate.value === parameter.value);
+			if (value?.blockedByAdminAllowlist === true) return returning(true);
+		});
+		if (walked3) return walked3.value;
 	}
 	return false;
 }
@@ -1048,13 +1092,13 @@ function normalizeCursorModels(
 	}
 
 	const byId = new Map<string, ModelSpec<"cursor-agent">>();
-	for (const model of models) {
+	each(models, model => {
 		const normalized = normalizeCursorModel(model, baseUrlOverride, references);
 		if (!normalized) {
-			continue;
+			return;
 		}
 		byId.set(normalized.id, normalized);
-	}
+	});
 
 	return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -1149,14 +1193,17 @@ function isCursorNative1MModelId(id: string): boolean {
 
 function pickModelDisplayName(model: CursorModelDetailsValue, fallbackId: string): string {
 	const candidates = [model.displayName, model.displayNameShort, model.displayModelId, ...model.aliases, fallbackId];
-	for (const candidate of candidates) {
-		if (typeof candidate !== "string") {
-			continue;
-		}
-		const trimmed = candidate.trim();
-		if (trimmed) {
-			return trimmed;
-		}
+	{
+		const walked4 = firstKernel(candidates, (candidate): Returned<string> | undefined => {
+			if (typeof candidate !== "string") {
+				return;
+			}
+			const trimmed = candidate.trim();
+			if (trimmed) {
+				return returning(trimmed);
+			}
+		});
+		if (walked4) return walked4.value;
 	}
 	return fallbackId;
 }

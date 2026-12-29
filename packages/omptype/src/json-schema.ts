@@ -1,5 +1,15 @@
 import type { IR, PropIR } from "./ir";
 import { subschemaKind } from "./jsonschema/subschema-keywords";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface JsonSchemaOptions {
 	description?: string;
@@ -62,7 +72,7 @@ function toDraft7Subschema(value: unknown): unknown {
 
 function toDraft7(schema: JsonSchema): JsonSchema {
 	const converted: JsonSchema = {};
-	for (const [key, value] of Object.entries(schema)) {
+	each(Object.entries(schema), ([key, value]) => {
 		const kind = subschemaKind(key);
 		if (key === "$ref" && typeof value === "string") {
 			converted.$ref = value.replace("#/$defs/", "#/definitions/");
@@ -80,7 +90,7 @@ function toDraft7(schema: JsonSchema): JsonSchema {
 		} else {
 			converted[key] = value;
 		}
-	}
+	});
 	return converted;
 }
 
@@ -173,7 +183,14 @@ function emit(ir: IR, ctx: EmitCtx): JsonSchema {
 			// Register before lowering so cyclic aliases resolve to the same $ref
 			// instead of recursing forever.
 			let name = ir.name.replace(/[^\w.-]/g, "_");
-			while ([...ctx.refs.values()].includes(name)) name = `${name}_`;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (![...ctx.refs.values()].includes(name)) return BREAK;
+					name = `${name}_`;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
 			ctx.refs.set(ir.resolve, name);
 			ctx.defs.set(name, emit(ir.resolve(), ctx));
 			schema = { $ref: `#/$defs/${name}` };
@@ -248,10 +265,10 @@ function emitUnion(members: IR[], ctx: EmitCtx): JsonSchema {
 	// One `enum` branch, where the first collapsible literal stood, instead of a `const` branch per literal.
 	const anyOf: JsonSchema[] = [];
 	const collapsed = new Set<IR>(collapsible);
-	for (const member of defined) {
+	each(defined, member => {
 		if (member === collapsible[0]) anyOf.push(emitEnum(collapsible));
 		else if (!collapsed.has(member)) anyOf.push(emit(member, ctx));
-	}
+	});
 	return { anyOf };
 }
 
@@ -268,8 +285,22 @@ function emitEnum(literals: LiteralIR[]): JsonSchema {
 function homogeneousScalarType(values: unknown[]): string | undefined {
 	const first = jsonScalarType(values[0]);
 	if (first === undefined) return undefined;
-	for (let i = 1; i < values.length; i++) {
-		if (jsonScalarType(values[i]) !== first) return undefined;
+	{
+		let cursor = 1;
+		const spin2 = (i: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < values.length)) return BREAK;
+			if (jsonScalarType(values[i]) !== first) return returning(undefined);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return first;
 }
@@ -298,7 +329,7 @@ function emitObject(
 	// ArkType emits required properties first (each group in declaration
 	// order); downstream wire consumers rely on that stable ordering.
 	const ordered = [...props.filter(filled), ...props.filter(prop => !filled(prop))];
-	for (const prop of ordered) {
+	each(ordered, prop => {
 		if (typeof prop.key === "symbol") throw new TypeError("Cannot convert a symbol to a string");
 		const key = String(prop.key);
 		const propertySchema = emit(prop.val, ctx);
@@ -307,7 +338,7 @@ function emitObject(
 		}
 		properties[key] = propertySchema;
 		if (filled(prop)) required.push(key);
-	}
+	});
 	const schema: JsonSchema = { type: "object", properties };
 	if (required.length > 0) schema.required = required;
 	if (index !== undefined) schema.additionalProperties = emit(index, ctx);
@@ -321,16 +352,23 @@ function isJsonValue(value: unknown, seen = new Set<object>()): boolean {
 	if (typeof value !== "object" || seen.has(value)) return false;
 	seen.add(value);
 	if (Array.isArray(value)) {
-		for (const item of value) {
-			if (!isJsonValue(item, seen)) return false;
+		{
+			const walked1 = firstKernel(value, (item): Returned<boolean> | undefined => {
+				if (!isJsonValue(item, seen)) return returning(false);
+			});
+			if (walked1) return walked1.value;
 		}
 		seen.delete(value);
 		return true;
 	}
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== Object.prototype && prototype !== null) return false;
-	for (const key in value) {
-		if (Object.hasOwn(value, key) && !isJsonValue((value as Record<string, unknown>)[key], seen)) return false;
+	{
+		const walked2 = firstKernel(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (Object.hasOwn(value, key) && !isJsonValue((value as Record<string, unknown>)[key], seen))
+				return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	seen.delete(value);
 	return true;

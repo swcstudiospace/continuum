@@ -1,6 +1,7 @@
 import { isRecord } from "../utils";
 import type { Model } from "../types";
 import { resolveCatalogPolicy } from "./catalog-policy";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bounds a judgment model applies to image inputs. */
 export interface JudgmentImageInput {
@@ -86,11 +87,14 @@ export function resolveJudgmentImageInput(model: Model): JudgmentImageInput | un
 	}
 
 	const numeric: Partial<Record<NumericField, number>> = {};
-	for (const field of NUMERIC_FIELDS) {
-		const bound = value[field];
-		if (bound === undefined) continue;
-		if (!positiveInteger(bound)) return undefined;
-		numeric[field] = bound;
+	{
+		const walked = first(NUMERIC_FIELDS, (field): Returned<JudgmentImageInput | undefined> | undefined => {
+			const bound = value[field];
+			if (bound === undefined) return;
+			if (!positiveInteger(bound)) return returning(undefined);
+			numeric[field] = bound;
+		});
+		if (walked) return walked.value;
 	}
 	if (
 		(numeric.minPixels !== undefined && numeric.maxPixels !== undefined && numeric.minPixels > numeric.maxPixels) ||

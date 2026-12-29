@@ -7,6 +7,7 @@ import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord, parseServiceTierIds } from "../utils";
 import { CODEX_BASE_URL, isOfficialCodexApiUrl, OPENAI_HEADER_VALUES, OPENAI_HEADERS } from "../wire/codex";
 import { getCodexClientVersion } from "../wire/codex-version";
+import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const OFFICIAL_MODEL_LIST_PATHS = ["/codex/models"] as const;
 const CUSTOM_MODEL_LIST_PATHS = ["/codex/models", "/models"] as const;
@@ -134,49 +135,55 @@ export async function fetchCodexModels(options: CodexModelDiscoveryOptions): Pro
 	const headers = buildCodexHeaders(options, clientVersion);
 
 	let sawSuccessfulResponse = false;
-	for (const path of paths) {
-		if (options.signal?.aborted) {
-			return null;
-		}
-		const requestUrl = buildModelsUrl(baseUrl, path, clientVersion);
-		let response: Response;
-		try {
-			response = await fetchFn(requestUrl, {
-				method: "GET",
-				headers,
-				signal: options.signal,
-			});
-		} catch {
-			if (options.signal?.aborted) {
-				return null;
-			}
-			continue;
-		}
+	{
+		const walked = await firstAsync(
+			paths,
+			async (path): Promise<Returned<CodexModelDiscoveryResult | null> | undefined> => {
+				if (options.signal?.aborted) {
+					return returning(null);
+				}
+				const requestUrl = buildModelsUrl(baseUrl, path, clientVersion);
+				let response: Response;
+				try {
+					response = await fetchFn(requestUrl, {
+						method: "GET",
+						headers,
+						signal: options.signal,
+					});
+				} catch {
+					if (options.signal?.aborted) {
+						return returning(null);
+					}
+					return;
+				}
 
-		if (response.status === 401 || response.status === 402 || response.status === 403) {
-			return { models: [], rejectedStatus: response.status };
-		}
-		if (!response.ok) {
-			continue;
-		}
+				if (response.status === 401 || response.status === 402 || response.status === 403) {
+					return returning({ models: [], rejectedStatus: response.status });
+				}
+				if (!response.ok) {
+					return;
+				}
 
-		let payload: unknown;
-		try {
-			payload = await response.json();
-		} catch {
-			if (options.signal?.aborted) {
-				return null;
-			}
-			continue;
-		}
+				let payload: unknown;
+				try {
+					payload = await response.json();
+				} catch {
+					if (options.signal?.aborted) {
+						return returning(null);
+					}
+					return;
+				}
 
-		const models = normalizeCodexModels(payload, baseUrl, options.accountId);
-		if (models === null) {
-			continue;
-		}
-		sawSuccessfulResponse = true;
-		const etag = getResponseEtag(response.headers);
-		return etag ? { models, etag } : { models };
+				const models = normalizeCodexModels(payload, baseUrl, options.accountId);
+				if (models === null) {
+					return;
+				}
+				sawSuccessfulResponse = true;
+				const etag = getResponseEtag(response.headers);
+				return returning(etag ? { models, etag } : { models });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return sawSuccessfulResponse ? { models: [] } : null;
 }
@@ -247,12 +254,12 @@ function normalizeCodexModels(
 
 	const entries = parsedResponse.models ?? parsedResponse.data ?? [];
 	const parsedEntries: ParsedCodexModelEntry[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		const parsed = parseCodexModelEntry(entry);
 		if (parsed) {
 			parsedEntries.push(parsed);
 		}
-	}
+	});
 
 	// A worker `-wm` slug gets an extra plain-id route only when the bundled
 	// catalog ships the plain SKU (the "safe" precondition); the backend's own
@@ -268,7 +275,7 @@ function normalizeCodexModels(
 	// bundled Codex catalog, so models Codex lists ahead of it need this.
 	const referenceNames = new Map(getBundledModels("openai").map(model => [model.id, model.name]));
 	const normalized: NormalizedCodexModel[] = [];
-	for (const parsed of parsedEntries) {
+	each(parsedEntries, parsed => {
 		const canonicalSlug = plainCounterpartForWorkerSlug(parsed.slug) ?? parsed.slug;
 		normalized.push(
 			buildNormalizedCodexModel(parsed, parsed.slug, canonicalSlug, baseUrl, accountId, referenceNames),
@@ -279,7 +286,7 @@ function normalizeCodexModels(
 				buildNormalizedCodexModel(parsed, plainSlug, canonicalSlug, baseUrl, accountId, referenceNames),
 			);
 		}
-	}
+	});
 
 	normalized.sort((left, right) => {
 		if (left.priority !== right.priority) {
@@ -342,10 +349,10 @@ function parseCodexModelEntry(entry: unknown): ParsedCodexModelEntry | null {
 	let cyberPrograms: string[] | undefined;
 	if (programs !== null && typeof programs === "object" && "cyber" in programs && Array.isArray(programs.cyber)) {
 		cyberPrograms = [];
-		for (const program of programs.cyber) {
+		each(programs.cyber, program => {
 			const name = toNonEmptyString(program);
-			if (name) cyberPrograms.push(name);
-		}
+			if (name) cyberPrograms!.push(name);
+		});
 	}
 
 	// codex-rs `ModelServiceTier { id, name, description }`; only the id reaches the wire.
@@ -454,10 +461,16 @@ function parseReasoning(
 	}
 
 	let reasoning = !!defaultLevel && defaultLevel !== "none";
-	for (const level of supportedReasoningLevels) {
-		const effort = toNonEmptyString(isRecord(level) ? level.effort : level)?.toLowerCase();
-		if (effort === Effort.Persistent) return { reasoning: true, supportsPersistentThinking: true };
-		if (effort && effort !== "none") reasoning = true;
+	{
+		const walked1 = first(
+			supportedReasoningLevels,
+			(level): Returned<Pick<ParsedCodexModelEntry, "reasoning" | "supportsPersistentThinking">> | undefined => {
+				const effort = toNonEmptyString(isRecord(level) ? level.effort : level)?.toLowerCase();
+				if (effort === Effort.Persistent) return returning({ reasoning: true, supportsPersistentThinking: true });
+				if (effort && effort !== "none") reasoning = true;
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 
 	return { reasoning, supportsPersistentThinking: false };
@@ -481,12 +494,12 @@ function normalizeInputModalities(inputModalities: unknown): ("text" | "image" |
 	}
 
 	const set = new Set<"text" | "image" | "audio">();
-	for (const modality of inputModalities) {
+	each(inputModalities, modality => {
 		const normalized = toNonEmptyString(modality)?.toLowerCase();
 		if (normalized === "text" || normalized === "image" || normalized === "audio") {
 			set.add(normalized);
 		}
-	}
+	});
 
 	if (set.size === 0) {
 		return ["text", "image"];

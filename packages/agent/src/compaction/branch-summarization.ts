@@ -5,6 +5,7 @@
  * a summary of the branch being left so context isn't lost.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum";
 import type {
 	Api,
 	ApiKey,
@@ -143,24 +144,19 @@ export function collectEntriesForBranchSummary(
 	const targetPath = session.getBranch(targetId);
 
 	// targetPath is root-first, so iterate backwards to find deepest common ancestor
-	let commonAncestorId: string | null = null;
-	for (let i = targetPath.length - 1; i >= 0; i--) {
-		if (oldPath.has(targetPath[i].id)) {
-			commonAncestorId = targetPath[i].id;
-			break;
-		}
-	}
+	const commonAncestorId: string | null = targetPath.findLast(entry => oldPath.has(entry.id))?.id ?? null;
 
 	// Collect entries from old leaf back to common ancestor
 	const entries: SessionEntry[] = [];
 	let current: string | null = oldLeafId;
 
-	while (current && current !== commonAncestorId) {
+	unfold(() => {
+		if (!current || current === commonAncestorId) return true;
 		const entry = session.getEntry(current);
-		if (!entry) break;
+		if (!entry) return true;
 		entries.push(entry);
 		current = entry.parentId;
-	}
+	});
 
 	// Reverse to get chronological order
 	entries.reverse();
@@ -239,20 +235,21 @@ export function prepareBranchEntries(
 	// First pass: collect file ops from ALL entries (even if they don't fit in token budget)
 	// This ensures we capture cumulative file tracking from nested branch summaries
 	// Only extract from pi-generated summaries (fromExtension !== true), not extension-generated ones
-	for (const entry of entries) {
+	entries.forEach(entry => {
 		if (entry.type === "branch_summary" && !entry.fromExtension && entry.details) {
 			addSummaryFileOps(fileOps, entry.details as BranchSummaryDetails);
 		} else if (entry.type === "message" && entry.message.role === "toolResult") {
 			toolResults.set(entry.message.toolCallId, entry.message);
 		}
-	}
+	});
 
 	// Second pass: walk from newest to oldest, adding messages until token budget
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
+	let i = entries.length - 1;
+	unfold(() => {
+		if (i < 0) return true;
+		const entry = entries[i--];
 		const message = getBranchMessageFromEntry(entry);
-		if (!message) continue;
-
+		if (!message) return;
 		extractFileOpsFromMessage(message, fileOps, toolResults);
 
 		const tokens = estimateBranchSummaryTokens(message, tokenizer);
@@ -267,12 +264,12 @@ export function prepareBranchEntries(
 				}
 			}
 			// Stop - we've hit the budget
-			break;
+			return true;
 		}
 
 		messages.unshift(message);
 		totalTokens += tokens;
-	}
+	});
 
 	return { messages, fileOps, totalTokens };
 }

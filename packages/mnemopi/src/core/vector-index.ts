@@ -1,4 +1,5 @@
 import { vectorIndexTopK } from "@oh-my-pi/pi-natives";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ExactVectorSearchHit<TId> {
 	id: TId;
@@ -21,9 +22,12 @@ export function searchExactVectorIndex<TId>(
 	if (k === 0 || index.count === 0 || index.dimensions === 0 || query.length === 0) return [];
 
 	let queryNormSq = 0;
-	for (const value of query) {
-		if (!Number.isFinite(value)) return [];
-		queryNormSq += value * value;
+	{
+		const walked = first(query, (value): Returned<ExactVectorSearchHit<TId>[]> | undefined => {
+			if (!Number.isFinite(value)) return returning([]);
+			queryNormSq += value * value;
+		});
+		if (walked) return walked.value;
 	}
 	if (queryNormSq <= 0) return [];
 	// Native batch kernel: one N-API crossing scores every row and ranks the
@@ -33,9 +37,20 @@ export function searchExactVectorIndex<TId>(
 	// otherwise wrap (ToUint32) and return no hits.
 	const topK = vectorIndexTopK(index.matrix, index.dimensions, Float64Array.from(query), Math.min(k, index.count));
 	const hits: ExactVectorSearchHit<TId>[] = [];
-	for (let i = 0; i < topK.indices.length; i += 1) {
-		const row = topK.indices[i] ?? 0;
-		hits.push({ id: index.ids[row] as TId, score: topK.scores[i] ?? 0 });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < topK.indices.length)) return BREAK;
+			const row = topK.indices[i] ?? 0;
+			hits.push({ id: index.ids[row] as TId, score: topK.scores[i] ?? 0 });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return hits;
 }

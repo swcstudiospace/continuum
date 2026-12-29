@@ -1,6 +1,7 @@
 import { getBundledModels, isGeneratedProvider } from "../models";
 import type { Model } from "../types";
 import { resolveCatalogPolicy } from "./catalog-policy";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const bundledHosts = new Map<string, string | null>();
 
@@ -10,12 +11,12 @@ function bundledHost(provider: string): string | null {
 	if (host !== undefined) return host;
 	host = null;
 	if (isGeneratedProvider(provider)) {
-		for (const row of getBundledModels(provider)) {
+		first(getBundledModels(provider), row => {
 			try {
 				host = new URL(row.baseUrl).hostname;
-				break;
+				return BREAK;
 			} catch {}
-		}
+		});
 	}
 	bundledHosts.set(provider, host);
 	return host;

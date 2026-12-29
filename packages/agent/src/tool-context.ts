@@ -1,3 +1,4 @@
+import { each } from "@oh-my-pi/pi-continuum";
 import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
 import type { AgentMessage, AgentToolCallingOptions } from "./types";
 
@@ -53,13 +54,13 @@ export function isNonBlankContext(value: unknown): value is string {
 export function joinAdditionalContext(values: Iterable<string | undefined>): string | undefined {
 	const seen = new Set<string>();
 	const kept: string[] = [];
-	for (const value of values) {
-		if (!isNonBlankContext(value)) continue;
+	each(values, value => {
+		if (!isNonBlankContext(value)) return;
 		const key = value.trim();
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		kept.push(value);
-	}
+	});
 	return kept.length > 0 ? kept.join("\n\n") : undefined;
 }
 

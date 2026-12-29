@@ -59,6 +59,7 @@ import {
 	hasBillableCost,
 	linkOpenAIPromotionTargets,
 } from "./generated-policies";
+import { type Returned, BREAK, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const packageRoot = path.join(import.meta.dir, "..");
 
@@ -149,10 +150,10 @@ function bundledSeedRows(
 function seededProviders(precedence: "upstream" | "seed"): CompiledProvider[] {
 	const entries = providerEntries();
 	const out: CompiledProvider[] = [];
-	for (const id in entries) {
+	each(forInKeys(entries), id => {
 		const entry = entries[id];
 		if (entry.seed?.precedence === precedence) out.push(entry);
-	}
+	});
 	return out;
 }
 
@@ -168,9 +169,9 @@ export function mergePreviousSnapshotModels(
 ): ModelSpec[] {
 	const merged = [...models];
 	const fetchedKeys = new Set(models.map(model => `${model.provider}/${model.id}`));
-	for (const provider in previousModels) {
+	each(forInKeys(previousModels), provider => {
 		const providerModels = previousModels[provider];
-		for (const id in providerModels) {
+		each(forInKeys(providerModels), id => {
 			const model = toModelSpec(providerModels[id]);
 			if (
 				!fetchedKeys.has(`${model.provider}/${model.id}`) &&
@@ -183,17 +184,20 @@ export function mergePreviousSnapshotModels(
 			) {
 				merged.push(model);
 			}
-		}
-	}
+		});
+	});
 	return merged;
 }
 
 async function resolveProviderApiKey(providerId: string, catalog: CatalogDiscoveryConfig): Promise<string | undefined> {
-	for (const envVar of catalog.envVars ?? []) {
-		const value = $env[envVar as keyof typeof $env];
-		if (typeof value === "string" && value.length > 0) {
-			return value;
-		}
+	{
+		const walked = first(catalog.envVars ?? [], (envVar): Returned<string | undefined> | undefined => {
+			const value = $env[envVar as keyof typeof $env];
+			if (typeof value === "string" && value.length > 0) {
+				return returning(value);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	try {
@@ -293,24 +297,24 @@ function createGlobalModelsDevReferenceMap(modelsDevModels: readonly ModelSpec[]
 	// larger limits make the non-thinking row the cross-provider reference and
 	// its `reasoning: false` overwrites every same-id row (#18673).
 	const thinkingBaseKeys = new Set<string>();
-	for (const model of modelsDevModels) {
+	each(modelsDevModels, model => {
 		const match = NANO_GPT_THINKING_SUFFIX_RE.exec(model.id);
 		if (match && model.reasoning) {
 			thinkingBaseKeys.add(`${model.provider}/${model.id.slice(0, match.index)}`);
 		}
-	}
+	});
 	const references = new Map<string, ModelSpec>();
-	for (const row of modelsDevModels) {
+	each(modelsDevModels, row => {
 		const model =
 			!row.reasoning && thinkingBaseKeys.has(`${row.provider}/${row.id}`) ? { ...row, reasoning: true } : row;
 		const existing = references.get(model.id);
 		if (!existing) {
 			references.set(model.id, model);
-			continue;
+			return;
 		}
 		if ((model.contextWindow ?? 0) > (existing.contextWindow ?? 0)) {
 			references.set(model.id, model);
-			continue;
+			return;
 		}
 		if (
 			(model.contextWindow ?? 0) === (existing.contextWindow ?? 0) &&
@@ -318,7 +322,7 @@ function createGlobalModelsDevReferenceMap(modelsDevModels: readonly ModelSpec[]
 		) {
 			references.set(model.id, model);
 		}
-	}
+	});
 	return references;
 }
 
@@ -393,11 +397,11 @@ function applyPremiumMultiplierOverrides(models: readonly ModelSpec[]): ModelSpe
 
 function applyUmansPricingFallback(models: readonly ModelSpec[], modelsDevModels: readonly ModelSpec[]): ModelSpec[] {
 	const paygCosts = new Map<string, ModelSpec["cost"]>();
-	for (const model of modelsDevModels) {
+	each(modelsDevModels, model => {
 		if (model.provider === "umans" && hasBillableCost(model.cost)) {
 			paygCosts.set(model.id, model.cost);
 		}
-	}
+	});
 
 	// The public endpoint exposes this technical alias for Umans Flash, but
 	// stencil.so publishes pricing only for the recommended `umans-flash` id.
@@ -502,12 +506,15 @@ async function fetchCodexDiscoveryModels(): Promise<ModelSpec<"openai-codex-resp
 		const authStorage = await discoverAuthStorage();
 		try {
 			const accesses = await authStorage.oauth.accessAll("openai-codex");
-			for (const access of accesses) {
-				if (!access.ok) {
-					console.warn(`Codex account failed to resolve (${access.error}), keeping previous models.`);
-					return [];
-				}
-				accounts.push({ accessToken: access.accessToken, accountId: access.accountId });
+			{
+				const walked1 = first(accesses, (access): Returned<ModelSpec<"openai-codex-responses">[]> | undefined => {
+					if (!access.ok) {
+						console.warn(`Codex account failed to resolve (${access.error}), keeping previous models.`);
+						return returning([]);
+					}
+					accounts.push({ accessToken: access.accessToken, accountId: access.accountId });
+				});
+				if (walked1) return walked1.value;
 			}
 		} finally {
 			authStorage.close();
@@ -591,9 +598,9 @@ async function generateModels(selectedProvider?: string) {
 	// Authored seed rows (`rules/providers/<id>.kdl`) whose upstream rows win
 	// dedup. Pushed before the previous-snapshot merge so the current seed, not
 	// a stale snapshot copy, is the fallback row.
-	for (const entry of seededProviders("upstream")) {
+	each(seededProviders("upstream"), entry => {
 		allModels.push(...bundledSeedRows(entry, allModels, authoritativeCatalogProviders));
-	}
+	});
 	// Seed Fireworks "Fast" serving-path variants (`<id>-fast`). Fast routers are
 	// not enumerated by the serverless control-plane list, so discovery never
 	// surfaces them; the seed projects each base entry into a fast variant.
@@ -614,7 +621,7 @@ async function generateModels(selectedProvider?: string) {
 			})),
 	);
 	const authoritativeSpecialDiscoveryProviders = new Set<string>();
-	for (const discovery of specialDiscoveries) {
+	each(specialDiscoveries, discovery => {
 		if (discovery.models.length > 0) {
 			console.log(`Added ${discovery.models.length} models from ${discovery.label} discovery`);
 			allModels.push(...filterModelsDevCatalogRows(discovery.models));
@@ -622,14 +629,14 @@ async function generateModels(selectedProvider?: string) {
 				authoritativeSpecialDiscoveryProviders.add(discovery.providerId);
 			}
 		}
-	}
+	});
 
 	const modelsDevSnapshotExcludedProviders = new Set<string>();
-	for (const model of modelsDevModels) {
+	each(modelsDevModels, model => {
 		if (model.provider === "google-vertex") {
 			modelsDevSnapshotExcludedProviders.add(model.provider);
 		}
-	}
+	});
 	// Merge previous models.json entries as fallback for provider/model pairs not
 	// fetched dynamically. Providers covered by authoritative endpoint discovery
 	// or authoritative stencil.so sources keep that upstream list exactly, so
@@ -663,9 +670,9 @@ async function generateModels(selectedProvider?: string) {
 	// Seed rows that outrank upstream: prepended after the snapshot merge and
 	// reference fills, so dedup keeps the authored row and same-id rows from
 	// other providers never overwrite its name/capabilities.
-	for (const entry of seededProviders("seed")) {
+	each(seededProviders("seed"), entry => {
 		allModels.unshift(...bundledSeedRows(entry, allModels, authoritativeCatalogProviders));
-	}
+	});
 	allModels = applyUmansPricingFallback(allModels, modelsDevModels);
 	allModels = applyPremiumMultiplierOverrides(allModels);
 	allModels = applyCodexPricingFallback(allModels);
@@ -704,14 +711,14 @@ async function generateModels(selectedProvider?: string) {
 	// after canonical fallback so finalized context windows drive the cap.
 	applyOllamaCloudOutputCap(allModels);
 
-	for (const model of allModels) {
+	each(allModels, model => {
 		canonicalizeModelCompat(model);
-	}
+	});
 
 	// Group by provider and sort each provider's models
 	const providers: Record<string, Record<string, ModelSpec>> = {};
-	for (const model of allModels) {
-		if (DISCOVERY_ONLY_PROVIDERS.has(model.provider) || isRetiredProvider(model.provider)) continue;
+	each(allModels, model => {
+		if (DISCOVERY_ONLY_PROVIDERS.has(model.provider) || isRetiredProvider(model.provider)) return;
 		if (!providers[model.provider]) {
 			providers[model.provider] = {};
 		}
@@ -720,7 +727,7 @@ async function generateModels(selectedProvider?: string) {
 		if (!providers[model.provider][model.id]) {
 			providers[model.provider][model.id] = model;
 		}
-	}
+	});
 
 	// Sort providers alphabetically and models within each provider by ID
 	const sortObj = <V>(o: Record<string, V>): Record<string, V> => {
@@ -746,8 +753,8 @@ async function generateModels(selectedProvider?: string) {
 		: { ...prevModelsJson };
 	if (selectedProvider !== undefined) delete MODELS[selectedProvider];
 	const regenerated: Model<Api>[] = [];
-	for (const [provider, models] of Object.entries(modelSpecs)) {
-		if (selectedProvider !== undefined && provider !== selectedProvider) continue;
+	each(Object.entries(modelSpecs), ([provider, models]) => {
+		if (selectedProvider !== undefined && provider !== selectedProvider) return;
 		MODELS[provider] = Object.fromEntries(
 			Object.entries(sortObj(models)).map(([id, spec]) => {
 				const model = buildGeneratedModel(spec);
@@ -755,7 +762,7 @@ async function generateModels(selectedProvider?: string) {
 				return [id, model];
 			}),
 		);
-	}
+	});
 	// Without the catalog (fetch failed) rows keep the scores they came with rather than lose all.
 	if (modelsDevModels.length > 0) {
 		applyCatalogScores(
@@ -778,10 +785,10 @@ Model Statistics:`);
 	console.log(`  Total models: ${totalModels}`);
 	console.log(`  Reasoning-capable models: ${reasoningModels}`);
 
-	for (const [provider, models] of Object.entries(MODELS)) {
-		if (selectedProvider !== undefined && provider !== selectedProvider) continue;
+	each(Object.entries(MODELS), ([provider, models]) => {
+		if (selectedProvider !== undefined && provider !== selectedProvider) return;
 		console.log(`  ${provider}: ${Object.keys(models).length} models`);
-	}
+	});
 }
 
 function canonicalizeModelCompat(model: ModelSpec<Api>): void {
@@ -792,10 +799,10 @@ function canonicalizeModelCompat(model: ModelSpec<Api>): void {
 	}
 
 	let hasKeys = false;
-	for (const _ in model.compat) {
+	first(forInKeys(model.compat), _ => {
 		hasKeys = true;
-		break;
-	}
+		return BREAK;
+	});
 	if (!hasKeys) {
 		delete model.compat;
 	}
