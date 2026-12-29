@@ -38,13 +38,14 @@ impl State {
 }
 
 pub(super) fn aggregate_sigil(mut expr: &Expr) -> Option<Sigil> {
-	loop {
+	return omp_continuum::unfold(|| {
 		match &group_inner(expr).kind {
-			ExprKind::Variable(s, _) | ExprKind::Deref(s, _) if matches!(s, Sigil::Array | Sigil::Hash) => return Some(*s),
+			ExprKind::Variable(s, _) | ExprKind::Deref(s, _) if matches!(s, Sigil::Array | Sigil::Hash) => return Some(Some(*s)),
 			ExprKind::Declare(_, _, inner, _) => expr = inner,
-			_ => return None,
+			_ => return Some(None),
 		}
-	}
+		None
+	});
 }
 
 enum Aggregate { Array(Av), Hash(Hv) }
@@ -269,10 +270,11 @@ pub(super) fn mutate(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 	};
 	if let Some(tied) = interp.tied_array(&array) {
 		let mut operands = Vec::new();
-		for (i, e) in args.iter().skip(1).enumerate() {
+		args.iter().skip(1).enumerate().try_for_each(|(i, e)| -> PResult<()> {
 			if b == Builtin::Splice && i < 2 { operands.push(interp.eval_scalar(e)?); }
 			else { operands.extend(interp.eval_list(e)?); }
-		}
+			Ok(())
+		})?;
 		let method = match b {
 			Builtin::Push => "PUSH", Builtin::Pop => "POP", Builtin::Shift => "SHIFT",
 			Builtin::Unshift => "UNSHIFT", Builtin::Splice => "SPLICE",
@@ -296,9 +298,10 @@ pub(super) fn mutate(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -
 		(0, None, args.get(1..).unwrap_or_default())
 	};
 	let mut replace = Vec::new();
-	for e in replacement {
+	IntoIterator::into_iter(replacement).try_for_each(|e| -> PResult<()> {
 		replace.extend(interp.eval_list(e)?.into_iter().map(new_sv));
-	}
+		Ok(())
+	})?;
 	if readonly_array(interp, &array) && (b != Builtin::Push || !replace.is_empty()) {
 		return Err(interp.die_msg("Modification of a read-only value attempted"));
 	}
@@ -374,28 +377,31 @@ pub(in crate::perl) fn reverse_in_place(interp: &mut Interp<'_>, a: &Av, cx: Cx)
 	if readonly_array(interp, a) { return Err(interp.die_msg("Modification of a read-only value attempted")); }
 	let len = interp.array_len(a)?;
 	if let Some(tied) = interp.tied_array(a) {
-		for left in 0..len / 2 {
+		(0..len / 2).try_for_each(|left| -> PResult<()> {
 			let right = len - 1 - left;
 			let mut slots = [None, None];
-			for (i, index) in [left, right].into_iter().enumerate() {
+			[left, right].into_iter().enumerate().try_for_each(|(i, index)| -> PResult<()> {
 				let exists = interp.call_method(tied.clone(), "EXISTS", vec![size(index)], Cx::Scalar)?.scalar();
 				if interp.truthy(&exists)? {
 					slots[i] = interp.array_cell(a, index as i64, false)?;
 				}
-			}
+				Ok(())
+			})?;
 			let [left_sv, right_sv] = slots;
 			let lv = left_sv.map(|sv| interp.read_sv(&sv)).transpose()?;
 			let rv = right_sv.map(|sv| interp.read_sv(&sv)).transpose()?;
 			let mut found = [lv.is_some(), rv.is_some()].into_iter();
-			for (index, value) in [(left, rv), (right, lv)] {
+			IntoIterator::into_iter([(left, rv), (right, lv)]).try_for_each(|(index, value)| -> PResult<()> {
 				let existed = found.next().unwrap_or(false);
 				if let Some(v) = value {
 					interp.call_method(tied.clone(), "STORE", vec![size(index), v], Cx::Void)?;
 				} else if existed {
 					interp.call_method(tied.clone(), "DELETE", vec![size(index)], Cx::Void)?;
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 	} else {
 		a.elems_mut().reverse();
 	}

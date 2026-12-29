@@ -19,10 +19,10 @@ pub(super) fn load(i: &mut Interp<'_>, package: &str) -> PResult<()> {
 			("weaken", weaken), ("unweaken", unweaken), ("isweak", isweak), ("openhandle", openhandle),
 			("isvstring", false_value), ("tainted", false_value), ("set_prototype", set_prototype)];
 		export(i, package, &[], &defs.iter().map(|(s, _)| *s).collect::<Vec<_>>());
-		for &(name, f) in defs {
+		IntoIterator::into_iter(defs).for_each(|&(name, f)| {
 			let prototype = match name { "dualvar" => "$$", "set_prototype" => "&$", _ => "$" };
 			i.define_native_proto(&format!("{package}::{name}"), f, prototype);
-		}
+		});
 		return Ok(());
 	}
 	let defs: &[(&str, NativeFn, &str)] = &[
@@ -35,7 +35,7 @@ pub(super) fn load(i: &mut Interp<'_>, package: &str) -> PResult<()> {
 		("pairmap", pairmap, "&@"), ("pairgrep", pairgrep, "&@"), ("pairfirst", pairfirst, "&@"),
 	];
 	export(i, package, &[], &defs.iter().map(|(s, _, _)| *s).collect::<Vec<_>>());
-	for &(name, f, prototype) in defs { i.define_native_proto(&format!("{package}::{name}"), f, prototype); }
+	IntoIterator::into_iter(defs).for_each(|&(name, f, prototype)| { i.define_native_proto(&format!("{package}::{name}"), f, prototype); });
 	define(i, "List::Util::_Pair", &[("key", pair_key), ("value", pair_value)]);
 	Ok(())
 }
@@ -114,18 +114,21 @@ fn callback(i: &mut Interp<'_>, a: &[Sv], op: &str) -> PResult<Cv> {
 }
 fn predicate(i: &mut Interp<'_>, a: &[Sv], mode: Predicate, op: &str) -> PResult<Ret> {
 	let cv = callback(i, a, op)?;
-	for sv in a.iter().skip(1) {
-		if i.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.iter().skip(1), |sv| -> PResult<std::ops::ControlFlow<_>> {
+		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let check = i.with_topic(sv.clone(), |i| i.call_sub(&cv, vec![], Cx::Scalar))?.scalar();
 		let yes = i.truthy(&check)?;
 		match mode {
-			Predicate::First if yes => return Ok(Ret::One(value(sv))),
-			Predicate::All if !yes => return Ok(boolean(false)),
-			Predicate::Any if yes => return Ok(boolean(true)),
-			Predicate::None if yes => return Ok(boolean(false)),
-			Predicate::NotAll if !yes => return Ok(boolean(true)),
+			Predicate::First if yes => return Ok(std::ops::ControlFlow::Break(Ok(Ret::One(value(sv))))),
+			Predicate::All if !yes => return Ok(std::ops::ControlFlow::Break(Ok(boolean(false)))),
+			Predicate::Any if yes => return Ok(std::ops::ControlFlow::Break(Ok(boolean(true)))),
+			Predicate::None if yes => return Ok(std::ops::ControlFlow::Break(Ok(boolean(false)))),
+			Predicate::NotAll if !yes => return Ok(std::ops::ControlFlow::Break(Ok(boolean(true)))),
 			_ => {}
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(match mode { Predicate::First => Ret::empty(), _ => boolean(matches!(mode, Predicate::All | Predicate::None)) })
 }
@@ -155,11 +158,14 @@ fn fold(i: &mut Interp<'_>, a: &[Sv], reductions: bool, cx: Cx) -> PResult<Ret> 
 	let keep_all = reductions && cx == Cx::List;
 	let mut out = if keep_all { vec![value(first)] } else { Vec::new() };
 	let globs = pair_globs(i);
-	for next in a.iter().skip(2) {
-		if i.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.iter().skip(2), |next| -> PResult<std::ops::ControlFlow<_>> {
+		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let v = with_ab(i, &globs, accumulator.clone(), next.clone(), |i| i.call_sub(&cv, vec![], Cx::Scalar))?.scalar();
 		if keep_all { out.push(v.clone()); }
 		accumulator.set(v);
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(if keep_all { Ret::Many(out) } else { Ret::One(value(&accumulator)) })
 }
@@ -169,19 +175,21 @@ fn extreme(i: &mut Interp<'_>, a: &[Sv], max: bool, string: bool) -> PResult<Ret
 	let mut best = value(first);
 	if string {
 		let mut key = stringify_entry(i, &best)?;
-		for sv in a.iter().skip(1) {
+		a.iter().skip(1).try_for_each(|sv| -> PResult<()> {
 			let candidate = value(sv);
 			let new = stringify_entry(i, &candidate)?;
 			if if max { new > key } else { new < key } { key = new; best = candidate; }
-		}
+			Ok(())
+		})?;
 	} else {
 		let mut key = numify_entry(i, &best)?;
-		for sv in a.iter().skip(1) {
+		a.iter().skip(1).try_for_each(|sv| -> PResult<()> {
 			let candidate = value(sv);
 			let n = numify_entry(i, &candidate)?;
 			let smaller = ops::num_cmp(n, key) == Some(Ordering::Less);
 			if (max && !smaller) || (!max && smaller) { key = n; best = candidate; }
-		}
+			Ok(())
+		})?;
 	}
 	Ok(Ret::One(best))
 }
@@ -191,13 +199,15 @@ fn minstr(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { extreme(i, &a
 fn maxstr(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { extreme(i, &a, true, true) }
 fn sum(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { if a.is_empty() { Ok(Ret::empty()) } else { sum0(i, a, Cx::Scalar) } }
 fn sum0(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	let mut acc = Num::Int(0);
-	for sv in a { acc = ops::add(acc, numify_entry(i, &value(&sv))?); }
+	let acc = a.into_iter().try_fold(Num::Int(0), |acc, sv| -> PResult<Num> {
+		Ok(ops::add(acc, numify_entry(i, &value(&sv))?))
+	})?;
 	Ok(Ret::One(acc.into_value()))
 }
 fn product(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	let mut acc = Num::Int(1);
-	for sv in a { acc = ops::mul(acc, numify_entry(i, &value(&sv))?); }
+	let acc = a.into_iter().try_fold(Num::Int(1), |acc, sv| -> PResult<Num> {
+		Ok(ops::mul(acc, numify_entry(i, &value(&sv))?))
+	})?;
 	Ok(Ret::One(acc.into_value()))
 }
 fn values_ret(mut a: impl DoubleEndedIterator<Item = Value>, cx: Cx) -> Ret {
@@ -229,10 +239,11 @@ fn shuffled(i: &mut Interp<'_>, a: &mut [Sv], n: usize, cx: Cx) -> PResult<Ret> 
 	let r = i.sv("List::Util::RAND");
 	let cv = match r.get() { Value::Ref(Ref::Code(cv)) => Some(cv), _ => None };
 	let start = a.len() - n;
-	for index in (start.max(1)..a.len()).rev() {
+	(start.max(1)..a.len()).rev().try_for_each(|index| -> PResult<()> {
 		let pick = (random(i, cv.as_ref())? * ((index + 1) as f64)) as usize;
 		a.swap(index, pick.min(index));
-	}
+		Ok(())
+	})?;
 	Ok(values_ret(a[start..].iter().map(value), cx))
 }
 
@@ -252,7 +263,7 @@ fn number_key(n: Num) -> UniqueKey {
 fn unique(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx, mode: Unique) -> PResult<Ret> {
 	let mut seen = HashSet::with_capacity(a.len());
 	let mut out = Vec::new();
-	for sv in a {
+	IntoIterator::into_iter(a).try_for_each(|sv| -> PResult<()> {
 		let mut v = value(&sv);
 		let key = match mode {
 			Unique::Any if v.is_undef() => UniqueKey::Undef,
@@ -273,7 +284,8 @@ fn unique(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx, mode: Unique) -> PResult<Ret> 
 			}
 		};
 		if seen.insert(key) && cx == Cx::List { out.push(v); }
-	}
+		Ok(())
+	})?;
 	Ok(if cx == Cx::List { Ret::Many(out) } else { Ret::One(Value::Int(seen.len() as i64)) })
 }
 fn uniq(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> { unique(i, a, cx, Unique::Any) }
@@ -305,12 +317,15 @@ fn pair_key(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { Ok(Ret::One
 fn pair_value(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { Ok(Ret::One(get_pair(i, &a, 1)?)) }
 fn unpairs(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let mut out = Vec::with_capacity(if cx == Cx::List { 2 * a.len() } else { 0 });
-	for sv in &a {
-		let Value::Ref(Ref::Array(pair)) = value(sv) else { return Err(i.die_msg("Not an ARRAY reference")); };
+	if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(&a).try_for_each(|sv| {
+		let Value::Ref(Ref::Array(pair)) = value(sv) else { return std::ops::ControlFlow::Break(()); };
 		if cx == Cx::List {
 			let elems = pair.elems();
 			out.extend([arg(&elems, 0), arg(&elems, 1)]);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return Err(i.die_msg("Not an ARRAY reference"));
 	}
 	Ok(if cx == Cx::List { Ret::Many(out) } else { Ret::One(Value::Int(a.len() as i64)) })
 }
@@ -323,8 +338,8 @@ fn pair_call(i: &mut Interp<'_>, a: &[Sv], cx: Cx, op: PairCall, name: &str) -> 
 	let mut out = Vec::new();
 	let mut count = 0_usize;
 	let globs = pair_globs(i);
-	for p in a.chunks(2) {
-		if i.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.chunks(2), |p| -> PResult<std::ops::ControlFlow<_>> {
+		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let first = p[0].clone();
 		let second = p.get(1).cloned().unwrap_or_else(|| new_sv(Value::Undef));
 		let context = if op == PairCall::Map { Cx::List } else { Cx::Scalar };
@@ -334,10 +349,13 @@ fn pair_call(i: &mut Interp<'_>, a: &[Sv], cx: Cx, op: PairCall, name: &str) -> 
 			count += elements.len();
 			if cx == Cx::List { out.extend(elements); }
 		} else if i.truthy(&got.scalar())? {
-			if op == PairCall::First { return Ok(if cx == Cx::List { Ret::Many(vec![value(&first), value(&second)]) } else { boolean(true) }); }
+			if op == PairCall::First { return Ok(std::ops::ControlFlow::Break(Ok(if cx == Cx::List { Ret::Many(vec![value(&first), value(&second)]) } else { boolean(true) }))); }
 			count += 1;
 			if cx == Cx::List { out.extend([value(&first), value(&second)]); }
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(if cx == Cx::List { Ret::Many(out) } else if op == PairCall::First { boolean(false) } else { Ret::One(Value::Int(count as i64)) })
 }

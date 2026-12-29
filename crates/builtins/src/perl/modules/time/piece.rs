@@ -28,7 +28,7 @@ pub(super) fn load_seconds(interp: &mut Interp<'_>) {
 		("subtract", seconds_subtract), ("compare", seconds_compare), ("add_to", add_to), ("subtract_from", subtract_from)]);
 	interp.define_native_proto("Time::Seconds::cs_sec", cs_sec, "");
 	interp.define_native_proto("Time::Seconds::cs_mon", cs_mon, "");
-	for &(name, value) in CONSTANTS { constant(interp, &format!("{SECONDS}::{name}"), Value::Int(value)); }
+	IntoIterator::into_iter(CONSTANTS).for_each(|&(name, value)| { constant(interp, &format!("{SECONDS}::{name}"), Value::Int(value)); });
 	let defaults = CONSTANTS.iter().map(|x| x.0).collect::<Vec<_>>();
 	export(interp, SECONDS, &defaults, &["cs_sec", "cs_mon"]);
 	overloads(interp, SECONDS, &[("\"\"", "seconds"), ("0+", "seconds"), ("+", "add"), ("-", "subtract"),
@@ -52,15 +52,15 @@ pub(super) fn load_piece(interp: &mut Interp<'_>) -> PResult<()> {
 		("use_locale", use_locale), ("c_sec", sec), ("c_min", min), ("c_hour", hour), ("c_mday", mday),
 		("c_mon", raw_mon), ("c_year", raw_year), ("c_wday", raw_wday), ("c_yday", yday), ("c_isdst", isdst),
 		("c_epoch", c_epoch), ("c_islocal", c_islocal)]);
-	for (as_name, name) in [("date", "ymd"), ("time", "hms"), ("epoch", "c_epoch"), ("sec", "c_sec"),
+	IntoIterator::into_iter([("date", "ymd"), ("time", "hms"), ("epoch", "c_epoch"), ("sec", "c_sec"),
 		("second", "c_sec"), ("min", "c_min"), ("minute", "c_min"), ("hour", "c_hour"), ("mday", "c_mday"),
 		("month", "monname"), ("yday", "c_yday"), ("isdst", "c_isdst"), ("_mon", "c_mon"), ("_year", "c_year"),
 		("_wday", "c_wday"), ("day_of_month", "c_mday"), ("day_of_week", "wday"), ("day_of_year", "c_yday"),
-		("daylight_savings", "c_isdst")] {
+		("daylight_savings", "c_isdst")]).for_each(|(as_name, name)| {
 		alias(interp, &format!("{PIECE}::{name}"), &format!("{PIECE}::{as_name}"), b'&');
-	}
-	for &(name, _) in CONSTANTS { alias(interp, &format!("{SECONDS}::{name}"), &format!("{PIECE}::{name}"), b'&'); }
-	for name in ["timegm", "timelocal"] { alias(interp, &format!("Time::Local::{name}"), &format!("{PIECE}::{name}"), b'&'); }
+	});
+	IntoIterator::into_iter(CONSTANTS).for_each(|&(name, _)| { alias(interp, &format!("{SECONDS}::{name}"), &format!("{PIECE}::{name}"), b'&'); });
+	IntoIterator::into_iter(["timegm", "timelocal"]).for_each(|name| { alias(interp, &format!("Time::Local::{name}"), &format!("{PIECE}::{name}"), b'&'); });
 	interp.sv(DATE_SEP).set(Value::str("-"));
 	interp.sv(TIME_SEP).set(Value::str(":"));
 	export(interp, PIECE, &["localtime", "gmtime"], &[]);
@@ -70,25 +70,26 @@ pub(super) fn load_piece(interp: &mut Interp<'_>) -> PResult<()> {
 }
 
 fn overloads(interp: &mut Interp<'_>, pkg: &str, overloads: &[(&str, &str)]) {
-	for &(op, name) in overloads {
+	IntoIterator::into_iter(overloads).for_each(|&(op, name)| {
 		let cv = interp.glob(&format!("{pkg}::{name}")).code.borrow().clone();
 		if let Some(cv) = cv { interp.set_overload(pkg, op, Value::Ref(Ref::Code(cv))); }
-	}
+	});
 	interp.set_overload(pkg, "fallback", Value::Int(1));
 }
 fn one(v: Value) -> PResult<Ret> { Ok(Ret::One(v)) }
 
 fn piece_import(interp: &mut Interp<'_>, mut a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let mut override_at = None;
-	for (idx, sv) in a.iter().enumerate().skip(1) {
+	let _ = omp_continuum::try_each(a.iter().enumerate().skip(1), |(idx, sv)| -> PResult<std::ops::ControlFlow<_>> {
 		if interp.read_sv(sv)?.to_pstr().bytes == b":override" {
 			override_at = Some(idx);
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if let Some(idx) = override_at {
 		a.remove(idx);
-		for name in ["localtime", "gmtime"] { alias(interp, &format!("{PIECE}::{name}"), &format!("CORE::GLOBAL::{name}"), b'&'); }
+		IntoIterator::into_iter(["localtime", "gmtime"]).for_each(|name| { alias(interp, &format!("{PIECE}::{name}"), &format!("CORE::GLOBAL::{name}"), b'&'); });
 	}
 	crate::perl::modules::exporter::import(interp, a, cx)
 }
@@ -133,7 +134,7 @@ fn pretty(_: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut result = String::new();
 	if n < 0.0 { result.push_str("minus "); }
 	let mut shown = false;
-	for (label, scale) in [("day", 86400), ("hour", 3600), ("minute", 60), ("second", 1)] {
+	IntoIterator::into_iter([("day", 86400), ("hour", 3600), ("minute", 60), ("second", 1)]).for_each(|(label, scale)| {
 		let unit = left / scale;
 		left %= scale;
 		if unit > 0 || shown || scale == 1 {
@@ -142,7 +143,7 @@ fn pretty(_: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			let _ = write!(result, "{unit} {label}{}", if unit == 1 { "" } else { "s" });
 			shown = true;
 		}
-	}
+	});
 	one(Value::str(&result))
 }
 fn seconds_op(interp: &mut Interp<'_>, a: &[Sv], subtract: bool, change: bool) -> PResult<Ret> {
@@ -276,19 +277,19 @@ fn time_separator(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { separ
 fn date_string(a: &[Sv], sep: &PStr, order: [usize; 3]) -> PStr {
 	let values = [numeric(a, 5).saturating_add(1900), numeric(a, 4).saturating_add(1), numeric(a, 3)];
 	let mut out = PStr::default();
-	for (pos, idx) in order.into_iter().enumerate() {
+	order.into_iter().enumerate().for_each(|(pos, idx)| {
 		if pos != 0 { out.push(sep); }
 		let width = if idx == 0 { 4 } else { 2 };
 		out.push_bytes(format!("{:0width$}", values[idx]).as_bytes());
-	}
+	});
 	out
 }
 fn time_string(a: &[Sv], sep: &PStr) -> PStr {
 	let mut out = PStr::default();
-	for (i, field) in [2, 1, 0].into_iter().enumerate() {
+	[2, 1, 0].into_iter().enumerate().for_each(|(i, field)| {
 		if i != 0 { out.push(sep); }
 		out.push_bytes(format!("{:02}", numeric(a, field)).as_bytes());
-	}
+	});
 	out
 }
 fn ymd(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { one(Value::Str(date_string(&a, &separator(i, &a, DATE_SEP), [0, 1, 2]))) }

@@ -15,9 +15,9 @@ pub(super) fn load(i: &mut Interp<'_>, module: &str) -> PResult<()> {
 	define(i, module, &[("croak", croak), ("carp", carp), ("confess", confess), ("cluck", cluck),
 		("longmess", longmess), ("shortmess", shortmess), ("verbose", verbose)]);
 	i.define_native("Carp::import", import);
-	for (name, n) in [("CarpLevel", 0), ("Verbose", 0), ("MaxArgLen", 64), ("MaxArgNums", 8), ("MaxEvalLen", 0)] {
+	IntoIterator::into_iter([("CarpLevel", 0), ("Verbose", 0), ("MaxArgLen", 64), ("MaxArgNums", 8), ("MaxEvalLen", 0)]).for_each(|(name, n)| {
 		i.sv(&format!("Carp::{name}")).set(Value::Int(n));
-	}
+	});
 	i.hv("Carp::CarpInternal").entries_mut().insert(HKey::new(&PStr::from_bytes(b"Carp")), new_sv(Value::Int(1)));
 	Ok(())
 }
@@ -58,41 +58,47 @@ fn message(i: &mut Interp<'_>, args: &[Sv], long: bool) -> PResult<Value> {
 	let first = arg(args, 0);
 	if matches!(first, Value::Ref(_)) { return Ok(first); }
 	let mut msg = PStr::default();
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> PResult<()> {
 		let value = arg.get();
 		msg.push(&i.stringify(&value)?);
-	}
+		Ok(())
+	})?;
 	let location = i.location();
 	let skip = number(i, "CarpLevel");
 	let long = long || number(i, "Verbose") != 0;
 	let mut frames = Vec::new();
-	for depth in 0..1024 {
-		let Some(frame) = i.caller_frame(depth) else { break; };
+	let _ = (0..1024).try_for_each(|depth| {
+		let Some(frame) = i.caller_frame(depth) else { return std::ops::ControlFlow::Break(()); };
 		frames.push(frame);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let package = i.package();
 	if !long {
 		let mut previous = package.clone();
 		let mut remaining = skip;
-		for frame in &frames {
+		if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(&frames).try_for_each(|frame| {
 			if !is_eval(frame) && !internal(i, "Internal", &frame.package)
 				&& !internal(i, "CarpInternal", &previous) && !trusted(i, &previous, &frame.package)
 			{
 				if remaining == 0 {
 					msg.push_bytes(format!(" at {} line {}.\n", frame.file, frame.line).as_bytes());
-					return Ok(Value::Str(msg));
+					return std::ops::ControlFlow::Break(());
 				}
 				remaining -= 1;
 			}
 			previous = frame.package.clone();
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Ok(Value::Str(msg));
 		}
 	}
 	let mut start = 0_usize;
 	if skip_inside(i, &package) {
-		for frame in &frames {
+		let _ = IntoIterator::into_iter(&frames).try_for_each(|frame| {
 			start += 1;
-			if !skip_inside(i, &frame.package) { break; }
-		}
+			if !skip_inside(i, &frame.package) { return std::ops::ControlFlow::Break(()); }
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 	let start = start.saturating_add(skip).min(frames.len());
 	let (file, line) = start.checked_sub(1).and_then(|n| frames.get(n)).map_or((&location.file, location.line), |fr| (&fr.file, fr.line));
@@ -100,7 +106,7 @@ fn message(i: &mut Interp<'_>, args: &[Sv], long: bool) -> PResult<Value> {
 	let max_len = number(i, "MaxArgLen");
 	let max_nums = number(i, "MaxArgNums");
 	let max_eval = number(i, "MaxEvalLen");
-	for frame in frames.iter().skip(start) {
+	frames.iter().skip(start).try_for_each(|frame| -> PResult<()> {
 		let call = if is_eval(frame) {
 			if let Some(code) = &frame.eval_text {
 				format!("{} {}", if frame.is_require { "require" } else { "eval" }, quote(code, max_eval))
@@ -109,16 +115,18 @@ fn message(i: &mut Interp<'_>, args: &[Sv], long: bool) -> PResult<Value> {
 			let name = frame.sub.as_deref().unwrap_or("__ANON__");
 			let mut args = String::new();
 			if let Some(values) = &frame.args {
-				for (index, value) in values.iter().enumerate() {
+				let _ = omp_continuum::try_each(values.iter().enumerate(), |(index, value)| -> PResult<std::ops::ControlFlow<_>> {
 					if index != 0 { args.push_str(", "); }
-					if max_nums != 0 && index >= max_nums { args.push_str("..."); break; }
+					if max_nums != 0 && index >= max_nums { args.push_str("..."); return Ok(std::ops::ControlFlow::Break(())); }
 					args.push_str(&format_arg(i, value, max_len)?);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			}
 			format!("{name}({args})")
 		};
 		msg.push_bytes(format!("\t{call} called at {} line {}\n", frame.file, frame.line).as_bytes());
-	}
+		Ok(())
+	})?;
 	Ok(Value::Str(msg))
 }
 fn is_eval(frame: &Frame) -> bool { frame.sub.as_deref() == Some("(eval)") }
@@ -132,12 +140,18 @@ fn trusted(i: &mut Interp<'_>, class: &str, caller: &str) -> bool {
 fn trust_reaches(i: &mut Interp<'_>, class: &str, caller: &str) -> bool {
 	let mut work = vec![class.to_owned()];
 	let mut checked = HashSet::new();
-	while let Some(name) = work.pop() {
-		if name == caller { return true; }
-		if !checked.insert(name.clone()) { continue; }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match work.pop() {
+		Some(name) => {
+		if name == caller { return Some(std::ops::ControlFlow::Break(true)); }
+		if !checked.insert(name.clone()) { return None; }
 		let not = i.av(&format!("{name}::CARP_NOT"));
 		let bases = if not.elems().is_empty() { i.av(&format!("{name}::ISA")) } else { not };
 		work.extend(bases.elems().iter().map(|v| v.get().to_pstr().to_string_lossy().into_owned()));
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -162,13 +176,16 @@ fn format_arg(i: &mut Interp<'_>, value: &Value, limit: usize) -> PResult<String
 }
 fn quote(s: &PStr, limit: usize) -> String {
 	let mut out = String::from("\"");
-	for (n, cp) in s.chars().enumerate() {
-		if limit != 0 && n >= limit { out.push_str("\"..."); return out; }
+	if let std::ops::ControlFlow::Break(()) = s.chars().enumerate().try_for_each(|(n, cp)| {
+		if limit != 0 && n >= limit { out.push_str("\"..."); return std::ops::ControlFlow::Break(()); }
 		match cp {
 			0x22 => out.push_str("\\\""), 0x5c => out.push_str("\\\\"),
 			0x20..=0x7e => out.push(cp as u8 as char),
 			_ => { let _ = write!(out, "\\x{{{cp:x}}}"); }
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return out;
 	}
 	out.push('"');
 	out

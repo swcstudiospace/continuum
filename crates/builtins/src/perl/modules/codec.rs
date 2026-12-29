@@ -24,11 +24,11 @@ use digest_state::State;
 pub(super) fn load(i: &mut Interp<'_>, module: &str) -> PResult<()> {
 	match module {
 		"MIME::Base64" => {
-			for (name, f, proto) in [
+			IntoIterator::into_iter([
 				("encode_base64", b64_encode as crate::perl::interp::NativeFn, "$;$"), ("decode_base64", b64_decode, "$"),
 				("encode_base64url", b64_url_encode, "$"), ("decode_base64url", b64_url_decode, "$"),
 				("encoded_base64_length", b64_encoded_length, "$;$"), ("decoded_base64_length", b64_decoded_length, "$"),
-			] { i.define_native_proto(&format!("{module}::{name}"), f, proto); }
+			]).for_each(|(name, f, proto)| { i.define_native_proto(&format!("{module}::{name}"), f, proto); });
 			export(i, module, &["encode_base64", "decode_base64"], &[
 				"encode_base64url", "decode_base64url", "encoded_base64_length", "decoded_base64_length",
 			]);
@@ -63,11 +63,12 @@ fn b64_encode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	if eol.is_empty() { return Ok(bytes_result(STANDARD.encode(src).into_bytes())); }
 	let mut result = PStr::default();
 	let mut line = [0u8; 76];
-	for chunk in src.chunks(57) {
+	src.chunks(57).try_for_each(|chunk| -> PResult<()> {
 		let len = STANDARD.encode_slice(chunk, &mut line).map_err(|e| i.die_msg(e.to_string()))?;
 		result.bytes.extend_from_slice(&line[..len]);
 		result.push(&eol);
-	}
+		Ok(())
+	})?;
 	Ok(Ret::One(Value::Str(result)))
 }
 fn b64_url_encode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -87,11 +88,11 @@ fn b64_decode_inner(i: &mut Interp<'_>, args: Vec<Sv>, url: bool) -> PResult<Ret
 	let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
 	let mut count = 0;
 	let mut acc = 0u32;
-	for v in sextets(&bytes, url) {
+	IntoIterator::into_iter(sextets(&bytes, url)).for_each(|v| {
 		acc = (acc << 6) | u32::from(v);
 		count += 6;
 		if count >= 8 { count -= 8; out.push((acc >> count) as u8); }
-	}
+	});
 	Ok(bytes_result(out))
 }
 fn b64_decode(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { b64_decode_inner(i, a, false) }
@@ -118,12 +119,15 @@ fn qp_encode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut out = PStr::default();
 	let mut line_len = 0;
 	let mut rest = bytes.as_ref();
-	while !rest.is_empty() {
+	omp_continuum::unfold(|| {
+		if !(!rest.is_empty()) {
+			return Some(());
+		}
 		let end = if binary { rest.len() } else { memchr::memchr(b'\n', rest).unwrap_or(rest.len()) };
 		let (line, suffix) = rest.split_at(end);
 		let hard = !suffix.is_empty();
 		let trimmed = line.iter().rposition(|&b| !matches!(b, b' ' | b'\t')).map_or(0, |n| n + 1);
-		for (n, &b) in line.iter().enumerate() {
+		line.iter().enumerate().for_each(|(n, &b)| {
 			let quoted = !matches!(b, b'!'..=b'<' | b'>'..=b'~') && !(matches!(b, b'\t' | b' ') && n < trimmed);
 			let width = if quoted { 3 } else { 1 };
 			let limit = if hard && n + 1 == line.len() { 76 } else { 75 };
@@ -135,10 +139,11 @@ fn qp_encode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			if quoted { out.bytes.extend_from_slice(&[b'=', HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]); }
 			else { out.bytes.push(b); }
 			line_len += width;
-		}
+		});
 		if hard { out.push(&sep); line_len = 0; rest = &suffix[1..]; }
 		else { rest = suffix; }
-	}
+		None
+	});
 	if wrapping && line_len != 0 { out.bytes.push(b'='); out.push(&sep); }
 	Ok(Ret::One(Value::Str(out)))
 }
@@ -147,7 +152,10 @@ fn qp_decode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let bytes = byte_view(&s).ok_or_else(|| width(i, "subroutine entry"))?;
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut rest = bytes.as_ref();
-	while !rest.is_empty() {
+	omp_continuum::unfold(|| {
+		if !(!rest.is_empty()) {
+			return Some(());
+		}
 		let n = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
 		let (mut line, suffix) = rest.split_at(n);
 		let has_nl = !suffix.is_empty();
@@ -158,16 +166,21 @@ fn qp_decode(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		}
 		let soft = has_nl && line.ends_with(b"=");
 		if soft { line = &line[..line.len() - 1]; }
-		while let Some((&b, tail)) = line.split_first() {
+		omp_continuum::unfold(|| match line.split_first() {
+			Some((&b, tail)) => {
 			if b == b'=' && let Some(&[h, l]) = tail.first_chunk::<2>()
 				&& let (Some(h), Some(l)) = (char::from(h).to_digit(16), char::from(l).to_digit(16)) {
-				out.push(((h << 4) | l) as u8); line = &tail[2..]; continue;
+				out.push(((h << 4) | l) as u8); line = &tail[2..]; return None;
 			}
 			out.push(b); line = tail;
+			None
 		}
+			_ => Some(()),
+		});
 		if has_nl && !soft { out.push(b'\n'); }
 		rest = if has_nl { &suffix[1..] } else { suffix };
-	}
+		None
+	});
 	Ok(bytes_result(out))
 }
 
@@ -196,7 +209,7 @@ fn result(bytes: &[u8], encoding: Output) -> Ret {
 		Output::Hex => {
 			const DIGITS: &[u8; 16] = b"0123456789abcdef";
 			let mut out = Vec::with_capacity(bytes.len() * 2);
-			for &b in bytes { out.extend_from_slice(&[DIGITS[(b >> 4) as usize], DIGITS[(b & 15) as usize]]); }
+			IntoIterator::into_iter(bytes).for_each(|&b| { out.extend_from_slice(&[DIGITS[(b >> 4) as usize], DIGITS[(b & 15) as usize]]); });
 			bytes_result(out)
 		}
 	}
@@ -208,12 +221,12 @@ fn calculate<D: Digest>(mut stream: D, key: Option<&[u8]>, block: usize, data: i
 		let hashed;
 		let key = if key.len() > block { hashed = D::digest(key); hashed.as_slice() } else { key };
 		buf[..key.len()].copy_from_slice(key);
-		for b in &mut *buf { *b ^= 0x36; }
+		IntoIterator::into_iter(&mut *buf).for_each(|b| { *b ^= 0x36; });
 		stream.update(&*buf);
 		data(&mut stream)?;
 		let inner = stream.finalize();
 		let mut outer = D::new();
-		for b in &mut *buf { *b ^= 0x36 ^ 0x5c; }
+		IntoIterator::into_iter(&mut *buf).for_each(|b| { *b ^= 0x36 ^ 0x5c; });
 		outer.update(buf);
 		outer.update(inner);
 		Ok(result(&outer.finalize(), out))
@@ -230,13 +243,13 @@ fn functional(i: &mut Interp<'_>, mut args: Vec<Sv>, alg: Algo, hmac: bool, out:
 	let key = if let Some(key) = &key { Some(byte_view(key).ok_or_else(|| width(i, "subroutine entry"))?) } else { None };
 	macro_rules! hash {
 		($d:ty) => { calculate(<$d>::new(), key.as_deref(), alg.block(), |stream| {
-			for arg in &args {
+			args.iter().try_for_each(|arg| -> PResult<()> {
 				let value = i.read_sv(arg)?;
 				let text = i.stringify(&value)?;
 				let bytes = byte_view(&text).ok_or_else(|| width(i, "subroutine entry"))?;
 				stream.update(bytes);
-			}
-			Ok(())
+				Ok(())
+			})
 		}, out) };
 	}
 	match alg {
@@ -328,7 +341,9 @@ fn choose(args: &[Sv], old: Algo) -> Option<Algo> {
 	if args.len() < 2 { return Some(old); }
 	let text = text(args, 1);
 	let mut digits = 0i64;
-	for b in text.bytes().filter(u8::is_ascii_digit) { digits = digits.checked_mul(10)?.checked_add(i64::from(b - b'0'))?; }
+	text.bytes().filter(u8::is_ascii_digit).try_for_each(|b| -> Option<()> { digits = digits.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+		Some(())
+	})?;
 	Algo::from_num(digits).filter(|n| !matches!(n, Algo::Md5))
 }
 fn digest_new(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -348,12 +363,13 @@ fn digest_reset(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 }
 fn digest_add(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let (v, cell, mut state) = state_arg(i, &args)?;
-	for arg in args.iter().skip(1) {
+	args.iter().skip(1).try_for_each(|arg| -> PResult<()> {
 		let v = i.read_sv(arg)?;
 		let s = i.stringify(&v)?;
 		let bytes = byte_view(&s).ok_or_else(|| width(i, "subroutine entry"))?;
 		state.append(&bytes);
-	}
+		Ok(())
+	})?;
 	save(&cell, &state);
 	Ok(Ret::One(v))
 }
@@ -376,7 +392,7 @@ fn digest_size(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { Ok(Ret::
 fn bit_chars(state: &mut State, data: impl Iterator<Item = u8>) {
 	let mut packed = [0; 128];
 	let mut n = 0;
-	for bit in data {
+	IntoIterator::into_iter(data).for_each(|bit| {
 		if bit & 1 != 0 { packed[n / 8] |= 0x80 >> (n % 8); }
 		n += 1;
 		if n == 1024 {
@@ -384,7 +400,7 @@ fn bit_chars(state: &mut State, data: impl Iterator<Item = u8>) {
 			packed.fill(0);
 			n = 0;
 		}
-	}
+	});
 	state.append_bits(&packed, n);
 }
 fn digest_add_bits(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -413,24 +429,32 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let (v, data, mut state) = state_arg(i, &args)?;
 	let file = arg(&args, 1);
 	if let Some(io) = digest_handle(i, &file) {
-		loop {
-			if i.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 			let s = io.borrow_mut().read(64 * 1024).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
-			if s.is_empty() { break; }
+			if s.is_empty() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
 			let bytes = byte_view(&s).ok_or_else(|| width(i, "subroutine entry"))?;
 			state.append(&bytes);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 	} else {
 		let file = file.to_pstr();
 		if matches!(state.alg, Algo::Md5) { return Err(i.die_msg(format!("Bad filehandle: {}", file.to_string_lossy()))); }
 		if file.bytes == b"-" {
 			let io = i.handle("main::STDIN", false).ok_or_else(|| i.die_msg("Bad filehandle: STDIN"))?;
-			loop {
-				if i.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+			match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 				let bytes = io.borrow_mut().read(16 * 1024).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
-				if bytes.is_empty() { break; }
+				if bytes.is_empty() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
 				state.append(&bytes.bytes);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 		} else {
 			let path = i.resolve_path(&file.bytes);
 			let mut input = i.host().fs().open(&path).map_err(|e| i.die_msg(format!("Open failed: {e}")))?;
@@ -439,10 +463,10 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			let mut cr = false;
 			let mut normalize = mode == "U";
 			let mut first = true;
-			loop {
-				if i.is_cancelled() { return Err(crate::perl::interp::Flow::Cancelled); }
+			match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(crate::perl::interp::Flow::Cancelled)))); }
 				let n = input.read(&mut buf).map_err(|e| i.die_msg(format!("Read failed: {e}")))?;
-				if n == 0 { break; }
+				if n == 0 { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
 				let block = &buf[..n];
 				if first && normalize {
 					let sample = &block[..block.len().min(512)];
@@ -456,16 +480,24 @@ fn digest_addfile(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 					let mut rest = block;
 					if cr && rest.first() == Some(&b'\n') { rest = &rest[1..]; }
 					cr = false;
-					while let Some(at) = memchr::memchr(b'\r', rest) {
+					omp_continuum::unfold(|| match memchr::memchr(b'\r', rest) {
+						Some(at) => {
 						state.append(&rest[..at]);
 						state.append(b"\n");
 						rest = &rest[at + 1..];
 						if rest.is_empty() { cr = true; }
 						else if rest[0] == b'\n' { rest = &rest[1..]; }
+						None
 					}
+						_ => Some(()),
+					});
 					state.append(rest);
 				} else { state.append(block); }
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 		}
 	}
 	save(&data, &state);
@@ -521,11 +553,15 @@ fn digest_load(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let bytes = if name.is_empty() || name.bytes == b"-" {
 		let Some(stdin) = i.handle("main::STDIN", false) else { return Ok(Ret::One(Value::Undef)); };
 		let mut data = Vec::new();
-		loop {
-			let Ok(piece) = stdin.borrow_mut().read(8192) else { return Ok(Ret::One(Value::Undef)); };
-			if piece.is_empty() { break; }
+		match omp_continuum::unfold(|| {
+			let Ok(piece) = stdin.borrow_mut().read(8192) else { return Some(std::ops::ControlFlow::Break(Ok(Ret::One(Value::Undef)))); };
+			if piece.is_empty() { return Some(std::ops::ControlFlow::Continue(())); }
 			data.extend_from_slice(&piece.bytes);
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		data
 	} else {
 		let path = i.resolve_path(&name.bytes);

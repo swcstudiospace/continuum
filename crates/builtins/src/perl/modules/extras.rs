@@ -44,10 +44,10 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 		"Hash::Util" => load_hash_util(interp, module),
 		"Symbol" => {
 			version(interp, module, "1.09");
-			for (name, proto, fun) in [
+			IntoIterator::into_iter([
 				("gensym", "", gensym as NativeFn), ("geniosym", "", geniosym), ("ungensym", "$", ungensym),
 				("qualify", "$;$", qualify), ("qualify_to_ref", "$;$", qualify_to_ref), ("delete_package", "$", delete_package),
-			] { interp.define_native_proto(&format!("{module}::{name}"), fun, proto); }
+			]).for_each(|(name, proto, fun)| { interp.define_native_proto(&format!("{module}::{name}"), fun, proto); });
 			export(interp, module, &["gensym", "ungensym", "qualify", "qualify_to_ref"], &["delete_package", "geniosym"]);
 		},
 		"Tie::Hash" => { interp.load_source("Tie/Hash.pm", include_str!("pm/TieHash.pm").as_bytes())?; },
@@ -91,29 +91,30 @@ pub(in crate::perl) fn archname() -> String {
 /// written to the selected handle.
 pub(in crate::perl) fn show_config(interp: &mut Interp<'_>, queries: &[Vec<u8>]) -> PResult<()> {
 	interp.require_module("Config")?;
-	for query in queries {
+	IntoIterator::into_iter(queries).try_for_each(|query| -> PResult<()> {
 		if !query.is_empty() {
 			let names = query.split(|b| b.is_ascii_whitespace()).filter(|word| !word.is_empty())
 				.map(|word| new_sv(Value::bytes(word))).collect();
 			config_vars(interp, names, Cx::Void)?;
-			continue;
+			return Ok(());
 		}
 		let mut text = myconfig(interp, Vec::new(), Cx::Scalar)?.scalar().to_pstr();
 		text.push_bytes(b"\nCharacteristics of this binary (from libperl): \n  Compile-time options:\n");
 		let mut options = bincompat();
 		options.extend_from_slice(NON_BINCOMPAT_OPTIONS);
 		options.sort_unstable();
-		for option in options { text.push_bytes(format!("    {option}\n").as_bytes()); }
+		IntoIterator::into_iter(options).for_each(|option| { text.push_bytes(format!("    {option}\n").as_bytes()); });
 		text.push_bytes(format!("  Built under {}\n  @INC:\n", osname()).as_bytes());
 		let inc = interp.av("main::INC");
-		for dir in inc.elems().iter() {
+		inc.elems().iter().for_each(|dir| {
 			text.push_bytes(b"    ");
 			text.push(&dir.get().to_pstr());
 			text.push_bytes(b"\n");
-		}
+		});
 		let result = interp.selected().borrow_mut().write(&text);
 		if let Err(e) = result { interp.set_errno(&e); }
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -221,17 +222,17 @@ fn config_signals(map: &mut HashEntries) {
 	signals.sort_unstable_by_key(|&(_, number)| number);
 	let mut names = String::new();
 	let mut numbers = String::new();
-	for (name, number) in signals {
+	IntoIterator::into_iter(signals).for_each(|(name, number)| {
 		if !names.is_empty() {
 			names.push(' ');
 			numbers.push(' ');
 		}
 		names.push_str(name);
 		let _ = write!(numbers, "{number}");
-	}
-	for (name, value) in [("sig_name", names), ("sig_num", numbers)] {
+	});
+	IntoIterator::into_iter([("sig_name", names), ("sig_num", numbers)]).for_each(|(name, value)| {
 		map.insert(key(name), new_sv(Value::Str(PStr::new(value.into_bytes(), false))));
-	}
+	});
 }
 
 fn config_value(sv: &Sv) -> PStr {
@@ -253,10 +254,10 @@ fn config_line(k: PStr, v: Option<&PStr>, with_semicolon: bool) -> PStr {
 	let mut out = k;
 	if out.is_empty() { out.push_bytes(b"'"); } else { out.push_bytes(b"='"); }
 	if let Some(v) = v {
-		for (i, part) in v.bytes.split(|&c| c == b'\'').enumerate() {
+		v.bytes.split(|&c| c == b'\'').enumerate().for_each(|(i, part)| {
 			if i != 0 { out.push_bytes(br"'\''"); }
 			if v.utf8 { out.upgrade(); out.bytes.extend_from_slice(part); } else { out.push_bytes(part); }
-		}
+		});
 	} else { out.push_bytes(b"UNKNOWN"); }
 	out.push_bytes(if with_semicolon { b"';" } else { b"'" });
 	out
@@ -264,7 +265,7 @@ fn config_line(k: PStr, v: Option<&PStr>, with_semicolon: bool) -> PStr {
 
 fn config_sh(interp: &mut Interp<'_>, _: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut out = PStr::default();
-	for (name, value) in config_pairs(interp) { out.push(&config_line(name, Some(&value), false)); out.push_bytes(b"\n"); }
+	IntoIterator::into_iter(config_pairs(interp)).for_each(|(name, value)| { out.push(&config_line(name, Some(&value), false)); out.push_bytes(b"\n"); });
 	Ok(Ret::One(Value::Str(out)))
 }
 
@@ -279,17 +280,18 @@ fn config_re(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let expression = interp.stringify(&arg(&args, 0))?;
 	let re = config_pattern(interp, &expression)?;
 	let mut out = Vec::new();
-	for (name, value) in config_pairs(interp) {
+	IntoIterator::into_iter(config_pairs(interp)).try_for_each(|(name, value)| -> PResult<()> {
 		let line = config_line(name, Some(&value), false);
 		if re.exec(&line, 0, ExecOpts::default()).map_err(|e| interp.die_msg(e))?.is_some() { out.push(Value::Str(line)); }
-	}
+		Ok(())
+	})?;
 	Ok(list(out, cx))
 }
 
 fn config_vars(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let hv = interp.hv("Config::Config");
 	let mut out = PStr::default();
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> PResult<()> {
 		let value = interp.read_sv(&arg)?;
 		let name = interp.stringify(&value)?;
 		let prefix = name.bytes.first() == Some(&b':');
@@ -305,20 +307,22 @@ fn config_vars(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		} else {
 			let re = config_pattern(interp, &name)?;
 			let mut found = false;
-			for (key, value) in config_pairs(interp) {
+			IntoIterator::into_iter(config_pairs(interp)).try_for_each(|(key, value)| -> PResult<()> {
 				let mut key_test = key.clone();
 				key_test.push_bytes(b"=");
 				if re.exec(&key_test, 0, ExecOpts::default()).map_err(|e| interp.die_msg(e))?.is_some() {
 					found = true;
 					emit(key, Some(&value));
 				}
-			}
+				Ok(())
+			})?;
 			if !found {
 				out.push(&name);
 				out.push_bytes(if suffix { b": not found " } else { b": not found;\n" });
 			}
 		}
-	}
+		Ok(())
+	})?;
 	let result = interp.selected().borrow_mut().write(&out);
 	match result { Ok(_) => Ok(boolean(false)), Err(e) => { interp.set_errno(&e); Ok(Ret::One(Value::Undef)) } }
 }
@@ -371,14 +375,17 @@ fn hostname(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	}
 	let env = interp.hv("main::ENV");
 	let map = env.entries();
-	for name in ["HOSTNAME", "COMPUTERNAME"] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(["HOSTNAME", "COMPUTERNAME"]).try_for_each(|name| {
 		if let Some(s) = map.get(&key(name)) {
 			let value = s.get();
 			if value.truthy() {
 				cache.set(value.clone());
-				return Ok(Ret::One(value));
+				return std::ops::ControlFlow::Break(Ok(Ret::One(value)));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Err(interp.die_msg("Cannot get host name"))
 }
@@ -437,17 +444,17 @@ fn load_fcntl(interp: &mut Interp<'_>, module: &str) {
 	values.extend([("O_BINARY", 0), ("O_TEXT", 0)]);
 	let defaults: Vec<_> = FCNTL_DEFAULT.split_ascii_whitespace().collect();
 	let optional: Vec<_> = [FCNTL_OPTIONAL, FCNTL_SEEK, FCNTL_COMPAT, FCNTL_MODE, FCNTL_FLOCK].into_iter().flat_map(str::split_ascii_whitespace).collect();
-	for name in defaults.iter().chain(&optional).copied() {
+	defaults.iter().chain(&optional).copied().for_each(|name| {
 		let qual = format!("Fcntl::{name}");
 		if let Some(&value) = values.get(name) { constant(interp, &qual, Value::Int(value)); }
 		else if mode_test(name).is_some() || matches!(name, "S_IFMT" | "S_IMODE") { interp.define_native(&qual, fcntl_mode); }
 		else if matches!(name, "S_ISWHT" | "S_ISENFMT") { interp.define_native(&qual, missing_fcntl); }
 		else { interp.define_native_proto(&qual, missing_fcntl, ""); }
-	}
+	});
 	export(interp, module, &defaults, &optional);
-	for (tag, names) in [("seek", FCNTL_SEEK), ("flock", FCNTL_FLOCK), ("mode", FCNTL_MODE), ("Fcompat", FCNTL_COMPAT)] {
+	IntoIterator::into_iter([("seek", FCNTL_SEEK), ("flock", FCNTL_FLOCK), ("mode", FCNTL_MODE), ("Fcompat", FCNTL_COMPAT)]).for_each(|(tag, names)| {
 		export_tag(interp, module, tag, &names.split_ascii_whitespace().collect::<Vec<_>>());
-	}
+	});
 }
 
 fn missing_fcntl(interp: &mut Interp<'_>, _: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -508,13 +515,13 @@ fn load_errno(interp: &mut Interp<'_>, module: &str) {
 	let mut codes: BTreeMap<i32, Vec<Sv>> = BTreeMap::new();
 	{
 		let mut values = hv.entries_mut();
-		for (&name, &code) in &errors {
+		IntoIterator::into_iter(&errors).for_each(|(&name, &code)| {
 			constant(interp, &format!("Errno::{name}"), Value::Int(code));
 			let code = code as i32;
 			let cell = new_sv(Value::Int(if code == current { i64::from(code) } else { 0 }));
 			values.insert(key(name), cell.clone());
 			codes.entry(code).or_default().push(cell);
-		}
+		});
 	}
 	interp.modules.errno = Some(ErrnoState { current, codes });
 	interp.modules.hash_locks.change(&hv).read_only_container = Some("ERRNO hash is read only!");
@@ -528,11 +535,11 @@ fn load_errno(interp: &mut Interp<'_>, module: &str) {
 pub(in crate::perl) fn update_errno(interp: &mut Interp<'_>, code: i32) {
 	let Some(state) = &mut interp.modules.errno else { return; };
 	if state.current == code { return; }
-	for (number, flag) in [(state.current, 0), (code, i64::from(code))] {
+	IntoIterator::into_iter([(state.current, 0), (code, i64::from(code))]).for_each(|(number, flag)| {
 		if let Some(cells) = state.codes.get(&number) {
-			for cell in cells { cell.set(Value::Int(flag)); }
+			IntoIterator::into_iter(cells).for_each(|cell| { cell.set(Value::Int(flag)); });
 		}
-	}
+	});
 	state.current = code;
 }
 
@@ -680,7 +687,7 @@ fn load_hash_util(interp: &mut Interp<'_>, module: &str) {
 		("legal_ref_keys", legal_keys), ("lock_hashref_recurse", lock_hash_recurse), ("unlock_hashref_recurse", unlock_hash_recurse),
 		("bucket_stats", bucket_stats), ("bucket_stats_formatted", bucket_stats_formatted), ("bucket_info", bucket_info), ("bucket_array", bucket_array),
 		("hash_traversal_mask", hash_traversal_mask), ("fieldhashes", no_fieldhash)];
-	for (name, proto, f) in fns { interp.define_native_proto(&format!("{module}::{name}"), f, proto); }
+	IntoIterator::into_iter(fns).for_each(|(name, proto, f)| { interp.define_native_proto(&format!("{module}::{name}"), f, proto); });
 	define(interp, module, reference);
 	let names: Vec<_> = fns.iter().map(|(name, _, _)| *name).chain(reference.iter().map(|(name, _)| *name)).collect();
 	export(interp, module, &[], &names);
@@ -714,12 +721,15 @@ pub(super) fn set_hash_readonly(interp: &mut Interp<'_>, hash: &Hv, on: bool) {
 fn lock_keys_inner(interp: &mut Interp<'_>, args: Vec<Sv>, plus: bool) -> PResult<Ret> {
 	let hv = hash_arg(interp, &args)?;
 	let mut keys = HashSet::with_capacity(args.len().saturating_sub(1));
-	for sv in args.iter().skip(1) {
+	args.iter().skip(1).try_for_each(|sv| -> PResult<()> {
 		let value = interp.read_sv(sv)?;
 		keys.insert(HKey::new(&interp.stringify(&value)?));
-	}
+		Ok(())
+	})?;
 	if plus {
-		for key in &keys { check_hash_access(interp, &hv, key, HashAccess::Read)?; }
+		IntoIterator::into_iter(&keys).try_for_each(|key| -> PResult<()> { check_hash_access(interp, &hv, key, HashAccess::Read)?;
+			Ok(())
+		})?;
 	}
 	if plus || args.len() < 2 { keys.extend(hv.entries().keys().cloned()); }
 	if !plus && let Some(k) = hv.entries().keys().find(|k| !keys.contains(*k)) {
@@ -764,7 +774,7 @@ fn mark_hash(interp: &mut Interp<'_>, hv: &Hv, set: bool) {
 		lock.restricted = true;
 		lock.legal.clear();
 		lock.readonly.clear();
-		for key in hv.entries().keys() { lock.legal.insert(key.clone()); lock.readonly.insert(key.clone()); }
+		hv.entries().keys().for_each(|key| { lock.legal.insert(key.clone()); lock.readonly.insert(key.clone()); });
 	} else if interp.modules.hash_locks.get(hv).is_some() {
 		let lock = interp.modules.hash_locks.change(hv);
 		lock.restricted = false;
@@ -788,11 +798,15 @@ fn recurse_hash(interp: &mut Interp<'_>, args: Vec<Sv>, set: bool) -> PResult<Re
 	let hv = hash_arg(interp, &args)?;
 	let mut pending = vec![hv.clone()];
 	let mut visited = HashSet::new();
-	while let Some(h) = pending.pop() {
-		if !visited.insert(Rc::as_ptr(&h)) { continue; }
+	omp_continuum::unfold(|| match pending.pop() {
+		Some(h) => {
+		if !visited.insert(Rc::as_ptr(&h)) { return None; }
 		mark_hash(interp, &h, set);
 		pending.extend(h.entries().values().filter_map(|v| match v.get() { Value::Ref(Ref::Hash(h)) => Some(h), _ => None }));
+		None
 	}
+		_ => Some(()),
+	});
 	Ok(hash_ref(hv))
 }
 
@@ -879,11 +893,11 @@ impl<'a> Buckets<'a> {
 	fn for_hash(map: &'a HashEntries) -> Self {
 		let count = map.capacity().saturating_add(map.capacity() / 7).next_power_of_two().max(8);
 		let mut slots = BTreeMap::<usize, Vec<&HKey>>::new();
-		for key in map.keys() {
+		map.keys().for_each(|key| {
 			let mut hash = rustc_hash::FxHasher::default();
 			key.hash(&mut hash);
 			slots.entry(hash.finish() as usize & (count - 1)).or_default().push(key);
-		}
+		});
 		Self { slots, count }
 	}
 
@@ -891,7 +905,7 @@ impl<'a> Buckets<'a> {
 		let deepest = self.slots.values().map(Vec::len).max().unwrap_or(0);
 		let mut counts = vec![0; deepest + 1];
 		counts[0] = self.count - self.slots.len();
-		for chain in self.slots.values() { counts[chain.len()] += 1; }
+		self.slots.values().for_each(|chain| { counts[chain.len()] += 1; });
 		counts
 	}
 }
@@ -932,11 +946,11 @@ fn bucket_array(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let buckets = Buckets::for_hash(&map);
 	let mut out = Vec::new();
 	let mut last = 0;
-	for (idx, keys) in buckets.slots {
+	IntoIterator::into_iter(buckets.slots).for_each(|(idx, keys)| {
 		if idx > last { out.push(integer(idx - last)); }
 		out.push(Value::Ref(Ref::Array(new_av(keys.into_iter().map(|k| Value::Str(k.to_pstr())).collect()))));
 		last = idx + 1;
-	}
+	});
 	if last < buckets.count { out.push(integer(buckets.count - last)); }
 	Ok(Ret::One(Value::Ref(Ref::Array(new_av(out)))))
 }
@@ -992,27 +1006,27 @@ fn bucket_stats_formatted(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PRes
 	if s.keys != 0 {
 		let mut positions = vec![0; s.histogram.len() - 1];
 		let mut position_count = 0;
-		for (out, &len) in positions.iter_mut().rev().zip(s.histogram.iter().skip(1).rev()) {
+		positions.iter_mut().rev().zip(s.histogram.iter().skip(1).rev()).for_each(|(out, &len)| {
 			position_count += len;
 			*out = position_count;
-		}
-		for (name, label, base, total, counts) in [
+		});
+		IntoIterator::into_iter([
 			("Buckets", "Len", 0, s.count, &s.histogram[..]), ("Keys", "Pos", 1, s.keys, &positions[..]),
-		] {
+		]).for_each(|(name, label, base, total, counts)| {
 			let max = total.min(64) as f64;
 			let bars: Vec<_> = counts.iter().map(|&n| (n as f64 * max / total as f64).round() as usize).collect();
 			let _ = write!(message, "{name:<15}{total:>7} [");
-			for (i, &len) in bars.iter().enumerate() {
+			bars.iter().enumerate().for_each(|(i, &len)| {
 				let digit = char::from_digit((i + base).min(35) as u32, 36).unwrap_or('+');
 				message.extend(std::iter::repeat_n(digit, len));
-			}
+			});
 			message.push_str("]\n");
-			for (i, (&n, &len)) in counts.iter().zip(&bars).enumerate() {
+			counts.iter().zip(&bars).enumerate().for_each(|(i, (&n, &len))| {
 				let number = i + base;
 				let ratio = n as f64 * 100.0 / total as f64;
 				let _ = writeln!(message, "{label} {number:>3} {ratio:>6.2}% {n:>6} [{}]", "#".repeat(len));
-			}
-		}
+			});
+		});
 	}
 	Ok(Ret::One(Value::str(&message)))
 }
@@ -1047,10 +1061,10 @@ fn env_import(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let env = interp.hv("main::ENV");
 	let names: Vec<PStr> = if args.len() < 2 { env.entries().keys().map(HKey::to_pstr).collect() }
 	else { args.iter().skip(1).map(|s| Ok(interp.read_sv(s)?.to_pstr())).collect::<PResult<_>>()? };
-	for mut name in names {
+	IntoIterator::into_iter(names).for_each(|mut name| {
 		let array = name.bytes.first() == Some(&b'@');
 		if array || name.bytes.first() == Some(&b'$') { name.bytes.remove(0); }
-		if !env_name_valid(&name) { continue; }
+		if !env_name_valid(&name) { return; }
 		let qualified = format!("{dest}::{}", name.to_string_lossy());
 		let gv = interp.glob(&qualified);
 		*interp.modules.vars.entry(qualified).or_default() |= if array { 2 } else { 1 };
@@ -1059,7 +1073,7 @@ fn env_import(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			let value = entry.as_ref().map_or(Value::Undef, |v| v.get());
 			gv.array.replace(new_av(split_env(value)));
 		} else if let Some(cell) = entry { gv.scalar.replace(cell); }
-	}
+	});
 	Ok(Ret::empty())
 }
 
@@ -1116,10 +1130,10 @@ fn env_array(interp: &mut Interp<'_>, args: &[Sv]) -> PResult<(Hv, HKey, Vec<Val
 
 fn save_env_array(hv: &Hv, name: HKey, values: &[Value]) {
 	let mut out = PStr::default();
-	for (i, v) in values.iter().enumerate() {
+	values.iter().enumerate().for_each(|(i, v)| {
 		if i > 0 { out.push_bytes(env_delimiter_str().as_bytes()); }
 		out.push(&v.to_pstr());
-	}
+	});
 	set_env(hv, name, Value::Str(out));
 }
 
@@ -1169,7 +1183,12 @@ fn delete_env_array(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Re
 	let (hv, name, mut values) = env_array(interp, &args)?;
 	let Some(slot) = env_index(&args, values.len()).and_then(|i| values.get_mut(i)) else { return Ok(Ret::One(Value::Undef)); };
 	let previous = std::mem::replace(slot, Value::Undef);
-	while values.last().is_some_and(Value::is_undef) { values.pop(); }
+	omp_continuum::unfold(|| {
+		if !(values.last().is_some_and(Value::is_undef)) {
+			return Some(());
+		} values.pop();
+		None
+	});
 	save_env_array(&hv, name, &values);
 	Ok(Ret::One(previous))
 }
@@ -1353,7 +1372,9 @@ fn start_pipes(interp: &mut Interp<'_>, args: &[Sv], argv: &[Vec<u8>], name: &st
 	let child = interp.host().spawn_command(cmd).map_err(|e| error(interp, name, &argv[0], &e))?;
 	let id = register_host_child(interp, child);
 	if let Some((target, file)) = input { target.install(interp, file, false)?; }
-	for (target, file) in output.into_iter().chain(stderr_target) { target.install(interp, file, true)?; }
+	output.into_iter().chain(stderr_target).try_for_each(|(target, file)| -> PResult<()> { target.install(interp, file, true)?;
+		Ok(())
+	})?;
 	Ok(id)
 }
 
@@ -1374,10 +1395,11 @@ fn open_pipes(interp: &mut Interp<'_>, mut args: Vec<Sv>, stderr: bool) -> PResu
 		// Open2 accepts output then input; Open3 accepts input then output.
 		if !stderr { args.swap(0, 1); }
 		let mut argv = Vec::with_capacity(args.len() - handles);
-		for cell in &args[handles..] {
+		IntoIterator::into_iter(&args[handles..]).try_for_each(|cell| -> PResult<()> {
 			let value = interp.read_sv(cell)?;
 			argv.push(interp.stringify(&value)?.bytes);
-		}
+			Ok(())
+		})?;
 		interp.flush_outputs();
 		start_pipes(interp, &args[..handles], &argv, name).map(|id| Ret::One(Value::Int(i64::from(id))))
 	}

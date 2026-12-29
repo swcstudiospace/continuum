@@ -56,12 +56,16 @@ impl DirHandle {
 			self.pos = pos.min(2);
 		}
 		let iter = self.entries.as_mut().ok_or_else(bad_fd)?;
-		while self.pos < pos {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(self.pos < pos) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match iter.next().transpose()? {
 				Some(_) => self.pos += 1,
-				None => break,
+				None => return Ok(std::ops::ControlFlow::Break(())),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 

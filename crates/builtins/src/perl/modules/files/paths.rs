@@ -26,7 +26,7 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 			version(interp, module, "3.80");
 			let defaults = ["cwd", "getcwd", "fastcwd", "fastgetcwd"];
 			let options = ["chdir", "abs_path", "fast_abs_path", "realpath", "fast_realpath"];
-			for name in defaults { interp.define_native(&format!("Cwd::{name}"), getcwd); }
+			IntoIterator::into_iter(defaults).for_each(|name| { interp.define_native(&format!("Cwd::{name}"), getcwd); });
 			define(interp, module, &[("abs_path", abs_path), ("realpath", abs_path),
 				("fast_abs_path", fast_abs_path), ("fast_realpath", fast_abs_path), ("chdir", chdir)]);
 			export(interp, module, &defaults, &options);
@@ -150,13 +150,13 @@ fn find_bin(interp: &mut Interp<'_>) -> PResult<()> {
 		}
 	};
 	let real = interp.host().fs().canonicalize(&path).unwrap_or_else(|_| path.clone());
-	for (bin, alias, name, path) in [("Bin", "Dir", "Script", &path), ("RealBin", "RealDir", "RealScript", &real)] {
+	IntoIterator::into_iter([("Bin", "Dir", "Script", &path), ("RealBin", "RealDir", "RealScript", &real)]).for_each(|(bin, alias, name, path)| {
 		let parent = omp_vfs::parent_path(path).filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
 		interp.sv(&format!("FindBin::{bin}")).set(path_value(parent));
 		let slot = interp.glob(&format!("FindBin::{bin}")).scalar.borrow().clone();
 		interp.glob(&format!("FindBin::{alias}")).scalar.replace(slot);
 		interp.sv(&format!("FindBin::{name}")).set(path.file_name().map_or(Value::Undef, |s| Value::bytes(s.as_encoded_bytes())));
-	}
+	});
 	Ok(())
 }
 
@@ -231,16 +231,19 @@ fn basename(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let (mut name, dir) = split_basename(&path, style);
 	if name.is_empty() { return one(Value::Str(dir)); }
 	let mut end = name.bytes.len();
-	for suffix in args.iter().skip(1) {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(args.iter().skip(1), |suffix| -> PResult<std::ops::ControlFlow<_>> {
 		let suffix = interp.read_sv(suffix)?;
 		let suffix = interp.stringify(&suffix)?;
 		if let Some(i) = end.checked_sub(suffix.bytes.len()) {
 			let tail = &name.bytes[i..end];
 			if if style == Style::Unix { tail == suffix.bytes } else { tail.eq_ignore_ascii_case(&suffix.bytes) } {
-				if i == 0 { return one(Value::Str(name)); }
+				if i == 0 { return Ok(std::ops::ControlFlow::Break(())); }
 				end = i;
 			}
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return one(Value::Str(name));
 	}
 	name.bytes.truncate(end);
 	one(Value::Str(name))
@@ -274,7 +277,7 @@ fn fileparse(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let style = Style::current(interp);
 	let (mut name, dir) = split_basename(&path, style);
 	let mut suffix = PStr::default();
-	for pattern in args.iter().skip(1) {
+	let _ = omp_continuum::try_each(args.iter().skip(1), |pattern| -> PResult<std::ops::ControlFlow<_>> {
 		let value = interp.read_sv(pattern)?;
 		let (source, mut flags) = match value {
 			Value::Ref(Ref::Regexp(rx)) => (rx.regex.source().clone(), rx.regex.flags()),
@@ -289,9 +292,10 @@ fn fileparse(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 			&& let Some(Some((start, _))) = captures.spans.first()
 		{
 			suffix = PStr::new(name.bytes.split_off(*start), name.utf8);
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if cx == Cx::List { Ok(Ret::Many(vec![Value::Str(name), Value::Str(dir), Value::Str(suffix)])) }
 	else { one(Value::Str(name)) }
 }
@@ -337,18 +341,18 @@ fn canon(path: &[u8]) -> Vec<u8> {
 	let rooted = path.starts_with(b"/");
 	let mut result = Vec::with_capacity(path.len());
 	if rooted { result.push(b'/'); }
-	for part in path.split(|b| *b == b'/').filter(|part| !part.is_empty() && *part != b".") {
-		if rooted && result.len() == 1 && part == b".." { continue; }
+	path.split(|b| *b == b'/').filter(|part| !part.is_empty() && *part != b".").for_each(|part| {
+		if rooted && result.len() == 1 && part == b".." { return; }
 		if !result.is_empty() && !result.ends_with(b"/") { result.push(b'/'); }
 		result.extend_from_slice(part);
-	}
+	});
 	if result.is_empty() { result.push(b'.'); }
 	result
 }
 
 fn catdir(args: &[PStr]) -> PStr {
 	let mut joined = PStr::default();
-	for arg in args { joined.push(arg); joined.push_bytes(b"/"); }
+	IntoIterator::into_iter(args).for_each(|arg| { joined.push(arg); joined.push_bytes(b"/"); });
 	PStr::new(canon(&joined.bytes), joined.utf8)
 }
 
@@ -375,19 +379,27 @@ fn abs2rel(path: PStr, base: PStr) -> PStr {
 	if path == base { return PStr::from_bytes(b"."); }
 	let mut target = path.bytes.split(|b| *b == b'/').filter(|p| !p.is_empty()).peekable();
 	let mut origin = base.bytes.split(|b| *b == b'/').filter(|p| !p.is_empty()).peekable();
-	while target.peek().is_some() && target.peek() == origin.peek() { target.next(); origin.next(); }
+	omp_continuum::unfold(|| {
+		if !(target.peek().is_some() && target.peek() == origin.peek()) {
+			return Some(());
+		} target.next(); origin.next();
+		None
+	});
 	let mut count: usize = 0;
-	for part in origin {
+	if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(origin).try_for_each(|part| {
 		if part == b".." {
-			let Some(remaining) = count.checked_sub(1) else { return path };
+			let Some(remaining) = count.checked_sub(1) else { return std::ops::ControlFlow::Break(()) };
 			count = remaining;
 		} else { count += 1; }
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return path;
 	}
 	let mut result = Vec::with_capacity(count * 3 + path.bytes.len());
-	for part in std::iter::repeat_n(b"..".as_slice(), count).chain(target) {
+	IntoIterator::into_iter(std::iter::repeat_n(b"..".as_slice(), count).chain(target)).for_each(|part| {
 		if !result.is_empty() { result.push(b'/'); }
 		result.extend_from_slice(part);
-	}
+	});
 	PStr::new(result, path.utf8)
 }
 
@@ -436,10 +448,11 @@ fn spec(interp: &mut Interp<'_>, args: &[Sv], cx: Cx, op: Spec) -> PResult<Ret> 
 		},
 		Spec::NoUp => {
 			let mut parts = Vec::new();
-			for sv in args {
+			IntoIterator::into_iter(args).try_for_each(|sv| -> PResult<()> {
 				let value = interp.read_sv(sv)?;
 				if !matches!(value.to_pstr().bytes.as_slice(), b"." | b"..") { parts.push(value); }
-			}
+				Ok(())
+			})?;
 			Ok(list(parts, cx))
 		},
 		Spec::Path => {

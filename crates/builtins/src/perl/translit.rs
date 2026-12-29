@@ -86,21 +86,21 @@ impl Translit {
 		let mut matched = 0;
 		let mut written = 0;
 		let mut previous = None;
-		for i in 0..bytes.len() {
+		(0..bytes.len()).for_each(|i| {
 			let b = bytes[i];
 			let out = match self.latin1[usize::from(b)] {
 				Action::Pass => { previous = None; b }
-				Action::Delete => { matched += 1; continue; }
+				Action::Delete => { matched += 1; return; }
 				Action::Replace(cp) => {
 					matched += 1;
-					if self.squash && previous == Some(cp) { continue; }
+					if self.squash && previous == Some(cp) { return; }
 					previous = Some(cp);
 					cp as u8
 				}
 			};
 			bytes[written] = out;
 			written += 1;
-		}
+		});
 		bytes.truncate(written);
 		matched
 	}
@@ -129,14 +129,14 @@ impl Translit {
 			}
 		};
 		if s.utf8 {
-			for cp in s.chars() {
+			s.chars().for_each(|cp| {
 				emit(cp, self.latin1.get(cp as usize).copied()
 					.unwrap_or_else(|| action(&self.search, &self.replace, self.identity, self.delete, cp)));
-			}
+			});
 		} else {
-			for &b in &s.bytes {
+			IntoIterator::into_iter(&s.bytes).for_each(|&b| {
 				emit(u32::from(b), self.latin1[b as usize]);
-			}
+			});
 		}
 		(dst, matched)
 	}
@@ -174,24 +174,33 @@ fn ranked_len(ranges: &[RankedRange]) -> u64 {
 fn identity_mapping(search: &[RankedRange], replace: &[RankedRange]) -> bool {
 	let Some(tail) = replace.last() else { return search.is_empty() };
 	let replace_end = ranked_len(replace);
-	for s in search {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(search).try_for_each(|s| {
 		let end = s.rank + u64::from(s.range.last - s.range.first) + 1;
 		let mut rank = s.rank;
 		let mut ix = replace.partition_point(|r| r.rank <= rank).saturating_sub(1);
-		while rank < end.min(replace_end) {
-			let Some(r) = replace.get(ix) else { return false };
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(rank < end.min(replace_end)) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let Some(r) = replace.get(ix) else { return Some(std::ops::ControlFlow::Break(false)) };
 			let expected = u64::from(s.range.first) + rank - s.rank;
 			let substituted = u64::from(r.range.first) + rank - r.rank;
-			if expected != substituted { return false; }
+			if expected != substituted { return Some(std::ops::ControlFlow::Break(false)); }
 			rank = r.rank + u64::from(r.range.last - r.range.first) + 1;
 			ix += 1;
+			None
+		}) {
+			return std::ops::ControlFlow::Break(value);
 		}
 		// Characters beyond the replacement list all map to its final character.
 		if end > replace_end
 			&& (end - s.rank.max(replace_end) != 1 || s.range.last != tail.range.last)
 		{
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	true
 }
@@ -201,17 +210,17 @@ fn identity_mapping(search: &[RankedRange], replace: &[RankedRange]) -> bool {
 fn search_ranges(ranges: &[Range], complement: bool) -> Vec<RankedRange> {
 	const END: u64 = u32::MAX as u64 + 1;
 	let mut events = Vec::with_capacity(ranges.len() * 2 + 1);
-	for item in ranked(ranges) {
+	IntoIterator::into_iter(ranked(ranges)).for_each(|item| {
 		events.push((u64::from(item.range.first), item.rank, Some(item.range.first)));
 		events.push((u64::from(item.range.last) + 1, item.rank, None));
-	}
+	});
 	events.push((END, u64::MAX, None));
 	events.sort_unstable_by_key(|&(pos, _, _)| pos);
 	let mut result = Vec::new();
 	let mut open = BTreeMap::new();
 	let mut prev = 0;
 	let mut next_rank = 0;
-	for (pos, rank, start) in events {
+	IntoIterator::into_iter(events).for_each(|(pos, rank, start)| {
 		if pos > prev {
 			let interval = Range { first: prev as u32, last: (pos - 1) as u32 };
 			if complement {
@@ -229,7 +238,7 @@ fn search_ranges(ranges: &[Range], complement: bool) -> Vec<RankedRange> {
 			open.remove(&rank);
 		}
 		prev = pos;
-	}
+	});
 	result
 }
 
@@ -266,24 +275,33 @@ fn parse_list(list: &PStr, literal: bool) -> Result<Vec<Range>, String> {
 	let mut input = list.chars().peekable();
 	if literal {
 		let mut ranges = Vec::new();
-		while let Some(cp) = input.next() {
+		omp_continuum::unfold(|| match input.next() {
+			Some(cp) => {
 			if cp == u32::from(b'\\') { input.next_if_eq(&cp); }
 			ranges.push(Range { first: cp, last: cp });
+			None
 		}
+			_ => Some(()),
+		});
 		return Ok(ranges);
 	}
 	let mut chars = Vec::new();
-	while let Some(cp) = input.next() {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match input.next() {
+		Some(cp) => {
 		chars.push(if cp == u32::from(b'\\') {
 			Character { cp: escape(&mut input)?, hyphen: false }
 		} else {
 			Character { cp, hyphen: cp == u32::from(b'-') }
 		});
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 
 	let mut ranges = Vec::new();
 	let mut chars = chars.into_iter().peekable();
-	while let Some(first) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(first) => {
 		let mut last = first.cp;
 		if chars.next_if(|c| c.hyphen).is_some() {
 			if let Some(end) = chars.next() {
@@ -292,23 +310,28 @@ fn parse_list(list: &PStr, literal: bool) -> Result<Vec<Range>, String> {
 					// Printable ASCII ends are shown as typed, anything else in hex.
 					let printable = (0x21..0x7F).contains(&first.cp) && (0x21..0x7F).contains(&last);
 					let show = |cp: u32| if printable { char::from_u32(cp).map(String::from).unwrap_or_default() } else { format!("\\x{{{cp:04X}}}") };
-					return Err(format!("Invalid range \"{}-{}\" in transliteration operator", show(first.cp), show(last)));
+					return Some(std::ops::ControlFlow::Break(Err(format!("Invalid range \"{}-{}\" in transliteration operator", show(first.cp), show(last)))));
 				}
 				if let Some(dash) = chars.next_if(|c| c.hyphen) {
 					if chars.peek().is_some() {
-						return Err("Ambiguous range in transliteration operator".into());
+						return Some(std::ops::ControlFlow::Break(Err("Ambiguous range in transliteration operator".into())));
 					}
 					ranges.push(Range { first: first.cp, last });
 					ranges.push(Range { first: dash.cp, last: dash.cp });
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 			} else {
 				ranges.push(Range { first: first.cp, last });
 				ranges.push(Range { first: u32::from(b'-'), last: u32::from(b'-') });
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		ranges.push(Range { first: first.cp, last });
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(ranges)
 }
@@ -336,10 +359,11 @@ fn escape(input: &mut std::iter::Peekable<impl Iterator<Item = u32>>) -> Result<
 		}
 		Some(b'0'..=b'7') => {
 			let mut n = cp - u32::from(b'0');
-			for _ in 0..2 {
-				let Some(c) = input.next_if(|&c| digit(c, 8).is_some()) else { break };
+			let _ = (0..2).try_for_each(|_| {
+				let Some(c) = input.next_if(|&c| digit(c, 8).is_some()) else { return std::ops::ControlFlow::Break(()) };
 				n = n * 8 + c - u32::from(b'0');
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			n
 		}
 		Some(b'x' | b'o' | b'N') => {
@@ -350,19 +374,21 @@ fn escape(input: &mut std::iter::Peekable<impl Iterator<Item = u32>>) -> Result<
 					return Err(format!("Missing braces on \\{kind}{{}}"));
 				}
 				let mut n = 0;
-				for _ in 0..2 {
-					let Some(c) = input.next_if(|&c| digit(c, 16).is_some()) else { break };
+				let _ = (0..2).try_for_each(|_| {
+					let Some(c) = input.next_if(|&c| digit(c, 16).is_some()) else { return std::ops::ControlFlow::Break(()) };
 					n = n * 16 + digit(c, 16).unwrap_or_default();
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				return Ok(n);
 			}
 			if kind == 'N' {
 				let mut name = String::new();
-				loop {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 					let c = input.next().ok_or("Missing right brace on \\N{}")?;
-					if c == u32::from(b'}') { break; }
+					if c == u32::from(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
 					name.push(char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER));
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				let trimmed = name.trim();
 				if let Some(hex) = trimmed.strip_prefix("U+") {
 					let digits: String = hex.chars().filter(|&c| c != '_').collect();
@@ -375,22 +401,28 @@ fn escape(input: &mut std::iter::Peekable<impl Iterator<Item = u32>>) -> Result<
 			}
 			let mut n = 0u32;
 			let mut invalid = false;
-			while input.next_if(|&c| u8::try_from(c).is_ok_and(|b| b.is_ascii_whitespace())).is_some() {}
-			loop {
+			omp_continuum::unfold(|| {
+				if !(input.next_if(|&c| u8::try_from(c).is_ok_and(|b| b.is_ascii_whitespace())).is_some()) {
+					return Some(());
+				}
+				None
+			});
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 				let c = input.next().ok_or_else(|| format!("Missing right brace on \\{kind}{{}}"))?;
-				if c == u32::from(b'}') { break; }
-				if invalid { continue; }
+				if c == u32::from(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
+				if invalid { return Ok(std::ops::ControlFlow::Continue(())); }
 				if c == u32::from(b'_') && input.peek().is_some_and(|&c| digit(c, radix).is_some()) {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if let Some(d) = digit(c, radix) {
 					n = n.checked_mul(radix).and_then(|n| n.checked_add(d)).ok_or("Use of code point too large")?;
 				} else if u8::try_from(c).is_ok_and(|b| b.is_ascii_whitespace())
 					&& input.peek().is_some_and(|&c| c == u32::from(b'}'))
 				{
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				} else { invalid = true; }
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			n
 		}
 		_ => cp,

@@ -39,7 +39,7 @@ impl Interp<'_> {
 
 	fn grep_each(&mut self, call: &Call, mut emit: impl FnMut(&mut Self, Sv) -> PResult<()>) -> PResult<usize> {
 		let mut count = 0;
-		for alias in self.transform_input(call)? {
+		IntoIterator::into_iter(self.transform_input(call)?).try_for_each(|alias| -> PResult<()> {
 			self.poll()?;
 			let yes = self.with_topic(alias.clone(), |i| {
 				let test = match &call.slot {
@@ -52,17 +52,19 @@ impl Interp<'_> {
 				i.truthy(&test)
 			})?;
 			if yes { count += 1; emit(self, alias)?; }
-		}
+			Ok(())
+		})?;
 		Ok(count)
 	}
 
 	fn map_each<T>(&mut self, call: &Call, mut apply: impl FnMut(&mut Self) -> PResult<T>, mut emit: impl FnMut(T) -> usize) -> PResult<usize> {
 		let mut count: usize = 0;
-		for alias in self.transform_input(call)? {
+		IntoIterator::into_iter(self.transform_input(call)?).try_for_each(|alias| -> PResult<()> {
 			self.poll()?;
 			let out = self.with_topic(alias, &mut apply)?;
 			count = count.saturating_add(emit(out));
-		}
+			Ok(())
+		})?;
 		Ok(count)
 	}
 
@@ -127,35 +129,42 @@ impl Interp<'_> {
 			// dynamic topic binding is observable until an operation needs the general path.
 			let integer = self.active_hints.integer;
 			let mut remainder = None;
-			for n in lo..=hi {
-				if self.is_cancelled() { return Err(Flow::Cancelled); }
+			if let std::ops::ControlFlow::Break(Some(value)) = (lo..=hi).try_for_each(|n| {
+				if self.is_cancelled() { return std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled))); }
 				let result = steps.iter().rev().try_fold(Num::Int(n), |lhs, &(op, rhs)| eval::arithmetic(op, lhs, rhs, integer));
-				let Ok(value) = result else { remainder = Some(n); break; };
+				let Ok(value) = result else { remainder = Some(n); return std::ops::ControlFlow::Break(None); };
 				emit(self, value);
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			remainder
 		} else {
 			let counter = new_sv(Value::Undef);
 			self.with_topic(counter.clone(), |i| {
-				for n in lo..=hi {
-					if i.is_cancelled() { return Err(Flow::Cancelled); }
+				if let std::ops::ControlFlow::Break(value) = (lo..=hi).try_for_each(|n| {
+					if i.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 					counter.set(Value::Int(n));
-					let Some(value) = i.plain_numeric_expr(expr) else { return Ok(Some(n)); };
+					let Some(value) = i.plain_numeric_expr(expr) else { return std::ops::ControlFlow::Break(Ok(Some(n))); };
 					emit(i, value);
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 				Ok(None)
 			})?
 		};
 		if let Some(n) = remainder {
 			let tail: Vec<_> = (n..=hi).map(|n| new_sv(Value::Int(n))).collect();
-			for alias in tail {
+			IntoIterator::into_iter(tail).try_for_each(|alias| -> PResult<()> {
 				self.poll()?;
 				let ret = self.with_topic(alias, |i| i.map_values(call))?;
 				match ret {
 					Ret::One(v) => { count = count.saturating_add(1); if cx == Cx::List { values.push(wrap(v)); } }
 					Ret::Many(v) => { count = count.saturating_add(v.len()); if cx == Cx::List { values.extend(v.into_iter().map(&wrap)); } }
 				}
-			}
+				Ok(())
+			})?;
 		}
 		Ok(Some((count, values)))
 	}
@@ -164,14 +173,20 @@ impl Interp<'_> {
 	/// Literals have already been checked for constant overloading by the caller.
 	fn topic_arithmetic<'a>(&self, mut expr: &Expr, steps: &'a mut [(Binary, Num)]) -> Option<&'a [(Binary, Num)]> {
 		let mut len = 0;
-		while let ExprKind::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Mod | Binary::Pow), lhs, rhs) = &expr.kind {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match &expr.kind {
+			ExprKind::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Mod | Binary::Pow), lhs, rhs) => {
 			let step = steps.get_mut(len)?;
 			let operand = match rhs.kind {
-				ExprKind::Int(n) => Num::Int(n), ExprKind::UInt(n) => Num::UInt(n), ExprKind::Float(n) => Num::Float(n), _ => return None,
+				ExprKind::Int(n) => Num::Int(n), ExprKind::UInt(n) => Num::UInt(n), ExprKind::Float(n) => Num::Float(n), _ => return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None))),
 			};
 			*step = (*op, operand);
 			len += 1;
 			expr = lhs;
+			Some(std::ops::ControlFlow::Continue(()))
+		}
+			_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+		} })? {
+			return value;
 		}
 		let ExprKind::Variable(Sigil::Scalar, name) = &expr.kind else { return None; };
 		(name.as_ref() == "_" && self.pad_slot(Sigil::Scalar, name).is_none() && len != 0).then_some(&steps[..len])
@@ -200,10 +215,11 @@ impl Interp<'_> {
 		if let Some(values) = self.dense_integer_values(call, std::convert::identity)? { return Ok(Ret::Many(values)); }
 		let (values, order) = self.sort_plan(call)?;
 		let mut out = Vec::with_capacity(values.len());
-		for ix in order {
+		IntoIterator::into_iter(order).try_for_each(|ix| -> PResult<()> {
 			let sv = &values[ix];
 			out.push(if self.transferable(sv) { sv.replace(Value::Undef) } else { self.read_sv(sv)? });
-		}
+			Ok(())
+		})?;
 		Ok(Ret::Many(out))
 	}
 
@@ -225,13 +241,15 @@ impl Interp<'_> {
 			// FETCH or a weak reference can observe any source, even one we have
 			// already visited. Keep the inputs alive and read in sorted order.
 			let mut out = Vec::with_capacity(values.len());
-			for ix in order { out.push(new_sv(self.read_sv(&values[ix])?)); }
+			IntoIterator::into_iter(order).try_for_each(|ix| -> PResult<()> { out.push(new_sv(self.read_sv(&values[ix])?));
+				Ok(())
+			})?;
 			return Ok(out);
 		}
-		for sv in &mut values {
+		IntoIterator::into_iter(&mut values).for_each(|sv| {
 			if self.transferable(sv) { sv.set_pos(None); }
 			else { *sv = new_sv(sv.get()); }
-		}
+		});
 		Ok(reorder(values, order))
 	}
 
@@ -251,32 +269,44 @@ impl Interp<'_> {
 		if elems.len() < 256 { return Ok(None); }
 		let limit = (elems.len() / 2).min(65536) as u64;
 		let (mut lo, mut hi) = (i64::MAX, i64::MIN);
-		for chunk in elems.chunks(4096) {
-			if self.is_cancelled() { return Err(Flow::Cancelled); }
-			for sv in chunk {
-				let Some(v) = sv.plain_value() else { return Ok(None); };
-				let Value::Int(n) = *v else { return Ok(None); };
+		if let std::ops::ControlFlow::Break(value) = elems.chunks(4096).try_for_each(|chunk| {
+			if self.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chunk).try_for_each(|sv| {
+				let Some(v) = sv.plain_value() else { return std::ops::ControlFlow::Break(Ok(None)); };
+				let Value::Int(n) = *v else { return std::ops::ControlFlow::Break(Ok(None)); };
 				lo = lo.min(n);
 				hi = hi.max(n);
-				if hi.abs_diff(lo) >= limit { return Ok(None); }
+				if hi.abs_diff(lo) >= limit { return std::ops::ControlFlow::Break(Ok(None)); }
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		let mut counts = vec![0usize; (hi - lo) as usize + 1];
-		for chunk in elems.chunks(4096) {
-			if self.is_cancelled() { return Err(Flow::Cancelled); }
-			for sv in chunk {
+		if let std::ops::ControlFlow::Break(value) = elems.chunks(4096).try_for_each(|chunk| {
+			if self.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
+			IntoIterator::into_iter(chunk).for_each(|sv| {
 				// No Perl can run between the validation and histogram passes.
 				let v = sv.try_value().expect("validated ordinary scalar");
 				let Value::Int(n) = *v else { unreachable!() };
 				counts[(n - lo) as usize] += 1;
-			}
+			});
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		let mut out = Vec::with_capacity(elems.len());
 		let mut emit = |bin: usize| -> PResult<()> {
 			let n = lo + bin as i64;
-			for _ in 0..counts[bin] {
-				if out.len() % 4096 == 0 && self.is_cancelled() { return Err(Flow::Cancelled); }
+			if let std::ops::ControlFlow::Break(value) = (0..counts[bin]).try_for_each(|_| {
+				if out.len() % 4096 == 0 && self.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 				out.push(wrap(Value::Int(n)));
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			Ok(())
 		};
@@ -308,25 +338,34 @@ impl Interp<'_> {
 		let mut order: Vec<_> = (0..values.len()).collect();
 		let mut scratch = Vec::with_capacity(order.len());
 		let mut width = 1;
-		while width < order.len() {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(width < order.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.poll()?;
-			for pair in order.chunks(width.saturating_mul(2)) {
+			order.chunks(width.saturating_mul(2)).try_for_each(|pair| -> PResult<()> {
 				let (left, right) = pair.split_at(width.min(pair.len()));
 				let mut l = 0;
 				let mut r = 0;
-				while let (Some(&a), Some(&b)) = (left.get(l), right.get(r)) {
+				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match (left.get(l), right.get(r)) {
+					(Some(&a), Some(&b)) => {
 					let ordering = if let Some(fast) = &fast { fast.cmp(a, b) }
 					else { self.sort_compare(&values[a], &values[b], call.slot.as_ref(), cv.as_ref())? };
 					if ordering == Ordering::Greater { scratch.push(b); r += 1; }
 					else { scratch.push(a); l += 1; }
+					Ok(std::ops::ControlFlow::Continue(()))
 				}
+					_ => Ok(std::ops::ControlFlow::Break(())),
+				} })?;
 				scratch.extend_from_slice(&left[l..]);
 				scratch.extend_from_slice(&right[r..]);
-			}
+				Ok(())
+			})?;
 			std::mem::swap(&mut order, &mut scratch);
 			scratch.clear();
 			width = width.saturating_mul(2);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok((values, order))
 	}
 
@@ -337,35 +376,43 @@ impl Interp<'_> {
 		let limit = (keys.len() / 2).min(65536) as u64;
 		let mut lo = i64::MAX;
 		let mut hi = i64::MIN;
-		for chunk in keys.chunks(4096) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(keys.chunks(4096), |chunk| -> PResult<std::ops::ControlFlow<_>> {
 			self.poll()?;
-			for key in chunk {
-				let Num::Int(n) = *key else { return Ok(None); };
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chunk).try_for_each(|key| {
+				let Num::Int(n) = *key else { return std::ops::ControlFlow::Break(Ok(None)); };
 				lo = lo.min(n);
 				hi = hi.max(n);
-				if hi.abs_diff(lo) >= limit { return Ok(None); }
+				if hi.abs_diff(lo) >= limit { return std::ops::ControlFlow::Break(Ok(None)); }
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		let bucket = |key: Num| {
 			let n = key.wrapping_iv(); // all keys were checked to be IVs above
 			if descending { (hi - n) as usize } else { (n - lo) as usize }
 		};
 		let mut offsets = vec![0usize; (hi - lo) as usize + 1];
-		for chunk in keys.chunks(4096) {
+		keys.chunks(4096).try_for_each(|chunk| -> PResult<()> {
 			self.poll()?;
-			for &key in chunk { offsets[bucket(key)] += 1; }
-		}
+			IntoIterator::into_iter(chunk).for_each(|&key| { offsets[bucket(key)] += 1; });
+			Ok(())
+		})?;
 		let mut start = 0;
-		for offset in &mut offsets { let size = *offset; *offset = start; start += size; }
+		IntoIterator::into_iter(&mut offsets).for_each(|offset| { let size = *offset; *offset = start; start += size; });
 		let mut out = vec![0; keys.len()];
-		for (chunk, part) in keys.chunks(4096).enumerate() {
+		keys.chunks(4096).enumerate().try_for_each(|(chunk, part)| -> PResult<()> {
 			self.poll()?;
-			for (i, &key) in part.iter().enumerate() {
+			part.iter().enumerate().for_each(|(i, &key)| {
 				let offset = &mut offsets[bucket(key)];
 				out[*offset] = chunk * 4096 + i;
 				*offset += 1;
-			}
-		}
+			});
+			Ok(())
+		})?;
 		Ok(Some(out))
 	}
 
@@ -430,15 +477,16 @@ impl Interp<'_> {
 /// `order[dst]` names a source element. Consume its permutation cycles without
 /// cloning any cells or allocating another result vector.
 fn reorder(mut values: Vec<Sv>, mut order: Vec<usize>) -> Vec<Sv> {
-	for start in 0..order.len() {
+	(0..order.len()).for_each(|start| {
 		let mut dst = start;
-		loop {
+		omp_continuum::unfold(|| {
 			let src = std::mem::replace(&mut order[dst], dst);
-			if src == start { break; }
+			if src == start { return Some(()); }
 			values.swap(dst, src);
 			dst = src;
-		}
-	}
+			None
+		});
+	});
 	values
 }
 

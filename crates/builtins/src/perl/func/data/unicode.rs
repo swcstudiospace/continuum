@@ -66,7 +66,7 @@ pub(in crate::perl) fn map_case(mut s: PStr, b: Builtin, unicode_strings: bool) 
 	let upper = b == Builtin::Uc;
 	let mut iota_pending = false;
 	let mut result = None;
-	for (i, cp) in s.chars().enumerate() {
+	s.chars().enumerate().for_each(|(i, cp)| {
 		if iota_pending && !is_mark(cp) {
 			iota_pending = false;
 			result.get_or_insert_with(|| clone_prefix(&s, i)).push_char(GREEK_CAPITAL_LETTER_IOTA);
@@ -74,13 +74,13 @@ pub(in crate::perl) fn map_case(mut s: PStr, b: Builtin, unicode_strings: bool) 
 		if upper && cp == COMBINING_GREEK_YPOGEGRAMMENI {
 			iota_pending = true;
 			result.get_or_insert_with(|| clone_prefix(&s, i));
-			continue;
+			return;
 		}
 		let (mapped, count) = mapped(cp, table);
-		if result.is_none() && count == 1 && mapped[0] == cp { continue; }
+		if result.is_none() && count == 1 && mapped[0] == cp { return; }
 		let out = result.get_or_insert_with(|| clone_prefix(&s, i));
-		for &c in &mapped[..count] { out.push_char(c); }
-	}
+		IntoIterator::into_iter(&mapped[..count]).for_each(|&c| { out.push_char(c); });
+	});
 	if iota_pending && let Some(out) = result.as_mut() { out.push_char(GREEK_CAPITAL_LETTER_IOTA); }
 	result.unwrap_or(s)
 }
@@ -95,7 +95,7 @@ fn clone_prefix(s: &PStr, chars: usize) -> PStr {
 pub(in crate::perl) fn quote_meta(s: PStr, unicode_strings: bool) -> PStr {
 	let use_properties = s.utf8 || unicode_strings;
 	let mut result = None;
-	for (i, cp) in s.chars().enumerate() {
+	s.chars().enumerate().for_each(|(i, cp)| {
 		let escape = if cp < 0x80 {
 			let b = cp as u8;
 			!(b.is_ascii_alphanumeric() || b == b'_')
@@ -112,6 +112,6 @@ pub(in crate::perl) fn quote_meta(s: PStr, unicode_strings: bool) -> PStr {
 			out.push_char(cp);
 			result = Some(out);
 		}
-	}
+	});
 	result.unwrap_or(s)
 }

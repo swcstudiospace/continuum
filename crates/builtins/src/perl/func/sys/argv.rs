@@ -1,6 +1,6 @@
 //! Perl's readline operators and magic ARGV stream (perlop, perlfunc, perlvar, perlrun).
 
-use std::{cell::RefCell, io::Write as _, rc::Rc};
+use std::{cell::RefCell, io::Write as _, ops::ControlFlow, rc::Rc};
 
 use crate::perl::{
 	ast::{Builtin, Call, Expr, ExprKind, Readline}, interp::{Cx, Flow, Interp, PResult, Ret, SpecialGlob},
@@ -55,7 +55,12 @@ fn is_argv(name: &str) -> bool { matches!(name, "ARGV" | "main::ARGV") }
 
 fn read_expr(interp: &mut Interp<'_>, expr: &Expr, cx: Cx) -> PResult<Ret> {
 	let mut operand = expr;
-	while let ExprKind::Group(inner) = &operand.kind { operand = inner; }
+	omp_continuum::unfold(|| match &operand.kind {
+		ExprKind::Group(inner) => { operand = inner;
+		None
+	}
+		_ => Some(()),
+	});
 	let io = if let ExprKind::Bareword(name) = &operand.kind {
 		if is_argv(name) { return read_argv(interp, false, cx); }
 		handles::named(interp, name)
@@ -84,9 +89,13 @@ fn read_handle(interp: &mut Interp<'_>, io: Option<Io>, name: Option<&str>, cx: 
 	let sep = interp.record_sep_for_read();
 	if cx != Cx::List { return Ok(one(record(interp, &io, &sep, cx)?.map_or(Value::Undef, Value::Str))); }
 	let mut records = Vec::new();
-	while let Some(s) = record(interp, &io, &sep, cx)? {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match record(interp, &io, &sep, cx)? {
+		Some(s) => {
 		records.push(Value::Str(s));
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok(Ret::Many(records))
 }
 
@@ -172,7 +181,7 @@ fn read_argv(interp: &mut Interp<'_>, safe: bool, cx: Cx) -> PResult<Ret> {
 	let mut first = sync_argv(interp, active)?;
 	let sep = interp.record_sep_for_read();
 	let mut records = Vec::new();
-	loop {
+	match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let current = match first.take().or_else(|| interp.argv_state().current.clone()) {
 			Some(io) => io,
 			None => match next_file(interp, safe)? {
@@ -180,37 +189,42 @@ fn read_argv(interp: &mut Interp<'_>, safe: bool, cx: Cx) -> PResult<Ret> {
 				None => {
 					interp.sys.argv_started = false;
 					interp.sys.argv_reset_line = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				},
 			},
 		};
-		if !current.borrow().is_open() { finish_current(interp)?; continue; }
+		if !current.borrow().is_open() { finish_current(interp)?; return Ok(std::ops::ControlFlow::Continue(())); }
 		interp.set_last_read(current.clone());
 		match record(interp, &current, &sep, cx)? {
-			Some(s) if cx != Cx::List => return Ok(one(Value::Str(s))),
+			Some(s) if cx != Cx::List => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(one(Value::Str(s)))))),
 			Some(s) => records.push(Value::Str(s)),
 			None => finish_current(interp)?,
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	if cx == Cx::List { Ok(Ret::Many(records)) } else { Ok(empty(cx)) }
 }
 
 fn advance_to_data(interp: &mut Interp<'_>, safe: bool) -> PResult<bool> {
 	let active = interp.argv_state().current.clone();
 	let mut first = sync_argv(interp, active)?;
-	loop {
+	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let current = match first.take().or_else(|| interp.argv_state().current.clone()) {
 			Some(io) => io,
-			None => match next_file(interp, safe)? { Some(io) => io, None => return Ok(false) },
+			None => match next_file(interp, safe)? { Some(io) => io, None => return Ok(std::ops::ControlFlow::Break(Ok(false))) },
 		};
 		interp.set_last_read(current.clone());
-		if !current.borrow_mut().eof() { return Ok(true); }
+		if !current.borrow_mut().eof() { return Ok(std::ops::ControlFlow::Break(Ok(true))); }
 		// Peeking through eof() does not report or reset the current
 		// stream's final EOF. A later readline must still see it once.
 		let argv = interp.av("main::ARGV");
-		if interp.array_len(&argv)? == 0 { return Ok(false); }
+		if interp.array_len(&argv)? == 0 { return Ok(std::ops::ControlFlow::Break(Ok(false))); }
 		finish_current(interp)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn next_file(interp: &mut Interp<'_>, safe: bool) -> PResult<Option<Io>> {
@@ -224,22 +238,22 @@ fn next_file(interp: &mut Interp<'_>, safe: bool) -> PResult<Option<Io>> {
 		return open_stdin(interp);
 	}
 	interp.sys.argv_started = true;
-	loop {
+	omp_continuum::try_unfold(|| -> PResult<ControlFlow<Option<Io>>> {
 		if interp.is_cancelled() { return Err(Flow::Cancelled); }
 		let arg = if let Some(object) = interp.tied_array(&argv) {
-			if interp.array_len(&argv)? == 0 { return Ok(None); }
+			if interp.array_len(&argv)? == 0 { return Ok(ControlFlow::Break(None)); }
 			interp.call_method(object, "SHIFT", Vec::new(), Cx::Scalar)?.scalar()
 		} else {
 			let arg = {
 				let mut elems = argv.elems_mut();
-				if elems.is_empty() { return Ok(None); }
+				if elems.is_empty() { return Ok(ControlFlow::Break(None)); }
 				elems.remove(0)
 			};
 			interp.read_sv(&arg)?
 		};
 		let name = interp.stringify(&arg)?;
 		assign_name(interp, name.clone())?;
-		if name.bytes == b"-" && !safe { return open_stdin(interp); }
+		if name.bytes == b"-" && !safe { return open_stdin(interp).map(ControlFlow::Break); }
 		let input = handles::layers_with_default(interp, READ, Layers::default());
 		let output = handles::layers_with_default(interp, WRITE, Layers::default());
 		let opened = if interp.argv_state().ext.is_some() {
@@ -261,7 +275,7 @@ fn next_file(interp: &mut Interp<'_>, safe: bool) -> PResult<Option<Io>> {
 					interp.sys.argv_select_saved = Some(saved);
 					handles::install_named(interp, "ARGVOUT", out);
 				}
-				return Ok(Some(install_argv(interp, h)));
+				return Ok(ControlFlow::Break(Some(install_argv(interp, h))));
 			},
 			Err(err) => {
 				set_io_errno(interp, &err);
@@ -271,7 +285,8 @@ fn next_file(interp: &mut Interp<'_>, safe: bool) -> PResult<Option<Io>> {
 				else { let _ = writeln!(interp.host().stderr, "{message}."); }
 			},
 		}
-	}
+		Ok(ControlFlow::Continue(()))
+	})
 }
 
 fn assign_name(interp: &mut Interp<'_>, name: PStr) -> PResult<()> {

@@ -169,19 +169,20 @@ fn times(interp: &mut Interp<'_>, _cx: Cx) -> PResult<Ret> {
 fn sleep(interp: &mut Interp<'_>, duration: Option<Duration>) -> PResult<u64> {
 	let start = Instant::now();
 	const STEP: Duration = Duration::from_millis(25);
-	loop {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
-		if interp.poll_alarm()? { return Ok(start.elapsed().as_secs()); }
+	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
+		if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(Ok(start.elapsed().as_secs()))); }
 		let elapsed = start.elapsed();
 		if let Some(duration) = duration {
 			if elapsed >= duration {
 				#[cfg(target_os = "macos")]
 				interp.set_errno_code(libc::ETIMEDOUT);
-				return Ok(elapsed.as_secs());
+				return Ok(std::ops::ControlFlow::Break(Ok(elapsed.as_secs())));
 			}
 			std::thread::sleep((duration - elapsed).min(STEP));
 		} else {
 			std::thread::sleep(STEP);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }

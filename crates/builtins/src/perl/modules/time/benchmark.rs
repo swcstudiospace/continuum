@@ -32,12 +32,13 @@ pub(super) fn load(interp: &mut Interp<'_>) {
 }
 
 fn import(interp: &mut Interp<'_>, mut a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
-	for (idx, sv) in a.iter().enumerate().skip(1) {
-		if interp.read_sv(sv)?.to_pstr().bytes == b":hireswallclock" {
-			a.remove(idx);
-			interp.sv(HIRES).set(Value::Int(1));
-			break;
-		}
+	let marker = a.iter().enumerate().skip(1).find_map(|(idx, sv)| match interp.read_sv(sv) {
+		Ok(value) => (value.to_pstr().bytes == b":hireswallclock").then_some(Ok(idx)),
+		Err(flow) => Some(Err(flow)),
+	});
+	if let Some(idx) = marker.transpose()? {
+		a.remove(idx);
+		interp.sv(HIRES).set(Value::Int(1));
 	}
 	crate::perl::modules::exporter::import(interp, a, cx)
 }
@@ -101,10 +102,11 @@ fn code(interp: &mut Interp<'_>, v: Value, for_what: &str) -> PResult<Cv> {
 	else { Err(interp.die_msg("couldn't compile benchmark code")) }
 }
 fn run(interp: &mut Interp<'_>, cv: Option<&Cv>, iters: u64) -> PResult<()> {
-	for _ in 0..iters {
+	(0..iters).try_for_each(|_| -> PResult<()> {
 		interp.poll()?;
 		if let Some(cv) = cv { interp.call_sub(cv, Vec::new(), Cx::Void)?; }
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 fn over(interp: &mut Interp<'_>, iters: u64) -> PResult<[f64; 6]> {
@@ -134,14 +136,15 @@ fn measure(interp: &mut Interp<'_>, cv: &Cv, seconds: f64) -> PResult<[f64; 6]> 
 	let raw = now();
 	let mut iters = 0;
 	let mut batch = 1;
-	loop {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		run(interp, Some(cv), batch)?;
 		iters += batch;
 		let elapsed = now() - raw;
-		if elapsed >= target { break; }
+		if elapsed >= target { return Ok(std::ops::ControlFlow::Break(())); }
 		let pred = if elapsed > 0.0 { ((target - elapsed) * iters as f64 / elapsed).ceil() as u64 } else { batch * 2 };
 		batch = pred.clamp(1, (batch * 2).min(65_536));
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let end = snapshot(interp);
 	let overhead = over(interp, iters)?;
 	Ok(std::array::from_fn(|i| if i == 5 { iters as f64 } else { end[i] - before[i] - overhead[i] }))
@@ -203,11 +206,12 @@ fn many(interp: &mut Interp<'_>, n: f64, args: Value, style: &str) -> PResult<Va
 		print(interp, &format!("Benchmark: timing {count} of {}...\n", labels.join(", ")));
 	}
 	let h = new_hv();
-	for (k, v) in jobs {
+	IntoIterator::into_iter(jobs).try_for_each(|(k, v)| -> PResult<()> {
 		let v = interp.read_sv(&v)?;
 		let times = timed(interp, n, v, &k.to_string_lossy(), style)?;
 		h.entries_mut().insert(HKey::new(&k), new_sv(bench(Rc::from(PKG), times)));
-	}
+		Ok(())
+	})?;
 	Ok(Value::Ref(Ref::Hash(h)))
 }
 fn timethese(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { one(many(interp, arg(&a, 0).to_f64(), arg(&a, 1), &text(&a, 2))?) }
@@ -230,24 +234,24 @@ fn cmpthese(interp: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut head = vec![String::new(), if per_iteration { "s/iter" } else { "Rate" }.to_owned()];
 	head.extend(row_items.iter().map(|x| x.0.clone()));
 	let mut table = vec![head];
-	for (index, (name, rate)) in row_items.iter().enumerate() {
+	row_items.iter().enumerate().for_each(|(index, (name, rate))| {
 		let shown = if per_iteration && *rate > 0.0 { show_rate(rate.recip()) } else { format!("{}/s", show_rate(*rate)) };
 		let mut row = vec![name.clone(), shown];
-		for (other, (_, speed)) in row_items.iter().enumerate() {
+		row_items.iter().enumerate().for_each(|(other, (_, speed))| {
 			row.push(if index == other { "--".into() } else if *speed == 0.0 { "Inf%".into() } else { format!("{:.0}%", (rate / speed - 1.0) * 100.0) });
-		}
+		});
 		table.push(row);
-	}
+	});
 	if style != "none" {
 		let widths = (0..table[0].len()).map(|i| table.iter().map(|row| row[i].len()).max().unwrap_or(0)).collect::<Vec<_>>();
 		let mut output = String::new();
-		for row in &table {
-			for (i, (col, &width)) in row.iter().zip(&widths).enumerate() {
+		IntoIterator::into_iter(&table).for_each(|row| {
+			row.iter().zip(&widths).enumerate().for_each(|(i, (col, &width))| {
 				if i == 0 { let _ = write!(output, "{col:<width$}"); }
 				else { let _ = write!(output, " {col:>width$}"); }
-			}
+			});
 			output.push('\n');
-		}
+		});
 		print(interp, &output);
 	}
 	one(Value::Ref(Ref::Array(new_av(table.into_iter().map(|row| Value::Ref(Ref::Array(new_av(row.iter().map(|s| Value::str(s)).collect())))).collect()))))

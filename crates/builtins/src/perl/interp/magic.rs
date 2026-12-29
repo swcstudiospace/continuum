@@ -1,5 +1,7 @@
 //! Interpreter-level lvalue and tie hooks (perltie, perlfunc, perlref).
 
+use std::ops::ControlFlow;
+
 use super::*;
 
 #[derive(Clone)]
@@ -43,7 +45,9 @@ impl Interp<'_> {
 				// pp_tie looks the class up as a stash name, and the empty name is main.
 				let class = if matches!(&class, Value::Str(s) if s.is_empty()) { Value::str("main") } else { class };
 				let mut arguments = Vec::new();
-				for expr in args { self.eval(expr, Cx::List)?.append_to(&mut arguments); }
+				IntoIterator::into_iter(args).try_for_each(|expr| -> PResult<()> { self.eval(expr, Cx::List)?.append_to(&mut arguments);
+					Ok(())
+				})?;
 				let constructor = slot.constructor();
 				let value = self.call_method(class, constructor, arguments, Cx::Scalar)?.scalar();
 				if matches!(value, Value::Ref(_)) { slot.bind(self, Some(value.clone())); }
@@ -243,11 +247,14 @@ impl Interp<'_> {
 		let Some(object) = self.tied_hash(hv) else { return Ok(hv.entries().keys().cloned().collect()); };
 		let mut keys = Vec::new();
 		let mut key = self.call_method(object.clone(), "FIRSTKEY", Vec::new(), Cx::Scalar)?.scalar();
-		while !key.is_undef() {
+		omp_continuum::try_unfold(|| -> PResult<ControlFlow<()>> {
+			if key.is_undef() { return Ok(ControlFlow::Break(())); }
 			self.poll()?;
 			keys.push(HKey::new(&self.stringify(&key)?));
-			key = self.call_method(object.clone(), "NEXTKEY", vec![key], Cx::Scalar)?.scalar();
-		}
+			let previous = std::mem::replace(&mut key, Value::Undef);
+			key = self.call_method(object.clone(), "NEXTKEY", vec![previous], Cx::Scalar)?.scalar();
+			Ok(ControlFlow::Continue(()))
+		})?;
 		Ok(keys)
 	}
 }

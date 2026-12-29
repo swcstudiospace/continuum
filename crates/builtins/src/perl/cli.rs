@@ -98,40 +98,42 @@ struct Options {
 impl Options {
 	fn parse(&mut self, args: &[&[u8]], origin: Origin, stderr: &mut impl io::Write) -> Result<usize, String> {
 		let mut next = 0;
-		while let Some(&arg) = args.get(next) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match args.get(next) {
+			Some(&arg) => {
 			if origin != Origin::Environment && arg == b"--" {
-				return Ok(next + 1);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(next + 1))));
 			}
 			let mut flags = match arg.strip_prefix(b"-") {
-				Some(b"") if origin == Origin::Argv => break,
+				Some(b"") if origin == Origin::Argv => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Some(flags) => flags,
 				None if origin == Origin::Environment => arg,
-				None if origin == Origin::Shebang => { next += 1; continue; },
-				None => break,
+				None if origin == Origin::Shebang => { next += 1; return Ok(std::ops::ControlFlow::Continue(())); },
+				None => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			};
 			next += 1;
 			if origin == Origin::Argv && flags.starts_with(b"-") {
 				self.display = Some(match flags {
 					b"-help" => Display::Help,
 					b"-version" => Display::Version,
-					_ => return Err(unknown(flags)),
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(unknown(flags))))),
 				});
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			if origin == Origin::Environment {
 				let flag = flags.first().copied().unwrap_or(b'-');
 				if !b"CDIMUWdmtw".contains(&flag) {
-					return Err(format!("Illegal switch in PERL5OPT: -{}", char::from(flag)));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("Illegal switch in PERL5OPT: -{}", char::from(flag))))));
 				}
 			}
-			while let Some((&flag, rest)) = flags.split_first() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> { match flags.split_first() {
+				Some((&flag, rest)) => {
 				flags = rest;
 				if origin == Origin::Shebang {
 					match flag {
 						b'e' | b'E' | b'f' | b'S' | b'V' | b'x' => {
-							return Err(format!("Can't emulate -{} on #! line", char::from(flag)));
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("Can't emulate -{} on #! line", char::from(flag))))));
 						},
-						b'm' | b'M' => return Err(format!("Too late for \"-{}{}\" option", char::from(flag), String::from_utf8_lossy(rest))),
+						b'm' | b'M' => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("Too late for \"-{}{}\" option", char::from(flag), String::from_utf8_lossy(rest)))))),
 						_ => {},
 					}
 				}
@@ -140,7 +142,7 @@ impl Options {
 						let hex = rest.strip_prefix(b"x").filter(|s| !s.is_empty() && s.iter().all(u8::is_ascii_hexdigit));
 						let sep = if let Some(digits) = hex {
 							let value = number(digits, 16);
-							if value == u32::MAX { return Err("Integer overflow in hexadecimal number".into()); }
+							if value == u32::MAX { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("Integer overflow in hexadecimal number".into())))); }
 							flags = b"";
 							RecordSep::Text(PStr::from_codepoints([value]))
 						} else {
@@ -159,7 +161,7 @@ impl Options {
 					b'C' => {
 						let value = unicode(rest)?;
 						if origin == Origin::Shebang && value != self.unicode {
-							return Err(format!("Too late for \"-C{}\" option", String::from_utf8_lossy(rest)));
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("Too late for \"-C{}\" option", String::from_utf8_lossy(rest))))));
 						}
 						self.unicode = value;
 						flags = b"";
@@ -174,7 +176,7 @@ impl Options {
 							self.module(b'M', &name)?;
 							flags = b"";
 						} else {
-							return Err("Perl debugger is not available in the omp builtin".into());
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("Perl debugger is not available in the omp builtin".into()))));
 						}
 					},
 					b'D' => {
@@ -211,17 +213,21 @@ impl Options {
 					b'I' => {
 						let mut dir = rest.trim_ascii_start();
 						if dir.is_empty() {
-							if origin == Origin::Environment { return Err("No directory specified for -I".into()); }
+							if origin == Origin::Environment { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("No directory specified for -I".into())))); }
 							dir = args.get(next).ok_or("No directory specified for -I")?;
 							next += 1;
 						}
 						let mut dir = PStr::from_bytes(dir);
 						if origin == Origin::Shebang {
-							while let Some(&tail) = args.get(next).filter(|tail| !tail.starts_with(b"-")) {
+							omp_continuum::unfold(|| match args.get(next).filter(|tail| !tail.starts_with(b"-")) {
+								Some(&tail) => {
 								dir.bytes.push(b' ');
 								dir.bytes.extend_from_slice(tail);
 								next += 1;
+								None
 							}
+								_ => Some(()),
+							});
 						}
 						if origin == Origin::Argv { self.inc.push_back(dir); } else { self.inc.push_front(dir); }
 						flags = b"";
@@ -252,7 +258,7 @@ impl Options {
 					b'u' => { self.dump = true; self.unsupported = true; },
 					b'v' | b'h' => {
 						self.display = Some(if flag == b'v' { Display::Version } else { Display::Help });
-						return Ok(next);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(next))));
 					},
 					b'V' => {
 						if let Some(query) = rest.strip_prefix(b":") {
@@ -265,11 +271,21 @@ impl Options {
 					b'W' => self.warn = WarnSwitch::All,
 					b'X' => self.warn = WarnSwitch::Off,
 					b'x' => { self.extract = Some(rest.to_vec()); flags = b""; },
-					_ => return Err(unknown(&[flag])),
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(unknown(&[flag]))))),
 				}
 				// PERL5OPT only examines the first switch of each word.
-				if origin == Origin::Environment { break; }
+				if origin == Origin::Environment { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			} })? {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		}
+			_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+		} })? {
+			return value;
 		}
 		Ok(next)
 	}
@@ -342,10 +358,10 @@ impl Options {
 
 fn quote(out: &mut Vec<u8>, text: &[u8]) {
 	out.push(b'\'');
-	for &byte in text {
+	IntoIterator::into_iter(text).for_each(|&byte| {
 		if matches!(byte, b'\\' | b'\'') { out.push(b'\\'); }
 		out.push(byte);
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -373,13 +389,16 @@ fn unicode(arg: &[u8]) -> Result<u32, String> {
 	}
 	let n = if digits != 0 { number(arg, 10) } else {
 		let mut n = 0;
-		for &flag in arg {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(arg).try_for_each(|&flag| {
 			n |= match flag {
 				b'I' => 1, b'O' => 2, b'E' => 4, b'S' => 7,
 				b'i' => 8, b'o' => 16, b'D' => 24, b'A' => 32, b'L' => 64,
 				b'a' => 256,
-				_ => return Err(format!("Unknown Unicode option letter '{}'", char::from(flag))),
+				_ => return std::ops::ControlFlow::Break(Err(format!("Unknown Unicode option letter '{}'", char::from(flag)))),
 			};
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		n
 	};
@@ -419,18 +438,18 @@ fn load(host: &mut Host, script: &[u8], search: bool) -> Result<(Vec<u8>, Option
 			let mut denied = None;
 			let mut dot = false;
 			let mut found = None;
-			for dir in std::env::split_paths(env_path) {
-				if dir.as_os_str().is_empty() { continue; }
+			let _ = IntoIterator::into_iter(std::env::split_paths(env_path)).try_for_each(|dir| {
+				if dir.as_os_str().is_empty() { return std::ops::ControlFlow::Continue(()); }
 				dot |= dir.as_os_str() == ".";
 				let candidate = dir.join(&script_path);
-				let Ok(meta) = host.fs().metadata(host.resolve(&candidate)) else { continue; };
+				let Ok(meta) = host.fs().metadata(host.resolve(&candidate)) else { return std::ops::ControlFlow::Continue(()); };
 				if !meta.is_file() || cfg!(unix) && meta.mode() & 0o111 == 0 {
 					denied.get_or_insert(candidate);
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				found = Some(candidate);
-				break;
-			}
+				return std::ops::ControlFlow::Break(());
+			});
 			let found = found.ok_or_else(|| (if let Some(denied) = denied {
 				format!("Can't execute {}.", denied.display())
 			} else if dot { format!("Can't find {name} on PATH.") }
@@ -461,16 +480,16 @@ fn expand_inc(host: &Host, dirs: VecDeque<PStr>) -> Vec<PStr> {
 	let version_arch = format!("5.34.1/{arch}");
 	let suffixes = [version_arch.as_str(), "5.34.1", arch.as_str()];
 	let mut inc = Vec::with_capacity(dirs.len());
-	for dir in dirs {
+	IntoIterator::into_iter(dirs).for_each(|dir| {
 		let base = path(&dir.bytes);
-		for suffix in suffixes {
+		IntoIterator::into_iter(suffixes).for_each(|suffix| {
 			let candidate = base.join(suffix);
 			if host.fs().metadata(host.resolve(&candidate)).is_ok_and(|meta| meta.is_dir()) {
 				inc.push(PStr::from_bytes(&os_bytes_lossy(candidate.as_os_str())));
 			}
-		}
+		});
 		inc.push(dir);
-	}
+	});
 	inc
 }
 
@@ -478,13 +497,17 @@ fn arguments<'a, 'b>(args: &'a [&'b [u8]], enabled: bool) -> (Vec<(PStr, PStr)>,
 	let mut switches = Vec::new();
 	let mut rest = args;
 	if enabled {
-		while let Some((&arg, tail)) = rest.split_first() {
-			if arg == b"--" { rest = tail; break; }
-			let Some(flag) = arg.strip_prefix(b"-").filter(|flag| !flag.is_empty()) else { break; };
+		omp_continuum::unfold(|| match rest.split_first() {
+			Some((&arg, tail)) => {
+			if arg == b"--" { rest = tail; return Some(()); }
+			let Some(flag) = arg.strip_prefix(b"-").filter(|flag| !flag.is_empty()) else { return Some(()); };
 			let (name, value) = flag.iter().position(|&b| b == b'=').map_or((flag, b"1".as_slice()), |at| (&flag[..at], &flag[at + 1..]));
 			switches.push((PStr::from_bytes(name), PStr::from_bytes(value)));
 			rest = tail;
+			None
 		}
+			_ => Some(()),
+		});
 	}
 	(switches, rest)
 }

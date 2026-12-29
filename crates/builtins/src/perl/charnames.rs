@@ -36,33 +36,33 @@ static NAMES: LazyLock<Names> = LazyLock::new(|| {
 	let hex = |code: &str| u32::from_str_radix(code, 16).expect("charnames.zst holds hex code points");
 	let mut names = Names { by_name: HashMap::new(), by_code: Vec::new(), ranges: Vec::new() };
 	let mut aliases = Vec::new();
-	for record in text.lines() {
+	text.lines().for_each(|record| {
 		let (kind, record) = record.split_at(1);
 		let mut fields = record.split(';');
-		let (Some(code), Some(name)) = (fields.next(), fields.next()) else { continue };
+		let (Some(code), Some(name)) = (fields.next(), fields.next()) else { return };
 		match kind {
 			"N" => names.by_code.push((hex(code), name)),
 			"A" => aliases.push((hex(code), name)),
 			"R" => {
-				let Some(prefix) = fields.next() else { continue };
+				let Some(prefix) = fields.next() else { return };
 				let key = loose(prefix.trim_end_matches('-')).unwrap_or_default();
 				names.ranges.push((hex(code), hex(name), prefix, key));
 			},
 			_ => {},
 		}
-	}
-	for &(cp, name) in &names.by_code {
+	});
+	names.by_code.iter().for_each(|&(cp, name)| {
 		// U+1180 keeps its hyphen apart from U+116C HANGUL JUNGSEONG OE.
 		let key = if cp == 0x1180 { name.bytes().filter(|&b| b != b' ').collect() } else { loose(name).unwrap_or_default() };
 		names.by_name.insert(key, cp);
-	}
-	for cp in HANGUL_FIRST..=HANGUL_LAST {
+	});
+	(HANGUL_FIRST..=HANGUL_LAST).for_each(|cp| {
 		let key = loose(&hangul_name(cp)).unwrap_or_default();
 		names.by_name.insert(key, cp);
-	}
-	for (cp, alias) in aliases {
+	});
+	aliases.into_iter().for_each(|(cp, alias)| {
 		names.by_name.entry(loose(alias).unwrap_or_default()).or_insert(cp);
-	}
+	});
 	names
 });
 
@@ -116,21 +116,24 @@ fn hangul_name(cp: u32) -> String {
 fn loose(name: &str) -> Option<Vec<u8>> {
 	let bytes = name.as_bytes();
 	let mut key = Vec::with_capacity(bytes.len());
-	for (at, &byte) in bytes.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = bytes.iter().enumerate().try_for_each(|(at, &byte)| {
 		let byte = byte.to_ascii_uppercase();
 		if byte.is_ascii_whitespace() || byte == b'_' {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let medial = byte == b'-'
 			&& at.checked_sub(1).is_some_and(|before| bytes[before].is_ascii_alphanumeric())
 			&& bytes.get(at + 1).is_some_and(u8::is_ascii_alphanumeric);
 		if medial {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if !byte.is_ascii_alphanumeric() && byte != b'-' {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		key.push(byte);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(key)
 }

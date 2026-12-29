@@ -51,7 +51,7 @@ impl RxFlags {
 		let mut flags = Self::default();
 		let mut charset = None;
 		let mut rest = Vec::new();
-		for &m in mods {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(mods).try_for_each(|&m| {
 			match m {
 				b'i' => flags.i = true,
 				b'm' => flags.m = true,
@@ -62,13 +62,13 @@ impl RxFlags {
 				b'd' | b'u' | b'a' | b'l' => {
 					if let Some(old) = charset {
 						if m != old {
-							return Err(format!("Regexp modifiers \"/{}\" and \"/{}\" are mutually exclusive", char::from(old), char::from(m)));
+							return std::ops::ControlFlow::Break(Err(format!("Regexp modifiers \"/{}\" and \"/{}\" are mutually exclusive", char::from(old), char::from(m))));
 						}
 						if m != b'a' {
-							return Err(format!("Regexp modifier \"/{}\" may not appear twice", char::from(m)));
+							return std::ops::ControlFlow::Break(Err(format!("Regexp modifier \"/{}\" may not appear twice", char::from(m))));
 						}
 						if flags.charset == Charset::AsciiStrict {
-							return Err("Regexp modifier \"/a\" may appear a maximum of twice".into());
+							return std::ops::ControlFlow::Break(Err("Regexp modifier \"/a\" may appear a maximum of twice".into()));
 						}
 						flags.charset = Charset::AsciiStrict;
 					} else {
@@ -77,8 +77,11 @@ impl RxFlags {
 					}
 				}
 				b'g' | b'c' | b'o' | b'e' | b'r' => rest.push(m),
-				_ => return Err(format!("Unknown regexp modifier \"/{}\"", char::from(m))),
+				_ => return std::ops::ControlFlow::Break(Err(format!("Unknown regexp modifier \"/{}\"", char::from(m)))),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok((flags, rest))
 	}
@@ -354,7 +357,7 @@ impl Regex {
 				let mut upgraded_start = start;
 				let mut upgraded_anchor = anchor;
 				let mut upgraded_end = opts.required_end;
-				for (i, &b) in subject.bytes.iter().enumerate() {
+				subject.bytes.iter().enumerate().for_each(|(i, &b)| {
 					if !b.is_ascii() {
 						continuations.push(upgraded.len() + 1);
 						upgraded_start += usize::from(i < start);
@@ -364,7 +367,7 @@ impl Regex {
 						}
 					}
 					push_latin1(&mut upgraded, b);
-				}
+				});
 				let upgraded_opts = ExecOpts { required_end: upgraded_end, g_anchor: Some(upgraded_anchor), utf8_valid: true, ..opts };
 				return code.exec(&upgraded, upgraded_start, upgraded_opts, self.source.utf8, &|offset| {
 					offset - continuations.partition_point(|&b| b < offset)
@@ -445,9 +448,9 @@ impl Regex {
 		result.push_bytes(b"(?");
 		if charset.is_empty() || !(f.m && f.s && f.i && f.xx && f.n) { result.push_bytes(b"^"); }
 		result.push_bytes(charset);
-		for (active, byte) in [(f.p, b'p'), (f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x, b'x'), (f.xx, b'x'), (f.n, b'n')] {
+		IntoIterator::into_iter([(f.p, b'p'), (f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x, b'x'), (f.xx, b'x'), (f.n, b'n')]).for_each(|(active, byte)| {
 			if active { result.push_char(u32::from(byte)); }
-		}
+		});
 		result.push_bytes(b":");
 		result.push(&self.source);
 		if self.facts.trailing_comment { result.push_bytes(b"\n"); }
@@ -917,24 +920,33 @@ impl Sanitized {
 		let mut bytes = Vec::with_capacity(original.len());
 		let mut spans = Vec::new();
 		let mut at = 0;
-		while at < original.len() {
+		omp_continuum::unfold(|| {
+			if !(at < original.len()) {
+				return Some(());
+			}
 			let valid = xutf::valid_prefix(&original[at..]);
 			bytes.extend_from_slice(valid.as_bytes());
 			at += valid.len();
 			if at == original.len() {
-				break;
+				return Some(());
 			}
 			// One Perl character: the lead byte's length (up to 13 bytes)
 			// while continuation bytes follow, else the single bad byte.
 			let lead = original[at];
 			let width = match lead.leading_ones() { 0 | 1 => 1, 7 | 8 => if lead == 0xFF { 13 } else { 7 }, n => n as usize };
 			let mut end = at + 1;
-			while end < at + width && original.get(end).is_some_and(|b| b & 0xC0 == 0x80) { end += 1; }
+			omp_continuum::unfold(|| {
+				if !(end < at + width && original.get(end).is_some_and(|b| b & 0xC0 == 0x80)) {
+					return Some(());
+				} end += 1;
+				None
+			});
 			let copy = bytes.len();
 			bytes.extend_from_slice(REPLACEMENT);
 			spans.push((at, end, copy, bytes.len()));
 			at = end;
-		}
+			None
+		});
 		Self { bytes, spans }
 	}
 
@@ -981,22 +993,28 @@ fn compress_runs(out: &Output) -> Option<Output> {
 		}
 		if !rest.starts_with(b"(?:") { return None; }
 		let (mut depth, mut class, mut j) = (0usize, false, 0);
-		while let Some(&b) = rest.get(j) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(j) {
+			Some(&b) => {
 			match b {
 				b'\\' => j += 1,
 				b'[' => class = true,
 				b']' if class => class = false,
 				b'(' if !class => {
-					if rest.get(j + 1) != Some(&b'?') || matches!(rest.get(j + 2), Some(b'<' | b'\'' | b'P')) { return None; }
+					if rest.get(j + 1) != Some(&b'?') || matches!(rest.get(j + 2), Some(b'<' | b'\'' | b'P')) { return Some(std::ops::ControlFlow::Break(None)); }
 					depth += 1;
 				}
 				b')' if !class => {
 					depth -= 1;
-					if depth == 0 { return Some(j + 1); }
+					if depth == 0 { return Some(std::ops::ControlFlow::Break(Some(j + 1))); }
 				}
 				_ => {}
 			}
 			j += 1;
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		None
 	};
@@ -1009,34 +1027,50 @@ fn compress_runs(out: &Output) -> Option<Output> {
 	let mut depth = 0usize;
 	let mut i = 0;
 	let mut copied = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(i < bytes.len()) {
+			return Some(());
+		}
 		if depth == 0 && literal(i).is_some() {
 			// The run of consecutive literals starting here, as (start, end).
 			let mut run = Vec::new();
 			let mut at = i;
-			while let Some(len) = literal(at) {
+			omp_continuum::unfold(|| match literal(at) {
+				Some(len) => {
 				run.push((at, at + len));
 				at += len;
+				None
 			}
+				_ => Some(()),
+			});
 			if matches!(bytes.get(at), Some(b'*' | b'+' | b'?' | b'{')) { run.pop(); }
 			let unit = |k: usize, p: usize| -> Option<&[u8]> {
 				let (first, last) = (run.get(k)?, run.get(k + p - 1)?);
 				bytes.get(first.0..last.1)
 			};
 			let mut k = 0;
-			while k < run.len() {
+			omp_continuum::unfold(|| {
+				if !(k < run.len()) {
+					return Some(());
+				}
 				// The period covering the most literals from here.
 				let mut best = (0, 0);
-				for p in 1..=MAX_PERIOD.min(run.len() - k) {
-					let Some(first) = unit(k, p) else { break };
+				let _ = (1..=MAX_PERIOD.min(run.len() - k)).try_for_each(|p| {
+					let Some(first) = unit(k, p) else { return std::ops::ControlFlow::Break(()) };
 					let mut repeats = 1;
-					while unit(k + repeats * p, p) == Some(first) { repeats += 1; }
+					omp_continuum::unfold(|| {
+						if !(unit(k + repeats * p, p) == Some(first)) {
+							return Some(());
+						} repeats += 1;
+						None
+					});
 					if repeats >= 2 && repeats * p > best.0 * best.1 { best = (repeats, p); }
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				let (repeats, p) = best;
 				if repeats * p < MIN_TOKENS {
 					k += 1;
-					continue;
+					return None;
 				}
 				let start = run[k].0;
 				let end = run[k + repeats * p - 1].1;
@@ -1045,19 +1079,24 @@ fn compress_runs(out: &Output) -> Option<Output> {
 				result.bytes.extend_from_slice(&bytes[copied..start]);
 				result.note(out.original(start));
 				let mut left = repeats;
-				while left > 0 {
+				omp_continuum::unfold(|| {
+					if !(left > 0) {
+						return Some(());
+					}
 					let chunk = left.min(65535);
 					result.bytes.extend_from_slice(b"(?:");
 					result.bytes.extend_from_slice(text);
 					let _ = write!(result.bytes, "){{{chunk}}}");
 					left -= chunk;
-				}
+					None
+				});
 				copied = end;
 				changed = true;
 				k += repeats * p;
-			}
+				None
+			});
 			i = at.max(i + 1);
-			continue;
+			return None;
 		}
 		// Skip syntax whose letters and digits are not literal text.
 		let skip_to = |from: usize, stop: &[u8]| bytes.get(from..).and_then(|r| r.iter().position(|b| stop.contains(b))).map_or(bytes.len(), |n| from + n + 1);
@@ -1072,14 +1111,20 @@ fn compress_runs(out: &Output) -> Option<Output> {
 			b'(' if matches!(bytes.get(i + 1), Some(b'?' | b'*')) => {
 				i += 2;
 				if bytes.get(i) == Some(&b'#') { i = skip_to(i, &b")"[..]); }
-				while bytes.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || b"^-<>'=!&_".contains(b)) { i += 1; }
+				omp_continuum::unfold(|| {
+					if !(bytes.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || b"^-<>'=!&_".contains(b))) {
+						return Some(());
+					} i += 1;
+					None
+				});
 			}
 			b'{' if depth == 0 => i = skip_to(i, &b"}"[..]),
 			b'[' => { depth += 1; i += 1; }
 			b']' if depth > 0 => { depth -= 1; i += 1; }
 			_ => i += 1,
 		}
-	}
+		None
+	});
 	if !changed { return None; }
 	result.note(out.original(copied));
 	result.bytes.extend_from_slice(bytes.get(copied..).unwrap_or_default());
@@ -1124,17 +1169,23 @@ fn grapheme_boundaries(subject: &[u8]) -> Result<Vec<usize>, String> {
 		let data = lease.ptr();
 		let mut offsets = vec![0];
 		let mut pos = 0;
-		while pos < subject.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(pos < subject.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			// SAFETY: the loop requires a nonempty subject, which Rust
 			// validated as UTF-8. PCRE2 returns the subsequent offsets.
 			let end = unsafe {
 				let rc = ffi::pcre2_match_8(code.raw.as_ptr(), subject.as_ptr(), subject.len(), pos, ffi::PCRE2_NO_UTF_CHECK, data, ptr::null_mut());
-				if rc != 1 { return Err(format!("{} in regex match", error_message(rc))); }
+				if rc != 1 { return Some(std::ops::ControlFlow::Break(Err(format!("{} in regex match", error_message(rc))))); }
 				*ffi::pcre2_get_ovector_pointer_8(data).add(1)
 			};
-			if end <= pos { return Err("Empty grapheme in regex match".into()); }
+			if end <= pos { return Some(std::ops::ControlFlow::Break(Err("Empty grapheme in regex match".into()))); }
 			offsets.push(end);
 			pos = end;
+			None
+		}) {
+			return value;
 		}
 		Ok(offsets)
 	})
@@ -1178,15 +1229,15 @@ fn text_boundaries(subject: &[u8], kind: Bounds) -> Result<Vec<usize>, String> {
 		// (Extend/Format/ZWJ) attaches to is split from the span.
 		let horizontal = |c: char| matches!(c, '\t' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}');
 		let mut extra = Vec::new();
-		for (i, c) in text.char_indices() {
-			if i == 0 || !horizontal(c) || !between_spaces(i) { continue; }
+		text.char_indices().for_each(|(i, c)| {
+			if i == 0 || !horizontal(c) || !between_spaces(i) { return; }
 			let rest = &text[i + c.len_utf8()..];
 			if rest.chars().next().is_some_and(|next| !next.is_whitespace())
 				&& text[i..].graphemes(true).next().is_some_and(|g| g.len() > c.len_utf8())
 			{
 				extra.push(i);
 			}
-		}
+		});
 		if !extra.is_empty() {
 			out.extend(extra);
 			out.sort_unstable();
@@ -1438,10 +1489,10 @@ impl<'a> Scanner<'a> {
 		let Some(bytes) = self.bytes.get(a..b) else { return; };
 		self.out.note(a);
 		if mode.utf && !self.source.utf8 && !bytes.is_ascii() {
-			for (i, &byte) in bytes.iter().enumerate() {
+			bytes.iter().enumerate().for_each(|(i, &byte)| {
 				self.out.note(a + i);
 				push_latin1(&mut self.out.bytes, byte);
-			}
+			});
 		} else { self.out.bytes.extend_from_slice(bytes); }
 		self.out.note(b);
 	}
@@ -1458,9 +1509,9 @@ impl<'a> Scanner<'a> {
 		let mut b = [0; 13];
 		let mut n = 3;
 		b[..3].copy_from_slice(b"(?^");
-		for (yes, ch) in [(f.i, b'i'), (f.m, b'm'), (f.n, b'n'), (f.s, b's'), (f.x, b'x'), (f.xx, b'x'), (f.charset == Charset::AsciiStrict, b'r')] {
+		IntoIterator::into_iter([(f.i, b'i'), (f.m, b'm'), (f.n, b'n'), (f.s, b's'), (f.x, b'x'), (f.xx, b'x'), (f.charset == Charset::AsciiStrict, b'r')]).for_each(|(yes, ch)| {
 			if yes { b[n] = ch; n += 1; }
-		}
+		});
 		b[n] = b')';
 		self.emit(&b[..=n], at, at);
 	}
@@ -1519,21 +1570,21 @@ impl<'a> Scanner<'a> {
 		let mut units = std::mem::take(&mut self.fold_units);
 		units.clear();
 		units.reserve(literals.len());
-		for &literal in literals {
+		IntoIterator::into_iter(literals).for_each(|&literal| {
 			let fold = full_fold(literal.cp, strict);
 			if fold[1] == 0 {
 				units.push(FoldUnit { normalized: fold[0], literal });
 			} else {
-				for cp in fold.into_iter().take_while(|&cp| cp != 0) {
+				IntoIterator::into_iter(fold.into_iter().take_while(|&cp| cp != 0)).for_each(|cp| {
 					let unit = Literal { cp, raw: false, ..literal };
 					units.push(FoldUnit { normalized: cp, literal: unit });
-				}
+				});
 			}
-		}
+		});
 
 		let mut edges = std::mem::take(&mut self.fold_edges);
 		edges.clear();
-		for (start, unit) in units.iter().enumerate() {
+		units.iter().enumerate().for_each(|(start, unit)| {
 			let lead = unit.normalized;
 			let mut add = |cp, fold: [u32; 3]| {
 				if !mode.utf && cp > 255 { return; }
@@ -1548,25 +1599,31 @@ impl<'a> Scanner<'a> {
 				add(0xDF, [0x17F, 0x17F, 0]);
 			}
 			let offset = FULL_FOLD_REVERSE.partition_point(|&i| FULL_FOLD[i].1[0] < lead);
-			for &i in &FULL_FOLD_REVERSE[offset..] {
+			let _ = IntoIterator::into_iter(&FULL_FOLD_REVERSE[offset..]).try_for_each(|&i| {
 				let (cp, fold) = FULL_FOLD[i];
-				if fold[0] != lead { break; }
-				if strict && fold.into_iter().any(|c| c != 0 && c < 128) { continue; }
+				if fold[0] != lead { return std::ops::ControlFlow::Break(()); }
+				if strict && fold.into_iter().any(|c| c != 0 && c < 128) { return std::ops::ControlFlow::Continue(()); }
 				add(cp, fold);
-			}
-		}
+				std::ops::ControlFlow::Continue(())
+			});
+		});
 
 		let mut from = 0;
 		let mut i = 0;
-		while let Some(edge) = edges.get(i) {
-			for unit in &units[from..edge.start] { self.emit_literal(unit.literal); }
+		omp_continuum::unfold(|| match edges.get(i) {
+			Some(edge) => {
+			IntoIterator::into_iter(&units[from..edge.start]).for_each(|unit| { self.emit_literal(unit.literal); });
 			let start_edge = i;
 			let start = edge.start;
 			let mut end = edge.end;
-			while let Some(edge) = edges.get(i).filter(|edge| edge.start < end) {
+			omp_continuum::unfold(|| match edges.get(i).filter(|edge| edge.start < end) {
+				Some(edge) => {
 				end = end.max(edge.end);
 				i += 1;
+				None
 			}
+				_ => Some(()),
+			});
 			let max_cp = if mode.utf { u32::MAX } else { 255 };
 			let (mark, knots) = (self.out.bytes.len(), self.out.knots.len());
 			let limit = mark.saturating_add(1 << 16);
@@ -1575,14 +1632,17 @@ impl<'a> Scanner<'a> {
 				// not fit PCRE2's size limit: match its characters singly.
 				self.out.bytes.truncate(mark);
 				self.out.knots.truncate(knots);
-				for unit in &units[start..end] {
+				IntoIterator::into_iter(&units[start..end]).for_each(|unit| {
 					if unit.literal.cp > max_cp { self.emit(b"(?!)", unit.literal.start, unit.literal.end); }
 					else { self.emit_literal(unit.literal); }
-				}
+				});
 			}
 			from = end;
+			None
 		}
-		for unit in &units[from..] { self.emit_literal(unit.literal); }
+			_ => Some(()),
+		});
+		IntoIterator::into_iter(&units[from..]).for_each(|unit| { self.emit_literal(unit.literal); });
 		self.fold_units = units;
 		self.fold_edges = edges;
 		Ok(())
@@ -1599,11 +1659,11 @@ impl<'a> Scanner<'a> {
 		let right = units[hi - 1].literal.end;
 		if self.out.bytes.len() > limit { return Err(self.err("Regular expression too large", right)); }
 		if !edges.iter().any(|edge| edge.end <= hi) {
-			for unit in &units[lo..hi] {
+			IntoIterator::into_iter(&units[lo..hi]).for_each(|unit| {
 				if unit.literal.cp > max_cp {
 					self.emit(b"(?!)", unit.literal.start, unit.literal.end);
 				} else { self.emit_literal(unit.literal); }
-			}
+			});
 			return Ok(());
 		}
 		let mid = lo + (hi - lo) / 2;
@@ -1616,20 +1676,22 @@ impl<'a> Scanner<'a> {
 		if wraps {
 			// Candidates with the same endpoints share their character
 			// class and continuations.
-			for start in lo.max(mid.saturating_sub(2))..mid {
-				for end in mid + 1..=hi.min(start + 3) {
+			(lo.max(mid.saturating_sub(2))..mid).try_for_each(|start| -> Result<(), String> {
+				(mid + 1..=hi.min(start + 3)).try_for_each(|end| -> Result<(), String> {
 					let mut alternatives = crossing.iter().filter(|e| e.start == start && e.end == end).peekable();
-					if alternatives.peek().is_none() { continue; }
+					if alternatives.peek().is_none() { return Ok(()); }
 					let a = units[start].literal.start;
 					let b = units[end - 1].literal.end;
 					self.emit(b"|", a, a);
 					self.fold_component(units, edges, lo, start, max_cp, limit)?;
 					self.emit(b"[", a, a);
-					for edge in alternatives { self.literal(edge.cp, a, b, true); }
+					IntoIterator::into_iter(alternatives).for_each(|edge| { self.literal(edge.cp, a, b, true); });
 					self.emit(b"]", b, b);
 					self.fold_component(units, edges, end, hi, max_cp, limit)?;
-				}
-			}
+					Ok(())
+				})?;
+				Ok(())
+			})?;
 			self.emit(b")", right, right);
 		}
 		Ok(())
@@ -1675,7 +1737,7 @@ impl<'a> Scanner<'a> {
 		let input = self.out.original(at);
 		self.out.bytes.splice(at..at, text.iter().copied());
 		let i = self.out.knots.partition_point(|&(output, _)| output < at);
-		for knot in self.out.knots.iter_mut().skip(i) { knot.0 += text.len(); }
+		self.out.knots.iter_mut().skip(i).for_each(|knot| { knot.0 += text.len(); });
 		self.out.knots.insert(i, (at, input));
 	}
 
@@ -1685,7 +1747,10 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn run(&mut self) -> Result<(), String> {
-		while self.pos < self.bytes.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+			if !(self.pos < self.bytes.len()) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let at = self.pos;
 			self.pos += 1;
 			let c = self.at(at);
@@ -1705,7 +1770,7 @@ impl<'a> Scanner<'a> {
 				b'(' => { self.flush(false)?; self.group(at)?; }
 				b')' => {
 					self.flush(false)?;
-					let Some(frame) = self.frames.pop() else { return Err(self.err("Unmatched )", self.pos)); };
+					let Some(frame) = self.frames.pop() else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.err("Unmatched )", self.pos))))); };
 					self.flags = frame.flags;
 					if let Some((_, max)) = frame.branch { self.groups = max.max(self.groups); }
 					if self.matches(frame.opening, b"(?=") || self.matches(frame.opening, b"(?!")
@@ -1722,7 +1787,7 @@ impl<'a> Scanner<'a> {
 					self.flush(false)?;
 					if let Some(frame) = self.frames.last_mut() {
 						if frame.conditional_branches == 2 {
-							return Err(self.err("Switch (?(condition)... contains too many branches", self.pos));
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.err("Switch (?(condition)... contains too many branches", self.pos)))));
 						}
 						if frame.conditional_branches != 0 { frame.conditional_branches += 1; }
 						frame.alternate_consumes |= self.prefix_consumes;
@@ -1767,13 +1832,16 @@ impl<'a> Scanner<'a> {
 						let (cp, end) = self.cp(at);
 						self.pos = end;
 						if self.flags.x && matches!(cp, 0x85 | 0x200E | 0x200F | 0x2028 | 0x2029) {
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
 						self.queue_literal(cp, at, end, false);
 					} else { self.queue_literal(u32::from(c), at, self.pos, true); }
 					self.prefix_consumes = true;
 				}
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		if let Some(frame) = self.frames.last() {
 			let opening = frame.opening;
@@ -1790,7 +1858,12 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn group(&mut self, at: usize) -> Result<(), String> {
-		while self.actions.get(self.action_index).is_some_and(|a| a.at < at) { self.action_index += 1; }
+		omp_continuum::unfold(|| {
+			if !(self.actions.get(self.action_index).is_some_and(|a| a.at < at)) {
+				return Some(());
+			} self.action_index += 1;
+			None
+		});
 		if let Some(action) = self.actions.get(self.action_index).filter(|a| a.at == at) {
 			let index = self.action_index;
 			self.action_index += 1;
@@ -1887,26 +1960,36 @@ impl<'a> Scanner<'a> {
 		let mut single = Vec::new();
 		let mut words = Vec::new();
 		let mut pos = at + 1;
-		loop {
+		match omp_continuum::unfold(|| {
 			let begin = pos;
 			let mut count = 0;
 			let mut first = 0;
-			while !matches!(self.at(pos), b'|' | b')') {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if !(!matches!(self.at(pos), b'|' | b')')) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let b = self.at(pos);
-				if b == 0 || b"\\.[{(*+?$^".contains(&b) { return false; }
+				if b == 0 || b"\\.[{(*+?$^".contains(&b) { return Some(std::ops::ControlFlow::Break(false)); }
 				let (cp, end) = self.cp(pos);
 				if count == 0 { first = cp; }
 				count += 1;
 				pos = end;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
 			match count {
-				0 => return false,
+				0 => return Some(std::ops::ControlFlow::Break(false)),
 				1 => single.push(first),
 				_ => words.push((first, begin, pos)),
 			}
-			if self.at(pos) == b')' { break; }
+			if self.at(pos) == b')' { return Some(std::ops::ControlFlow::Continue(())); }
 			pos += 1;
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if single.len() < 32 { return false; }
 		single.sort_unstable();
 		single.dedup();
@@ -1916,21 +1999,30 @@ impl<'a> Scanner<'a> {
 		self.pos = pos + 1;
 		if self.mode.is_none() { return true; }
 		self.raw(at, at + 1);
-		for (_, start, end) in words {
+		IntoIterator::into_iter(words).for_each(|(_, start, end)| {
 			self.raw(start, end);
 			self.emit(b"|", end, end);
-		}
+		});
 		self.emit(b"[", at + 1, at + 1);
 		let mut ranges = single.into_iter().peekable();
-		while let Some(start) = ranges.next() {
+		omp_continuum::unfold(|| match ranges.next() {
+			Some(start) => {
 			let mut end = start;
-			while ranges.next_if_eq(&end.saturating_add(1)).is_some() { end += 1; }
+			omp_continuum::unfold(|| {
+				if !(ranges.next_if_eq(&end.saturating_add(1)).is_some()) {
+					return Some(());
+				} end += 1;
+				None
+			});
 			if start == end {
 				let _ = write!(self.out.bytes, "\\x{{{start:X}}}");
 			} else {
 				let _ = write!(self.out.bytes, "\\x{{{start:X}}}-\\x{{{end:X}}}");
 			}
+			None
 		}
+			_ => Some(()),
+		});
 		self.emit(b"])", pos, self.pos);
 		true
 	}
@@ -1945,10 +2037,10 @@ impl<'a> Scanner<'a> {
 		let mut warned_c = false;
 		let mut warned_g = false;
 		let mut warned_o = false;
-		loop {
+		match omp_continuum::unfold(|| {
 			let b = self.at(p);
 			match b {
-				b':' | b')' => break,
+				b':' | b')' => return Some(std::ops::ControlFlow::Continue(())),
 				b'-' if !negate && !reset => negate = true,
 				b'i' => f.i = !negate,
 				b'm' => f.m = !negate,
@@ -1958,14 +2050,14 @@ impl<'a> Scanner<'a> {
 				b'x' => { x_count += 1; f.x = !negate; f.xx = !negate && x_count >= 2; }
 				b'a' | b'd' | b'u' | b'l' if !(reset && b == b'd') => {
 					if let Some(old) = charset {
-						if old != b { return Err(self.err(&format!("Regexp modifiers \"{}\" and \"{}\" are mutually exclusive", char::from(old), char::from(b)), p + 1)); }
+						if old != b { return Some(std::ops::ControlFlow::Break(Err(self.err(&format!("Regexp modifiers \"{}\" and \"{}\" are mutually exclusive", char::from(old), char::from(b)), p + 1)))); }
 					}
-					if negate { return Err(self.err(&format!("Regexp modifier \"{}\" may not appear after the \"-\"", char::from(b)), p + 1)); }
+					if negate { return Some(std::ops::ControlFlow::Break(Err(self.err(&format!("Regexp modifier \"{}\" may not appear after the \"-\"", char::from(b)), p + 1)))); }
 					f.charset = if charset == Some(b'a') && b == b'a' && f.charset == Charset::Ascii {
 						Charset::AsciiStrict
 					} else if charset.is_some() {
-						return Err(self.err(&format!("Regexp modifier \"{}\" may {}",
-							char::from(b), if b == b'a' { "appear a maximum of twice" } else { "not appear twice" }), p + 1));
+						return Some(std::ops::ControlFlow::Break(Err(self.err(&format!("Regexp modifier \"{}\" may {}",
+							char::from(b), if b == b'a' { "appear a maximum of twice" } else { "not appear twice" }), p + 1))));
 					} else { charset_of(b) };
 					charset = Some(b);
 					self.facts.locale |= b == b'l';
@@ -1986,11 +2078,15 @@ impl<'a> Scanner<'a> {
 					// The whole (possibly multi-byte) offending character.
 					let end = if self.source.utf8 { self.cp(p).1 } else { p + 1 }.min(self.bytes.len());
 					let flags = PStr::new(self.bytes.get(at..end).unwrap_or_default().to_vec(), self.source.utf8).to_string_lossy().into_owned();
-					return Err(self.err(&format!("Sequence {flags}...) not recognized"), end));
+					return Some(std::ops::ControlFlow::Break(Err(self.err(&format!("Sequence {flags}...) not recognized"), end))));
 				}
 			}
 			p += 1;
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		self.pos = p + 1;
 		self.facts.keep |= f.p;
 		if self.at(p) == b':' {
@@ -2054,8 +2150,18 @@ impl<'a> Scanner<'a> {
 		// Braced forms allow blanks around the name: \k{ name }, \g{ name }.
 		let (mut start, mut end) = (start, close);
 		if delim == b'}' {
-			while start < end && matches!(self.at(start), b' ' | b'\t') { start += 1; }
-			while end > start && matches!(self.at(end - 1), b' ' | b'\t') { end -= 1; }
+			omp_continuum::unfold(|| {
+				if !(start < end && matches!(self.at(start), b' ' | b'\t')) {
+					return Some(());
+				} start += 1;
+				None
+			});
+			omp_continuum::unfold(|| {
+				if !(end > start && matches!(self.at(end - 1), b' ' | b'\t')) {
+					return Some(());
+				} end -= 1;
+				None
+			});
 		}
 		let name = self.group_name(start, end)?;
 		self.pos = close + 1;
@@ -2067,9 +2173,9 @@ impl<'a> Scanner<'a> {
 		match kind {
 			RefKind::Backref if groups.len() > 1 => {
 				self.emit(b"(?:", at, start);
-				for n in groups { self.emit(format!("(?({n})\\g{{{n}}}|").as_bytes(), start, end); }
+				IntoIterator::into_iter(groups).for_each(|n| { self.emit(format!("(?({n})\\g{{{n}}}|").as_bytes(), start, end); });
 				self.emit(b"(?!)", end, end);
-				for _ in groups { self.emit(b")", end, end); }
+				IntoIterator::into_iter(groups).for_each(|_| { self.emit(b")", end, end); });
 				self.emit(b")", end, self.pos);
 			}
 			RefKind::Backref => self.emit(format!("\\g{{{}}}", groups[0]).as_bytes(), at, self.pos),
@@ -2084,7 +2190,12 @@ impl<'a> Scanner<'a> {
 	fn condition(&mut self, at: usize, start: usize) -> Result<(), String> {
 		self.open(at, false);
 		if let Some(frame) = self.frames.last_mut() { frame.conditional_branches = 1; }
-		while self.actions.get(self.action_index).is_some_and(|action| action.at < start - 1) { self.action_index += 1; }
+		omp_continuum::unfold(|| {
+			if !(self.actions.get(self.action_index).is_some_and(|action| action.at < start - 1)) {
+				return Some(());
+			} self.action_index += 1;
+			None
+		});
 		if let Some(action) = self.actions.get(self.action_index).filter(|action| action.at == start - 1 && !action.dynamic) {
 			let index = self.action_index;
 			self.action_index += 1;
@@ -2151,10 +2262,10 @@ impl<'a> Scanner<'a> {
 			self.emit(format!("(?({prefix}{})", groups[0]).as_bytes(), at, self.pos);
 		} else {
 			self.emit(b"(?(?=(?:", at, start);
-			for (i, n) in groups.iter().enumerate() {
+			groups.iter().enumerate().for_each(|(i, n)| {
 				if i != 0 { self.emit(b"|", start, end); }
 				self.emit(format!("(?({n})|(?!))").as_bytes(), start, end);
-			}
+			});
 			self.emit(b"))", end, self.pos);
 		}
 		Ok(())
@@ -2232,14 +2343,17 @@ impl<'a> Scanner<'a> {
 		self.flush(true)?;
 		self.pos = p + 1;
 		let lowest = min.unwrap_or(b"0");
-		for digits in min.into_iter().chain(max) {
+		if let std::ops::ControlFlow::Break(value) = min.into_iter().chain(max).try_for_each(|digits| {
 			// Both number slices borrow the pattern; subtracting their offsets
 			// gives the marker position at the end of each bound.
 			let end = (digits.as_ptr() as usize).saturating_sub(self.bytes.as_ptr() as usize) + digits.len();
-			if digits.len() > 1 && digits.starts_with(b"0") { return Err(self.err("Invalid quantifier in {,}", end)); }
+			if digits.len() > 1 && digits.starts_with(b"0") { return std::ops::ControlFlow::Break(Err(self.err("Invalid quantifier in {,}", end))); }
 			if (digits.len(), digits) > (5, b"65534".as_slice()) {
-				return Err(self.err("Quantifier in {,} bigger than 65534", end));
+				return std::ops::ControlFlow::Break(Err(self.err("Quantifier in {,} bigger than 65534", end)));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if max.is_some_and(|max| (max.len(), max) < (lowest.len(), lowest)) {
 			self.warn("regexp", "Quantifier {n,m} with n > m can't match", self.pos);
@@ -2268,11 +2382,26 @@ impl<'a> Scanner<'a> {
 	}
 
 	fn rep_number(&self, p: &mut usize) -> Option<&'a [u8]> {
-		while matches!(self.at(*p), b' ' | b'\t') { *p += 1; }
+		omp_continuum::unfold(|| {
+			if !(matches!(self.at(*p), b' ' | b'\t')) {
+				return Some(());
+			} *p += 1;
+			None
+		});
 		let start = *p;
-		while self.at(*p).is_ascii_digit() { *p += 1; }
+		omp_continuum::unfold(|| {
+			if !(self.at(*p).is_ascii_digit()) {
+				return Some(());
+			} *p += 1;
+			None
+		});
 		let digits = self.bytes.get(start..*p).filter(|s| !s.is_empty());
-		while matches!(self.at(*p), b' ' | b'\t') { *p += 1; }
+		omp_continuum::unfold(|| {
+			if !(matches!(self.at(*p), b' ' | b'\t')) {
+				return Some(());
+			} *p += 1;
+			None
+		});
 		digits
 	}
 
@@ -2306,8 +2435,18 @@ impl<'a> Scanner<'a> {
 					let Some(end) = self.find(start, b'}') else {
 						// Marked after the blanks and digits that were read.
 						let mut mark = start;
-						while matches!(self.at(mark), b' ' | b'\t') { mark += 1; }
-						while char::from(self.at(mark)).is_digit(radix) && mark < self.bytes.len() { mark += 1; }
+						omp_continuum::unfold(|| {
+							if !(matches!(self.at(mark), b' ' | b'\t')) {
+								return Some(());
+							} mark += 1;
+							None
+						});
+						omp_continuum::unfold(|| {
+							if !(char::from(self.at(mark)).is_digit(radix) && mark < self.bytes.len()) {
+								return Some(());
+							} mark += 1;
+							None
+						});
 						return Err(self.err(&format!("Missing right brace on \\{}{{}}", char::from(c)), mark));
 					};
 					self.pos = end + 1;
@@ -2317,18 +2456,24 @@ impl<'a> Scanner<'a> {
 				} else if c == b'o' {
 					return Err(self.err("Missing braces on \\o{}", self.pos));
 				} else {
-					for _ in 0..2 {
-						let Some(n) = char::from(self.at(self.pos)).to_digit(16) else { break; };
+					let _ = (0..2).try_for_each(|_| {
+						let Some(n) = char::from(self.at(self.pos)).to_digit(16) else { return std::ops::ControlFlow::Break(()); };
 						value = value * 16 + n;
 						self.pos += 1;
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 				}
 				Atom::Literal(value)
 			}
 			b'0'..=b'9' => {
 				let start = at + 1;
 				let mut end = self.pos;
-				while self.at(end).is_ascii_digit() { end += 1; }
+				omp_continuum::unfold(|| {
+					if !(self.at(end).is_ascii_digit()) {
+						return Some(());
+					} end += 1;
+					None
+				});
 				let digits = self.bytes.get(start..end).unwrap_or_default();
 				let number = std::str::from_utf8(digits).ok().and_then(|s| s.parse::<usize>().ok());
 				if !in_class && c != b'0' && (digits.len() == 1 || matches!(c, b'8' | b'9') || number.is_some_and(|n| n <= self.groups)) {
@@ -2338,11 +2483,12 @@ impl<'a> Scanner<'a> {
 				} else {
 					self.pos = start;
 					let mut cp = 0;
-					for _ in 0..3 {
-						let Some(n) = char::from(self.at(self.pos)).to_digit(8) else { break; };
+					let _ = (0..3).try_for_each(|_| {
+						let Some(n) = char::from(self.at(self.pos)).to_digit(8) else { return std::ops::ControlFlow::Break(()); };
 						self.pos += 1;
 						cp = cp * 8 + n;
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 					let next = self.at(self.pos);
 					if c == b'0' && self.pos - start < 3 && matches!(next, b'8' | b'9') {
 						self.warn("regexp", &format!("Non-octal character '{}' terminates \\0 early.  Resolved as \"\\{cp:03o}{}\"",
@@ -2369,7 +2515,9 @@ impl<'a> Scanner<'a> {
 					let first = self.name_number(parts.next().unwrap_or_default())?;
 					if let Some(second) = parts.next() {
 						let mut sequence = vec![first, self.name_number(second)?];
-						for part in parts { sequence.push(self.name_number(part)?); }
+						IntoIterator::into_iter(parts).try_for_each(|part| -> Result<(), String> { sequence.push(self.name_number(part)?);
+							Ok(())
+						})?;
 						self.facts.wide |= sequence.iter().any(|&cp| cp > 255);
 						Atom::Sequence(sequence)
 					} else { Atom::Literal(first) }
@@ -2483,7 +2631,12 @@ impl<'a> Scanner<'a> {
 				} else if c == b'g' && (sep.is_ascii_digit() || sep == b'-' && self.at(self.pos + 1).is_ascii_digit()) {
 					let start = self.pos;
 					if sep == b'-' { self.pos += 1; }
-					while self.at(self.pos).is_ascii_digit() { self.pos += 1; }
+					omp_continuum::unfold(|| {
+						if !(self.at(self.pos).is_ascii_digit()) {
+							return Some(());
+						} self.pos += 1;
+						None
+					});
 					let number = self.bytes.get(start..self.pos).unwrap_or_default();
 					self.check_reference(start, number, self.pos)?;
 					Atom::BackrefNumber(number)
@@ -2532,11 +2685,15 @@ impl<'a> Scanner<'a> {
 	fn number(&self, digits: &[u8], radix: u32, end: usize) -> Result<u32, String> {
 		let mut n = 0u32;
 		let mut digits = digits.trim_ascii_start().iter().copied().peekable();
-		while let Some(b) = digits.next() {
-			if b == b'_' && digits.peek().is_some_and(|&c| char::from(c).is_digit(radix)) { continue; }
-			let Some(digit) = char::from(b).to_digit(radix) else { break; };
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match digits.next() {
+			Some(b) => {
+			if b == b'_' && digits.peek().is_some_and(|&c| char::from(c).is_digit(radix)) { return Ok(std::ops::ControlFlow::Continue(())); }
+			let Some(digit) = char::from(b).to_digit(radix) else { return Ok(std::ops::ControlFlow::Break(())); };
 			n = n.checked_mul(radix).and_then(|n| n.checked_add(digit)).ok_or_else(|| self.err("Use of code point too large", end))?;
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(n)
 	}
 
@@ -2565,7 +2722,10 @@ impl<'a> Scanner<'a> {
 		self.in_set = true;
 		// A top-level `]` that does not close the construct.
 		let mut stray = None;
-		while self.pos < self.bytes.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+			if !(self.pos < self.bytes.len()) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let p = self.pos;
 			self.pos += 1;
 			match self.at(p) {
@@ -2579,7 +2739,7 @@ impl<'a> Scanner<'a> {
 					if behind { self.emit(b")(?s:.))", self.pos, self.pos); }
 					self.flags = saved;
 					self.in_set = false;
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
 				}
 				b'[' if self.at(p + 1) == b':' && self.posix_shaped(p) => {
 					let a = self.posix(p)?;
@@ -2601,6 +2761,9 @@ impl<'a> Scanner<'a> {
 				}
 				_ => self.raw(p, self.pos),
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Err(match stray {
 			Some(at) => self.err("Unexpected ']' with no following ')' in (?[...", at),
@@ -2649,19 +2812,24 @@ impl<'a> Scanner<'a> {
 			self.warn("regexp", &msg, end + 1);
 		}
 		let mut p = self.pos;
-		if self.flags.xx { while matches!(self.at(p), b' ' | b'\t') { p += 1; } }
+		if self.flags.xx { omp_continuum::unfold(|| {
+			if !(matches!(self.at(p), b' ' | b'\t')) {
+				return Some(());
+			} p += 1;
+			None
+		}); }
 		let negate = self.at(p) == b'^';
 		if negate { self.pos = p + 1; }
 		let mut items = Vec::new();
 		let mut shape = Vec::new();
 		let mut first = true;
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			let p = self.pos;
-			if p >= self.bytes.len() { return Err(self.err("Unmatched [", at + 1)); }
+			if p >= self.bytes.len() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.err("Unmatched [", at + 1))))); }
 			self.pos += 1;
 			let atom = match self.at(p) {
-				b']' if !first => break,
-				b' ' | b'\t' if self.flags.xx => continue,
+				b']' if !first => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+				b' ' | b'\t' if self.flags.xx => return Ok(std::ops::ControlFlow::Continue(())),
 				b'[' if matches!(self.at(p + 1), b':' | b'.' | b'=') && self.posix_shaped(p) => self.posix(p)?,
 				b'\\' => self.escape(p, true)?,
 				b'-' => Atom::Dash,
@@ -2673,7 +2841,11 @@ impl<'a> Scanner<'a> {
 				// Only the shape matters while analyzing: range endpoints or not.
 				shape.push((if matches!(atom, Atom::Dash) { None } else { Some(atom.range_cp().is_some()) }, p, self.pos));
 			} else { items.push((atom, p, self.pos)); }
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		if self.mode.is_none() { return self.false_ranges(&shape); }
 		let close = self.pos;
 		let mut expanded = false;
@@ -2692,12 +2864,13 @@ impl<'a> Scanner<'a> {
 			self.flush(false)?;
 			let folds = self.folds();
 			let mut i = 0;
-			while let Some((a, start, end)) = items.get(i) {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match items.get(i) {
+				Some((a, start, end)) => {
 				if a.range_cp().is_some() && matches!(items.get(i + 1), Some((Atom::Dash, _, _)))
 					&& items.get(i + 2).is_some_and(|(rhs, _, _)| rhs.range_cp().is_some())
 				{
 					i += 3;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				i += 1;
 				match a {
@@ -2713,7 +2886,10 @@ impl<'a> Scanner<'a> {
 					}
 					_ => {}
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			} })?;
 		} else if !self.in_set { self.flush(false)?; }
 		if items.iter().all(|(a, _, _)| matches!(a, Atom::Sequence(_))) {
 			self.emit(if negate { b"\\p{Any}" } else { b"\\P{Any}" }, at, close);
@@ -2733,7 +2909,8 @@ impl<'a> Scanner<'a> {
 		} else { self.emit(if negate { b"[^" } else { b"[" }, at, at + 1); }
 		let mut i = 0;
 		let mut emitted = false;
-		while let Some((a, p, end)) = items.get(i) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match items.get(i) {
+			Some((a, p, end)) => {
 			if let Some((Atom::Dash, dash, _)) = items.get(i + 1) {
 				if let Some((b, rhs, fin)) = items.get(i + 2) {
 					if let (Some(left), Some(right)) = (a.range_cp(), b.range_cp()) {
@@ -2741,7 +2918,7 @@ impl<'a> Scanner<'a> {
 						emitted = true;
 						if left > right {
 							let range = PStr::new(self.bytes.get(*p..*fin).unwrap_or_default().to_vec(), self.source.utf8);
-							return Err(self.err(&format!("Invalid [] range \"{}\"", range.to_string_lossy()), *fin));
+							return Some(std::ops::ControlFlow::Break(Err(self.err(&format!("Invalid [] range \"{}\"", range.to_string_lossy()), *fin))));
 						}
 						let (left, right) = unicode_range(left, right, self.mode.is_some_and(|m| m.utf));
 						if extended { self.emit(b"[", *p, *p); }
@@ -2750,7 +2927,7 @@ impl<'a> Scanner<'a> {
 						self.literal(right, *rhs, *fin, true);
 						if extended { self.emit(b"]", *fin, *fin); }
 						i += 3;
-						continue;
+						return None;
 					}
 				}
 			}
@@ -2761,6 +2938,11 @@ impl<'a> Scanner<'a> {
 				else { self.emit_atom(a.clone(), *p, *end, false); }
 			}
 			i += 1;
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		let suffix: &[u8] = match (extended, already_in_set, negate) {
 			(false, _, _) => b"]",
@@ -2777,22 +2959,28 @@ impl<'a> Scanner<'a> {
 	/// `shape` holds each item as `None` (a dash) or whether it can end a range.
 	fn false_ranges(&mut self, shape: &[(Option<bool>, usize, usize)]) -> Result<(), String> {
 		let mut i = 0;
-		while i + 2 < shape.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(i + 2 < shape.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let (Some(&(Some(left), start, _)), Some(&(None, _, dash_end)), Some(&(Some(right), _, right_end)))
 				= (shape.get(i), shape.get(i + 1), shape.get(i + 2)) else {
 				i += 1;
-				continue;
+				return None;
 			};
 			if left && right {
 				i += 3;
-				continue;
+				return None;
 			}
 			let end = if left { right_end } else { dash_end };
 			let text = PStr::new(self.bytes.get(start..end).unwrap_or_default().to_vec(), self.source.utf8).to_string_lossy().into_owned();
 			let message = format!("False [] range \"{text}\"");
-			if self.in_set { return Err(self.err(&message, end)); }
+			if self.in_set { return Some(std::ops::ControlFlow::Break(Err(self.err(&message, end)))); }
 			self.warn("regexp", &message, end);
 			i += 2;
+			None
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -2803,7 +2991,7 @@ impl<'a> Scanner<'a> {
 			Atom::Literal(cp) => self.literal(cp, at, end, in_class),
 			Atom::Sequence(seq) => {
 				self.emit(b"(?:", at, at);
-				for cp in seq { self.literal(cp, at, end, in_class); }
+				IntoIterator::into_iter(seq).for_each(|cp| { self.literal(cp, at, end, in_class); });
 				self.emit(b")", end, end);
 			}
 			Atom::Raw => self.raw(at, end),
@@ -2921,19 +3109,19 @@ impl<'a> Scanner<'a> {
 			PropSet::Ranges(ranges) => {
 				let max = if self.mode.is_some_and(|m| m.utf) { 0x10FFFF } else { 0xFF };
 				let mut body = Vec::new();
-				for &(first, last) in ranges.iter().filter(|(first, _)| *first <= max) {
+				ranges.iter().filter(|(first, _)| *first <= max).for_each(|&(first, last)| {
 					let _ = write!(body, "\\x{{{first:X}}}-\\x{{{:X}}}", last.min(max));
-				}
+				});
 				if body.is_empty() { self.empty_set(false, at, end); } else { self.set(&body, false, at, end); }
 			}
 			PropSet::Builtin(name) => self.property(name, false, at, end),
 			PropSet::Union(members) => {
 				if members.is_empty() { self.empty_set(false, at, end); return; }
 				self.emit(b"(", at, at);
-				for (i, member) in members.iter().enumerate() {
+				members.iter().enumerate().for_each(|(i, member)| {
 					if i != 0 { self.emit(b" + ", at, at); }
 					self.prop_set(member, at, end);
-				}
+				});
 				self.emit(b")", end, end);
 			}
 			PropSet::Minus(a, b) | PropSet::And(a, b) => {
@@ -3009,19 +3197,20 @@ impl<'a> Scanner<'a> {
 		let utf = self.mode.is_some_and(|m| m.utf);
 		let max = if utf { 0x10FFFF } else { 0xFF };
 		let mut body = Vec::new();
-		for &(first, last) in ranges {
-			if first > max { break; }
+		let _ = IntoIterator::into_iter(ranges).try_for_each(|&(first, last)| {
+			if first > max { return std::ops::ControlFlow::Break(()); }
 			let (mut first, mut last) = (first, last.min(max));
 			// PCRE2 rejects surrogate code points in a UTF pattern, and a valid
 			// UTF-8 subject cannot contain them.
 			if utf {
 				if (0xD800..=0xDFFF).contains(&first) { first = 0xE000; }
 				if (0xD800..=0xDFFF).contains(&last) { last = 0xD7FF; }
-				if first > last { continue; }
+				if first > last { return std::ops::ControlFlow::Continue(()); }
 			}
 			if first == last { let _ = write!(body, "\\x{{{first:X}}}"); }
 			else { let _ = write!(body, "\\x{{{first:X}}}-\\x{{{last:X}}}"); }
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if body.is_empty() {
 			self.empty_set(negate, at, end);
 			return;
@@ -3362,7 +3551,12 @@ fn diagnostic(src: &PStr, reason: &str, at: Option<usize>) -> String {
 		return format!("{reason} in regex m/{}/", src.to_string_lossy());
 	};
 	if src.utf8 {
-		while at > 0 && src.bytes.get(at).is_some_and(|b| b & 0xC0 == 0x80) { at -= 1; }
+		omp_continuum::unfold(|| {
+			if !(at > 0 && src.bytes.get(at).is_some_and(|b| b & 0xC0 == 0x80)) {
+				return Some(());
+			} at -= 1;
+			None
+		});
 	}
 	let first = PStr::new(src.bytes[..at].to_vec(), src.utf8);
 	let rest = PStr::new(src.bytes[at..].to_vec(), src.utf8);

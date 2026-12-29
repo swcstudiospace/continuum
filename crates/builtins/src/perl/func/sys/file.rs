@@ -155,10 +155,14 @@ fn target(interp: &mut Interp<'_>, operand: Operand, op: u8, label: &str) -> PRe
 pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Option<&Expr>) -> PResult<Value> {
 	let mut tests = vec![op];
 	let mut operand = operand;
-	while let Some(Expr { kind: ExprKind::FileTest(op, inner), .. }) = operand {
+	omp_continuum::unfold(|| match operand {
+		Some(Expr { kind: ExprKind::FileTest(op, inner), .. }) => {
 		tests.push(*op);
 		operand = inner.as_deref();
+		None
 	}
+		_ => Some(()),
+	});
 	let inner = tests.last().copied().unwrap_or(op);
 	let label = format!("-{}", inner as char);
 	let value = value(interp, operand, &label)?;
@@ -189,15 +193,15 @@ pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Optio
 	};
 	let started = interp.start_time();
 	let mut val = Value::Undef;
-	for (depth, op) in tests.into_iter().rev().enumerate() {
+	if let std::ops::ControlFlow::Break(Some(value)) = tests.into_iter().rev().enumerate().try_for_each(|(depth, op)| {
 		if depth == 0 && let Some(t) = &evaluated && op != b't' {
 			if op == b'l' && !matches!(t, Target::Path(_)) {
 				interp.set_errno_code(libc::EBADF);
-				return Ok(Value::Undef);
+				return std::ops::ControlFlow::Break(Some(Ok(Value::Undef)));
 			}
 			if let Err(e) = remember(interp, t.clone(), op != b'l') {
 				set_io_errno(interp, &e);
-				return Ok(Value::Undef);
+				return std::ops::ControlFlow::Break(Some(Ok(Value::Undef)));
 			}
 		}
 		let r = if op == b't' && let Some(t) = &evaluated {
@@ -216,8 +220,8 @@ pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Optio
 			}
 			r
 		} else {
-			let Some(c) = &interp.sys.stat else { return Ok(Value::Undef); };
-			if op == b'l' && c.followed { return Err(interp.die_msg("The stat preceding -l _ wasn't an lstat")); }
+			let Some(c) = &interp.sys.stat else { return std::ops::ControlFlow::Break(Some(Ok(Value::Undef))); };
+			if op == b'l' && c.followed { return std::ops::ControlFlow::Break(Some(Err(interp.die_msg("The stat preceding -l _ wasn't an lstat")))); }
 			match c.metadata() {
 				Ok(m) => {
 					let m = m.clone();
@@ -230,24 +234,28 @@ pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Optio
 		};
 		match r {
 			Ok(v) => val = v,
-			Err(e) => { set_io_errno(interp, &e); return Ok(Value::Undef); },
+			Err(e) => { set_io_errno(interp, &e); return std::ops::ControlFlow::Break(Some(Ok(Value::Undef))); },
 		}
-		if !val.truthy() { break; }
+		if !val.truthy() { return std::ops::ControlFlow::Break(None); }
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(val)
 }
 
 fn overloaded_file_tests(interp: &mut Interp<'_>, handler: Value, value: Value, tests: Vec<u8>) -> PResult<Value> {
 	let mut result = Value::Undef;
-	for op in tests.into_iter().rev() {
+	let _ = omp_continuum::try_each(tests.into_iter().rev(), |op| -> PResult<std::ops::ControlFlow<_>> {
 		let op = Value::bytes(&[op]);
 		result = if let Value::Ref(Ref::Code(cv)) = &handler {
 			interp.call_sub(cv, vec![new_sv(value.clone()), new_sv(op), new_sv(bool_value(false))], Cx::Scalar)?
 		} else {
 			interp.call_method(value.clone(), &handler.to_pstr().to_string_lossy(), vec![op, bool_value(false)], Cx::Scalar)?
 		}.scalar();
-		if !interp.truthy(&result)? { break; }
-	}
+		if !interp.truthy(&result)? { return Ok(std::ops::ControlFlow::Break(())); }
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(result)
 }
 
@@ -346,14 +354,15 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 
 fn per_path(interp: &mut Interp<'_>, name: &str, values: &[Value], mut op: impl FnMut(&crate::host::Host, PathBuf) -> io::Result<()>) -> PResult<Ret> {
 	let mut count = 0;
-	for value in values {
+	IntoIterator::into_iter(values).try_for_each(|value| -> PResult<()> {
 		let s = interp.stringify(value)?;
-		if nul_in_name(interp, name, "pathname", &s.bytes) { continue; }
+		if nul_in_name(interp, name, "pathname", &s.bytes) { return Ok(()); }
 		match path(interp, &s.bytes).and_then(|p| op(interp.host(), p)) {
 			Ok(()) => count += 1,
 			Err(e) => set_io_errno(interp, &e),
 		}
-	}
+		Ok(())
+	})?;
 	Ok(one(Value::Int(count)))
 }
 
@@ -437,13 +446,14 @@ fn directory(interp: &mut Interp<'_>, b: Builtin, es: &[Expr], cx: Cx) -> PResul
 			let mut d = dir.borrow_mut();
 			if cx == Cx::List {
 				let mut out = Vec::new();
-				loop {
+				omp_continuum::unfold(|| {
 					match d.read() {
 						Ok(Some(s)) => out.push(Value::Str(s)),
-						Ok(None) => break,
-						Err(e) => { set_io_errno(interp, &e); break; },
+						Ok(None) => return Some(()),
+						Err(e) => { set_io_errno(interp, &e); return Some(()); },
 					}
-				}
+					None
+				});
 				Ret::Many(out)
 			} else { result(interp, d.read(), |s| one(s.map_or(Value::Undef, Value::Str))) }
 		},

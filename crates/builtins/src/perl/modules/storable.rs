@@ -29,10 +29,10 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 		("dclone", dclone), ("lock_store", lock_store), ("lock_nstore", lock_nstore),
 		("lock_retrieve", lock_retrieve), ("file_magic", file_magic), ("read_magic", read_magic),
 	]);
-	for (name, value) in [("BLESS_OK", 2), ("TIE_OK", 4), ("FLAGS_COMPAT", 6),
-		("stack_depth", MAX_DEPTH as i64), ("stack_depth_hash", MAX_HASH_DEPTH as i64)] {
+	IntoIterator::into_iter([("BLESS_OK", 2), ("TIE_OK", 4), ("FLAGS_COMPAT", 6),
+		("stack_depth", MAX_DEPTH as i64), ("stack_depth_hash", MAX_HASH_DEPTH as i64)]).for_each(|(name, value)| {
 		constant(interp, &format!("{module}::{name}"), Value::Int(value));
-	}
+	});
 	interp.sv("Storable::flags").set(Value::Int(6));
 	version(interp, module, "3.23");
 	export(interp, module, &["store", "retrieve"], &[
@@ -136,7 +136,9 @@ impl Writer {
 			Ref::Array(array) => {
 				let elems = array.elems();
 				self.word(elems.len() as u64);
-				for cell in &*elems { self.object(&Ref::Scalar(Rc::clone(cell)), depth + 1, hashes)?; }
+				IntoIterator::into_iter(&*elems).try_for_each(|cell| -> Result<(), &'static str> { self.object(&Ref::Scalar(Rc::clone(cell)), depth + 1, hashes)?;
+					Ok(())
+				})?;
 			}
 			Ref::Hash(hash) => {
 				let map = hash.entries();
@@ -144,15 +146,17 @@ impl Writer {
 				if self.canonical {
 					let mut entries: Vec<_> = map.iter().map(|(key, cell)| (key.to_pstr(), cell)).collect();
 					entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-					for (key, cell) in entries {
+					IntoIterator::into_iter(entries).try_for_each(|(key, cell)| -> Result<(), &'static str> {
 						self.string(&key);
 						self.object(&Ref::Scalar(Rc::clone(cell)), depth + 1, hashes + 1)?;
-					}
+						Ok(())
+					})?;
 				} else {
-					for (key, cell) in &*map {
+					IntoIterator::into_iter(&*map).try_for_each(|(key, cell)| -> Result<(), &'static str> {
 						self.string(&key.to_pstr());
 						self.object(&Ref::Scalar(Rc::clone(cell)), depth + 1, hashes + 1)?;
-					}
+						Ok(())
+					})?;
 				}
 			}
 			Ref::Regexp(re) => {
@@ -249,16 +253,21 @@ impl<'a> Reader<'a> {
 				if count > self.rest.len() { return Err(INVALID.into()); }
 				let mut items = array.elems_mut();
 				items.try_reserve_exact(count).map_err(|_| INVALID)?;
-				for _ in 0..count { items.push(self.cell(depth + 1, hashes)?); }
+				(0..count).try_for_each(|_| -> Result<(), String> { items.push(self.cell(depth + 1, hashes)?);
+					Ok(())
+				})?;
 			}
 			Ref::Hash(hash) => {
 				let count = self.length()?;
 				if count > self.rest.len() / 10 { return Err(INVALID.into()); }
 				let mut map = hash.entries_mut();
 				map.try_reserve(count).map_err(|_| INVALID)?;
-				for _ in 0..count {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..count, |_| -> Result<std::ops::ControlFlow<_>, String> {
 					let key = HKey::new(&self.string()?);
-					if map.insert(key, self.cell(depth + 1, hashes + 1)?).is_some() { return Err(INVALID.into()); }
+					if map.insert(key, self.cell(depth + 1, hashes + 1)?).is_some() { return Ok(std::ops::ControlFlow::Break(Err(INVALID.into()))); }
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					return value;
 				}
 			}
 			_ => {},
@@ -269,14 +278,14 @@ impl<'a> Reader<'a> {
 
 fn clear_graph<'a>(references: impl Iterator<Item = &'a Ref>) {
 	// An incomplete graph can already contain cycles. Break its edges on failure.
-	for reference in references {
+	IntoIterator::into_iter(references).for_each(|reference| {
 		match reference {
 			Ref::Scalar(cell) => cell.set(Value::Undef),
 			Ref::Array(array) => array.elems_mut().clear(),
 			Ref::Hash(hash) => hash.entries_mut().clear(),
 			_ => {},
 		}
-	}
+	});
 }
 
 fn clone_cell(
@@ -315,15 +324,18 @@ fn clone_object(reference: &Ref, seen: &mut HashMap<usize, Ref>, depth: usize, h
 			let source = source.elems();
 			let mut dest = dest.elems_mut();
 			dest.reserve_exact(source.len());
-			for cell in source.iter() { dest.push(clone_cell(cell, seen, depth + 1, hashes)?); }
+			source.iter().try_for_each(|cell| -> Result<(), &'static str> { dest.push(clone_cell(cell, seen, depth + 1, hashes)?);
+				Ok(())
+			})?;
 		}
 		(Ref::Hash(source), Ref::Hash(dest)) => {
 			let source = source.entries();
 			let mut dest = dest.entries_mut();
 			dest.reserve(source.len());
-			for (key, cell) in source.iter() {
+			source.iter().try_for_each(|(key, cell)| -> Result<(), &'static str> {
 				dest.insert(key.clone(), clone_cell(cell, seen, depth + 1, hashes + 1)?);
-			}
+				Ok(())
+			})?;
 		}
 		_ => {},
 	}
@@ -448,11 +460,17 @@ fn fd_retrieve(i: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		let (_, _, mut left) = header(&bytes).filter(|&(_, file, _)| file)
 			.ok_or_else(|| "Magic number checking on storable file failed".to_owned())?;
 		check_len(bytes.len().saturating_add(left), "string")?;
-		while left != 0 {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+			if !(left != 0) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let piece = io.read(left.min(64 * 1024)).map_err(|e| e.to_string())?;
-			if piece.is_empty() || piece.bytes.len() > left { return Err(INVALID.to_owned()); }
+			if piece.is_empty() || piece.bytes.len() > left { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(INVALID.to_owned())))); }
 			left -= piece.bytes.len();
 			bytes.extend_from_slice(&piece.bytes);
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(Some(bytes))
 	})();
@@ -466,10 +484,10 @@ fn metadata(bytes: &[u8], name: Option<PStr>, require_file: bool) -> Ret {
 	if require_file && !file { return Ret::One(Value::Undef); }
 	let hash = new_hv();
 	let mut fields = hash.entries_mut();
-	for (key, value) in [("major", Value::Int(1)), ("minor", Value::Int(0)), ("version", Value::str("1.0")),
-		("version_nv", Value::str("1.000")), ("hdrsize", Value::Int(HEADER as i64)), ("netorder", Value::Int(i64::from(network)))] {
+	IntoIterator::into_iter([("major", Value::Int(1)), ("minor", Value::Int(0)), ("version", Value::str("1.0")),
+		("version_nv", Value::str("1.000")), ("hdrsize", Value::Int(HEADER as i64)), ("netorder", Value::Int(i64::from(network)))]).for_each(|(key, value)| {
 		fields.insert(HKey::new(&PStr::from_str(key)), new_sv(value));
-	}
+	});
 	if file {
 		let name = name.map_or(Value::Int(1), Value::Str);
 		fields.insert(HKey::new(&PStr::from_str("file")), new_sv(name));
@@ -480,12 +498,12 @@ fn metadata(bytes: &[u8], name: Option<PStr>, require_file: bool) -> Ret {
 			(8, true) => "12345678", (8, false) => "87654321",
 			(_, true) => "1234", (_, false) => "4321",
 		};
-		for (key, value) in [
+		IntoIterator::into_iter([
 			("byteorder", Value::str(order)),
 			("intsize", Value::Int(std::mem::size_of::<std::ffi::c_int>() as i64)),
 			("longsize", Value::Int(std::mem::size_of::<std::ffi::c_long>() as i64)),
 			("ptrsize", Value::Int(pointer as i64)), ("nvsize", Value::Int(8)),
-		] { fields.insert(HKey::new(&PStr::from_str(key)), new_sv(value)); }
+		]).for_each(|(key, value)| { fields.insert(HKey::new(&PStr::from_str(key)), new_sv(value)); });
 	}
 	drop(fields);
 	Ret::One(Value::Ref(Ref::Hash(hash)))

@@ -49,7 +49,7 @@ const CATEGORIES: &[Category] = &[
 
 pub(super) fn constants(interp: &mut Interp<'_>) {
 	constant(interp, "POSIX::LC_ALL", Value::Int(ALL.into()));
-	for cat in CATEGORIES { constant(interp, &format!("POSIX::{}", cat.name), Value::Int(cat.id.into())); }
+	IntoIterator::into_iter(CATEGORIES).for_each(|cat| { constant(interp, &format!("POSIX::{}", cat.name), Value::Int(cat.id.into())); });
 }
 
 fn usage(interp: &mut Interp<'_>, sig: &str) -> crate::perl::interp::Flow { interp.die_msg(format!("Usage: POSIX::{sig}")) }
@@ -60,20 +60,23 @@ fn all_name(slots: &HashEntries) -> PStr {
 	let first = category_name(slots, &CATEGORIES[0]);
 	if CATEGORIES[1..].iter().all(|cat| category_name(slots, cat) == first) { return first; }
 	let mut joined = PStr::default();
-	for (i, cat) in CATEGORIES.iter().enumerate() {
+	CATEGORIES.iter().enumerate().for_each(|(i, cat)| {
 		if i != 0 { joined.push_bytes(b";"); }
 		joined.push_bytes(cat.name.as_bytes());
 		joined.push_bytes(b"=");
 		joined.push(&category_name(slots, cat));
-	}
+	});
 	joined
 }
 fn env_locale(env: &HashEntries, category: &str) -> PStr {
-	for name in ["LC_ALL", category, "LANG"] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(["LC_ALL", category, "LANG"]).try_for_each(|name| {
 		if let Some(sv) = env.get(&HKey::new(&PStr::from_str(name))) {
 			let name = sv.get().to_pstr();
-			if !name.is_empty() { return name; }
+			if !name.is_empty() { return std::ops::ControlFlow::Break(name); }
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	PStr::from_bytes(C)
 }
@@ -105,9 +108,9 @@ pub(super) fn setlocale(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResul
 			Err(code) => { interp.set_errno_code(code); return Ok(Ret::One(Value::Undef)); }
 		};
 		let mut slots = locale.entries_mut();
-		for (cat, name) in cats.iter().zip(names) {
+		cats.iter().zip(names).for_each(|(cat, name)| {
 			slots.insert(HKey::new(&PStr::from_str(cat.name)), new_sv(Value::Str(name)));
-		}
+		});
 	}
 	let slots = locale.entries();
 	Ok(Ret::One(Value::Str(if id == i64::from(ALL) { all_name(&slots) } else { category_name(&slots, &cats[0]) })))
@@ -123,13 +126,16 @@ pub(super) fn localeconv(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResu
 		{
 			let locale = interp.hv(STATE);
 			let slots = locale.entries();
-			for id in [libc::LC_NUMERIC, libc::LC_MONETARY] {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([libc::LC_NUMERIC, libc::LC_MONETARY]).try_for_each(|id| {
 				let cat = CATEGORIES.iter().find(|cat| cat.id == id).unwrap();
 				let name = category_name(&slots, cat);
 				if !is_c(&name) && let Err(code) = platform::conventions(&mut fields, cat, &name) {
 					interp.set_errno_code(code);
-					return Ok(Ret::One(Value::Undef));
+					return std::ops::ControlFlow::Break(Ok(Ret::One(Value::Undef)));
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
 	}
@@ -305,19 +311,19 @@ mod platform {
 		// localeconv(), nl_langinfo_l does not write a process-wide static lconv.
 		let keys: &[&str] = if cat.id == libc::LC_NUMERIC { &["decimal_point", "thousands_sep", "grouping"] }
 		else { &["int_curr_symbol", "currency_symbol", "mon_decimal_point", "mon_thousands_sep", "mon_grouping", "positive_sign", "negative_sign"] };
-		for (index, key) in keys.iter().enumerate() {
+		keys.iter().enumerate().for_each(|(index, key)| {
 			// SAFETY: these items are NUL-terminated strings owned by locale.
 			let value = unsafe { CStr::from_ptr(item_ptr(&locale, cat.id, index as i32)) };
 			put_bytes(fields, key, value.to_bytes());
-		}
+		});
 		if cat.id == libc::LC_MONETARY {
-			for (index, key) in [(7, "int_frac_digits"), (8, "frac_digits"), (9, "p_cs_precedes"), (10, "p_sep_by_space"),
+			IntoIterator::into_iter([(7, "int_frac_digits"), (8, "frac_digits"), (9, "p_cs_precedes"), (10, "p_sep_by_space"),
 				(11, "n_cs_precedes"), (12, "n_sep_by_space"), (13, "p_sign_posn"), (14, "n_sign_posn"),
 				(16, "int_p_cs_precedes"), (17, "int_p_sep_by_space"), (18, "int_n_cs_precedes"), (19, "int_n_sep_by_space"),
-				(20, "int_p_sign_posn"), (21, "int_n_sign_posn")] {
+				(20, "int_p_sign_posn"), (21, "int_n_sign_posn")]).for_each(|(index, key)| {
 				// SAFETY: these items are single bytes owned by locale.
 				put_int(fields, key, unsafe { *item_ptr(&locale, cat.id, index) });
-			}
+			});
 		}
 		Ok(())
 	}

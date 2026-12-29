@@ -51,9 +51,9 @@ impl PStr {
 	pub fn from_codepoints(cps: impl IntoIterator<Item = u32>) -> Self {
 		let cps = cps.into_iter();
 		let mut s = Self::new(Vec::with_capacity(cps.size_hint().0), false);
-		for cp in cps {
+		IntoIterator::into_iter(cps).for_each(|cp| {
 			s.push_char(cp);
-		}
+		});
 		s
 	}
 
@@ -90,9 +90,9 @@ impl PStr {
 	pub fn push_bytes(&mut self, latin1: &[u8]) {
 		if self.utf8 && !latin1.is_ascii() {
 			self.bytes.reserve(latin1.len());
-			for &b in latin1 {
+			IntoIterator::into_iter(latin1).for_each(|&b| {
 				encode_utf8(u32::from(b), &mut self.bytes);
-			}
+			});
 		} else {
 			self.bytes.extend_from_slice(latin1);
 		}
@@ -119,7 +119,7 @@ impl PStr {
 				let old_len = self.bytes.len();
 				let mut out = old_len + extra;
 				self.bytes.resize(out, 0);
-				for i in (0..old_len).rev() {
+				(0..old_len).rev().for_each(|i| {
 					let b = self.bytes[i];
 					out -= 1;
 					self.bytes[out] = if b.is_ascii() { b } else { (b & 0x3f) | 0x80 };
@@ -127,7 +127,7 @@ impl PStr {
 						out -= 1;
 						self.bytes[out] = (b >> 6) | 0xc0;
 					}
-				}
+				});
 			}
 			self.utf8 = true;
 		}
@@ -148,10 +148,11 @@ impl PStr {
 			return char_idx.min(self.bytes.len());
 		}
 		let mut at = 0;
-		for _ in 0..char_idx {
-			if at == self.bytes.len() { break; }
+		let _ = (0..char_idx).try_for_each(|_| {
+			if at == self.bytes.len() { return std::ops::ControlFlow::Break(()); }
 			at += decode_utf8(&self.bytes[at..]).1;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		at
 	}
 
@@ -160,11 +161,15 @@ impl PStr {
 		let end = byte_idx.min(self.bytes.len());
 		if !self.utf8 { return end; }
 		let (mut count, mut at) = (0, 0);
-		while at < end {
+		omp_continuum::unfold(|| {
+			if !(at < end) {
+				return Some(());
+			}
 			at += decode_utf8(&self.bytes[at..]).1;
-			if at > end { break; }
+			if at > end { return Some(()); }
 			count += 1;
-		}
+			None
+		});
 		count
 	}
 
@@ -180,11 +185,15 @@ impl PStr {
 		}
 		let mut bytes = self.bytes.as_slice();
 		let mut s = String::with_capacity(bytes.len());
-		while !bytes.is_empty() {
+		omp_continuum::unfold(|| {
+			if !(!bytes.is_empty()) {
+				return Some(());
+			}
 			let (cp, width) = decode_utf8(bytes);
 			s.push(cp.and_then(char::from_u32).unwrap_or(char::REPLACEMENT_CHARACTER));
 			bytes = &bytes[width..];
-		}
+			None
+		});
 		Cow::Owned(s)
 	}
 }
@@ -207,12 +216,13 @@ fn decode_utf8(bytes: &[u8]) -> (Option<u32>, usize) {
 	};
 	let mut consumed = 1;
 	let mut overflow = false;
-	for &b in bytes.iter().skip(1).take(width - 1) {
-		if b & 0xc0 != 0x80 { break; }
+	let _ = bytes.iter().skip(1).take(width - 1).try_for_each(|&b| {
+		if b & 0xc0 != 0x80 { return std::ops::ControlFlow::Break(()); }
 		overflow |= cp > u32::MAX >> 6;
 		cp = (cp << 6) | u32::from(b & 0x3f);
 		consumed += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let valid = consumed == width && cp >= min && !overflow && head != 0xff;
 	(valid.then_some(cp), consumed)
 }
@@ -228,9 +238,9 @@ fn encode_utf8(cp: u32, buf: &mut Vec<u8>) {
 		_ => (0xfe, 6),
 	};
 	buf.push(lead | (u64::from(cp) >> (tails * 6)) as u8);
-	for shift in (0..tails).rev() {
+	(0..tails).rev().for_each(|shift| {
 		buf.push(0x80 | ((cp >> (shift * 6)) as u8 & 0x3f));
-	}
+	});
 }
 
 impl PartialEq for PStr {
@@ -253,7 +263,7 @@ impl Hash for PStr {
 		if !self.utf8 {
 			hash_latin1(&self.bytes, state);
 		} else {
-			for cp in self.chars() { state.write_u32(cp); }
+			self.chars().for_each(|cp| { state.write_u32(cp); });
 			state.write_u32(0);
 			state.write_u8(0xff);
 		}
@@ -263,7 +273,7 @@ impl Hash for PStr {
 // Hash::Util exposes this stream through hash_value(), including the terminator.
 #[inline]
 fn hash_latin1<H: Hasher>(bytes: &[u8], state: &mut H) {
-	for &b in bytes { state.write_u32(u32::from(b)); }
+	IntoIterator::into_iter(bytes).for_each(|&b| { state.write_u32(u32::from(b)); });
 	state.write_u32(0);
 	state.write_u8(0xff);
 }
@@ -486,18 +496,24 @@ pub(in crate::perl) fn format_float(f: f64) -> PStr {
 	let mut mantissa = [0; 15];
 	let mut n = 0;
 	let mut at = 0;
-	for (i, &b) in buffer[..len].iter().enumerate() {
+	let _ = buffer[..len].iter().enumerate().try_for_each(|(i, &b)| {
 		match b {
 			b'.' => {},
-			b'e' => { at = i + 1; break; }
+			b'e' => { at = i + 1; return std::ops::ControlFlow::Break(()); }
 			_ => { mantissa[n] = b; n += 1; }
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let exp = &buffer[at..len];
 	let (negative_exp, exp_digits) = match exp.strip_prefix(b"-") { Some(d) => (true, d), None => (false, exp) };
 	let mut exp = exp_digits.iter().fold(0i32, |n, &b| n * 10 + i32::from(b - b'0'));
 	if negative_exp { exp = -exp; }
-	while n > 1 && mantissa[n - 1] == b'0' { n -= 1; }
+	omp_continuum::unfold(|| {
+		if !(n > 1 && mantissa[n - 1] == b'0') {
+			return Some(());
+		} n -= 1;
+		None
+	});
 	let digits = &mantissa[..n];
 	let mut out = Vec::with_capacity(n + 8);
 	if f.is_sign_negative() { out.push(b'-'); }
@@ -599,14 +615,23 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 	let mut i = 0;
 	let mut loose = false;
 	let mut negative = false;
-	while let Some(&b) = bytes.get(i).filter(|&&b| numeric_space(b) || b == 0xa0) {
+	omp_continuum::unfold(|| match bytes.get(i).filter(|&&b| numeric_space(b) || b == 0xa0) {
+		Some(&b) => {
 		loose |= b == 0xa0;
 		i += 1;
+		None
 	}
+		_ => Some(()),
+	});
 	if let Some(&b) = bytes.get(i).filter(|&&b| matches!(b, b'+' | b'-')) {
 		negative = b == b'-';
 		i += 1;
-		while bytes.get(i).is_some_and(|&b| numeric_space(b) || b == 0xa0) { loose = true; i += 1; }
+		omp_continuum::unfold(|| {
+			if !(bytes.get(i).is_some_and(|&b| numeric_space(b) || b == 0xa0)) {
+				return Some(());
+			} loose = true; i += 1;
+			None
+		});
 		if let Some(&b) = bytes.get(i).filter(|&&b| matches!(b, b'+' | b'-')) {
 			negative ^= b == b'-';
 			i += 1;
@@ -619,12 +644,22 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 		return Some(NumberToken { form, start, end: start + len, negative, loose });
 	}
 	let digit = |b: &u8| b.is_ascii_digit();
-	while bytes.get(i).is_some_and(digit) { i += 1; }
+	omp_continuum::unfold(|| {
+		if !(bytes.get(i).is_some_and(digit)) {
+			return Some(());
+		} i += 1;
+		None
+	});
 	let digits = i;
 	let dot = bytes.get(i) == Some(&b'.');
 	if dot {
 		i += 1;
-		while bytes.get(i).is_some_and(digit) { i += 1; }
+		omp_continuum::unfold(|| {
+			if !(bytes.get(i).is_some_and(digit)) {
+				return Some(());
+			} i += 1;
+			None
+		});
 		if digits == start && i == digits + 1 { return None; }
 	} else if digits == start {
 		return None;
@@ -634,7 +669,12 @@ fn numeric_prefix(bytes: &[u8]) -> Option<NumberToken> {
 		let mut end = i + 1;
 		if matches!(bytes.get(end), Some(b'+' | b'-')) { end += 1; }
 		let first_digit = end;
-		while bytes.get(end).is_some_and(digit) { end += 1; }
+		omp_continuum::unfold(|| {
+			if !(bytes.get(end).is_some_and(digit)) {
+				return Some(());
+			} end += 1;
+			None
+		});
 		if end != first_digit { i = end; exponent = true; }
 	}
 	Some(NumberToken { form: NumberForm::Decimal { digits, dot, exponent }, start, end: i, negative, loose })
@@ -680,10 +720,13 @@ fn nan_payload(payload: &[u8]) -> bool {
 		(payload, 10)
 	};
 	let mut digit_before = false;
-	for &b in digits {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(digits).try_for_each(|&b| {
 		let valid = match radix { 16 => b.is_ascii_hexdigit(), 2 => matches!(b, b'0' | b'1'), _ => b.is_ascii_digit() };
-		if !(valid || (radix != 10 && b == b'_' && digit_before)) { return false; }
+		if !(valid || (radix != 10 && b == b'_' && digit_before)) { return std::ops::ControlFlow::Break(false); }
 		digit_before = valid;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	digit_before
 }
@@ -1048,7 +1091,12 @@ fn release_container(v: Value) {
 	impl Drop for Reset { fn drop(&mut self) { let _ = RELEASING.try_with(|flag| flag.set(false)); } }
 	RELEASING.with(|flag| flag.set(true));
 	let _reset = Reset;
-	while let Some(next) = RELEASE_QUEUE.with(|queue| queue.borrow_mut().pop()) { drop(next); }
+	omp_continuum::unfold(|| match RELEASE_QUEUE.with(|queue| queue.borrow_mut().pop()) {
+		Some(next) => { drop(next);
+		None
+	}
+		_ => Some(()),
+	});
 }
 
 // Reference cycles (`$x->{self} = $x`, `$f = sub { $f->() }`) keep their containers alive after the
@@ -1094,12 +1142,12 @@ pub(in crate::perl) fn end_cycle_tracking(id: u64) {
 		let at = trackers.iter().rposition(|tracker| tracker.id == id)?;
 		Some(trackers.remove(at))
 	}) else { return };
-	for code in tracker.code.iter().filter_map(Weak::upgrade) {
+	tracker.code.iter().filter_map(Weak::upgrade).for_each(|code| {
 		let body = code.body.replace(super::code::CodeImpl::Undefined);
 		drop(code);
 		drop(body);
-	}
-	for cell in tracker.cells.iter().filter_map(Weak::upgrade) {
+	});
+	tracker.cells.iter().filter_map(Weak::upgrade).for_each(|cell| {
 		let value = std::mem::replace(&mut *cell.value.borrow_mut(), Value::Undef);
 		let tie = if cell.has(TIED) {
 			cell.flags.set(cell.flags.get() & !TIED);
@@ -1108,7 +1156,7 @@ pub(in crate::perl) fn end_cycle_tracking(id: u64) {
 		drop(cell);
 		release(value);
 		if let Some(tie) = tie { release(tie); }
-	}
+	});
 }
 
 /// List a Perl sub as a cycle candidate (its captures can refer back to it).
@@ -1336,12 +1384,16 @@ impl HKey {
 				s.utf8 = false;
 			} else if s.chars().all(|cp| cp <= 0xff) {
 				let (mut src, mut dst) = (0, 0);
-				while src < s.bytes.len() {
+				omp_continuum::unfold(|| {
+					if !(src < s.bytes.len()) {
+						return Some(());
+					}
 					let (cp, width) = decode_utf8(&s.bytes[src..]);
 					s.bytes[dst] = cp.unwrap_or(0) as u8;
 					src += width;
 					dst += 1;
-				}
+					None
+				});
 				s.bytes.truncate(dst);
 				s.utf8 = false;
 			}
@@ -1365,12 +1417,13 @@ impl std::borrow::Borrow<PStr> for HKey {
 /// Format an IV/UV exactly as Perl's decimal scalar string, without allocating a temporary key.
 pub(super) fn decimal_key(mut n: u64, negative: bool, buf: &mut [u8; 20]) -> &[u8] {
 	let mut i = buf.len();
-	loop {
+	omp_continuum::unfold(|| {
 		i -= 1;
 		buf[i] = b'0' + (n % 10) as u8;
 		n /= 10;
-		if n == 0 { break; }
-	}
+		if n == 0 { return Some(()); }
+		None
+	});
 	if negative { i -= 1; buf[i] = b'-'; }
 	&buf[i..]
 }

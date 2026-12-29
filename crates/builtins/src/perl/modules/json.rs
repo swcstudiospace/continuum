@@ -29,18 +29,18 @@ pub(super) fn load(i: &mut Interp<'_>, module: &str) -> PResult<()> {
 		("get_boolean_values", get_boolean_values), ("incr_parse", incr_parse), ("incr_text", incr_text),
 		("incr_reset", incr_reset), ("incr_skip", incr_skip),
 	]);
-	for (name, n) in [("true", 1), ("false", 0)] {
+	IntoIterator::into_iter([("true", 1), ("false", 0)]).for_each(|(name, n)| {
 		let value = Ref::Scalar(new_sv(Value::Int(n)));
 		value.bless(Rc::from(BOOL));
 		let value = Value::Ref(value);
 		let name = format!("{module}::{name}");
 		i.sv(&name).set(value.clone());
 		constant(i, &name, value);
-	}
+	});
 	i.define_native("JSON::PP::Boolean::_value", bool_value);
 	if let Some(cv) = i.glob("JSON::PP::Boolean::_value").code.borrow().clone() {
 		let handler = Value::Ref(Ref::Code(cv));
-		for op in ["0+", "bool", "\"\""] { i.set_overload(BOOL, op, handler.clone()); }
+		IntoIterator::into_iter(["0+", "bool", "\"\""]).for_each(|op| { i.set_overload(BOOL, op, handler.clone()); });
 	}
 	macro_rules! flags {
 		($(($name:ident, $get:ident, $flag:ident)),* $(,)?) => {{
@@ -246,7 +246,7 @@ impl Encoder {
 	fn string(&mut self, text: &PStr) {
 		let bound = if self.opts.has(Flag::Ascii) { 0x7f } else if self.opts.has(Flag::Latin1) { 0xff } else { u32::MAX };
 		self.ascii(b"\"");
-		for cp in text.chars() {
+		text.chars().for_each(|cp| {
 			match cp {
 				0x22 => self.ascii(b"\\\""), 0x5c => self.ascii(b"\\\\"),
 				0x2f if self.opts.has(Flag::Slash) => self.ascii(b"\\/"),
@@ -263,7 +263,7 @@ impl Encoder {
 				}
 				_ => self.out.push_char(cp),
 			}
-		}
+		});
 		self.ascii(b"\"");
 	}
 	fn value(&mut self, i: &mut Interp<'_>, v: &Value, depth: usize) -> PResult<()> {
@@ -295,10 +295,10 @@ impl Encoder {
 				self.ascii(b"(");
 				self.string(&PStr::from_str(&class));
 				self.ascii(b")[");
-				for (n, v) in data.iter().enumerate() {
+				data.iter().enumerate().for_each(|(n, v)| {
 					if n != 0 { self.ascii(b","); }
 					self.out.push(&v.to_pstr());
-				}
+				});
 				self.ascii(b"]");
 				return Ok(());
 			}
@@ -332,12 +332,13 @@ impl Encoder {
 			Ref::Array(array) => {
 				let items = array.elems().clone();
 				self.ascii(b"[");
-				for (idx, cell) in items.iter().enumerate() {
+				items.iter().enumerate().try_for_each(|(idx, cell)| -> PResult<()> {
 					if idx != 0 { self.ascii(b","); }
 					self.line(i, depth + 1)?;
 					let v = i.read_sv(cell)?;
 					self.value(i, &v, depth + 1)?;
-				}
+					Ok(())
+				})?;
 				if !items.is_empty() { self.line(i, depth)?; }
 				self.ascii(b"]");
 				Ok(())
@@ -382,7 +383,7 @@ impl Encoder {
 			None
 		};
 		self.ascii(b"{");
-		for idx in 0..items.len() {
+		(0..items.len()).try_for_each(|idx| -> PResult<()> {
 			let (key, cell) = &items[order.as_ref().map_or(idx, |order| order[idx])];
 			if idx != 0 { self.ascii(b","); }
 			self.line(i, depth + 1)?;
@@ -392,7 +393,8 @@ impl Encoder {
 			if self.opts.has(Flag::After) { self.ascii(b" "); }
 			let v = i.read_sv(cell)?;
 			self.value(i, &v, depth + 1)?;
-		}
+			Ok(())
+		})?;
 		if !items.is_empty() { self.line(i, depth)?; }
 		self.ascii(b"}");
 		Ok(())
@@ -405,12 +407,15 @@ fn sort_indices(n: usize, mut precedes: impl FnMut(usize, usize) -> PResult<bool
 	if n < 2 { return Ok(input); }
 	let mut out = vec![0; n];
 	let mut span = 1usize;
-	while span < n {
-		for from in (0..n).step_by(span.saturating_mul(2)) {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		if !(span < n) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
+		(0..n).step_by(span.saturating_mul(2)).try_for_each(|from| -> PResult<()> {
 			let mid = from.saturating_add(span).min(n);
 			let to = mid.saturating_add(span).min(n);
 			let (mut left, mut right) = (from, mid);
-			for slot in &mut out[from..to] {
+			IntoIterator::into_iter(&mut out[from..to]).try_for_each(|slot| -> PResult<()> {
 				if left < mid && (right == to || precedes(input[left], input[right])?) {
 					*slot = input[left];
 					left += 1;
@@ -418,11 +423,14 @@ fn sort_indices(n: usize, mut precedes: impl FnMut(usize, usize) -> PResult<bool
 					*slot = input[right];
 					right += 1;
 				}
-			}
-		}
+				Ok(())
+			})?;
+			Ok(())
+		})?;
 		std::mem::swap(&mut input, &mut out);
 		span = span.saturating_mul(2);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(input)
 }
 
@@ -475,24 +483,35 @@ impl Parser<'_> {
 			let bytes = self.tail();
 			let slice = PStr::new(bytes[..bytes.len().min(80)].to_vec(), self.data.utf8);
 			let mut chars = slice.chars();
-			for cp in chars.by_ref().take(20) {
+			IntoIterator::into_iter(chars.by_ref().take(20)).for_each(|cp| {
 				match cp {
 					10 => excerpt.push_str("\\n"), 13 => excerpt.push_str("\\r"), 9 => excerpt.push_str("\\t"),
 					92 => excerpt.push_str("\\\\"),
 					0x20..=0x7e => if let Some(ch) = char::from_u32(cp) { excerpt.push(ch); },
 					_ => { let _ = write!(excerpt, "\\x{{{cp:x}}}"); }
 				}
-			}
+			});
 			if chars.next().is_some() { excerpt.push_str("..."); }
 		}
 		i.die_msg(format!("{text}, at character offset {} (before \"{excerpt}\")", self.offset()))
 	}
 	fn ws(&mut self) {
-		loop {
-			while matches!(self.peek(), Some(b' ' | b'\r' | b'\n' | b'\t')) { self.at += 1; }
-			if !(self.opts.has(Flag::Relaxed) && self.eat(b'#')) { break; }
-			while let Some(b) = self.bump() { if b == b'\n' { break; } }
-		}
+		omp_continuum::unfold(|| {
+			omp_continuum::unfold(|| {
+				if !(matches!(self.peek(), Some(b' ' | b'\r' | b'\n' | b'\t'))) {
+					return Some(());
+				} self.at += 1;
+				None
+			});
+			if !(self.opts.has(Flag::Relaxed) && self.eat(b'#')) { return Some(()); }
+			omp_continuum::unfold(|| match self.bump() {
+				Some(b) => { if b == b'\n' { return Some(()); }
+				None
+			}
+				_ => Some(()),
+			});
+			None
+		});
 	}
 	fn document(&mut self, i: &mut Interp<'_>) -> PResult<Value> {
 		self.ws();
@@ -539,7 +558,12 @@ impl Parser<'_> {
 	}
 	fn digits(&mut self) -> bool {
 		let start = self.at;
-		while self.peek().is_some_and(|b| b.is_ascii_digit()) { self.at += 1; }
+		omp_continuum::unfold(|| {
+			if !(self.peek().is_some_and(|b| b.is_ascii_digit())) {
+				return Some(());
+			} self.at += 1;
+			None
+		});
 		start != self.at
 	}
 	fn array(&mut self, i: &mut Interp<'_>, depth: usize) -> PResult<Vec<Value>> {
@@ -548,13 +572,15 @@ impl Parser<'_> {
 		let mut values = Vec::new();
 		self.ws();
 		if self.eat(b']') { return Ok(values); }
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			values.push(self.value(i, depth + 1)?);
 			self.ws();
-			if self.eat(b']') { return Ok(values); }
+			if self.eat(b']') { return Ok(std::ops::ControlFlow::Break(())); }
 			if !self.eat(b',') { return Err(self.err(i, ", or ] expected while parsing array")); }
-			if self.opts.has(Flag::Relaxed) { self.ws(); if self.eat(b']') { return Ok(values); } }
-		}
+			if self.opts.has(Flag::Relaxed) { self.ws(); if self.eat(b']') { return Ok(std::ops::ControlFlow::Break(())); } }
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(values)
 	}
 	fn hash(&mut self, i: &mut Interp<'_>, depth: usize) -> PResult<Value> {
 		self.at += 1;
@@ -562,13 +588,18 @@ impl Parser<'_> {
 		let hash = new_hv();
 		self.ws();
 		if !self.eat(b'}') {
-			loop {
+			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 				let key = match self.peek() {
 					Some(b'"') => self.string(i, b'"')?,
 					Some(b'\'') if self.opts.has(Flag::Single) => self.string(i, b'\'')?,
 					_ if self.opts.has(Flag::Bare) => {
 						let start = self.at;
-						while self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') { self.at += 1; }
+						omp_continuum::unfold(|| {
+							if !(self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')) {
+								return Some(());
+							} self.at += 1;
+							None
+						});
 						if self.at == start { return Err(self.err(i, STRING_END)); }
 						PStr::from_bytes(&self.data.bytes[start..self.at])
 					}
@@ -579,11 +610,12 @@ impl Parser<'_> {
 				let value = self.value(i, depth + 1)?;
 				hash.entries_mut().insert(HKey::new(&key), new_sv(value));
 				self.ws();
-				if self.eat(b'}') { break; }
+				if self.eat(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
 				if !self.eat(b',') { return Err(self.err(i, ", or } expected while parsing object/hash")); }
 				self.ws();
-				if self.opts.has(Flag::Relaxed) && self.eat(b'}') { break; }
-			}
+				if self.opts.has(Flag::Relaxed) && self.eat(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		let item = self.opts.single.as_ref().and_then(|filters| {
 			let entries = hash.entries();
@@ -619,9 +651,9 @@ impl Parser<'_> {
 	fn string(&mut self, i: &mut Interp<'_>, delim: u8) -> PResult<PStr> {
 		self.at += 1;
 		let mut text = PStr::default();
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			let Some(b) = self.peek() else { return Err(self.err(i, STRING_END)); };
-			if b == delim { self.at += 1; return Ok(text); }
+			if b == delim { self.at += 1; return Ok(std::ops::ControlFlow::Break(())); }
 			match b {
 				b'\\' => {
 					self.at += 1;
@@ -660,13 +692,18 @@ impl Parser<'_> {
 				}
 				_ => { self.at += 1; text.upgrade(); text.push_char(u32::from(b)); }
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(text)
 	}
 	fn hex4(&mut self, i: &mut Interp<'_>) -> PResult<u32> {
 		let mut cp = 0;
-		for _ in 0..4 {
-			let Some(n) = self.bump().and_then(|b| char::from(b).to_digit(16)) else { return Err(self.err(i, STRING_END)); };
+		if let std::ops::ControlFlow::Break(()) = (0..4).try_for_each(|_| {
+			let Some(n) = self.bump().and_then(|b| char::from(b).to_digit(16)) else { return std::ops::ControlFlow::Break(()); };
 			cp = cp * 16 + n;
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Err(self.err(i, STRING_END));
 		}
 		Ok(cp)
 	}
@@ -699,20 +736,24 @@ fn incr_parse(i: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	if cx == Cx::Void { put(&h, "incr", Value::Str(data)); return Ok(Ret::empty()); }
 	let mut p = Parser { data: &data, opts: &opts, at: 0 };
 	let mut values = Vec::new();
-	loop {
+	match omp_continuum::unfold(|| {
 		p.ws();
 		let start = p.at;
-		if p.tail().is_empty() || !complete_prefix(p.tail(), &opts) { break; }
+		if p.tail().is_empty() || !complete_prefix(p.tail(), &opts) { return Some(std::ops::ControlFlow::Continue(())); }
 		match p.document(i) {
 			Ok(v) => values.push(v),
 			Err(e) => {
 				put(&h, "incr", Value::Str(PStr::new(data.bytes[start..].to_vec(), data.utf8)));
 				put(&h, "skip", Value::Int((p.at.saturating_sub(start).max(1)) as i64));
-				return Err(e);
+				return Some(std::ops::ControlFlow::Break(Err(e)));
 			}
 		}
-		if cx != Cx::List { break; }
-	}
+		if cx != Cx::List { return Some(std::ops::ControlFlow::Continue(())); }
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	let at = p.at;
 	let mut data = data;
 	data.bytes.drain(..at);
@@ -731,11 +772,11 @@ fn complete_prefix(bytes: &[u8], opts: &Options) -> bool {
 	let mut quoted = None;
 	let mut escape = false;
 	let mut comment = false;
-	for &c in bytes {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(bytes).try_for_each(|&c| {
 		if let Some(delim) = quoted {
 			if escape { escape = false; }
 			else if c == b'\\' { escape = true; }
-			else if c == delim { quoted = None; if !structured { return true; } }
+			else if c == delim { quoted = None; if !structured { return std::ops::ControlFlow::Break(true); } }
 		} else if comment { if c == b'\n' { comment = false; } }
 		else {
 			match c {
@@ -743,10 +784,13 @@ fn complete_prefix(bytes: &[u8], opts: &Options) -> bool {
 				b'\'' if opts.has(Flag::Single) => quoted = Some(c),
 				b'#' if opts.has(Flag::Relaxed) => comment = true,
 				b'[' | b'{' => nesting += 1,
-				b']' | b'}' => { nesting = nesting.saturating_sub(1); if nesting == 0 { return true; } }
+				b']' | b'}' => { nesting = nesting.saturating_sub(1); if nesting == 0 { return std::ops::ControlFlow::Break(true); } }
 				_ => {},
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }

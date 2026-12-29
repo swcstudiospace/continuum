@@ -42,7 +42,7 @@ pub(in crate::perl) fn boundaries(text: &str) -> Vec<usize> {
 	// LB9/LB10: combining marks join a preceding base, otherwise act as AL.
 	let mut eff = orig.clone();
 	let mut absorbed = vec![false; n];
-	for k in 0..n {
+	(0..n).for_each(|k| {
 		if matches!(orig[k], CM | ZWJ) {
 			if k > 0 && !matches!(orig[k - 1].base(), BK | CR | LF | NL | SP | ZW) {
 				eff[k] = eff[k - 1];
@@ -51,11 +51,11 @@ pub(in crate::perl) fn boundaries(text: &str) -> Vec<usize> {
 				eff[k] = AL;
 			}
 		}
-	}
+	});
 	let mut out = Vec::new();
-	for k in 1..n {
+	(1..n).for_each(|k| {
 		if breaks(&orig, &eff, &absorbed, k) { out.push(offsets[k]); }
-	}
+	});
 	if n > 0 { out.push(text.len()); }
 	out
 }
@@ -64,7 +64,12 @@ pub(in crate::perl) fn boundaries(text: &str) -> Vec<usize> {
 /// ending at `index`.
 fn previous_unit(absorbed: &[bool], index: usize) -> Option<usize> {
 	let mut u = index;
-	while absorbed[u] { u -= 1; }
+	omp_continuum::unfold(|| {
+		if !(absorbed[u]) {
+			return Some(());
+		} u -= 1;
+		None
+	});
 	u.checked_sub(1)
 }
 
@@ -80,7 +85,12 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	if matches!(after, BK | CR | LF | NL | SP | ZW) { return false; }
 	// LB8: ZW SP* ÷
 	let mut j = k - 1;
-	while orig[j] == SP && j > 0 { j -= 1; }
+	omp_continuum::unfold(|| {
+		if !(orig[j] == SP && j > 0) {
+			return Some(());
+		} j -= 1;
+		None
+	});
 	if orig[j] == ZW { return true; }
 	// LB8a, LB9.
 	if before == ZWJ || absorbed[k] { return false; }
@@ -89,7 +99,12 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	let b = eff[k].base();
 	// The unit before any spaces preceding the break.
 	let mut s = k - 1;
-	while eff[s] == SP && s > 0 { s -= 1; }
+	omp_continuum::unfold(|| {
+		if !(eff[s] == SP && s > 0) {
+			return Some(());
+		} s -= 1;
+		None
+	});
 	let p = if eff[s] == SP { SP } else { eff[s].base() };
 
 	// LB11 .. LB13
@@ -131,10 +146,15 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	if a == RI && b == RI {
 		let mut count = 0;
 		let mut u = Some(k - 1);
-		while let Some(i) = u && eff[i] == RI {
+		omp_continuum::unfold(|| {
+			if let Some(i) = u && eff[i] == RI {
 			count += 1;
 			u = previous_unit(absorbed, i);
-		}
+			None
+		} else {
+				Some(())
+			}
+		});
 		return count % 2 == 0;
 	}
 	// LB30b
@@ -151,7 +171,12 @@ fn numeric(eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	let b = eff[k].base();
 	let next = || {
 		let mut j = k + 1;
-		while j < eff.len() && absorbed[j] { j += 1; }
+		omp_continuum::unfold(|| {
+			if !(j < eff.len() && absorbed[j]) {
+				return Some(());
+			} j += 1;
+			None
+		});
 		eff.get(j).map(|c| c.base())
 	};
 	if matches!(a, PR | PO) && (b == NU || matches!(b, OP | HY) && next() == Some(NU)) { return true; }
@@ -159,9 +184,16 @@ fn numeric(eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	// Whether the unit ending at `i` closes a run NU (NU|SY|IS)*.
 	let number_run = |i: usize| {
 		let mut u = Some(i);
-		while let Some(j) = u && matches!(eff[j].base(), NU | SY | IS) {
-			if eff[j].base() == NU { return true; }
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let Some(j) = u && matches!(eff[j].base(), NU | SY | IS) {
+			if eff[j].base() == NU { return Some(std::ops::ControlFlow::Break(true)); }
 			u = previous_unit(absorbed, j);
+			None
+		} else {
+				Some(std::ops::ControlFlow::Continue(()))
+			}
+		}) {
+			return value;
 		}
 		false
 	};

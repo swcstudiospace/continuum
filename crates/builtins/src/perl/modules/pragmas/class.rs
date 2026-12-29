@@ -35,51 +35,55 @@ pub(super) fn install(i: &mut Interp<'_>, module: &str) {
 pub(super) fn parent(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let target = i.package();
 	let no_require = text(&a, 1) == "-norequire";
-	for n in 1 + usize::from(no_require)..a.len() {
+	(1 + usize::from(no_require)..a.len()).try_for_each(|n| -> PResult<()> {
 		let base = text(&a, n);
 		if !no_require { i.require_module(&base)?; }
 		if base == target.as_ref() {
 			i.warn(format!("Class '{target}' tried to inherit from itself"));
-			continue;
+			return Ok(());
 		}
 		i.av(&format!("{target}::ISA")).elems_mut().push(new_sv(Value::str(&base)));
-	}
+		Ok(())
+	})?;
 	Ok(Ret::empty())
 }
 
 /// Inherit from an already-defined or loadable package, including public fields.
 pub(super) fn base(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let target = i.package();
-	for n in 1..a.len() {
+	if let std::ops::ControlFlow::Break(value) = (1..a.len()).try_for_each(|n| {
 		let base = text(&a, n).replace('\'', "::");
 		if base == target.as_ref() {
 			i.warn(format!("Class '{target}' tried to inherit from itself\n"));
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let av = i.av(&format!("{target}::ISA"));
-		if av.elems().iter().any(|s| s.get().to_pstr().to_string_lossy() == base) { continue; }
+		if av.elems().iter().any(|s| s.get().to_pstr().to_string_lossy() == base) { return std::ops::ControlFlow::Continue(()); }
 		if let Err(e) = i.require_module(&base) {
-			let message = match &e { crate::perl::interp::Flow::Die(v) => v.to_pstr(), _ => return Err(e) };
+			let message = match &e { crate::perl::interp::Flow::Die(v) => v.to_pstr(), _ => return std::ops::ControlFlow::Break(Err(e)) };
 			let file = format!("Can't locate {}.pm in @INC", base.replace("::", "/"));
-			if !message.to_string_lossy().starts_with(&file) { return Err(e); }
+			if !message.to_string_lossy().starts_with(&file) { return std::ops::ControlFlow::Break(Err(e)); }
 		}
 		if i.package_globs(&base).is_empty() {
 			let inc: Vec<_> = i.av("main::INC").elems().iter().map(|s| s.get().to_pstr().to_string_lossy().into_owned()).collect();
 			let loc = i.location();
-			return Err(i.die_msg(format!("Base class package \"{base}\" is empty.\n    (Perhaps you need to 'use' the module which defines that package first,\n    or make that module available in @INC (@INC contains: {}).\n at {} line {}.\n", inc.join(" "), loc.file, loc.line)));
+			return std::ops::ControlFlow::Break(Err(i.die_msg(format!("Base class package \"{base}\" is empty.\n    (Perhaps you need to 'use' the module which defines that package first,\n    or make that module available in @INC (@INC contains: {}).\n at {} line {}.\n", inc.join(" "), loc.file, loc.line))));
 		}
 		av.elems_mut().push(new_sv(Value::str(&base)));
 		let base_fields = i.hv(&format!("{base}::FIELDS"));
 		let target_fields = i.hv(&format!("{target}::FIELDS"));
-		for (key, slot) in base_fields.entries().iter() {
-			if key.to_pstr().bytes.first() == Some(&b'_') { continue; }
+		base_fields.entries().iter().for_each(|(key, slot)| {
+			if key.to_pstr().bytes.first() == Some(&b'_') { return; }
 			target_fields.entries_mut().entry(key.clone()).or_insert_with(|| new_sv(slot.get()));
-		}
+		});
 		let inherited = i.av(&format!("fields::attr::{base}"));
 		let mine = i.av(&format!("fields::attr::{target}"));
 		if inherited.elems().len() > mine.elems().len() {
 			*mine.elems_mut() = inherited.elems().clone();
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
@@ -90,15 +94,15 @@ pub(super) fn fields(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let fields = i.hv(&format!("{pkg}::FIELDS"));
 	let attrs = i.av(&format!("fields::attr::{pkg}"));
 	if attrs.elems().is_empty() { attrs.elems_mut().push(new_sv(Value::Int(0))); }
-	for n in 1..a.len() {
+	(1..a.len()).for_each(|n| {
 		let name = arg(&a, n).to_pstr();
 		let key = HKey::new(&name);
-		if fields.entries().contains_key(&key) { continue; }
+		if fields.entries().contains_key(&key) { return; }
 		let offset = attrs.elems().len();
 		let flag = if name.bytes.first() == Some(&b'_') { 0x12 } else { 0x11 };
 		attrs.elems_mut().push(new_sv(Value::Int(flag)));
 		fields.entries_mut().insert(key, new_sv(Value::Int(offset as i64)));
-	}
+	});
 	Ok(Ret::empty())
 }
 
@@ -120,12 +124,12 @@ fn fields_phash(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let hash = new_hv();
 	if let Value::Ref(Ref::Array(keys)) = arg(&a, 0) {
 		let Value::Ref(Ref::Array(values)) = arg(&a, 1) else { return Err(i.die_msg("Expected array reference")); };
-		for (index, key) in keys.elems().iter().enumerate() {
+		keys.elems().iter().enumerate().for_each(|(index, key)| {
 			let val = values.elems().get(index).map_or(Value::Undef, |v| v.get());
 			hash.entries_mut().insert(HKey::new(&key.get().to_pstr()), new_sv(val));
-		}
+		});
 	} else {
-		for pair in a.chunks(2) { hash.entries_mut().insert(HKey::new(&arg(pair, 0).to_pstr()), new_sv(arg(pair, 1))); }
+		a.chunks(2).for_each(|pair| { hash.entries_mut().insert(HKey::new(&arg(pair, 0).to_pstr()), new_sv(arg(pair, 1))); });
 	}
 	let keys: Vec<_> = hash.entries().keys().map(HKey::to_pstr).collect();
 	restrict(i, &hash, keys)?;
@@ -150,23 +154,23 @@ const OPERATORS: &[&str] = &["fallback", "nomethod", "=", "++", "--", "+", "-", 
 /// Register operator handlers for the caller's package.
 pub(super) fn overload(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let package = i.package();
-	for pair in a[1.min(a.len())..].chunks(2) {
+	a[1.min(a.len())..].chunks(2).for_each(|pair| {
 		let key = text(pair, 0);
 		if OPERATORS.contains(&key.as_str()) { i.set_overload(&package, &key, arg(pair, 1)); }
 		else { i.warn(format!("overload arg '{key}' is invalid")); }
-	}
+	});
 	Ok(Ret::empty())
 }
 
 /// Remove the caller's named operator handlers.
 pub(super) fn no_overload(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let package = i.package();
-	for n in 1..a.len() { i.set_overload(&package, &text(&a, n), Value::Undef); }
+	(1..a.len()).for_each(|n| { i.set_overload(&package, &text(&a, n), Value::Undef); });
 	Ok(Ret::empty())
 }
 
 fn overload_constant(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for pair in a.chunks(2) {
+	a.chunks(2).for_each(|pair| {
 		let kind = text(pair, 0);
 		let code = arg(pair, 1);
 		if !matches!(kind.as_str(), "integer" | "float" | "binary" | "q" | "qr") {
@@ -174,11 +178,11 @@ fn overload_constant(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		} else if !matches!(code, Value::Ref(Ref::Code(_))) {
 			i.warn_category("overload", format!("'{kind}' needs a code reference"));
 		} else { i.compiling_hints().constant_overloads.insert(kind, code); }
-	}
+	});
 	Ok(Ret::empty())
 }
 fn overload_remove_constant(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for pair in a.chunks(2) { i.compiling_hints().constant_overloads.remove(&text(pair, 0)); }
+	a.chunks(2).for_each(|pair| { i.compiling_hints().constant_overloads.remove(&text(pair, 0)); });
 	Ok(Ret::empty())
 }
 
@@ -245,11 +249,12 @@ fn get_pkg_gen(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 fn get_isarev(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let class = text(&a, 0);
 	let mut subclasses = Vec::new();
-	for pkg in i.package_names() {
-		if pkg.as_ref() == class { continue; }
+	IntoIterator::into_iter(i.package_names()).try_for_each(|pkg| -> PResult<()> {
+		if pkg.as_ref() == class { return Ok(()); }
 		let order = i.linear_isa(&pkg, "dfs").map_err(|err| i.die_msg(err))?;
 		if order.iter().skip(1).any(|p| p.as_ref() == class) { subclasses.push(Value::str(&pkg)); }
-	}
+		Ok(())
+	})?;
 	Ok(Ret::One(Value::Ref(Ref::Array(new_av(subclasses)))))
 }
 fn method_changed_in(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -283,17 +288,20 @@ fn configure_autodie(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 	let opts: Vec<_> = (1..a.len()).map(|n| text(a, n)).collect();
 	let opts = if opts.is_empty() { defaults.as_slice() } else { opts.as_slice() };
 	let mut enabled = i.compiling_hints().autodie.clone();
-	for opt in opts {
-		if opt == ":void" { continue; }
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(opts).try_for_each(|opt| {
+		if opt == ":void" { return std::ops::ControlFlow::Continue(()); }
 		let mut seen = false;
-		for &name in [IO, FILESYSTEM, SOCKET, PROCESS].into_iter().flatten() {
-			if !in_tag(name, opt) { continue; }
+		IntoIterator::into_iter([IO, FILESYSTEM, SOCKET, PROCESS].into_iter().flatten()).for_each(|&name| {
+			if !in_tag(name, opt) { return; }
 			seen = true;
 			if on {
 				if !enabled.iter().any(|n| n == name) { enabled.push(name.to_owned()); }
 			} else { enabled.retain(|n| n != name); }
-		}
-		if !seen { return Err(i.die_msg(format!("'{opt}' is not a recognised autodie function or tag"))); }
+		});
+		if !seen { return std::ops::ControlFlow::Break(Err(i.die_msg(format!("'{opt}' is not a recognised autodie function or tag")))); }
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	i.compiling_hints().autodie = enabled;
 	Ok(Ret::empty())
@@ -324,10 +332,9 @@ pub(super) fn autodie_result(i: &mut Interp<'_>, name: &str, result: PResult<Ret
 	let loc = i.location();
 	let package = i.package();
 	let message = format!("Can't {name}: '{}' at {} line {}\n", errno.to_pstr().to_string_lossy(), loc.file, loc.line);
-	for (keyname, v) in [("message", Value::str(&message)), ("errno", errno), ("context", Value::str(context)),
+	IntoIterator::into_iter([("message", Value::str(&message)), ("errno", errno), ("context", Value::str(context)),
 		("function", Value::str(&format!("CORE::{name}"))), ("return", value), ("package", Value::str(&package)),
-		("file", Value::native(&loc.file)), ("line", Value::Int(loc.line.into()))]
-	{ h.entries_mut().insert(key(keyname), new_sv(v)); }
+		("file", Value::native(&loc.file)), ("line", Value::Int(loc.line.into()))]).for_each(|(keyname, v)| { h.entries_mut().insert(key(keyname), new_sv(v)); });
 	let exception = Ref::Hash(h);
 	exception.bless(Rc::from(if name == "system" { "autodie::exception::system" } else { "autodie::exception" }));
 	Err(i.die_value(Value::Ref(exception)))

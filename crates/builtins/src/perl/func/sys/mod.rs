@@ -109,7 +109,9 @@ fn list(interp: &mut Interp<'_>, call: &Call) -> PResult<Vec<Value>> {
 
 fn tail(interp: &mut Interp<'_>, es: &[Expr]) -> PResult<Vec<Value>> {
 	let mut out = Vec::with_capacity(es.len());
-	for e in es { out.extend(interp.eval_list(e)?); }
+	IntoIterator::into_iter(es).try_for_each(|e| -> PResult<()> { out.extend(interp.eval_list(e)?);
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -149,12 +151,12 @@ fn result<T>(interp: &mut Interp<'_>, r: io::Result<T>, ok: impl FnOnce(T) -> Re
 /// A handler that returns resumes the read (keeping a partial record), as
 /// PerlIO restarts after EINTR; a handler that dies unwinds from the read.
 fn interruptible<T>(interp: &mut Interp<'_>, io: &Io, mut op: impl FnMut(&mut Handle) -> io::Result<T>) -> PResult<io::Result<T>> {
-	loop {
+	match omp_continuum::unfold(|| {
 		let deadline = interp.alarm_deadline().map(|at| ReadDeadline { at, cancel: interp.host().cancel_flag() });
 		let armed = deadline.is_some();
 		let r = {
 			let mut h = io.borrow_mut();
-			if !armed { break Ok(op(&mut *h)); }
+			if !armed { return Some(std::ops::ControlFlow::Continue(Ok(op(&mut *h)))); }
 			h.set_read_deadline(deadline);
 			let r = op(&mut *h);
 			h.set_read_deadline(None);
@@ -164,11 +166,15 @@ fn interruptible<T>(interp: &mut Interp<'_>, io: &Io, mut op: impl FnMut(&mut Ha
 			Err(err) if alarm_due(&err) => {
 				if let Err(flow) = interp.poll_alarm() {
 					io.borrow_mut().discard_partial();
-					return Err(flow);
+					return Some(std::ops::ControlFlow::Break(Err(flow)));
 				}
 			},
-			r => break Ok(r),
+			r => return Some(std::ops::ControlFlow::Continue(Ok(r))),
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 }
 

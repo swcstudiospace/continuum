@@ -33,8 +33,8 @@ pub(super) fn load(interp: &mut Interp<'_>) -> PResult<()> {
 		("WIFSTOPPED", wifstopped), ("WTERMSIG", wtermsig), ("WSTOPSIG", wexitstatus)];
 	define(interp, PKG, funcs);
 	define(interp, PKG, MATH);
-	for &(name, n) in INT { constant(interp, &format!("{PKG}::{name}"), Value::Int(n)); }
-	for &(name, n) in FLOAT { constant(interp, &format!("{PKG}::{name}"), Value::Num(n)); }
+	IntoIterator::into_iter(INT).for_each(|&(name, n)| { constant(interp, &format!("{PKG}::{name}"), Value::Int(n)); });
+	IntoIterator::into_iter(FLOAT).for_each(|&(name, n)| { constant(interp, &format!("{PKG}::{name}"), Value::Num(n)); });
 	constant(interp, "POSIX::NULL", Value::Int(0));
 	constant(interp, "POSIX::ULONG_MAX", Value::UInt(libc::c_ulong::MAX as u64));
 	locale::constants(interp);
@@ -45,11 +45,11 @@ pub(super) fn load(interp: &mut Interp<'_>) -> PResult<()> {
 	let mut defaults = Vec::new();
 	let mut optional = Vec::new();
 	let mut seen = HashSet::new();
-	for &(tag, symbols) in HEADERS {
+	IntoIterator::into_iter(HEADERS).for_each(|&(tag, symbols)| {
 		// Realtime signal handler state needs a tied hash, not a scalar macro.
 		let symbols: Vec<_> = symbols.split_ascii_whitespace().filter(|&name| name != "%SIGRT").collect();
 		export_tag(interp, PKG, tag, &symbols);
-		for name in symbols {
+		IntoIterator::into_iter(symbols).for_each(|name| {
 			if matches!(tag, "errno_h" | "fcntl_h" | "sys_stat_h") {
 				let source = if tag == "errno_h" { "Errno" } else { "Fcntl" };
 				let to = format!("{PKG}::{name}");
@@ -62,34 +62,35 @@ pub(super) fn load(interp: &mut Interp<'_>) -> PResult<()> {
 				let exports = if OPTIONAL_TAGGED.binary_search(&name).is_ok() { &mut optional } else { &mut defaults };
 				exports.push(name);
 			}
-		}
-	}
-	for name in OPTIONAL_UNTAGGED.iter().copied().chain(funcs.iter().map(|x| x.0))
-		.chain(INT.iter().map(|x| x.0)).chain(MATH.iter().map(|x| x.0)).chain(FLOAT.iter().map(|x| x.0)).chain([NULL]) {
+		});
+	});
+	OPTIONAL_UNTAGGED.iter().copied().chain(funcs.iter().map(|x| x.0))
+		.chain(INT.iter().map(|x| x.0)).chain(MATH.iter().map(|x| x.0)).chain(FLOAT.iter().map(|x| x.0)).chain([NULL]).for_each(|name| {
 		if seen.insert(name) { optional.push(name); }
-	}
-	for &name in defaults.iter().chain(&optional) {
+	});
+	defaults.iter().chain(&optional).for_each(|&name| {
 		let qualified = format!("{PKG}::{name}");
 		if interp.glob(&qualified).code.borrow().is_none() {
 			if name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
 				interp.define_native_proto(&qualified, missing_macro, "");
 			} else { interp.define_native(&qualified, unsupported); }
 		}
-	}
+	});
 	export(interp, PKG, &defaults, &optional);
 	interp.define_native("POSIX::import", import);
 	Ok(())
 }
 
 fn import(interp: &mut Interp<'_>, mut args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
-	for sv in args.iter_mut().skip(1) {
+	args.iter_mut().skip(1).try_for_each(|sv| -> PResult<()> {
 		let spec = interp.read_sv(sv)?.to_pstr();
 		let spec = spec.to_string_lossy();
 		let (prefix, tag) = spec.strip_prefix('!').map_or(("", spec.as_ref()), |tag| ("!", tag));
 		if HEADERS.iter().any(|&(name, _)| tag == name) {
 			*sv = new_sv(Value::str(&format!("{prefix}:{tag}")));
 		}
-	}
+		Ok(())
+	})?;
 	exporter::import(interp, args, cx)
 }
 
@@ -167,7 +168,9 @@ fn one(v: Value) -> PResult<Ret> { Ok(Ret::One(v)) }
 fn calendar_args(interp: &mut Interp<'_>, a: &[Sv], default: i64) -> PResult<Fields> {
 	let mut values = [default; 9];
 	values[8] = -1;
-	for (value, sv) in values.iter_mut().zip(a) { *value = interp.read_sv(sv)?.to_i64(); }
+	values.iter_mut().zip(a).try_for_each(|(value, sv)| -> PResult<()> { *value = interp.read_sv(sv)?.to_i64();
+		Ok(())
+	})?;
 	let [sec, min, hour, day, month, year, weekday, yearday, dst] = values;
 	Ok(Fields { sec, min, hour, day, month, year: year.saturating_add(1900), weekday, yearday, dst })
 }
@@ -237,13 +240,14 @@ fn update_tzname(interp: &mut Interp<'_>, tz: &jiff::tz::TimeZone) {
 	marker.set(Value::Str(current));
 	let now = calendar::now_epoch();
 	let mut names = [None, None];
-	for delta in [0, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY] {
+	let _ = IntoIterator::into_iter([0, -90 * DAY, 90 * DAY, -180 * DAY, 180 * DAY]).try_for_each(|delta| {
 		if let Ok(t) = jiff::Timestamp::from_second(now + delta) {
 			let info = tz.to_offset_info(t);
 			names[usize::from(info.dst().is_dst())].get_or_insert_with(|| Value::str(info.abbreviation()));
 		}
-		if names.iter().all(Option::is_some) { break; }
-	}
+		if names.iter().all(Option::is_some) { return std::ops::ControlFlow::Break(()); }
+		std::ops::ControlFlow::Continue(())
+	});
 	cached.replace_elems(names.into_iter().map(|name| new_sv(name.unwrap_or_else(|| Value::str("   ")))).collect());
 }
 fn clock(_: &mut Interp<'_>, _: Vec<Sv>, _: Cx) -> PResult<Ret> { one(Value::Int((hires::cpu_seconds() * 1e6) as i64)) }
@@ -340,9 +344,10 @@ fn parse_hex_double(s: &[u8]) -> Option<(f64, usize)> {
 	let mut n = 0.0;
 	let mut after_point = false;
 	let mut digits = 0;
-	while let Some(&d) = mantissa.get(i) {
-		if d == b'.' && !after_point { after_point = true; i += 1; continue; }
-		let Some(d) = char::from(d).to_digit(16) else { break; };
+	omp_continuum::unfold(|| match mantissa.get(i) {
+		Some(&d) => {
+		if d == b'.' && !after_point { after_point = true; i += 1; return None; }
+		let Some(d) = char::from(d).to_digit(16) else { return Some(()); };
 		digits += 1;
 		i += 1;
 		if significant < 16 {
@@ -350,7 +355,10 @@ fn parse_hex_double(s: &[u8]) -> Option<(f64, usize)> {
 			if n > 0.0 { significant += 1; }
 			if after_point { exponent = exponent.saturating_sub(4); }
 		} else if !after_point { exponent = exponent.saturating_add(4); }
+		None
 	}
+		_ => Some(()),
+	});
 	if digits == 0 { return None; }
 	if matches!(mantissa.get(i), Some(b'p' | b'P')) {
 		let extra = &mantissa[i + 1..];
@@ -358,10 +366,14 @@ fn parse_hex_double(s: &[u8]) -> Option<(f64, usize)> {
 		let j = usize::from(matches!(extra.first(), Some(b'-' | b'+')));
 		let mut k = j;
 		let mut additional = 0i32;
-		while let Some(&d) = extra.get(k).filter(|d| d.is_ascii_digit()) {
+		omp_continuum::unfold(|| match extra.get(k).filter(|d| d.is_ascii_digit()) {
+			Some(&d) => {
 			k += 1;
 			additional = additional.saturating_mul(10).saturating_add(i32::from(d - b'0'));
+			None
 		}
+			_ => Some(()),
+		});
 		if k != j {
 			i += 1 + k;
 			exponent = exponent.saturating_add(if negative { -additional } else { additional });
@@ -391,11 +403,15 @@ fn int_conversion(interp: &mut Interp<'_>, a: &[Sv], cx: Cx, signed: bool) -> PR
 	let limit = if !signed { u64::MAX } else if negative { 1_u64 << 63 } else { i64::MAX as u64 };
 	let mut n: u64 = 0;
 	let mut overflow = false;
-	while let Some(digit) = input.get(i).and_then(|b| char::from(*b).to_digit(radix)) {
+	omp_continuum::unfold(|| match input.get(i).and_then(|b| char::from(*b).to_digit(radix)) {
+		Some(digit) => {
 		i += 1;
 		if let Some(value) = n.checked_mul(radix.into()).and_then(|n| n.checked_add(digit.into())).filter(|&x| x <= limit) { n = value; }
 		else { n = limit; overflow = true; }
+		None
 	}
+		_ => Some(()),
+	});
 	if overflow { interp.set_errno_code(libc::ERANGE); }
 	if negative && (signed || !overflow) { n = n.wrapping_neg(); }
 	let value = if signed || n <= i64::MAX as u64 { Value::Int(n as i64) } else { Value::UInt(n) };
@@ -451,8 +467,18 @@ fn scale_pow2(x: f64, exp: f64) -> f64 {
 	let e = (exp as i32).clamp(-2200, 2200);
 	let mut value = x;
 	let mut left = e;
-	while left > 1023 { value *= 2.0_f64.powi(1023); left -= 1023; }
-	while left < -1022 { value *= f64::MIN_POSITIVE; left += 1022; }
+	omp_continuum::unfold(|| {
+		if !(left > 1023) {
+			return Some(());
+		} value *= 2.0_f64.powi(1023); left -= 1023;
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(left < -1022) {
+			return Some(());
+		} value *= f64::MIN_POSITIVE; left += 1022;
+		None
+	});
 	value * 2.0_f64.powi(left)
 }
 math2!(isgreater, |x, y| i64::from(x > y), Value::Int); math2!(isgreaterequal, |x, y| i64::from(x >= y), Value::Int);

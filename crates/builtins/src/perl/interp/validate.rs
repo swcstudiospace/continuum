@@ -26,15 +26,15 @@ impl Interp<'_> {
 		if validator.diagnostics.is_empty() {
 			// Install operands only for live, successfully validated code. In particular,
 			// repeated failing string evals do not leave dangling operand-site metadata.
-			for (sigil, name, node) in validator.operands {
+			IntoIterator::into_iter(validator.operands).for_each(|(sigil, name, node)| {
 				let id = validator.interp.lexicals.resolve(sigil, name);
 				node.cache.lexical.set(u32::try_from(id + 1).unwrap_or(0));
-			}
-			for (site, names) in validator.captures {
+			});
+			IntoIterator::into_iter(validator.captures).for_each(|(site, names)| {
 				let mut ids: Vec<_> = names.into_iter().map(|(sigil, name)| validator.interp.lexicals.resolve(sigil, &name)).collect();
 				ids.sort_unstable();
 				validator.interp.captures.insert(site, ids);
-			}
+			});
 			return Ok(());
 		}
 		if !p.file.starts_with("(eval ") {
@@ -78,7 +78,7 @@ impl<'p> Validator<'_, '_, 'p> {
 	fn commit_declarations(&mut self) { self.bindings.append(&mut self.declarations); }
 
 	fn statements(&mut self, block: &'p Block) {
-		for stmt in &block.stmts { self.stmt(stmt); }
+		IntoIterator::into_iter(&block.stmts).for_each(|stmt| { self.stmt(stmt); });
 	}
 
 	fn block(&mut self, block: &'p Block) { self.scope(|this| this.statements(block)); }
@@ -93,9 +93,9 @@ impl<'p> Validator<'_, '_, 'p> {
 		if self.pending_captures.is_empty() || name.contains("::") { return; }
 		let sigil = if sigil == Sigil::LastIndex { Sigil::Array } else { sigil };
 		let binding = self.bindings.iter().rposition(|(s, n)| *s == sigil && n == name);
-		for (_, start, vars) in &mut self.pending_captures {
+		IntoIterator::into_iter(&mut self.pending_captures).for_each(|(_, start, vars)| {
 			if binding.is_none_or(|n| n < *start) { vars.insert((sigil, name.clone())); }
-		}
+		});
 	}
 
 	fn stmt(&mut self, stmt: &'p Stmt) {
@@ -121,7 +121,7 @@ impl<'p> Validator<'_, '_, 'p> {
 				if let Some(cont) = cont { this.block(cont); }
 			}),
 			StmtKind::If(branches, otherwise) => self.scope(|this| {
-				for (e, _, body) in branches { this.expr(e); this.commit_declarations(); this.block(body); }
+				IntoIterator::into_iter(branches).for_each(|(e, _, body)| { this.expr(e); this.commit_declarations(); this.block(body); });
 				if let Some(body) = otherwise { this.block(body); }
 			}),
 			StmtKind::While(e, _, body, cont) => self.scope(|this| {
@@ -131,7 +131,7 @@ impl<'p> Validator<'_, '_, 'p> {
 				if let Some(cont) = cont { this.block(cont); }
 			}),
 			StmtKind::For(init, cond, step, body, cont) => self.scope(|this| {
-				for e in [init, cond, step].into_iter().flatten() { this.expr(e); this.commit_declarations(); }
+				IntoIterator::into_iter([init, cond, step].into_iter().flatten()).for_each(|e| { this.expr(e); this.commit_declarations(); });
 				this.statements(body);
 				if let Some(cont) = cont { this.block(cont); }
 			}),
@@ -179,10 +179,10 @@ impl<'p> Validator<'_, '_, 'p> {
 		self.capture(block, |this| this.scope(|this| {
 			if let Some((pkg, _)) = sub.name.as_deref().and_then(|s| s.rsplit_once("::")) { this.package = Rc::from(pkg); }
 			if let Some(signature) = &sub.signature {
-				for p in signature.iter() {
+				signature.iter().for_each(|p| {
 					if let Some(default) = &p.default { this.expr(default); }
 					if let Some(name) = &p.name { this.bindings.push((p.sigil, name.clone())); }
-				}
+				});
 			}
 			this.statements(block);
 		}));
@@ -196,7 +196,7 @@ impl<'p> Validator<'_, '_, 'p> {
 				if immediate { self.bindings.push((*sigil, name.clone())); }
 				else { self.declarations.push((*sigil, name.clone())); }
 			}
-			ExprKind::List(v) => for e in v { self.bind(e, immediate); },
+			ExprKind::List(v) => IntoIterator::into_iter(v).for_each(|e| { self.bind(e, immediate); }),
 			ExprKind::Declare(_, _, e, _) | ExprKind::Unary(Unary::Reference, e) => self.bind(e, immediate),
 			_ => self.expr(e),
 		}
@@ -242,7 +242,7 @@ impl<'p> Validator<'_, '_, 'p> {
 				else { self.expr(base); }
 				self.expr(key);
 			}
-			ExprKind::List(list) => for e in list { self.expr(e); },
+			ExprKind::List(list) => IntoIterator::into_iter(list).for_each(|e| { self.expr(e); }),
 			ExprKind::Declare(DeclKind::Local, _, target, _) => self.expr(target),
 			ExprKind::Declare(kind, _, target, _) => self.bind(target, *kind == DeclKind::Our),
 			ExprKind::Binary(Binary::Assign, left, right) if matches!(&ungroup(left).kind,
@@ -259,7 +259,7 @@ impl<'p> Validator<'_, '_, 'p> {
 			ExprKind::Binary(Binary::Assign, left, right) if matches!(&ungroup(left).kind, ExprKind::Declare(..)) => { self.expr(right); self.expr(left); }
 			ExprKind::Binary(Binary::Isa, left, right) if matches!(&ungroup(right).kind, ExprKind::Bareword(_)) => self.expr(left),
 			ExprKind::Binary(_, left, right) => { self.expr(left); self.expr(right); }
-			ExprKind::CompareChain(first, rest) => { self.expr(first); for (_, e) in rest { self.expr(e); } }
+			ExprKind::CompareChain(first, rest) => { self.expr(first); IntoIterator::into_iter(rest).for_each(|(_, e)| { self.expr(e); }); }
 			ExprKind::Conditional(c, y, n) => { self.expr(c); self.expr(y); self.expr(n); }
 			ExprKind::Call(call) => self.call(e, call),
 			ExprKind::Sub(sub) => self.sub(sub),
@@ -276,9 +276,9 @@ impl<'p> Validator<'_, '_, 'p> {
 	}
 
 	fn parts(&mut self, parts: &'p [QuotePart]) {
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			match part { QuotePart::Expr(e, _) => self.expr(e), QuotePart::RegexCode(b, ..) => self.capture(b, |this| this.block(b)), _ => {} }
-		}
+		});
 	}
 
 	fn call(&mut self, e: &'p Expr, c: &'p Call) {
@@ -292,9 +292,9 @@ impl<'p> Validator<'_, '_, 'p> {
 			CallTarget::Builtin(b, _) => {
 				if matches!(b, Builtin::Eval | Builtin::Evalbytes) {
 					// A string eval can name any lexical visible at this point.
-					for (_, start, captured) in &mut self.pending_captures {
+					IntoIterator::into_iter(&mut self.pending_captures).for_each(|(_, start, captured)| {
 						captured.extend(self.bindings[..*start].iter().map(|(sigil, name)| (*sigil, name.clone())));
-					}
+					});
 				}
 				Some(*b)
 			}
@@ -313,7 +313,7 @@ impl<'p> Validator<'_, '_, 'p> {
 			let duplicate_open = builtin == Some(Builtin::Open) && ordinary.get(1).is_some_and(|mode| {
 				matches!(&ungroup(mode).kind, ExprKind::String(s) if matches!(s.bytes.as_slice(), b">&" | b"<&" | b">&=" | b"<&="))
 			});
-			for (i, e) in ordinary.iter().enumerate() {
+			ordinary.iter().enumerate().for_each(|(i, e)| {
 				if i == 0 && matches!(builtin, Some(Builtin::Push | Builtin::Unshift | Builtin::Pop | Builtin::Shift | Builtin::Splice))
 					&& let Some(b) = builtin {
 					match &ungroup(e).kind {
@@ -327,9 +327,9 @@ impl<'p> Validator<'_, '_, 'p> {
 					}
 				}
 				if matches!(&ungroup(e).kind, ExprKind::Bareword(_))
-					&& (handles.contains(&i) || duplicate_open && i == 2 || matches!(builtin, Some(Builtin::Require | Builtin::Prototype))) { continue; }
+					&& (handles.contains(&i) || duplicate_open && i == 2 || matches!(builtin, Some(Builtin::Require | Builtin::Prototype))) { return; }
 				self.expr(e);
-			}
+			});
 		}
 	}
 }

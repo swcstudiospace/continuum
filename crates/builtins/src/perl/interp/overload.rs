@@ -1,5 +1,7 @@
 //! Operator overloading, autogeneration, conversions and copy-on-mutation (overload).
 
+use std::ops::ControlFlow;
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -282,39 +284,46 @@ impl Interp<'_> {
 		let Some(&op) = keys.first() else { return Ok(None); };
 		let mut converted: Option<Value> = None;
 		let mut seen = FxHashSet::default();
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<ControlFlow<Option<Value>>> {
 			let source = converted.as_ref().unwrap_or(v);
-			let Some(pkg) = class(source) else { return Ok(converted); };
-			let Some(methods) = self.methods(&pkg) else { return Ok(converted); };
+			let Some(pkg) = class(source) else { return Ok(ControlFlow::Break(converted.take())); };
+			let Some(methods) = self.methods(&pkg) else { return Ok(ControlFlow::Break(converted.take())); };
 			let fallback = methods.fallback();
 			let handler = methods.get(op).map(|v| (v, false)).or_else(|| {
 				(fallback != Fallback::Disabled).then(|| keys.iter().skip(1).find_map(|key| methods.get(key).map(|v| (v, false)))).flatten()
 			}).or_else(|| methods.get("nomethod").map(|v| (v, true)));
 			let Some((handler, nomethod)) = handler else {
-				if fallback == Fallback::Builtin { return Ok(converted); }
+				if fallback == Fallback::Builtin { return Ok(ControlFlow::Break(converted.take())); }
 				return Err(self.missing_overload(op, Some(&pkg), None));
 			};
-			let Value::Ref(current) = source else { return Ok(converted); };
+			let Value::Ref(current) = source else { return Ok(ControlFlow::Break(converted.take())); };
 			let old = current.addr();
 			let value = self.invoke_scalar(handler, source, Value::Undef, Some(false), op, nomethod)?;
-			if !matches!(&value, Value::Ref(r) if r.addr() != old) { return Ok(Some(value)); }
+			if !matches!(&value, Value::Ref(r) if r.addr() != old) { return Ok(ControlFlow::Break(Some(value))); }
 			if seen.len() >= 96 || !seen.insert(old) { return Err(self.die_msg("Recursive overload")); }
 			converted = Some(value);
-		}
+			Ok(ControlFlow::Continue(()))
+		})
 	}
 
-	pub(super) fn overload_deref(&mut self, sigil: Sigil, mut value: Value) -> PResult<Value> {
+	pub(super) fn overload_deref(&mut self, sigil: Sigil, value: Value) -> PResult<Value> {
 		let key = match sigil { Sigil::Scalar => "${}", Sigil::Array | Sigil::LastIndex => "@{}", Sigil::Hash => "%{}", Sigil::Code => "&{}", Sigil::Glob => "*{}" };
-		for _ in 0..96 {
-			let Value::Ref(r) = &value else { return Ok(value); };
-			let Some(pkg) = r.blessed() else { return Ok(value); };
-			let Some(handler) = self.overload_handler(&pkg, key) else { return Ok(value); };
+		let dereferenced = (0..96).try_fold(value, |value, _| -> ControlFlow<PResult<Value>, Value> {
+			let Value::Ref(r) = &value else { return ControlFlow::Break(Ok(value)); };
+			let Some(pkg) = r.blessed() else { return ControlFlow::Break(Ok(value)); };
+			let Some(handler) = self.overload_handler(&pkg, key) else { return ControlFlow::Break(Ok(value)); };
 			let old = r.addr();
-			let next = self.invoke_scalar(handler, &value, Value::Undef, Some(false), key, false)?;
-			let Value::Ref(r) = &next else { return Err(self.die_msg("Overloaded dereference did not return a reference")); };
-			if r.addr() == old { return Ok(next); }
-			value = next;
+			let next = match self.invoke_scalar(handler, &value, Value::Undef, Some(false), key, false) {
+				Ok(next) => next,
+				Err(flow) => return ControlFlow::Break(Err(flow)),
+			};
+			let Value::Ref(r) = &next else { return ControlFlow::Break(Err(self.die_msg("Overloaded dereference did not return a reference"))); };
+			if r.addr() == old { return ControlFlow::Break(Ok(next)); }
+			ControlFlow::Continue(next)
+		});
+		match dereferenced {
+			ControlFlow::Break(result) => result,
+			ControlFlow::Continue(_) => Err(self.die_msg("Recursive overload")),
 		}
-		Err(self.die_msg("Recursive overload"))
 	}
 }

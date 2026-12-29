@@ -61,10 +61,10 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 		("NFD_partial", |i, a, _| form_partial(i, &a, Form::D), "$"), ("NFC_partial", |i, a, _| form_partial(i, &a, Form::C), "$"),
 		("NFKD_partial", |i, a, _| form_partial(i, &a, Form::KD), "$"), ("NFKC_partial", |i, a, _| form_partial(i, &a, Form::KC), "$"),
 	];
-	for &(name, f, prototype) in subs {
+	IntoIterator::into_iter(subs).for_each(|&(name, f, prototype)| {
 		let qualified = format!("{module}::{name}");
 		if prototype.is_empty() { interp.define_native(&qualified, f); } else { interp.define_native_proto(&qualified, f, prototype); }
-	}
+	});
 	export(interp, module, EXPORT, EXPORT_OK);
 	let all: Vec<&str> = EXPORT.iter().chain(EXPORT_OK).copied().collect();
 	export_tag(interp, module, "all", &all);
@@ -114,9 +114,9 @@ fn decomposition(cp: u32, compat: bool) -> Option<Vec<u32>> {
 
 fn decompose(s: &[u32], compat: bool) -> Vec<u32> {
 	let mut out = Vec::with_capacity(s.len());
-	for &cp in s {
+	IntoIterator::into_iter(s).for_each(|&cp| {
 		match decomposition(cp, compat) { Some(parts) => out.extend(parts), None => out.push(cp) }
-	}
+	});
 	out
 }
 
@@ -124,12 +124,16 @@ fn decompose(s: &[u32], compat: bool) -> Vec<u32> {
 fn reorder(s: &[u32]) -> Vec<u32> {
 	let mut out = s.to_vec();
 	let mut start = 0;
-	while start < out.len() {
-		if ccc(out[start]) == 0 { start += 1; continue; }
+	omp_continuum::unfold(|| {
+		if !(start < out.len()) {
+			return Some(());
+		}
+		if ccc(out[start]) == 0 { start += 1; return None; }
 		let end = out[start..].iter().position(|&cp| ccc(cp) == 0).map_or(out.len(), |n| start + n);
 		out[start..end].sort_by_key(|&cp| ccc(cp));
 		start = end;
-	}
+		None
+	});
 	out
 }
 
@@ -143,20 +147,20 @@ fn compose(s: &[u32], contiguous: bool) -> Vec<u32> {
 	let mut out: Vec<u32> = Vec::with_capacity(s.len());
 	let mut starter: Option<usize> = None;
 	let mut last_cc = 0u8;
-	for &cp in s {
+	IntoIterator::into_iter(s).for_each(|&cp| {
 		let cc = ccc(cp);
 		if let Some(at) = starter {
 			let adjacent = at + 1 == out.len();
 			let unblocked = adjacent || (!contiguous && last_cc != 0 && last_cc < cc);
 			if unblocked && let Some(composite) = compose_pair(out[at], cp) {
 				out[at] = composite;
-				continue;
+				return;
 			}
 		}
 		if cc == 0 { starter = Some(out.len()); }
 		last_cc = cc;
 		out.push(cp);
-	}
+	});
 	out
 }
 
@@ -206,19 +210,22 @@ enum Check { Yes, No, Maybe }
 fn quick_check(s: &[u32], form: Form) -> Check {
 	let mut previous = 0u8;
 	let mut maybe = false;
-	for &cp in s {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(s).try_for_each(|&cp| {
 		let decomposed = matches!(form, Form::Fcd | Form::Fcc).then(|| decomposition(cp, false)).flatten();
 		let current = ccc(decomposed.as_ref().and_then(|d| d.first().copied()).unwrap_or(cp));
-		if current != 0 && current < previous { return Check::No; }
+		if current != 0 && current < previous { return std::ops::ControlFlow::Break(Check::No); }
 		match form {
-			Form::D | Form::KD => if decomposition(cp, matches!(form, Form::KD)).is_some() { return Check::No; },
+			Form::D | Form::KD => if decomposition(cp, matches!(form, Form::KD)).is_some() { return std::ops::ControlFlow::Break(Check::No); },
 			Form::C | Form::KC | Form::Fcc => {
-				if composition_excluded(cp, matches!(form, Form::KC)) { return Check::No; }
+				if composition_excluded(cp, matches!(form, Form::KC)) { return std::ops::ControlFlow::Break(Check::No); }
 				if is_comp2nd(cp) { maybe = true; }
 			},
 			Form::Fcd => {},
 		}
 		previous = decomposed.as_ref().and_then(|d| d.last().copied()).map_or(current, ccc);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if maybe { Check::Maybe } else { Check::Yes }
 }

@@ -16,11 +16,11 @@ fn count_ref(r: &Ref) -> usize {
 
 impl Interp<'_> {
 	pub(super) fn install_universal(&mut self) {
-		for (name, f) in [("UNIVERSAL::isa", universal_isa as NativeFn), ("UNIVERSAL::can", universal_can),
+		IntoIterator::into_iter([("UNIVERSAL::isa", universal_isa as NativeFn), ("UNIVERSAL::can", universal_can),
 			("UNIVERSAL::DOES", universal_does), ("UNIVERSAL::VERSION", universal_version),
-			("next::method", next_method_sub), ("next::can", next_can_sub), ("maybe::next::method", maybe_next_method_sub)] {
+			("next::method", next_method_sub), ("next::can", next_can_sub), ("maybe::next::method", maybe_next_method_sub)]).for_each(|(name, f)| {
 			self.define_native(name, f);
-		}
+		});
 	}
 
 	/// `next::method` and friends called as subs (`goto &next::method`, `next::can($self)`): the first argument is the invocant.
@@ -58,15 +58,21 @@ impl Interp<'_> {
 				let mut path = FxHashSet::default();
 				let mut result = Vec::new();
 				let mut pending = vec![(Rc::<str>::from(class), true)];
-				while let Some((name, entering)) = pending.pop() {
-					if !entering { path.remove(&name); continue; }
-					if path.contains(&name) { return Err(format!("Recursive inheritance detected in package '{name}'")); }
-					if !seen.insert(name.clone()) { continue; }
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+					Some((name, entering)) => {
+					if !entering { path.remove(&name); return None; }
+					if path.contains(&name) { return Some(std::ops::ControlFlow::Break(Err(format!("Recursive inheritance detected in package '{name}'")))); }
+					if !seen.insert(name.clone()) { return None; }
 					result.push(name.clone());
 					let parents = self.parents(&name);
 					path.insert(name.clone());
 					pending.push((name, false));
 					pending.extend(parents.into_iter().rev().map(|parent| (parent, true)));
+					None
+				}
+					_ => Some(std::ops::ControlFlow::Continue(())),
+				}) {
+					return value;
 				}
 				Ok(result)
 			}
@@ -81,22 +87,29 @@ impl Interp<'_> {
 		let result = crate::stack::guard(128 * 1024, || {
 			let parents = self.parents(&class);
 			let mut lines = Vec::with_capacity(parents.len() + 1);
-			for parent in &parents { lines.push((self.c3(parent.clone(), active, done)?, 0)); }
+			parents.iter().try_for_each(|parent| -> Result<(), String> {
+				lines.push((self.c3(parent.clone(), active, done)?, 0));
+				Ok(())
+			})?;
 			lines.push((parents, 0));
 			let mut result = vec![class.clone()];
-			loop {
+			match omp_continuum::unfold(|| {
 				lines.retain(|(line, pos)| *pos < line.len());
-				if lines.is_empty() { break; }
+				if lines.is_empty() { return Some(std::ops::ControlFlow::Continue(())); }
 				let candidate = lines.iter().find_map(|(line, pos)| {
 					let head = line.get(*pos)?;
 					(!lines.iter().any(|(line, pos)| line[*pos + 1..].contains(head))).then(|| head.clone())
 				});
-				let Some(head) = candidate else { return Err(format!("Inconsistent hierarchy during C3 merge of class '{class}'")); };
-				for (line, pos) in &mut lines {
+				let Some(head) = candidate else { return Some(std::ops::ControlFlow::Break(())); };
+				IntoIterator::into_iter(&mut lines).for_each(|(line, pos)| {
 					if line.get(*pos) == Some(&head) { *pos += 1; }
-				}
+				});
 				result.push(head);
-			}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(()) => return Err(format!("Inconsistent hierarchy during C3 merge of class '{class}'")),
+			};
 			Ok(result)
 		});
 		active.remove(&class);
@@ -156,15 +169,21 @@ impl Interp<'_> {
 		let defined = |pkg: &str| self.lookup_code(&format!("{pkg}::{method}")).filter(|cv| accept(cv));
 		if !skip && let Some(cv) = defined(class) { return Ok(Some(cv)); }
 		if self.lookup_glob(&format!("{class}::ISA")).is_some() {
-			for pkg in self.linear_isa(class, self.mro_order(class))?.into_iter().skip(1) {
-				if let Some(cv) = defined(&pkg) { return Ok(Some(cv)); }
+			if let std::ops::ControlFlow::Break(value) = self.linear_isa(class, self.mro_order(class))?.into_iter().skip(1).try_for_each(|pkg| {
+				if let Some(cv) = defined(&pkg) { return std::ops::ControlFlow::Break(Ok(Some(cv))); }
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
 		if class != "UNIVERSAL" {
 			if let Some(cv) = defined("UNIVERSAL") { return Ok(Some(cv)); }
 			if self.lookup_glob("UNIVERSAL::ISA").is_some() {
-				for pkg in self.linear_isa("UNIVERSAL", self.mro_order("UNIVERSAL"))?.into_iter().skip(1) {
-					if let Some(cv) = defined(&pkg) { return Ok(Some(cv)); }
+				if let std::ops::ControlFlow::Break(value) = self.linear_isa("UNIVERSAL", self.mro_order("UNIVERSAL"))?.into_iter().skip(1).try_for_each(|pkg| {
+					if let Some(cv) = defined(&pkg) { return std::ops::ControlFlow::Break(Ok(Some(cv))); }
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 			}
 		}
@@ -265,7 +284,7 @@ impl Interp<'_> {
 	pub(super) fn track_ret(&mut self, r: &Ret) {
 		match r {
 			Ret::One(Value::Ref(r)) => self.track_object(r),
-			Ret::Many(values) => for v in values { if let Value::Ref(r) = v { self.track_object(r); } },
+			Ret::Many(values) => IntoIterator::into_iter(values).for_each(|v| { if let Value::Ref(r) = v { self.track_object(r); } }),
 			_ => {}
 		}
 	}
@@ -293,22 +312,23 @@ impl Interp<'_> {
 	fn drain_objects(&mut self, global: bool) -> PResult<()> {
 		let mut ready = Vec::new();
 		let mut rounds = 0;
-		loop {
+		return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			self.objects.retain(|_, r| {
 				if global || count_ref(r) == 1 { ready.push(r.clone()); false } else { true }
 			});
-			if ready.is_empty() { return Ok(()); }
+			if ready.is_empty() { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 			rounds += 1;
-			if rounds > 2048 { return Err(self.die_msg("Recursive object destruction")); }
-			while let Some(object) = ready.pop() {
-				let Some(class) = object.blessed() else { continue; };
+			if rounds > 2048 { return Ok(std::ops::ControlFlow::Break(Err(self.die_msg("Recursive object destruction")))); }
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match ready.pop() {
+				Some(object) => {
+				let Some(class) = object.blessed() else { return Ok(std::ops::ControlFlow::Continue(())); };
 				let destroy = self.method_lookup(&class, "DESTROY", false).map_err(|err| self.die_msg(err))?;
 				let cv = if let Some(cv) = destroy { Some(cv) } else {
 					let autoload = self.method_lookup(&class, "AUTOLOAD", false).map_err(|err| self.die_msg(err))?;
 					if let Some(cv) = &autoload { self.sv(&format!("{}::AUTOLOAD", cv.pkg)).replace(Value::str(&format!("{class}::DESTROY"))); }
 					autoload
 				};
-				let Some(cv) = cv else { continue; };
+				let Some(cv) = cv else { return Ok(std::ops::ControlFlow::Continue(())); };
 				let addr = object.addr();
 				self.destroying.insert(addr);
 				let saved_exception = self.special_value("main::@");
@@ -325,11 +345,17 @@ impl Interp<'_> {
 						message.push(&v.to_pstr());
 						self.emit_warning(message);
 					}
-					Err(Flow::Exit(n)) => return Err(Flow::Exit(n)),
+					Err(Flow::Exit(n)) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Exit(n))))),
 					_ => {}
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
 			}
-		}
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			} })? {
+				return Ok(std::ops::ControlFlow::Break(value));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -411,16 +437,35 @@ pub(super) fn version_parts(value: &Value) -> Option<(PStr, Vec<u64>)> {
 	let dotted = version.starts_with('v') || text.bytes().filter(|&b| b == b'.').count() >= 2;
 	let (major, rest) = text.split_once('.').unwrap_or((text.as_str(), ""));
 	let mut parts = vec![if major.is_empty() { 0 } else { major.parse().ok()? }];
-	if dotted { for part in rest.split('.').filter(|s| !s.is_empty()) { parts.push(part.parse().ok()?); } }
+	if dotted { rest.split('.').filter(|s| !s.is_empty()).try_for_each(|part| -> Option<()> { parts.push(part.parse().ok()?);
+		Some(())
+	})?; }
 	else {
-		for chunk in rest.as_bytes().chunks(3) {
+		if let std::ops::ControlFlow::Break(value) = rest.as_bytes().chunks(3).try_for_each(|chunk| {
 			let mut component = 0u64;
-			for b in chunk { if !b.is_ascii_digit() { return None; } component = component * 10 + u64::from(*b - b'0'); }
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chunk).try_for_each(|b| { if !b.is_ascii_digit() { return std::ops::ControlFlow::Break(None); } component = component * 10 + u64::from(*b - b'0');
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
+			}
 			parts.push(component * 10u64.pow(3 - chunk.len() as u32));
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
-	while parts.len() < 3 { parts.push(0); }
-	while parts.len() > 3 && parts.last() == Some(&0) { parts.pop(); }
+	omp_continuum::unfold(|| {
+		if !(parts.len() < 3) {
+			return Some(());
+		} parts.push(0);
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(parts.len() > 3 && parts.last() == Some(&0)) {
+			return Some(());
+		} parts.pop();
+		None
+	});
 	Some((source, parts))
 }
 

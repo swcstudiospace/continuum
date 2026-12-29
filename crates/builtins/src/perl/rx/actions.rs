@@ -11,7 +11,7 @@ pub(super) fn interpolate(interp: &mut Interp<'_>, parts: &[QuotePart]) -> PResu
 	let mut actions = Vec::new();
 	let mut first = 0;
 	let mut case = false;
-	for (i, part) in parts.iter().enumerate() {
+	parts.iter().enumerate().try_for_each(|(i, part)| -> PResult<()> {
 		match part {
 			QuotePart::RegexCode(block, dynamic, spelling) => {
 				append(&mut result, &mut actions, &interp.interpolate(&parts[first..i], InterpMode::Regex)?);
@@ -36,22 +36,24 @@ pub(super) fn interpolate(interp: &mut Interp<'_>, parts: &[QuotePart]) -> PResu
 				let values = interp.eval_list(expr)?;
 				let separator = interp.list_sep();
 				let array = match &expr.kind { ExprKind::Variable(Sigil::Array, name) => Some(name.clone()), _ => None };
-				for (n, value) in values.into_iter().enumerate() {
+				values.into_iter().enumerate().try_for_each(|(n, value)| -> PResult<()> {
 					if n != 0 { append(&mut result, &mut actions, &separator); }
 					if value.is_undef() {
 						if interp.warn_on("uninitialized") {
 							let element = array.as_ref().map_or_else(String::new, |name| format!("${name}[{n}] "));
 							interp.warn_category("uninitialized", format!("Use of uninitialized value {element}in regexp compilation"));
 						}
-						continue;
+						return Ok(());
 					}
 					append_value(interp, &mut result, &mut actions, value, None)?;
-				}
+					Ok(())
+				})?;
 				first = i + 1;
 			}
 			_ => {}
 		}
-	}
+		Ok(())
+	})?;
 	let tail = interp.interpolate(&parts[first..], InterpMode::Regex)?;
 	append(&mut result, &mut actions, &tail);
 	// Under `use bytes` the pattern is its encoded bytes, one character each
@@ -65,31 +67,35 @@ pub(super) fn interpolate(interp: &mut Interp<'_>, parts: &[QuotePart]) -> PResu
 /// its trusted code blocks (`overload` "qr"), anything else as its string.
 fn append_value(interp: &mut Interp<'_>, result: &mut PStr, actions: &mut Vec<Action>, mut value: Value, expr: Option<&crate::perl::ast::Expr>) -> PResult<()> {
 	let mut conversions = 0;
-	while conversions < 100
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		if conversions < 100
 		&& let Value::Ref(reference) = &value
 		&& !matches!(reference, Ref::Regexp(_))
 		&& let Some(class) = reference.blessed()
 		&& interp.overload_handler(&class, "qr").is_none()
 		&& interp.overload_handler(&class, "\"\"").is_some()
-		&& let Some(converted) = interp.overload_builtin("\"\"", &value, None, Cx::Scalar)?.map(Ret::scalar)
-	{
+		&& let Some(converted) = interp.overload_builtin("\"\"", &value, None, Cx::Scalar)?.map(Ret::scalar) {
 		value = converted;
 		conversions += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	} else {
+			Ok(std::ops::ControlFlow::Break(()))
+		}
+	})?;
 	if let Some(regex) = coerce_regexp(interp, &value)? {
 		let spelling = regex.stringify();
 		let at = append(result, actions, &spelling);
 		let prefix = spelling.bytes.iter().position(|b| *b == b':').map_or(0, |i| i + 1);
 		let source = regex.source();
 		let upgrade = result.utf8 && !source.utf8;
-		for action in regex.actions() {
+		IntoIterator::into_iter(regex.actions()).for_each(|action| {
 			let (mut off, mut len) = (action.at, action.len);
 			if upgrade {
 				off += source.bytes[..action.at].iter().filter(|b| !b.is_ascii()).count();
 				len += source.bytes[action.at..action.at + action.len].iter().filter(|b| !b.is_ascii()).count();
 			}
 			actions.push(Action { at: at + prefix + off, len, code: action.code.clone(), dynamic: action.dynamic });
-		}
+		});
 	} else {
 		let spelling = text(interp, value, expr, Operation::Compile)?;
 		append(result, actions, &spelling);
@@ -101,7 +107,7 @@ fn append(result: &mut PStr, actions: &mut [Action], text: &PStr) -> usize {
 	if text.utf8 && !result.utf8 {
 		let mut previous = 0;
 		let mut expanded = 0;
-		for action in actions {
+		IntoIterator::into_iter(actions).for_each(|action| {
 			let start = action.at;
 			let end = start + action.len;
 			expanded += result.bytes[previous..start].iter().filter(|b| !b.is_ascii()).count();
@@ -110,7 +116,7 @@ fn append(result: &mut PStr, actions: &mut [Action], text: &PStr) -> usize {
 			action.len += extra;
 			expanded += extra;
 			previous = end;
-		}
+		});
 		result.upgrade();
 	}
 	let start = result.bytes.len();
@@ -130,11 +136,11 @@ pub(super) fn compile(interp: &mut Interp<'_>, source: &PStr, flags: RxFlags, ac
 	let context = CompileContext { codeset, properties };
 	let compiled = Regex::with_actions(source, flags, actions, context.clone());
 	if let Ok(regex) = &compiled {
-		for (category, message) in regex.warnings() {
+		IntoIterator::into_iter(regex.warnings()).for_each(|(category, message)| {
 			// Experimental-feature warnings are on by default (perldiag "S experimental").
 			if category.starts_with("experimental::") || *category == "deprecated" { interp.warn_category_default(category, message.clone()); }
 			else { interp.warn_category(category, message.clone()); }
-		}
+		});
 	}
 	match compiled {
 		Err(error) if error.starts_with("Eval-group not allowed at runtime") && interp.hints().re_eval => {

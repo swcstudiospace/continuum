@@ -64,9 +64,12 @@ impl PathOptions {
 			interp.warn(format!("Unrecognized option(s) passed to {functions}: {}", names.join(", ")));
 		}
 		let first = |interp: &mut Interp<'_>, names: &[&[u8]]| -> PResult<Value> {
-			for name in names {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |name| -> PResult<std::ops::ControlFlow<_>> {
 				let value = option(interp, hash, name)?;
-				if !value.is_undef() { return Ok(value); }
+				if !value.is_undef() { return Ok(std::ops::ControlFlow::Break(Ok(value))); }
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return value;
 			}
 			Ok(Value::Undef)
 		};
@@ -126,9 +129,10 @@ struct Change {
 
 impl Change {
 	fn new(interp: &mut Interp<'_>, options: PathOptions) -> PResult<Self> {
-		for slot in [&options.errors, &options.results].into_iter().flatten() {
+		IntoIterator::into_iter([&options.errors, &options.results].into_iter().flatten()).try_for_each(|slot| -> PResult<()> {
 			interp.write_sv(slot, Value::Ref(Ref::Array(new_av(Vec::new()))))?;
-		}
+			Ok(())
+		})?;
 		Ok(Self { options, errors: Vec::new(), changed: Vec::new(), count: 0 })
 	}
 
@@ -184,22 +188,24 @@ fn path_operation(interp: &mut Interp<'_>, mut args: Vec<Sv>, cx: Cx, create: bo
 	} else { PathOptions { mode: 0o777, ..PathOptions::default() } };
 	let limit = if legacy && hash.is_none() { 1 } else { args.len() };
 	let mut paths = Vec::new();
-	for slot in args.iter().take(limit) {
+	args.iter().take(limit).try_for_each(|slot| -> PResult<()> {
 		let value = interp.read_sv(slot)?;
 		if legacy && let Value::Ref(Ref::Array(array)) = value {
 			let len = array.elems().len();
-			for index in 0..len {
+			(0..len).try_for_each(|index| -> PResult<()> {
 				let slot = array.elems().get(index).cloned();
 				if let Some(slot) = slot { paths.push(interp.read_sv(&slot)?.to_pstr()); }
-			}
+				Ok(())
+			})?;
 		} else if !value.is_undef() {
 			paths.push(interp.stringify(&value)?);
 		}
-	}
+		Ok(())
+	})?;
 	if !create && paths.is_empty() && !legacy { interp.warn("No root path(s) specified\n"); }
 	let mut change = Change::new(interp, options)?;
 	let mut result = Ok(());
-	for path in paths.into_iter().filter(|p| !p.is_empty()) {
+	let _ = paths.into_iter().filter(|p| !p.is_empty()).try_for_each(|path| {
 		result = if create { make(interp, &mut change, &path, cx == Cx::List) }
 		else {
 			let resolved = interp.resolve_path(&path.bytes);
@@ -211,8 +217,9 @@ fn path_operation(interp: &mut Interp<'_>, mut args: Vec<Sv>, cx: Cx, create: bo
 				change.error(interp, &path, "cannot remove path when cwd is inside it", io::ErrorKind::InvalidInput.into(), false)
 			} else { remove(interp, &mut change, &resolved, &path, true) }
 		};
-		if result.is_err() { break; }
-	}
+		if result.is_err() { return std::ops::ControlFlow::Break(()); }
+		std::ops::ControlFlow::Continue(())
+	});
 	if let Some(destination) = change.options.errors {
 		interp.write_sv(&destination, Value::Ref(Ref::Array(new_av(change.errors))))?;
 	}
@@ -225,12 +232,17 @@ fn make(interp: &mut Interp<'_>, change: &mut Change, name: &PStr, record: bool)
 	// as prefix lengths of `name` so memory stays linear, then create them outermost first.
 	let mut pending = Vec::new();
 	let mut len = name.bytes.len();
-	loop {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
-		while len > 1 && name.bytes[len - 1] == b'/' { len -= 1; }
+	match omp_continuum::unfold(|| {
+		if interp.is_cancelled() { return Some(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
+		omp_continuum::unfold(|| {
+			if !(len > 1 && name.bytes[len - 1] == b'/') {
+				return Some(());
+			} len -= 1;
+			None
+		});
 		let current = &name.bytes[..len];
 		let path = interp.resolve_path(current);
-		if interp.host().fs().metadata(&path).is_ok_and(|meta| meta.is_dir()) { break; }
+		if interp.host().fs().metadata(&path).is_ok_and(|meta| meta.is_dir()) { return Some(std::ops::ControlFlow::Continue(())); }
 		pending.push(len);
 		let spelling = os(current);
 		let raw = Path::new(&*spelling);
@@ -238,14 +250,19 @@ fn make(interp: &mut Interp<'_>, change: &mut Change, name: &PStr, record: bool)
 			.map(|parent| parent.as_os_str().as_encoded_bytes())
 			.filter(|parent| parent.len() < len && current.starts_with(parent))
 			.map(<[u8]>::len);
-		let Some(parent) = parent else { break };
+		let Some(parent) = parent else { return Some(std::ops::ControlFlow::Continue(())) };
 		len = parent;
-	}
-	for len in pending.into_iter().rev() {
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
+	pending.into_iter().rev().try_for_each(|len| -> PResult<()> {
 		let prefix = PStr::new(name.bytes[..len].to_vec(), name.utf8);
 		let path = interp.resolve_path(&prefix.bytes);
 		make_one(interp, change, &prefix, &path, record)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -310,7 +327,7 @@ fn remove(interp: &mut Interp<'_>, change: &mut Change, path: &Path, name: &PStr
 			Ok(entries) => entries,
 			Err(err) => { change.error(interp, name, "cannot read directory", err, false)?; return Ok(false); },
 		};
-		for entry in entries {
+		IntoIterator::into_iter(entries).try_for_each(|entry| -> PResult<()> {
 			match entry {
 				Ok(entry) => {
 					let file_name = entry.file_name();
@@ -320,7 +337,8 @@ fn remove(interp: &mut Interp<'_>, change: &mut Change, path: &Path, name: &PStr
 				},
 				Err(err) => change.error(interp, name, "cannot read directory", err, false)?,
 			}
-		}
+			Ok(())
+		})?;
 		if root && change.options.keep_root { return Ok(false); }
 		if root && name.bytes == b"." {
 			change.error(interp, name, "cannot remove directory", io::Error::from_raw_os_error(libc::EINVAL), false)?;
@@ -395,20 +413,25 @@ fn find(interp: &mut Interp<'_>, args: Vec<Sv>, depth: bool) -> PResult<Ret> {
 	let saved = slots.each_ref().map(|sv| sv.get());
 	let start = cwd(interp);
 	let result: PResult<()> = (|| {
-		for slot in args.iter().skip(1) {
+		args.iter().skip(1).try_for_each(|slot| -> PResult<()> {
 			let value = interp.read_sv(slot)?;
 			let mut name = interp.stringify(&value)?;
-			while name.bytes.len() > 1 && name.bytes.ends_with(b"/") && !name.bytes.ends_with(b"://") { name.bytes.pop(); }
-			if name.is_empty() { continue; }
+			omp_continuum::unfold(|| {
+				if !(name.bytes.len() > 1 && name.bytes.ends_with(b"/") && !name.bytes.ends_with(b"://")) {
+					return Some(());
+				} name.bytes.pop();
+				None
+			});
+			if name.is_empty() { return Ok(()); }
 			let path = interp.resolve_path(&name.bytes);
 			interp.sv("File::Find::name").set(Value::bytes(b""));
 			walk.visit(interp, &path, &name, None, None)?;
 			if !walk.no_chdir { interp.set_cwd(start.clone()); }
-		}
-		Ok(())
+			Ok(())
+		})
 	})();
 	if !walk.no_chdir { interp.set_cwd(start); }
-	for (slot, value) in slots.into_iter().zip(saved) { slot.set(value); }
+	slots.into_iter().zip(saved).for_each(|(slot, value)| { slot.set(value); });
 	result?;
 	one(Value::Undef)
 }
@@ -493,12 +516,12 @@ impl Find {
 			Err(err) => { self.warn(interp, name, "Can't opendir", err); return Ok(()); }
 		};
 		let mut entries = Vec::new();
-		for entry in listing {
+		IntoIterator::into_iter(listing).for_each(|entry| {
 			match entry {
 				Ok(entry) => entries.push(entry.file_name()),
 				Err(err) => self.warn(interp, name, "Can't read", err),
 			}
-		}
+		});
 		let mut dirs = Vec::new();
 		if !self.follows() && let Some(preprocess) = &self.preprocess {
 			if !self.no_chdir { interp.set_cwd(path.to_path_buf()); }
@@ -512,14 +535,19 @@ impl Find {
 			let values = entries.iter().map(|entry| Value::bytes(entry.as_encoded_bytes()));
 			let inputs = [Value::bytes(b"."), Value::bytes(b"..")].into_iter().chain(values).map(new_sv).collect();
 			let results = self.run_callback(interp, preprocess, topic, inputs, Cx::List)?.list();
-			for entry in results { self.child(interp, path, name, &entry.to_pstr().bytes, &mut dirs)?; }
+			IntoIterator::into_iter(results).try_for_each(|entry| -> PResult<()> { self.child(interp, path, name, &entry.to_pstr().bytes, &mut dirs)?;
+				Ok(())
+			})?;
 		} else {
-			for entry in entries { self.child(interp, path, name, entry.as_encoded_bytes(), &mut dirs)?; }
+			IntoIterator::into_iter(entries).try_for_each(|entry| -> PResult<()> { self.child(interp, path, name, entry.as_encoded_bytes(), &mut dirs)?;
+				Ok(())
+			})?;
 		}
-		for (child, full, meta) in dirs {
+		IntoIterator::into_iter(dirs).try_for_each(|(child, full, meta)| -> PResult<()> {
 			// One native frame per directory level: grow the stack for deep trees.
 			crate::stack::guard(128 * 1024, || self.visit(interp, &child, &full, Some((path, name)), Some(meta)))?;
-		}
+			Ok(())
+		})?;
 		if !self.follows() && let Some(postprocess) = &self.postprocess {
 			if !self.no_chdir { interp.set_cwd(path.to_path_buf()); }
 			self.fields(interp, name, name, None);

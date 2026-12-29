@@ -39,22 +39,23 @@ pub(in crate::perl) fn resolve_host(interp: &mut Interp<'_>, host: &str) -> PRes
 	let spawned = std::thread::Builder::new().name("perl-resolve".into()).spawn(move || {
 		let found = (name.as_str(), 0).to_socket_addrs().map(|addrs| {
 			let mut ips: Vec<IpAddr> = Vec::new();
-			for addr in addrs { if !ips.contains(&addr.ip()) { ips.push(addr.ip()); } }
+			IntoIterator::into_iter(addrs).for_each(|addr| { if !ips.contains(&addr.ip()) { ips.push(addr.ip()); } });
 			ips
 		});
 		let _ = tx.send(found);
 	});
 	if let Err(e) = spawned { return Ok(Err(e)); }
-	loop {
+	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		match rx.recv_timeout(Duration::from_millis(20)) {
-			Ok(found) => return Ok(found),
+			Ok(found) => return Ok(std::ops::ControlFlow::Break(Ok(found))),
 			Err(RecvTimeoutError::Timeout) => {},
-			Err(RecvTimeoutError::Disconnected) => return Ok(Err(io::ErrorKind::NotFound.into())),
+			Err(RecvTimeoutError::Disconnected) => return Ok(std::ops::ControlFlow::Break(Ok(Err(io::ErrorKind::NotFound.into())))),
 		}
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
+		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		// A handler that returns lets the lookup continue (perl restarts it); one that dies abandons it.
 		interp.poll_alarm()?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> PResult<Ret> {
@@ -87,10 +88,16 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 				interp.sys.users.cursors[db as usize] = Some(Cursor { data, offset: 0 });
 			}
 			interp.sys.users.cursors[db as usize].as_mut().and_then(|cursor| {
-				while let Some(rest) = cursor.data.get(cursor.offset..).filter(|b| !b.is_empty()) {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.data.get(cursor.offset..).filter(|b| !b.is_empty()) {
+					Some(rest) => {
 					let end = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
 					cursor.offset += end + usize::from(end < rest.len());
-					if let Some(entry) = parse(db, &rest[..end]) { return Some(entry); }
+					if let Some(entry) = parse(db, &rest[..end]) { return Some(std::ops::ControlFlow::Break(Some(entry))); }
+					None
+				}
+					_ => Some(std::ops::ControlFlow::Continue(())),
+				}) {
+					return value;
 				}
 				None
 			})
@@ -112,9 +119,9 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 				let name = name.to_string_lossy();
 				let mut addresses = Vec::new();
 				if let Ok(found) = resolve_host(interp, &name)? {
-					for ip in found {
+					IntoIterator::into_iter(found).for_each(|ip| {
 						if let std::net::IpAddr::V4(ip) = ip && !addresses.contains(&ip) { addresses.push(ip); }
-					}
+					});
 				}
 				if addresses.is_empty() { None } else { Some(host_entry(name.as_bytes(), b"", addresses)) }
 			}
@@ -188,7 +195,7 @@ fn parse(db: Db, line: &[u8]) -> Option<Entry> {
 			let (name, pass, id) = (parts.next()?, parts.next()?, n(parts.next()?)?);
 			if matches!(db, Db::Group) {
 				let mut members = parts.next().unwrap_or_default().to_vec();
-				for byte in &mut members { if *byte == b',' { *byte = b' '; } }
+				IntoIterator::into_iter(&mut members).for_each(|byte| { if *byte == b',' { *byte = b' '; } });
 				return Some(Entry::new(vec![s(name), s(pass), id, Value::Str(PStr::new(members, false))]));
 			}
 			let (gid, gecos, dir, sh) = (n(parts.next()?)?, parts.next()?, parts.next()?, parts.next()?);
@@ -206,10 +213,11 @@ fn parse(db: Db, line: &[u8]) -> Option<Entry> {
 				},
 				Db::Networks => {
 					let mut number = 0u32;
-					for part in b.split(|&b| b == b'.') {
+					b.split(|&b| b == b'.').try_for_each(|part| -> Option<()> {
 						let octet = std::str::from_utf8(part).ok()?.parse::<u8>().ok()?;
 						number = number.checked_mul(256)?.checked_add(u32::from(octet))?;
-					}
+						Some(())
+					})?;
 					let mut fields = common(a);
 					fields.extend([Value::Int(2), Value::Int(i64::from(number))]);
 					Some(Entry::new(fields))

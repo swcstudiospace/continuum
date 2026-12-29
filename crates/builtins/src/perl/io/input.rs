@@ -84,17 +84,21 @@ impl Input {
 		}
 		self.start = 0;
 		self.end = unread;
-		while self.end < count {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(self.end < count) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let n = match src.read(&mut self.buf[self.end..capacity]) {
-				Err(err) if err.kind() == io::ErrorKind::Interrupted && !super::alarm_due(&err) => continue,
+				Err(err) if err.kind() == io::ErrorKind::Interrupted && !super::alarm_due(&err) => return Ok(std::ops::ControlFlow::Continue(())),
 				result => result?,
 			};
 			if n == 0 {
 				self.at_eof = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.end += n;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -138,15 +142,16 @@ impl Input {
 	}
 
 	fn to_end_into(&mut self, src: &mut impl Read, crlf: bool, out: &mut Vec<u8>) -> io::Result<()> {
-		loop {
+		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			if bytes.is_empty() {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			out.extend_from_slice(bytes);
 			let len = bytes.len();
 			self.consume(len, cooked);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	/// Read up to `count` characters, grouping UTF-8 sequences when requested.
@@ -161,28 +166,35 @@ impl Input {
 	}
 
 	fn read_count_into(&mut self, src: &mut impl Read, mut count: usize, crlf: bool, unicode: bool, out: &mut Vec<u8>) -> io::Result<()> {
-		while count > 0 {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(count > 0) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let limit = if unicode { count.saturating_mul(13) } else { count };
 			let (bytes, cooked) = self.window(src, crlf, limit)?;
 			if bytes.is_empty() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if !unicode || bytes.is_ascii() {
 				let len = bytes.len().min(count);
 				out.extend_from_slice(&bytes[..len]);
 				self.consume(len, cooked);
 				count -= len;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let mut end = 0;
-			while count > 0 && end < bytes.len() {
+			omp_continuum::unfold(|| {
+				if !(count > 0 && end < bytes.len()) {
+					return Some(());
+				}
 				let width = utf8_width(bytes[end]);
 				if width > bytes.len() - end {
-					break;
+					return Some(());
 				}
 				end += present_width(&bytes[end..], width);
 				count -= 1;
-			}
+				None
+			});
 			if end != 0 {
 				out.extend_from_slice(&bytes[..end]);
 				self.consume(end, cooked);
@@ -197,7 +209,8 @@ impl Input {
 				self.consume(len, false);
 				count -= 1;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -238,9 +251,9 @@ impl Input {
 
 	fn until_into(&mut self, src: &mut impl Read, sep: &[u8], crlf: bool, out: &mut Vec<u8>) -> io::Result<()> {
 		if let [byte] = *sep {
-			loop {
+			return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let bytes = self.peek(src)?;
-				if bytes.is_empty() { return Ok(()); }
+				if bytes.is_empty() { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 				let found = if crlf { memchr::memchr2(byte, b'\r', bytes) } else { memchr(byte, bytes) };
 				if let Some(at) = found && crlf && bytes[at] == b'\r' {
 					out.extend_from_slice(&bytes[..at]);
@@ -250,7 +263,7 @@ impl Input {
 					let logical = unit[0];
 					out.push(logical);
 					self.consume(1, cooked);
-					if logical == byte { return Ok(()); }
+					if logical == byte { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 				} else {
 					let len = found.map_or(bytes.len(), |at| at + 1);
 					if len >= CHUNK / 2 && len == bytes.len() && self.start == 0 && out.is_empty() {
@@ -266,9 +279,10 @@ impl Input {
 						out.extend_from_slice(&self.buf[self.start..self.start + len]);
 						self.consume(len, false);
 					}
-					if found.is_some() { return Ok(()); }
+					if found.is_some() { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		if sep.is_empty() {
 			return self.to_end_into(src, crlf, out);
@@ -284,40 +298,42 @@ impl Input {
 			large.as_mut_slice()
 		};
 		let mut matched = 0;
-		for (i, &byte) in sep.iter().enumerate().skip(1) {
+		sep.iter().enumerate().skip(1).for_each(|(i, &byte)| {
 			matched = match_byte(sep, fallback, matched, byte);
 			fallback[i] = matched;
-		}
+		});
 		// An interrupted record resumes with the separator state of its tail.
 		matched = 0;
-		for &byte in out.iter() {
+		out.iter().for_each(|&byte| {
 			if matched == sep.len() {
 				matched = fallback[matched - 1];
 			}
 			matched = match_byte(sep, fallback, matched, byte);
-		}
+		});
 		if matched == sep.len() {
 			return Ok(());
 		}
-		loop {
+		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			if bytes.is_empty() {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let mut len = 0;
-			for &byte in bytes {
+			let _ = IntoIterator::into_iter(bytes).try_for_each(|&byte| {
 				len += 1;
 				matched = match_byte(sep, fallback, matched, byte);
 				if matched == sep.len() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			out.extend_from_slice(&bytes[..len]);
 			self.consume(len, cooked);
 			if matched == sep.len() {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	/// Read up to two newlines and consume any excess paragraph separators.
@@ -335,21 +351,26 @@ impl Input {
 	}
 
 	fn skip_newlines(&mut self, src: &mut impl Read, crlf: bool) -> io::Result<()> {
-		loop {
+		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			let len = bytes.iter().take_while(|&&b| b == b'\n').count();
 			if len == 0 {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			self.consume(len, cooked);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
 fn match_byte(sep: &[u8], fallback: &[usize], mut matched: usize, byte: u8) -> usize {
-	while matched != 0 && sep[matched] != byte {
+	omp_continuum::unfold(|| {
+		if !(matched != 0 && sep[matched] != byte) {
+			return Some(());
+		}
 		matched = fallback[matched - 1];
-	}
+		None
+	});
 	matched + usize::from(sep[matched] == byte)
 }
 

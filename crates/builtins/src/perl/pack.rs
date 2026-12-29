@@ -144,7 +144,8 @@ impl Template<'_, '_> {
 	}
 
 	fn skip(&mut self) {
-		while let Some(b) = self.peek() {
+		omp_continuum::unfold(|| match self.peek() {
+			Some(b) => {
 			if b == b'#' {
 				self.i += self.bytes[self.i..].iter().position(|&b| b == b'\n').unwrap_or(self.bytes.len() - self.i);
 			} else if b == b',' {
@@ -156,18 +157,25 @@ impl Template<'_, '_> {
 			} else if space(u32::from(b)) {
 				self.i += 1;
 			} else {
-				break;
+				return Some(());
 			}
+			None
 		}
+			_ => Some(()),
+		});
 	}
 
 	fn number(&mut self) -> Result<usize, String> {
 		let mut n = 0usize;
-		while let Some(b @ b'0'..=b'9') = self.peek() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.peek() {
+			Some(b @ b'0'..=b'9') => {
 			n = n.checked_mul(10).and_then(|n| n.checked_add(usize::from(b - b'0'))).filter(|&n| n <= i64::MAX as usize)
 				.ok_or_else(|| OVERFLOW.to_owned())?;
 			self.i += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(n)
 	}
 
@@ -201,9 +209,13 @@ impl Template<'_, '_> {
 	fn sequence(&mut self, close: Option<u8>, depth: usize, in_bracket: bool) -> Result<Vec<Field>, String> {
 		if depth > 100 { return Err("Too deeply nested ()-groups".into()); }
 		let mut fields = Vec::new();
-		while let Some(f) = self.next(close, depth, in_bracket, fields.is_empty(), false)? {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match self.next(close, depth, in_bracket, fields.is_empty(), false)? {
+			Some(f) => {
 			fields.push(f);
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(fields)
 	}
 
@@ -242,11 +254,12 @@ impl Template<'_, '_> {
 		};
 		let mut bang = false;
 		let mut order = Order::Native;
-		while let Some(m @ (b'!' | b'<' | b'>')) = self.peek() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+			Some(m @ (b'!' | b'<' | b'>')) => {
 			self.i += 1;
 			let allowed = if m == b'!' { BANG } else { MODIFIERS };
 			if !allowed.contains(&code) {
-				return Err(format!("'{}' allowed only after types {} in {}", m as char, String::from_utf8_lossy(allowed), self.op.name()));
+				return Some(std::ops::ControlFlow::Break(Err(format!("'{}' allowed only after types {} in {}", m as char, String::from_utf8_lossy(allowed), self.op.name()))));
 			}
 			let duplicate = if m == b'!' {
 				std::mem::replace(&mut bang, true)
@@ -254,11 +267,16 @@ impl Template<'_, '_> {
 				let new = if m == b'<' { Order::Little } else { Order::Big };
 				let old = std::mem::replace(&mut order, new);
 				if old != Order::Native && old != order {
-					return Err(format!("Can't use both '<' and '>' after type '{}' in {}", code as char, self.op.name()));
+					return Some(std::ops::ControlFlow::Break(Err(format!("Can't use both '<' and '>' after type '{}' in {}", code as char, self.op.name()))));
 				}
 				old == new
 			};
 			if duplicate { self.warn(format!("Duplicate modifier '{}' after '{}' in {}", m as char, code as char, self.op.name())); }
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		let count = self.count(depth)?;
 		if in_bracket && count == Count::Star { return Err(within_brackets(b'*', self.op)); }
@@ -279,14 +297,15 @@ impl Template<'_, '_> {
 
 	fn group_end(&mut self, depth: usize) -> Result<usize, String> {
 		let mut level = 1;
-		while let Some(code) = self.peek() {
-			if level + depth > 100 { return Err("Too deeply nested ()-groups".into()); }
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+			Some(code) => {
+			if level + depth > 100 { return Some(std::ops::ControlFlow::Break(Err("Too deeply nested ()-groups".into()))); }
 			self.i += 1;
 			match code {
 				b'(' => level += 1,
 				b')' => {
 					level -= 1;
-					if level == 0 { return Ok(self.i - 1); }
+					if level == 0 { return Some(std::ops::ControlFlow::Break(Ok(self.i - 1))); }
 				}
 				b'#' => {
 					let rest = &self.bytes[self.i..];
@@ -294,6 +313,11 @@ impl Template<'_, '_> {
 				}
 				_ => {}
 			}
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		Err("No group ending character ')' found in template".into())
 	}
@@ -366,16 +390,19 @@ fn bracket_delta(f: &Field) -> i128 {
 
 fn layout(fields: &[Field]) -> Option<Layout> {
 	let mut out = Layout::EMPTY;
-	for f in fields {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Option<std::ops::ControlFlow<_>> {
 		let piece = match f.code {
 			b'(' => layout(&f.group)?.repeat(f.count.or(1, 0)),
-			b'x' | b'X' if f.bang => return None,
+			b'x' | b'X' if f.bang => return Some(std::ops::ControlFlow::Break(None)),
 			_ => {
 				let delta = bracket_delta(f);
 				Layout { delta, minimum: delta.min(0) }
 			},
 		};
 		out = out.then(piece);
+		Some(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Some(out)
 }
@@ -385,18 +412,24 @@ fn layout(fields: &[Field]) -> Option<Layout> {
 // be skipped arithmetically. This also handles huge bracket counts with x!.
 fn alignment_period(fields: &[Field]) -> Option<usize> {
 	fn gcd(mut a: usize, mut b: usize) -> usize {
-		while b != 0 { (a, b) = (b, a % b); }
+		omp_continuum::unfold(|| {
+			if !(b != 0) {
+				return Some(());
+			} (a, b) = (b, a % b);
+			None
+		});
 		a
 	}
 	let mut period = 1;
-	for f in fields {
+	IntoIterator::into_iter(fields).try_for_each(|f| -> Option<()> {
 		let n = match f.code {
 			b'(' => alignment_period(&f.group)?,
 			b'x' | b'X' if f.bang => f.count.or(1, 0).max(1),
-			_ => continue,
+			_ => return Some(()),
 		};
 		period = (period / gcd(period, n)).checked_mul(n)?;
-	}
+		Some(())
+	})?;
 	Some(period)
 }
 
@@ -406,29 +439,30 @@ fn bracket_length(fields: &[Field], op: Operation) -> Result<usize, String> {
 		usize::try_from(new).ok().filter(|&n| n <= i64::MAX as usize).ok_or_else(|| OVERFLOW.to_owned())
 	}
 	fn measure(fields: &[Field], mut pos: usize, op: Operation) -> Result<usize, String> {
-		for f in fields {
+		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
 			let n = f.count.or(1, 0);
 			let delta = match f.code {
 				b'(' if n == 0 => 0,
 				b'(' => {
 					if let Some(fixed) = layout(&f.group) {
 						let fixed = fixed.repeat(n);
-						if (pos as i128).saturating_add(fixed.minimum) < 0 { return Err(outside(b'X', op)); }
+						if (pos as i128).saturating_add(fixed.minimum) < 0 { return Ok(std::ops::ControlFlow::Break(())); }
 						fixed.delta
 					} else {
 						let period = alignment_period(&f.group);
-						for left in (0..n).rev() {
+						let _ = omp_continuum::try_each((0..n).rev(), |left| -> Result<std::ops::ControlFlow<_>, String> {
 							let new = measure(&f.group, pos, op)?;
-							if new == pos { break; }
+							if new == pos { return Ok(std::ops::ControlFlow::Break(())); }
 							if left > 1 && period.is_some_and(|period| pos % period == new % period) {
 								let step = new as i128 - pos as i128;
 								let last = offset(new as i128 + step * (left - 1) as i128, op)?;
 								pos = measure(&f.group, last, op)?;
-								break;
+								return Ok(std::ops::ControlFlow::Break(()));
 							}
 							pos = new;
-						}
-						continue;
+							Ok(std::ops::ControlFlow::Continue(()))
+						})?;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 				},
 				b'x' if f.bang => aligned_offset(pos, n, true) as i128,
@@ -436,6 +470,9 @@ fn bracket_length(fields: &[Field], op: Operation) -> Result<usize, String> {
 				_ => bracket_delta(f),
 			};
 			pos = offset((pos as i128).saturating_add(delta), op)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Err(outside(b'X', op));
 		}
 		Ok(pos)
 	}
@@ -459,10 +496,10 @@ pub(super) fn encode_utf8(cp: u64, bytes: &mut [u8; 13]) -> &[u8] {
 		_ => (13, 0xff),
 	};
 	let mut value = cp;
-	for byte in bytes[1..n].iter_mut().rev() {
+	bytes[1..n].iter_mut().rev().for_each(|byte| {
 		*byte = 0x80 | (value as u8 & 63);
 		value >>= 6;
-	}
+	});
 	bytes[0] = lead | value as u8;
 	&bytes[..n]
 }
@@ -508,10 +545,13 @@ fn decode_utf8(bytes: &[u8]) -> (u64, usize, Option<Utf8Error>) {
 		0xff => (13, 0),
 	};
 	let mut overflow = false;
-	for (i, &b) in bytes.iter().enumerate().take(len).skip(1) {
-		if b & 0xc0 != 0x80 { return (0, i, Some(Utf8Error::Interrupted(len, i))); }
+	if let Err(i) = bytes.iter().enumerate().take(len).skip(1).try_for_each(|(i, &b)| {
+		if b & 0xc0 != 0x80 { return Err(i); }
 		overflow |= value > (i64::MAX as u64 >> 6);
 		value = (value << 6) | u64::from(b & 63);
+		Ok(())
+	}) {
+		return (0, i, Some(Utf8Error::Interrupted(len, i)));
 	}
 	if bytes.len() < len { return (0, bytes.len(), Some(Utf8Error::Short(len))); }
 	if overflow { return (0, len, Some(Utf8Error::Overflow)); }
@@ -528,7 +568,7 @@ fn malformed(bytes: &[u8], error: Utf8Error, op: Operation) -> String {
 		Utf8Error::Overlong(_) | Utf8Error::Overflow => utf8_width(bytes[0]),
 		Utf8Error::OverlongPrefix(_, shown) => shown,
 	};
-	for &byte in bytes.iter().take(shown) { let _ = write!(text, "\\x{byte:02x}"); }
+	bytes.iter().take(shown).for_each(|&byte| { let _ = write!(text, "\\x{byte:02x}"); });
 	let start = bytes[0];
 	match error {
 		Utf8Error::Continuation => { let _ = write!(text, " (unexpected continuation byte 0x{start:02x}, with no preceding start byte)"); },
@@ -545,12 +585,12 @@ fn malformed(bytes: &[u8], error: Utf8Error, op: Operation) -> String {
 		Utf8Error::Overlong(cp) => {
 			let _ = write!(text, " (overlong; instead use ");
 			let mut encoded = [0; 13];
-			for b in encode_utf8(cp, &mut encoded) { let _ = write!(text, "\\x{b:02x}"); }
+			IntoIterator::into_iter(encode_utf8(cp, &mut encoded)).for_each(|b| { let _ = write!(text, "\\x{b:02x}"); });
 			let _ = write!(text, " to represent U+{cp:02X})");
 		},
 		Utf8Error::OverlongPrefix(prefix, _) => {
 			text.push_str(" (any UTF-8 sequence that starts with \"");
-			for &b in bytes.iter().take(prefix) { let _ = write!(text, "\\x{b:02x}"); }
+			bytes.iter().take(prefix).for_each(|&b| { let _ = write!(text, "\\x{b:02x}"); });
 			text.push_str("\" is overlong which can and should be represented with a different, shorter sequence)");
 		}
 		Utf8Error::Overflow => text.push_str(" (overflows)"),
@@ -572,13 +612,19 @@ pub(super) fn sprintf_char(bytes: &[u8]) -> (u64, usize, Option<String>) {
 /// The template's first code letter, past whitespace and comments.
 fn first_symbol(template: &[u8]) -> Option<u8> {
 	let mut i = 0;
-	while let Some(&b) = template.get(i) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match template.get(i) {
+		Some(&b) => {
 		if b == b'#' {
 			i += template[i..].iter().position(|&b| b == b'\n')?;
 		} else if !space(u32::from(b)) {
-			return Some(b);
+			return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(b))));
 		}
 		i += 1;
+		Some(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	None
 }
@@ -595,15 +641,16 @@ fn unpack_unicode(bytes: &[u8], cx: &mut dyn Stringify) -> (u64, usize) {
 			let width = utf8_width(lead);
 			let min = u128::from(UTF8_MIN[width]);
 			let mut partial = u128::from(if lead >= 0xfe { 0 } else { lead & (0xff >> width.saturating_add(1)) });
-			for i in 1..=consumed {
+			let _ = (1..=consumed).try_for_each(|i| {
 				let tail_bits = (width - i) * 6;
 				if ((partial + 1) << tail_bits) <= min {
 					let shown = if matches!(error, Utf8Error::Interrupted(..)) { consumed + 1 } else { consumed };
 					cx.warn(malformed(bytes, Utf8Error::OverlongPrefix(i, shown), Operation::Unpack));
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if i < consumed { partial = (partial << 6) | u128::from(bytes[i] & 63); }
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 	}
 	(cp, consumed)
@@ -626,19 +673,29 @@ fn advance(bytes: &[u8], mut pos: usize, count: usize, utf8: bool) -> (usize, us
 		return (pos + taken, count - taken);
 	}
 	let mut left = count;
-	while left != 0 && pos < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(left != 0 && pos < bytes.len()) {
+			return Some(());
+		}
 		pos = unit(bytes, pos, true).1;
 		left -= 1;
-	}
+		None
+	});
 	(pos, left)
 }
 
 fn retreat(bytes: &[u8], mut pos: usize, n: usize, utf8: bool) -> Option<usize> {
 	if !utf8 { return pos.checked_sub(n); }
-	for _ in 0..n {
+	(0..n).try_for_each(|_| -> Option<()> {
 		pos = pos.checked_sub(1)?;
-		while pos > 0 && bytes.get(pos).is_some_and(|b| b & 0xc0 == 0x80) { pos -= 1; }
-	}
+		omp_continuum::unfold(|| {
+			if !(pos > 0 && bytes.get(pos).is_some_and(|b| b & 0xc0 == 0x80)) {
+				return Some(());
+			} pos -= 1;
+			None
+		});
+		Some(())
+	})?;
 	Some(pos)
 }
 
@@ -647,19 +704,23 @@ fn distance(bytes: &[u8], from: usize, to: usize, utf8: bool) -> i64 {
 	if !utf8 { return (to - from) as i64; }
 	let mut pos = from;
 	let mut chars = 0;
-	while pos < to {
+	omp_continuum::unfold(|| {
+		if !(pos < to) {
+			return Some(());
+		}
 		let (_, n, error) = decode_utf8(&bytes[pos..to]);
-		if matches!(error, Some(Utf8Error::Short(_))) { break; }
+		if matches!(error, Some(Utf8Error::Short(_))) { return Some(()); }
 		pos += n;
 		chars += 1;
-	}
+		None
+	});
 	chars
 }
 
 fn promote_offsets(bytes: &[u8], pos: &mut usize, bases: &mut [usize]) {
-	for offset in std::iter::once(pos).chain(bases) {
+	IntoIterator::into_iter(std::iter::once(pos).chain(bases)).for_each(|offset| {
 		*offset += bytes[..(*offset).min(bytes.len())].iter().filter(|&&b| b >= 128).count();
-	}
+	});
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -794,11 +855,11 @@ const LIMB: u64 = 1_000_000_000;
 // only after crossing the UV limit; normal encodings fit on the stack.
 fn decimal_mul_add(digits: &mut Vec<u32>, factor: u64, digit: u64) {
 	let mut carry = digit;
-	for part in digits.iter_mut() {
+	digits.iter_mut().for_each(|part| {
 		carry += u64::from(*part) * factor;
 		*part = (carry % LIMB) as u32;
 		carry /= LIMB;
-	}
+	});
 	if carry != 0 { digits.push(carry as u32); }
 }
 
@@ -807,31 +868,41 @@ fn ber_bytes(value: u64, storage: &mut [u8; 10]) -> &[u8] {
 	let mut i = storage.len() - 1;
 	storage[i] = n as u8 & 127;
 	n >>= 7;
-	while n != 0 {
+	omp_continuum::unfold(|| {
+		if !(n != 0) {
+			return Some(());
+		}
 		i -= 1;
 		storage[i] = n as u8 | 128;
 		n >>= 7;
-	}
+		None
+	});
 	&storage[i..]
 }
 
 fn big_ber_bytes(decimal: &[u8]) -> Vec<u8> {
 	let mut limbs = Vec::with_capacity(decimal.len().div_ceil(9));
-	for chunk in decimal.rchunks(9) {
+	IntoIterator::into_iter(decimal.rchunks(9)).for_each(|chunk| {
 		limbs.push(chunk.iter().fold(0, |n, b| n * 10 + u32::from(b - b'0')));
-	}
+	});
 	let mut bytes = Vec::with_capacity(limbs.len() * 5);
-	loop {
+	omp_continuum::unfold(|| {
 		let mut carry = 0;
-		for digit in limbs.iter_mut().rev() {
+		limbs.iter_mut().rev().for_each(|digit| {
 			carry = carry * LIMB + u64::from(*digit);
 			*digit = (carry >> 7) as u32;
 			carry &= 127;
-		}
+		});
 		bytes.push(carry as u8 | if bytes.is_empty() { 0 } else { 128 });
-		while limbs.last() == Some(&0) { limbs.pop(); }
-		if limbs.is_empty() { break; }
-	}
+		omp_continuum::unfold(|| {
+			if !(limbs.last() == Some(&0)) {
+				return Some(());
+			} limbs.pop();
+			None
+		});
+		if limbs.is_empty() { return Some(()); }
+		None
+	});
 	bytes.reverse();
 	bytes
 }
@@ -848,7 +919,7 @@ fn decimal_integer(s: &[u8]) -> Option<&[u8]> {
 
 fn big_ber_value(mut limbs: Vec<u32>) -> Value {
 	let mut text = limbs.pop().unwrap_or(0).to_string();
-	for part in limbs.into_iter().rev() { let _ = write!(text, "{part:09}"); }
+	limbs.into_iter().rev().for_each(|part| { let _ = write!(text, "{part:09}"); });
 	Value::Str(PStr::new(text.into_bytes(), false))
 }
 
@@ -929,7 +1000,7 @@ impl<'a> Packer<'a, '_, '_> {
 		if target <= bytes.len() {
 			self.out.bytes.truncate(target);
 			// Groups that started past the cut now start at it.
-			for start in &mut self.bases { *start = (*start).min(target); }
+			IntoIterator::into_iter(&mut self.bases).for_each(|start| { *start = (*start).min(target); });
 		} else { self.fill(target - bytes.len(), 0)?; }
 		Ok(())
 	}
@@ -937,7 +1008,7 @@ impl<'a> Packer<'a, '_, '_> {
 	fn sequence(&mut self, fields: &[Field], mut mode: Mode, inherited: Order) -> Result<(), String> {
 		let mut forced = None;
 		let mut prepared = None;
-		for (i, f) in fields.iter().enumerate() {
+		fields.iter().enumerate().try_for_each(|(i, f)| -> Result<(), String> {
 			let count = forced.take().map_or(f.count, Count::Exact);
 			let current = prepared.take();
 			let mut injection = None;
@@ -961,7 +1032,8 @@ impl<'a> Packer<'a, '_, '_> {
 			let order = f.order(inherited, Operation::Pack)?;
 			let current = if injection.is_none() { current } else { None };
 			self.field(f, count, &mut mode, order, injection.as_ref(), current)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -970,16 +1042,17 @@ impl<'a> Packer<'a, '_, '_> {
 		match code {
 			b'(' => {
 				if f.group.is_empty() { return Ok(()); }
-				for _ in 0..count.or(1, self.remaining()) {
-					if count == Count::Star && self.remaining() == 0 { break; }
+				let _ = omp_continuum::try_each(0..count.or(1, self.remaining()), |_| -> Result<std::ops::ControlFlow<_>, String> {
+					if count == Count::Star && self.remaining() == 0 { return Ok(std::ops::ControlFlow::Break(())); }
 					let before = (self.out.bytes.len(), self.out.utf8, self.arg);
 					self.bases.push(before.0);
 					self.sequence(&f.group, *mode, order)?;
 					self.bases.pop();
 					// A pass that emitted nothing and took no argument changes no state, so the rest would too.
-					if (self.out.bytes.len(), self.out.utf8, self.arg) == before { break; }
+					if (self.out.bytes.len(), self.out.utf8, self.arg) == before { return Ok(std::ops::ControlFlow::Break(())); }
 					self.tick()?;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			b'C' if count.or(1, self.remaining()) == 0 => *mode = Mode::Characters,
 			b'U' if count.or(1, self.remaining()) == 0 => { self.promote(); *mode = Mode::Raw; },
@@ -1018,7 +1091,7 @@ impl<'a> Packer<'a, '_, '_> {
 				check_len(self.out.bytes.len().saturating_add(size), "string")?;
 				self.out.bytes.try_reserve(size).map_err(|_| OVERFLOW.to_owned())?;
 				let pointer = matches!(code, b'p' | b'P');
-				for _ in 0..n {
+				(0..n).try_for_each(|_| -> Result<(), String> {
 					self.tick()?;
 					let index = self.arg;
 					let value = self.take(injected, !pointer);
@@ -1034,7 +1107,7 @@ impl<'a> Packer<'a, '_, '_> {
 							_ => 0,
 						};
 						self.word(Num::UInt(address), code, f.bang, order, *mode)?;
-						continue;
+						return Ok(());
 					}
 					let number = self.numify(value);
 					match code {
@@ -1042,7 +1115,8 @@ impl<'a> Packer<'a, '_, '_> {
 						b'c' | b'C' | b'W' | b'U' => self.character(number, code, *mode)?,
 						_ => self.word(number, code, f.bang, order, *mode)?,
 					}
-				}
+					Ok(())
+				})?;
 			},
 		}
 		Ok(())
@@ -1057,10 +1131,10 @@ impl<'a> Packer<'a, '_, '_> {
 		let (end, unused) = advance(&s.bytes, 0, limit, s.utf8);
 		if s.utf8 && mode == Mode::Raw {
 			let mut wide = false;
-			for c in s.chars().take(limit) {
+			s.chars().take(limit).for_each(|c| {
 				wide |= c > 255;
 				self.out.bytes.push(c as u8);
-			}
+			});
 			if wide { self.cx.warn(format!("Character(s) in '{}' format wrapped in pack", code as char)); }
 		} else if s.utf8 {
 			self.promote();
@@ -1077,7 +1151,7 @@ impl<'a> Packer<'a, '_, '_> {
 		let size = if count == Count::Star { s.char_len() } else { count.or(1, 0) };
 		let mut packed = 0;
 		let mut read = 0;
-		for cp in s.chars().take(size) {
+		s.chars().take(size).for_each(|cp| {
 			let index = read % stride;
 			let slot = if matches!(code, b'B' | b'H') { stride - 1 - index } else { index };
 			let nibble = match cp {
@@ -1091,7 +1165,7 @@ impl<'a> Packer<'a, '_, '_> {
 				self.byte(packed, mode);
 				packed = 0;
 			}
-		}
+		});
 		if read % stride != 0 { self.byte(packed, mode); }
 		self.fill(size.div_ceil(stride) - read.div_ceil(stride), 0)
 	}
@@ -1104,25 +1178,26 @@ impl<'a> Packer<'a, '_, '_> {
 		let mut chars = s.chars();
 		let mut wide = false;
 		let mut line = [0u8; 63];
-		loop {
+		omp_continuum::unfold(|| {
 			let mut len = 0;
-			for (slot, cp) in line[..width].iter_mut().zip(chars.by_ref()) {
+			line[..width].iter_mut().zip(chars.by_ref()).for_each(|(slot, cp)| {
 				wide |= cp > 255;
 				*slot = cp as u8;
 				len += 1;
-			}
-			if len == 0 { break; }
+			});
+			if len == 0 { return Some(()); }
 			self.out.bytes.push(32 + len as u8);
-			for part in line[..len].chunks(3) {
+			line[..len].chunks(3).for_each(|part| {
 				let a = part[0];
 				let b = *part.get(1).unwrap_or(&0);
 				let c = *part.get(2).unwrap_or(&0);
-				for digit in [a >> 2, (a & 3) << 4 | b >> 4, (b & 15) << 2 | c >> 6, c & 63] {
+				IntoIterator::into_iter([a >> 2, (a & 3) << 4 | b >> 4, (b & 15) << 2 | c >> 6, c & 63]).for_each(|digit| {
 					self.out.bytes.push(if digit == 0 { b'`' } else { digit + 32 });
-				}
-			}
+				});
+			});
 			self.out.bytes.push(b'\n');
-		}
+			None
+		});
 		if wide { self.cx.warn("Character(s) in 'u' format wrapped in pack".into()); }
 	}
 
@@ -1182,12 +1257,12 @@ impl<'a> Packer<'a, '_, '_> {
 				// Base-128 digits of the floored float, most significant first.
 				let mut rest = n.floor();
 				let mut digits = Vec::new();
-				loop {
+				omp_continuum::unfold(|| {
 					let next = (rest / 128.0).floor();
 					digits.push((rest - next * 128.0) as u8 | 0x80);
 					rest = next;
-					if rest <= 0.0 { break; }
-				}
+					(rest <= 0.0).then_some(())
+				});
 				digits[0] &= 0x7f;
 				digits.reverse();
 				self.append(&digits, mode);
@@ -1224,14 +1299,20 @@ pub(super) fn pack(template: &PStr, args: &[Value], temporaries: &[bool], cx: &m
 	packer.sequence(&fields, if starts_unicode { Mode::Raw } else { Mode::Characters }, Order::Native)?;
 	if packer.out.utf8 {
 		let mut pos = 0;
-		while pos < packer.out.bytes.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(pos < packer.out.bytes.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let bytes = &packer.out.bytes[pos..];
 			let (_, n, error) = decode_utf8(bytes);
 			if let Some(error) = error {
 				packer.cx.warn(malformed(bytes, error, Operation::Pack));
-				return Err("Malformed UTF-8 character (fatal)".into());
+				return Some(std::ops::ControlFlow::Break(Err("Malformed UTF-8 character (fatal)".into())));
 			}
 			pos += n;
+			None
+		}) {
+			return value;
 		}
 	}
 	Ok(packer.out)
@@ -1339,14 +1420,20 @@ impl Unpacker<'_, '_, '_> {
 		let mut octets = [0; 13];
 		let mut n = 0;
 		let bytes = self.bytes();
-		while n < octets.len() && offsets[n] < bytes.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(n < octets.len() && offsets[n] < bytes.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let (value, next) = unit(bytes, offsets[n], true);
 			// A character above 0xFF is not an octet: perl stops unpacking 'U' here.
-			if value > 0xff { return None; }
+			if value > 0xff { return Some(std::ops::ControlFlow::Break(None)); }
 			octets[n] = value as u8;
 			offsets[n + 1] = next;
 			n += 1;
-			if n == utf8_width(octets[0]) { break; }
+			if n == utf8_width(octets[0]) { return Some(std::ops::ControlFlow::Continue(())); }
+			None
+		}) {
+			return value;
 		}
 		let (cp, consumed) = unpack_unicode(&octets[..n], self.cx);
 		self.pos = offsets[consumed];
@@ -1362,11 +1449,14 @@ impl Unpacker<'_, '_, '_> {
 			return true;
 		}
 		let mut at = self.pos;
-		for dest in buf {
-			if at == bytes.len() { return false; }
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(buf).try_for_each(|dest| {
+			if at == bytes.len() { return std::ops::ControlFlow::Break(false); }
 			let (cp, next) = unit(bytes, at, true);
 			at = next;
 			*dest = cp as u8;
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		self.pos = at;
 		true
@@ -1378,8 +1468,11 @@ impl Unpacker<'_, '_, '_> {
 
 	fn sequence(&mut self, fields: &[Field], mode: Mode, inherited: Order) -> Result<(), String> {
 		let mut state = UnpackSequence::new(mode);
-		for f in fields {
-			if self.one(f, &mut state, inherited, None, 0)? { return Ok(()); }
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(fields), |f| -> Result<std::ops::ControlFlow<_>, String> {
+			if self.one(f, &mut state, inherited, None, 0)? { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		state.end()
 	}
@@ -1387,9 +1480,9 @@ impl Unpacker<'_, '_, '_> {
 	fn sequence_lazy(&mut self, bytes: &[u8], mode: Mode, inherited: Order, depth: usize) -> Result<(), String> {
 		let mut state = UnpackSequence::new(mode);
 		let mut offset = 0;
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 			let mut template = Template { bytes, i: offset, op: Operation::Unpack, cx: &mut *self.cx, comma_warned: self.comma_warned };
-			let Some(f) = template.next(None, depth, false, offset == 0, true)? else { break };
+			let Some(f) = template.next(None, depth, false, offset == 0, true)? else { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))) };
 			offset = template.i;
 			self.comma_warned = template.comma_warned;
 			if self.one(&f, &mut state, inherited, Some(bytes), depth)? {
@@ -1397,11 +1490,15 @@ impl Unpacker<'_, '_, '_> {
 				// count errors still surface; an unknown type letter is only rejected later.
 				let mut template = Template { bytes, i: offset, op: Operation::Unpack, cx: &mut *self.cx, comma_warned: self.comma_warned };
 				match template.next(None, depth, false, false, true) {
-					Err(e) if !e.starts_with("Invalid type") => return Err(e),
-					_ => return Ok(()),
+					Err(e) if !e.starts_with("Invalid type") => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(e)))),
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(())))),
 				}
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		state.end()
 	}
 
@@ -1441,8 +1538,11 @@ impl Unpacker<'_, '_, '_> {
 			b'(' => {
 				if f.group.is_empty() && lazy_group.is_none_or(|s| s.is_empty()) { return Ok(()); }
 				let mut done = 0;
-				while done < n {
-					if (count == Count::Star || from_slash) && self.pos == self.bytes().len() { break; }
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+					if !(done < n) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					if (count == Count::Star || from_slash) && self.pos == self.bytes().len() { return Ok(std::ops::ControlFlow::Break(())); }
 					let before = self.pos;
 					let produced = self.out.len();
 					self.bases.push(before);
@@ -1450,7 +1550,7 @@ impl Unpacker<'_, '_, '_> {
 					else { self.sequence(&f.group, *mode, order)?; }
 					self.bases.pop();
 					done += 1;
-					if self.scalar && (!self.out.is_empty() || self.pos == before) { break; }
+					if self.scalar && (!self.out.is_empty() || self.pos == before) { return Ok(std::ops::ControlFlow::Break(())); }
 					if self.pos == before {
 						// A pass that consumed no input leaves the position where it was, so every
 						// remaining pass yields the same values: repeat them instead of rerunning.
@@ -1460,15 +1560,17 @@ impl Unpacker<'_, '_, '_> {
 							let total = fresh.checked_mul(left).and_then(|more| more.checked_add(self.out.len()));
 							check_values(total.unwrap_or(usize::MAX))?;
 							let values = self.out[produced..].to_vec();
-							for _ in 0..left {
+							(0..left).try_for_each(|_| -> Result<(), String> {
 								self.tick()?;
 								self.out.extend_from_slice(&values);
-							}
+								Ok(())
+							})?;
 						}
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 					self.tick()?;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			b'C' if count == Count::Exact(0) && !from_slash => *mode = Mode::Utf8Octets,
 			b'U' if count == Count::Exact(0) && !from_slash => { self.promote(); *mode = Mode::Raw; },
@@ -1484,29 +1586,31 @@ impl Unpacker<'_, '_, '_> {
 			},
 			b'w' => {
 				let n = if self.scalar && !f.slash { n.min(1) } else { n };
-				for _ in 0..n {
-					if self.pos == self.bytes().len() { break; }
+				let _ = omp_continuum::try_each(0..n, |_| -> Result<std::ops::ControlFlow<_>, String> {
+					if self.pos == self.bytes().len() { return Ok(std::ops::ControlFlow::Break(())); }
 					let value = self.ber(*mode)?;
 					self.out.push(value);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			b'c' | b'C' | b'W' | b'U' => {
 				let n = if self.scalar && sum.is_none() && !f.slash { n.min(1) } else { n };
-				for _ in 0..n {
+				let _ = (0..n).try_for_each(|_| {
 					let v = if code == b'U' { self.take_unicode(*mode) } else { self.take_unit(*mode) };
-					let Some(v) = v else { break };
+					let Some(v) = v else { return std::ops::ControlFlow::Break(()) };
 					let mut v = v as i64;
 					if code == b'c' && v > 127 { v -= 256; }
 					self.emit(Num::Int(v), sum.as_deref_mut());
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			},
 			b'p' | b'P' => {
 				if code == b'P' && count == Count::Star { return Err("'P' must have an explicit size in unpack".into()); }
 				let mut pointer = [0; std::mem::size_of::<usize>()];
 				let length = n;
 				let n = if self.scalar && !f.slash { n.min(1) } else { n };
-				for _ in 0..if code == b'P' { 1 } else { n } {
-					if !self.take_bytes(&mut pointer, *mode) { break; }
+				let _ = omp_continuum::try_each(0..if code == b'P' { 1 } else { n }, |_| -> Result<std::ops::ControlFlow<_>, String> {
+					if !self.take_bytes(&mut pointer, *mode) { return Ok(std::ops::ControlFlow::Break(())); }
 					let address = read_word(&pointer, word_order(code, order));
 					let value = self.pointers.resolve(address).map(|bytes| {
 						let bytes = if code == b'P' {
@@ -1520,7 +1624,8 @@ impl Unpacker<'_, '_, '_> {
 						Ok::<_, String>(Value::Str(PStr::new(bytes, false)))
 					}).transpose()?.unwrap_or(Value::Undef);
 					self.out.push(value);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			_ => {
 				let width = numeric_width(code, f.bang);
@@ -1528,8 +1633,8 @@ impl Unpacker<'_, '_, '_> {
 				let mut storage = [0; 16];
 				let buf = &mut storage[..width];
 				let n = if self.scalar && sum.is_none() && !f.slash { n.min(1) } else { n };
-				for _ in 0..n {
-					if !self.take_bytes(buf, *mode) { break; }
+				let _ = (0..n).try_for_each(|_| {
+					if !self.take_bytes(buf, *mode) { return std::ops::ControlFlow::Break(()); }
 					let value = match code {
 						b'D' => Num::Float(unpack_double(buf, little)),
 						b'd' | b'F' => Num::Float(f64::from_bits(read_word(buf, little))),
@@ -1545,7 +1650,8 @@ impl Unpacker<'_, '_, '_> {
 						},
 					};
 					self.emit(value, sum.as_deref_mut());
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			},
 		}
 		Ok(())
@@ -1585,11 +1691,15 @@ impl Unpacker<'_, '_, '_> {
 		let end = if star { bytes.len() } else { advance(bytes, start, n, chars).0 };
 		if let Some(sum) = sum {
 			let mut at = start;
-			while at < end {
+			omp_continuum::unfold(|| {
+				if !(at < end) {
+					return Some(());
+				}
 				let (cp, next) = unit(&bytes[..end], at, chars);
 				sum.add(Num::Int(cp as i64));
 				at = next;
-			}
+				None
+			});
 			self.pos = end;
 			return Ok(());
 		}
@@ -1603,12 +1713,16 @@ impl Unpacker<'_, '_, '_> {
 			b'A' if chars => {
 				let mut stop = start;
 				let mut at = start;
-				while at < end {
+				omp_continuum::unfold(|| {
+					if !(at < end) {
+						return Some(());
+					}
 					let (cp, next) = unit(&bytes[..end], at, true);
 					let whitespace = u32::try_from(cp).is_ok_and(|c| if with_utf8_flag { unicode_space(c) } else { space(c) });
 					if cp != 0 && !whitespace { stop = next; }
 					at = next;
-				}
+					None
+				});
 				(stop, end)
 			},
 			b'A' => (bytes[start..end].iter().rposition(|&b| b != 0 && !space(u32::from(b))).map_or(start, |i| start + i + 1), end),
@@ -1618,11 +1732,17 @@ impl Unpacker<'_, '_, '_> {
 		let string = if chars && !with_utf8_flag {
 			let mut bytes = Vec::with_capacity(slice.len());
 			let mut at = 0;
-			while at < slice.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if !(at < slice.len()) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let (cp, n, error) = decode_utf8(&slice[at..]);
-				if error.is_some() || cp > 255 { return Err("Wide character in unpack".into()); }
+				if error.is_some() || cp > 255 { return Some(std::ops::ControlFlow::Break(Err("Wide character in unpack".into()))); }
 				bytes.push(cp as u8);
 				at += n;
+				None
+			}) {
+				return value;
 			}
 			PStr::new(bytes, false)
 		} else if with_utf8_flag && std::str::from_utf8(slice).is_err() {
@@ -1630,12 +1750,16 @@ impl Unpacker<'_, '_, '_> {
 			// units to NUL without losing valid extended Perl code points.
 			let mut bytes = Vec::with_capacity(slice.len());
 			let mut at = 0;
-			while at < slice.len() {
+			omp_continuum::unfold(|| {
+				if !(at < slice.len()) {
+					return Some(());
+				}
 				let (_, n, error) = decode_utf8(&slice[at..]);
 				if error.is_some() { bytes.push(0); }
 				else { bytes.extend_from_slice(&slice[at..at + n]); }
 				at += n;
-			}
+				None
+			});
 			PStr::new(bytes, true)
 		} else { PStr::new(slice.to_vec(), with_utf8_flag) };
 		self.pos = new_pos;
@@ -1649,29 +1773,34 @@ impl Unpacker<'_, '_, '_> {
 		let count = if star { count.saturating_mul(stride) } else { count };
 		let mut remaining = count;
 		let mut text = if sum.is_none() { Some(Vec::with_capacity(count.min(self.bytes().len().saturating_sub(self.pos).saturating_mul(stride)))) } else { None };
-		while remaining != 0 {
-			let Some(n) = self.take_unit(mode) else { break };
+		omp_continuum::unfold(|| {
+			if !(remaining != 0) {
+				return Some(());
+			}
+			let Some(n) = self.take_unit(mode) else { return Some(()) };
 			let n = n as u8;
 			let used = remaining.min(stride);
 			if let Some(text) = &mut text {
-				for i in 0..used {
+				(0..used).for_each(|i| {
 					let slot = if matches!(code, b'B' | b'H') { stride - 1 - i } else { i };
 					let v = n >> (slot * bits) & ((1 << bits) - 1);
 					text.push(b"0123456789abcdef"[usize::from(v)]);
-				}
+				});
 			} else if bits == 1 && let Some(sum) = &mut sum {
 				let trimmed = if code == b'B' { n >> (8 - used) } else { n & (u8::MAX >> (8 - used)) };
 				sum.add(Num::Int(i64::from(trimmed.count_ones())));
 			}
 			remaining -= used;
-		}
+			None
+		});
 		if let Some(text) = text { self.out.push(Value::Str(PStr::new(text, false))); }
 	}
 
 	fn uudecode(&mut self, mut output: Option<Vec<u8>>) {
 		let bytes = self.bytes();
 		let mut pos = self.pos;
-		while let Some(&first @ (b'!'..=b'`')) = bytes.get(pos) {
+		omp_continuum::unfold(|| match bytes.get(pos) {
+			Some(&first @ (b'!'..=b'`')) => {
 			pos += 1;
 			let n = usize::from(first.wrapping_sub(32) & 63);
 			let line = bytes[pos..].iter().position(|&b| b == b'\n' || b == b'\r').map_or(bytes.len(), |i| pos + i);
@@ -1679,17 +1808,24 @@ impl Unpacker<'_, '_, '_> {
 				let mut digits = bytes[pos..line].iter().copied();
 				let mut digit = || digits.next().filter(|b| (32..=96).contains(b)).map_or(0, |b| (b - 32) & 63);
 				let mut add = n;
-				while add != 0 {
+				omp_continuum::unfold(|| {
+					if !(add != 0) {
+						return Some(());
+					}
 					let (a, b, c, d) = (digit(), digit(), digit(), digit());
 					let part = [a << 2 | b >> 4, b << 4 | c >> 2, c << 6 | d];
 					out.extend_from_slice(&part[..add.min(3)]);
 					add = add.saturating_sub(3);
-				}
+					None
+				});
 			}
 			pos = line;
 			if bytes.get(pos) == Some(&b'\r') { pos += 1; }
 			if bytes.get(pos) == Some(&b'\n') { pos += 1; }
+			None
 		}
+			_ => Some(()),
+		});
 		self.pos = pos;
 		if let Some(out) = output { self.out.push(Value::Str(PStr::new(out, false))); }
 	}
@@ -1697,23 +1833,27 @@ impl Unpacker<'_, '_, '_> {
 	fn ber(&mut self, mode: Mode) -> Result<Value, String> {
 		let mut number = 0u64;
 		let mut big = None;
-		loop {
-			let Some(cp) = self.take_unit(mode) else { return Err("Unterminated compressed integer in unpack".into()) };
+		omp_continuum::unfold(|| {
+			let Some(cp) = self.take_unit(mode) else { return Some(Err("Unterminated compressed integer in unpack".into())) };
 			let b = cp as u8;
 			let lo = u64::from(b & 127);
 			if let Some(limbs) = &mut big { decimal_mul_add(limbs, 128, lo); }
 			else if number <= u64::MAX >> 7 { number = (number << 7) | lo; }
 			else {
 				let mut limbs = Vec::with_capacity(4);
-				while number != 0 {
+				omp_continuum::unfold(|| {
+					if number == 0 {
+						return Some(());
+					}
 					limbs.push((number % LIMB) as u32);
 					number /= LIMB;
-				}
+					None
+				});
 				decimal_mul_add(&mut limbs, 128, lo);
 				big = Some(limbs);
 			}
-			if b & 128 == 0 { return Ok(big.map_or_else(|| unsigned(number), big_ber_value)); }
-		}
+			(b & 128 == 0).then(|| Ok(big.take().map_or_else(|| unsigned(number), big_ber_value)))
+		})
 	}
 }
 

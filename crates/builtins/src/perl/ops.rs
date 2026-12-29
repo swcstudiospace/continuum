@@ -172,10 +172,14 @@ pub(in crate::perl) fn repeat(s: &PStr, n: i64) -> Result<PStr, String> {
 	let mut bytes = Vec::new();
 	bytes.try_reserve_exact(capacity).map_err(|_| ERROR.to_owned())?;
 	bytes.extend_from_slice(&s.bytes);
-	while bytes.len() < capacity {
+	omp_continuum::unfold(|| {
+		if !(bytes.len() < capacity) {
+			return Some(());
+		}
 		let count = bytes.len().min(capacity - bytes.len());
 		bytes.extend_from_within(..count);
-	}
+		None
+	});
 	Ok(PStr::new(bytes, s.utf8))
 }
 
@@ -214,15 +218,19 @@ fn string_bitwise(a: &PStr, b: &PStr, op: BitOp) -> Result<Value, String> {
 	let mut out = PStr::new(Vec::with_capacity(len), a.utf8 || b.utf8);
 	if out.utf8 {
 		let (mut a, mut b) = (a.chars(), b.chars());
-		loop {
+		match omp_continuum::unfold(|| {
 			let (x, y) = (a.next(), b.next());
-			if x.is_none() && y.is_none() { break; }
+			if x.is_none() && y.is_none() { return Some(std::ops::ControlFlow::Continue(())); }
 			let (p, q) = (x.unwrap_or(0), y.unwrap_or(0));
-			if (p | q) > 255 { return Err(wide_bitwise(op.name())); }
+			if (p | q) > 255 { return Some(std::ops::ControlFlow::Break(())); }
 			if !and || (x.is_some() && y.is_some()) {
 				out.push_char(op.apply(u64::from(p), u64::from(q)) as u32);
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(()) => return Err(wide_bitwise(op.name())),
+		};
 	} else {
 		let common = a.bytes.len().min(b.bytes.len());
 		out.bytes.extend(a.bytes.iter().zip(&b.bytes).map(|(&x, &y)| op.apply(u64::from(x), u64::from(y)) as u8));
@@ -285,9 +293,10 @@ pub(in crate::perl) fn str_bit_not(v: &Value) -> Result<Value, String> { string_
 
 fn string_bit_not(s: &PStr, name: &str) -> Result<Value, String> {
 	let mut out = Vec::with_capacity(s.bytes.len());
-	for cp in s.chars() {
+	s.chars().try_for_each(|cp| -> Result<(), String> {
 		out.push(!u8::try_from(cp).map_err(|_| wide_bitwise(name))?);
-	}
+		Ok(())
+	})?;
 	Ok(Value::Str(PStr::new(out, false)))
 }
 
@@ -331,13 +340,16 @@ fn is_magic_increment(bytes: &[u8]) -> bool {
 }
 
 fn magic_increment(bytes: &mut Vec<u8>) {
-	for b in bytes.iter_mut().rev() {
+	if let std::ops::ControlFlow::Break(value) = bytes.iter_mut().rev().try_for_each(|b| {
 		match *b {
 			b'z' => *b = b'a',
 			b'Z' => *b = b'A',
 			b'9' => *b = b'0',
-			_ => { *b += 1; return; }
+			_ => { *b += 1; return std::ops::ControlFlow::Break(()); }
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if let Some(&first) = bytes.first() {
 		bytes.insert(0, if first == b'0' { b'1' } else { first });
@@ -414,16 +426,18 @@ pub(in crate::perl) fn range(a: &Value, b: &Value) -> Result<Vec<Value>, String>
 	let limit = end.char_len();
 	let magic = is_magic_increment(&current.bytes);
 	let mut out = Vec::new();
-	while current.bytes.len() <= limit {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
+		if current.bytes.len() > limit { return Ok(std::ops::ControlFlow::Break(())); }
 		if out.len() >= MAX_LIST { return Err(RANGE_MEM_ERROR.to_owned()); }
 		out.try_reserve(1).map_err(|_| RANGE_MEM_ERROR.to_owned())?;
 		if !magic || current == *end {
-			out.push(Value::Str(current));
-			break;
+			out.push(Value::Str(std::mem::take(&mut current)));
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		out.push(Value::Str(current.clone()));
 		magic_increment(&mut current.bytes);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(out)
 }
 

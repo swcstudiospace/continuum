@@ -113,13 +113,19 @@ impl Device {
 			// cancellable writes come back in pipe-sized pieces, so keep going.
 			Self::Descriptor { .. } => {
 				let mut done = 0;
-				while done < bytes.len() {
-					match self.write(&bytes[done..]) {
-						Ok(0) => break,
-						Ok(n) => done += n,
-						Err(e) if done == 0 => return Err(e),
-						Err(_) => break,
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(done < bytes.len()) {
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
+					match self.write(&bytes[done..]) {
+						Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
+						Ok(n) => done += n,
+						Err(e) if done == 0 => return Some(std::ops::ControlFlow::Break(Err(e))),
+						Err(_) => return Some(std::ops::ControlFlow::Continue(())),
+					}
+					None
+				}) {
+					return value;
 				}
 				Ok(done)
 			},
@@ -289,13 +295,19 @@ impl Write for Device {
 			Self::Descriptor { file, read_cancel, poll, .. } => {
 				let (cancel, poll) = (read_cancel.as_deref(), *poll);
 				let mut rest = buf;
-				while !rest.is_empty() {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(!rest.is_empty()) {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					match write_descriptor(file, cancel, poll, rest) {
-						Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+						Ok(0) => return Some(std::ops::ControlFlow::Break(Err(io::ErrorKind::WriteZero.into()))),
 						Ok(n) => rest = &rest[n..],
 						Err(e) if e.kind() == io::ErrorKind::Interrupted && !cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {},
-						Err(e) => return Err(e),
+						Err(e) => return Some(std::ops::ControlFlow::Break(Err(e))),
 					}
+					None
+				}) {
+					return value;
 				}
 				Ok(())
 			},
@@ -326,23 +338,24 @@ fn write_descriptor(file: &mut OpenFile, cancel: Option<&AtomicBool>, poll: bool
 	#[cfg(unix)]
 	if poll && let Some(cancel) = cancel && !nonblocking(file) {
 		use nix::poll::{PollFd, PollFlags, PollTimeout};
-		loop {
+		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(omp_vfs::cancelled());
+				return Ok(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled())));
 			}
 			let ready = {
 				let mut fds = [PollFd::new(file.try_borrow_as_fd()?, PollFlags::POLLOUT)];
 				match nix::poll::poll(&mut fds, PollTimeout::from(50u16)) {
 					Ok(n) => n > 0,
 					Err(nix::errno::Errno::EINTR) => false,
-					Err(e) => return Err(io::Error::from_raw_os_error(e as i32)),
+					Err(e) => return Ok(std::ops::ControlFlow::Break(Err(io::Error::from_raw_os_error(e as i32)))),
 				}
 			};
 			// Ready includes POLLERR/POLLHUP: the write reports EPIPE itself.
 			if ready {
-				return file.write(&buf[..buf.len().min(PIPE_CHUNK)]);
+				return Ok(std::ops::ControlFlow::Break(file.write(&buf[..buf.len().min(PIPE_CHUNK)])));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 	let _ = (cancel, poll);
 	file.write(buf)

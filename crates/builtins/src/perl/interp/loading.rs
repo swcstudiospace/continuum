@@ -104,20 +104,23 @@ impl Interp<'_> {
 		};
 		if direct && let Some(source) = open(self, name) { return Ok(Some(source)); }
 		let dirs = self.av("main::INC").elems().clone();
-		for dir in dirs {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(dirs), |dir| -> PResult<std::ops::ControlFlow<_>> {
 			self.poll()?;
 			let value = read_sv(&dir);
 			if matches!(value, Value::Ref(_)) {
-				if let Some(src) = self.inc_hook(value, name)? { return Ok(Some(src)); }
-				continue;
+				if let Some(src) = self.inc_hook(value, name)? { return Ok(std::ops::ControlFlow::Break(Ok(Some(src)))); }
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			if direct { continue; }
+			if direct { return Ok(std::ops::ControlFlow::Continue(())); }
 			let directory = self.stringify(&value)?;
 			let directory = directory.native_lossy();
 			let display: std::borrow::Cow<str> = if directory.is_empty() { name.into() } else if directory.ends_with('/') {
 				format!("{directory}{name}").into()
 			} else { format!("{directory}/{name}").into() };
-			if let Some(src) = open(self, &display) { return Ok(Some(src)); }
+			if let Some(src) = open(self, &display) { return Ok(std::ops::ControlFlow::Break(Ok(Some(src)))); }
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -159,12 +162,12 @@ impl Interp<'_> {
 			let state = returned.get(1).cloned().unwrap_or(Value::Undef);
 			let sep = RecordSep::default();
 			let topic = new_sv(Value::Undef);
-			loop {
+			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 				self.poll()?;
 				let line = if let Some(io) = &io {
 					let line = io.borrow_mut().read_record(&sep);
 					let line = line.map_err(|err| self.die_msg(err.to_string()))?;
-					let Some(line) = line else { break; };
+					let Some(line) = line else { return Ok(std::ops::ControlFlow::Break(())); };
 					line
 				} else { PStr::default() };
 				let line = if let Some(filter) = &filter {
@@ -172,11 +175,12 @@ impl Interp<'_> {
 					let result = self.with_topic(topic.clone(), |this| {
 						this.call_sub(filter, vec![new_sv(Value::Int(0)), new_sv(state.clone())], Cx::Scalar)
 					})?.scalar();
-					if !self.truthy(&result)? { break; }
+					if !self.truthy(&result)? { return Ok(std::ops::ControlFlow::Break(())); }
 					read_sv(&topic).to_pstr()
 				} else { line };
 				content.push(&line);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		Ok(provided.then(|| ModuleSource { display: name.to_owned(), bytes: content.bytes, inc_value: hook }))
 	}

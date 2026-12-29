@@ -73,15 +73,15 @@ fn invalid(interp: &mut Interp<'_>) -> PResult<Value> {
 }
 
 fn emit(out: &mut Vec<u8>, hash: &[u8], order: &[(usize, usize, usize)]) {
-	for &(a, b, c) in order { base64(out, hash[a], hash[b], hash[c], 4); }
+	IntoIterator::into_iter(order).for_each(|&(a, b, c)| { base64(out, hash[a], hash[b], hash[c], 4); });
 }
 
 fn base64(out: &mut Vec<u8>, a: u8, b: u8, c: u8, size: usize) {
 	let mut bits = u32::from_be_bytes([0, a, b, c]);
-	for _ in 0..size {
+	(0..size).for_each(|_| {
 		out.push(ALPHABET[(bits & 63) as usize]);
 		bits >>= 6;
-	}
+	});
 }
 
 fn seed<D: Digest>(pass: &[u8], salt: &[u8]) -> Output<D> {
@@ -93,7 +93,7 @@ fn seed<D: Digest>(pass: &[u8], salt: &[u8]) -> Output<D> {
 }
 
 fn repeat_bytes(h: &mut impl Digest, pattern: &[u8], bytes: usize) {
-	for _ in 0..bytes / pattern.len() { h.update(pattern); }
+	(0..bytes / pattern.len()).for_each(|_| { h.update(pattern); });
 	h.update(&pattern[..bytes % pattern.len()]);
 }
 
@@ -105,19 +105,26 @@ fn md5_crypt(interp: &Interp<'_>, pass: &[u8], salt: &[u8]) -> PResult<Output<Md
 	h.update(salt);
 	repeat_bytes(&mut h, &b, pass.len());
 	let mut remaining = pass.len();
-	while remaining != 0 {
+	omp_continuum::unfold(|| {
+		if !(remaining != 0) {
+			return Some(());
+		}
 		if remaining & 1 == 1 { h.update([0]); } else { h.update(&pass[..1]); }
 		remaining >>= 1;
-	}
+		None
+	});
 	let mut a = h.finalize();
-	for i in 0..1000 {
-		if i & 0xff == 0 && interp.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = (0..1000).try_for_each(|i| {
+		if i & 0xff == 0 && interp.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 		let mut h = Md5::new();
 		if i & 1 == 1 { h.update(pass); } else { h.update(&a); }
 		if i % 3 != 0 { h.update(salt); }
 		if i % 7 != 0 { h.update(pass); }
 		if i & 1 == 1 { h.update(&a); } else { h.update(pass); }
 		a = h.finalize();
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(a)
 }
@@ -129,28 +136,38 @@ fn sha_crypt<D: Digest>(interp: &Interp<'_>, pass: &[u8], salt: &[u8], rounds: u
 	h.update(salt);
 	repeat_bytes(&mut h, &b, pass.len());
 	let mut remaining = pass.len();
-	while remaining != 0 {
+	omp_continuum::unfold(|| {
+		if !(remaining != 0) {
+			return Some(());
+		}
 		if remaining & 1 == 1 { h.update(&b); } else { h.update(pass); }
 		remaining >>= 1;
-	}
+		None
+	});
 	let mut a = h.finalize();
 	let mut h = D::new();
-	for i in 0..pass.len() {
-		if i & 0xff == 0 && interp.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = (0..pass.len()).try_for_each(|i| {
+		if i & 0xff == 0 && interp.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 		h.update(pass);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let p = h.finalize();
 	let mut h = D::new();
-	for _ in 0..16 + usize::from(a[0]) { h.update(salt); }
+	(0..16 + usize::from(a[0])).for_each(|_| { h.update(salt); });
 	let s = h.finalize();
-	for i in 0..rounds {
-		if i & 0xff == 0 && interp.is_cancelled() { return Err(Flow::Cancelled); }
+	if let std::ops::ControlFlow::Break(value) = (0..rounds).try_for_each(|i| {
+		if i & 0xff == 0 && interp.is_cancelled() { return std::ops::ControlFlow::Break(Err(Flow::Cancelled)); }
 		let mut h = D::new();
 		if i & 1 == 1 { repeat_bytes(&mut h, &p, pass.len()); } else { h.update(&a); }
 		if i % 3 != 0 { repeat_bytes(&mut h, &s, salt.len()); }
 		if i % 7 != 0 { repeat_bytes(&mut h, &p, pass.len()); }
 		if i & 1 == 1 { h.update(&a); } else { repeat_bytes(&mut h, &p, pass.len()); }
 		a = h.finalize();
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(a)
 }

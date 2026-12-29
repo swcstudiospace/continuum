@@ -91,9 +91,13 @@ fn args(call: &Call) -> &[Expr] {
 }
 
 fn group_inner(mut expr: &Expr) -> &Expr {
-	while let ExprKind::Group(inner) = &expr.kind {
+	omp_continuum::unfold(|| match &expr.kind {
+		ExprKind::Group(inner) => {
 		expr = inner;
+		None
 	}
+		_ => Some(()),
+	});
 	expr
 }
 
@@ -232,11 +236,12 @@ fn formats(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> PResult<
 	let result = if b == Builtin::Pack {
 		let mut items = Vec::new();
 		let mut temporaries = Vec::new();
-		for item in rest {
+		IntoIterator::into_iter(rest).try_for_each(|item| -> PResult<()> {
 			let values = interp.eval_list(item)?;
 			temporaries.resize(temporaries.len() + values.len(), is_temporary(item));
 			items.extend(values);
-		}
+			Ok(())
+		})?;
 		let template = v.into_value(interp)?;
 		let template = stringify(interp, template, Some(first), b.name(), false)?;
 		let mut pointers = std::mem::take(&mut interp.data.pointers);
@@ -247,7 +252,9 @@ fn formats(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> PResult<
 		packed.map_err(|e| format_error(ctx.interp, e))?
 	} else {
 		let mut aliases = Vec::new();
-		for item in rest { aliases.extend(interp.eval_aliases(item)?); }
+		IntoIterator::into_iter(rest).try_for_each(|item| -> PResult<()> { aliases.extend(interp.eval_aliases(item)?);
+			Ok(())
+		})?;
 		let template = v.into_value(interp)?;
 		let template = stringify(interp, template, Some(first), b.name(), false)?;
 		format(interp, b, &template, &aliases)?

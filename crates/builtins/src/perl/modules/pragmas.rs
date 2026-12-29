@@ -85,7 +85,7 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 		"bytes" => {
 			let methods: &[(&str, NativeFn, &str)] = &[("length", bytes_length, "_"), ("ord", bytes_ord, "_"), ("chr", bytes_chr, "_"),
 				("substr", bytes_substr, "$$;$$"), ("index", bytes_index, "$$;$"), ("rindex", bytes_rindex, "$$;$")];
-			for &(name, func, proto) in methods { interp.define_native_proto(&format!("bytes::{name}"), func, proto); }
+			IntoIterator::into_iter(methods).for_each(|&(name, func, proto)| { interp.define_native_proto(&format!("bytes::{name}"), func, proto); });
 		}
 		"fields" | "overload" | "mro" | "autodie" => class::install(interp, module),
 		"version" | "charnames" => version_object::install(interp, module),
@@ -117,13 +117,13 @@ fn strict_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 	let invalid: Vec<_> = tags.iter().filter(|tag| !matches!(tag.as_str(), "refs" | "vars" | "subs")).map(String::as_str).collect();
 	if !invalid.is_empty() { return Err(i.die_msg(format!("Unknown 'strict' tag(s) '{}'", invalid.join(" ")))); }
 	let hints = i.compiling_hints();
-	for tag in tags {
+	IntoIterator::into_iter(tags).for_each(|tag| {
 		match tag.as_str() {
 			"refs" => hints.strict_refs = on,
 			"vars" => hints.strict_vars = on,
 			_ => hints.strict_subs = on,
 		}
-	}
+	});
 	Ok(Ret::empty())
 }
 
@@ -132,13 +132,14 @@ fn no_warnings(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { warnings
 fn warnings_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 	let mut fatal = false;
 	let mut mode_only = a.len() <= 1;
-	for category in names(a) {
+	IntoIterator::into_iter(names(a)).try_for_each(|category| -> PResult<()> {
 		match category.as_str() {
 			"FATAL" => { fatal = true; mode_only = true; }
 			"NONFATAL" => { fatal = false; mode_only = true; }
 			_ => { warning_change(i, &category, on, fatal)?; mode_only = false; }
 		}
-	}
+		Ok(())
+	})?;
 	if mode_only { warning_change(i, "all", on, fatal)?; }
 	Ok(Ret::empty())
 }
@@ -155,11 +156,11 @@ fn warning_change(i: &mut Interp<'_>, category: &str, on: bool, fatal: bool) -> 
 fn warnings_register(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let pkg = i.package();
 	i.modules.warning_categories.insert(pkg.to_string());
-	for name in names(&a) { i.modules.warning_categories.insert(format!("{pkg}::{name}")); }
+	IntoIterator::into_iter(names(&a)).for_each(|name| { i.modules.warning_categories.insert(format!("{pkg}::{name}")); });
 	Ok(Ret::empty())
 }
 fn register_categories(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for n in 0..a.len() { i.modules.warning_categories.insert(text(&a, n)); }
+	(0..a.len()).for_each(|n| { i.modules.warning_categories.insert(text(&a, n)); });
 	Ok(Ret::empty())
 }
 fn warning_flags(i: &mut Interp<'_>, a: &[Sv]) -> PResult<(bool, bool, Option<crate::perl::interp::Frame>)> {
@@ -177,16 +178,19 @@ fn warning_flags(i: &mut Interp<'_>, a: &[Sv]) -> PResult<(bool, bool, Option<cr
 		let mut known = i.hints().warnings;
 		if !known.enable(&name, false) { return Err(i.die_msg(format!("Unknown warnings category '{name}'"))); }
 	}
-	for level in 0..1024 {
-		let Some(frame) = i.caller_frame(level) else { break; };
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..1024).try_for_each(|level| {
+		let Some(frame) = i.caller_frame(level) else { return std::ops::ControlFlow::Break(None); };
 		if frame.package != package {
 			let hints = i.caller_hints(level).unwrap_or_else(|| i.hints());
 			let (enabled, fatal) = if registered {
 				hints.registered_warnings.get(name.as_ref()).or_else(|| hints.registered_warnings.get("all"))
 					.copied().unwrap_or_default()
 			} else { (hints.warnings.enabled(&name), hints.warnings.fatal(&name)) };
-			return Ok((enabled, fatal, Some(frame)));
+			return std::ops::ControlFlow::Break(Some(Ok((enabled, fatal, Some(frame)))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok((false, false, None))
 }
@@ -235,9 +239,9 @@ fn category_mask(category: &str) -> Option<[u8; WARNING_BYTES]> {
 	let mut selected = Warnings::none();
 	if !selected.enable(category, false) { return None; }
 	let mut mask = [0; WARNING_BYTES];
-	for (n, name) in WARNING_ORDER.iter().enumerate() {
+	WARNING_ORDER.iter().enumerate().for_each(|(n, name)| {
 		if selected.enabled(name) { mask[n / 4] |= 1 << (2 * (n % 4)); }
-	}
+	});
 	Some(mask)
 }
 /// `$warnings::BYTES`, `$LAST_BIT`, `$NONE`, `$DEFAULT`, `%Offsets`, `%Bits`, `%DeadBits`.
@@ -247,32 +251,35 @@ fn warning_tables(i: &mut Interp<'_>) {
 	i.sv("warnings::NONE").set(Value::Str(PStr::from_bytes(&[0; WARNING_BYTES])));
 	i.sv("warnings::DEFAULT").set(Value::Str(PStr::from_bytes(&WARNING_DEFAULT)));
 	let (offsets, bits, dead) = (i.hv("warnings::Offsets"), i.hv("warnings::Bits"), i.hv("warnings::DeadBits"));
-	for (n, name) in WARNING_ORDER.iter().enumerate() {
+	WARNING_ORDER.iter().enumerate().for_each(|(n, name)| {
 		let key = HKey::new(&PStr::from_str(name));
 		offsets.entries_mut().insert(key.clone(), new_sv(Value::Int(2 * n as i64)));
 		if let Some(mask) = category_mask(name) {
 			bits.entries_mut().insert(key.clone(), new_sv(Value::Str(PStr::from_bytes(&mask))));
 			dead.entries_mut().insert(key, new_sv(Value::Str(PStr::from_bytes(&mask.map(|b| b << 1)))));
 		}
-	}
+	});
 }
 /// `warnings::bits(LIST)`: the mask `use warnings LIST` would add (FATAL/NONFATAL switch the fatal bits).
 fn warnings_bits(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut mask = [0u8; WARNING_BYTES];
 	let mut fatal = false;
-	for word in (0..a.len()).map(|n| text(&a, n)) {
+	if let std::ops::ControlFlow::Break(value) = (0..a.len()).map(|n| text(&a, n)).try_for_each(|word| {
 		match word.as_str() {
 			"FATAL" => fatal = true,
 			"NONFATAL" => fatal = false,
 			_ => match category_mask(&word) {
-				Some(bits) => for (slot, bit) in mask.iter_mut().zip(bits) {
+				Some(bits) => mask.iter_mut().zip(bits).for_each(|(slot, bit)| {
 					*slot |= bit;
 					if fatal { *slot |= bit << 1; } else { *slot &= !(bit << 1); }
-				},
+				}),
 				None if i.modules.warning_categories.contains(&word) => {}
-				None => return Err(i.die_msg(format!("Unknown warnings category '{word}'"))),
+				None => return std::ops::ControlFlow::Break(Err(i.die_msg(format!("Unknown warnings category '{word}'")))),
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::One(Value::Str(PStr::from_bytes(&mask))))
 }
@@ -321,45 +328,51 @@ fn feature_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 		"refaliasing", "declared_refs", "lexical_subs", "postderef", "array_base"];
 	if a.len() <= 1 && !on { i.compiling_hints().features.bundle(5, 8); }
 	if a.len() <= 1 && on { return Err(i.die_msg("No features specified")); }
-	for name in names(a) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names(a)).try_for_each(|name| {
 		if let Some(bundle) = name.strip_prefix(':') {
 			let features = &mut i.compiling_hints().features;
 			match bundle {
-				"all" => for feature in ALL { features.set(feature, on); },
-				"default" => for f in ["indirect", "multidimensional", "bareword_filehandles"] { features.set(f, on); },
+				"all" => IntoIterator::into_iter(ALL).for_each(|feature| { features.set(feature, on); }),
+				"default" => IntoIterator::into_iter(["indirect", "multidimensional", "bareword_filehandles"]).for_each(|f| { features.set(f, on); }),
 				_ => {
 					let mut v = bundle.split('.');
 					let major: Option<u32> = v.next().and_then(|s| s.parse().ok());
 					let minor: Option<u32> = v.next().and_then(|s| s.parse().ok());
 					let (Some(5), Some(minor @ 8..=34)) = (major, minor) else {
-						return Err(i.die_msg(format!("Feature bundle \"{bundle}\" is not supported by Perl 5.34.1")));
+						return std::ops::ControlFlow::Break(Err(i.die_msg(format!("Feature bundle \"{bundle}\" is not supported by Perl 5.34.1"))));
 					};
 					let mut bundle = *features;
 					bundle.bundle(5, minor);
-					for f in ALL {
+					IntoIterator::into_iter(ALL).for_each(|f| {
 						if bundle.enabled(f) && !matches!(*f, "array_base" | "indirect" | "multidimensional" | "bareword_filehandles") {
 							features.set(f, on);
 						}
-					}
+					});
 				}
 			}
 		} else if !i.compiling_hints().features.set(&name, on) && !matches!(name.as_str(), "postderef" | "lexical_subs") {
-			return Err(i.die_msg(format!("Feature \"{name}\" is not supported by Perl 5.34.1")));
+			return std::ops::ControlFlow::Break(Err(i.die_msg(format!("Feature \"{name}\" is not supported by Perl 5.34.1"))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
 fn experimental(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { experimental_change(i, &a, true) }
 fn no_experimental(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { experimental_change(i, &a, false) }
 fn experimental_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
-	for name in names(a) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names(a)).try_for_each(|name| {
 		let hints = i.compiling_hints();
 		let had_feature = hints.features.set(&name, on);
 		let category = format!("experimental::{name}");
 		let known_warning = if on { hints.warnings.disable(&category) } else { hints.warnings.enable(&category, false) };
 		if !had_feature && !known_warning && !matches!(name.as_str(), "lexical_subs" | "postderef") {
-			return Err(i.die_msg(format!("Can't enable unknown feature {name}")));
+			return std::ops::ControlFlow::Break(Err(i.die_msg(format!("Can't enable unknown feature {name}"))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
@@ -379,20 +392,21 @@ fn no_lib(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> { lib_change(i,
 fn lib_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 	let inc = i.av("main::INC");
 	let mut paths = Vec::<PStr>::new();
-	for sv in a.iter().skip(1) {
+	a.iter().skip(1).try_for_each(|sv| -> PResult<()> {
 		let value = sv.get();
 		let path = i.stringify(&value)?;
 		let rendered = path.native_lossy();
 		if rendered.is_empty() { i.warn("Empty compile time value given to use lib"); }
 		let arch = super::archname();
-		for sub in [format!("5.34.1/{arch}"), "5.34.1".to_owned(), arch] {
+		IntoIterator::into_iter([format!("5.34.1/{arch}"), "5.34.1".to_owned(), arch]).for_each(|sub| {
 			let child = Path::new(rendered.as_ref()).join(sub);
 			let path = PStr::from_native(&child.to_string_lossy());
 			let resolved = i.resolve_path(&path.bytes);
 			if !on || i.host().fs().metadata(&resolved).is_ok_and(|m| m.is_dir()) { paths.push(path); }
-		}
+		});
 		paths.push(path);
-	}
+		Ok(())
+	})?;
 	let mut seen = std::collections::HashSet::with_capacity(paths.len());
 	paths.retain(|path| seen.insert(path.clone()));
 	let mut entries = inc.elems_mut();
@@ -407,17 +421,20 @@ pub(super) fn declared_var(i: &Interp<'_>, q: &str, s: Sigil) -> bool {
 	i.modules.vars.get(q).is_some_and(|flags| *flags & mask != 0)
 }
 fn vars(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for v in names(&a) {
-		let Some((&sigil, rest)) = v.as_bytes().split_first() else { continue; };
-		if !b"$@%*&".contains(&sigil) || rest.is_empty() { return Err(i.die_msg(format!("'{v}' is not a valid variable name"))); }
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names(&a)).try_for_each(|v| {
+		let Some((&sigil, rest)) = v.as_bytes().split_first() else { return std::ops::ControlFlow::Continue(()); };
+		if !b"$@%*&".contains(&sigil) || rest.is_empty() { return std::ops::ControlFlow::Break(Err(i.die_msg(format!("'{v}' is not a valid variable name")))); }
 		let q = i.qualify(&v[1..]);
 		super::declare_slot(i, q.to_string(), sigil);
 		i.glob(&q);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
 fn subs(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for name in names(&a) {
+	IntoIterator::into_iter(names(&a)).for_each(|name| {
 		let qualified = i.qualify(&name);
 		let gv = i.glob(&qualified);
 		let mut code = gv.code.borrow_mut();
@@ -427,13 +444,15 @@ fn subs(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 				prototype: RefCell::new(None), body: RefCell::new(CodeImpl::Undefined), blessed: RefCell::new(None),
 			}));
 		}
-	}
+	});
 	Ok(Ret::empty())
 }
 fn constants(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	if let Value::Ref(Ref::Hash(h)) = arg(&a, 1) {
 		let items: Vec<_> = h.entries().iter().map(|(key, value)| (key.to_pstr(), value.get())).collect();
-		for (key, value) in items { define_constant(i, &key.to_string_lossy(), vec![value])?; }
+		IntoIterator::into_iter(items).try_for_each(|(key, value)| -> PResult<()> { define_constant(i, &key.to_string_lossy(), vec![value])?;
+			Ok(())
+		})?;
 	} else if a.len() > 1 {
 		define_constant(i, &text(&a, 1), a.iter().skip(2).map(|sv| sv.get()).collect())?;
 	}
@@ -460,7 +479,7 @@ fn re_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 		hints.re_mods.clear();
 		hints.re_eval = false;
 	}
-	for s in names(a) {
+	IntoIterator::into_iter(names(a)).for_each(|s| {
 		if s == "eval" {
 			i.compiling_hints().re_eval = on;
 		} else if let Some(mods) = s.strip_prefix('/') {
@@ -471,7 +490,7 @@ fn re_change(i: &mut Interp<'_>, a: &[Sv], on: bool) -> PResult<Ret> {
 		} else if !matches!(s.as_str(), "taint" | "strict" | "debug" | "debugcolor" | "Debug" | "Debugcolor") {
 			i.warn(format!("Unknown \"re\" subpragma '{s}' (known ones are: 'debug', 'debugcolor', 'eval', 'taint')"));
 		}
-	}
+	});
 	Ok(Ret::empty())
 }
 fn re_modifiers(i: &mut Interp<'_>, requested: &[u8], on: bool) {
@@ -479,7 +498,7 @@ fn re_modifiers(i: &mut Interp<'_>, requested: &[u8], on: bool) {
 	let mut charset = None;
 	let mut x = 0_usize;
 	let mut ascii = 0_usize;
-	for &b in requested {
+	IntoIterator::into_iter(requested).for_each(|&b| {
 		match b {
 			b'm' | b's' | b'i' | b'n' | b'p' => if !modifiers.contains(&b) { modifiers.push(b); },
 			b'x' => x = (x + 1).min(2),
@@ -489,13 +508,13 @@ fn re_modifiers(i: &mut Interp<'_>, requested: &[u8], on: bool) {
 			}
 			other => i.warn(format!("Unknown regular expression flag \"{}\"", char::from(other))),
 		}
-	}
+	});
 	let active = &mut i.compiling_hints().re_mods;
 	let old_charset = active.iter().copied().find(|b| b"adlu".contains(b));
 	let old_ascii = active.iter().filter(|&&b| b == b'a').count();
 	let old_x = active.iter().filter(|&&b| b == b'x').count();
 	if on {
-		for b in modifiers { if !active.contains(&b) { active.push(b); } }
+		IntoIterator::into_iter(modifiers).for_each(|b| { if !active.contains(&b) { active.push(b); } });
 		if let Some(b) = charset {
 			active.retain(|b| !b"adlu".contains(b));
 			if b != b'd' { active.extend(std::iter::repeat_n(b, ascii.max(1))); }
@@ -525,9 +544,9 @@ fn regexp_pattern(_: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 			Charset::Depends => b"", Charset::Locale => b"l", Charset::Unicode => b"u",
 			Charset::Ascii => b"a", Charset::AsciiStrict => b"aa",
 		});
-		for (yes, flag) in [(f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x || f.xx, b'x'), (f.xx, b'x'), (f.n, b'n'), (f.p, b'p')] {
+		IntoIterator::into_iter([(f.m, b'm'), (f.s, b's'), (f.i, b'i'), (f.x || f.xx, b'x'), (f.xx, b'x'), (f.n, b'n'), (f.p, b'p')]).for_each(|(yes, flag)| {
 			if yes { mods.push(flag); }
-		}
+		});
 		Ret::Many(vec![Value::Str(r.regex.source().clone()), Value::Str(PStr::new(mods, false))])
 	})
 }
@@ -549,8 +568,9 @@ fn open(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut opened = i.compiling_hints().open_layers.clone().unwrap_or_default();
 	let mut std = false;
 	let mut names = names(&a);
-	while let Some(which) = names.next() {
-		if which == ":std" { std = true; continue; }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match names.next() {
+		Some(which) => {
+		if which == ":std" { std = true; return Ok(std::ops::ControlFlow::Continue(())); }
 		let (streams, layers) = match which.as_str() {
 			"IN" | "OUT" | "IO" => {
 				let layers = names.next().ok_or_else(|| i.die_msg("open: needs explicit list of PerlIO layers"))?;
@@ -559,51 +579,60 @@ fn open(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			":locale" => ("IO", ":encoding(UTF-8)".into()),
 			":utf8" => ("IO", which.clone()),
 			s if s.starts_with(":encoding(") && s.ends_with(')') => ("IO", which.clone()),
-			_ => return Err(i.die_msg(format!("Unknown PerlIO layer class '{which}' (need IN, OUT or IO)"))),
+			_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(i.die_msg(format!("Unknown PerlIO layer class '{which}' (need IN, OUT or IO)")))))),
 		};
 		let mut canonical = String::with_capacity(layers.len() + 1);
-		for layer in layers.split_whitespace() {
+		layers.split_whitespace().for_each(|layer| {
 			if !layer.starts_with(':') { canonical.push(':'); }
 			canonical.push_str(layer);
-		}
+		});
 		let layers = PStr::new(canonical.into_bytes(), false);
 		match streams {
 			"IN" => opened.0 = layers,
 			"OUT" => opened.1 = layers,
 			_ => opened = (layers.clone(), layers),
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	if std {
-		for (name, layers) in [("STDIN", &opened.0), ("STDOUT", &opened.1), ("STDERR", &opened.1)] {
+		IntoIterator::into_iter([("STDIN", &opened.0), ("STDOUT", &opened.1), ("STDERR", &opened.1)]).try_for_each(|(name, layers)| -> PResult<()> {
 			if !layers.is_empty() && let Some(io) = i.handle(name, false) {
 				let result = io.borrow_mut().binmode(&layers.bytes);
 				result.map_err(|e| i.die_msg(e))?;
 			}
-		}
+			Ok(())
+		})?;
 	}
 	i.compiling_hints().open_layers = Some(opened);
 	Ok(Ret::empty())
 }
 fn sort(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
-	for name in names(&a) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(names(&a)).try_for_each(|name| {
 		if !matches!(name.as_str(), "stable" | "_mergesort" | "_qsort" | "defaults" | "_quicksort") {
-			return Err(i.die_msg(format!("sort: unknown subpragma '{name}'")));
+			return std::ops::ControlFlow::Break(Err(i.die_msg(format!("sort: unknown subpragma '{name}'"))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(Ret::empty())
 }
 fn sort_current(_: &mut Interp<'_>, _: Vec<Sv>, _: Cx) -> PResult<Ret> { Ok(boolean(false)) }
 fn less(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let options: Vec<_> = if a.len() == 1 { vec!["please".to_owned()] } else { names(&a).collect() };
-	for s in options.into_iter().flat_map(|s| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>()) {
+	options.into_iter().flat_map(|s| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).for_each(|s| {
 		let less = &mut i.compiling_hints().less;
 		if !less.contains(&s) { less.push(s); }
-	}
+	});
 	Ok(Ret::empty())
 }
 fn no_less(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let less = &mut i.compiling_hints().less;
-	if a.len() <= 1 { less.clear(); } else { for s in names(&a) { less.retain(|k| k != &s); } }
+	if a.len() <= 1 { less.clear(); } else { IntoIterator::into_iter(names(&a)).for_each(|s| { less.retain(|k| k != &s); }); }
 	Ok(Ret::empty())
 }
 fn less_of(i: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
@@ -673,13 +702,13 @@ fn english_sigil(name: &str) -> u8 {
 fn english_symbols(i: &mut Interp<'_>) {
 	i.symbols_changed();
 	let mut exports = Vec::with_capacity(ENGLISH.len());
-	for &(name, target) in ENGLISH {
+	IntoIterator::into_iter(ENGLISH).for_each(|&(name, target)| {
 		let sigil = english_sigil(name);
 		let pkg_name = format!("English::{name}");
 		alias(i, target, &pkg_name, sigil);
 		if sigil != b'@' { i.modules.english.insert(pkg_name, target); }
 		exports.push(new_sv(Value::str(&format!("{}{name}", char::from(sigil)))));
-	}
+	});
 	*i.av("English::EXPORT").elems_mut() = exports;
 }
 fn english(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
@@ -688,14 +717,14 @@ fn english(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let opts: Vec<_> = names(&a).collect();
 	let no_matches = opts.iter().any(|s| s == "-no_match_vars");
 	let requested: Vec<_> = opts.iter().filter(|s| !s.starts_with('-')).map(|s| s.trim_start_matches(['$', '@'])).collect();
-	for &(name, target) in ENGLISH {
-		if (no_matches && matches!(name, "MATCH" | "PREMATCH" | "POSTMATCH")) || (!requested.is_empty() && !requested.contains(&name)) { continue; }
+	IntoIterator::into_iter(ENGLISH).for_each(|&(name, target)| {
+		if (no_matches && matches!(name, "MATCH" | "PREMATCH" | "POSTMATCH")) || (!requested.is_empty() && !requested.contains(&name)) { return; }
 		let q = format!("{pkg}::{name}");
 		let sigil = english_sigil(name);
 		if sigil != b'@' { i.modules.english.insert(q.clone(), target); }
 		alias(i, target, &q, sigil);
 		super::declare_slot(i, q, sigil);
-	}
+	});
 	Ok(Ret::empty())
 }
 
@@ -763,21 +792,30 @@ fn utf8_valid(_: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	Ok(boolean(a.first().is_none_or(|sv| utf8_value(&sv.get()).is_none_or(|s| valid_extended_utf8(&s.bytes)))))
 }
 fn valid_extended_utf8(mut b: &[u8]) -> bool {
-	while let Some(&head) = b.first() {
-		if head.is_ascii() { b = &b[1..]; continue; }
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match b.first() {
+		Some(&head) => {
+		if head.is_ascii() { b = &b[1..]; return None; }
 		let (n, lead, min) = match head {
 			0xc2..=0xdf => (2, head & 0x1f, 0x80_u32), 0xe0..=0xef => (3, head & 0x0f, 0x800),
 			0xf0..=0xf7 => (4, head & 7, 0x10000), 0xf8..=0xfb => (5, head & 3, 0x200000),
-			0xfc..=0xfd => (6, head & 1, 0x4000000), 0xfe => (7, 0, 0x80000000), _ => return false,
+			0xfc..=0xfd => (6, head & 1, 0x4000000), 0xfe => (7, 0, 0x80000000), _ => return Some(std::ops::ControlFlow::Break(false)),
 		};
-		let Some(seq) = b.get(1..n) else { return false; };
+		let Some(seq) = b.get(1..n) else { return Some(std::ops::ControlFlow::Break(false)); };
 		let mut cp = u32::from(lead);
-		for &tail in seq {
-			if tail & 0xc0 != 0x80 || cp > u32::MAX >> 6 { return false; }
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(seq).try_for_each(|&tail| {
+			if tail & 0xc0 != 0x80 || cp > u32::MAX >> 6 { return std::ops::ControlFlow::Break(false); }
 			cp = (cp << 6) | u32::from(tail & 0x3f);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
-		if cp < min { return false; }
+		if cp < min { return Some(std::ops::ControlFlow::Break(false)); }
 		b = &b[n..];
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }

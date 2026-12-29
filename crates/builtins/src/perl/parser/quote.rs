@@ -62,9 +62,17 @@ impl<'s, 'h> Parser<'s, 'h> {
 				let mut words = Vec::new();
 				let mut line = quoted.location.line;
 				let mut at = 0;
-				while at < quoted.bytes.len() {
+				omp_continuum::unfold(|| {
+					if !(at < quoted.bytes.len()) {
+						return Some(());
+					}
 					let start = at;
-					while quoted.bytes.get(at).is_some_and(|b| !b.is_ascii_whitespace()) { at += 1; }
+					omp_continuum::unfold(|| {
+						if !(quoted.bytes.get(at).is_some_and(|b| !b.is_ascii_whitespace())) {
+							return Some(());
+						} at += 1;
+						None
+					});
 					if at > start {
 						words.push(Expr {
 							location: Location { file: location.file.clone(), line },
@@ -72,11 +80,16 @@ impl<'s, 'h> Parser<'s, 'h> {
 							kind: ExprKind::String(self.pstr(&quoted.bytes[start..at])),
 						});
 					}
-					while quoted.bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+					omp_continuum::unfold(|| {
+						if !(quoted.bytes.get(at).is_some_and(u8::is_ascii_whitespace)) {
+							return Some(());
+						}
 						line += u32::from(quoted.bytes[at] == b'\n');
 						at += 1;
-					}
-				}
+						None
+					});
+					None
+				});
 				// `qw` is parenthesized list syntax: scalar context observes its final word,
 				// and it is not flattened by an enclosing comma expression.
 				let list = Expr { location: location.clone(), cache: NodeCache::default(), kind: ExprKind::List(words) };
@@ -218,14 +231,20 @@ impl<'s, 'h> Parser<'s, 'h> {
 		};
 		let tr = matches!(builtin, Builtin::Tr | Builtin::Y);
 		let mut modifiers = Vec::new();
-		while let Some(&b) = self.lex.source.get(self.lex.pos) {
-			if !b.is_ascii_alphabetic() { break; }
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.lex.source.get(self.lex.pos) {
+			Some(&b) => {
+			if !b.is_ascii_alphabetic() { return Some(std::ops::ControlFlow::Continue(())); }
 			if !allowed.contains(&b) {
-				if tr { break; }
-				return Err(self.diagnostic(self.lex.location(), format!("Unknown regexp modifier \"/{}\"", char::from(b))));
+				if tr { return Some(std::ops::ControlFlow::Continue(())); }
+				return Some(std::ops::ControlFlow::Break(Err(self.diagnostic(self.lex.location(), format!("Unknown regexp modifier \"/{}\"", char::from(b))))));
 			}
 			modifiers.push(b);
 			self.lex.advance(self.lex.pos + 1);
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		self.finish_raw_token();
 		Ok(modifiers)
@@ -289,12 +308,13 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let mut bodies: Option<(usize, usize)> = None;
 		// Open `\U \L \F \Q` scopes; under `\Q` a pattern's `(?{` is quoted text, not code.
 		let mut case_scopes: Vec<CaseChange> = Vec::new();
-		while let Some(&b) = bytes.get(at) {
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+			let Some(&b) = bytes.get(at) else { return Ok(std::ops::ControlFlow::Break(())) };
 			if let Some((from, to)) = bodies && at >= from {
 				bodies = None;
 				location.line = add_lines(location.line, &bytes[from.min(at)..to.max(at)]);
 				at = at.max(to);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let next = bytes.get(at + 1).copied();
 			if mode.pattern() && !in_class {
@@ -304,14 +324,14 @@ impl<'s, 'h> Parser<'s, 'h> {
 					append(&mut lit, &bytes[at..end], utf8);
 					location.line = add_lines(location.line, &bytes[at..end]);
 					at = end;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if matches!(mode, Mode::Pattern { extended: true, .. }) && b == b'#' {
 					let end = line_end(bytes, at);
 					append(&mut lit, &bytes[at..end], utf8);
 					location.line = add_lines(location.line, &bytes[at..end]);
 					at = end;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let dynamic = tail.starts_with(b"(??{");
 				if (dynamic || tail.starts_with(b"(?{")) && !case_scopes.contains(&CaseChange::Quote) {
@@ -346,7 +366,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 					parts.push(QuotePart::RegexCode(Rc::new(block), dynamic, self.pstr(&bytes[at..end])));
 					location.line = add_lines(location.line, &bytes[at..end]);
 					at = end;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			if b == b'\\' && let Some(escaped) = next {
@@ -381,7 +401,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 					} else {
 						// perl marks a string holding `\N{...}` as UTF-8 even below 0x100.
 						lit.upgrade();
-						for cp in cps { lit.push_char(cp); }
+						IntoIterator::into_iter(cps).for_each(|cp| { lit.push_char(cp); });
 					}
 				} else if mode.pattern() {
 					append(&mut lit, &bytes[start..at], utf8);
@@ -402,7 +422,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 				}
 				location.line = add_lines(location.line, &bytes[start..at]);
 				class_initial = false;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if mode.interpolates() && matches!(b, b'$' | b'@') && interpolation_start(bytes, at, utf8, mode.pattern()) {
 				let tail = self.lex.heredoc_tail();
@@ -435,10 +455,10 @@ impl<'s, 'h> Parser<'s, 'h> {
 				location.line = line.unwrap_or_else(|| add_lines(location.line, &bytes[at..end]));
 				at = end;
 				class_initial = false;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if !mode.pattern() && b == b'$' && next.is_none() {
-				return Err(self.diagnostic(location, "Final $ should be \\$ or $name".into()));
+				return Err(self.diagnostic(location.clone(), "Final $ should be \\$ or $name".into()));
 			}
 			if mode.pattern() {
 				if !in_class && b == b'[' { in_class = true; class_initial = true; }
@@ -454,7 +474,9 @@ impl<'s, 'h> Parser<'s, 'h> {
 			if b == b'\n' { location.line = location.line.saturating_add(1); }
 			append(&mut lit, &bytes[at..at + 1], utf8);
 			at += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		flush(&mut parts, &mut lit);
 		// A `#line` inside interpolated code renumbers the source after the quote too.
 		let expected = add_lines(start_line, bytes);
@@ -469,7 +491,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let mut join = source.first() == Some(&b'@');
 		let name_at = if source.starts_with(b"$#") { 2 } else { 1 };
 		let braced = source.get(after_space(source, name_at)) == Some(&b'{');
-		let mut expr = self.variable(false).await?;
+		let expr = self.variable(false).await?;
 		let utf8 = self.lex.utf8;
 		// `${name}` ends the interpolation before a subscript. Only the first subscript of a plain
 		// variable is put to the pattern vote: after a block dereference (`${ EXPR }`, `@{[ ... ]}`),
@@ -478,29 +500,38 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let mut vote = !braced;
 		let slot = match &expr.kind { ExprKind::Variable(sigil, _) | ExprKind::Deref(sigil, _) => *sigil, _ => Sigil::Scalar };
 		let mut selected = matches!(&expr.kind, ExprKind::Select(..));
-		loop {
+		// Each subscript consumes the expression and hands back the longer one.
+		let mut pending = Some(expr);
+		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			let at = self.lex.pos;
 			let tail = source.get(at..).unwrap_or_default();
 			if let Some(rest) = tail.strip_prefix(b"->") {
 				let slot = self.features.postderef_qq.then(|| postfix_slot(rest)).flatten();
-				if !matches!(rest.first(), Some(b'[' | b'{')) && slot.is_none() { break; }
+				if !matches!(rest.first(), Some(b'[' | b'{')) && slot.is_none() { return Ok(std::ops::ControlFlow::Break(())); }
 				self.wrap_tree()?;
 				let location = self.bump().location;
-				expr = self.arrow(expr, location).await?;
+				let base = pending.take().expect("every subscript hands its expression on");
+				let expr = self.arrow(base, location).await?;
 				if let Some(sigil) = slot { join = sigil == Sigil::Array; }
 				selected = matches!(&expr.kind, ExprKind::Select(..));
+				pending = Some(expr);
 				braced_name = false;
 				vote = false;
 			} else if let Some(open @ (b'[' | b'{')) = tail.first().copied() {
-				if braced_name || vote && pattern.as_deref_mut().is_some_and(|p| !p.subscript(offset + at, open, utf8)) { break; }
+				if braced_name || vote && pattern.as_deref_mut().is_some_and(|p| !p.subscript(offset + at, open, utf8)) { return Ok(std::ops::ControlFlow::Break(())); }
 				vote = false;
 				self.wrap_tree()?;
 				let select = expr::select_kind(if selected { Sigil::Scalar } else { slot }, &[open], selected);
-				expr = self.select(expr, select).await?;
+				let base = pending.take().expect("every subscript hands its expression on");
+				pending = Some(self.select(base, select).await?);
 				selected = true;
-			} else { break; }
-		}
-		Ok((expr, join, self.lex.pos))
+			} else {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
+		Ok((pending.expect("the subscripted expression"), join, self.lex.pos))
 	}
 }
 
@@ -538,19 +569,27 @@ fn add_lines(line: u32, bytes: &[u8]) -> u32 {
 fn collapse_backslashes(bytes: &[u8]) -> Vec<u8> {
 	let mut result = Vec::with_capacity(bytes.len());
 	let mut at = 0;
-	while let Some(&b) = bytes.get(at) {
+	omp_continuum::unfold(|| match bytes.get(at) {
+		Some(&b) => {
 		result.push(b);
 		at += if b == b'\\' && bytes.get(at + 1) == Some(&b'\\') { 2 } else { 1 };
+		None
 	}
+		_ => Some(()),
+	});
 	result
 }
 
 fn regex_comment_end(bytes: &[u8], mut at: usize) -> usize {
-	while let Some(&b) = bytes.get(at) {
+	omp_continuum::unfold(|| match bytes.get(at) {
+		Some(&b) => {
 		at += 1;
-		if b == b')' { break; }
+		if b == b')' { return Some(()); }
 		if b == b'\\' && at < bytes.len() { at += 1; }
+		None
 	}
+		_ => Some(()),
+	});
 	at
 }
 
@@ -613,7 +652,10 @@ impl PatternContext<'_> {
 		let mut seen = [0i32; 256];
 		let mut un_char: u8 = 255;
 		let mut i = start;
-		while i < end {
+		omp_continuum::unfold(|| {
+			if !(i < end) {
+				return Some(());
+			}
 			let last_un_char = un_char;
 			un_char = b(i);
 			match un_char {
@@ -636,7 +678,12 @@ impl PatternContext<'_> {
 					else if b"rnftbxcav".contains(&next) { weight += 40; }
 					else if next.is_ascii_digit() {
 						weight += 40;
-						while b(i + 1).is_ascii_digit() { i += 1; }
+						omp_continuum::unfold(|| {
+							if !(b(i + 1).is_ascii_digit()) {
+								return Some(());
+							} i += 1;
+							None
+						});
 					}
 				}
 				b'-' => {
@@ -650,7 +697,12 @@ impl PatternContext<'_> {
 						&& un_char.is_ascii_alphabetic() && b(i + 1).is_ascii_alphabetic()
 					{
 						let word = i;
-						while b(i).is_ascii_alphabetic() { i += 1; }
+						omp_continuum::unfold(|| {
+							if !(b(i).is_ascii_alphabetic()) {
+								return Some(());
+							} i += 1;
+							None
+						});
 						if perl_keyword(&bytes[word..i]) { weight -= 150; }
 					}
 					if u16::from(un_char) == u16::from(last_un_char) + 1 { weight += 5; }
@@ -659,7 +711,8 @@ impl PatternContext<'_> {
 			}
 			seen[usize::from(un_char)] += 1;
 			i += 1;
-		}
+			None
+		});
 		weight < 0
 	}
 }
@@ -728,12 +781,13 @@ fn braced_escape(src: &[u8], begin: usize, radix: u32) -> Result<(u32, usize), S
 fn escape_digits(digits: &[u8], radix: u32, limit: usize) -> Option<(u32, usize)> {
 	let mut value = 0u32;
 	let mut n = 0;
-	for &b in digits.iter().take(limit) {
-		if b == b'_' && limit == usize::MAX { n += 1; continue; }
-		let Some(d) = char::from(b).to_digit(radix) else { break; };
+	let _ = omp_continuum::try_each(digits.iter().take(limit), |&b| -> Option<std::ops::ControlFlow<_>> {
+		if b == b'_' && limit == usize::MAX { n += 1; return Some(std::ops::ControlFlow::Continue(())); }
+		let Some(d) = char::from(b).to_digit(radix) else { return Some(std::ops::ControlFlow::Break(())); };
 		value = value.checked_mul(radix)?.checked_add(d)?;
 		n += 1;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 	Some((value, n))
 }
 

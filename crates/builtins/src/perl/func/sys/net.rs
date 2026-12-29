@@ -174,30 +174,38 @@ mod unix {
 	}
 
 	fn connect_nonblocking(interp: &mut Interp<'_>, io: &Io, addr: &SockAddr) -> PResult<io::Result<()>> {
-		loop {
+		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match with_socket(io, |s| s.connect(addr)) {
-				Ok(()) => return Ok(Ok(())),
-				Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => break,
+				Ok(()) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Ok(()))))),
+				Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				// AF_UNIX with a full backlog: a blocking connect would wait for room, so retry.
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-					if interp.is_cancelled() { return Err(Flow::Cancelled); }
-					if interp.poll_alarm()? { return Ok(Err(io::Error::from_raw_os_error(libc::EINTR))); }
+					if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
+					if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(io::Error::from_raw_os_error(libc::EINTR)))))); }
 					std::thread::sleep(Duration::from_millis(10));
 				},
-				Err(e) => return Ok(Err(e)),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(e))))),
 			}
-		}
-		loop {
-			if interp.is_cancelled() { return Err(Flow::Cancelled); }
-			if interp.poll_alarm()? { return Ok(Err(io::Error::from_raw_os_error(libc::EINTR))); }
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
+		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
+			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(io::Error::from_raw_os_error(libc::EINTR)))))); }
 			let ready = io.borrow().with_fd(|fd| poll(&mut [PollFd::new(fd, PollFlags::POLLOUT)], 30u16).map_err(os_error));
 			match ready {
 				Ok(0) => {},
-				Ok(_) => break,
+				Ok(_) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				Err(e) => return Ok(Err(e)),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(e))))),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(match with_socket(io, Socket::take_error) {
 			Ok(None) => Ok(()),
 			Ok(Some(e)) | Err(e) => Err(e),
@@ -227,20 +235,21 @@ mod unix {
 			Err(e) => { interp.set_errno(&e); return Ok(false); },
 		};
 		let started = Instant::now();
-		loop {
-			if interp.is_cancelled() { return Err(Flow::Cancelled); }
-			if interp.poll_alarm()? { interp.set_errno_code(libc::EINTR); return Ok(false); }
+		return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
+			if interp.poll_alarm()? { interp.set_errno_code(libc::EINTR); return Ok(std::ops::ControlFlow::Break(Ok(false))); }
 			let sleep = timeout.map_or(Duration::MAX, |t| t.saturating_sub(started.elapsed()));
-			if sleep.is_zero() { interp.set_errno_code(libc::EAGAIN); return Ok(false); }
+			if sleep.is_zero() { interp.set_errno_code(libc::EAGAIN); return Ok(std::ops::ControlFlow::Break(Ok(false))); }
 			let millis = sleep.as_millis().clamp(1, 30) as u16;
 			let ready = io.borrow().with_fd(|fd| poll(&mut [PollFd::new(fd, PollFlags::POLLIN)], millis).map_err(os_error));
 			match ready {
 				Ok(0) => {},
-				Ok(_) => return Ok(true),
+				Ok(_) => return Ok(std::ops::ControlFlow::Break(Ok(true))),
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				Err(e) => { interp.set_errno(&e); return Ok(false); },
+				Err(e) => { interp.set_errno(&e); return Ok(std::ops::ControlFlow::Break(Ok(false))); },
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	fn os_error(e: Errno) -> io::Error { io::Error::from_raw_os_error(e as i32) }

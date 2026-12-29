@@ -163,12 +163,16 @@ fn transfer(interp: &mut Interp<'_>, from: Item, to: Item, buffer: Option<usize>
 	let mut to = to.writer(interp)?;
 	if let Some(buffer) = buffer {
 		let mut buf = vec![0u8; buffer];
-		loop {
-			if interp.is_cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
+		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::ErrorKind::Interrupted.into())))); }
 			let n = from.read(&mut buf)?;
-			if n == 0 { break; }
+			if n == 0 { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
 			to.write_all(&buf[..n])?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 	} else {
 		io::copy(&mut from, &mut to)?;
 	}
@@ -228,16 +232,17 @@ fn compare(interp: &mut Interp<'_>, args: Vec<Sv>, text: bool) -> PResult<Ret> {
 	let (from, to) = match open { Ok(readers) => readers, Err(err) => return compare_error(interp, err) };
 	let cap = if size > 0 { (size as usize).min(1024 * 1024) } else { 8192 };
 	let (mut from, mut to) = (BufReader::with_capacity(cap, from), BufReader::with_capacity(cap, to));
-	loop {
-		if interp.is_cancelled() { return Err(Flow::Cancelled); }
+	omp_continuum::unfold(|| {
+		if interp.is_cancelled() { return Some(Err(Flow::Cancelled)); }
 		let sizes = from.fill_buf().and_then(|a| to.fill_buf().map(|b| (a.len(), b.len())));
-		let (n, m) = match sizes { Ok(sizes) => sizes, Err(err) => return compare_error(interp, err) };
-		if n == 0 || m == 0 { return one(Value::Int(i64::from(n != m))); }
+		let (n, m) = match sizes { Ok(sizes) => sizes, Err(err) => return Some(compare_error(interp, err)) };
+		if n == 0 || m == 0 { return Some(one(Value::Int(i64::from(n != m)))); }
 		let len = n.min(m);
-		if from.buffer()[..len] != to.buffer()[..len] { return one(Value::Int(1)); }
+		if from.buffer()[..len] != to.buffer()[..len] { return Some(one(Value::Int(1))); }
 		from.consume(len);
 		to.consume(len);
-	}
+		None
+	})
 }
 
 fn compare_error(interp: &mut Interp<'_>, err: io::Error) -> PResult<Ret> {
@@ -271,7 +276,7 @@ fn compare_text(interp: &mut Interp<'_>, from: Item, to: Item, callback: Option<
 	let open = TextSource::open(interp, from).and_then(|from| Ok((from, TextSource::open(interp, to)?)));
 	let (mut from, mut to) = match open { Ok(readers) => readers, Err(err) => return compare_error(interp, err) };
 	let sep = RecordSep::default();
-	loop {
+	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Ret>> {
 		if interp.is_cancelled() { return Err(Flow::Cancelled); }
 		let lines = from.next(&sep).and_then(|from| Ok((from, to.next(&sep)?)));
 		let different = match lines {
@@ -282,12 +287,13 @@ fn compare_text(interp: &mut Interp<'_>, from: Item, to: Item, callback: Option<
 					interp.truthy(&ret)?
 				} else { left != right }
 			},
-			Ok((None, None)) => return one(Value::Int(0)),
+			Ok((None, None)) => return one(Value::Int(0)).map(std::ops::ControlFlow::Break),
 			Ok(_) => true,
-			Err(err) => return compare_error(interp, err),
+			Err(err) => return compare_error(interp, err).map(std::ops::ControlFlow::Break),
 		};
-		if different { return one(Value::Int(1)); }
-	}
+		if different { return one(Value::Int(1)).map(std::ops::ControlFlow::Break); }
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 fn stat(interp: &mut Interp<'_>, args: Vec<Sv>, follow: bool) -> PResult<Ret> {
@@ -317,10 +323,11 @@ fn stat(interp: &mut Interp<'_>, args: Vec<Sv>, follow: bool) -> PResult<Ret> {
 
 fn stat_object(interp: &mut Interp<'_>, values: Vec<Value>, class: &str, globals: bool) -> PResult<Ret> {
 	if globals {
-		for (name, value) in FIELDS.iter().zip(&values) {
+		FIELDS.iter().zip(&values).try_for_each(|(name, value)| -> PResult<()> {
 			let slot = interp.sv(&format!("File::stat::st_{name}"));
 			interp.write_sv(&slot, value.clone())?;
-		}
+			Ok(())
+		})?;
 	}
 	let object = Ref::Array(new_av(values));
 	object.bless(Rc::from(class));
@@ -336,12 +343,15 @@ fn populate(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 fn new_stat(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let class = arg(&args, 0).to_pstr();
 	let mut fields = vec![Value::Undef; FIELDS.len()];
-	for pair in args.get(1..).unwrap_or_default().chunks(2) {
+	if let std::ops::ControlFlow::Break(value) = args.get(1..).unwrap_or_default().chunks(2).try_for_each(|pair| {
 		let name = arg(pair, 0).to_pstr();
 		let Some(index) = FIELDS.iter().position(|&f| f.as_bytes() == name.bytes) else {
-			return Err(interp.die_msg(format!("No method '{}' defined for class {}", name.to_string_lossy(), class.to_string_lossy())));
+			return std::ops::ControlFlow::Break(Err(interp.die_msg(format!("No method '{}' defined for class {}", name.to_string_lossy(), class.to_string_lossy()))));
 		};
 		fields[index] = arg(pair, 1);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	stat_object(interp, fields, &class.to_string_lossy(), false)
 }

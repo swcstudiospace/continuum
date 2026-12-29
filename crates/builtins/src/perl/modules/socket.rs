@@ -155,14 +155,14 @@ fn platform_constants() -> impl Iterator<Item = (&'static str, i64)> {
 pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 	version(interp, module, "2.031");
 	let defined: Vec<(&str, i64)> = platform_constants().collect();
-	for &(name, value) in &defined { constant(interp, &format!("Socket::{name}"), Value::Int(value)); }
-	for (name, ip) in INET_ADDRESSES { constant(interp, &format!("Socket::{name}"), Value::Str(PStr::from_bytes(&ip.octets()))); }
+	IntoIterator::into_iter(&defined).for_each(|&(name, value)| { constant(interp, &format!("Socket::{name}"), Value::Int(value)); });
+	IntoIterator::into_iter(INET_ADDRESSES).for_each(|(name, ip)| { constant(interp, &format!("Socket::{name}"), Value::Str(PStr::from_bytes(&ip.octets()))); });
 	constant(interp, "Socket::IN6ADDR_ANY", Value::Str(PStr::from_bytes(&Ipv6Addr::UNSPECIFIED.octets())));
 	constant(interp, "Socket::IN6ADDR_LOOPBACK", Value::Str(PStr::from_bytes(&Ipv6Addr::LOCALHOST.octets())));
-	for (name, text) in [("CR", "\r"), ("LF", "\n"), ("CRLF", "\r\n")] {
+	IntoIterator::into_iter([("CR", "\r"), ("LF", "\n"), ("CRLF", "\r\n")]).for_each(|(name, text)| {
 		constant(interp, &format!("Socket::{name}"), Value::str(text));
 		interp.sv(&format!("Socket::{name}")).set(Value::str(text));
-	}
+	});
 	constant(interp, "Socket::NIx_NOHOST", Value::Int(1));
 	constant(interp, "Socket::NIx_NOSERV", Value::Int(2));
 	define(interp, module, &[
@@ -177,11 +177,11 @@ pub(super) fn load(interp: &mut Interp<'_>, module: &str) -> PResult<()> {
 	]);
 	let defaults: Vec<&str> = EXPORT.split_whitespace().collect();
 	let optional: Vec<&str> = EXPORT_OK.split_whitespace().collect();
-	for &name in defaults.iter().chain(&optional) {
+	defaults.iter().chain(&optional).for_each(|&name| {
 		let is_constant = name.starts_with(|c: char| c.is_ascii_uppercase());
 		let qualified = format!("Socket::{name}");
 		if is_constant && interp.glob(&qualified).code.borrow().is_none() { interp.define_native(&qualified, undefined_macro); }
-	}
+	});
 	export(interp, module, &defaults, &optional);
 	export_tag(interp, module, "crlf", &["CR", "LF", "CRLF", "$CR", "$LF", "$CRLF"]);
 	let addrinfo: Vec<&str> = ["getaddrinfo", "getnameinfo"].into_iter()
@@ -236,15 +236,15 @@ fn hosts_file(interp: &mut Interp<'_>) -> Vec<u8> {
 /// Addresses for a host name: /etc/hosts first, then the system resolver (cancellable, off-thread).
 fn resolve(interp: &mut Interp<'_>, host: &str) -> PResult<Vec<IpAddr>> {
 	let mut found = Vec::new();
-	for line in hosts_file(interp).split(|&b| b == b'\n') {
+	hosts_file(interp).split(|&b| b == b'\n').for_each(|line| {
 		let line = line.split(|&b| b == b'#').next().unwrap_or_default();
 		let mut fields = line.split(|b| b.is_ascii_whitespace()).filter(|f| !f.is_empty());
-		let Some(address) = fields.next() else { continue };
+		let Some(address) = fields.next() else { return };
 		if fields.any(|name| name.eq_ignore_ascii_case(host.as_bytes()))
 			&& let Ok(ip) = String::from_utf8_lossy(address).parse::<IpAddr>() && !found.contains(&ip) { found.push(ip); }
-	}
+	});
 	if found.is_empty() && let Ok(addresses) = crate::perl::func::sys::resolve_host(interp, host)? {
-		for address in addresses { if !found.contains(&address) { found.push(address); } }
+		IntoIterator::into_iter(addresses).for_each(|address| { if !found.contains(&address) { found.push(address); } });
 	}
 	Ok(found)
 }
@@ -516,8 +516,8 @@ fn getaddrinfo(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	};
 	let canonical = (flags & i64::from(libc::AI_CANONNAME) != 0 && !host.is_empty()).then(|| host.clone());
 	let mut out = vec![gai_status(0, "")];
-	for (index, ip) in addresses.iter().enumerate() {
-		for (kind_index, &(kind, proto)) in kinds.iter().enumerate() {
+	addresses.iter().enumerate().for_each(|(index, ip)| {
+		kinds.iter().enumerate().for_each(|(kind_index, &(kind, proto))| {
 			let (af, address) = match *ip {
 				IpAddr::V4(v4) => (libc::AF_INET, SockAddr::from(SocketAddrV4::new(v4, port))),
 				IpAddr::V6(v6) => (libc::AF_INET6, SockAddr::from(SocketAddrV6::new(v6, port, 0, 0))),
@@ -526,15 +526,15 @@ fn getaddrinfo(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 			{
 				let mut map = entry.entries_mut();
 				let first = index == 0 && kind_index == 0;
-				for (name, value) in [
+				IntoIterator::into_iter([
 					("family", Value::Int(i64::from(af))), ("socktype", Value::Int(kind)), ("protocol", Value::Int(proto)),
 					("addr", packed(&pack_sockaddr(&address))),
 					("canonname", canonical.as_ref().filter(|_| first).map_or(Value::Undef, |name| Value::str(name))),
-				] { map.insert(HKey::new(&PStr::from_str(name)), new_sv(value)); }
+				]).for_each(|(name, value)| { map.insert(HKey::new(&PStr::from_str(name)), new_sv(value)); });
 			}
 			out.push(Value::Ref(Ref::Hash(entry)));
-		}
-	}
+		});
+	});
 	Ok(Ret::Many(out))
 }
 
