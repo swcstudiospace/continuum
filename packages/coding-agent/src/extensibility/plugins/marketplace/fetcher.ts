@@ -17,6 +17,15 @@ import {
 	type MarketplaceCatalog,
 	type MarketplaceSourceType,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const GIT_CLONE_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -27,12 +36,12 @@ export async function pruneAbandonedMarketplaceClones(cacheDir: string): Promise
 		throw err;
 	});
 	const cutoff = Date.now() - GIT_CLONE_TIMEOUT_MS;
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory()) return;
 		const match = /^\.tmp-clone-(\d{13})(?:-[\w-]+)?$/.exec(entry.name);
-		if (!match || Number(match[1]) > cutoff) continue;
+		if (!match || Number(match[1]) > cutoff) return;
 		await fs.rm(path.join(cacheDir, entry.name), { recursive: true, force: true }).catch(() => {});
-	}
+	});
 }
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -152,68 +161,87 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 	const plugins = obj.plugins as unknown[];
 	const validPlugins: unknown[] = [];
 	const pluginNameKeys = new Set<string>();
-	for (let i = 0; i < plugins.length; i++) {
-		try {
-			const entry = plugins[i];
-			assertField(typeof entry === "object" && entry !== null && !Array.isArray(entry), `plugins[${i}]`, filePath);
-			const p = entry as Record<string, unknown>;
-			assertField(typeof p.name === "string" && isValidNameSegment(p.name), `plugins[${i}].name`, filePath);
-			// source can be a string path or a typed object (github/url/git-subdir/npm)
-			// all typed objects carry a "source" discriminant string field
-			assertField(
-				typeof p.source === "string" ||
-					(typeof p.source === "object" &&
-						p.source !== null &&
-						!Array.isArray(p.source) &&
-						typeof (p.source as Record<string, unknown>).source === "string"),
-				`plugins[${i}].source`,
-				filePath,
-			);
-			if (typeof p.source === "string") {
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < plugins.length)) return BREAK;
+			try {
+				const entry = plugins[i];
 				assertField(
-					p.source.startsWith("./") || (hasPluginRoot && isBarePluginSourceName(p.source)),
-					`plugins[${i}].source (must start with "./", or be a bare name under metadata.pluginRoot)`,
+					typeof entry === "object" && entry !== null && !Array.isArray(entry),
+					`plugins[${i}]`,
 					filePath,
 				);
-			}
-			// Validate required fields for typed source variants
-			if (typeof p.source === "object" && p.source !== null) {
-				const src = p.source as Record<string, unknown>;
-				const variant = src.source as string;
-				if (variant === "github") {
-					assertField(typeof src.repo === "string" && src.repo.length > 0, `plugins[${i}].source.repo`, filePath);
-				} else if (variant === "url" || variant === "git-subdir") {
-					assertField(typeof src.url === "string" && src.url.length > 0, `plugins[${i}].source.url`, filePath);
-					if (variant === "git-subdir") {
-						assertField(
-							typeof src.path === "string" && src.path.length > 0,
-							`plugins[${i}].source.path`,
-							filePath,
-						);
-					}
-				} else if (variant === "npm") {
+				const p = entry as Record<string, unknown>;
+				assertField(typeof p.name === "string" && isValidNameSegment(p.name), `plugins[${i}].name`, filePath);
+				// source can be a string path or a typed object (github/url/git-subdir/npm)
+				// all typed objects carry a "source" discriminant string field
+				assertField(
+					typeof p.source === "string" ||
+						(typeof p.source === "object" &&
+							p.source !== null &&
+							!Array.isArray(p.source) &&
+							typeof (p.source as Record<string, unknown>).source === "string"),
+					`plugins[${i}].source`,
+					filePath,
+				);
+				if (typeof p.source === "string") {
 					assertField(
-						typeof src.package === "string" && src.package.length > 0,
-						`plugins[${i}].source.package`,
+						p.source.startsWith("./") || (hasPluginRoot && isBarePluginSourceName(p.source)),
+						`plugins[${i}].source (must start with "./", or be a bare name under metadata.pluginRoot)`,
 						filePath,
 					);
-				} else {
-					assertField(false, `plugins[${i}].source.source (unknown variant: "${variant}")`, filePath);
 				}
+				// Validate required fields for typed source variants
+				if (typeof p.source === "object" && p.source !== null) {
+					const src = p.source as Record<string, unknown>;
+					const variant = src.source as string;
+					if (variant === "github") {
+						assertField(
+							typeof src.repo === "string" && src.repo.length > 0,
+							`plugins[${i}].source.repo`,
+							filePath,
+						);
+					} else if (variant === "url" || variant === "git-subdir") {
+						assertField(typeof src.url === "string" && src.url.length > 0, `plugins[${i}].source.url`, filePath);
+						if (variant === "git-subdir") {
+							assertField(
+								typeof src.path === "string" && src.path.length > 0,
+								`plugins[${i}].source.path`,
+								filePath,
+							);
+						}
+					} else if (variant === "npm") {
+						assertField(
+							typeof src.package === "string" && src.package.length > 0,
+							`plugins[${i}].source.package`,
+							filePath,
+						);
+					} else {
+						assertField(false, `plugins[${i}].source.source (unknown variant: "${variant}")`, filePath);
+					}
+				}
+				const pluginNameKey = nameSegmentCollisionKey(p.name);
+				assertField(!pluginNameKeys.has(pluginNameKey), `plugins[${i}].name (case-equivalent duplicate)`, filePath);
+				pluginNameKeys.add(pluginNameKey);
+				validPlugins.push(entry);
+			} catch (err) {
+				// Warn and skip invalid plugin entries instead of failing the entire catalog.
+				// This lets the rest of the marketplace load even if one entry has a bad name/source.
+				const name =
+					typeof plugins[i] === "object" && plugins[i] !== null
+						? ((plugins[i] as Record<string, unknown>).name ?? `[${i}]`)
+						: `[${i}]`;
+				logger.warn(`Skipping invalid plugin ${name}: ${(err as Error).message}`);
 			}
-			const pluginNameKey = nameSegmentCollisionKey(p.name);
-			assertField(!pluginNameKeys.has(pluginNameKey), `plugins[${i}].name (case-equivalent duplicate)`, filePath);
-			pluginNameKeys.add(pluginNameKey);
-			validPlugins.push(entry);
-		} catch (err) {
-			// Warn and skip invalid plugin entries instead of failing the entire catalog.
-			// This lets the rest of the marketplace load even if one entry has a bad name/source.
-			const name =
-				typeof plugins[i] === "object" && plugins[i] !== null
-					? ((plugins[i] as Record<string, unknown>).name ?? `[${i}]`)
-					: `[${i}]`;
-			logger.warn(`Skipping invalid plugin ${name}: ${(err as Error).message}`);
-		}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	// Replace the plugins array with only valid entries
 	obj.plugins = validPlugins;
@@ -235,17 +263,23 @@ async function readMarketplaceCatalog(
 	options: { relativeDisplayPaths?: boolean } = {},
 ): Promise<{ catalogPath: string; displayPath: string; content: string }> {
 	const tried: string[] = [];
-	for (const rel of CATALOG_RELATIVE_PATHS) {
-		const catalogPath = path.join(root, ...rel.split("/"));
-		const displayPath = options.relativeDisplayPaths ? rel : catalogPath;
-		tried.push(displayPath);
-		try {
-			const content = await Bun.file(catalogPath).text();
-			return { catalogPath, displayPath, content };
-		} catch (err) {
-			if (isEnoent(err)) continue;
-			throw err;
-		}
+	{
+		const walked = await firstAsync(
+			CATALOG_RELATIVE_PATHS,
+			async (rel): Promise<Returned<{ catalogPath: string; displayPath: string; content: string }> | undefined> => {
+				const catalogPath = path.join(root, ...rel.split("/"));
+				const displayPath = options.relativeDisplayPaths ? rel : catalogPath;
+				tried.push(displayPath);
+				try {
+					const content = await Bun.file(catalogPath).text();
+					return returning({ catalogPath, displayPath, content });
+				} catch (err) {
+					if (isEnoent(err)) return;
+					throw err;
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error(
 		`Marketplace catalog not found at ${tried.map(p => `"${p}"`).join(" or ")}. ` +

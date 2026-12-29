@@ -1,10 +1,26 @@
 /** Lexical checks shared by the composer and its completion sources. No provider or filesystem access. */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
 
 function findLastDelimiter(text: string): number {
-	for (let i = text.length - 1; i >= 0; i -= 1) {
-		if (PATH_DELIMITERS.has(text[i] ?? "")) {
-			return i;
+	{
+		let cursor = text.length - 1;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (PATH_DELIMITERS.has(text[i] ?? "")) {
+				return returning(i);
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return -1;
@@ -14,13 +30,24 @@ function findUnclosedQuoteStart(text: string): number | null {
 	let inQuotes = false;
 	let quoteStart = -1;
 
-	for (let i = 0; i < text.length; i += 1) {
-		if (text[i] === '"') {
-			inQuotes = !inQuotes;
-			if (inQuotes) {
-				quoteStart = i;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (text[i] === '"') {
+				inQuotes = !inQuotes;
+				if (inQuotes) {
+					quoteStart = i;
+				}
 			}
-		}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 
 	return inQuotes ? quoteStart : null;
@@ -116,8 +143,22 @@ export function hasPromptTextBeforeSlash(
 	textBeforeCursor: string,
 	slashStart: number,
 ): boolean {
-	for (let i = 0; i < cursorLine; i += 1) {
-		if ((lines[i] || "").trim() !== "") return true;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(i < cursorLine)) return BREAK;
+			if ((lines[i] || "").trim() !== "") return returning(true);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return textBeforeCursor.slice(0, slashStart).trim() !== "";
 }
@@ -194,7 +235,14 @@ export function hasEmojiLeftBoundary(text: string, colonIdx: number): boolean {
 /** Name offset after a boundary-anchored opening colon, or -1 when the token is not a shortcode. */
 export function findEmojiNameStart(text: string, end = text.length): number {
 	let i = end;
-	while (i > 0 && isNameCharCode(text.charCodeAt(i - 1))) i--;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i > 0 && isNameCharCode(text.charCodeAt(i - 1)))) return BREAK;
+			i--;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return i > 0 && text.charCodeAt(i - 1) === 0x3a && hasEmojiLeftBoundary(text, i - 1) ? i : -1;
 }
 
@@ -216,8 +264,19 @@ export function subsequenceMatch(query: string, target: string): boolean {
 	if (query.length > target.length) return false;
 
 	let qi = 0;
-	for (let ti = 0; ti < target.length && qi < query.length; ti++) {
-		if (query[qi] === target[ti]) qi++;
+	{
+		let cursor4 = 0;
+		const spin5 = (ti: number, budget5: number): Break | undefined => {
+			if (!(ti < target.length && qi < query.length)) return BREAK;
+			if (query[qi] === target[ti]) qi++;
+
+			if (budget5 === 0) {
+				cursor4 = ti + 1;
+				return;
+			}
+			return spin5(ti + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	return qi === query.length;
 }

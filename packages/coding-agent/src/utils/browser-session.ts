@@ -12,6 +12,7 @@ import {
 	removeUserDataDir,
 	stealthIgnoreDefaultArgs,
 } from "../tools/browser/launch";
+import { type Returned, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -61,16 +62,23 @@ export async function captureBrowserSession(
 		await untilAborted(waiting, () => page.goto(request.url, { waitUntil: "domcontentloaded", timeout: 30_000 }));
 		await untilAborted(waiting, () => page.bringToFront());
 		const cdp = await untilAborted(waiting, () => page.createCDPSession());
-		while (true) {
-			// Chromium applies domain/path/secure matching, including HttpOnly cookies.
-			const { cookies } = await untilAborted(waiting, () => cdp.send("Network.getCookies", { urls: [request.url] }));
-			waiting.throwIfAborted();
-			for (const name of request.cookieNames) {
-				const session = cookies.find(cookie => cookie.name === name && cookie.value);
-				if (session) return session.value;
-			}
-			await untilAborted(waiting, () => Bun.sleep(250));
-		}
+		return (
+			await unfoldAsync(async (): Promise<Returned<string> | undefined> => {
+				// Chromium applies domain/path/secure matching, including HttpOnly cookies.
+				const { cookies } = await untilAborted(waiting, () =>
+					cdp.send("Network.getCookies", { urls: [request.url] }),
+				);
+				waiting.throwIfAborted();
+				{
+					const walked = first(request.cookieNames, (name): Returned<string> | undefined => {
+						const session = cookies.find(cookie => cookie.name === name && cookie.value);
+						if (session) return returning(session.value);
+					});
+					if (walked) return walked;
+				}
+				await untilAborted(waiting, () => Bun.sleep(250));
+			})
+		).value;
 	} catch (error) {
 		if (signal?.aborted) throw new LoginCancelledError();
 		if (timeout.aborted) throw new Error("Browser sign-in timed out. Start login again.");

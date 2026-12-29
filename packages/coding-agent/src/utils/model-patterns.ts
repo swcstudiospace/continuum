@@ -1,4 +1,6 @@
 /** One entry of a `{model substring: value}` setting, pattern lowercased. */
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ModelPatternEntry<T> {
 	readonly patternLower: string;
 	readonly value: T;
@@ -15,10 +17,10 @@ export function compileModelPatterns<V, T>(
 	normalize: (value: V) => T | undefined,
 ): ModelPatternEntry<T>[] {
 	const entries: ModelPatternEntry<T>[] = [];
-	for (const pattern in record) {
+	each(forInKeys(record), pattern => {
 		const value = normalize(record[pattern]);
 		if (value !== undefined) entries.push({ patternLower: pattern.toLowerCase(), value });
-	}
+	});
 	// Array#sort is stable, so equal-length patterns keep key order.
 	return entries.sort((a, b) => b.patternLower.length - a.patternLower.length);
 }

@@ -3,6 +3,7 @@ import { $which, untilAborted } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tools/tool-errors";
 import { REJECT_PROMPT_COMMAND } from "../exec/non-interactive-env";
 import { ToolAbortError, throwIfAborted } from "../tools/tool-errors";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Process-lifetime cache of a forge's default-repo lookup (`gh repo view`,
@@ -86,16 +87,16 @@ async function readCappedText(stream: ReadableStream<Uint8Array>, bin: string): 
 	let captured = 0;
 	let total = 0;
 	try {
-		while (true) {
+		await unfoldAsync(async () => {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done) return BREAK;
 			total += value.byteLength;
 			if (captured < OUTPUT_LIMIT_BYTES) {
 				const take = Math.min(value.byteLength, OUTPUT_LIMIT_BYTES - captured);
 				if (take > 0) chunks.push(value.subarray(0, take));
 				captured += take;
 			}
-		}
+		});
 	} finally {
 		reader.releaseLock();
 	}

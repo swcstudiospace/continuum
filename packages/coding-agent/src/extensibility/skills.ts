@@ -37,6 +37,16 @@ import { SKILLSHARE_PROVIDER_ID } from "../discovery/skillshare";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import type { SkillPromptDetails } from "../session/messages";
 import { expandTilde } from "../tools/path-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { allowsSkillTokens, SKILL_TOKEN_RE };
 
@@ -221,8 +231,19 @@ function resolveCollision(
 		if (identical.includes(candidate.name)) return { name: candidate.name, dropped: identical };
 		const bareEntry = admitted.get(candidate.name)!;
 		let namespacedBare = `${bareEntry.namespace}/${bareEntry.rawName}`;
-		for (let n = 2; skillMap.has(namespacedBare) && !identical.includes(namespacedBare); n++)
-			namespacedBare = `${bareEntry.namespace}/${bareEntry.rawName}~${n}`;
+		{
+			let cursor = 2;
+			const spin = (n: number, budget: number): Break | undefined => {
+				if (!(skillMap.has(namespacedBare) && !identical.includes(namespacedBare))) return BREAK;
+				namespacedBare = `${bareEntry.namespace}/${bareEntry.rawName}~${n}`;
+				if (budget === 0) {
+					cursor = n + 1;
+					return;
+				}
+				return spin(n + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		return {
 			name: candidate.name,
 			dropped: identical,
@@ -238,8 +259,19 @@ function resolveCollision(
 	// wins, or the authored skill over an installed package); only the new
 	// candidate is namespaced.
 	let namespaced = `${namespace}/${candidate.name}`;
-	for (let n = 2; skillMap.has(namespaced); n++) {
-		namespaced = `${namespace}/${candidate.name}~${n}`;
+	{
+		let cursor2 = 2;
+		const spin2 = (n: number, budget2: number): Break | undefined => {
+			if (!skillMap.has(namespaced)) return BREAK;
+			namespaced = `${namespace}/${candidate.name}~${n}`;
+
+			if (budget2 === 0) {
+				cursor2 = n + 1;
+				return;
+			}
+			return spin2(n + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (bareSkill && !bareInstalled && candidateInstalled) {
 		return {
@@ -478,13 +510,13 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		const { name, warning, dropped, displaced } = resolved;
 		if (disabledSkillNames.has(name) || matchesIgnorePatterns(name)) return undefined;
 
-		for (const droppedName of dropped) {
+		each(dropped, droppedName => {
 			skillMap.delete(droppedName);
 			admitted.delete(droppedName);
 			// The alias no longer exists: retract the warning that advertised it.
 			const stale = collisionWarnings.findIndex(w => w.message.endsWith(`available as "${droppedName}"`));
 			if (stale !== -1) collisionWarnings.splice(stale, 1);
-		}
+		});
 		if (displaced) {
 			// The bare holder; `name` is overwritten by the candidate below.
 			const displacedSkill = skillMap.get(name)!;
@@ -517,28 +549,45 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	);
 
 	// Process skills with resolved paths
-	for (let i = 0; i < filteredSkills.length; i++) {
-		const capSkill = filteredSkills[i];
-		const resolvedPath = realPaths[i];
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < filteredSkills.length)) return BREAK;
+			const capSkill = filteredSkills[i];
+			const resolvedPath = realPaths[i];
 
-		// Skip silently if we've already loaded this exact file (via symlink)
-		if (realPathSet.has(resolvedPath)) {
-			continue;
-		}
+			// Skip silently if we've already loaded this exact file (via symlink)
+			if (realPathSet.has(resolvedPath)) {
+				{
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+			}
 
-		const skill: Skill = {
-			name: capSkill.name,
-			description: typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "",
-			filePath: capSkill.path,
-			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
-			source: `${capSkill._source.provider}:${capSkill.level}`,
-			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
-			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
-			hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
-			_source: capSkill._source,
+			const skill: Skill = {
+				name: capSkill.name,
+				description: typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "",
+				filePath: capSkill.path,
+				baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
+				source: `${capSkill._source.provider}:${capSkill.level}`,
+				...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+				...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
+				hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
+				_source: capSkill._source,
+			};
+			if (admit(skill, capSkill.content, capSkill.frontmatter, skillNamespace(capSkill)) !== undefined)
+				realPathSet.add(resolvedPath);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
 		};
-		if (admit(skill, capSkill.content, capSkill.frontmatter, skillNamespace(capSkill)) !== undefined)
-			realPathSet.add(resolvedPath);
+		unfold(() => spin3(cursor3, 64));
 	}
 
 	const customDirectoryResults = await Promise.all(
@@ -564,10 +613,10 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		frontmatter: SkillFrontmatter | undefined;
 		namespace: string;
 	}> = [];
-	for (const { expandedDir, scanResult } of customDirectoryResults) {
-		for (const capSkill of scanResult.items) {
-			if (disabledSkillNames.has(capSkill.name)) continue;
-			if (matchesIgnorePatterns(capSkill.name)) continue;
+	each(customDirectoryResults, ({ expandedDir, scanResult }) => {
+		each(scanResult.items, capSkill => {
+			if (disabledSkillNames.has(capSkill.name)) return;
+			if (matchesIgnorePatterns(capSkill.name)) return;
 			allCustomSkills.push({
 				skill: {
 					name: capSkill.name,
@@ -586,9 +635,9 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 				frontmatter: capSkill.frontmatter,
 				namespace: skillNamespace(capSkill),
 			});
-		}
+		});
 		collisionWarnings.push(...(scanResult.warnings ?? []).map(message => ({ skillPath: expandedDir, message })));
-	}
+	});
 
 	const customRealPaths = await Promise.all(
 		allCustomSkills.map(async ({ path }) => {
@@ -600,11 +649,28 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		}),
 	);
 
-	for (let i = 0; i < allCustomSkills.length; i++) {
-		const { skill, body, frontmatter, namespace } = allCustomSkills[i];
-		const resolvedPath = customRealPaths[i];
-		if (realPathSet.has(resolvedPath)) continue;
-		if (admit(skill, body, frontmatter, namespace) !== undefined) realPathSet.add(resolvedPath);
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < allCustomSkills.length)) return BREAK;
+			const { skill, body, frontmatter, namespace } = allCustomSkills[i];
+			const resolvedPath = customRealPaths[i];
+			if (realPathSet.has(resolvedPath)) {
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			}
+			if (admit(skill, body, frontmatter, namespace) !== undefined) realPathSet.add(resolvedPath);
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	// Managed (auto-learn) skills resolve dead-last with first-wins. Source from
@@ -641,42 +707,71 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 			}
 		}),
 	);
-	for (let i = 0; i < managedCandidates.length; i++) {
-		const capSkill = managedCandidates[i];
-		const resolvedPath = managedRealPaths[i];
-		if (realPathSet.has(resolvedPath)) continue;
-		if (enabledAuthoredNames.has(capSkill.name)) continue; // an enabled authored skill owns this name
-		// Already claimed — e.g. by a custom-directory skill. LOAD-BEARING: custom
-		// dirs never enter `result.all`, so they are absent from `enabledAuthoredNames`
-		// above; this map check is the ONLY veto that lets a custom-dir authored skill
-		// win over a same-named managed one. The custom-dir loop (which populates
-		// skillMap, ~30 lines up) MUST run before this block — do not reorder.
-		if (skillMap.has(capSkill.name)) continue;
-		const rawDescription =
-			typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "";
-		skillMap.set(capSkill.name, {
-			name: capSkill.name,
-			description: sanitizeManagedDescription(rawDescription),
-			filePath: capSkill.path,
-			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
-			source: `${capSkill._source.provider}:${capSkill.level}`,
-			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
-			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
-			hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
-			_source: capSkill._source,
-		});
-		realPathSet.add(resolvedPath);
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < managedCandidates.length)) return BREAK;
+			const capSkill = managedCandidates[i];
+			const resolvedPath = managedRealPaths[i];
+			if (realPathSet.has(resolvedPath)) {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			}
+			if (enabledAuthoredNames.has(capSkill.name)) {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			} // an enabled authored skill owns this name
+			// Already claimed — e.g. by a custom-directory skill. LOAD-BEARING: custom
+			// dirs never enter `result.all`, so they are absent from `enabledAuthoredNames`
+			// above; this map check is the ONLY veto that lets a custom-dir authored skill
+			// win over a same-named managed one. The custom-dir loop (which populates
+			// skillMap, ~30 lines up) MUST run before this block — do not reorder.
+			if (skillMap.has(capSkill.name)) {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			}
+			const rawDescription =
+				typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "";
+			skillMap.set(capSkill.name, {
+				name: capSkill.name,
+				description: sanitizeManagedDescription(rawDescription),
+				filePath: capSkill.path,
+				baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
+				source: `${capSkill._source.provider}:${capSkill.level}`,
+				...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+				...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
+				hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
+				_source: capSkill._source,
+			});
+			realPathSet.add(resolvedPath);
+
+			if (budget5 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 
 	const skills = Array.from(skillMap.values()).filter(skill => matchesIncludePatterns(skill.name));
 	if (manualSkills.length > 0) {
 		const manualGlobs = manualSkills.map(pattern => new Bun.Glob(pattern));
-		for (const skill of skills) {
+		each(skills, skill => {
 			const rawName = admitted.get(skill.name)?.rawName ?? skill.name;
 			if (manualGlobs.some(glob => glob.match(rawName) || glob.match(skill.name))) {
 				skill.hide = true;
 			}
-		}
+		});
 	}
 	// Deterministic ordering for prompt stability (case-insensitive, then exact name, then path).
 	skills.sort((a, b) => compareSkillOrder(a.name, a.filePath, b.name, b.filePath));
@@ -754,10 +849,10 @@ async function rediscoverHostSkills(host: SkillRediscoveryHost): Promise<readonl
 		extensionRoots: host.extensionRoots,
 	});
 	const repointed: Skill[] = [];
-	for (const skill of host.skills) {
+	await eachAsync(host.skills, async skill => {
 		if (!(await isMissingFile(skill.filePath))) {
 			repointed.push(skill);
-			continue;
+			return;
 		}
 		const fresh = findStaleSkillStandIn(skill, discovered.skills);
 		// Under the name and listing this list (and the prompt built from it) already give it: a collision can rename
@@ -770,7 +865,7 @@ async function rediscoverHostSkills(host: SkillRediscoveryHost): Promise<readonl
 					: { ...fresh, name: skill.name, hide: skill.hide },
 			);
 		}
-	}
+	});
 	await host.replaceSkills?.(repointed);
 	return repointed;
 }
@@ -792,17 +887,20 @@ export function findStaleSkillStandIn(
 	const staleRoot = registeredPluginRootOf(stale.filePath);
 	const staleRelativePath = staleRoot && pathInsidePluginRoot(staleRoot.root, stale.filePath);
 	let samePath: Skill | undefined;
-	for (const candidate of skills) {
-		const candidateRoot = registeredPluginRootOf(candidate.filePath);
-		if (candidateRoot?.pluginId !== staleRoot?.pluginId) continue;
-		if (candidate.name === stale.name) return candidate;
-		if (
-			candidateRoot &&
-			typeof staleRelativePath === "string" &&
-			staleRelativePath === pathInsidePluginRoot(candidateRoot.root, candidate.filePath)
-		) {
-			samePath ??= candidate;
-		}
+	{
+		const walked = firstKernel(skills, (candidate): Returned<Skill | undefined> | undefined => {
+			const candidateRoot = registeredPluginRootOf(candidate.filePath);
+			if (candidateRoot?.pluginId !== staleRoot?.pluginId) return;
+			if (candidate.name === stale.name) return returning(candidate);
+			if (
+				candidateRoot &&
+				typeof staleRelativePath === "string" &&
+				staleRelativePath === pathInsidePluginRoot(candidateRoot.root, candidate.filePath)
+			) {
+				samePath ??= candidate;
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return samePath;
 }
@@ -945,19 +1043,32 @@ export function splitSkillDraft(
 		before = [];
 		after = [];
 		let offset = 0;
-		for (const part of parts) {
-			const end = offset + skillRoutingPart(part).length;
-			if (end <= token.from) before.push(part);
-			else if (offset >= token.to) after.push(part);
-			else if (typeof part === "string") {
-				if (offset < token.from) before.push(part.slice(0, token.from - offset));
-				if (end > token.to) after.push(part.slice(token.to - offset));
-			} else if (part.type === "skill" && part.name === name) {
-				path ??= part.path;
-			} else {
-				return undefined;
-			}
-			offset = end;
+		{
+			const walked1 = firstKernel(
+				parts,
+				(
+					part,
+				):
+					| Returned<
+							| { name: string; richText: readonly RichTextPart[]; argsRichText: readonly RichTextPart[] }
+							| undefined
+					  >
+					| undefined => {
+					const end = offset + skillRoutingPart(part).length;
+					if (end <= token.from) before.push(part);
+					else if (offset >= token.to) after.push(part);
+					else if (typeof part === "string") {
+						if (offset < token.from) before.push(part.slice(0, token.from - offset));
+						if (end > token.to) after.push(part.slice(token.to - offset));
+					} else if (part.type === "skill" && part.name === name) {
+						path ??= part.path;
+					} else {
+						return returning(undefined);
+					}
+					offset = end;
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 	}
 	const skillName = name!;

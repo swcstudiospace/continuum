@@ -15,6 +15,7 @@ import { assertBunCanImport } from "../module-path";
 import { resolvePath, withHostGuard } from "../utils";
 import { execCommand } from "./runner";
 import type { ExecOptions, HookAPI, HookFactory, HookMessageRenderer, RegisteredCommand } from "./types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Generic handler function type.
@@ -195,18 +196,18 @@ export async function loadHooks(paths: string[], cwd: string): Promise<LoadHooks
 	const hooks: LoadedHook[] = [];
 	const errors: Array<{ path: string; error: string }> = [];
 
-	for (const hookPath of paths) {
+	await eachAsync(paths, async hookPath => {
 		const { hook, error } = await loadHook(hookPath, cwd);
 
 		if (error) {
 			errors.push({ path: hookPath, error });
-			continue;
+			return;
 		}
 
 		if (hook) {
 			hooks.push(hook);
 		}
-	}
+	});
 
 	return { hooks, errors };
 }
@@ -226,13 +227,13 @@ export async function discoverAndLoadHooks(configuredPaths: string[], cwd: strin
 
 	// Helper to add paths without duplicates
 	const addPaths = (paths: string[]) => {
-		for (const p of paths) {
+		each(paths, p => {
 			const resolved = path.resolve(p);
 			if (!seen.has(resolved)) {
 				seen.add(resolved);
 				allPaths.push(p);
 			}
-		}
+		});
 	};
 
 	// 1. Discover hooks via capability API

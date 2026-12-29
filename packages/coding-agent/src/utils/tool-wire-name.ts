@@ -1,4 +1,5 @@
 import type { Tool } from "@oh-my-pi/pi-ai";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Exact registry names shadow wire aliases; an alias must have exactly one claimant.
@@ -11,10 +12,13 @@ export function resolveToolWireName<T extends Pick<Tool, "name" | "customWireNam
 	const exact = tools.get(name);
 	if (exact) return exact;
 	let resolved: T | undefined;
-	for (const tool of tools.values()) {
-		if (tool.customWireName !== name) continue;
-		if (resolved) return undefined;
-		resolved = tool;
+	{
+		const walked = first(tools.values(), (tool): Returned<T | undefined> | undefined => {
+			if (tool.customWireName !== name) return;
+			if (resolved) return returning(undefined);
+			resolved = tool;
+		});
+		if (walked) return walked.value;
 	}
 	return resolved;
 }

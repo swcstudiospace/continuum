@@ -1,4 +1,5 @@
 import { resolveUsedFraction, type UsageLimit } from "@oh-my-pi/pi-ai/usage";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Formatting for usage limits that carry an absolute amount but no fraction,
@@ -74,14 +75,14 @@ export function totalRemainingOnly(
 
 	let total = 0;
 	let sharedMax: number | undefined;
-	for (const limit of limits) {
+	each(limits, limit => {
 		const remaining = limit.amount.remaining ?? 0;
 		if (limit.scope.shared === true) {
 			sharedMax = sharedMax === undefined ? remaining : Math.max(sharedMax, remaining);
-			continue;
+			return;
 		}
 		total += remaining;
-	}
+	});
 	return { value: total + (sharedMax ?? 0), unit };
 }
 

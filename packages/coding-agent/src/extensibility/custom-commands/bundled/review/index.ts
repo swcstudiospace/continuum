@@ -31,6 +31,7 @@ import {
 	resolveLocalReviewTarget,
 	reviewRepository,
 } from "./target";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `/review [<dir>] [<ref> | #N | !N] [instructions]` after resolution. */
 export interface ReviewRequest {
@@ -221,13 +222,13 @@ export async function resolveReviewRequest(args: string[], sessionCwd: string): 
 		}
 	} else {
 		// `owner/repo#N` counts only first; URL and scheme refs count anywhere.
-		for (const [index, arg] of rest.entries()) {
+		first(rest.entries(), ([index, arg]) => {
 			const ref = parseReviewPrRef(arg);
-			if (!ref || (index > 0 && ref.kind === "github-ref")) continue;
+			if (!ref || (index > 0 && ref.kind === "github-ref")) return;
 			prRef = ref;
 			rest.splice(index, 1);
-			break;
-		}
+			return BREAK;
+		});
 	}
 	return { cwd, prRef, extraInstructions: rest.join(" ") };
 }
@@ -315,9 +316,9 @@ function getTextContentParts(content: unknown): string[] {
 	if (typeof content === "string") return [content];
 	if (!Array.isArray(content)) return [];
 	const parts: string[] = [];
-	for (const item of content) {
+	each(content, item => {
 		if (isRecord(item) && item.type === "text" && typeof item.text === "string") parts.push(item.text);
-	}
+	});
 	return parts;
 }
 
@@ -325,22 +326,73 @@ export function findRecentPrRefs(ctx: HookCommandContext, limit: number): Review
 	const refs: ReviewPrRef[] = [];
 	const seen = new Set<string>();
 	const entries = ctx.sessionManager.getBranch();
-	for (let index = entries.length - 1; index >= 0 && refs.length < limit; index--) {
-		const entry = entries[index];
-		if (entry?.type !== "message") continue;
-		const message = entry.message;
-		if (message.role !== "user" && message.role !== "assistant") continue;
-		const parts = getTextContentParts(message.content);
-		for (let partIndex = parts.length - 1; partIndex >= 0 && refs.length < limit; partIndex--) {
-			const partRefs = extractReviewPrRefsFromText(parts[partIndex]!);
-			for (let refIndex = partRefs.length - 1; refIndex >= 0 && refs.length < limit; refIndex--) {
-				const ref = partRefs[refIndex]!;
-				const key = `${ref.forge}:${ref.repo.toLowerCase()}#${ref.number}`;
-				if (seen.has(key)) continue;
-				seen.add(key);
-				refs.push(ref);
+	{
+		let cursor2 = entries.length - 1;
+		const spin3 = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0 && refs.length < limit)) return BREAK;
+			const entry = entries[index];
+			if (entry?.type !== "message") {
+				if (budget === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget - 1);
 			}
-		}
+			const message = entry.message;
+			if (message.role !== "user" && message.role !== "assistant") {
+				if (budget === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget - 1);
+			}
+			const parts = getTextContentParts(message.content);
+			{
+				let cursor3 = parts.length - 1;
+				const spin2 = (partIndex: number, budget2: number): Break | undefined => {
+					if (!(partIndex >= 0 && refs.length < limit)) return BREAK;
+					const partRefs = extractReviewPrRefsFromText(parts[partIndex]!);
+					{
+						let cursor4 = partRefs.length - 1;
+						const spin = (refIndex: number, budget3: number): Break | undefined => {
+							if (!(refIndex >= 0 && refs.length < limit)) return BREAK;
+							const ref = partRefs[refIndex]!;
+							const key = `${ref.forge}:${ref.repo.toLowerCase()}#${ref.number}`;
+							if (seen.has(key)) {
+								if (budget3 === 0) {
+									cursor4 = refIndex - 1;
+									return;
+								}
+								return spin(refIndex - 1, budget3 - 1);
+							}
+							seen.add(key);
+							refs.push(ref);
+
+							if (budget3 === 0) {
+								cursor4 = refIndex - 1;
+								return;
+							}
+							return spin(refIndex - 1, budget3 - 1);
+						};
+						unfold(() => spin(cursor4, 64));
+					}
+
+					if (budget2 === 0) {
+						cursor3 = partIndex - 1;
+						return;
+					}
+					return spin2(partIndex - 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor3, 64));
+			}
+
+			if (budget === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin3(index - 1, budget - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return refs;
 }

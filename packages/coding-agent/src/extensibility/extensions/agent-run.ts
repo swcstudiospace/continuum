@@ -46,6 +46,7 @@ import type {
 	ExtensionAgentSpec,
 	ExtensionAgentStarted,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session services `ctx.startAgent` needs beyond the job manager. */
 export interface ExtensionAgentAccess {
@@ -219,14 +220,14 @@ export async function startExtensionAgent(
 			progress.cost += usage?.cost?.total ?? 0;
 			if (!model && message.model) progress.resolvedModel = message.model;
 			let text = "";
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "toolCall") {
 					progress.toolCount += 1;
 					progress.currentTool = block.name;
 				} else if (block.type === "text") {
 					text += `${block.text}\n`;
 				}
-			}
+			});
 			const lines = text.split("\n").filter(line => line.trim());
 			if (lines.length > 0) progress.recentOutput = lines.slice(-RECENT_OUTPUT_LINES).reverse();
 		} else if (message.role === "toolResult") {
@@ -450,17 +451,17 @@ export async function startExtensionAgent(
 				isShutdown: () => isShutdownAbort(signal),
 				append: messages => {
 					const list: readonly ExtensionAgentMessage[] = Array.isArray(messages) ? messages : [messages];
-					for (const message of list) {
+					each(list, message => {
 						const role = (message as { role?: unknown } | null)?.role;
 						if (typeof role !== "string" || !Object.hasOwn(MESSAGE_ROLES, role)) {
 							throw new TypeError("append takes user, assistant and tool-result messages only.");
 						}
-					}
+					});
 					if (turnEnded) return;
-					for (const message of list) {
+					each(list, message => {
 						transcript.appendMessage(message);
 						fold(message);
-					}
+					});
 					publishProgress();
 				},
 				setActivity: text => {

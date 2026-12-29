@@ -1,6 +1,7 @@
 import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { decodeBase64ImageData, formatBytes, parseImageMetadata, SUPPORTED_IMAGE_MIME_TYPES } from "@oh-my-pi/pi-utils";
 import { convertImageToPng } from "./png-conversion";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MAX_IMAGE_INPUT_BYTES = 20 * 1024 * 1024;
 
@@ -88,38 +89,67 @@ const DECODE_PROBE_EDGE_PX = 1;
 function jpegStreamIsComplete(bytes: Uint8Array): boolean {
 	if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
 	let offset = 2;
-	while (offset < bytes.length) {
-		if (bytes[offset] !== 0xff) return false;
-		let markOffset = offset + 1;
-		while (markOffset < bytes.length && bytes[markOffset] === 0xff) markOffset++;
-		if (markOffset >= bytes.length) return false;
-		const marker = bytes[markOffset];
-		if (marker === 0xd9) return true;
-		offset = markOffset + 1;
-		if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-		if (marker === 0xd8) return false;
-		if (offset + 1 >= bytes.length) return false;
-		const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
-		if (segmentLength < 2) return false;
-		offset += segmentLength;
-		if (offset > bytes.length) return false;
-		if (marker === 0xda) {
-			// Entropy-coded data: 0xFF is stuffed as FF00, restart markers are
-			// standalone, and every other following byte opens the next segment.
-			while (true) {
-				const next = bytes.indexOf(0xff, offset);
-				if (next < 0) return false;
-				let scan = next + 1;
-				while (scan < bytes.length && bytes[scan] === 0xff) scan++;
-				if (scan >= bytes.length) return false;
-				const code = bytes[scan];
-				if (code === 0x00 || (code >= 0xd0 && code <= 0xd7)) {
-					offset = scan + 1;
-					continue;
-				}
-				offset = next;
-				break;
+	{
+		const spin4 = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(offset < bytes.length)) return BREAK;
+			if (bytes[offset] !== 0xff) return returning(false);
+			let markOffset = offset + 1;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(markOffset < bytes.length && bytes[markOffset] === 0xff)) return BREAK;
+					markOffset++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
 			}
+			if (markOffset >= bytes.length) return returning(false);
+			const marker = bytes[markOffset];
+			if (marker === 0xd9) return returning(true);
+			offset = markOffset + 1;
+			if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) return budget === 0 ? undefined : spin4(budget - 1);
+			if (marker === 0xd8) return returning(false);
+			if (offset + 1 >= bytes.length) return returning(false);
+			const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+			if (segmentLength < 2) return returning(false);
+			offset += segmentLength;
+			if (offset > bytes.length) return returning(false);
+			if (marker === 0xda) {
+				// Entropy-coded data: 0xFF is stuffed as FF00, restart markers are
+				// standalone, and every other following byte opens the next segment.
+				{
+					const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+						const next = bytes.indexOf(0xff, offset);
+						if (next < 0) return returning(false);
+						let scan = next + 1;
+						{
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(scan < bytes.length && bytes[scan] === 0xff)) return BREAK;
+								scan++;
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						if (scan >= bytes.length) return returning(false);
+						const code = bytes[scan];
+						if (code === 0x00 || (code >= 0xd0 && code <= 0xd7)) {
+							offset = scan + 1;
+							return budget3 === 0 ? undefined : spin3(budget3 - 1);
+						}
+						offset = next;
+						return BREAK;
+					};
+					{
+						const walked = unfold(() => spin3(64));
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
+				}
+			}
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return false;

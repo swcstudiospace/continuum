@@ -22,6 +22,16 @@ import { parseCommandArgs } from "../../utils/command-args";
 import { openPath } from "../../utils/open";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
 import { type ConfigScope, commandConsumed, parseNamedScopeArgs, parseSubcommand, usage } from "./parse";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface ParsedMcpAddArgs {
 	name?: string;
@@ -57,13 +67,13 @@ async function readMcpConfigEntries(runtime: SlashCommandRuntime): Promise<McpCo
 		["project", projectConfig?.mcpServers],
 		["user", userConfig.mcpServers],
 	] as const;
-	for (const [scope, servers] of scopes) {
-		for (const name in servers) {
-			if (entries.has(name)) continue;
-			const config = servers[name]!;
+	each(scopes, ([scope, servers]) => {
+		each(forInKeys(servers), name => {
+			if (entries.has(name)) return;
+			const config = servers![name]!;
 			entries.set(name, { name, config, scope, enabled: isMcpServerEnabled(name, config, overrideLists) });
-		}
-	}
+		});
+	});
 	return [...entries.values()];
 }
 
@@ -80,32 +90,43 @@ function parseMcpAddArgs(rest: string): ParsedMcpAddArgs | { error: string } {
 		parsed.name = tokens[0];
 		index = 1;
 	}
-	for (; index < tokens.length; index += 2) {
-		const arg = tokens[index]!;
-		const value = tokens[index + 1];
-		if (arg === "--") {
-			parsed.commandTokens = tokens.slice(index + 1);
-			break;
-		}
-		switch (arg) {
-			case "--scope":
-				if (value !== "project" && value !== "user") return { error: INVALID_SCOPE };
-				parsed.scope = value;
-				break;
-			case "--url":
-				if (!value) return { error: "Missing value for --url." };
-				parsed.url = value;
-				break;
-			case "--transport":
-				if (value !== "http" && value !== "sse") return { error: "Invalid --transport value. Use http or sse." };
-				parsed.transport = value;
-				break;
-			case "--token":
-				if (!value) return { error: "Missing value for --token." };
-				parsed.authToken = value;
-				break;
-			default:
-				return { error: `Unknown option: ${arg}` };
+	{
+		const spin = (budget: number): Returned<ParsedMcpAddArgs | { error: string }> | Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const arg = tokens[index]!;
+			const value = tokens[index + 1];
+			if (arg === "--") {
+				parsed.commandTokens = tokens.slice(index + 1);
+				return BREAK;
+			}
+			switch (arg) {
+				case "--scope":
+					if (value !== "project" && value !== "user") return returning({ error: INVALID_SCOPE });
+					parsed.scope = value;
+					break;
+				case "--url":
+					if (!value) return returning({ error: "Missing value for --url." });
+					parsed.url = value;
+					break;
+				case "--transport":
+					if (value !== "http" && value !== "sse")
+						return returning({ error: "Invalid --transport value. Use http or sse." });
+					parsed.transport = value;
+					break;
+				case "--token":
+					if (!value) return returning({ error: "Missing value for --token." });
+					parsed.authToken = value;
+					break;
+				default:
+					return returning({ error: `Unknown option: ${arg}` });
+			}
+
+			index += 2;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	const hasCommand = (parsed.commandTokens?.length ?? 0) > 0;
@@ -172,13 +193,13 @@ async function listFromServers(
 		return;
 	}
 	const lines: string[] = [];
-	for (const { name, config } of servers) {
+	await eachAsync(servers, async ({ name, config }) => {
 		try {
 			lines.push(...(await withPreparedMcpConnection(runtime, name, config, c => collect(name, c))));
 		} catch {
 			// unreachable server: skip silently
 		}
-	}
+	});
 	await runtime.output(lines.length > 0 ? lines.join("\n") : `No ${noun} available on connected servers.`);
 }
 

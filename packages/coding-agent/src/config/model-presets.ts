@@ -36,6 +36,7 @@ import {
 	type SessionModelPreset,
 } from "./model-settings";
 import type { Settings, SettingProvenance } from "./settings";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Preset names: a letter, then letters, digits, `-` or `_` (the model hub's role-name rule). */
 const PRESET_NAME_PATTERN = /^[a-zA-Z][\w-]*$/;
@@ -52,13 +53,16 @@ function parseModelPreset(raw: unknown): ModelPreset | string {
 	const roles = raw.modelRoles;
 	if (!isRecord(roles)) return "`modelRoles` is missing or not a mapping";
 	const modelRoles: Record<string, string | null> = {};
-	for (const role of Object.keys(roles)) {
-		const value = roles[role];
-		// `null` unsets the role for sessions on the preset, even where config assigns it.
-		if (value !== null && (typeof value !== "string" || value.trim() === "")) {
-			return `role \`${role}\` is not a model selector`;
-		}
-		modelRoles[role] = value;
+	{
+		const walked = first(Object.keys(roles), (role): Returned<ModelPreset | string> | undefined => {
+			const value = roles[role];
+			// `null` unsets the role for sessions on the preset, even where config assigns it.
+			if (value !== null && (typeof value !== "string" || value.trim() === "")) {
+				return returning(`role \`${role}\` is not a model selector`);
+			}
+			modelRoles[role] = value;
+		});
+		if (walked) return walked.value;
 	}
 	const level = raw.defaultThinkingLevel;
 	if (level === undefined) return { modelRoles };
@@ -220,12 +224,12 @@ function sessionModelPresetToSave(settings: Settings): ModelPreset {
 	if (current?.preset === undefined) {
 		// The effective roles; a role the session cleared stays `null`, so the preset unsets it over config too.
 		const modelRoles: Record<string, string | null> = {};
-		for (const [role, selector] of Object.entries(settings.getModelRoles())) {
+		each(Object.entries(settings.getModelRoles()), ([role, selector]) => {
 			if (selector) modelRoles[role] = selector;
-		}
-		for (const [role, value] of Object.entries(current?.roles ?? {})) {
+		});
+		each(Object.entries(current?.roles ?? {}), ([role, value]) => {
 			if (value === null) modelRoles[role] = null;
-		}
+		});
 		return { modelRoles, defaultThinkingLevel: cfgDefaultThinkingLevel.get(settings) };
 	}
 

@@ -33,6 +33,7 @@ import {
 	type BlobStoreStatus,
 } from "./protocol";
 import type { BlobPublication } from "./publication";
+import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Produces a lazy blob's bytes on demand; `null` when the source is gone. */
 export type LazyBlobFetcher = () => Promise<Uint8Array | null>;
@@ -182,8 +183,8 @@ export class BlobRegistry {
 			this.#recentFetches = parsed.recentFetches.slice(-BLOB_FETCH_EVENT_LIMIT);
 		}
 		const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-		for (const persisted of entries) {
-			if (!persisted.key || !persisted.token) continue;
+		each(entries, persisted => {
+			if (!persisted.key || !persisted.token) return;
 			this.#adopt(persisted.key, {
 				token: persisted.token,
 				mimeType: persisted.mimeType,
@@ -199,7 +200,7 @@ export class BlobRegistry {
 				successfulGets: persisted.gets ?? 0,
 				publication: persisted.publication,
 			});
-		}
+		});
 	}
 
 	#adopt(key: string, entry: StoredBlob): void {
@@ -221,9 +222,9 @@ export class BlobRegistry {
 
 	#serializeIndex(): string {
 		const entries: PersistedEntry[] = [];
-		for (const [key, token] of this.#tokenByKey) {
+		each(this.#tokenByKey, ([key, token]) => {
 			const entry = this.#entries.get(token);
-			if (!entry) continue;
+			if (!entry) return;
 			entries.push({
 				key,
 				token: entry.token,
@@ -236,7 +237,7 @@ export class BlobRegistry {
 				...(entry.successfulGets > 0 ? { gets: entry.successfulGets } : {}),
 				...(entry.publication ? { publication: entry.publication } : {}),
 			});
-		}
+		});
 		return JSON.stringify({
 			version: 2,
 			entries,
@@ -318,11 +319,11 @@ export class BlobRegistry {
 		if (!force && now - this.#lastSweep < SWEEP_INTERVAL_MS) return;
 		this.#lastSweep = now;
 		let dropped = 0;
-		for (const entry of this.#entries.values()) {
-			if (!this.#expired(entry)) continue;
+		each(this.#entries.values(), entry => {
+			if (!this.#expired(entry)) return;
 			this.#drop(entry);
 			dropped++;
-		}
+		});
 		if (dropped > 0) this.#scheduleSave();
 	}
 
@@ -465,18 +466,22 @@ export class BlobRegistry {
 	}
 
 	#evictFor(incoming: number): void {
-		while (this.#residentBytes + incoming > this.#maxBytes) {
-			let oldest: StoredBlob | undefined;
-			for (const entry of this.#entries.values()) {
-				if (entry.bytes && (!oldest || entry.lastServe < oldest.lastServe)) oldest = entry;
-			}
-			if (!oldest?.bytes) return;
-			this.#residentBytes -= oldest.bytes.byteLength;
-			oldest.bytes = undefined;
-			// Lazy blobs re-render on the next fetch; disk-backed blobs re-read.
-			// Only memory-mode eager blobs are gone for good (their session
-			// re-registers the bytes on the next decorated request).
-			if (!oldest.fetcher && !oldest.sha) this.#drop(oldest);
+		{
+			const walked = unfold(() => {
+				if (!(this.#residentBytes + incoming > this.#maxBytes)) return BREAK;
+				let oldest: StoredBlob | undefined;
+				each(this.#entries.values(), entry => {
+					if (entry.bytes && (!oldest || entry.lastServe < oldest.lastServe)) oldest = entry;
+				});
+				if (!oldest?.bytes) return returning(undefined);
+				this.#residentBytes -= oldest.bytes.byteLength;
+				oldest.bytes = undefined;
+				// Lazy blobs re-render on the next fetch; disk-backed blobs re-read.
+				// Only memory-mode eager blobs are gone for good (their session
+				// re-registers the bytes on the next decorated request).
+				if (!oldest.fetcher && !oldest.sha) this.#drop(oldest);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -487,19 +492,19 @@ export class BlobRegistry {
 		let lazyBlobs = 0;
 		let diskBytes = 0;
 		const diskShas = new Set<string>();
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			if (entry.lazy) lazyBlobs++;
 			else eagerBlobs++;
 			if (entry.sha) diskShas.add(entry.sha);
-		}
+		});
 		if (this.#persist) {
-			for (const sha of diskShas) {
+			each(diskShas, sha => {
 				try {
-					diskBytes += fs.statSync(path.join(this.#persist.blobsDir, sha)).size;
+					diskBytes += fs.statSync(path.join(this.#persist!.blobsDir, sha)).size;
 				} catch {
 					// A concurrently collected session blob contributes no disk bytes.
 				}
-			}
+			});
 		}
 		const metrics: BlobBrokerMetrics = {
 			activeBlobs: this.#entries.size,
@@ -529,15 +534,15 @@ export class BlobRegistry {
 		const expiredOnly = request.expiredOnly === true || (!request.all && request.before === undefined);
 		let purgedBlobs = 0;
 		let reclaimedBytes = 0;
-		for (const entry of Array.from(this.#entries.values())) {
-			if (expiredOnly && !this.#expired(entry)) continue;
-			if (request.before !== undefined && entry.touchedAt >= request.before) continue;
+		each(Array.from(this.#entries.values()), entry => {
+			if (expiredOnly && !this.#expired(entry)) return;
+			if (request.before !== undefined && entry.touchedAt >= request.before) return;
 			if (entry.publication) publications.push(entry.publication);
-			if (apply && !canRemove(entry.publication)) continue;
+			if (apply && !canRemove(entry.publication)) return;
 			purgedBlobs++;
 			reclaimedBytes += entry.bytes?.byteLength ?? (entry.sha ? entry.bytesCount : 0);
 			if (apply) this.#drop(entry);
-		}
+		});
 		if (apply && purgedBlobs > 0) this.#scheduleSave();
 		return {
 			applied: apply,

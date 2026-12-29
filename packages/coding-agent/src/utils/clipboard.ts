@@ -11,6 +11,7 @@ import { activeTerminalDriver, writeTerminalSequence } from "@oh-my-pi/pi-tui/dr
 import { isWsl } from "@oh-my-pi/pi-utils";
 import * as logger from "@oh-my-pi/pi-utils/logger";
 import { SUPPORTED_IMAGE_MIME_TYPES } from "@oh-my-pi/pi-utils/mime";
+import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type SpawnCaptureOptions = { input?: string; timeoutMs?: number };
 
@@ -135,18 +136,29 @@ function copyThroughTerminal(
 	let osc = `\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`;
 	if (options?.html !== undefined || options?.richText !== undefined) {
 		osc += "\x1b]5522;type=write\x07";
-		for (const [mime, data] of [
-			["text/plain", text],
-			["text/html", options?.html],
-			[OMP_RICHTEXT_MIME, options?.richText],
-		] as const) {
-			if (data === undefined) continue;
-			const head = `\x1b]5522;type=wdata:mime=${Buffer.from(mime).toString("base64")};`;
-			const bytes = Buffer.from(data);
-			for (let at = 0; at < bytes.length; at += OSC5522_CHUNK) {
-				osc += `${head}${bytes.subarray(at, at + OSC5522_CHUNK).toString("base64")}\x07`;
-			}
-		}
+		each(
+			[
+				["text/plain", text],
+				["text/html", options?.html],
+				[OMP_RICHTEXT_MIME, options?.richText],
+			] as const,
+			([mime, data]) => {
+				if (data === undefined) return;
+				const head = `\x1b]5522;type=wdata:mime=${Buffer.from(mime).toString("base64")};`;
+				const bytes = Buffer.from(data);
+				{
+					let at = 0;
+					const spin = (budget: number): Break | undefined => {
+						if (!(at < bytes.length)) return BREAK;
+						osc += `${head}${bytes.subarray(at, at + OSC5522_CHUNK).toString("base64")}\x07`;
+
+						at += OSC5522_CHUNK;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
+			},
+		);
 		osc += "\x1b]5522;type=wdata\x07";
 	}
 	const driver = options?.passthrough ? activeTerminalDriver() : null;
@@ -316,10 +328,16 @@ export async function readImageFromClipboard(): Promise<ClipboardImage | null> {
 			// A compositor without data-control can still serve a focused wl-paste surface.
 			try {
 				const offered = new Set((await spawnCapture(["wl-paste", "--list-types"])).split(/\r?\n/));
-				for (const mimeType of SUPPORTED_IMAGE_MIME_TYPES) {
-					if (!offered.has(mimeType)) continue;
-					const data = await spawnCapture(["wl-paste", "--type", mimeType], { encoding: "bytes" });
-					if (data.byteLength > 0) return { data, mimeType };
+				{
+					const walked = await firstAsync(
+						SUPPORTED_IMAGE_MIME_TYPES,
+						async (mimeType): Promise<Returned<ClipboardImage | null> | undefined> => {
+							if (!offered.has(mimeType)) return;
+							const data = await spawnCapture(["wl-paste", "--type", mimeType], { encoding: "bytes" });
+							if (data.byteLength > 0) return returning({ data, mimeType });
+						},
+					);
+					if (walked) return walked.value;
 				}
 			} catch {
 				// Smart paste can still use the text selection.

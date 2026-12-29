@@ -1,5 +1,6 @@
 import type { ReviewDiffFile, ReviewDiffRow } from "../annotate/annotation-types";
 import { parseGitDiffSectionPaths } from "../../../../utils/git-diff-paths";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ExcludedReviewFile {
 	path: string;
@@ -52,7 +53,9 @@ interface ParsedRows {
 
 function splitFileDiffs(rawDiff: string): string[] {
 	const starts: number[] = [];
-	for (const match of rawDiff.matchAll(/^diff --git /gm)) starts.push(match.index!);
+	each(rawDiff.matchAll(/^diff --git /gm), match => {
+		starts.push(match.index!);
+	});
 	return starts.map((start, index) => {
 		const end = starts[index + 1] ?? rawDiff.length;
 		const fileDiff = rawDiff.slice(start, end);
@@ -67,38 +70,38 @@ function parseRows(lines: readonly string[]): ParsedRows {
 	let oldLine = 0;
 	let newLine = 0;
 	let hunkHeader: string | undefined;
-	for (const raw of lines) {
+	each(lines, raw => {
 		const hunk = HUNK_HEADER_PATTERN.exec(raw);
 		if (hunk !== null) {
 			oldLine = Number.parseInt(hunk[1]!, 10);
 			newLine = Number.parseInt(hunk[2]!, 10);
 			hunkHeader = raw;
 			rows.push({ kind: "hunk", raw, hunkHeader: raw });
-			continue;
+			return;
 		}
-		if (hunkHeader === undefined) continue;
+		if (hunkHeader === undefined) return;
 		if (raw === "\\ No newline at end of file") {
 			rows.push({ kind: "no-newline", raw, hunkHeader });
-			continue;
+			return;
 		}
 		if (raw.startsWith("+")) {
 			rows.push({ kind: "added", raw, content: raw.slice(1), newLine, hunkHeader });
 			newLine++;
 			linesAdded++;
-			continue;
+			return;
 		}
 		if (raw.startsWith("-")) {
 			rows.push({ kind: "removed", raw, content: raw.slice(1), oldLine, hunkHeader });
 			oldLine++;
 			linesRemoved++;
-			continue;
+			return;
 		}
 		if (raw.startsWith(" ")) {
 			rows.push({ kind: "context", raw, content: raw.slice(1), oldLine, newLine, hunkHeader });
 			oldLine++;
 			newLine++;
 		}
-	}
+	});
 	return { rows, linesAdded, linesRemoved };
 }
 
@@ -111,11 +114,11 @@ export function parseReviewDiffSnapshot(rawDiff: string): ReviewDiffSnapshot {
 	let totalRemoved = 0;
 	let diffIndex = 0;
 
-	for (const rawFileDiff of splitFileDiffs(rawDiff)) {
+	each(splitFileDiffs(rawDiff), rawFileDiff => {
 		diffIndex++;
 		const { oldPath, newPath } = parseGitDiffSectionPaths(rawFileDiff, { normalizeCrlf: true });
 		const path = newPath ?? oldPath;
-		if (path === undefined) continue;
+		if (path === undefined) return;
 		const lines = rawFileDiff.split(/\r?\n/);
 		const parsed = parseRows(lines);
 		const exclusionReason = EXCLUDED_PATTERNS.find(entry => entry.pattern.test(path))?.reason;
@@ -126,7 +129,7 @@ export function parseReviewDiffSnapshot(rawDiff: string): ReviewDiffSnapshot {
 				linesAdded: parsed.linesAdded,
 				linesRemoved: parsed.linesRemoved,
 			});
-			continue;
+			return;
 		}
 		const occurrence = (occurrences.get(path) ?? 0) + 1;
 		occurrences.set(path, occurrence);
@@ -144,7 +147,7 @@ export function parseReviewDiffSnapshot(rawDiff: string): ReviewDiffSnapshot {
 		});
 		totalAdded += parsed.linesAdded;
 		totalRemoved += parsed.linesRemoved;
-	}
+	});
 	return { files, excluded, totalAdded, totalRemoved };
 }
 
@@ -161,7 +164,7 @@ export function getRecommendedReviewAgentCount(snapshot: ReviewDiffSnapshot): nu
 /** Returns content rows only, preserving the patch's original row ordering. */
 export function getReviewDiffPreview(rawDiff: string, maxLines: number): string {
 	const content: string[] = [];
-	for (const line of rawDiff.split("\n")) {
+	first(rawDiff.split("\n"), line => {
 		if (
 			line.startsWith("diff --git") ||
 			line.startsWith("index ") ||
@@ -169,9 +172,9 @@ export function getReviewDiffPreview(rawDiff: string, maxLines: number): string 
 			line.startsWith("+++") ||
 			line.startsWith("@@")
 		)
-			continue;
+			return;
 		content.push(line);
-		if (content.length >= maxLines) break;
-	}
+		if (content.length >= maxLines) return BREAK;
+	});
 	return content.join("\n");
 }

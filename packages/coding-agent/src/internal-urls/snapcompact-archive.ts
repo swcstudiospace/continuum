@@ -9,6 +9,8 @@ import { getReadableCompactionEntry } from "../session/session-context";
 import type { CompactionEntry, SessionEntry } from "../session/session-entries";
 import type { ToolSession } from "../tools";
 import { ownedSessionJournal } from "../tools/context-notes";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SnapcompactArchiveSpan {
 	/** The caller's live branch as its model reads it, pruning applied; owned by its session manager: never mutate it. */
@@ -38,8 +40,22 @@ export function snapcompactArchiveSpan(session: ToolSession): SnapcompactArchive
 	const index = branch.lastIndexOf(compaction);
 	if (index <= start) return undefined;
 	// A kept entry outside this stretch belongs to another window or branch.
-	for (let end = index - 1; end >= start; end--) {
-		if (branch[end].id === compaction.firstKeptEntryId) return { branch, start, end, compaction };
+	{
+		let cursor = index - 1;
+		const spin = (end: number, budget: number): Returned<SnapcompactArchiveSpan | undefined> | Break | undefined => {
+			if (!(end >= start)) return BREAK;
+			if (branch[end].id === compaction.firstKeptEntryId) return returning({ branch, start, end, compaction });
+
+			if (budget === 0) {
+				cursor = end - 1;
+				return;
+			}
+			return spin(end - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -53,22 +69,40 @@ export function* snapcompactArchiveItems({
 	{ entryId: string; call: ToolCall } | { entryId: string; result: ToolResultMessage }
 > {
 	const hiddenCalls = new Set<string>();
-	for (let i = start; i < end; i++) {
-		const entry = branch[i];
-		if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.collapsedAt !== undefined) {
-			hiddenCalls.add(entry.message.toolCallId);
-		}
-	}
-	for (let i = start; i < end; i++) {
-		const entry = branch[i];
-		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role === "assistant" && !message.retryRecovery) {
-			for (const block of message.content) {
-				if (block.type === "toolCall" && !hiddenCalls.has(block.id)) yield { entryId: entry.id, call: block };
+	{
+		let cursor2 = start;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const entry = branch[i];
+			if (
+				entry.type === "message" &&
+				entry.message.role === "toolResult" &&
+				entry.message.collapsedAt !== undefined
+			) {
+				hiddenCalls.add(entry.message.toolCallId);
 			}
-		} else if (message.role === "toolResult" && message.collapsedAt === undefined) {
-			yield { entryId: entry.id, result: message };
-		}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
+	yield* flatMapLazy(
+		branch,
+		(entry, i): Array<{ entryId: string; call: ToolCall } | { entryId: string; result: ToolResultMessage }> => {
+			if (i < start || i >= end || entry.type !== "message") return [];
+			const message = entry.message;
+			if (message.role === "assistant" && !message.retryRecovery) {
+				return message.content.flatMap(block =>
+					block.type === "toolCall" && !hiddenCalls.has(block.id) ? [{ entryId: entry.id, call: block }] : [],
+				);
+			}
+			return message.role === "toolResult" && message.collapsedAt === undefined
+				? [{ entryId: entry.id, result: message }]
+				: [];
+		},
+	);
 }

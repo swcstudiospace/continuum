@@ -1,4 +1,5 @@
 import type { Tool } from "@oh-my-pi/pi-ai";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Every {@link Tool} field and nothing else: `satisfies` stops compiling when `Tool` gains or drops a field, so a
@@ -25,7 +26,9 @@ const TOOL_DECLARATION_KEYS = Object.keys({
 export function declaredTools(tools: readonly Tool[] | undefined): Tool[] | undefined {
 	return tools?.map(tool => {
 		const declared: Partial<Record<keyof Tool, unknown>> = {};
-		for (const key of TOOL_DECLARATION_KEYS) declared[key] = tool[key];
+		each(TOOL_DECLARATION_KEYS, key => {
+			declared[key] = tool[key];
+		});
 		return declared as Tool;
 	});
 }

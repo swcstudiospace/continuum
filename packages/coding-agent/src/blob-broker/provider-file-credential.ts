@@ -1,4 +1,5 @@
 import type { AuthStorage, Model } from "@oh-my-pi/pi-ai";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Resolve the current account credential for a model without retaining it. */
 export type ProviderFileCredentialResolver = (model: Model) => Promise<string | undefined>;
@@ -23,9 +24,17 @@ export async function resolveProviderFileCredential(
 	const key = await registry.getApiKey(model, sessionId);
 	const scope = FILE_UPLOAD_SCOPES[model.provider];
 	if (!key || !scope) return key;
-	for (const { credential } of registry.authStorage.credentials.list(model.provider)) {
-		if (credential.type !== "oauth" || credential.access !== key) continue;
-		return credential.scope === undefined || credential.scope.split(" ").includes(scope) ? key : undefined;
+	{
+		const walked = first(
+			registry.authStorage.credentials.list(model.provider),
+			({ credential }): Returned<string | undefined> | undefined => {
+				if (credential.type !== "oauth" || credential.access !== key) return;
+				return returning(
+					credential.scope === undefined || credential.scope.split(" ").includes(scope) ? key : undefined,
+				);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return key;
 }

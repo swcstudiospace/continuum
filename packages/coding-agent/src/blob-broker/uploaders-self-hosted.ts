@@ -18,6 +18,7 @@ import {
 	requireCredential,
 	requireOption,
 } from "./uploader-runtime";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 /** Default bound on one FTP/FTPS curl upload; a stalled server must not block publication forever. */
@@ -95,12 +96,12 @@ function pathParts(value: string | undefined): string[] {
 	if (!value) return [];
 	const parts = value.replaceAll("\\", "/").split("/");
 	const result: string[] = [];
-	for (const part of parts) {
-		if (!part || part === ".") continue;
+	each(parts, part => {
+		if (!part || part === ".") return;
 		if (part === ".." || part.includes("\0"))
 			throw new Error("Destination paths cannot contain parent traversal or NUL bytes");
 		result.push(part);
-	}
+	});
 	return result;
 }
 

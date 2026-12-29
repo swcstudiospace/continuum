@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Quote one argument for use in a POSIX shell command. */
 export function quotePosixArgument(value: string): string {
@@ -20,7 +21,7 @@ function quotePosixArgumentAsciiSafe(value: string): string {
 	const pieces: string[] = [];
 	let asciiRun = "";
 	let utf8Run = "";
-	for (const character of value) {
+	each(value, character => {
 		if (character.charCodeAt(0) <= 0x7f) {
 			if (utf8Run) {
 				pieces.push(quotePosixUtf8Run(utf8Run));
@@ -34,7 +35,7 @@ function quotePosixArgumentAsciiSafe(value: string): string {
 			}
 			utf8Run += character;
 		}
-	}
+	});
 	if (asciiRun) pieces.push(quotePosixArgument(asciiRun));
 	if (utf8Run) pieces.push(quotePosixUtf8Run(utf8Run));
 	return pieces.join("") || quotePosixArgument("");

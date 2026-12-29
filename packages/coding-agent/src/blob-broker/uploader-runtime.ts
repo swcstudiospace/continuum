@@ -1,6 +1,7 @@
 import { getSafeProjectCwd } from "@oh-my-pi/pi-utils";
 import type { BlobDestinationId } from "./destinations";
 import type { BlobPublication, BlobUploadRequest, RemoteDeleteAction } from "./publication";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Non-secret value accepted by a destination option record. */
 export type DestinationOptionValue = string | number | boolean;
@@ -37,10 +38,10 @@ export interface DestinationProcessContext {
 export function destinationSpawnContext(context: DestinationProcessContext | undefined): DestinationProcessContext {
 	if (context) return context;
 	const env: Record<string, string> = {};
-	for (const name in Bun.env) {
+	each(forInKeys(Bun.env), name => {
 		const value = Bun.env[name];
 		if (value !== undefined) env[name] = value;
-	}
+	});
 	return { env, cwd: getSafeProjectCwd() };
 }
 
@@ -132,7 +133,9 @@ export function multipartFile(
 	fields: Readonly<Record<string, string>> = {},
 ): FormData {
 	const form = new FormData();
-	for (const key in fields) form.append(key, fields[key]);
+	each(forInKeys(fields), key => {
+		form.append(key, fields[key]);
+	});
 	const file = new File([request.bytes], fileNameFor(request), { type: request.mimeType });
 	form.append(fieldName, file);
 	return form;

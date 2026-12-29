@@ -2,6 +2,7 @@ import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
 import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
 import type { AuthStorage, OAuthAccountIdentity } from "../../session/auth-storage";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Codex's orgName is the login-time plan, not a workspace name. */
 export function codexUsagePlan(report: UsageReport): string | undefined {
@@ -19,9 +20,12 @@ export function usageReportIdentity(report: UsageReport): OAuthAccountIdentity {
 		return typeof value === "string" && value.length > 0 ? value : undefined;
 	};
 	const firstScoped = (key: "accountId" | "projectId" | "orgId"): string | undefined => {
-		for (const limit of report.limits) {
-			const value = limit.scope[key];
-			if (value) return value;
+		{
+			const walked = first(report.limits, (limit): Returned<string | undefined> | undefined => {
+				const value = limit.scope[key];
+				if (value) return returning(value);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	};

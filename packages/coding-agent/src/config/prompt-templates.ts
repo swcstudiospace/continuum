@@ -11,6 +11,7 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { jtdToTypeScript } from "../tools/jtd-to-typescript";
 import { parseCommandArgs, substituteArgs } from "../utils/command-args";
+import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Represents a prompt template loaded from a markdown file
@@ -81,12 +82,13 @@ export function renderArgTemplate(content: string, args: string[], name: string)
 			name,
 			*substituteText(literal) {
 				let cursor = 0;
-				for (const match of literal.matchAll(SHELL_ARG_PLACEHOLDERS)) {
+				yield* Array.from(literal.matchAll(SHELL_ARG_PLACEHOLDERS)).flatMap(match => {
 					const start = match.index;
-					if (start > cursor) yield literal.slice(cursor, start);
-					yield { value: substituteArgs(match[0], args) };
+					const substituted = { value: substituteArgs(match[0], args) };
+					const parts = start > cursor ? [literal.slice(cursor, start), substituted] : [substituted];
 					cursor = start + match[0].length;
-				}
+					return parts;
+				});
 				if (cursor < literal.length) yield literal.slice(cursor);
 			},
 		},
@@ -113,21 +115,21 @@ async function loadTemplatesFromDir(
 	const templates: PromptTemplate[] = [];
 	try {
 		const glob = new Bun.Glob("**/*");
-		const entries = [];
-		for await (const entry of glob.scan({ cwd: dir, absolute: false, onlyFiles: false })) {
+		const entries: string[] = [];
+		await forAwait(glob.scan({ cwd: dir, absolute: false, onlyFiles: false }), async entry => {
 			entries.push(entry);
-		}
+		});
 
 		// Group by path depth to process directories before deeply nested files
 		entries.sort((a, b) => a.split("/").length - b.split("/").length);
 
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const fullPath = path.join(dir, entry);
 			const file = Bun.file(fullPath);
 
 			try {
 				const stat = await file.exists();
-				if (!stat) continue;
+				if (!stat) return;
 
 				if (entry.endsWith(".md")) {
 					const rawContent = await file.text();
@@ -159,7 +161,7 @@ async function loadTemplatesFromDir(
 			} catch (error) {
 				logger.warn("Failed to load prompt template", { path: fullPath, error: String(error) });
 			}
-		}
+		});
 	} catch (error) {
 		if (!fs.existsSync(dir)) {
 			return [];

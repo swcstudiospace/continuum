@@ -5,6 +5,8 @@
  */
 
 /** Yielded by work before a step known to run long: that step then starts a fresh slice. */
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+
 export const END_SLICE = Symbol("sliced-work.endSlice");
 
 /** Work run in slices: yields `undefined` where it may pause, {@link END_SLICE} where it must. */
@@ -23,11 +25,20 @@ export const WORK_SLICE_MS = 8;
  */
 function runSlice(work: SlicedWork): boolean {
 	const start = performance.now();
-	do {
-		const step = work.next();
-		if (step.done) return true;
-		if (step.value === END_SLICE) return false;
-	} while (performance.now() - start < WORK_SLICE_MS);
+	{
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			const step = work.next();
+			if (step.done) return returning(true);
+			if (step.value === END_SLICE) return returning(false);
+
+			if (!(performance.now() - start < WORK_SLICE_MS)) return BREAK;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return false;
 }
 
@@ -42,16 +53,23 @@ export function runSlicedWork(work: SlicedWork): Promise<void> | undefined {
 
 /** The slices of {@link runSlicedWork} after the first, each behind a macrotask. */
 async function finishSlicedWork(work: SlicedWork): Promise<void> {
-	do {
+	await unfoldAsync(async () => {
 		await yieldMacrotask();
-	} while (!runSlice(work));
+
+		if (runSlice(work)) return BREAK;
+	});
 }
 
 /** Runs `work` to its end at once, ignoring its pause points; returns its result. */
 export function drainWork<T>(work: Iterator<void | typeof END_SLICE, T>): T {
-	for (;;) {
-		const step = work.next();
-		if (step.done) return step.value;
+	{
+		const spin2 = (budget2: number): Returned<T> | undefined => {
+			const step = work.next();
+			if (step.done) return returning(step.value);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 

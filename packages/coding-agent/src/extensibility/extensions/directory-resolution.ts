@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { hasFsCode, isEacces, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Selected extension files and whether a manifest suppresses convention fallback. */
 export interface ExtensionDirectoryResolution {
@@ -34,13 +35,16 @@ export function findExtensionDirectoryIndex(
 	indexNames: readonly string[],
 	options: { throwUnexpectedStatErrors?: boolean } = {},
 ): string | null {
-	for (const name of indexNames) {
-		const candidate = path.join(dir, name);
-		try {
-			if (fs.statSync(candidate).isFile()) return candidate;
-		} catch (error) {
-			if (options.throwUnexpectedStatErrors && !isUnavailable(error)) throw error;
-		}
+	{
+		const walked = first(indexNames, (name): Returned<string | null> | undefined => {
+			const candidate = path.join(dir, name);
+			try {
+				if (fs.statSync(candidate).isFile()) return returning(candidate);
+			} catch (error) {
+				if (options.throwUnexpectedStatErrors && !isUnavailable(error)) throw error;
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -73,15 +77,15 @@ function readDeclaredManifestEntries(
 	}
 
 	const files: string[] = [];
-	for (const entry of entries) {
-		if (typeof entry !== "string") continue;
+	each(entries, entry => {
+		if (typeof entry !== "string") return;
 		const candidate = path.resolve(dir, entry);
 		let stats: fs.Stats;
 		try {
 			stats = fs.statSync(candidate);
 		} catch (error) {
 			if (options.throwUnexpectedStatErrors && !isUnavailable(error)) throw error;
-			continue;
+			return;
 		}
 		if (stats.isDirectory()) {
 			const index = findExtensionDirectoryIndex(candidate, options.indexNames, options);
@@ -90,7 +94,7 @@ function readDeclaredManifestEntries(
 			// Manifest paths are explicit, so they are not restricted by scan suffix policy.
 			files.push(candidate);
 		}
-	}
+	});
 	return { declared: true, files };
 }
 
@@ -119,7 +123,7 @@ export function resolveExtensionDirectory(
 	if (options.sortChildren) children.sort();
 
 	const files: string[] = [];
-	for (const child of children) {
+	each(children, child => {
 		const childPath = path.join(dir, child);
 		let stats: fs.Stats;
 		try {
@@ -127,19 +131,19 @@ export function resolveExtensionDirectory(
 			stats = fs.statSync(childPath);
 		} catch (error) {
 			if (options.throwUnexpectedStatErrors && !isUnavailable(error)) throw error;
-			continue;
+			return;
 		}
 		if (stats.isDirectory()) {
 			const childManifest = readDeclaredManifestEntries(childPath, options);
 			if (childManifest.declared) {
 				files.push(...childManifest.files);
-				continue;
+				return;
 			}
 			const index = findExtensionDirectoryIndex(childPath, options.indexNames, options);
 			if (index) files.push(index);
 		} else if (options.isScanFile(child)) {
 			files.push(childPath);
 		}
-	}
+	});
 	return { declared: false, files };
 }

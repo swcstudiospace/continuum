@@ -2,6 +2,8 @@
 // Type-Safe Key Identifiers
 // =============================================================================
 
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 type Letter =
 	| "a"
 	| "b"
@@ -165,16 +167,23 @@ function modifierAt(key: string, offset: number, modifier: string): number {
 export function canonicalKeyId(key: string): string {
 	const modifiers = new Set<ModifierName>();
 	let offset = 0;
-	for (let found = true; found;) {
-		found = false;
-		for (const modifier of MODIFIER_ORDER) {
-			const length = modifierAt(key, offset, modifier);
-			if (length === 0) continue;
-			modifiers.add(modifier);
-			offset += length;
-			found = true;
-			break;
-		}
+	{
+		let found = true;
+		const spin = (budget: number): Break | undefined => {
+			if (!found) return BREAK;
+			found = false;
+			first(MODIFIER_ORDER, modifier => {
+				const length = modifierAt(key, offset, modifier);
+				if (length === 0) return;
+				modifiers.add(modifier);
+				offset += length;
+				found = true;
+				return BREAK;
+			});
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const raw = key.slice(offset);
 	const lower = raw.toLowerCase();
@@ -182,6 +191,8 @@ export function canonicalKeyId(key: string): string {
 	if (/^[A-Z]$/.test(raw)) modifiers.add("shift");
 	if (modifiers.size === 1 && modifiers.has("shift") && SHIFTED_SYMBOLS.has(base)) return base;
 	let id = "";
-	for (const modifier of MODIFIER_ORDER) if (modifiers.has(modifier)) id += `${modifier}+`;
+	each(MODIFIER_ORDER, modifier => {
+		if (modifiers.has(modifier)) id += `${modifier}+`;
+	});
 	return id + base;
 }

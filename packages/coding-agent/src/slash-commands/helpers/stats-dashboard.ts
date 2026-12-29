@@ -1,6 +1,7 @@
 import type { StatsJudgeProvider } from "@oh-my-pi/omp-stats";
 import { openTernPage } from "../../tools/browser/tern/user-page";
 import * as openUtils from "../../utils/open";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const DEFAULT_STATS_DASHBOARD_PORT = 3847;
 
@@ -37,33 +38,53 @@ export function parseStatsDashboardArgs(args: string): StatsDashboardArgs | { er
 	let port = DEFAULT_STATS_DASHBOARD_PORT;
 	let host = "127.0.0.1";
 
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i];
-		if (token === "--port" || token === "-p") {
-			const parsed = parsePort(tokens[++i]);
-			if (typeof parsed === "string") return { error: parsed };
-			port = parsed;
-			continue;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<StatsDashboardArgs | { error: string }> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i];
+			if (token === "--port" || token === "-p") {
+				const parsed = parsePort(tokens[++i]);
+				if (typeof parsed === "string") return returning({ error: parsed });
+				port = parsed;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (token.startsWith("--port=")) {
+				const parsed = parsePort(token.slice("--port=".length));
+				if (typeof parsed === "string") return returning({ error: parsed });
+				port = parsed;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (token === "--host") {
+				const value = tokens[++i];
+				if (!value) return returning({ error: `Missing host. ${STATS_DASHBOARD_USAGE}` });
+				host = value;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (token.startsWith("--host=")) {
+				const value = token.slice("--host=".length);
+				if (!value) return returning({ error: `Missing host. ${STATS_DASHBOARD_USAGE}` });
+				host = value;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			return returning({ error: `Unknown option: ${token}. ${STATS_DASHBOARD_USAGE}` });
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (token.startsWith("--port=")) {
-			const parsed = parsePort(token.slice("--port=".length));
-			if (typeof parsed === "string") return { error: parsed };
-			port = parsed;
-			continue;
-		}
-		if (token === "--host") {
-			const value = tokens[++i];
-			if (!value) return { error: `Missing host. ${STATS_DASHBOARD_USAGE}` };
-			host = value;
-			continue;
-		}
-		if (token.startsWith("--host=")) {
-			const value = token.slice("--host=".length);
-			if (!value) return { error: `Missing host. ${STATS_DASHBOARD_USAGE}` };
-			host = value;
-			continue;
-		}
-		return { error: `Unknown option: ${token}. ${STATS_DASHBOARD_USAGE}` };
 	}
 
 	return { port, host };

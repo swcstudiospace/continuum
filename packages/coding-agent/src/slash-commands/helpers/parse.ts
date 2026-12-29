@@ -1,5 +1,6 @@
 import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ParsedSubcommand {
 	verb: string;
@@ -85,15 +86,24 @@ export function parseNamedScopeArgs(tokens: string[]): NamedScopeArgs {
 		name = tokens[0];
 		i = 1;
 	}
-	while (i < tokens.length) {
-		const token = tokens[i]!;
-		if (token !== "--scope") return { scope, error: `Unknown option: ${token}` };
-		const value = tokens[i + 1];
-		if (!value || (value !== "project" && value !== "user")) {
-			return { scope, error: "Invalid --scope value. Use project or user." };
+	{
+		const spin = (budget: number): Returned<NamedScopeArgs> | Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i]!;
+			if (token !== "--scope") return returning({ scope, error: `Unknown option: ${token}` });
+			const value = tokens[i + 1];
+			if (!value || (value !== "project" && value !== "user")) {
+				return returning({ scope, error: "Invalid --scope value. Use project or user." });
+			}
+			scope = value;
+			i += 2;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		scope = value;
-		i += 2;
 	}
 	return { name, scope };
 }

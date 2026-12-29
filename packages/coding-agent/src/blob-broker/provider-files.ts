@@ -15,6 +15,7 @@ import type { ProviderFileCredentialResolver } from "./provider-file-credential"
 import { createAnthropicFileClient } from "./provider-files-anthropic";
 import { createGeminiProviderFileClient } from "./provider-files-gemini";
 import { createOpenAIFileClient } from "./provider-files-openai";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Select a provider-native file client for a model and resolved credential. */
 export type ProviderFileClientFactory = (model: Model, credential: string) => ProviderFileClient | null;
@@ -114,9 +115,9 @@ export class ProviderFileManager {
 
 		const referenceByBlock = new Map<ImageContent, ImageContent["providerFile"]>();
 		const groups = new Map<string, { bytes: Uint8Array | undefined; blocks: ImageContent[] }>();
-		for (const block of candidates) {
+		each(candidates, block => {
 			const digest = blockFileHash(block);
-			if (!digest) continue;
+			if (!digest) return;
 			const group = groups.get(digest.hash);
 			if (group) {
 				group.blocks.push(block);
@@ -124,7 +125,7 @@ export class ProviderFileManager {
 			} else {
 				groups.set(digest.hash, { bytes: digest.bytes, blocks: [block] });
 			}
-		}
+		});
 
 		await Promise.all(
 			[...groups].map(async ([hash, group]) => {
@@ -138,7 +139,9 @@ export class ProviderFileManager {
 						group.blocks[0].mimeType,
 					);
 					const reference = toProviderFileReference(handle);
-					for (const block of group.blocks) referenceByBlock.set(block, reference);
+					each(group.blocks, block => {
+						referenceByBlock.set(block, reference);
+					});
 				} catch (error) {
 					logger.warn("blob-broker: provider-file upload failed; trying next image backend", {
 						provider: model.provider,
@@ -165,12 +168,12 @@ export class ProviderFileManager {
 			return;
 		}
 		if (!credential) return;
-		for (const block of blocks) {
-			if (!block.providerFile) continue;
+		each(blocks, block => {
+			if (!block.providerFile) return;
 			const digest = blockFileHash(block);
-			if (!digest) continue;
+			if (!digest) return;
 			this.#cache.delete(block.providerFile.provider, credential, digest.hash);
-		}
+		});
 	}
 
 	status(): ProviderFileCacheStatus {
@@ -186,9 +189,12 @@ export class ProviderFileManager {
 	}
 
 	#clientFor(model: Model, credential: string): ProviderFileClient | null {
-		for (const factory of this.#factories) {
-			const client = factory(model, credential);
-			if (client) return client;
+		{
+			const walked = first(this.#factories, (factory): Returned<ProviderFileClient | null> | undefined => {
+				const client = factory(model, credential);
+				if (client) return returning(client);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	}

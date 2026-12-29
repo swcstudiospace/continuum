@@ -65,6 +65,16 @@ import type {
 	UrlCompletion,
 	WriteContext,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A `agent://<pid>[/<id>[/<json-path>]]` URL: an agent of the omp instance
@@ -203,13 +213,16 @@ function hasPathExtraction(url: InternalUrl): boolean {
  */
 function extractJsonPath(data: unknown, segments: string[]): unknown {
 	let current: unknown = data;
-	for (const segment of segments) {
-		if (current === null || typeof current !== "object") return undefined;
-		if (Array.isArray(current)) {
-			current = /^\d+$/.test(segment) ? current[Number(segment)] : undefined;
-			continue;
-		}
-		current = (current as Record<string, unknown>)[segment];
+	{
+		const walked = first(segments, (segment): Returned<unknown> | undefined => {
+			if (current === null || typeof current !== "object") return returning(undefined);
+			if (Array.isArray(current)) {
+				current = /^\d+$/.test(segment) ? current[Number(segment)] : undefined;
+				return;
+			}
+			current = (current as Record<string, unknown>)[segment];
+		});
+		if (walked) return walked.value;
 	}
 	return current;
 }
@@ -236,10 +249,10 @@ interface YieldSection {
 /** Accepted `yield` results in transcript order; error results and aborts are skipped. */
 function yieldSections(messages: readonly AgentMessage[]): YieldSection[] {
 	const sections: YieldSection[] = [];
-	for (const message of messages) {
-		if (message.role !== "toolResult" || message.toolName !== "yield" || message.isError) continue;
+	each(messages, message => {
+		if (message.role !== "toolResult" || message.toolName !== "yield" || message.isError) return;
 		const details = message.details as { data?: unknown; status?: unknown; type?: unknown } | undefined;
-		if (details?.status !== "success" || details.data === undefined) continue;
+		if (details?.status !== "success" || details.data === undefined) return;
 		const labels = Array.isArray(details.type) ? details.type.join(", ") : details.type;
 		let data: string;
 		try {
@@ -248,20 +261,40 @@ function yieldSections(messages: readonly AgentMessage[]): YieldSection[] {
 			data = String(details.data);
 		}
 		sections.push({ labels: typeof labels === "string" && labels ? labels : undefined, data });
-	}
+	});
 	return sections;
 }
 
 /** Text of the newest assistant message that has any. */
 function lastAssistantText(messages: readonly AgentMessage[]): string | undefined {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i]!;
-		if (message.role !== "assistant") continue;
-		const text = message.content
-			.flatMap(block => (block.type === "text" ? [block.text] : []))
-			.join("\n")
-			.trim();
-		if (text) return text;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i]!;
+			if (message.role !== "assistant") {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			const text = message.content
+				.flatMap(block => (block.type === "text" ? [block.text] : []))
+				.join("\n")
+				.trim();
+			if (text) return returning(text);
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return undefined;
 }
@@ -772,11 +805,11 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		if (!storage) return { dirs: artifactsDirsFromRegistry({ preferredDir }), root };
 		const dirs = new Set<string>();
 		if (preferredDir) dirs.add(preferredDir);
-		for (const ref of registry.list()) {
+		each(registry.list(), ref => {
 			if (ref.kind === "sub" && ref.sessionFile && isTranscriptRefInScope(ref, root, storage)) {
 				dirs.add(path.dirname(ref.sessionFile));
 			}
-		}
+		});
 		return { dirs: [...dirs], root, storage };
 	}
 
@@ -789,26 +822,26 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		const byId = new Map<string, string>();
 		const jsonById = new Map<string, string>();
 		let anyDirExists = false;
-		for (const dir of dirs) {
+		await eachAsync(dirs, async dir => {
 			let files: string[];
 			try {
 				files = await fs.readdir(dir);
 			} catch (err) {
-				if (isEnoent(err)) continue;
+				if (isEnoent(err)) return;
 				throw err;
 			}
 			anyDirExists = true;
-			for (const f of files) {
+			each(files, f => {
 				if (f.endsWith(".json")) {
 					const jsonId = f.slice(0, -5);
 					if (!jsonById.has(jsonId)) jsonById.set(jsonId, path.join(dir, f));
-					continue;
+					return;
 				}
-				if (!f.endsWith(".md")) continue;
+				if (!f.endsWith(".md")) return;
 				const id = f.slice(0, -3);
 				if (!byId.has(id)) byId.set(id, path.join(dir, f));
-			}
-		}
+			});
+		});
 		const availableIds = new Set(byId.keys());
 		const foundPath = byId.get(id);
 		if (!foundPath) return { anyDirExists, availableIds };
@@ -823,18 +856,18 @@ export class AgentProtocolHandler implements ProtocolHandler {
 
 	async complete(): Promise<UrlCompletion[]> {
 		const ids = new Set<string>();
-		for (const dir of artifactsDirsFromRegistry()) {
+		await eachAsync(artifactsDirsFromRegistry(), async dir => {
 			let files: string[];
 			try {
 				files = await fs.readdir(dir);
 			} catch (err) {
-				if (isEnoent(err)) continue;
+				if (isEnoent(err)) return;
 				throw err;
 			}
-			for (const f of files) {
+			each(files, f => {
 				if (f.endsWith(".md")) ids.add(f.slice(0, -3));
-			}
-		}
+			});
+		});
 		return [...ids].sort().map(value => ({ value }));
 	}
 }

@@ -2,6 +2,7 @@ import type { BoxEdges, ImageContent } from "@oh-my-pi/pi-ai";
 import { JUDGMENT_IMAGE_PATCH_SIDE, judgmentImagePatches } from "@oh-my-pi/pi-catalog/compat/judgment-images";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils/mime";
 import { encodeRawPng } from "./png-encode";
+import { type Break, type Returned, BREAK, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ImageResizeOptions {
 	maxWidth?: number;
@@ -110,10 +111,21 @@ function mayHaveAlpha(input: Uint8Array): boolean {
 	if (!readPngHeaderDimensions(input)) return true;
 	const colorType = input[25];
 	if (colorType === 4 || colorType === 6) return true;
-	for (let offset = 33; offset + 8 <= input.length; offset += 12 + readUint32BE(input, offset)) {
-		const type = String.fromCharCode(...input.subarray(offset + 4, offset + 8));
-		if (type === "tRNS") return true;
-		if (type === "IDAT") return false;
+	{
+		let offset = 33;
+		const spin = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(offset + 8 <= input.length)) return BREAK;
+			const type = String.fromCharCode(...input.subarray(offset + 4, offset + 8));
+			if (type === "tRNS") return returning(true);
+			if (type === "IDAT") return returning(false);
+
+			offset += 12 + readUint32BE(input, offset);
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -139,13 +151,20 @@ export async function readRgba(image: Bun.Image): Promise<RgbaPixels | undefined
 	// Bun emits many small IDAT chunks. The PNG is private to this readback; gather
 	// their zlib stream in its own buffer, always writing behind the next chunk.
 	let length = 0;
-	for (let offset = 33; offset + 12 <= png.length;) {
-		const size = readUint32BE(png, offset);
-		if (readUint32BE(png, offset + 4) === 0x49444154) {
-			png.copyWithin(length, offset + 8, offset + 8 + size);
-			length += size;
-		}
-		offset += 12 + size;
+	{
+		let offset = 33;
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(offset + 12 <= png.length)) return BREAK;
+			const size = readUint32BE(png, offset);
+			if (readUint32BE(png, offset + 4) === 0x49444154) {
+				png.copyWithin(length, offset + 8, offset + 8 + size);
+				length += size;
+			}
+			offset += 12 + size;
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const stride = width * channels;
 	// This is our native encoder's zlib stream, not untrusted input. Skip its
@@ -153,22 +172,56 @@ export async function readRgba(image: Bun.Image): Promise<RgbaPixels | undefined
 	const raw = Bun.inflateSync(png.subarray(2, length - 4), { library: "libdeflate" });
 	if (raw.length !== (stride + 1) * height) return undefined;
 	if (channels === 4) {
-		for (let y = 0; y < height; y++) {
-			const row = y * (stride + 1);
-			if (raw[row] !== 0) return undefined;
-			raw.copyWithin(y * stride, row + 1, row + 1 + stride);
+		{
+			let cursor = 0;
+			const spin3 = (y: number, budget4: number): Returned<RgbaPixels | undefined> | Break | undefined => {
+				if (!(y < height)) return BREAK;
+				const row = y * (stride + 1);
+				if (raw[row] !== 0) return returning(undefined);
+				raw.copyWithin(y * stride, row + 1, row + 1 + stride);
+
+				if (budget4 === 0) {
+					cursor = y + 1;
+					return;
+				}
+				return spin3(y + 1, budget4 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin3(cursor, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return { width, height, pixels: raw.subarray(0, height * stride) };
 	}
 	const pixels = new Uint8Array(width * 4 * height);
 	let out = 0;
-	for (let row = 0; row < raw.length; row += stride + 1) {
-		if (raw[row] !== 0) return undefined;
-		for (let i = row + 1, end = i + stride; i < end; i += 3) {
-			pixels[out++] = raw[i];
-			pixels[out++] = raw[i + 1];
-			pixels[out++] = raw[i + 2];
-			pixels[out++] = 255;
+	{
+		let row = 0;
+		const spin5 = (budget5: number): Returned<RgbaPixels | undefined> | Break | undefined => {
+			if (!(row < raw.length)) return BREAK;
+			if (raw[row] !== 0) return returning(undefined);
+			{
+				let i = row + 1;
+				const end = i + stride;
+				const spin4 = (budget6: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					pixels[out++] = raw[i];
+					pixels[out++] = raw[i + 1];
+					pixels[out++] = raw[i + 2];
+					pixels[out++] = 255;
+
+					i += 3;
+					return budget6 === 0 ? undefined : spin4(budget6 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+
+			row += stride + 1;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return { width, height, pixels };
@@ -209,13 +262,24 @@ export async function isBlankImage(image: ImageContent, budget: { pixels: number
 	const high = pixels.slice(0, 4);
 	let varied = false;
 	let visible = false;
-	for (let i = 0; i < pixels.length && !(varied && visible); i++) {
-		const channel = i & 3;
-		const value = pixels[i];
-		if (value < low[channel]) low[channel] = value;
-		else if (value > high[channel]) high[channel] = value;
-		varied ||= high[channel] - low[channel] > spread;
-		visible ||= channel === 3 && value !== 0;
+	{
+		let cursor2 = 0;
+		const spin6 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < pixels.length && !(varied && visible))) return BREAK;
+			const channel = i & 3;
+			const value = pixels[i];
+			if (value < low[channel]) low[channel] = value;
+			else if (value > high[channel]) high[channel] = value;
+			varied ||= high[channel] - low[channel] > spread;
+			visible ||= channel === 3 && value !== 0;
+
+			if (budget7 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget7 - 1);
+		};
+		unfold(() => spin6(cursor2, 64));
 	}
 	return !(varied && visible);
 }
@@ -231,13 +295,23 @@ function isLossy(bytes: Uint8Array): boolean {
 	if (fourcc(bytes, 0) !== "RIFF" || fourcc(bytes, 8) !== "WEBP") return false;
 	// Walk the RIFF chunks: an extended (`VP8X`) WebP holds its image in a later one.
 	let offset = 12;
-	while (offset + 8 <= bytes.length) {
-		const type = fourcc(bytes, offset);
-		if (type === "VP8 ") return true;
-		if (type === "VP8L") return false;
-		const size =
-			(bytes[offset + 4] | (bytes[offset + 5] << 8) | (bytes[offset + 6] << 16) | (bytes[offset + 7] << 24)) >>> 0;
-		offset += 8 + size + (size & 1);
+	{
+		const spin7 = (budget8: number): Returned<boolean> | Break | undefined => {
+			if (!(offset + 8 <= bytes.length)) return BREAK;
+			const type = fourcc(bytes, offset);
+			if (type === "VP8 ") return returning(true);
+			if (type === "VP8L") return returning(false);
+			const size =
+				(bytes[offset + 4] | (bytes[offset + 5] << 8) | (bytes[offset + 6] << 16) | (bytes[offset + 7] << 24)) >>>
+				0;
+			offset += 8 + size + (size & 1);
+
+			return budget8 === 0 ? undefined : spin7(budget8 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin7(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return false;
 }
@@ -246,10 +320,21 @@ function isLossy(bytes: Uint8Array): boolean {
 function isAnimated(bytes: Uint8Array): boolean {
 	if (readPngHeaderDimensions(bytes)) {
 		// An APNG declares its animation (`acTL`) before its first image data.
-		for (let offset = 8; offset + 8 <= bytes.length; offset += 12 + readUint32BE(bytes, offset)) {
-			const type = fourcc(bytes, offset + 4);
-			if (type === "acTL") return true;
-			if (type === "IDAT") return false;
+		{
+			let offset = 8;
+			const spin8 = (budget9: number): Returned<boolean> | Break | undefined => {
+				if (!(offset + 8 <= bytes.length)) return BREAK;
+				const type = fourcc(bytes, offset + 4);
+				if (type === "acTL") return returning(true);
+				if (type === "IDAT") return returning(false);
+
+				offset += 12 + readUint32BE(bytes, offset);
+				return budget9 === 0 ? undefined : spin8(budget9 - 1);
+			};
+			{
+				const walked4 = unfold(() => spin8(64));
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+			}
 		}
 		return false;
 	}
@@ -260,21 +345,37 @@ function isAnimated(bytes: Uint8Array): boolean {
 	let offset = 13;
 	if (bytes[10] & 0x80) offset += 3 << ((bytes[10] & 7) + 1);
 	let frames = 0;
-	while (offset < bytes.length) {
-		const block = bytes[offset];
-		if (block === 0x3b) break;
-		if (block === 0x2c) {
-			if (++frames > 1) return true;
-			const packed = bytes[offset + 9];
-			offset += 11 + (packed & 0x80 ? 3 << ((packed & 7) + 1) : 0);
-		} else if (block === 0x21) {
-			offset += 2;
-		} else {
-			return true;
+	{
+		const spin10 = (budget10: number): Returned<boolean> | Break | undefined => {
+			if (!(offset < bytes.length)) return BREAK;
+			const block = bytes[offset];
+			if (block === 0x3b) return BREAK;
+			if (block === 0x2c) {
+				if (++frames > 1) return returning(true);
+				const packed = bytes[offset + 9];
+				offset += 11 + (packed & 0x80 ? 3 << ((packed & 7) + 1) : 0);
+			} else if (block === 0x21) {
+				offset += 2;
+			} else {
+				return returning(true);
+			}
+			// Data sub-blocks, up to an empty one.
+			{
+				const spin9 = (budget11: number): Break | undefined => {
+					if (!(offset < bytes.length && bytes[offset] !== 0)) return BREAK;
+					offset += bytes[offset] + 1;
+					return budget11 === 0 ? undefined : spin9(budget11 - 1);
+				};
+				unfold(() => spin9(64));
+			}
+			offset++;
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin10(64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
-		// Data sub-blocks, up to an empty one.
-		while (offset < bytes.length && bytes[offset] !== 0) offset += bytes[offset] + 1;
-		offset++;
 	}
 	return false;
 }
@@ -299,8 +400,19 @@ export async function squareImagePng(input: Uint8Array, side: number): Promise<U
 	const left = (side - resized.width) >> 1;
 	const top = (side - resized.height) >> 1;
 	const stride = resized.width * 4;
-	for (let y = 0; y < resized.height; y++) {
-		canvas.set(resized.pixels.subarray(y * stride, (y + 1) * stride), ((top + y) * side + left) * 4);
+	{
+		let cursor3 = 0;
+		const spin11 = (y: number, budget12: number): Break | undefined => {
+			if (!(y < resized.height)) return BREAK;
+			canvas.set(resized.pixels.subarray(y * stride, (y + 1) * stride), ((top + y) * side + left) * 4);
+
+			if (budget12 === 0) {
+				cursor3 = y + 1;
+				return;
+			}
+			return spin11(y + 1, budget12 - 1);
+		};
+		unfold(() => spin11(cursor3, 64));
 	}
 	return encodeRawPng(canvas, side, side, 4);
 }
@@ -323,23 +435,74 @@ async function premultipliedPng(input: Uint8Array): Promise<Uint8Array | undefin
 	if (!source) return undefined;
 	const { pixels } = source;
 	let translucent = false;
-	for (let i = 0; i < pixels.length; i += 4) {
-		const alpha = pixels[i + 3];
-		if (alpha === 255) continue;
-		translucent = true;
-		for (let c = i; c < i + 3; c++) pixels[c] = Math.round((pixels[c] * alpha) / 255);
+	{
+		let cursor4 = 0;
+		const spin13 = (i: number, budget13: number): Break | undefined => {
+			if (!(i < pixels.length)) return BREAK;
+			const alpha = pixels[i + 3];
+			if (alpha === 255) {
+				if (budget13 === 0) {
+					cursor4 = i + 4;
+					return;
+				}
+				return spin13(i + 4, budget13 - 1);
+			}
+			translucent = true;
+			{
+				let c = i;
+				const spin12 = (budget14: number): Break | undefined => {
+					if (!(c < i + 3)) return BREAK;
+					pixels[c] = Math.round((pixels[c] * alpha) / 255);
+					c++;
+					return budget14 === 0 ? undefined : spin12(budget14 - 1);
+				};
+				unfold(() => spin12(64));
+			}
+
+			if (budget13 === 0) {
+				cursor4 = i + 4;
+				return;
+			}
+			return spin13(i + 4, budget13 - 1);
+		};
+		unfold(() => spin13(cursor4, 64));
 	}
 	return translucent ? encodeRawPng(pixels, source.width, source.height, 4, 0) : undefined;
 }
 
 /** Undoes premultiplication on resampled RGBA; a channel the kernel's overshoot left above alpha clamps to full. */
 function unpremultiply(pixels: Uint8Array): void {
-	for (let i = 0; i < pixels.length; i += 4) {
-		const alpha = pixels[i + 3];
-		if (alpha === 255) continue;
-		for (let c = i; c < i + 3; c++) {
-			pixels[c] = alpha === 0 ? 0 : Math.min(255, Math.round((pixels[c] * 255) / alpha));
-		}
+	{
+		let cursor5 = 0;
+		const spin15 = (i: number, budget15: number): Break | undefined => {
+			if (!(i < pixels.length)) return BREAK;
+			const alpha = pixels[i + 3];
+			if (alpha === 255) {
+				if (budget15 === 0) {
+					cursor5 = i + 4;
+					return;
+				}
+				return spin15(i + 4, budget15 - 1);
+			}
+			{
+				let c = i;
+				const spin14 = (budget16: number): Break | undefined => {
+					if (!(c < i + 3)) return BREAK;
+					pixels[c] = alpha === 0 ? 0 : Math.min(255, Math.round((pixels[c] * 255) / alpha));
+
+					c++;
+					return budget16 === 0 ? undefined : spin14(budget16 - 1);
+				};
+				unfold(() => spin14(64));
+			}
+
+			if (budget15 === 0) {
+				cursor5 = i + 4;
+				return;
+			}
+			return spin15(i + 4, budget15 - 1);
+		};
+		unfold(() => spin15(cursor5, 64));
 	}
 }
 
@@ -355,27 +518,44 @@ function isJpegStartOfFrame(marker: number): boolean {
 function readJpegHeaderDimensions(buffer: Uint8Array): ImageHeaderDimensions | undefined {
 	if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return undefined;
 	let offset = 2;
-	while (offset + 3 < buffer.length) {
-		if (buffer[offset] !== 0xff) {
-			offset++;
-			continue;
+	{
+		const spin17 = (budget17: number): Returned<ImageHeaderDimensions | undefined> | Break | undefined => {
+			if (!(offset + 3 < buffer.length)) return BREAK;
+			if (buffer[offset] !== 0xff) {
+				offset++;
+				return budget17 === 0 ? undefined : spin17(budget17 - 1);
+			}
+			{
+				const spin16 = (budget18: number): Break | undefined => {
+					if (!(offset < buffer.length && buffer[offset] === 0xff)) return BREAK;
+					offset++;
+					return budget18 === 0 ? undefined : spin16(budget18 - 1);
+				};
+				unfold(() => spin16(64));
+			}
+			if (offset >= buffer.length) return returning(undefined);
+			const marker = buffer[offset++];
+			if (marker === 0xd9 || marker === 0xda) return returning(undefined);
+			if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7))
+				return budget17 === 0 ? undefined : spin17(budget17 - 1);
+			if (offset + 1 >= buffer.length) return returning(undefined);
+			const segmentLength = readUint16BE(buffer, offset);
+			if (segmentLength < 2) return returning(undefined);
+			if (isJpegStartOfFrame(marker)) {
+				if (offset + 7 >= buffer.length) return returning(undefined);
+				const height = readUint16BE(buffer, offset + 3);
+				const width = readUint16BE(buffer, offset + 5);
+				if (width === 0 || height === 0) return returning(undefined);
+				return returning({ width, height, mimeType: "image/jpeg" });
+			}
+			offset += segmentLength;
+
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin17(64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
-		while (offset < buffer.length && buffer[offset] === 0xff) offset++;
-		if (offset >= buffer.length) return undefined;
-		const marker = buffer[offset++];
-		if (marker === 0xd9 || marker === 0xda) return undefined;
-		if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-		if (offset + 1 >= buffer.length) return undefined;
-		const segmentLength = readUint16BE(buffer, offset);
-		if (segmentLength < 2) return undefined;
-		if (isJpegStartOfFrame(marker)) {
-			if (offset + 7 >= buffer.length) return undefined;
-			const height = readUint16BE(buffer, offset + 3);
-			const width = readUint16BE(buffer, offset + 5);
-			if (width === 0 || height === 0) return undefined;
-			return { width, height, mimeType: "image/jpeg" };
-		}
-		offset += segmentLength;
 	}
 	return undefined;
 }
@@ -660,41 +840,61 @@ export async function resizeImage(
 		}
 
 		// Still too large — lossy JPEG (+ WebP) ladder with decreasing quality
-		for (const quality of lossy ? qualitySteps : []) {
-			best = await encodeLossy(targetPng, quality);
-			if (best.buffer.length <= opts.maxBytes) {
-				return encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight);
-			}
+		{
+			const walked7 = await firstAsync(
+				lossy ? qualitySteps : [],
+				async (quality): Promise<Returned<ResizedImage> | undefined> => {
+					best = await encodeLossy(targetPng, quality);
+					if (best.buffer.length <= opts.maxBytes) {
+						return returning(encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight));
+					}
+				},
+			);
+			if (walked7) return walked7.value;
 		}
 
 		// Still too large — reduce dimensions progressively with the lossy ladder (PNG
 		// alone when nothing lossy applies)
-		for (const scale of scaleSteps) {
-			// The first PNG candidate was this size.
-			if (!lossy && scale === 1) continue;
-			const width = Math.round(targetWidth * scale);
-			const height = Math.round(targetHeight * scale);
-			// Rejected before encoding: the reported size stays the last encoded one.
-			if (width < 100 || height < 100) {
-				break;
-			}
-			finalWidth = width;
-			finalHeight = height;
+		{
+			const walked9 = await firstAsync(
+				scaleSteps,
+				async (scale): Promise<Returned<ResizedImage> | Break | undefined> => {
+					// The first PNG candidate was this size.
+					if (!lossy && scale === 1) return;
+					const width = Math.round(targetWidth * scale);
+					const height = Math.round(targetHeight * scale);
+					// Rejected before encoding: the reported size stays the last encoded one.
+					if (width < 100 || height < 100) {
+						return BREAK;
+					}
+					finalWidth = width;
+					finalHeight = height;
 
-			if (!lossy) {
-				best = { buffer: await resizedPng(finalWidth, finalHeight), mimeType: "image/png" };
-				if (best.buffer.length <= opts.maxBytes) {
-					return encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight);
-				}
-				continue;
-			}
-			const resized = scale === 1 ? targetPng : await resizedPng(finalWidth, finalHeight, 0);
-			for (const quality of qualitySteps) {
-				best = await encodeLossy(resized, quality);
-				if (best.buffer.length <= opts.maxBytes) {
-					return encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight);
-				}
-			}
+					if (!lossy) {
+						best = { buffer: await resizedPng(finalWidth, finalHeight), mimeType: "image/png" };
+						if (best.buffer.length <= opts.maxBytes) {
+							return returning(encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight));
+						}
+						return;
+					}
+					const resized = scale === 1 ? targetPng : await resizedPng(finalWidth, finalHeight, 0);
+					{
+						const walked8 = await firstAsync(
+							qualitySteps,
+							async (quality): Promise<Returned<ResizedImage> | undefined> => {
+								best = await encodeLossy(resized, quality);
+								if (best.buffer.length <= opts.maxBytes) {
+									return returning(
+										encodedResult(best, originalWidth, originalHeight, finalWidth, finalHeight),
+									);
+								}
+							},
+						);
+						if (walked8) return walked8;
+					}
+				},
+			);
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
 		}
 
 		// Last resort: return smallest version we produced
@@ -828,11 +1028,11 @@ async function fitImageBytes(
 
 	let encoded = png;
 	let mimeType = "image/png";
-	for (const quality of FIT_JPEG_QUALITIES) {
-		if (encoded.length <= maxBytes) break;
+	await firstAsync(FIT_JPEG_QUALITIES, async quality => {
+		if (encoded.length <= maxBytes) return BREAK;
 		encoded = await new Bun.Image(png).jpeg({ quality }).bytes();
 		mimeType = "image/jpeg";
-	}
+	});
 	if (encoded.length > maxBytes) throw new Error(`fitImage: no encoding fits ${maxBytes} bytes`);
 	return {
 		buffer: encoded,
@@ -854,8 +1054,19 @@ function padRgba(source: RgbaPixels, width: number, height: number, left: number
 	// Both views use platform byte order, so the fill keeps the pixel's channel order.
 	new Uint32Array(canvas.buffer).fill(new Uint32Array(source.pixels.slice(0, 4).buffer)[0]);
 	const stride = source.width * 4;
-	for (let y = 0; y < source.height; y++) {
-		canvas.set(source.pixels.subarray(y * stride, (y + 1) * stride), ((top + y) * width + left) * 4);
+	{
+		let cursor6 = 0;
+		const spin18 = (y: number, budget19: number): Break | undefined => {
+			if (!(y < source.height)) return BREAK;
+			canvas.set(source.pixels.subarray(y * stride, (y + 1) * stride), ((top + y) * width + left) * 4);
+
+			if (budget19 === 0) {
+				cursor6 = y + 1;
+				return;
+			}
+			return spin18(y + 1, budget19 - 1);
+		};
+		unfold(() => spin18(cursor6, 64));
 	}
 	return encodeRawPng(canvas, width, height, 4);
 }

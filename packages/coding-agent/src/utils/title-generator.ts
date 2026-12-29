@@ -34,6 +34,7 @@ import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
 import { reportProgramResume } from "./program-resume";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatTitleUserMessage } from "../tiny/message-preproc";
+import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TITLE_SYSTEM_PROMPT = prompt.render(titleSystemPrompt);
 const TITLE_MARKER_INSTRUCTION = prompt.render(titleMarkerInstruction);
@@ -54,11 +55,11 @@ function copiesPromptExample(title: string, customSystemPrompt: string | undefin
 	return customSystemPrompt === undefined && TITLE_SYSTEM_EXAMPLE_TITLES.has(title.trim().toLowerCase());
 }
 
-// Plain π, not the nerd-font `icon.omp` glyph: window/tab titles render in the
+// Plain ∞, not the nerd-font `icon.omp` glyph: window/tab titles render in the
 // OS UI font, which has no nerd-font PUA coverage.
-const DEFAULT_TERMINAL_TITLE = "π";
+const DEFAULT_TERMINAL_TITLE = "∞";
 /** The native tab title without a session name. */
-const NATIVE_TERMINAL_TITLE = "omp";
+const NATIVE_TERMINAL_TITLE = "continuum";
 const TERMINAL_TITLE_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
@@ -181,12 +182,12 @@ function getTitleModels(registry: ModelRegistry, settings: Settings, currentMode
 	if (offline) {
 		const seen = new Set(models.map(formatModelStringWithRouting));
 		const sameProviderModels = availableModels.filter(model => model.provider === currentModel?.provider);
-		for (const { model } of collectOnlineTinyCandidates(["tiny", "commit", "smol"], settings, sameProviderModels)) {
+		each(collectOnlineTinyCandidates(["tiny", "commit", "smol"], settings, sameProviderModels), ({ model }) => {
 			const key = formatModelStringWithRouting(model);
-			if (seen.has(key)) continue;
+			if (seen.has(key)) return;
 			seen.add(key);
 			models.push(model);
-		}
+		});
 	}
 	if (
 		currentModel &&
@@ -198,12 +199,12 @@ function getTitleModels(registry: ModelRegistry, settings: Settings, currentMode
 		// Append currentModel and expand its own chain separately — never merge it
 		// into the tiny/commit/smol role collection (that would apply role defaults).
 		const seen = new Set(models.map(formatModelStringWithRouting));
-		for (const model of expandOnlineTinyModelFallbacks(currentModel, settings, availableModels)) {
+		each(expandOnlineTinyModelFallbacks(currentModel, settings, availableModels), model => {
 			const key = formatModelStringWithRouting(model);
-			if (seen.has(key)) continue;
+			if (seen.has(key)) return;
 			seen.add(key);
 			models.push(model);
-		}
+		});
 	}
 	return offline ? models.filter(model => model.provider === currentModel?.provider) : models;
 }
@@ -391,163 +392,173 @@ async function generateTitleOnlineWithModels(
 	const systemPrompt = titleSystemPrompt ? [titleSystemPrompt, TITLE_MARKER_INSTRUCTION] : [TITLE_SYSTEM_PROMPT];
 	const userMessage = formatTitleUserMessage(firstMessage);
 
-	for (const model of models) {
-		const modelName = `${model.provider}/${model.id}`;
-		const modelContext = {
-			titleSessionId: sessionId,
-			provider: model.provider,
-			id: model.id,
-			model: modelName,
-		};
-		logger.debug("title-generator: start", modelContext);
+	{
+		const walked = await firstAsync(models, async (model): Promise<Returned<string | null> | undefined> => {
+			const modelName = `${model.provider}/${model.id}`;
+			const modelContext = {
+				titleSessionId: sessionId,
+				provider: model.provider,
+				id: model.id,
+				model: modelName,
+			};
+			logger.debug("title-generator: start", modelContext);
 
-		if (signal?.aborted) {
-			logger.debug("title-generator: aborted before attempt", {
-				...modelContext,
-				reason: "aborted",
-			});
-			return null;
-		}
-
-		try {
-			if (credentialSourceSessionId && sessionId && credentialSourceSessionId !== sessionId) {
-				const foregroundCredential = registry.authStorage.oauth
-					.accounts(model.provider, credentialSourceSessionId)
-					.find(account => account.active);
-				if (foregroundCredential) {
-					registry.authStorage.sessions.pin(model.provider, sessionId, foregroundCredential.credentialId);
-				}
-			}
-			const apiKey = await registry.getApiKey(model, sessionId);
-			if (!apiKey) {
-				logger.warn("title-generator: no API key", { ...modelContext, reason: "missing-api-key" });
-				continue;
-			}
 			if (signal?.aborted) {
-				logger.debug("title-generator: aborted after credential", {
+				logger.debug("title-generator: aborted before attempt", {
 					...modelContext,
 					reason: "aborted",
 				});
-				return null;
-			}
-			// Resolve metadata after getApiKey so the session-sticky credential for this
-			// request is already recorded; metadataResolver can then return the correct
-			// account_uuid rather than the snapshot-at-call-site value.
-			const metadata = metadataResolver?.(model.provider);
-
-			// Title generation is a 3-7 word task, but the ceiling has to survive
-			// backends that ignore `disableReasoning` (see TITLE_MAX_TOKENS above).
-			const maxTokens = TITLE_MAX_TOKENS;
-			logger.debug("title-generator: request", { ...modelContext, maxTokens });
-
-			const messages: Message[] = [{ role: "user", content: userMessage, timestamp: Date.now() }];
-			// Open the `<title>` marker as a trailing assistant turn on hosts that continue it
-			// verbatim. Some Ollama chat templates (LFM2.5) open a reasoning channel regardless
-			// of the disable flag, burning the whole output budget on thinking and never emitting
-			// a title. Committing the marker first skips the reasoning channel entirely.
-			if (model.supportsAssistantPrefill) messages.push(unmeteredMessage(model, "<title>"));
-
-			const response = await retryTransientCompletion(
-				async () => {
-					const message = await completeSimple(
-						model,
-						{
-							systemPrompt,
-							messages,
-						},
-						{
-							apiKey: registry.resolver(model, sessionId),
-							sessionId,
-							maxTokens,
-							disableReasoning: true,
-							// Greedy decode: titling is extraction, not generation. Backends that
-							// default temperature high (e.g. Ollama's 0.8) otherwise garble names
-							// from the message ("hashline" → "HasHroshi"). Providers whose models
-							// reject sampling params drop this via `supportsSamplingParams`.
-							temperature: 0,
-							metadata,
-							signal,
-							oneOff: true,
-						},
-					);
-					// Every attempt that reached the provider was billed, failures included,
-					// so a transient retry must not discard the attempt it replaced.
-					reportTitleAttempt(onUsage, message, userMessage, modelContext);
-					return message;
-				},
-				{ signal, provider: model.provider, baseUrl: model.baseUrl },
-			);
-
-			if (response.stopReason === "aborted" || signal?.aborted) {
-				logger.debug("title-generator: aborted", {
-					...modelContext,
-					reason: "aborted",
-					stopReason: response.stopReason,
-				});
-				return null;
+				return returning(null);
 			}
 
-			if (response.stopReason === "error") {
-				logger.warn("title-generator: response error", {
-					...modelContext,
-					reason: "provider-response-error",
-					stopReason: response.stopReason,
-					errorMessage: response.errorMessage,
-				});
-				continue;
-			}
+			try {
+				if (credentialSourceSessionId && sessionId && credentialSourceSessionId !== sessionId) {
+					const foregroundCredential = registry.authStorage.oauth
+						.accounts(model.provider, credentialSourceSessionId)
+						.find(account => account.active);
+					if (foregroundCredential) {
+						registry.authStorage.sessions.pin(model.provider, sessionId, foregroundCredential.credentialId);
+					}
+				}
+				const apiKey = await registry.getApiKey(model, sessionId);
+				if (!apiKey) {
+					logger.warn("title-generator: no API key", { ...modelContext, reason: "missing-api-key" });
+					return;
+				}
+				if (signal?.aborted) {
+					logger.debug("title-generator: aborted after credential", {
+						...modelContext,
+						reason: "aborted",
+					});
+					return returning(null);
+				}
+				// Resolve metadata after getApiKey so the session-sticky credential for this
+				// request is already recorded; metadataResolver can then return the correct
+				// account_uuid rather than the snapshot-at-call-site value.
+				const metadata = metadataResolver?.(model.provider);
 
-			const extractedTitle = extractGeneratedTitle(response.content);
-			const normalized = normalizeGeneratedTitle(extractedTitle, firstMessage);
-			const copiedExample = normalized !== null && copiesPromptExample(normalized, titleSystemPrompt);
-			const title = copiedExample ? null : normalized;
+				// Title generation is a 3-7 word task, but the ceiling has to survive
+				// backends that ignore `disableReasoning` (see TITLE_MAX_TOKENS above).
+				const maxTokens = TITLE_MAX_TOKENS;
+				logger.debug("title-generator: request", { ...modelContext, maxTokens });
 
-			if (!title) {
-				logger.debug("title-generator: no title returned", {
+				const messages: Message[] = [{ role: "user", content: userMessage, timestamp: Date.now() }];
+				// Open the `<title>` marker as a trailing assistant turn on hosts that continue it
+				// verbatim. Some Ollama chat templates (LFM2.5) open a reasoning channel regardless
+				// of the disable flag, burning the whole output budget on thinking and never emitting
+				// a title. Committing the marker first skips the reasoning channel entirely.
+				if (model.supportsAssistantPrefill) messages.push(unmeteredMessage(model, "<title>"));
+
+				const response = await retryTransientCompletion(
+					async () => {
+						const message = await completeSimple(
+							model,
+							{
+								systemPrompt,
+								messages,
+							},
+							{
+								apiKey: registry.resolver(model, sessionId),
+								sessionId,
+								maxTokens,
+								disableReasoning: true,
+								// Greedy decode: titling is extraction, not generation. Backends that
+								// default temperature high (e.g. Ollama's 0.8) otherwise garble names
+								// from the message ("hashline" → "HasHroshi"). Providers whose models
+								// reject sampling params drop this via `supportsSamplingParams`.
+								temperature: 0,
+								metadata,
+								signal,
+								oneOff: true,
+							},
+						);
+						// Every attempt that reached the provider was billed, failures included,
+						// so a transient retry must not discard the attempt it replaced.
+						reportTitleAttempt(onUsage, message, userMessage, modelContext);
+						return message;
+					},
+					{ signal, provider: model.provider, baseUrl: model.baseUrl },
+				);
+
+				if (response.stopReason === "aborted" || signal?.aborted) {
+					logger.debug("title-generator: aborted", {
+						...modelContext,
+						reason: "aborted",
+						stopReason: response.stopReason,
+					});
+					return returning(null);
+				}
+
+				if (response.stopReason === "error") {
+					logger.warn("title-generator: response error", {
+						...modelContext,
+						reason: "provider-response-error",
+						stopReason: response.stopReason,
+						errorMessage: response.errorMessage,
+					});
+					return;
+				}
+
+				const extractedTitle = extractGeneratedTitle(response.content);
+				const normalized = normalizeGeneratedTitle(extractedTitle, firstMessage);
+				const copiedExample = normalized !== null && copiesPromptExample(normalized, titleSystemPrompt);
+				const title = copiedExample ? null : normalized;
+
+				if (!title) {
+					logger.debug("title-generator: no title returned", {
+						...modelContext,
+						reason:
+							extractedTitle === null
+								? "model-returned-none"
+								: copiedExample
+									? "copied-example"
+									: "invalid-title",
+						usage: response.usage,
+						stopReason: response.stopReason,
+					});
+					if (extractedTitle === null) return returning(null);
+					return;
+				}
+
+				logger.debug("title-generator: success", {
 					...modelContext,
-					reason:
-						extractedTitle === null ? "model-returned-none" : copiedExample ? "copied-example" : "invalid-title",
+					title,
 					usage: response.usage,
 					stopReason: response.stopReason,
 				});
-				if (extractedTitle === null) return null;
-				continue;
-			}
 
-			logger.debug("title-generator: success", {
-				...modelContext,
-				title,
-				usage: response.usage,
-				stopReason: response.stopReason,
-			});
-
-			return title;
-		} catch (err) {
-			if (signal?.aborted || (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"))) {
-				logger.debug("title-generator: aborted", {
+				return returning(title);
+			} catch (err) {
+				if (
+					signal?.aborted ||
+					(err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"))
+				) {
+					logger.debug("title-generator: aborted", {
+						...modelContext,
+						reason: "aborted",
+						error: err instanceof Error ? err.message : String(err),
+					});
+					return returning(null);
+				}
+				logger.warn("title-generator: error", {
 					...modelContext,
-					reason: "aborted",
+					reason: "exception",
 					error: err instanceof Error ? err.message : String(err),
 				});
-				return null;
 			}
-			logger.warn("title-generator: error", {
-				...modelContext,
-				reason: "exception",
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
 
 function extractGeneratedTitle(contentBlocks: AssistantMessage["content"]): string | null {
 	let textTitle = "";
-	for (const content of contentBlocks) {
+	each(contentBlocks, content => {
 		if (content.type === "text") {
 			textTitle += content.text;
 		}
-	}
+	});
 	// Stay lenient: prefer the first closed title marker in visible text, then
 	// fall back to a plain sentence after stripping only known leading leaked
 	// thinking envelopes plus any stray/unclosed title tag fragment. Reject a
@@ -573,11 +584,20 @@ function extractGeneratedTitle(contentBlocks: AssistantMessage["content"]): stri
 function extractVisibleMarkedTitle(text: string): { content: string; closed: boolean } | undefined {
 	TITLE_MARKER_GLOBAL_RE.lastIndex = 0;
 	let marker: RegExpExecArray | null = TITLE_MARKER_GLOBAL_RE.exec(text);
-	while (marker !== null) {
-		if (isVisibleTitleMarker(text, marker.index)) {
-			return { content: marker[1]?.trim() ?? "", closed: !/^<title>\s*$/i.test(marker[0]) };
+	{
+		const spin = (budget: number): Returned<{ content: string; closed: boolean } | undefined> | Break | undefined => {
+			if (!(marker !== null)) return BREAK;
+			if (isVisibleTitleMarker(text, marker.index)) {
+				return returning({ content: marker[1]?.trim() ?? "", closed: !/^<title>\s*$/i.test(marker[0]) });
+			}
+			marker = TITLE_MARKER_GLOBAL_RE.exec(text);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		marker = TITLE_MARKER_GLOBAL_RE.exec(text);
 	}
 	return undefined;
 }
@@ -599,32 +619,46 @@ function isInsideKnownThinkingEnvelope(text: string, index: number): boolean {
 function isInsideEnvelopeMatchedBy(pattern: RegExp, text: string, index: number): boolean {
 	pattern.lastIndex = 0;
 	let marker = pattern.exec(text);
-	while (marker !== null) {
-		const start = marker.index;
-		const end = start + marker[0].length;
-		if (index > start && index < end) return true;
-		if (start > index) return false;
-		marker = pattern.exec(text);
+	{
+		const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(marker !== null)) return BREAK;
+			const start = marker.index;
+			const end = start + marker[0].length;
+			if (index > start && index < end) return returning(true);
+			if (start > index) return returning(false);
+			marker = pattern.exec(text);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return false;
 }
 
 function stripLeadingLeakedThinkingMarkup(text: string): string {
 	let current = text;
-	while (true) {
-		const withoutTag = current.replace(LEADING_THINKING_TAG_RE, "");
-		const withoutFence = withoutTag.replace(LEADING_THINKING_FENCE_RE, "");
-		if (withoutFence === current) return current;
-		current = withoutFence;
+	{
+		const spin3 = (budget3: number): Returned<string> | undefined => {
+			const withoutTag = current.replace(LEADING_THINKING_TAG_RE, "");
+			const withoutFence = withoutTag.replace(LEADING_THINKING_FENCE_RE, "");
+			if (withoutFence === current) return returning(current);
+			current = withoutFence;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		return unfold(() => spin3(64)).value;
 	}
 }
 
 function stripLeakedThinkingMarkup(text: string): string {
 	const healer = new MarkupHealingScanner();
 	let visible = "";
-	for (const event of [...healer.feed(text), ...healer.flush()]) {
+	each([...healer.feed(text), ...healer.flush()], event => {
 		if (event.type === "text") visible += event.text;
-	}
+	});
 	return visible;
 }
 
@@ -968,13 +1002,13 @@ function titleShowsState(): boolean {
 }
 
 /**
- * Compose the terminal title from the `π` brand, a state-carrying separator, and
+ * Compose the terminal title from the `∞` brand, a state-carrying separator, and
  * the session label. Pure (no I/O) so the state→separator contract is testable:
- *   - `idle` (user's turn):  `π > label`;
- *   - `working`:             `π ⠙ label` (static `π : label` under WSL, or when `staticSpinner` is set);
- *   - `attention`:           `π ! label`;
- *   - disabled:              `π: label`.
- * Without a label the separator trails the brand (`π >`) so the state stays visible.
+ *   - `idle` (user's turn):  `∞ > label`;
+ *   - `working`:             `∞ ⠙ label` (static `∞ : label` under WSL, or when `staticSpinner` is set);
+ *   - `attention`:           `∞ ! label`;
+ *   - disabled:              `∞: label`.
+ * Without a label the separator trails the brand (`∞ >`) so the state stays visible.
  * The `working` separator cycles `TERMINAL_TITLE_SPINNER_STYLES[style]`; `style`
  * defaults to `centered`, the `tui.titleSpinner` default.
  * `staticSpinner` is the caller's own reasons to pin the working separator: the
@@ -1016,7 +1050,7 @@ export function buildNativeTerminalTitle(sessionName: string | undefined, pullRe
 
 /**
  * Put the `tui.titlePrefix` marker (e.g. a per-profile emoji) before a composed
- * title, space-separated: `🔵 π > label`. An empty prefix leaves the title as is.
+ * title, space-separated: `🔵 ∞ > label`. An empty prefix leaves the title as is.
  */
 export function prefixTerminalTitle(prefix: string, title: string): string {
 	return prefix ? `${prefix} ${title}` : title;
@@ -1216,7 +1250,7 @@ export function initTerminalTitleState(): void {
 	// state — a frozen spinner frame. Mirror the enable path and re-arm.
 	if (terminalTitleRuntime.state === "working" && titleShowsState()) startTerminalTitleSpinner();
 	// A TSP terminal takes the plain native title while it renders; the
-	// classic `π > label` (and its spinner) comes back when it stops.
+	// classic `∞ > label` (and its spinner) comes back when it stops.
 	terminalTitleRuntime.unwatchNative ??= createRoot(dispose => {
 		let previous = untrack(nativeRendering);
 		effect(() => {
@@ -1237,7 +1271,7 @@ export function initTerminalTitleState(): void {
  * Stop the spinner timer and latch the runtime off; call on session/UI teardown.
  * The latch is the load-bearing half: `shutdown()` disposes and restores the shell
  * title BEFORE it unsubscribes the session, so a live `#handleAgentStart` in that
- * window would otherwise re-arm the spinner and write `π ⠋ …` into the parent
+ * window would otherwise re-arm the spinner and write `∞ ⠋ …` into the parent
  * shell's tab. Released only by {@link initTerminalTitleState}.
  */
 export function disposeTerminalTitleState(): void {

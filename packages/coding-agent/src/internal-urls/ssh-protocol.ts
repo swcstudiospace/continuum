@@ -57,6 +57,7 @@ import type {
 	UrlCompletion,
 	WriteContext,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Largest remote text file `ssh://` will materialize (mirrors the local:// cap). */
 const SSH_TEXT_MAX_BYTES = 1024 * 1024;
@@ -229,7 +230,7 @@ async function resolveDestination(url: InternalUrl, cwd?: string): Promise<SSHCo
 	// `decodeOr` fails open, so a malformed percent-escape (`%ZZ`) in the authority
 	// would otherwise pass the canonical check below and reach OpenSSH literally.
 	// Reject it up front — the path decoder fails closed for the same bad escapes.
-	for (const part of [url.username, bareHost]) {
+	each([url.username, bareHost], part => {
 		if (part.includes("%")) {
 			try {
 				decodeURIComponent(part);
@@ -237,7 +238,7 @@ async function resolveDestination(url: InternalUrl, cwd?: string): Promise<SSHCo
 				throw new Error(`ssh://: invalid percent-escape in authority "${url.href}"`);
 			}
 		}
-	}
+	});
 	if (url.password) {
 		throw new Error(
 			"ssh://: password authentication is not supported; ssh:// uses key/agent auth — drop the ':<password>' from the URL",

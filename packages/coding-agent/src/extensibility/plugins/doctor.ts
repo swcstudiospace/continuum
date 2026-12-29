@@ -1,6 +1,7 @@
 import { $which } from "@oh-my-pi/pi-utils";
 import type { DoctorCheck } from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 	const checks: DoctorCheck[] = [];
@@ -12,14 +13,14 @@ export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 		{ name: "git", description: "Version control" },
 	];
 
-	for (const tool of tools) {
+	each(tools, tool => {
 		const path = $which(tool.name);
 		checks.push({
 			name: tool.name,
 			status: path ? "ok" : "warning",
 			message: path ? `Found at ${path}` : `${tool.description} not found - some features may be limited`,
 		});
-	}
+	});
 
 	// Check API keys
 	const apiKeys = [
@@ -28,14 +29,14 @@ export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 		{ name: "EXA_API_KEY", description: "Exa search" },
 	];
 
-	for (const key of apiKeys) {
+	each(apiKeys, key => {
 		const hasKey = !!Bun.env[key.name];
 		checks.push({
 			name: key.name,
 			status: hasKey ? "ok" : "warning",
 			message: hasKey ? "Configured" : `Not set - ${key.description} unavailable`,
 		});
-	}
+	});
 
 	return checks;
 }
@@ -45,7 +46,7 @@ export function formatDoctorResults(checks: DoctorCheck[]): string {
 	// For TUI usage, the plugin CLI handler applies theme colors.
 	const lines: string[] = ["System Health Check", "=".repeat(40), ""];
 
-	for (const check of checks) {
+	each(checks, check => {
 		const icon =
 			check.status === "ok"
 				? currentTheme().symbols.symbol("status.enabled")
@@ -53,7 +54,7 @@ export function formatDoctorResults(checks: DoctorCheck[]): string {
 					? currentTheme().symbols.symbol("status.warning")
 					: currentTheme().symbols.symbol("status.error");
 		lines.push(`${icon} ${check.name}: ${check.message}`);
-	}
+	});
 
 	const errors = checks.filter(c => c.status === "error").length;
 	const warnings = checks.filter(c => c.status === "warning").length;

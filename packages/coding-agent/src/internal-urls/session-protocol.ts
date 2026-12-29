@@ -42,6 +42,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const COMPLETE_DETAIL: TranscriptDetails = {
 	user: "full",
@@ -59,25 +60,25 @@ function parseDetail(text: string): TranscriptDetailRequest {
 	if (all) return all;
 	let global: TranscriptDetail | "auto" | undefined;
 	const pinned: Partial<Record<TranscriptKind, TranscriptDetail | "auto">> = {};
-	for (const part of text.split(",")) {
+	each(text.split(","), part => {
 		const [name, value] = part.split(":");
 		if (value === undefined) {
 			const level = TRANSCRIPT_LEVELS.find(candidate => candidate === name);
 			if (!level || global) throw detailError(text);
 			global = level;
-			continue;
+			return;
 		}
 		const kind = TRANSCRIPT_KINDS.find(candidate => candidate === name);
 		const level = TRANSCRIPT_LEVELS.find(candidate => candidate === value);
 		if (!kind || !level) throw detailError(text);
 		pinned[kind] = level;
-	}
+	});
 	const request: Partial<TranscriptDetails> = {};
-	for (const kind of TRANSCRIPT_KINDS) {
+	each(TRANSCRIPT_KINDS, kind => {
 		// A global level does not opt into thinking; only a `thinking:` pair does.
 		const level = pinned[kind] ?? (kind === "thinking" ? undefined : global);
 		if (level && level !== "auto") request[kind] = level;
-	}
+	});
 	return request;
 }
 
@@ -170,10 +171,10 @@ export class SessionProtocolHandler implements ProtocolHandler {
 				lines.push("No past sessions found for this project.");
 			} else {
 				lines.push("| id | title | updated |", "|---|---|---|");
-				for (const info of local.slice(0, LIST_CAP)) {
+				each(local.slice(0, LIST_CAP), info => {
 					const title = sessionDisplayName(info).replaceAll("|", "\\|");
 					lines.push(`| ${info.id} | ${title} | ${formatAge(info.modified)} |`);
-				}
+				});
 				lines.push("", "Read a session transcript with `read session://<id>`.");
 			}
 			const content = `${lines.join("\n")}\n`;

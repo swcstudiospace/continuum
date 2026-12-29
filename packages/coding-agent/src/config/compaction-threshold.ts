@@ -1,4 +1,5 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * One `task.agentCompactionThresholdOverrides` or `compaction.modelThresholds`
@@ -60,10 +61,10 @@ function validateThresholdMap(
 	}
 
 	const thresholds: Record<string, CompactionThresholdPair> = {};
-	for (const [key, entry] of Object.entries(value)) {
+	each(Object.entries(value), ([key, entry]) => {
 		const keyError = options.checkKey?.(key);
 		if (keyError) throw new Error(`Invalid ${settingId} key "${key}": ${keyError}.`);
-		if (entry === null) continue;
+		if (entry === null) return;
 		const threshold = parseThresholdEntry(entry, options.allowFixed);
 		if (!threshold) {
 			const received = Array.isArray(entry) ? "an array" : typeof entry === "string" ? `"${entry}"` : String(entry);
@@ -73,7 +74,7 @@ function validateThresholdMap(
 			throw new Error(`Invalid ${settingId}.${key}: expected ${forms}, got ${received}.`);
 		}
 		thresholds[key] = threshold;
-	}
+	});
 	return thresholds;
 }
 
@@ -132,10 +133,10 @@ export function matchModelCompactionThreshold(
 	const selector = `${model.provider}/${model.id}`;
 	if (Object.hasOwn(thresholds, selector)) return { key: selector, threshold: thresholds[selector] };
 	let best: ModelCompactionThresholdMatch | undefined;
-	for (const key in thresholds) {
-		if (!key.endsWith("*") || !selector.startsWith(key.slice(0, -1))) continue;
+	each(forInKeys(thresholds), key => {
+		if (!key.endsWith("*") || !selector.startsWith(key.slice(0, -1))) return;
 		if (!best || key.length > best.key.length) best = { key, threshold: thresholds[key] };
-	}
+	});
 	return best;
 }
 
@@ -223,9 +224,12 @@ export function formatCompactionPointInput(threshold: CompactionThresholdPair): 
 }
 
 function formatTokenCount(tokens: number): string {
-	for (const suffix of ["b", "m", "k"] as const) {
-		const scale = TOKEN_SUFFIX_SCALE[suffix];
-		if (tokens % scale === 0) return `${tokens / scale}${suffix}`;
+	{
+		const walked = first(["b", "m", "k"] as const, (suffix): Returned<string> | undefined => {
+			const scale = TOKEN_SUFFIX_SCALE[suffix];
+			if (tokens % scale === 0) return returning(`${tokens / scale}${suffix}`);
+		});
+		if (walked) return walked.value;
 	}
 	return String(tokens);
 }

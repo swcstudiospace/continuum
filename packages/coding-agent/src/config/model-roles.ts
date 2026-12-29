@@ -14,6 +14,7 @@ import type { Settings } from "./settings";
 import { cfgCycleOrder, cfgModelTags } from "./model-settings";
 import { isForegroundKey } from "@oh-my-pi/pi-tui/theme/schema";
 import type { ModelBrowserRoleInfo } from "../modes/view-model/overlays/model-browser";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Canonical prefix for a configured model role selector. */
 export const MODEL_ROLE_ALIAS_PREFIX = "@";
@@ -132,9 +133,15 @@ export function getKnownRoleIds(settings: Settings): string[] {
 		roles.push(role);
 	};
 
-	for (const role of cfgCycleOrder.get(settings)) addRole(role);
-	for (const role in settings.getModelRoles()) addRole(role);
-	for (const role in cfgModelTags.get(settings)) addRole(role);
+	each(cfgCycleOrder.get(settings), role => {
+		addRole(role);
+	});
+	each(forInKeys(settings.getModelRoles()), role => {
+		addRole(role);
+	});
+	each(forInKeys(cfgModelTags.get(settings)), role => {
+		addRole(role);
+	});
 
 	return roles;
 }

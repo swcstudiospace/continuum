@@ -9,6 +9,7 @@ import {
 } from "../../tools/todo";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
 import { commandConsumed, parseSubcommand, usage } from "./parse";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type TodoMutationVerb = "done" | "drop" | "rm";
 
@@ -21,24 +22,41 @@ export function tokenize(input: string): string[] {
 	const tokens: string[] = [];
 	let current = "";
 	let inQuote = false;
-	for (let index = 0; index < input.length; index++) {
-		const ch = input[index];
-		if (ch === "\\" && index + 1 < input.length) {
-			current += input[++index];
-			continue;
-		}
-		if (ch === '"') {
-			inQuote = !inQuote;
-			continue;
-		}
-		if (!inQuote && /\s/.test(ch)) {
-			if (current) {
-				tokens.push(current);
-				current = "";
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const ch = input[index];
+			if (ch === "\\" && index + 1 < input.length) {
+				current += input[++index];
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
-			continue;
-		}
-		current += ch;
+			if (ch === '"') {
+				inQuote = !inQuote;
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (!inQuote && /\s/.test(ch)) {
+				if (current) {
+					tokens.push(current);
+					current = "";
+				}
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			current += ch;
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (current) tokens.push(current);
 	return tokens;

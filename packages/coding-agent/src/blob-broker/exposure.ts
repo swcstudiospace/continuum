@@ -20,6 +20,15 @@ import {
 } from "./uploader-runtime";
 
 import type { ExposureKind } from "./destinations";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ExposureConfig {
 	kind: ExposureKind;
@@ -128,8 +137,11 @@ export function parseLocalhostRunUrl(line: string): string | null {
 			// localhost.run may interleave its JSON events with SSH diagnostics.
 		}
 	}
-	for (const match of line.matchAll(LOCALHOST_RUN_URL_PATTERN)) {
-		if (isLocalhostRunTunnelHost(match[1])) return `https://${match[1].toLowerCase()}`;
+	{
+		const walked = first(line.matchAll(LOCALHOST_RUN_URL_PATTERN), (match): Returned<string | null> | undefined => {
+			if (isLocalhostRunTunnelHost(match[1])) return returning(`https://${match[1].toLowerCase()}`);
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -196,27 +208,36 @@ export async function probeExposureHealth(
 	const destination = healthUrl.origin;
 	let finalStatus = "request failed";
 
-	for (let attempt = 0; attempt < attempts; attempt++) {
-		healthUrl.searchParams.set("nonce", `${Date.now().toString(36)}-${attempt.toString(36)}`);
-		try {
-			// `cache` is absent from older undici RequestInit types; the
-			// intersection keeps this compiling against both old and new sets.
-			const init: RequestInit & { cache?: "no-store" } = {
-				cache: "no-store",
-				signal: AbortSignal.timeout(timeoutMs),
-			};
-			const response = await fetchFn(healthUrl, init);
-			if (response.status === 204) return;
-			finalStatus = `HTTP ${response.status}`;
-			try {
-				await response.body?.cancel();
-			} catch {
-				// The response status is authoritative even if body disposal fails.
-			}
-		} catch (error) {
-			finalStatus = error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "request failed";
-		}
-		if (attempt + 1 < attempts && backoffMs > 0) await Bun.sleep(backoffMs);
+	{
+		const walked1 = await iterateAsync(
+			0 as number,
+			attempt => attempt < attempts,
+			attempt => attempt + 1,
+			async (attempt: number) => {
+				healthUrl.searchParams.set("nonce", `${Date.now().toString(36)}-${attempt.toString(36)}`);
+				try {
+					// `cache` is absent from older undici RequestInit types; the
+					// intersection keeps this compiling against both old and new sets.
+					const init: RequestInit & { cache?: "no-store" } = {
+						cache: "no-store",
+						signal: AbortSignal.timeout(timeoutMs),
+					};
+					const response = await fetchFn(healthUrl, init);
+					if (response.status === 204) return returning(undefined);
+					finalStatus = `HTTP ${response.status}`;
+					try {
+						await response.body?.cancel();
+					} catch {
+						// The response status is authoritative even if body disposal fails.
+					}
+				} catch (error) {
+					finalStatus =
+						error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "request failed";
+				}
+				if (attempt + 1 < attempts && backoffMs > 0) await Bun.sleep(backoffMs);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 
 	throw new Error(`Exposure health probe for ${destination} failed with status ${finalStatus}`);
@@ -271,38 +292,44 @@ async function spawnUrlTunnel(
 	const deadline = Date.now() + READY_TIMEOUT_MS;
 	let scanned = 0;
 	let baseUrl: string | undefined;
-	while (Date.now() < deadline) {
-		// Capture exit before reading: a process observed dead here cannot write
-		// after the read below, so that read sees its final output. Checking exit
-		// after the read races a fast tunnel that prints its URL and then exits.
-		const exitCode = proc.exitCode;
-		let text = "";
-		try {
-			text = await Bun.file(logPath).text();
-		} catch {
-			// Log file not flushed yet; keep polling.
-		}
-		if (text.length > scanned) {
-			if (baseUrl === undefined) {
-				for (const line of text.slice(scanned).split("\n")) {
-					const url = extract(line);
-					if (url) {
-						baseUrl = normalizeBaseUrl(url);
-						break;
+	{
+		const walked2 = await unfoldAsync(
+			async (): Promise<Returned<{ proc: Bun.Subprocess; baseUrl: string }> | Break | undefined> => {
+				if (!(Date.now() < deadline)) return BREAK;
+				// Capture exit before reading: a process observed dead here cannot write
+				// after the read below, so that read sees its final output. Checking exit
+				// after the read races a fast tunnel that prints its URL and then exits.
+				const exitCode = proc.exitCode;
+				let text = "";
+				try {
+					text = await Bun.file(logPath).text();
+				} catch {
+					// Log file not flushed yet; keep polling.
+				}
+				if (text.length > scanned) {
+					if (baseUrl === undefined) {
+						first(text.slice(scanned).split("\n"), line => {
+							const url = extract(line);
+							if (url) {
+								baseUrl = normalizeBaseUrl(url);
+								return BREAK;
+							}
+						});
+						scanned = text.lastIndexOf("\n") + 1;
+					}
+					// The URL banner can precede edge registration (cloudflared prints the
+					// hostname before any connection is live); wait for the ready marker.
+					if (baseUrl !== undefined && (!readyPattern || readyPattern.test(text))) {
+						return returning({ proc, baseUrl });
 					}
 				}
-				scanned = text.lastIndexOf("\n") + 1;
-			}
-			// The URL banner can precede edge registration (cloudflared prints the
-			// hostname before any connection is live); wait for the ready marker.
-			if (baseUrl !== undefined && (!readyPattern || readyPattern.test(text))) {
-				return { proc, baseUrl };
-			}
-		}
-		if (exitCode !== null) {
-			throw new Error(`${argv[0]} exited with code ${exitCode} before reporting a tunnel URL`);
-		}
-		await Bun.sleep(150);
+				if (exitCode !== null) {
+					throw new Error(`${argv[0]} exited with code ${exitCode} before reporting a tunnel URL`);
+				}
+				await Bun.sleep(150);
+			},
+		);
+		if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 	}
 	killTunnelProcess(proc);
 	throw new Error(`${argv[0]} did not report a tunnel URL within ${READY_TIMEOUT_MS / 1000}s`);
@@ -334,23 +361,25 @@ function restartingPinggyExposure(
 	let stopping = false;
 	proc.unref();
 	const exited = (async () => {
-		while (true) {
-			await proc.exited;
-			if (stopping) return;
-			try {
-				const restarted = await spawnUrlTunnel(spawn, argv, parsePinggyUrl);
-				if (stopping) {
-					killTunnelProcess(restarted.proc);
-					await restarted.proc.exited;
-					return;
+		return (
+			await unfoldAsync(async () => {
+				await proc.exited;
+				if (stopping) return returning(undefined);
+				try {
+					const restarted = await spawnUrlTunnel(spawn, argv, parsePinggyUrl);
+					if (stopping) {
+						killTunnelProcess(restarted.proc);
+						await restarted.proc.exited;
+						return returning(undefined);
+					}
+					proc = restarted.proc;
+					proc.unref();
+				} catch {
+					logger.warn("blob-broker: authenticated Pinggy tunnel failed to reconnect");
+					return returning(undefined);
 				}
-				proc = restarted.proc;
-				proc.unref();
-			} catch {
-				logger.warn("blob-broker: authenticated Pinggy tunnel failed to reconnect");
-				return;
-			}
-		}
+			})
+		).value;
 	})();
 	return {
 		kind: "pinggy",

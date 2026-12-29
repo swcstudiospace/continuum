@@ -23,6 +23,7 @@ import { getCodingAgentApi } from "../host-api";
 import * as typebox from "../legacy-typebox";
 import { createNoOpUIContext, resolvePath, withHostGuard } from "../utils";
 import type { CustomToolAPI, CustomToolFactory, LoadedCustomTool, ToolLoadError } from "./types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface LoadToolResult {
 	tools: LoadedCustomTool[];
@@ -129,10 +130,10 @@ async function instantiateTool(
 
 		const loadedTools: LoadedCustomTool[] = [];
 		const errors: ToolLoadError[] = [];
-		for (const [index, tool] of toolsArray.entries()) {
+		each(toolsArray.entries(), ([index, tool]) => {
 			if (!isLoadableCustomTool(tool)) {
 				errors.push(invalidToolError(toolPath, index, source));
-				continue;
+				return;
 			}
 
 			loadedTools.push({
@@ -141,7 +142,7 @@ async function instantiateTool(
 				tool,
 				source,
 			});
-		}
+		});
 
 		if (reload && errors.length === 0) await shareLegacyPiModule(resolvedPath, module);
 		return { tools: loadedTools, errors };
@@ -211,7 +212,7 @@ export class CustomToolLoader {
 	}
 
 	async load(pathsWithSources: ToolPathWithSource[], reload: boolean): Promise<void> {
-		for (const { path: toolPath, source } of pathsWithSources) {
+		await eachAsync(pathsWithSources, async ({ path: toolPath, source }) => {
 			const { tools: loadedTools, errors } = await logger.time(
 				`customTool:${logger.timingPath(toolPath, this.#sharedApi.cwd)}`,
 				loadTool,
@@ -223,7 +224,7 @@ export class CustomToolLoader {
 			);
 			this.errors.push(...errors);
 
-			for (const loadedTool of loadedTools) {
+			each(loadedTools, loadedTool => {
 				// Check for name conflicts
 				if (this.#seenNames.has(loadedTool.tool.name)) {
 					this.errors.push({
@@ -231,13 +232,13 @@ export class CustomToolLoader {
 						error: `Tool name "${loadedTool.tool.name}" conflicts with existing tool`,
 						source,
 					});
-					continue;
+					return;
 				}
 
 				this.#seenNames.add(loadedTool.tool.name);
 				this.tools.push(loadedTool);
-			}
-		}
+			});
+		});
 	}
 
 	setUIContext(uiContext: HookUIContext, hasUI: boolean): void {
@@ -333,25 +334,25 @@ export async function discoverCustomToolPaths(
 		...(ambient ? {} : { providers: ["omp-plugins"] }),
 		...(options.extensionRoots ? { extensionRoots: options.extensionRoots } : {}),
 	});
-	for (const tool of discoveredTools.items) {
+	each(discoveredTools.items, tool => {
 		addPath(tool.path, {
 			provider: tool._source.provider,
 			providerName: tool._source.providerName,
 			level: tool.level,
 		});
-	}
+	});
 
 	// 2. Plugin tools: ~/.omp/plugins/node_modules/*/
 	if (ambient) {
-		for (const pluginPath of await getAllPluginToolPaths(cwd)) {
+		each(await getAllPluginToolPaths(cwd), pluginPath => {
 			addPath(pluginPath, { provider: "plugin", providerName: "Plugin", level: "user" });
-		}
+		});
 	}
 
 	// 3. Explicitly configured paths (can override/add)
-	for (const configPath of configuredPaths) {
+	each(configuredPaths, configPath => {
 		addPath(resolvePath(configPath, cwd), { provider: "config", providerName: "Config", level: "project" });
-	}
+	});
 
 	return allPathsWithSources;
 }

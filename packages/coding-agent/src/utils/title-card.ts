@@ -10,6 +10,7 @@
 import type { TitleIcons } from "./title-settings";
 import { normalizeGeneratedTitle } from "../tiny/text";
 import { canonicalNerdFontName, nerdFontGlyph } from "./nerd-font-glyphs";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The card that heads a card-form title. */
 export interface TitleCard {
@@ -55,8 +56,11 @@ const MAX_ICON_CODEPOINTS = 8;
 /** Whether `icon` reads as a card icon to Tern: 1-8 characters, none of them ASCII. */
 function isCardIcon(icon: string): boolean {
 	let codepoints = 0;
-	for (const char of icon) {
-		if (char.charCodeAt(0) < 0x80 || ++codepoints > MAX_ICON_CODEPOINTS) return false;
+	{
+		const walked = first(icon, (char): Returned<boolean> | undefined => {
+			if (char.charCodeAt(0) < 0x80 || ++codepoints > MAX_ICON_CODEPOINTS) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return codepoints > 0;
 }
@@ -137,9 +141,9 @@ export function parseCardTitleReply(reply: string, icons: TitleIcons, sourceText
 	const tag = TITLE_TAG.exec(reply);
 	if (!tag || tag[2] === undefined) return null;
 	const attrs: Record<string, string> = {};
-	for (const match of (tag[1] ?? "").matchAll(TITLE_ATTR)) {
+	each((tag[1] ?? "").matchAll(TITLE_ATTR), match => {
 		attrs[match[1]!.toLowerCase()] = match[2] ?? match[3] ?? "";
-	}
+	});
 	let text = tag[2].replace(/\s+/g, " ").trim();
 	let card = buildCard(attrs.code, attrs.emoji, attrs.nf);
 	if (!card && attrs.code === undefined) {

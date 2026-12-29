@@ -9,6 +9,7 @@ import {
 	shouldSendServiceTier,
 } from "@oh-my-pi/pi-ai/types";
 import type { SubmenuOption } from "./settings-defs";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Service tiers that the session displays as Fast or Ultrafast. */
 export type FastServiceTier = "priority" | "ultrafast";
@@ -108,14 +109,14 @@ export function validateAgentServiceTierOverrides(value: unknown): Record<string
 			`Invalid task.agentServiceTierOverrides: expected a map of agent name to service tier, got ${Array.isArray(value) ? "an array" : `a ${typeof value}`}.`,
 		);
 	}
-	for (const [agentName, setting] of Object.entries(value)) {
+	each(Object.entries(value), ([agentName, setting]) => {
 		if (!isServiceTierInheritSettingValue(setting)) {
 			throw new Error(
 				`Invalid service tier for task.agentServiceTierOverrides.${agentName}: ${String(setting)}. Expected one of: ${SERVICE_TIER_INHERIT_SETTING_VALUES.join(", ")}.`,
 			);
 		}
 		overrides[agentName] = setting;
-	}
+	});
 	return overrides;
 }
 
@@ -177,10 +178,10 @@ export function serviceTierSettingToTier(value: string): ServiceTier | undefined
 /** Assemble the per-family tier map from the `tier.<family>` setting values; read it through `cfgTiers`. */
 export function buildServiceTierByFamily(values: Readonly<Record<ServiceTierFamily, string>>): ServiceTierByFamily {
 	const out: ServiceTierByFamily = {};
-	for (const family of SERVICE_TIER_FAMILIES) {
+	each(SERVICE_TIER_FAMILIES, family => {
 		const tier = serviceTierSettingToTier(values[family]);
 		if (tier) out[family] = tier;
-	}
+	});
 	return out;
 }
 

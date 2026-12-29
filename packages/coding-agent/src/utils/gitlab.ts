@@ -2,6 +2,14 @@ import { $env, $which, logger, toError, untilAborted } from "@oh-my-pi/pi-utils"
 import { GITLAB_TOKEN_ENV_VARS } from "../tools/github-cache";
 import { ToolAbortError, ToolError, throwIfAborted } from "../tools/tool-errors";
 import { FORGE_NON_INTERACTIVE_ENV, type ForgeCliResult, type ForgeCliSpec, runForgeCli } from "./forge-cli";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options shaping `glab` output handling. */
 export interface GlabCommandOptions {
@@ -45,9 +53,12 @@ export function parseGitlabHostValue(raw: string | undefined): string | undefine
 
 /** Resolve the configured GitLab host from `GITLAB_HOST` / `GITLAB_URI` / `GITLAB_URL` / `GL_HOST`. */
 export function gitlabHostFromEnv(): string | undefined {
-	for (const key of GITLAB_HOST_ENV_VARS) {
-		const host = parseGitlabHostValue(process.env[key]);
-		if (host) return host;
+	{
+		const walked = firstKernel(GITLAB_HOST_ENV_VARS, (key): Returned<string | undefined> | undefined => {
+			const host = parseGitlabHostValue(process.env[key]);
+			if (host) return returning(host);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -62,28 +73,56 @@ function extractHostFromRepoArg(value: string): string | undefined {
 }
 
 function extractGlabHost(args: readonly string[], message: string): string | undefined {
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i]!;
-		if (arg === "--hostname" && i + 1 < args.length) {
-			const host = parseGitlabHostValue(args[i + 1]);
-			if (host) return host;
-		} else if (arg.startsWith("--hostname=")) {
-			const host = parseGitlabHostValue(arg.slice("--hostname=".length));
-			if (host) return host;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < args.length)) return BREAK;
+			const arg = args[i]!;
+			if (arg === "--hostname" && i + 1 < args.length) {
+				const host = parseGitlabHostValue(args[i + 1]);
+				if (host) return returning(host);
+			} else if (arg.startsWith("--hostname=")) {
+				const host = parseGitlabHostValue(arg.slice("--hostname=".length));
+				if (host) return returning(host);
+			}
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i]!;
-		if ((arg === "-R" || arg === "--repo") && i + 1 < args.length) {
-			const host = extractHostFromRepoArg(args[i + 1]!);
-			if (host) return host;
-		} else if (arg.startsWith("-R=")) {
-			const host = extractHostFromRepoArg(arg.slice("-R=".length));
-			if (host) return host;
-		} else if (arg.startsWith("--repo=")) {
-			const host = extractHostFromRepoArg(arg.slice("--repo=".length));
-			if (host) return host;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget3: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < args.length)) return BREAK;
+			const arg = args[i]!;
+			if ((arg === "-R" || arg === "--repo") && i + 1 < args.length) {
+				const host = extractHostFromRepoArg(args[i + 1]!);
+				if (host) return returning(host);
+			} else if (arg.startsWith("-R=")) {
+				const host = extractHostFromRepoArg(arg.slice("-R=".length));
+				if (host) return returning(host);
+			} else if (arg.startsWith("--repo=")) {
+				const host = extractHostFromRepoArg(arg.slice("--repo=".length));
+				if (host) return returning(host);
+			}
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 
@@ -157,9 +196,12 @@ export async function resolveGitlabApiToken(
 ): Promise<string | undefined> {
 	const envHost = gitlabHostFromEnv();
 	if (envHost === undefined || envHost === host.toLowerCase()) {
-		for (const name of GITLAB_TOKEN_ENV_VARS) {
-			const value = $env[name]?.trim();
-			if (value) return value;
+		{
+			const walked3 = firstKernel(GITLAB_TOKEN_ENV_VARS, (name): Returned<string | undefined> | undefined => {
+				const value = $env[name]?.trim();
+				if (value) return returning(value);
+			});
+			if (walked3) return walked3.value;
 		}
 	}
 	const { signal } = options;

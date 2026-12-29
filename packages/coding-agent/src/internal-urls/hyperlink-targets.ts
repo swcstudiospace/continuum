@@ -6,6 +6,7 @@ import { expandPath } from "../tools/path-utils";
 import { terminalIdentity } from "@oh-my-pi/pi-tui/driver/session";
 import { type Location, parseLocation } from "@oh-my-pi/pi-tui/text/markdown/lexer";
 import { fileUriForTerminal } from "../utils/file-links";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Resolve Markdown link destinations (as extracted by `getMarkdownLinkUrls`)
@@ -22,12 +23,12 @@ export async function resolveMarkdownLinkHrefs(
 	const urls = new Set<string>();
 	const locations = new Map<string, Location>();
 	const router = InternalUrlRouter.instance();
-	for (const href of hrefs) {
-		if (!href || /[\x00-\x1f\x7f]/.test(href) || /^(?:#|\?|\/\/)/.test(href)) continue;
+	each(hrefs, href => {
+		if (!href || /[\x00-\x1f\x7f]/.test(href) || /^(?:#|\?|\/\/)/.test(href)) return;
 		const location = parseLocation(href);
 		if (location) {
 			locations.set(href, location);
-			continue;
+			return;
 		}
 		const scheme = extractUriScheme(href);
 		// Rendering must not fetch remote resources or materialize secrets:
@@ -35,7 +36,7 @@ export async function resolveMarkdownLinkHrefs(
 		if (!scheme || scheme === "file" || (router.spec(scheme)?.linkable && router.canHandle(href))) {
 			urls.add(href);
 		}
-	}
+	});
 	const terminal = terminalIdentity().id;
 	const located = [...locations].map(async ([href, location]) => {
 		try {

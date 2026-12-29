@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 const SENSITIVE_QUERY_PARAM = /key|token|secret|auth/i;
 
 /**
@@ -16,9 +18,9 @@ export function redactUrlForLog(url: string, query: "redact-sensitive" | "omit" 
 			if (!parsed.host && parsed.protocol !== "file:" && parsed.protocol !== "about:") return parsed.protocol;
 			parsed.search = "";
 		} else {
-			for (const name of parsed.searchParams.keys()) {
+			each(parsed.searchParams.keys(), name => {
 				if (SENSITIVE_QUERY_PARAM.test(name)) parsed.searchParams.set(name, "[redacted]");
-			}
+			});
 		}
 		return parsed.toString();
 	} catch {

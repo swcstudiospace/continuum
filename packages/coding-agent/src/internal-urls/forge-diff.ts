@@ -8,6 +8,7 @@ import type { PrDiffFile, PrDiffPayload } from "../tools/gh-pr-diff";
 import type { ViewLookupResult } from "../tools/gh-view";
 import { formatFreshnessNote } from "../tools/github-cache";
 import type { InternalResource, InternalUrl, ResolveContext } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Implicit Git and forge URLs use the checkout selected by the calling session.
@@ -17,9 +18,12 @@ import type { InternalResource, InternalUrl, ResolveContext } from "./types";
 export function resolveCwd(context: ResolveContext | undefined, explicitTarget?: string): string {
 	if (!explicitTarget && context?.activeRepoRoot) return context.activeRepoRoot;
 	if (context?.cwd) return context.cwd;
-	for (const ref of AgentRegistry.global().list()) {
-		const cwd = ref.session?.sessionManager?.getCwd();
-		if (cwd) return cwd;
+	{
+		const walked = first(AgentRegistry.global().list(), (ref): Returned<string> | undefined => {
+			const cwd = ref.session?.sessionManager?.getCwd();
+			if (cwd) return returning(cwd);
+		});
+		if (walked) return walked.value;
 	}
 	return process.cwd();
 }
@@ -35,7 +39,7 @@ export function splitInternalUrlSegments(url: InternalUrl, scheme: string): stri
 	const stripped = rawPath.startsWith("/") ? rawPath.slice(1) : rawPath;
 	const parts: string[] = [];
 	if (stripped === "") return parts;
-	for (const seg of stripped.split("/")) {
+	each(stripped.split("/"), seg => {
 		let decoded: string;
 		try {
 			decoded = decodeURIComponent(seg);
@@ -46,7 +50,7 @@ export function splitInternalUrlSegments(url: InternalUrl, scheme: string): stri
 			throw new Error(`Invalid ${scheme}:// URL: empty or unsafe path segment`);
 		}
 		parts.push(seg);
-	}
+	});
 	return parts;
 }
 

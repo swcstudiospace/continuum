@@ -13,6 +13,7 @@ import { isMap, isScalar, parseDocument } from "yaml";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { icoLargestImage } from "../utils/ico";
 import { squareImagePng } from "../utils/image-resize";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Edge (px) of the square picture a configured image becomes. */
 export const PROVIDER_ICON_SIDE = 64;
@@ -220,10 +221,10 @@ export function showProviderIconsFrom(configPath: string): void {
 export function setConfiguredProviderIcons(configPath: string, icons: Readonly<Record<string, string>>): void {
 	const file = path.resolve(configPath);
 	const next = new Map<string, string>();
-	for (const [provider, icon] of Object.entries(icons)) {
+	each(Object.entries(icons), ([provider, icon]) => {
 		const value = icon.trim();
 		if (value) next.set(provider, isImagePath(value) ? resolveUserPath(value, path.dirname(file)) : value);
-	}
+	});
 	const current = configuredByFile.get(file) ?? NONE;
 	if (current.size === next.size && [...next].every(([provider, value]) => current.get(provider) === value)) return;
 	if (next.size === 0) configuredByFile.delete(file);

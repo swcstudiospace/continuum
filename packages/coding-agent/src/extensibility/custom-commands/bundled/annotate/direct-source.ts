@@ -3,6 +3,7 @@ import { assistantText } from "../../../../modes/view-model/overlays/copy-target
 import type { SessionEntry } from "../../../../session/session-entries";
 import { resolveReadPath } from "../../../../tools/path-utils";
 import type { TextReviewSource } from "./annotation-types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Read one regular text file without trimming or otherwise rewriting its bytes.
@@ -64,11 +65,34 @@ export async function acquireFileTextReviewSource(
 
 /** Find the latest non-empty assistant message on the active branch. */
 export function latestAssistantEntry(branch: readonly SessionEntry[]): { id: string; text: string } | undefined {
-	for (let index = branch.length - 1; index >= 0; index--) {
-		const entry = branch[index];
-		if (entry?.type !== "message") continue;
-		const text = assistantText(entry.message);
-		if (text) return { id: entry.id, text };
+	{
+		let cursor = branch.length - 1;
+		const spin = (
+			index: number,
+			budget: number,
+		): Returned<{ id: string; text: string } | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = branch[index];
+			if (entry?.type !== "message") {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			const text = assistantText(entry.message);
+			if (text) return returning({ id: entry.id, text });
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

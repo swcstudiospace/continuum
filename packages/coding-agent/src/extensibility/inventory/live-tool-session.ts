@@ -1,4 +1,5 @@
 import type { LiveToolRecord } from "./inspector-model";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface LiveToolInfo {
 	name: string;
@@ -51,9 +52,9 @@ export function liveToolRecordFromSession(session: LiveToolSessionLookup, name: 
 /** List every live tool. Calls `getAllToolInfos()` once. */
 export function listLiveToolRecords(session: LiveToolSessionLookup): LiveToolRecord[] {
 	const tools: LiveToolRecord[] = [];
-	for (const info of session.getAllToolInfos()) {
+	each(session.getAllToolInfos(), info => {
 		const live = liveToolRecordFromInfo(session, info);
 		if (live) tools.push(live);
-	}
+	});
 	return tools;
 }

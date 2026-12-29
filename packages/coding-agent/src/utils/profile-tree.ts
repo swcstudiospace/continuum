@@ -7,6 +7,8 @@
  */
 
 /** Display node: merged, recursion-flattened mirror of a profile subtree. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ProfileNode {
 	/** Merge/recursion identity (demangled symbol, function@call-site, …). */
 	key: string;
@@ -26,11 +28,11 @@ const MAX_LABEL_CHARS = 160;
 export function mergeInto(a: ProfileNode, b: ProfileNode): void {
 	a.value += b.value;
 	a.recursion = Math.max(a.recursion, b.recursion);
-	for (const child of b.children) {
+	each(b.children, child => {
 		const existing = a.children.find(c => c.key === child.key);
 		if (existing) mergeInto(existing, child);
 		else a.children.push(child);
-	}
+	});
 }
 
 /**
@@ -39,18 +41,24 @@ export function mergeInto(a: ProfileNode, b: ProfileNode): void {
  * renders as one annotated node.
  */
 export function flattenRecursion(node: ProfileNode): void {
-	while (node.children.some(child => child.key === node.key)) {
-		node.recursion++;
-		const next: ProfileNode[] = [];
-		for (const child of node.children) {
-			const promoted = child.key === node.key ? child.children : [child];
-			for (const item of promoted) {
-				const existing = next.find(c => c.key === item.key);
-				if (existing) mergeInto(existing, item);
-				else next.push(item);
-			}
-		}
-		node.children = next;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!node.children.some(child => child.key === node.key)) return BREAK;
+			node.recursion++;
+			const next: ProfileNode[] = [];
+			each(node.children, child => {
+				const promoted = child.key === node.key ? child.children : [child];
+				each(promoted, item => {
+					const existing = next.find(c => c.key === item.key);
+					if (existing) mergeInto(existing, item);
+					else next.push(item);
+				});
+			});
+			node.children = next;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -87,13 +95,18 @@ function decoratedLabel(node: ProfileNode): string {
 export function renderProfileNode(node: ProfileNode, indent: number, ctx: RenderTreeContext): void {
 	const chain: ProfileNode[] = [node];
 	let cur = node;
-	for (;;) {
-		flattenRecursion(cur);
-		if (cur.recursion > 0) break;
-		const kept = cur.children.filter(child => child.value >= ctx.minValue);
-		if (kept.length !== 1 || cur.value - kept[0].value >= ctx.minValue) break;
-		cur = kept[0];
-		chain.push(cur);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			flattenRecursion(cur);
+			if (cur.recursion > 0) return BREAK;
+			const kept = cur.children.filter(child => child.value >= ctx.minValue);
+			if (kept.length !== 1 || cur.value - kept[0].value >= ctx.minValue) return BREAK;
+			cur = kept[0];
+			chain.push(cur);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	flattenRecursion(cur);
 
@@ -107,5 +120,7 @@ export function renderProfileNode(node: ProfileNode, indent: number, ctx: Render
 	ctx.out.push(`${value} ${pct}  ${"  ".repeat(indent)}${path}`);
 
 	const kept = cur.children.filter(child => child.value >= ctx.minValue).sort((a, b) => b.value - a.value);
-	for (const child of kept) renderProfileNode(child, indent + 1, ctx);
+	each(kept, child => {
+		renderProfileNode(child, indent + 1, ctx);
+	});
 }

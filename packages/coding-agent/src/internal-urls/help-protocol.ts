@@ -6,6 +6,7 @@ import { parseHelpUrl } from "../tools/doc-topics";
 import { getEvalDocTopics } from "../tools/eval-doc-topics";
 import { getReadDocTopics } from "../tools/read-doc-topics";
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, SchemeSpec } from "./types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Handler for `help://<tool>/<topic>`: the reference docs a tool description
@@ -45,7 +46,9 @@ export class HelpProtocolHandler implements ProtocolHandler {
 	#listTopics(session: ToolSession, name: string): string {
 		const topics = this.#topics(session, name);
 		const lines: string[] = [];
-		for (const topic in topics) lines.push(`help://${name}/${topic}`);
+		each(forInKeys(topics), topic => {
+			lines.push(`help://${name}/${topic}`);
+		});
 		return lines.join("\n");
 	}
 
@@ -55,7 +58,9 @@ export class HelpProtocolHandler implements ProtocolHandler {
 		const doc = topics[topic];
 		if (doc === undefined) {
 			const available: string[] = [];
-			for (const key in topics) available.push(key);
+			each(forInKeys(topics), key => {
+				available.push(key);
+			});
 			throw new ToolError(`Unknown topic '${topic}' for ${name}. Available: ${available.join(", ")}.`);
 		}
 		return doc;

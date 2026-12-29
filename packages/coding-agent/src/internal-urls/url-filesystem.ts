@@ -51,6 +51,16 @@ import type {
 	SchemeSpec,
 	WriteContext,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const URL_PATH_RE = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is;
 /** Symlink hops before ELOOP (Linux MAXSYMLINKS). */
@@ -101,11 +111,11 @@ function parseUrlPath(input: string, spec: SchemeSpec): UrlPath {
 	}
 	// The authority takes part in `..` resolution: `skill://a/..` is `skill://`.
 	const segments: string[] = [];
-	for (const part of match[2].split("/")) {
-		if (part === "" || part === ".") continue;
+	each(match[2].split("/"), part => {
+		if (part === "" || part === ".") return;
 		if (part === "..") segments.pop();
 		else segments.push(part);
-	}
+	});
 	if (spec.pathAuthority) return { scheme, root: `${scheme}://`, segments };
 	return { scheme, root: `${scheme}://${segments[0] ?? ""}`, segments: segments.slice(1) };
 }
@@ -241,8 +251,8 @@ function virtualMetadata(node: VirtualNode): ShellFsMetadata {
 function childEntries(leaves: Iterable<string>, url: string): Map<string, ShellFsFileType> {
 	const prefix = url.endsWith("://") ? url : `${url}/`;
 	const entries = new Map<string, ShellFsFileType>();
-	for (const leaf of leaves) {
-		if (!leaf.startsWith(prefix)) continue;
+	each(leaves, leaf => {
+		if (!leaf.startsWith(prefix)) return;
 		const rest = leaf.slice(prefix.length);
 		const slash = rest.indexOf("/");
 		if (slash === -1) {
@@ -250,7 +260,7 @@ function childEntries(leaves: Iterable<string>, url: string): Map<string, ShellF
 		} else {
 			entries.set(decodeSegment(rest.slice(0, slash)), ShellFsFileType.Dir);
 		}
-	}
+	});
 	return entries;
 }
 
@@ -265,18 +275,26 @@ function selectLines(bytes: Uint8Array, selector: LineSelector): Uint8Array {
 	const starts: number[] = [];
 	if (bytes.length > 0) {
 		starts.push(0);
-		for (let at = bytes.indexOf(10); at !== -1 && at + 1 < bytes.length; at = bytes.indexOf(10, at + 1)) {
-			starts.push(at + 1);
+		{
+			let at = bytes.indexOf(10);
+			const spin = (budget: number): Break | undefined => {
+				if (!(at !== -1 && at + 1 < bytes.length)) return BREAK;
+				starts.push(at + 1);
+
+				at = bytes.indexOf(10, at + 1);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 	const resolved = resolveTailSelector(selector, starts.length);
 	if (resolved.kind !== "lines") return bytes;
 	const chunks: Uint8Array[] = [];
-	for (const { startLine, endLine } of resolved.ranges) {
-		if (startLine > starts.length) break;
+	first(resolved.ranges, ({ startLine, endLine }) => {
+		if (startLine > starts.length) return BREAK;
 		const end = endLine === undefined || endLine >= starts.length ? bytes.length : starts[endLine];
 		chunks.push(bytes.subarray(starts[startLine - 1], end));
-	}
+	});
 	return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 }
 
@@ -736,20 +754,28 @@ export class InternalUrlFilesystem {
 			}
 			return lexical;
 		}
-		for (let kept = target.segments.length; kept >= 0; kept--) {
-			let node: FsNode;
-			try {
-				node = await this.#node(
-					formatUrlPath({ ...target, segments: target.segments.slice(0, kept) }),
-					true,
-					false,
-				);
-			} catch (error) {
-				const absent = target.segments.length - kept + 1;
-				if (kept > 0 && absent <= allowedMissing && this.#errno(error).code === "ENOENT") continue;
-				throw error;
-			}
-			return appendSegments(await this.#canonicalUrl(node), target.segments.slice(kept));
+		{
+			const walked = await iterateAsync(
+				target.segments.length as number,
+				kept => kept >= 0,
+				kept => kept - 1,
+				async (kept: number): Promise<Returned<string> | undefined> => {
+					let node: FsNode;
+					try {
+						node = await this.#node(
+							formatUrlPath({ ...target, segments: target.segments.slice(0, kept) }),
+							true,
+							false,
+						);
+					} catch (error) {
+						const absent = target.segments.length - kept + 1;
+						if (kept > 0 && absent <= allowedMissing && this.#errno(error).code === "ENOENT") return;
+						throw error;
+					}
+					return returning(appendSegments(await this.#canonicalUrl(node), target.segments.slice(kept)));
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return lexical;
 	}
@@ -877,26 +903,34 @@ export class InternalUrlFilesystem {
 	 * Undefined when no prefix is such a link (host symlinks are the handler's business).
 	 */
 	async #urlSymlinkTarget(route: Route, target: UrlPath): Promise<string | undefined> {
-		for (let index = 0; index < target.segments.length; index++) {
-			let parent: string | null;
-			try {
-				parent = await this.#locate(
-					route,
-					formatUrlPath({ ...target, segments: target.segments.slice(0, index) }),
-					false,
-				);
-			} catch {
-				return undefined;
-			}
-			if (parent === null) return undefined;
-			let link: string;
-			try {
-				link = await fs.readlink(path.join(parent, decodeSegment(target.segments[index])));
-			} catch (error) {
-				if (isFsError(error) && error.code === "EINVAL") continue;
-				return undefined;
-			}
-			if (isUrlPath(link)) return appendSegments(link, target.segments.slice(index + 1));
+		{
+			const walked1 = await iterateAsync(
+				0 as number,
+				index => index < target.segments.length,
+				index => index + 1,
+				async (index: number): Promise<Returned<string | undefined> | undefined> => {
+					let parent: string | null;
+					try {
+						parent = await this.#locate(
+							route,
+							formatUrlPath({ ...target, segments: target.segments.slice(0, index) }),
+							false,
+						);
+					} catch {
+						return returning(undefined);
+					}
+					if (parent === null) return returning(undefined);
+					let link: string;
+					try {
+						link = await fs.readlink(path.join(parent, decodeSegment(target.segments[index])));
+					} catch (error) {
+						if (isFsError(error) && error.code === "EINVAL") return;
+						return returning(undefined);
+					}
+					if (isUrlPath(link)) return returning(appendSegments(link, target.segments.slice(index + 1)));
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	}

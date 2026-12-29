@@ -566,6 +566,17 @@ import {
 	cfgTaskPromptCacheFanout,
 	ovnfsCommand,
 } from "./task/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const NON_DEOBFUSCATED_TOOLS = new Set(["task", "ask", "report_issue"]);
 
@@ -649,17 +660,17 @@ function buildLateDiagnosticsBatchMessage(
 function buildMcpNotificationBatchMessage(entries: McpNotificationEntry[]): AgentMessage | null {
 	const resources: McpNotificationEntry[] = [];
 	const seen = new Set<string>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		const key = `${entry.serverName}\0${entry.uri}`;
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		resources.push(entry);
-	}
+	});
 	if (resources.length === 0) return null;
 	const lines = [`[MCP notification] ${resources.length} resource(s) updated:`];
-	for (const resource of resources) {
+	each(resources, resource => {
 		lines.push(`- server="${resource.serverName}" uri=${resource.uri}`);
-	}
+	});
 	lines.push('Use read(path="mcp://<uri>") to inspect if relevant.');
 	return {
 		role: "user",
@@ -703,17 +714,17 @@ function createPendingMCPTool(name: string): Tool {
 
 function collectPendingMCPToolNames(explicitToolNames: readonly string[] | undefined): string[] {
 	const names = new Set<string>();
-	for (const name of explicitToolNames ?? []) {
+	each(explicitToolNames ?? [], name => {
 		const normalized = name.toLowerCase();
 		if (isMCPToolName(normalized)) names.add(normalized);
-	}
+	});
 	return [...names];
 }
 
 function logMCPLoadErrors(errors: MCPLoadResult["errors"]): void {
-	for (const [serverName, error] of errors) {
+	each(errors, ([serverName, error]) => {
 		logger.error("MCP tool load failed", { path: `mcp:${serverName}`, error });
-	}
+	});
 }
 
 // Types
@@ -1432,9 +1443,9 @@ export async function loadCliExtensionProviders(
 	modelRegistry.clearSourceRegistrations(new Set(activeSources));
 	const pending = extensionsResult.runtime.pendingProviderRegistrations;
 	const registrations = options.skipInvalid ? await usableProviderRegistrations(pending, settings) : pending;
-	for (const { name, config, sourceId } of registrations) {
+	each(registrations, ({ name, config, sourceId }) => {
 		modelRegistry.registerProvider(name, config, sourceId);
-	}
+	});
 	extensionsResult.runtime.pendingProviderRegistrations = [];
 	if (options.discoverModels !== false) await modelRegistry.refreshRuntimeProviders();
 }
@@ -1673,9 +1684,9 @@ function customToolsSourceId(scopeKey: string): string {
 function createFileCustomToolsExtension(loaded: readonly LoadedCustomTool[]): ExtensionFactory | undefined {
 	if (loaded.length === 0) return undefined;
 	const sourcePaths = new Map<string, string>();
-	for (const entry of loaded) {
+	each(loaded, entry => {
 		if (isFilesystemSourcePath(entry.resolvedPath)) sourcePaths.set(entry.tool.name, entry.resolvedPath);
-	}
+	});
 	return createCustomToolsExtension(
 		loaded.map(entry => entry.tool),
 		sourcePaths,
@@ -1685,19 +1696,19 @@ function createFileCustomToolsExtension(loaded: readonly LoadedCustomTool[]): Ex
 function createCustomToolsExtension(tools: CustomTool[], sourcePaths?: ReadonlyMap<string, string>): ExtensionFactory {
 	const uniqueTools = deduplicateMCPToolsByName(tools);
 	return api => {
-		for (const tool of uniqueTools) {
+		each(uniqueTools, tool => {
 			api.registerTool(customToolToDefinition(tool, sourcePaths?.get(tool.name)));
-		}
+		});
 
 		const runOnSession = async (event: CustomToolSessionEvent, ctx: ExtensionContext) => {
-			for (const tool of uniqueTools) {
-				if (!tool.onSession) continue;
+			await eachAsync(uniqueTools, async tool => {
+				if (!tool.onSession) return;
 				try {
 					await tool.onSession(event, createCustomToolContext(ctx));
 				} catch (err) {
 					logger.warn("Custom tool onSession error", { tool: tool.name, error: String(err) });
 				}
-			}
+			});
 		};
 
 		api.on("session_start", async (_event, ctx) =>
@@ -1781,10 +1792,10 @@ function createCustomToolsExtension(tools: CustomTool[], sourcePaths?: ReadonlyM
  */
 function buildMCPPromptCommands(manager: MCPManager): LoadedCustomCommand[] {
 	const commands: LoadedCustomCommand[] = [];
-	for (const serverName of manager.getConnectedServers()) {
+	each(manager.getConnectedServers(), serverName => {
 		const prompts = manager.getServerPrompts(serverName);
-		if (!prompts?.length) continue;
-		for (const prompt of prompts) {
+		if (!prompts?.length) return;
+		each(prompts, prompt => {
 			const commandName = `${serverName}:${prompt.name}`;
 			commands.push({
 				path: `mcp:${commandName}`,
@@ -1812,23 +1823,23 @@ function buildMCPPromptCommands(manager: MCPManager): LoadedCustomCommand[] {
 						});
 						if (!result) return "";
 						const parts: string[] = [];
-						for (const msg of result.messages) {
+						each(result.messages, msg => {
 							const contentItems = Array.isArray(msg.content) ? msg.content : [msg.content];
-							for (const item of contentItems) {
+							each(contentItems, item => {
 								if (item.type === "text") {
 									parts.push(item.text);
 								} else if (item.type === "resource") {
 									const resource = item.resource;
 									if (resource.text) parts.push(resource.text);
 								}
-							}
-						}
+							});
+						});
 						return parts.join("\n\n");
 					},
 				},
 			});
-		}
-	}
+		});
+	});
 	return commands;
 }
 
@@ -1902,7 +1913,9 @@ function refusedCaptureTool(tool: AgentTool): AgentTool {
 		parameters: tool.parameters,
 		execute: async () => ({ content: [{ type: "text", text: CAPTURE_REFUSED }], isError: true }),
 	};
-	for (const key of CAPTURE_ADVERTISED_KEYS) if (tool[key] !== undefined) Object.assign(refused, { [key]: tool[key] });
+	each(CAPTURE_ADVERTISED_KEYS, key => {
+		if (tool[key] !== undefined) Object.assign(refused, { [key]: tool[key] });
+	});
 	return refused;
 }
 
@@ -1914,7 +1927,9 @@ export function captureToolList(primary: readonly AgentTool[], capture: readonly
 	const allowed = new Map(capture.map(tool => [tool.name, tool]));
 	const tools = primary.map(tool => allowed.get(tool.name) ?? refusedCaptureTool(tool));
 	const advertised = new Set(primary.map(tool => tool.name));
-	for (const tool of capture) if (!advertised.has(tool.name)) tools.push(tool);
+	each(capture, tool => {
+		if (!advertised.has(tool.name)) tools.push(tool);
+	});
 	return tools;
 }
 
@@ -2136,7 +2151,7 @@ export function createAutoLearnCaptureRunner(
 			if (!signal?.aborted) throw error;
 		} finally {
 			signal?.removeEventListener("abort", abortCapture);
-			for (const [providerKey, state] of captureProviderSessionState) {
+			each(captureProviderSessionState, ([providerKey, state]) => {
 				try {
 					state.close();
 				} catch (error) {
@@ -2145,7 +2160,7 @@ export function createAutoLearnCaptureRunner(
 						error: String(error),
 					});
 				}
-			}
+			});
 			captureProviderSessionState.clear();
 		}
 	};
@@ -2616,7 +2631,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 	let existingBranch = logger.time("getSessionBranch", () => sessionManager.getBranch());
 	const interruptedTurnAbort = createInterruptedTurnAbortMessage(existingBranch);
 	if (interruptedTurnAbort) {
-		for (const result of createInterruptedToolResults(existingBranch)) sessionManager.appendMessage(result);
+		each(createInterruptedToolResults(existingBranch), result => {
+			sessionManager.appendMessage(result);
+		});
 		sessionManager.appendMessage(interruptedTurnAbort);
 		existingBranch = logger.time("getRecoveredSessionBranch", () => sessionManager.getBranch());
 	}
@@ -2652,11 +2669,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		const providers = new Set<string>();
 		if (defaultSelector) providers.add(defaultSelector.provider);
 		let needsFullCatalog = false;
-		for (const selector of sessionModelStrings) {
+		each(sessionModelStrings, selector => {
 			const provider = modelSelectorProviderHint(selector);
 			if (provider) providers.add(provider);
 			else needsFullCatalog = true;
-		}
+		});
 		if (needsFullCatalog) {
 			await hydrateFullStartupModelCaches();
 		} else {
@@ -2709,16 +2726,27 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 	if (!hasExplicitModel && !model && sessionModelStrings.length > 0) {
 		logger.time("restoreSessionModel", () => {
 			let failedSessionModel: string | undefined;
-			for (let i = 0; i < sessionModelStrings.length; i++) {
-				const sessionModelStr = sessionModelStrings[i];
-				const restored = resolveSessionModelSelector(modelRegistry, sessionModelStr);
-				if (restored) {
-					model = restored.model;
-					restoredSessionModelIndex = i;
-					restoredSessionThinkingLevel = restored.thinkingLevel;
-					break;
-				}
-				failedSessionModel ??= sessionModelStr;
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < sessionModelStrings.length)) return BREAK;
+					const sessionModelStr = sessionModelStrings[i];
+					const restored = resolveSessionModelSelector(modelRegistry, sessionModelStr);
+					if (restored) {
+						model = restored.model;
+						restoredSessionModelIndex = i;
+						restoredSessionThinkingLevel = restored.thinkingLevel;
+						return BREAK;
+					}
+					failedSessionModel ??= sessionModelStr;
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			if (failedSessionModel) {
 				modelFallbackMessage = `Could not restore model ${failedSessionModel}`;
@@ -3033,9 +3061,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		const toolRegistry = new Map<string, Tool & Pick<ToolDefinition, "defaultInactive">>();
 		const setActiveToolNames = (names: Iterable<string>): void => {
 			activeToolNames.clear();
-			for (const name of names) {
+			each(names, name => {
 				activeToolNames.add(name);
-			}
+			});
 		};
 		const toolSession: ToolSession = {
 			get cwd() {
@@ -3538,9 +3566,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				}
 
 				// Log MCP errors
-				for (const { path, error } of mcpResult.errors) {
+				each(mcpResult.errors, ({ path, error }) => {
 					logger.error("MCP tool load failed", { path, error });
-				}
+				});
 
 				// MCP tools are LoadedCustomTool, extract the tool property while
 				// retaining their origins for initial registry ownership.
@@ -3573,9 +3601,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const customToolsLoadResult = await logger.time("loadCustomTools", () =>
 				loadCustomTools(customToolPaths, cwd, builtInToolNames, action => queueResolveHandler(toolSession, action)),
 			);
-			for (const { path, error } of customToolsLoadResult.errors) {
+			each(customToolsLoadResult.errors, ({ path, error }) => {
 				logger.error("Custom tool load failed", { path, error });
-			}
+			});
 			customToolsFactory = createFileCustomToolsExtension(customToolsLoadResult.tools);
 
 			inlineExtensions.push(...(options.extensions ?? []));
@@ -3633,23 +3661,23 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				cwd,
 				eventBus,
 			);
-			for (const { path, error } of extensionsResult.errors) {
+			each(extensionsResult.errors, ({ path, error }) => {
 				logger.error("Failed to bind extension", { path, error });
-			}
+			});
 		} else if (options.preloadedExtensionPaths) {
 			extensionPaths = options.preloadedExtensionPaths;
 			extensionsResult = await logger.time("loadExtensions", loadExtensions, extensionPaths, cwd, eventBus);
-			for (const { path, error } of extensionsResult.errors) {
+			each(extensionsResult.errors, ({ path, error }) => {
 				logger.error("Failed to load extension", { path, error });
-			}
+			});
 		} else {
 			extensionPaths = await logger.time("discoverSessionExtensionPaths", () =>
 				discoverSessionExtensionPaths(options, cwd, settings),
 			);
 			extensionsResult = await logger.time("loadExtensions", loadExtensions, extensionPaths, cwd, eventBus);
-			for (const { path, error } of extensionsResult.errors) {
+			each(extensionsResult.errors, ({ path, error }) => {
 				logger.error("Failed to load extension", { path, error });
-			}
+			});
 		}
 		// Forward the source-path list (NOT the loaded instances) so subagents
 		// rebuild their own session-scoped extensions.
@@ -3659,12 +3687,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// child sessions. Start after any prepared inline sources so SDK-provided
 		// factories (autoresearch/custom tools) keep the same ids as the parent.
 		let nextInlineExtensionIndex = 0;
-		for (const extension of extensionsResult.extensions) {
+		each(extensionsResult.extensions, extension => {
 			const match = /^<inline-(\d+)>$/.exec(extension.path);
 			if (match) {
 				nextInlineExtensionIndex = Math.max(nextInlineExtensionIndex, Number(match[1]) + 1);
 			}
-		}
+		});
 
 		// Load inline extensions from factories. Only caller-provided `extensions` are
 		// prepared for child sessions: in-process children (`/tan`, subagents) rebind the
@@ -3673,21 +3701,32 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// and this session's own autoresearch/custom-tool factories stay with this session.
 		const rebindableInlineExtensionCount = options.extensions?.length ?? 0;
 		if (inlineExtensions.length > 0) {
-			for (let i = 0; i < inlineExtensions.length; i++) {
-				const factory = inlineExtensions[i];
-				const sourceId = `<inline-${nextInlineExtensionIndex++}>`;
-				const loaded = await loadExtensionFromFactory(factory, cwd, eventBus, extensionsResult.runtime, sourceId);
-				extensionsResult.extensions.push(loaded);
-				if (i < rebindableInlineExtensionCount) {
-					extensionsResult.preparedExtensions ??= [];
-					extensionsResult.preparedExtensions.push({
-						path: sourceId,
-						resolvedPath: sourceId,
+			await iterateAsync(
+				0 as number,
+				i => i < inlineExtensions.length,
+				i => i + 1,
+				async (i: number) => {
+					const factory = inlineExtensions[i];
+					const sourceId = `<inline-${nextInlineExtensionIndex++}>`;
+					const loaded = await loadExtensionFromFactory(
 						factory,
-						error: null,
-					});
-				}
-			}
+						cwd,
+						eventBus,
+						extensionsResult.runtime,
+						sourceId,
+					);
+					extensionsResult.extensions.push(loaded);
+					if (i < rebindableInlineExtensionCount) {
+						extensionsResult.preparedExtensions ??= [];
+						extensionsResult.preparedExtensions.push({
+							path: sourceId,
+							resolvedPath: sourceId,
+							factory,
+							error: null,
+						});
+					}
+				},
+			);
 		}
 		// File custom tools load per cwd: each cwd this session is scoped to gets one
 		// generation (an extension bound to that cwd), and only the session cwd's stays
@@ -3750,9 +3789,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			modelRegistry.clearSourceRegistrations(new Set(activeExtensionSources));
 		}
 		if (extensionsResult.runtime.pendingProviderRegistrations.length > 0) {
-			for (const { name, config, sourceId } of extensionsResult.runtime.pendingProviderRegistrations) {
+			each(extensionsResult.runtime.pendingProviderRegistrations, ({ name, config, sourceId }) => {
 				modelRegistry.registerProvider(name, config, sourceId);
-			}
+			});
 			extensionsResult.runtime.pendingProviderRegistrations = [];
 		}
 		// Hydrate cached runtime (extension) provider catalogs before model
@@ -3788,20 +3827,34 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		const sessionRetryLimit = restoredSessionModelIndex >= 0 ? restoredSessionModelIndex : sessionModelStrings.length;
 		if (!hasExplicitModel && sessionRetryLimit > 0) {
 			const restoreSessionModel = (): boolean => {
-				for (let i = 0; i < sessionRetryLimit; i++) {
-					const restored = resolveSessionModelSelector(modelRegistry, sessionModelStrings[i]);
-					if (restored) {
-						const restoredModel = restored.model;
-						model = restoredModel;
-						modelFallbackMessage = undefined;
-						restoredSessionModelIndex = i;
-						restoredSessionThinkingLevel = restored.thinkingLevel;
-						// Recompute thinking-level from scratch against the reclaimed
-						// model: any value derived from the earlier fallback model's
-						// `thinking.defaultLevel` must not become sticky.
-						adoptThinkingForModel(restoredModel);
-						void prewarmModelConnection(restoredModel);
-						return true;
+				{
+					let cursor2 = 0;
+					const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+						if (!(i < sessionRetryLimit)) return BREAK;
+						const restored = resolveSessionModelSelector(modelRegistry, sessionModelStrings[i]);
+						if (restored) {
+							const restoredModel = restored.model;
+							model = restoredModel;
+							modelFallbackMessage = undefined;
+							restoredSessionModelIndex = i;
+							restoredSessionThinkingLevel = restored.thinkingLevel;
+							// Recompute thinking-level from scratch against the reclaimed
+							// model: any value derived from the earlier fallback model's
+							// `thinking.defaultLevel` must not become sticky.
+							adoptThinkingForModel(restoredModel);
+							void prewarmModelConnection(restoredModel);
+							return returning(true);
+						}
+
+						if (budget2 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					};
+					{
+						const walked = unfold(() => spin2(cursor2, 64));
+						if (walked !== undefined && walked !== BREAK) return walked.value;
 					}
 				}
 				return false;
@@ -3994,170 +4047,186 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					health,
 				});
 			};
-			for (let patternIndex = 0; patternIndex < expandedModelPatterns.length; patternIndex += 1) {
-				const { pattern, retryFallback } = expandedModelPatterns[patternIndex];
-				const primary = parseModelPattern(pattern, resolutionModels, matchPreferences);
-				if (!primary.model || (retryFallback && !hasModelAuth(primary.model))) continue;
-				let hasUsageFallbackCandidate = false;
-				for (
-					let candidateIndex = patternIndex + 1;
-					candidateIndex < expandedModelPatterns.length;
-					candidateIndex += 1
-				) {
-					const candidate = parseModelPattern(
-						expandedModelPatterns[candidateIndex].pattern,
-						resolutionModels,
-						matchPreferences,
-					);
-					if (candidate.model && hasModelAuth(candidate.model)) {
-						hasUsageFallbackCandidate = true;
-						break;
-					}
-				}
-				const usageReservePolicy = cfgRetryUsageReservePolicy.get(settings);
-				const modelFallbackEnabled = cfgRetryModelFallback.get(settings);
-				if (
-					((modelFallbackEnabled && (hasUsageFallbackCandidate || usageSkips)) ||
-						usageReservePolicy === "fail-closed") &&
-					cfgRetryUsageAwareFallback.get(settings)
-				) {
-					let usageHealth: ModelUsageHealth | undefined;
-					try {
-						usageHealth = await modelRegistry.authStorage.health.model(primary.model.provider, {
-							modelId: primary.model.id,
-							baseUrl: primary.model.baseUrl,
-							reserveFraction: cfgRetryUsageReservePct.get(settings) / 100,
-						});
-					} catch (error) {
-						logger.debug("Usage-aware model preflight failed open", {
-							provider: primary.model.provider,
-							model: primary.model.id,
-							error: String(error),
-						});
-					}
-					if (usageHealth?.state === "depleted") {
-						if (usageReservePolicy === "fail-closed") {
-							throw new Error(
-								`Usage depleted for ${primary.model.provider}/${primary.model.id}; reserve policy is fail-closed.`,
+			await iterateAsync(
+				0 as number,
+				patternIndex => patternIndex < expandedModelPatterns.length,
+				patternIndex => patternIndex + 1,
+				async (patternIndex: number) => {
+					const { pattern, retryFallback } = expandedModelPatterns[patternIndex];
+					const primary = parseModelPattern(pattern, resolutionModels, matchPreferences);
+					if (!primary.model || (retryFallback && !hasModelAuth(primary.model))) return;
+					let hasUsageFallbackCandidate = false;
+					{
+						let cursor3 = patternIndex + 1;
+						const spin3 = (candidateIndex: number, budget3: number): Break | undefined => {
+							if (!(candidateIndex < expandedModelPatterns.length)) return BREAK;
+							const candidate = parseModelPattern(
+								expandedModelPatterns[candidateIndex].pattern,
+								resolutionModels,
+								matchPreferences,
 							);
-						}
-						if (modelFallbackEnabled) {
-							noteUsageFallback(pattern, primary.model, primary.thinkingLevel, usageHealth);
-							continue;
-						}
+							if (candidate.model && hasModelAuth(candidate.model)) {
+								hasUsageFallbackCandidate = true;
+								return BREAK;
+							}
+
+							if (budget3 === 0) {
+								cursor3 = candidateIndex + 1;
+								return;
+							}
+							return spin3(candidateIndex + 1, budget3 - 1);
+						};
+						unfold(() => spin3(cursor3, 64));
 					}
-					if (usageHealth?.state === "reserve") {
-						if (usageReservePolicy === "fail-closed") {
-							throw new Error(
-								`Usage reserve reached for ${primary.model.provider}/${primary.model.id}; reserve policy is fail-closed.`,
-							);
+					const usageReservePolicy = cfgRetryUsageReservePolicy.get(settings);
+					const modelFallbackEnabled = cfgRetryModelFallback.get(settings);
+					if (
+						((modelFallbackEnabled && (hasUsageFallbackCandidate || usageSkips)) ||
+							usageReservePolicy === "fail-closed") &&
+						cfgRetryUsageAwareFallback.get(settings)
+					) {
+						let usageHealth: ModelUsageHealth | undefined;
+						try {
+							usageHealth = await modelRegistry.authStorage.health.model(primary.model.provider, {
+								modelId: primary.model.id,
+								baseUrl: primary.model.baseUrl,
+								reserveFraction: cfgRetryUsageReservePct.get(settings) / 100,
+							});
+						} catch (error) {
+							logger.debug("Usage-aware model preflight failed open", {
+								provider: primary.model.provider,
+								model: primary.model.id,
+								error: String(error),
+							});
 						}
-						if (
-							modelFallbackEnabled &&
-							(usageReservePolicy === "auto" || (!options.hasUI && !options.deferUsageReserveConfirmation))
-						) {
-							noteUsageFallback(pattern, primary.model, primary.thinkingLevel, usageHealth);
-							continue;
+						if (usageHealth?.state === "depleted") {
+							if (usageReservePolicy === "fail-closed") {
+								throw new Error(
+									`Usage depleted for ${primary.model.provider}/${primary.model.id}; reserve policy is fail-closed.`,
+								);
+							}
+							if (modelFallbackEnabled) {
+								noteUsageFallback(pattern, primary.model, primary.thinkingLevel, usageHealth);
+								return;
+							}
 						}
-					}
-				}
-				let selectedModel = primary.model;
-				let selectedThinkingLevel = primary.thinkingLevel;
-				let selectedExplicitThinkingLevel = primary.explicitThinkingLevel;
-				// A chain entry without its own `:level` suffix inherits the
-				// unavailable primary's configured thinking level, matching
-				// runtime fallback-chain semantics.
-				if (retryFallback && !selectedExplicitThinkingLevel && retryFallback.originalThinkingLevel !== undefined) {
-					selectedThinkingLevel = retryFallback.originalThinkingLevel;
-					selectedExplicitThinkingLevel = true;
-				}
-				let authFallbackUsed = false;
-				if (options.modelPatternParentFallback) {
-					const primaryKey = await modelRegistry.getApiKey(primary.model);
-					if (primaryKey !== kNoAuth && !isAuthenticated(primaryKey)) {
-						const fallback = parseModelPattern(
-							options.modelPatternParentFallback,
-							resolutionModels,
-							matchPreferences,
-						);
-						if (fallback.model) {
-							const fallbackKey = await modelRegistry.getApiKey(fallback.model);
-							if (isAuthenticated(fallbackKey)) {
-								selectedModel = fallback.model;
-								selectedThinkingLevel = fallback.thinkingLevel;
-								selectedExplicitThinkingLevel = fallback.explicitThinkingLevel;
-								authFallbackUsed = true;
+						if (usageHealth?.state === "reserve") {
+							if (usageReservePolicy === "fail-closed") {
+								throw new Error(
+									`Usage reserve reached for ${primary.model.provider}/${primary.model.id}; reserve policy is fail-closed.`,
+								);
+							}
+							if (
+								modelFallbackEnabled &&
+								(usageReservePolicy === "auto" || (!options.hasUI && !options.deferUsageReserveConfirmation))
+							) {
+								noteUsageFallback(pattern, primary.model, primary.thinkingLevel, usageHealth);
+								return;
 							}
 						}
 					}
-				}
-				if (!authFallbackUsed && options.modelPatternFallbackRole) {
-					const primarySelector = formatModelSelectorValue(
-						formatModelStringWithRouting(primary.model),
-						primary.thinkingLevel,
-					);
-					const seenSelectors = new Set<string>([primarySelector]);
-					const fallbackSelectors: string[] = [];
-					for (const fallbackEntry of expandedModelPatterns.slice(patternIndex + 1)) {
-						const fallback = parseModelPattern(fallbackEntry.pattern, resolutionModels, matchPreferences);
-						if (!fallback.model) continue;
-						const fallbackSelector = formatModelSelectorValue(
-							formatModelStringWithRouting(fallback.model),
-							fallback.thinkingLevel,
-						);
-						if (seenSelectors.has(fallbackSelector)) continue;
-						seenSelectors.add(fallbackSelector);
-						fallbackSelectors.push(fallbackSelector);
+					let selectedModel = primary.model;
+					let selectedThinkingLevel = primary.thinkingLevel;
+					let selectedExplicitThinkingLevel = primary.explicitThinkingLevel;
+					// A chain entry without its own `:level` suffix inherits the
+					// unavailable primary's configured thinking level, matching
+					// runtime fallback-chain semantics.
+					if (
+						retryFallback &&
+						!selectedExplicitThinkingLevel &&
+						retryFallback.originalThinkingLevel !== undefined
+					) {
+						selectedThinkingLevel = retryFallback.originalThinkingLevel;
+						selectedExplicitThinkingLevel = true;
 					}
-					if (fallbackSelectors.length === 0) {
-						for (const selector of options.modelPatternDefaultFallbackChain ?? []) {
-							if (typeof selector !== "string" || seenSelectors.has(selector)) continue;
-							seenSelectors.add(selector);
-							fallbackSelectors.push(selector);
+					let authFallbackUsed = false;
+					if (options.modelPatternParentFallback) {
+						const primaryKey = await modelRegistry.getApiKey(primary.model);
+						if (primaryKey !== kNoAuth && !isAuthenticated(primaryKey)) {
+							const fallback = parseModelPattern(
+								options.modelPatternParentFallback,
+								resolutionModels,
+								matchPreferences,
+							);
+							if (fallback.model) {
+								const fallbackKey = await modelRegistry.getApiKey(fallback.model);
+								if (isAuthenticated(fallbackKey)) {
+									selectedModel = fallback.model;
+									selectedThinkingLevel = fallback.thinkingLevel;
+									selectedExplicitThinkingLevel = fallback.explicitThinkingLevel;
+									authFallbackUsed = true;
+								}
+							}
 						}
 					}
-					if (fallbackSelectors.length > 0 || options.modelPatternDefaultFallbackChain?.length === 0) {
-						installRetryFallbackRole(settings, options.modelPatternFallbackRole, {
-							primary: primarySelector,
-							chain: fallbackSelectors,
+					if (!authFallbackUsed && options.modelPatternFallbackRole) {
+						const primarySelector = formatModelSelectorValue(
+							formatModelStringWithRouting(primary.model),
+							primary.thinkingLevel,
+						);
+						const seenSelectors = new Set<string>([primarySelector]);
+						const fallbackSelectors: string[] = [];
+						each(expandedModelPatterns.slice(patternIndex + 1), fallbackEntry => {
+							const fallback = parseModelPattern(fallbackEntry.pattern, resolutionModels, matchPreferences);
+							if (!fallback.model) return;
+							const fallbackSelector = formatModelSelectorValue(
+								formatModelStringWithRouting(fallback.model),
+								fallback.thinkingLevel,
+							);
+							if (seenSelectors.has(fallbackSelector)) return;
+							seenSelectors.add(fallbackSelector);
+							fallbackSelectors.push(fallbackSelector);
 						});
-						modelPatternRetryFallbackRole = options.modelPatternFallbackRole;
+						if (fallbackSelectors.length === 0) {
+							each(options.modelPatternDefaultFallbackChain ?? [], selector => {
+								if (typeof selector !== "string" || seenSelectors.has(selector)) return;
+								seenSelectors.add(selector);
+								fallbackSelectors.push(selector);
+							});
+						}
+						if (fallbackSelectors.length > 0 || options.modelPatternDefaultFallbackChain?.length === 0) {
+							installRetryFallbackRole(settings, options.modelPatternFallbackRole, {
+								primary: primarySelector,
+								chain: fallbackSelectors,
+							});
+							modelPatternRetryFallbackRole = options.modelPatternFallbackRole;
+						}
 					}
-				}
-				model = selectedModel;
-				// Only a skip of the chain's own primary holds; a model skipped later in the chain is not
-				// what the session returns to.
-				const primarySkip = retryFallback && usageSkips?.get(retryFallback.originalSelector);
-				initialRetryFallback =
-					retryFallback && primarySkip
-						? {
-								...retryFallback,
-								originalSelector: primarySkip.from,
-								originalThinkingLevel: primarySkip.thinkingLevel ?? retryFallback.originalThinkingLevel,
-								usageResetAt: earliestUsageReset(primarySkip.health, Date.now()) ?? null,
-							}
-						: retryFallback;
-				const usageFallbackReason = primarySkip ?? usageSkips?.values().next().value;
-				modelFallbackMessage = undefined;
-				if (selectedExplicitThinkingLevel) {
-					restoredSessionThinkingLevel = selectedThinkingLevel;
-				}
-				adoptThinkingForModel(selectedModel);
-				if (usageFallbackReason) {
-					const target = formatModelSelectorValue(
-						formatModelStringWithRouting(selectedModel),
-						effectiveThinkingLevel,
-					);
-					const reason = describeUsageFallback(
-						usageFallbackReason.health,
-						cfgRetryUsageReservePct.get(settings),
-						primarySkip !== undefined && getRetryFallbackRevertPolicy(settings) === "cooldown-expiry",
-					);
-					modelFallbackMessage = `Fallback: ${usageFallbackReason.from} -> ${target}\n${reason}`;
-				}
-				void prewarmModelConnection(selectedModel);
-				break;
-			}
+					model = selectedModel;
+					// Only a skip of the chain's own primary holds; a model skipped later in the chain is not
+					// what the session returns to.
+					const primarySkip = retryFallback && usageSkips?.get(retryFallback.originalSelector);
+					initialRetryFallback =
+						retryFallback && primarySkip
+							? {
+									...retryFallback,
+									originalSelector: primarySkip.from,
+									originalThinkingLevel: primarySkip.thinkingLevel ?? retryFallback.originalThinkingLevel,
+									usageResetAt: earliestUsageReset(primarySkip.health, Date.now()) ?? null,
+								}
+							: retryFallback;
+					const usageFallbackReason = primarySkip ?? usageSkips?.values().next().value;
+					modelFallbackMessage = undefined;
+					if (selectedExplicitThinkingLevel) {
+						restoredSessionThinkingLevel = selectedThinkingLevel;
+					}
+					adoptThinkingForModel(selectedModel);
+					if (usageFallbackReason) {
+						const target = formatModelSelectorValue(
+							formatModelStringWithRouting(selectedModel),
+							effectiveThinkingLevel,
+						);
+						const reason = describeUsageFallback(
+							usageFallbackReason.health,
+							cfgRetryUsageReservePct.get(settings),
+							primarySkip !== undefined && getRetryFallbackRevertPolicy(settings) === "cooldown-expiry",
+						);
+						modelFallbackMessage = `Fallback: ${usageFallbackReason.from} -> ${target}\n${reason}`;
+					}
+					void prewarmModelConnection(selectedModel);
+					return BREAK;
+				},
+			);
 			if (!model) {
 				const requested =
 					deferredModelPatterns.length === 1
@@ -4266,33 +4335,39 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				// `hasModelAuth` decides whether requests can authenticate.
 				const scopedByEnabledModels = (cfgEnabledModels.get(settings)?.length ?? 0) > 0;
 				const disabledProviders = cfgDisabledProviders.get(settings);
-				for (const candidate of findRetryFallbackCandidates(
-					fallbackContext,
-					chainKey,
-					originalSelector,
-					originalModel,
-					{ allowMissingPrimary: true },
-				)) {
-					let resolved = parseModelPattern(candidate.raw, fallbackCandidates, modelMatchPreferences);
-					if (!resolved.model && !scopedByEnabledModels && !disabledProviders?.includes(candidate.provider)) {
-						resolved = parseModelPattern(
-							candidate.raw,
-							modelRegistry.getProviderModels(candidate.provider),
-							modelMatchPreferences,
-						);
-					}
-					if (!resolved.model || !hasModelAuth(resolved.model)) continue;
-					model = resolved.model;
-					initialRetryFallback = retryFallback;
-					modelFallbackMessage = undefined;
-					if (resolved.explicitThinkingLevel) {
-						restoredSessionThinkingLevel = resolved.thinkingLevel;
-					} else if (retryFallback.originalThinkingLevel !== undefined) {
-						restoredSessionThinkingLevel = retryFallback.originalThinkingLevel;
-					}
-					adoptThinkingForModel(resolved.model);
-					void prewarmModelConnection(resolved.model);
-					return true;
+				{
+					const walked1 = first(
+						findRetryFallbackCandidates(fallbackContext, chainKey, originalSelector, originalModel, {
+							allowMissingPrimary: true,
+						}),
+						(candidate): Returned<boolean> | undefined => {
+							let resolved = parseModelPattern(candidate.raw, fallbackCandidates, modelMatchPreferences);
+							if (
+								!resolved.model &&
+								!scopedByEnabledModels &&
+								!disabledProviders?.includes(candidate.provider)
+							) {
+								resolved = parseModelPattern(
+									candidate.raw,
+									modelRegistry.getProviderModels(candidate.provider),
+									modelMatchPreferences,
+								);
+							}
+							if (!resolved.model || !hasModelAuth(resolved.model)) return;
+							model = resolved.model;
+							initialRetryFallback = retryFallback;
+							modelFallbackMessage = undefined;
+							if (resolved.explicitThinkingLevel) {
+								restoredSessionThinkingLevel = resolved.thinkingLevel;
+							} else if (retryFallback.originalThinkingLevel !== undefined) {
+								restoredSessionThinkingLevel = retryFallback.originalThinkingLevel;
+							}
+							adoptThinkingForModel(resolved.model);
+							void prewarmModelConnection(resolved.model);
+							return returning(true);
+						},
+					);
+					if (walked1) return walked1.value;
 				}
 				return false;
 			};
@@ -4377,10 +4452,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			);
 			prewalk = selection.prewalk;
 			deferredPrewalk = undefined;
-			for (const warning of selection.warnings) {
+			each(selection.warnings, warning => {
 				logger.warn("Prewalk startup warning", { warning });
 				options.onPrewalkWarning?.(warning);
-			}
+			});
 		}
 
 		if (model) {
@@ -4404,7 +4479,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				model: model.id,
 			});
 			if (selectedModelAbort) {
-				for (const result of createInterruptedToolResults(existingBranch)) sessionManager.appendMessage(result);
+				each(createInterruptedToolResults(existingBranch), result => {
+					sessionManager.appendMessage(result);
+				});
 				sessionManager.appendMessage(selectedModelAbort);
 				existingBranch = logger.time("getRecoveredUserTailBranch", () => sessionManager.getBranch());
 				existingSession = logger.time("loadRecoveredUserTailContext", () => sessionManager.buildSessionContext());
@@ -4416,9 +4493,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// session-creation critical path.
 		const customCommandsResult = await customCommandsPromise;
 		if (!options.disableExtensionDiscovery && !restrictToolNames) {
-			for (const { path, error } of customCommandsResult.errors) {
+			each(customCommandsResult.errors, ({ path, error }) => {
 				logger.error("Failed to load custom command", { path, error });
-			}
+			});
 		}
 
 		// The runner is created unconditionally — even with zero extensions loaded — because the
@@ -4464,10 +4541,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		extensionRunner.setUserWaitTracker(trackUserWait);
 
 		credentialDisabledTarget = extensionRunner;
-		for (const event of startupCredentialDisabledEvents.splice(0)) {
+		each(startupCredentialDisabledEvents.splice(0), event => {
 			// Discard return: any handler error is routed through runner.onError listeners.
 			void extensionRunner.emitCredentialDisabled(event);
-		}
+		});
 
 		// Every tool's result crosses the meta wrapper with this session's tool context, which carries the hook.
 		const spotlightShape: CalledToolShaper | undefined = spotlightExperiment
@@ -4590,7 +4667,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			wrapRegisteredTools(allCustomTools, extensionRunner).map(wrapToolWithMetaNotice),
 		);
 		const initialMcpManagerToolNames = new Set<string>();
-		for (const tool of wrappedExtensionTools) {
+		each(wrappedExtensionTools, tool => {
 			const originKey = getMCPToolOriginKey(tool);
 			const matchesManagerOrigin =
 				originKey !== undefined &&
@@ -4598,16 +4675,16 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					managerTool => managerTool.name === tool.name && getMCPToolOriginKey(managerTool) === originKey,
 				);
 			if (matchesManagerOrigin) initialMcpManagerToolNames.add(tool.name);
-		}
+		});
 
 		// All built-in tools are active (conditional tools like git/ask return null from factory if disabled)
 		const builtInRegistryToolNames = toolSession.toolCommands?.builtInNames ?? new Set(toolRegistry.keys());
 		// Capture the native built-in implementations before extension re-registration replaces registry
 		// entries and before the ExtensionToolWrapper pass below, so `ctx.invokeTool` reaches the
 		// unwrapped native execute (inheriting the caller's already-granted approval, not re-gating).
-		for (const [name, tool] of toolRegistry) {
+		each(toolRegistry, ([name, tool]) => {
 			nativeToolsByName.set(name, tool);
-		}
+		});
 		if (!restrictToolNames && !toolRegistry.has("goal") && cfgGoalEnabled.get(settings)) {
 			const goalTool = await logger.time("createTools:goal:session", HIDDEN_TOOLS.goal, toolSession);
 			if (goalTool) {
@@ -4617,10 +4694,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				nativeToolsByName.set(goalTool.name, wrapped);
 			}
 		}
-		for (const tool of wrappedExtensionTools) {
+		each(wrappedExtensionTools, tool => {
 			toolRegistry.set(tool.name, tool);
 			builtInRegistryToolNames.delete(tool.name);
-		}
+		});
 		// Expose the native built-ins to same-tool `ctx.invokeTool` on re-registered tools. Set after
 		// the override loop so the map holds the natives, not the extension replacements. The context
 		// factory is the loop's own tool context, so a delegated native call sees ordinary session state.
@@ -4629,20 +4706,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			return tool ? { tool, makeContext: () => toolContextStore.getContext() } : undefined;
 		});
 		if (deferMCPDiscoveryForUI && mcpManager) {
-			for (const name of collectPendingMCPToolNames(options.toolNames)) {
+			each(collectPendingMCPToolNames(options.toolNames), name => {
 				if (!toolRegistry.has(name)) {
 					toolRegistry.set(name, createPendingMCPTool(name));
 					initialMcpManagerToolNames.add(name);
 				}
-			}
+			});
 		}
 
 		// Wrap every tool with `ExtensionToolWrapper` so the per-tool approval gate runs on every
 		// call site, regardless of whether any user extensions are loaded. See the runner-construction
 		// comment above for the safety invariant this enforces.
-		for (const tool of toolRegistry.values()) {
+		each(toolRegistry.values(), tool => {
 			toolRegistry.set(tool.name, new ExtensionToolWrapper(tool, extensionRunner));
-		}
+		});
 		// Image and speech generation are optional custom tools gated by live settings.
 		// They install here, not through the custom-tools extension, so the settings
 		// reconcile can add and remove exactly the entries it owns and never a
@@ -4662,27 +4739,27 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			}
 			if (cfgSpeechgenEnabled.get(settings)) wanted.push(ttsTool as unknown as CustomTool);
 			const wantedNames = new Set(wanted.map(tool => tool.name));
-			for (const [name, entry] of settingsGatedCustomEntries) {
-				if (wantedNames.has(name)) continue;
+			each(settingsGatedCustomEntries, ([name, entry]) => {
+				if (wantedNames.has(name)) return;
 				settingsGatedCustomEntries.delete(name);
 				// A later same-named registration superseded this entry; it stays.
-				if (toolRegistry.get(name) !== entry) continue;
+				if (toolRegistry.get(name) !== entry) return;
 				toolRegistry.delete(name);
 				removed.push(name);
-			}
-			for (const tool of wanted) {
-				if (toolRegistry.has(tool.name)) continue;
+			});
+			each(wanted, tool => {
+				if (toolRegistry.has(tool.name)) return;
 				const definition = customToolToDefinition(tool);
 				const [adapted] = wrapRegisteredTools(
 					[{ definition, extensionPath: "<sdk>", sourceInfo: extensionToolSourceInfo(definition, "<sdk>") }],
 					extensionRunner,
 				);
-				if (!adapted) continue;
+				if (!adapted) return;
 				const entry = new ExtensionToolWrapper(wrapToolWithMetaNotice(adapted), extensionRunner) as Tool;
 				toolRegistry.set(tool.name, entry);
 				settingsGatedCustomEntries.set(tool.name, entry);
 				added.push(entry);
-			}
+			});
 			return { added, removed };
 		};
 		await reconcileSettingsGatedCustomTools();
@@ -4756,22 +4833,22 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const explicitToolNames = options.toolNames ? new Set(normalizeToolNames(options.toolNames)) : undefined;
 			const added: { name: string; builtIn: boolean; activate: boolean }[] = [];
 			const removed: string[] = [];
-			for (const name of SETTINGS_GATED_BUILTIN_TOOL_NAMES) {
+			await eachAsync(SETTINGS_GATED_BUILTIN_TOOL_NAMES, async name => {
 				const registered = toolRegistry.has(name);
 				if (!plan.isAllowed(name)) {
 					nativeToolsByName.delete(name);
-					if (!registered || !isBuiltIn(name)) continue;
+					if (!registered || !isBuiltIn(name)) return;
 					toolRegistry.delete(name);
 					builtInRegistryToolNames.delete(name);
 					removed.push(name);
-					continue;
+					return;
 				}
-				if (!planned.has(name) || (registered && (isBuiltIn(name) || nativeToolsByName.has(name)))) continue;
+				if (!planned.has(name) || (registered && (isBuiltIn(name) || nativeToolsByName.has(name)))) return;
 				const tool = await logger.time(`createTools:${name}:settings`, BUILTIN_TOOLS[name], toolSession);
-				if (!tool) continue;
+				if (!tool) return;
 				const native = wrapToolWithMetaNotice(tool);
 				nativeToolsByName.set(name, native);
-				if (registered) continue;
+				if (registered) return;
 				toolRegistry.set(name, new ExtensionToolWrapper(native, extensionRunner) as Tool);
 				builtInRegistryToolNames.add(name);
 				// As at construction: explicit lists activate requested names, session-managed
@@ -4783,12 +4860,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						name === "rewind"
 					: native.hidden !== true;
 				added.push({ name, builtIn: true, activate });
-			}
+			});
 			const custom = await reconcileSettingsGatedCustomTools();
 			removed.push(...custom.removed);
-			for (const entry of custom.added) {
+			each(custom.added, entry => {
 				added.push({ name: entry.name, builtIn: false, activate: entry.hidden !== true });
-			}
+			});
 			syncToolCommandState();
 			return { added, removed, toolCommands: toolSession.toolCommands };
 		};
@@ -5158,13 +5235,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				appendParts.push(
 					"## MCP Server Instructions\n\nThe following instructions are provided by connected MCP servers. They are server-controlled and may not be verified.",
 				);
-				for (const [srvName, srvInstructions] of serverInstructions) {
+				each(serverInstructions, ([srvName, srvInstructions]) => {
 					const truncated =
 						srvInstructions.length > MAX_MCP_INSTRUCTIONS_LENGTH
 							? `${srvInstructions.slice(0, MAX_MCP_INSTRUCTIONS_LENGTH)}\n[truncated]`
 							: srvInstructions;
 					appendParts.push(`### ${srvName}\n${truncated}`);
-				}
+				});
 			}
 			const files = options.promptFiles;
 			const [filePrompt, fileTemplate, fileAppend] = files
@@ -5330,11 +5407,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// active set consistent with that registry decision, using built-in
 		// provenance so same-named extension tools are never force-activated.
 		if (!restrictToolNames && explicitlyRequestedToolNames) {
-			for (const name of SESSION_MANAGED_BUILTIN_TOOL_NAMES) {
+			each(SESSION_MANAGED_BUILTIN_TOOL_NAMES, name => {
 				if (builtInToolNames.includes(name) && !explicitlyRequestedToolNames.includes(name)) {
 					explicitlyRequestedToolNames.push(name);
 				}
-			}
+			});
 		}
 		// Checkpoint and rewind are a pair: `createTools` auto-includes the sister
 		// tool in the registry, but an explicit `toolNames` list would otherwise
@@ -5384,11 +5461,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					...registeredTools.map(t => t.definition.name),
 					...settingsGatedCustomEntries.keys(),
 				].filter(name => !defaultInactiveToolNames.has(name));
-		for (const name of alwaysInclude) {
+		each(alwaysInclude, name => {
 			if (toolRegistry.has(name) && !initialToolNames.includes(name)) {
 				initialToolNames.push(name);
 			}
-		}
+		});
 		initialToolNames = presentationOrder(initialToolNames, builtInRegistryToolNames);
 
 		// Pre-register in the global agent registry BEFORE building the system prompt,
@@ -5459,15 +5536,17 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		if (toolSession.toolCommands) {
 			const topLevelToolNames: string[] = [];
 			const mountedNames: string[] = [];
-			for (const name of initialToolNames) {
+			each(initialToolNames, name => {
 				const tool = toolRegistry.get(name);
 				const explicitlyRequested = presentationPinnedToolNames?.has(name) === true;
 				if (tool && commandTransportActive && !explicitlyRequested && isMountableAsToolCommand(tool))
 					mountedNames.push(name);
 				else topLevelToolNames.push(name);
-			}
+			});
 			toolSession.toolCommands.mountedNames.clear();
-			for (const name of mountedNames) toolSession.toolCommands.mountedNames.add(name);
+			each(mountedNames, name => {
+				toolSession.toolCommands!.mountedNames.add(name);
+			});
 			initialToolNames = topLevelToolNames;
 		}
 		initialToolNames = initialToolNames.filter(name => !initialEvalBound.has(name));
@@ -5478,11 +5557,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				return tool ? [tool] : [];
 			});
 			const planModeEnabled = toolSession.getPlanModeState?.()?.enabled === true;
-			for (const name of SPECIAL_TOOL_NAMES) {
+			each(SPECIAL_TOOL_NAMES, name => {
 				if (toolRegistry.has(name) && specialToolApplies(name, { tools: topLevelTools, planModeEnabled })) {
 					initialToolNames.push(name);
 				}
-			}
+			});
 		}
 
 		setSessionActiveToolNames(initialToolNames);
@@ -6241,14 +6320,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					return () => releaseCallbacks.delete(callback);
 				};
 				const tools: Tool[] = [];
-				for (const name of advisorBuiltinNames) {
-					if (!granted.has(name)) continue;
+				each(advisorBuiltinNames, name => {
+					if (!granted.has(name)) return;
 					// Visible to this tool while it builds: bash reads its own launch gate live.
 					activeToolNames.add(name);
 					const tool = buildAdvisorTool(name, advisorSession);
 					if (!tool) {
 						activeToolNames.delete(name);
-						continue;
+						return;
 					}
 					// Wrapped like every registry tool: `ExtensionToolWrapper` is where the
 					// approval mode, per-tool `tools.approval.<tool>` policies and
@@ -6257,7 +6336,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					// `bash`/`write` the user configured as `ask` or `deny`. Meta-notice
 					// first, matching the registry's wrap order.
 					tools.push(new ExtensionToolWrapper(wrapToolWithMetaNotice(tool), extensionRunner, agent));
-				}
+				});
 				return {
 					tools,
 					// Same per-call `grep` seam the primary bridge gets, built against the
@@ -6276,7 +6355,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					},
 					release: () => {
 						// oxlint-disable-next-line unicorn/no-useless-spread -- a callback may unregister another mid-release
-						for (const callback of [...releaseCallbacks]) callback();
+						each([...releaseCallbacks], callback => {
+							callback();
+						});
 						releaseCallbacks.clear();
 						// Through the getter: a store no call created yet is created closed, so a
 						// late call cannot create an open one.
@@ -6488,12 +6569,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				const raw = readMcpServerInstructions();
 				if (!raw || raw.size === 0) return raw;
 				const out = new Map<string, string>();
-				for (const [name, text] of raw) {
+				each(raw, ([name, text]) => {
 					out.set(
 						name,
 						text.length > MAX_MCP_INSTRUCTIONS_LENGTH ? text.slice(0, MAX_MCP_INSTRUCTIONS_LENGTH) : text,
 					);
-				}
+				});
 				return out;
 			},
 			setMcpServerInstructionsSource: source => {
@@ -6768,10 +6849,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 
 			// Close the construction race: a background registration can land after
 			// the initial snapshot but before the live listener above is attached.
-			for (const registered of extensionRunner.getAllRegisteredTools()) {
-				if (!initialRegisteredTools.has(registered)) {
-					await scheduleToolRegistration(registered);
-				}
+			// No await without a late registration: the listeners below must attach in this turn.
+			const lateRegistrations = extensionRunner
+				.getAllRegisteredTools()
+				.filter(registered => !initialRegisteredTools.has(registered));
+			if (lateRegistrations.length > 0) {
+				await eachAsync(lateRegistrations, registered => scheduleToolRegistration(registered));
 			}
 		}
 		const removeExtensionTool = async (name: string): Promise<void> => {
@@ -6847,9 +6930,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					action => queueResolveHandler(toolSession, action),
 					reload,
 				);
-				for (const { path: toolPath, error } of loaded.errors) {
+				each(loaded.errors, ({ path: toolPath, error }) => {
 					logger.error("Custom tool load failed", { path: toolPath, error });
-				}
+				});
 				return { paths, factory: createFileCustomToolsExtension(loaded.tools), errors: loaded.errors };
 			};
 			const loadCustomToolGeneration = async (
@@ -6873,11 +6956,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			/** Republish the active extension and custom-tool sources children inherit. */
 			const syncForwardedSources = (scopeKey: string): void => {
 				const suspendedSources = new Set<string>();
-				for (const extension of extensionRunner.getLoadedExtensions()) {
-					if (!extensionRunner.isExtensionSuspended(extension.resolvedPath)) continue;
+				each(extensionRunner.getLoadedExtensions(), extension => {
+					if (!extensionRunner.isExtensionSuspended(extension.resolvedPath)) return;
 					suspendedSources.add(extension.path);
 					suspendedSources.add(extension.resolvedPath);
-				}
+				});
 				extensionPaths.splice(
 					0,
 					extensionPaths.length,
@@ -6908,10 +6991,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						pinnedReloadPaths ??
 						(await discoverSessionExtensionPaths({ ...options, extensionRoots: () => roots }, cwdNow, settings));
 					const prepared = await Promise.all(reloadPaths.map(file => importExtensionModule(file, cwdNow)));
-					for (const inline of reloadInlineExtensions) {
+					each(reloadInlineExtensions, inline => {
 						// Startup MCP proxies belong to the live manager and must not replace its refreshed proxies.
 						if (inline.factory !== startupMcpToolsFactory) prepared.push(inline);
-					}
+					});
 					const customTools = restrictToolNames ? undefined : await importCustomTools(cwdNow, roots, true);
 					const customToolsSource = customToolsSourceId(scopeKey);
 					if (customTools?.factory) {
@@ -6935,17 +7018,19 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						);
 						const previousSources = extensionRunner.getLoadedExtensions().map(extension => extension.path);
 						modelRegistry.clearSourceRegistrations(previousSources);
-						for (const { name, config, sourceId } of loaded.runtime.pendingProviderRegistrations) {
+						each(loaded.runtime.pendingProviderRegistrations, ({ name, config, sourceId }) => {
 							modelRegistry.registerProvider(name, config, sourceId);
-						}
-						for (const [name, value] of loaded.runtime.flagValues) {
+						});
+						each(loaded.runtime.flagValues, ([name, value]) => {
 							if (!runtime.flagValues.has(name)) runtime.flagValues.set(name, value);
-						}
+						});
 
 						// Downstream sessions inherit fresh factories, except the inline factories
 						// that were local at startup. Drop cached generations from other cwd scopes.
 						const localSources = new Set(reloadInlineExtensions.map(extension => extension.resolvedPath));
-						for (const source of forwardablePreparedExtensions.keys()) localSources.delete(source);
+						each(forwardablePreparedExtensions.keys(), source => {
+							localSources.delete(source);
+						});
 						localSources.add(customToolsSource);
 						const pathSources = loaded.extensions
 							.map(extension => extension.resolvedPath)
@@ -6953,18 +7038,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						forwardableExtensionPaths.splice(0, forwardableExtensionPaths.length, ...pathSources);
 						forwardablePreparedExtensions.clear();
 						attemptedExtensionPaths.clear();
-						for (const source of loaded.preparedExtensions ?? []) {
+						each(loaded.preparedExtensions ?? [], source => {
 							attemptedExtensionPaths.add(source.resolvedPath);
 							if (!localSources.has(source.resolvedPath)) {
 								forwardablePreparedExtensions.set(source.resolvedPath, source);
 							}
-						}
+						});
 						customToolGenerations.clear();
 						if (customTools) {
 							const extension = loaded.extensions.find(({ path }) => path === customToolsSource);
 							customToolGenerations.set(scopeKey, { extension, paths: customTools.paths });
 							toolSession.customToolPaths = customTools.paths;
-							for (const { path, error } of customTools.errors) loaded.errors.push({ path, error });
+							each(customTools.errors, ({ path, error }) => {
+								loaded.errors.push({ path, error });
+							});
 						}
 						extensionPaths.splice(0, extensionPaths.length, ...forwardableExtensionPaths);
 						extensionsResult.preparedExtensions?.splice(
@@ -6976,7 +7063,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					};
 				},
 				async names => {
-					for (const name of names) await removeExtensionTool(name);
+					await eachAsync(names, async name => {
+						await removeExtensionTool(name);
+					});
 				},
 			);
 			const reconcileProjectScope = async (): Promise<void> => {
@@ -6990,7 +7079,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				let enabled: Set<string> | undefined;
 				// Explicit-only sessions (`--no-extensions`, trusted allowlists) ignore discovery and both settings.
 				if (roots.mode !== "explicit-only") {
-					for (const configured of roots.configured) seenConfiguredExtensions.add(configured);
+					each(roots.configured, configured => {
+						seenConfiguredExtensions.add(configured);
+					});
 					resetCapabilities();
 					const startupScopeKey = path.resolve(cwd);
 					const [scopeGoverned, startupGoverned, enabledPaths] = await Promise.all([
@@ -7011,21 +7102,23 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						extensionPath => !loadedPaths.has(extensionPath) && !attemptedExtensionPaths.has(extensionPath),
 					);
 					if (unloaded.length > 0) {
-						for (const extensionPath of unloaded) attemptedExtensionPaths.add(extensionPath);
+						each(unloaded, extensionPath => {
+							attemptedExtensionPaths.add(extensionPath);
+						});
 						const runtime = extensionsResult.runtime;
 						const loaded = await loadExtensions(unloaded, cwdNow, eventBus, runtime);
-						for (const { path: extensionPath, error } of loaded.errors) {
+						each(loaded.errors, ({ path: extensionPath, error }) => {
 							logger.error("Failed to load extension", { path: extensionPath, error });
-						}
-						for (const message of formatExtensionLoadNotifications(loaded.errors)) {
+						});
+						each(formatExtensionLoadNotifications(loaded.errors), message => {
 							session.emitNotice("warning", message, "extensions");
-						}
-						for (const { name, config, sourceId } of runtime.pendingProviderRegistrations.splice(0)) {
+						});
+						each(runtime.pendingProviderRegistrations.splice(0), ({ name, config, sourceId }) => {
 							modelRegistry.registerProvider(name, config, sourceId);
-						}
-						for (const prepared of loaded.preparedExtensions ?? []) {
+						});
+						each(loaded.preparedExtensions ?? [], prepared => {
 							forwardablePreparedExtensions.set(prepared.resolvedPath, prepared);
-						}
+						});
 						forwardableExtensionPaths.push(...loaded.extensions.map(extension => extension.resolvedPath));
 						added.push(...loaded.extensions);
 						// Tools, commands and handlers join the live session; shortcuts, renderers,
@@ -7060,7 +7153,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				await extensionRunner.addExtensions(added);
 				const activeGeneration = customToolGenerations.get(scopeKey)?.extension;
 				const generations = new Set<Extension>();
-				for (const { extension } of customToolGenerations.values()) if (extension) generations.add(extension);
+				each(customToolGenerations.values(), ({ extension }) => {
+					if (extension) generations.add(extension);
+				});
 				const { suspended, resumed } = extensionRunner.setSuspendedExtensions(extension =>
 					generations.has(extension)
 						? extension !== activeGeneration
@@ -7073,20 +7168,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				if (restrictToolNames) return;
 				const suspendedToolNames = new Set(suspended.flatMap(extension => [...extension.tools.keys()]));
 				const resumedToolNames = new Set(resumed.flatMap(extension => [...extension.tools.keys()]));
-				for (const name of new Set([...suspendedToolNames, ...resumedToolNames])) {
+				await eachAsync(new Set([...suspendedToolNames, ...resumedToolNames]), async name => {
 					// RPC host, SDK custom, and MCP manager tools keep precedence over extension tools.
 					if (session.hasRpcHostTool(name) || sdkCustomToolNames.has(name) || session.hasMCPManagerTool(name)) {
-						continue;
+						return;
 					}
 					const effective = extensionRunner.getRegisteredTool(name);
 					if (effective) {
 						// Re-run activation for the surviving registrant, bypassing the once-per-tool cache.
 						scheduledToolRegistrations.delete(effective);
 						await scheduleToolRegistration(effective);
-						continue;
+						return;
 					}
 					if (suspendedToolNames.has(name)) await removeExtensionTool(name);
-				}
+				});
 			};
 			const queueProjectScopeReconcile = (): Promise<void> => {
 				const next = extensionReconcile.catch(() => {}).then(reconcileProjectScope);
@@ -7194,7 +7289,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					unsubscribeMcpNotifications?.();
 					unregisterMcpPostmortem?.();
 					try {
-						for (const callback of disposeCallbacks) callback();
+						each(disposeCallbacks, callback => {
+							callback();
+						});
 					} finally {
 						disposeCallbacks.clear();
 						await releaseDsmReferences(toolSession);
@@ -7295,18 +7392,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const startLspWarmup = () => {
 				if (lspWarmupStarted || startupLspServers.length === 0) return;
 				lspWarmupStarted = true;
-				for (const server of startupLspServers) server.status = "connecting";
+				each(startupLspServers, server => {
+					server.status = "connecting";
+				});
 				void (async () => {
 					try {
 						const result = await logger.time("warmupLspServers", warmupLspServers, cwd, lspSourcePolicy);
 						const serversByName = new Map(result.servers.map(server => [server.name, server] as const));
-						for (const server of startupLspServers) {
+						each(startupLspServers, server => {
 							const next = serversByName.get(server.name);
-							if (!next) continue;
+							if (!next) return;
 							server.status = next.status;
 							server.fileTypes = next.fileTypes;
 							server.error = next.error;
-						}
+						});
 						const event: LspStartupEvent = {
 							type: "completed",
 							servers: result.servers,
@@ -7315,10 +7414,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					} catch (error) {
 						const errorMessage = error instanceof Error ? error.message : String(error);
 						logger.warn("LSP server warmup failed", { cwd, error: errorMessage });
-						for (const server of startupLspServers) {
+						each(startupLspServers, server => {
 							server.status = "error";
 							server.error = errorMessage;
-						}
+						});
 						const event: LspStartupEvent = {
 							type: "failed",
 							error: errorMessage,
@@ -7510,7 +7609,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			});
 			const notificationDebounceTimers = new Map<string, Timer>();
 			const clearDebounceTimers = () => {
-				for (const timer of notificationDebounceTimers.values()) clearTimeout(timer);
+				each(notificationDebounceTimers.values(), timer => {
+					clearTimeout(timer);
+				});
 				notificationDebounceTimers.clear();
 			};
 			// Cancel on dispose: the process-global postmortem list would otherwise pin
@@ -7580,8 +7681,19 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		if (ownedMcpManager && !deferMCPDiscoveryForUI) {
 			const currentMcpManagerTools = ownedMcpManager.getTools();
 			let sameMcpManagerTools = currentMcpManagerTools.length === initialMcpManagerTools.length;
-			for (let i = 0; sameMcpManagerTools && i < currentMcpManagerTools.length; i++) {
-				sameMcpManagerTools = currentMcpManagerTools[i] === initialMcpManagerTools[i];
+			{
+				let cursor4 = 0;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(sameMcpManagerTools && i < currentMcpManagerTools.length)) return BREAK;
+					sameMcpManagerTools = currentMcpManagerTools[i] === initialMcpManagerTools[i];
+
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
 			}
 			if (!sameMcpManagerTools) {
 				await session.refreshMCPTools(currentMcpManagerTools);
@@ -7602,20 +7714,24 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				);
 				const storage = settings.getStorage();
 				if (storage) await recordStartupVerdicts(storage, loaded.extensions);
-				for (const { path, error } of loaded.errors) logger.error("Failed to load extension", { path, error });
-				for (const message of formatExtensionLoadNotifications(loaded.errors)) {
+				each(loaded.errors, ({ path, error }) => {
+					logger.error("Failed to load extension", { path, error });
+				});
+				each(formatExtensionLoadNotifications(loaded.errors), message => {
 					session.emitNotice("warning", message, "extensions");
-				}
+				});
 				if (session.isDisposed) return;
 				// Providers queue until the runner is initialized; drain them as session creation does.
-				for (const { name, config, sourceId } of runtime.pendingProviderRegistrations.splice(0)) {
+				each(runtime.pendingProviderRegistrations.splice(0), ({ name, config, sourceId }) => {
 					modelRegistry.registerProvider(name, config, sourceId);
-				}
+				});
 				const deferredPrepared = loaded.preparedExtensions ?? [];
 				const deferredPaths = loaded.extensions.map(extension => extension.resolvedPath);
 				forwardedPreparedExtensions.push(...deferredPrepared);
 				extensionPaths.push(...deferredPaths);
-				for (const prepared of deferredPrepared) forwardablePreparedExtensions.set(prepared.resolvedPath, prepared);
+				each(deferredPrepared, prepared => {
+					forwardablePreparedExtensions.set(prepared.resolvedPath, prepared);
+				});
 				forwardableExtensionPaths.push(...deferredPaths);
 				await extensionRunner.addExtensions(loaded.extensions);
 			});

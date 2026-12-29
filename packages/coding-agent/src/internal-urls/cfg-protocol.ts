@@ -44,6 +44,16 @@ import type {
 	UrlCompletion,
 	WriteContext,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 let sortedSettings: AnySetting[] | undefined;
 
@@ -56,9 +66,18 @@ function allSettings(): AnySetting[] {
 	sortedSettings ??= all().toSorted((a, b) => {
 		const left = a.id.split(".");
 		const right = b.id.split(".");
-		for (let i = 0; i < Math.min(left.length, right.length); i++) {
-			const order = left[i]!.localeCompare(right[i]!, "en", { sensitivity: "base" });
-			if (order !== 0) return order;
+		{
+			let i = 0;
+			{
+				const walked = unfold(() => {
+					if (!(i < Math.min(left.length, right.length))) return BREAK;
+					const order = left[i]!.localeCompare(right[i]!, "en", { sensitivity: "base" });
+					if (order !== 0) return returning(order);
+
+					i++;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return left.length - right.length;
 	});
@@ -174,11 +193,11 @@ function entryOf(record: unknown, key: string): unknown {
 /** `record` with `patch` applied: entries replaced in place or appended, `null` entries removed. */
 function applyPatch(record: unknown, patch: Record<string, unknown>): Record<string, unknown> {
 	const entries = new Map(isRecord(record) ? Object.entries(record) : []);
-	for (const key in patch) {
+	each(forInKeys(patch), key => {
 		const entry = patch[key];
 		if (entry === null) entries.delete(key);
 		else entries.set(key, entry);
-	}
+	});
 	return Object.fromEntries(entries);
 }
 
@@ -247,20 +266,39 @@ function renderTree(
 	let modified = 0;
 	const opened: string[] = [];
 	const strip = prefix ? prefix.length + 1 : 0;
-	for (const setting of members) {
+	each(members, setting => {
 		const segments = setting.id.slice(strip).split(".");
 		let shared = 0;
-		while (shared < opened.length && shared < segments.length - 1 && opened[shared] === segments[shared]) shared++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(shared < opened.length && shared < segments.length - 1 && opened[shared] === segments[shared]))
+					return BREAK;
+				shared++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		opened.length = shared;
-		for (let depth = shared; depth < segments.length - 1; depth++) {
-			lines.push(`${"  ".repeat(depth)}${segments[depth]}:`);
-			opened.push(segments[depth]!);
+		{
+			let cursor = shared;
+			const spin2 = (depth: number, budget2: number): Break | undefined => {
+				if (!(depth < segments.length - 1)) return BREAK;
+				lines.push(`${"  ".repeat(depth)}${segments[depth]}:`);
+				opened.push(segments[depth]!);
+
+				if (budget2 === 0) {
+					cursor = depth + 1;
+					return;
+				}
+				return spin2(depth + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		const value = setting.get(settings);
 		if (!Bun.deepEquals(value, setting.default)) modified++;
 		const indent = "  ".repeat(segments.length - 1);
 		lines.push(`${indent}${segments.at(-1)}: ${formatValue(setting, value)}${treeComment(setting, value)}`);
-	}
+	});
 	return { text: lines.join("\n"), modified };
 }
 
@@ -297,8 +335,11 @@ function shadowingLayer(
 	if (!isRecord(value) || !isRecord(effective)) {
 		return Bun.deepEquals(effective, value) ? undefined : owner;
 	}
-	for (const key in value) {
-		if (!Bun.deepEquals(entryOf(effective, key) ?? null, value[key])) return owner;
+	{
+		const walked1 = first(forInKeys(value), (key): Returned<SettingProvenance | undefined> | undefined => {
+			if (!Bun.deepEquals(entryOf(effective, key) ?? null, value[key])) return returning(owner);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -306,7 +347,9 @@ function shadowingLayer(
 /** Value `persistent`'s global config gives `setting`, which a `/save` replaces. */
 function globalValue(setting: AnySetting, persistent: Settings): unknown {
 	let value: unknown = persistent.getGlobalSettings();
-	for (const segment of setting.segments) value = isRecord(value) ? value[segment] : undefined;
+	each(setting.segments, segment => {
+		value = isRecord(value) ? value[segment] : undefined;
+	});
 	return value;
 }
 
@@ -330,11 +373,14 @@ function saveShadowingLayer(
 	if (owner === "env" || !above.includes(owner) || !isRecord(value) || !isRecord(effective)) {
 		return shadowingLayer(setting, persistent, value, above);
 	}
-	for (const key in value) {
-		const current = entryOf(effective, key);
-		if (current === undefined || Bun.deepEquals(current, value[key])) continue;
-		if (Bun.deepEquals(entryOf(global, key), current)) continue;
-		return owner;
+	{
+		const walked2 = first(forInKeys(value), (key): Returned<SettingProvenance | undefined> | undefined => {
+			const current = entryOf(effective, key);
+			if (current === undefined || Bun.deepEquals(current, value[key])) return;
+			if (Bun.deepEquals(entryOf(global, key), current)) return;
+			return returning(owner);
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -567,7 +613,9 @@ export class CfgProtocolHandler implements ProtocolHandler {
 			// A patch keeps the global record's other entries. Entry by entry, so a model role the session's
 			// preset decides becomes that session's edit instead of a write the preset hides.
 			const record = leaf as Setting<Record<string, unknown>>;
-			for (const key in patch) record.setEntry(persistent, key, patch[key] ?? undefined);
+			each(forInKeys(patch), key => {
+				record.setEntry(persistent, key, patch[key] ?? undefined);
+			});
 		} else {
 			leaf.set(persistent, value);
 		}

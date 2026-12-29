@@ -3,6 +3,7 @@ import type { Api, Model } from "@oh-my-pi/pi-ai/types";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { type ApiKeyResolverModel, type ApiKeyResolverOptions, createApiKeyResolver } from "./api-key-resolver";
 import type { ModelRegistry } from "./model-registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Provider id → OAuth identity keys one session may authenticate with; see
@@ -27,15 +28,15 @@ export function validateAgentAccountPools(value: unknown): Record<string, OAuthA
 		);
 	}
 	const pools: Record<string, OAuthAccountPools> = Object.create(null);
-	for (const [agentName, providers] of Object.entries(value)) {
-		if (providers === null) continue;
+	each(Object.entries(value), ([agentName, providers]) => {
+		if (providers === null) return;
 		if (!isRecord(providers)) {
 			throw new Error(
 				`Invalid task.agentAccountPools.${agentName}: expected a map of provider to OAuth identity keys, got ${Array.isArray(providers) ? "an array" : `a ${typeof providers}`}.`,
 			);
 		}
 		const agentPools: Record<string, readonly string[]> = Object.create(null);
-		for (const [provider, identityKeys] of Object.entries(providers)) {
+		each(Object.entries(providers), ([provider, identityKeys]) => {
 			if (
 				!Array.isArray(identityKeys) ||
 				!identityKeys.every((key): key is string => typeof key === "string" && key.length > 0 && key.trim() === key)
@@ -45,9 +46,9 @@ export function validateAgentAccountPools(value: unknown): Record<string, OAuthA
 				);
 			}
 			agentPools[provider] = identityKeys;
-		}
+		});
 		pools[agentName] = agentPools;
-	}
+	});
 	return pools;
 }
 
@@ -87,9 +88,9 @@ export class SessionAccountPoolScope {
 	restrict(sessionId: string): void {
 		if (this.#leases.has(sessionId)) return;
 		const leases = new Map<string, SessionRestrictionLease>();
-		for (const [provider, identityKeys] of Object.entries(this.#pools)) {
+		each(Object.entries(this.#pools), ([provider, identityKeys]) => {
 			leases.set(provider, this.#authStorage.sessions.restrict(provider, sessionId, identityKeys));
-		}
+		});
 		this.#leases.set(sessionId, leases);
 	}
 
@@ -101,11 +102,11 @@ export class SessionAccountPoolScope {
 
 	/** Lift every restriction this scope installed. */
 	release(): void {
-		for (const [sessionId, leases] of this.#leases) {
-			for (const [provider, lease] of leases) {
+		each(this.#leases, ([sessionId, leases]) => {
+			each(leases, ([provider, lease]) => {
 				this.#authStorage.sessions.unrestrict(provider, sessionId, lease);
-			}
-		}
+			});
+		});
 		this.#leases.clear();
 	}
 

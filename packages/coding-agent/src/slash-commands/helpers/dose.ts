@@ -1,4 +1,5 @@
 import type { Model, NeuronDose } from "@oh-my-pi/pi-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const NUMBER = String.raw`(?:\d+(?:\.\d*)?|\.\d+)`;
 /** `L43N1087+0.2`: layer 43's neuron 1087, dose +0.2. Recipes are often posted with spaces between the parts. */
@@ -26,24 +27,40 @@ export function parseDoses(
 		if (match) at = pattern.lastIndex;
 		return match;
 	};
-	for (next(SEPARATOR); at < text.length; next(SEPARATOR)) {
-		const dose = next(DOSE);
-		if (dose) {
-			neurons.push({ layer: Number(dose[1]), neuron: Number(dose[2]), dose: Number(dose[3] + dose[4]) });
-			continue;
+	{
+		next(SEPARATOR);
+		const spin = (budget: number): Returned<{ neurons: NeuronDose[] } | { error: string }> | Break | undefined => {
+			if (!(at < text.length)) return BREAK;
+			{
+				const dose = next(DOSE);
+				if (dose) {
+					neurons.push({ layer: Number(dose[1]), neuron: Number(dose[2]), dose: Number(dose[3] + dose[4]) });
+					{
+						next(SEPARATOR);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				const start = at;
+				const preset = next(PRESET);
+				const name = preset?.[1]?.toLowerCase();
+				const recipe =
+					name !== undefined && Object.hasOwn(presets, name) ? parseDoses(presets[name]!, {}) : undefined;
+				if (!recipe || "error" in recipe) {
+					const word = /[^\s,]+/.exec(text.slice(start))?.[0];
+					return returning({
+						error: `"${word}" is neither a dose like L43N1087+0.2 nor a preset (${Object.keys(presets).join(", ")}).`,
+					});
+				}
+				const scale = Number(preset?.[2] ?? 1);
+				neurons.push(...recipe.neurons.map(n => ({ ...n, dose: n.dose * scale })));
+			}
+			next(SEPARATOR);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		const start = at;
-		const preset = next(PRESET);
-		const name = preset?.[1]?.toLowerCase();
-		const recipe = name !== undefined && Object.hasOwn(presets, name) ? parseDoses(presets[name]!, {}) : undefined;
-		if (!recipe || "error" in recipe) {
-			const word = /[^\s,]+/.exec(text.slice(start))?.[0];
-			return {
-				error: `"${word}" is neither a dose like L43N1087+0.2 nor a preset (${Object.keys(presets).join(", ")}).`,
-			};
-		}
-		const scale = Number(preset?.[2] ?? 1);
-		neurons.push(...recipe.neurons.map(n => ({ ...n, dose: n.dose * scale })));
 	}
 	return { neurons };
 }

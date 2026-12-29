@@ -29,6 +29,7 @@ import type { LoadedImageInput } from "./image-loading";
 
 import { cfgImagesBlockImages } from "../modes/settings";
 import { cfgImagesQuestionRouting, cfgImagesQuestionTimeoutMs } from "../tools/settings";
+import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Model selected to read media for the session. */
 export interface ResolvedMediaModel {
@@ -117,16 +118,19 @@ export function resolveMediaModel(session: ToolSession, kind: MediaRequestKind):
 	if (kind.declaredOnly) {
 		const active = session.getActiveModel?.();
 		if (active && accepts(active)) return { model: active, selectedPattern: activeModelPattern };
-		for (const role of ["vision", "default"]) {
-			const declared = resolveRoleChain(role, session.settings, availableModels).find(
-				candidate => candidate.explicit && accepts(candidate.model),
-			);
-			if (!declared) continue;
-			const { model, thinkingLevel } = declared;
-			return {
-				model,
-				selectedPattern: thinkingLevel && `${model.provider}/${model.id}:${thinkingLevel}`,
-			};
+		{
+			const walked = first(["vision", "default"], (role): Returned<ResolvedMediaModel> | undefined => {
+				const declared = resolveRoleChain(role, session.settings, availableModels).find(
+					candidate => candidate.explicit && accepts(candidate.model),
+				);
+				if (!declared) return;
+				const { model, thinkingLevel } = declared;
+				return returning({
+					model,
+					selectedPattern: thinkingLevel && `${model.provider}/${model.id}:${thinkingLevel}`,
+				});
+			});
+			if (walked) return walked.value;
 		}
 		const limit = offline ? " Offline mode (models.offline) allows only the active model's provider." : "";
 		throw new ToolError(
@@ -143,14 +147,14 @@ export function resolveMediaModel(session: ToolSession, kind: MediaRequestKind):
 
 	let model: Model<Api> | undefined;
 	let selectedPattern: string | undefined;
-	for (const pattern of ["@vision", "@default", activeModelPattern]) {
+	first(["@vision", "@default", activeModelPattern], pattern => {
 		const resolved = resolvePattern(pattern);
 		if (resolved && accepts(resolved)) {
 			model = resolved;
 			selectedPattern = pattern;
-			break;
+			return BREAK;
 		}
-	}
+	});
 
 	const activeProvider = resolvePattern(activeModelPattern)?.provider;
 	model ??= availableModels.find(candidate => candidate.provider === activeProvider && accepts(candidate));

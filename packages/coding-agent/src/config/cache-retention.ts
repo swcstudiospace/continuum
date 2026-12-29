@@ -1,4 +1,6 @@
 /** Values of `providers.cacheRetention` and of each `task.agentCacheRetentionOverrides` entry. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export const CACHE_RETENTION_SETTING_VALUES = ["auto", "short", "long", "none"] as const;
 
 export type CacheRetentionSettingValue = (typeof CACHE_RETENTION_SETTING_VALUES)[number];
@@ -22,15 +24,15 @@ export function validateAgentCacheRetentionOverrides(value: unknown): Record<str
 			`Invalid task.agentCacheRetentionOverrides: expected a map of agent name to cache retention, got ${Array.isArray(value) ? "an array" : `a ${typeof value}`}.`,
 		);
 	}
-	for (const [agentName, setting] of Object.entries(value)) {
+	each(Object.entries(value), ([agentName, setting]) => {
 		// `null` clears an entry a lower-priority config set, as in the compaction threshold map.
-		if (setting === null) continue;
+		if (setting === null) return;
 		if (!isCacheRetentionSettingValue(setting)) {
 			throw new Error(
 				`Invalid cache retention for task.agentCacheRetentionOverrides.${agentName}: ${String(setting)}. Expected one of: ${CACHE_RETENTION_SETTING_VALUES.join(", ")}.`,
 			);
 		}
 		overrides[agentName] = setting;
-	}
+	});
 	return overrides;
 }

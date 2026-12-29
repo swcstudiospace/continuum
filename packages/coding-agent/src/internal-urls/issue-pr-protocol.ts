@@ -38,6 +38,7 @@ import { type CacheStatus, formatFreshnessNote } from "../tools/github-cache";
 import { github } from "../utils/github";
 import { renderDiffFamilyResource, resolveCwd, splitInternalUrlSegments } from "./forge-diff";
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, SchemeSpec } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type Scheme = "issue" | "pr";
 
@@ -85,8 +86,8 @@ function listNarrowingHint(scheme: Scheme): string {
 function parseListOptions(url: InternalUrl, scheme: Scheme, repo: string | undefined): ParsedList {
 	// Reject unknown keys: `?page=2` / `?offset=100` silently returned the first
 	// page again, indistinguishable from a real next page.
-	for (const key of url.searchParams.keys()) {
-		if (LIST_PARAMS.includes(key)) continue;
+	each(url.searchParams.keys(), key => {
+		if (LIST_PARAMS.includes(key)) return;
 		const pagination =
 			key === "page" || key === "offset" || key === "cursor"
 				? ` ${scheme}:// lists do not paginate. ${listNarrowingHint(scheme)}`
@@ -94,7 +95,7 @@ function parseListOptions(url: InternalUrl, scheme: Scheme, repo: string | undef
 		throw new Error(
 			`Unsupported ${scheme}:// list parameter '${key}'. Supported: ${LIST_PARAMS.join(", ")}.${pagination}`,
 		);
-	}
+	});
 	const stateRaw = url.searchParams.get("state");
 	const allowedStates: ParsedList["state"][] =
 		scheme === "pr" ? ["open", "closed", "merged", "all"] : ["open", "closed", "all"];

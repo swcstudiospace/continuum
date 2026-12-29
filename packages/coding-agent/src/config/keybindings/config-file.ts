@@ -13,6 +13,7 @@ import { stringifyYamlConfig } from "@oh-my-pi/pi-utils/yaml-config";
 import { JSONC, YAML } from "bun";
 import { KEYBINDINGS, type Keybinding } from "./app-keybindings";
 import type { KeyId } from "./key-id";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Action id → the chord or chords the user bound it to (`undefined` keeps the default). */
 export type KeybindingsConfig = Record<string, KeyId | KeyId[] | undefined>;
@@ -96,12 +97,12 @@ function toKeybindingsConfig(value: unknown): KeybindingsConfig {
 	if (typeof value !== "object" || value === null) return {};
 	const record = value as Record<string, unknown>;
 	const config: KeybindingsConfig = {};
-	for (const key in record) {
+	each(forInKeys(record), key => {
 		const entry = record[key];
 		if (entry === undefined) config[key] = undefined;
 		else if (typeof entry === "string") config[key] = entry as KeyId;
 		else if (Array.isArray(entry) && entry.every(item => typeof item === "string")) config[key] = entry as KeyId[];
-	}
+	});
 	return config;
 }
 
@@ -110,7 +111,7 @@ function migrateNames(raw: unknown): { config: KeybindingsConfig; migrated: bool
 	const config: KeybindingsConfig = {};
 	let migrated = false;
 	const parsed = toKeybindingsConfig(raw);
-	for (const key in parsed) {
+	each(forInKeys(parsed), key => {
 		const value = parsed[key];
 		if (Object.hasOwn(NAME_MIGRATIONS, key)) {
 			config[NAME_MIGRATIONS[key as keyof typeof NAME_MIGRATIONS]] = value;
@@ -118,19 +119,19 @@ function migrateNames(raw: unknown): { config: KeybindingsConfig; migrated: bool
 		} else {
 			config[key] = value;
 		}
-	}
+	});
 	return { config, migrated };
 }
 
 /** `config` in {@link KEYBINDINGS} order, unknown actions last. */
 function orderConfig(config: KeybindingsConfig): KeybindingsConfig {
 	const ordered: KeybindingsConfig = {};
-	for (const key in KEYBINDINGS) {
+	each(forInKeys(KEYBINDINGS), key => {
 		if (config[key] !== undefined) ordered[key] = config[key];
-	}
-	for (const key in config) {
+	});
+	each(forInKeys(config), key => {
 		if (!(key in ordered)) ordered[key] = config[key];
-	}
+	});
 	return ordered;
 }
 

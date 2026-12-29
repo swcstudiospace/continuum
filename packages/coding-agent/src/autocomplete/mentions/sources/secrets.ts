@@ -9,6 +9,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_SECRET_ITEMS = 25;
 const CACHE_TTL_MS = 60_000;
@@ -101,17 +102,17 @@ export class SecretsMentionSource implements MentionSource {
 		let ephemeralIds: Set<string> | undefined;
 		if (ephemeral?.length) {
 			ephemeralIds = new Set();
-			for (const { id, n } of ephemeral) {
-				ephemeralIds.add(id);
+			each(ephemeral, ({ id, n }) => {
+				ephemeralIds!.add(id);
 				const tier = matchSecret(id, query, explicit);
 				if (tier !== MATCH_TIER.None) matches.push({ id, tier, n });
-			}
+			});
 		}
-		for (const id of this.#snapshot?.ids ?? []) {
-			if (ephemeralIds?.has(id)) continue;
+		each(this.#snapshot?.ids ?? [], id => {
+			if (ephemeralIds?.has(id)) return;
 			const tier = matchSecret(id, query, explicit);
 			if (tier !== MATCH_TIER.None) matches.push({ id, tier });
-		}
+		});
 		matches.sort((a, b) => a.tier - b.tier);
 
 		const items: MentionItem[] = [];
@@ -119,23 +120,32 @@ export class SecretsMentionSource implements MentionSource {
 			const symbols = currentTheme().symbols;
 			const icon = symbols.symbol("mention.secret");
 			const chip = ephemeral?.length ? symbols.symbol("chip.secret") : "";
-			for (let i = 0, end = Math.min(matches.length, MAX_SECRET_ITEMS); i < end; i++) {
-				const { id, tier, n } = matches[i]!;
-				const token = `@s:${id}`;
-				const detail = n === undefined ? "saved secret" : `session secret · ${numberedChipLabel(chip, n)}`;
-				items.push({
-					category: this.id,
-					tier,
-					value: token,
-					insertText: token,
-					label: id,
-					description: detail,
-					nativeDetail: detail,
-					icon,
-					iconName: "lock",
-					secretAtom: { type: "secret", id, ...(n !== undefined ? { ephemeral: true, n } : {}) },
-					pickerItem: { id: `secret:${id}`, label: id, detail, icon: "lock", mono: true },
-				});
+			{
+				let i = 0;
+				const end = Math.min(matches.length, MAX_SECRET_ITEMS);
+				const spin = (budget: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					const { id, tier, n } = matches[i]!;
+					const token = `@s:${id}`;
+					const detail = n === undefined ? "saved secret" : `session secret · ${numberedChipLabel(chip, n)}`;
+					items.push({
+						category: this.id,
+						tier,
+						value: token,
+						insertText: token,
+						label: id,
+						description: detail,
+						nativeDetail: detail,
+						icon,
+						iconName: "lock",
+						secretAtom: { type: "secret", id, ...(n !== undefined ? { ephemeral: true, n } : {}) },
+						pickerItem: { id: `secret:${id}`, label: id, detail, icon: "lock", mono: true },
+					});
+
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 		}
 		return { ...EMPTY, items, bestTier: matches[0]?.tier ?? MATCH_TIER.None, total: matches.length, loading };

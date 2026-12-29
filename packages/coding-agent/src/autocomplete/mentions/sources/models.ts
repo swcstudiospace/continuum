@@ -43,6 +43,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
+import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_MODEL_ITEMS = 25;
 const MAX_EFFORT_CANDIDATE_MODELS = 3;
@@ -70,21 +71,21 @@ function roleChipsFor(
 	source: ModelBrowserSource,
 ): Array<{ text: string; on?: boolean; auto?: boolean; dot?: string }> {
 	const chips: Array<{ text: string; on?: boolean; auto?: boolean; dot?: string }> = [];
-	for (const role of source.knownRoleIds) {
+	first(source.knownRoleIds, role => {
 		const assignment = roles[role];
-		if (!assignment || assignment.autoSelected) continue;
+		if (!assignment || assignment.autoSelected) return;
 		const assignedSelector = `${assignment.model.provider}/${assignment.model.id}`;
-		if (assignedSelector !== selector) continue;
+		if (assignedSelector !== selector) return;
 		const info = source.getRoleInfo(role);
-		if (info.hidden) continue;
+		if (info.hidden) return;
 		const dot = thinkingDotToken(assignment.thinkingLevel);
 		chips.push({
 			text: info.tag ?? role,
 			on: true,
 			...(dot ? { dot } : {}),
 		});
-		if (chips.length >= 2) break;
-	}
+		if (chips.length >= 2) return BREAK;
+	});
 	return chips;
 }
 
@@ -244,11 +245,16 @@ export class ModelsMentionSource implements MentionSource {
 		const scope = this.#scope();
 		if (this.#providerCache?.items !== scope.items) {
 			const keys = new Set<string>();
-			for (const item of scope.items) keys.add(compactModelSearchText(item.provider));
+			each(scope.items, item => {
+				keys.add(compactModelSearchText(item.provider));
+			});
 			this.#providerCache = { items: scope.items, keys };
 		}
-		for (const providerKey of this.#providerCache.keys) {
-			if (providerKey === key || providerKey.startsWith(key)) return true;
+		{
+			const walked = first(this.#providerCache.keys, (providerKey): Returned<boolean> | undefined => {
+				if (providerKey === key || providerKey.startsWith(key)) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -283,26 +289,24 @@ export class ModelsMentionSource implements MentionSource {
 			const available = this.#availableIds();
 			const baseCandidates = trimmed ? ranker.rank(trimmed, this.#searchIndex) : scope.items;
 			const levelItems: MentionItem[] = [];
-			for (const candidate of baseCandidates.slice(0, MAX_EFFORT_CANDIDATE_MODELS)) {
-				for (const { modifiers, keyword } of modelSuffixCompletions(
-					candidate.model,
-					candidate.selector,
-					suffix,
-					available,
-				)) {
-					const tier =
-						keyword === suffix.typed
-							? MATCH_TIER.Exact
-							: (Math.min(MATCH_TIER.Strong, classifyModelTier(trimmed, candidate, false)) as MatchTier);
-					levelItems.push(buildModelItem(candidate, tier, scope.roles, this.#host.source, modifiers));
-				}
-			}
+			each(baseCandidates.slice(0, MAX_EFFORT_CANDIDATE_MODELS), candidate => {
+				each(
+					modelSuffixCompletions(candidate.model, candidate.selector, suffix, available),
+					({ modifiers, keyword }) => {
+						const tier =
+							keyword === suffix.typed
+								? MATCH_TIER.Exact
+								: (Math.min(MATCH_TIER.Strong, classifyModelTier(trimmed, candidate, false)) as MatchTier);
+						levelItems.push(buildModelItem(candidate, tier, scope.roles, this.#host.source, modifiers));
+					},
+				);
+			});
 			const fullQuery = suffix.literal;
 			const lowered = fullQuery.toLowerCase();
 			const literalItems: MentionItem[] = [];
-			for (const candidate of ranker.rank(fullQuery, this.#searchIndex)) {
-				if (literalItems.length >= MAX_MODEL_ITEMS) break;
-				if (!candidate.selector.toLowerCase().includes(lowered)) continue;
+			first(ranker.rank(fullQuery, this.#searchIndex), candidate => {
+				if (literalItems.length >= MAX_MODEL_ITEMS) return BREAK;
+				if (!candidate.selector.toLowerCase().includes(lowered)) return;
 				literalItems.push(
 					buildModelItem(
 						candidate,
@@ -311,7 +315,7 @@ export class ModelsMentionSource implements MentionSource {
 						this.#host.source,
 					),
 				);
-			}
+			});
 			if (levelItems.length > 0 || literalItems.length > 0) {
 				const literalValues = new Set(literalItems.map(item => item.value));
 				const combined = [...literalItems, ...levelItems.filter(item => !literalValues.has(item.value))].slice(
@@ -334,13 +338,15 @@ export class ModelsMentionSource implements MentionSource {
 		const roleMatchedSelectors = new Set<string>();
 		const roleItems: MentionItem[] = [];
 		const itemBySelector = new Map<string, ModelBrowserItem>();
-		for (const item of scope.items) itemBySelector.set(item.selector, item);
+		each(scope.items, item => {
+			itemBySelector.set(item.selector, item);
+		});
 
-		for (const role of this.#host.source.knownRoleIds) {
+		each(this.#host.source.knownRoleIds, role => {
 			const assignment = scope.roles[role];
-			if (!assignment) continue;
+			if (!assignment) return;
 			const info = this.#host.source.getRoleInfo(role);
-			if (info.hidden) continue;
+			if (info.hidden) return;
 			const tag = (info.tag ?? role).toLowerCase();
 			if (role.toLowerCase() === lowerQuery || tag === lowerQuery) {
 				const selector = `${assignment.model.provider}/${assignment.model.id}`;
@@ -352,26 +358,26 @@ export class ModelsMentionSource implements MentionSource {
 					roleItems.push(buildModelItem(browserItem, MATCH_TIER.Exact, scope.roles, this.#host.source));
 				}
 			}
-		}
+		});
 
 		const explicit = q.trigger === "^" || q.syntaxLock === "models" || trimmed.includes("/");
 		const qCompact = compactModelSearchText(trimmed);
 		const ranked = ranker.rank(trimmed, this.#searchIndex);
 		const items: MentionItem[] = [...roleItems];
-		for (const candidate of ranked) {
-			if (items.length >= MAX_MODEL_ITEMS) break;
-			if (roleMatchedSelectors.has(candidate.selector)) continue;
+		first(ranked, candidate => {
+			if (items.length >= MAX_MODEL_ITEMS) return BREAK;
+			if (roleMatchedSelectors.has(candidate.selector)) return;
 			// Under unlocked `@`, ignore provider-only matches (e.g. `@co` matching `openai-codex/*`)
 			// so unrelated models never drown out workspace files.
 			if (!explicit && qCompact) {
 				const idKey = compactModelSearchText(candidate.id);
 				const nameKey = compactModelSearchText(candidate.model.name);
-				if (!idKey.includes(qCompact) && !nameKey.includes(qCompact)) continue;
+				if (!idKey.includes(qCompact) && !nameKey.includes(qCompact)) return;
 			}
 			const tier = classifyModelTier(trimmed, candidate, false);
-			if (!explicit && tier >= MATCH_TIER.Weak) continue;
+			if (!explicit && tier >= MATCH_TIER.Weak) return;
 			items.push(buildModelItem(candidate, tier, scope.roles, this.#host.source));
-		}
+		});
 
 		const bestTier = bestMatchTier(items);
 		return {

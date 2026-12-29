@@ -5,6 +5,7 @@ import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 
 import type { ActiveRepoContext } from "../modes/view-model/status-line/host";
+import { type Returned, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function buildContext(cwd: string, repoRoot: string): ActiveRepoContext {
 	const resolvedCwd = path.resolve(cwd);
@@ -103,12 +104,18 @@ async function findSingleDirectChildRepo(cwd: string): Promise<ActiveRepoContext
 	const entries = await readDirectChildren(cwd);
 	if (entries.length > MAX_REPO_SCAN_CHILDREN) return null;
 	let context: ActiveRepoContext | null = null;
-	for (const entry of entries) {
-		const childPath = await resolveDirectChildDirectory(cwd, entry);
-		if (!childPath) continue;
-		if (!(await hasGitRepository(childPath))) continue;
-		if (context) return null;
-		context = buildContext(cwd, childPath);
+	{
+		const walked = await firstAsync(
+			entries,
+			async (entry): Promise<Returned<ActiveRepoContext | null> | undefined> => {
+				const childPath = await resolveDirectChildDirectory(cwd, entry);
+				if (!childPath) return;
+				if (!(await hasGitRepository(childPath))) return;
+				if (context) return returning(null);
+				context = buildContext(cwd, childPath);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return context;
 }
@@ -117,12 +124,15 @@ function findSingleDirectChildRepoSync(cwd: string): ActiveRepoContext | null {
 	const entries = readDirectChildrenSync(cwd);
 	if (entries.length > MAX_REPO_SCAN_CHILDREN) return null;
 	let context: ActiveRepoContext | null = null;
-	for (const entry of entries) {
-		const childPath = resolveDirectChildDirectorySync(cwd, entry);
-		if (!childPath) continue;
-		if (!hasGitRepositorySync(childPath)) continue;
-		if (context) return null;
-		context = buildContext(cwd, childPath);
+	{
+		const walked1 = first(entries, (entry): Returned<ActiveRepoContext | null> | undefined => {
+			const childPath = resolveDirectChildDirectorySync(cwd, entry);
+			if (!childPath) return;
+			if (!hasGitRepositorySync(childPath)) return;
+			if (context) return returning(null);
+			context = buildContext(cwd, childPath);
+		});
+		if (walked1) return walked1.value;
 	}
 	return context;
 }
@@ -142,11 +152,11 @@ export async function listDirectChildRepos(cwd: string): Promise<string[]> {
 	const resolvedCwd = path.resolve(cwd);
 	if (insideRepository(resolvedCwd)) return [];
 	const repos: string[] = [];
-	for (const entry of await readDirectChildren(resolvedCwd)) {
+	await eachAsync(await readDirectChildren(resolvedCwd), async entry => {
 		const childPath = await resolveDirectChildDirectory(resolvedCwd, entry);
 		if (childPath && ((await hasGitRepository(childPath)) || (await hasJjWorkspace(childPath))))
 			repos.push(childPath);
-	}
+	});
 	return repos.sort();
 }
 

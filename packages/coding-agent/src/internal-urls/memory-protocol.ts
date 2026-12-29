@@ -25,6 +25,7 @@ import type {
 } from "./types";
 
 import { cfgMemoryBackend } from "../memory-backend/settings";
+import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_MEMORY_FILE = "memory_summary.md";
 const MEMORY_NAMESPACE = "root";
@@ -47,12 +48,12 @@ const HINDSIGHT_UNADDRESSABLE =
 function memoryRootsFromRegistry(): string[] {
 	const agentDir = getAgentDir();
 	const roots: string[] = [];
-	for (const ref of AgentRegistry.global().list()) {
+	each(AgentRegistry.global().list(), ref => {
 		const sm = ref.session?.sessionManager;
-		if (!sm) continue;
+		if (!sm) return;
 		const root = getMemoryRoot(agentDir, sm.getCwd());
 		if (root && !roots.includes(root)) roots.push(root);
-	}
+	});
 	return roots;
 }
 
@@ -160,16 +161,16 @@ async function tryResolveInRoot(url: InternalUrl, memoryRoot: string): Promise<I
 function mnemopiSessionStatesFromRegistry(): MnemopiSessionStateApi[] {
 	const seen = new Set<unknown>();
 	const states: MnemopiSessionStateApi[] = [];
-	for (const ref of AgentRegistry.global().list()) {
+	each(AgentRegistry.global().list(), ref => {
 		const session = ref.session;
-		if (!session) continue;
+		if (!session) return;
 		const state = getMnemopiSessionState(session);
-		if (!state) continue;
+		if (!state) return;
 		const primary = state.aliasOf ?? state;
-		if (seen.has(primary)) continue;
+		if (seen.has(primary)) return;
 		seen.add(primary);
 		states.push(primary);
-	}
+	});
 	return states;
 }
 
@@ -278,9 +279,15 @@ function fileBackedRootUnavailableError(backend: string | undefined): Error {
  * First hit wins; returns `null` when the id is not stored anywhere in scope.
  */
 async function tryResolveMnemopiMemory(id: string): Promise<MnemopiScopedMemoryHit | null> {
-	for (const state of mnemopiSessionStatesFromRegistry()) {
-		const hit = await state?.getScopedMemory(id);
-		if (hit) return hit;
+	{
+		const walked = await firstAsync(
+			mnemopiSessionStatesFromRegistry(),
+			async (state): Promise<Returned<MnemopiScopedMemoryHit | null> | undefined> => {
+				const hit = await state?.getScopedMemory(id);
+				if (hit) return returning(hit);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -357,14 +364,22 @@ export class MemoryProtocolHandler implements ProtocolHandler {
 
 		const directory = options?.directory === true;
 		let wouldBe: { root: string; target: string } | undefined;
-		for (const root of memoryRootsForContext(context, caller.session)) {
-			const located = await locateInRoot(url, root, directory);
-			if (located?.real !== undefined) return located.real;
-			wouldBe ??= located ?? {
-				root: path.resolve(root),
-				target:
-					directory && isBareMemoryUrl(url) ? path.resolve(root) : resolveMemoryUrlToPath(url, path.resolve(root)),
-			};
+		{
+			const walked1 = await firstAsync(
+				memoryRootsForContext(context, caller.session),
+				async (root): Promise<Returned<string | null> | undefined> => {
+					const located = await locateInRoot(url, root, directory);
+					if (located?.real !== undefined) return returning(located.real);
+					wouldBe ??= located ?? {
+						root: path.resolve(root),
+						target:
+							directory && isBareMemoryUrl(url)
+								? path.resolve(root)
+								: resolveMemoryUrlToPath(url, path.resolve(root)),
+					};
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		if (!options?.create || !wouldBe) return null;
 		await ensureCreatableWithinRoot(wouldBe.target, wouldBe.root, "memory", url.href);
@@ -373,12 +388,15 @@ export class MemoryProtocolHandler implements ProtocolHandler {
 
 	locateSync(url: InternalUrl): string | undefined {
 		try {
-			for (const root of memoryRootsFromRegistry()) {
-				try {
-					return resolveMemoryUrlToPath(url, root);
-				} catch {
-					// Try the next root; some sessions may not have this namespace mounted.
-				}
+			{
+				const walked2 = first(memoryRootsFromRegistry(), (root): Returned<string | undefined> | undefined => {
+					try {
+						return returning(resolveMemoryUrlToPath(url, root));
+					} catch {
+						// Try the next root; some sessions may not have this namespace mounted.
+					}
+				});
+				if (walked2) return walked2.value;
 			}
 		} catch {
 			return undefined;
@@ -451,16 +469,19 @@ export class MemoryProtocolHandler implements ProtocolHandler {
 		}
 
 		let anyExists = false;
-		for (const root of roots) {
-			try {
-				await fs.stat(root);
-				anyExists = true;
-			} catch (error) {
-				if (isEnoent(error)) continue;
-				throw error;
-			}
-			const result = await tryResolveInRoot(url, root);
-			if (result) return result;
+		{
+			const walked3 = await firstAsync(roots, async (root): Promise<Returned<InternalResource> | undefined> => {
+				try {
+					await fs.stat(root);
+					anyExists = true;
+				} catch (error) {
+					if (isEnoent(error)) return;
+					throw error;
+				}
+				const result = await tryResolveInRoot(url, root);
+				if (result) return returning(result);
+			});
+			if (walked3) return walked3.value;
 		}
 
 		if (!anyExists) {

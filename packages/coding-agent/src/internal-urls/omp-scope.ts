@@ -5,6 +5,7 @@
 import * as path from "node:path";
 import { getDocFilenames, getEmbeddedDoc } from "./docs-index";
 import type { InternalUrl, ResolveContext } from "./types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Host + path of an `omp://` URL, exactly as the handler reads it; `""` when the URL names the docs root. */
 export function ompDocFilename(url: InternalUrl): string {
@@ -44,11 +45,11 @@ interface OmpDocEntry {
  */
 export async function ompDocsScopeEntries(context?: ResolveContext): Promise<OmpDocEntry[]> {
 	const entries: OmpDocEntry[] = [];
-	for (const rel of getDocFilenames()) {
+	await eachAsync(getDocFilenames(), async rel => {
 		context?.signal?.throwIfAborted();
 		const content = await getEmbeddedDoc(rel);
-		if (content === undefined) continue;
+		if (content === undefined) return;
 		entries.push({ url: `omp://${rel}`, content });
-	}
+	});
 	return entries;
 }

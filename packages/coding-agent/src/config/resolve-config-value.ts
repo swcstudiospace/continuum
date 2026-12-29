@@ -1,5 +1,6 @@
 import { executeShell } from "@oh-my-pi/pi-natives";
 import { $envExact, directoryIsEnterable, getProjectDir, logger, ptree, untilAborted } from "@oh-my-pi/pi-utils";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const COMMAND_FAILURE_RETRY_MS = 30_000;
 const commandResultCache = new Map<string, string>();
@@ -40,13 +41,12 @@ export function invalidateCommandConfig(valueConfig: string | undefined): void {
 
 /** Invalidate every command-backed value without cancelling shared in-flight processes. */
 export function invalidateAllCommandConfigs(): void {
-	for (const command of new Set([
-		...commandResultCache.keys(),
-		...commandFailureRetryAt.keys(),
-		...commandInFlight.keys(),
-	])) {
-		commandGeneration.set(command, (commandGeneration.get(command) ?? 0) + 1);
-	}
+	each(
+		new Set([...commandResultCache.keys(), ...commandFailureRetryAt.keys(), ...commandInFlight.keys()]),
+		command => {
+			commandGeneration.set(command, (commandGeneration.get(command) ?? 0) + 1);
+		},
+	);
 	commandResultCache.clear();
 	commandFailureRetryAt.clear();
 	commandInFlight.clear();
@@ -164,12 +164,12 @@ export async function resolveConfigHeaders(
 	if (!headers) return undefined;
 	const resolved: Record<string, string> = {};
 	let hasResolved = false;
-	for (const key in headers) {
+	await eachAsync(forInKeys(headers), async key => {
 		const next = await untilAborted(signal, () => resolveConfigValue(headers[key]));
-		if (!next) continue;
+		if (!next) return;
 		resolved[key] = next;
 		hasResolved = true;
-	}
+	});
 	return hasResolved ? resolved : undefined;
 }
 
@@ -188,18 +188,18 @@ export function createConfigHeaderResolver(
 		signal?.throwIfAborted();
 		const resolved: Record<string, string> = {};
 		let hasResolved = false;
-		for (const source of active) {
+		await eachAsync(active, async source => {
 			const next =
 				typeof source === "function"
 					? await untilAborted(signal, () => source(signal))
 					: await resolveConfigHeaders(source, signal);
 			signal?.throwIfAborted();
-			if (!next) continue;
-			for (const key in next) {
+			if (!next) return;
+			each(forInKeys(next), key => {
 				resolved[key] = next[key];
 				hasResolved = true;
-			}
-		}
+			});
+		});
 		if (options?.authHeader && options.apiKeyConfig) {
 			const keyConfig = options.apiKeyConfig;
 			const apiKey = await untilAborted(signal, () => resolveConfigValue(keyConfig));

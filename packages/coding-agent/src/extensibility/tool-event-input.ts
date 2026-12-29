@@ -1,6 +1,7 @@
 import { isNonBlankContext } from "@oh-my-pi/pi-agent-core/tool-context";
 import { HL_FILE_PREFIX, HL_FILE_SUFFIX } from "../tools/hashline-format";
 import type { ToolCallEventResult } from "./shared-events";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const LEGACY_HASHLINE_FILE_PREFIX = "¶";
 const HASHLINE_FILE_TAG_RE = /#[0-9a-fA-F]{4}$/u;
@@ -18,14 +19,14 @@ export function resolveToolEventInput(
 ): Record<string, unknown> {
 	if (tool.name !== "edit" || typeof tool.resolveEventInput !== "function") return input;
 	let resolved = input;
-	for (const key of ["input", "_input"] as const) {
+	each(["input", "_input"] as const, key => {
 		const value = stringField(resolved, key);
-		if (value === undefined) continue;
-		const nextValue = tool.resolveEventInput(value);
-		if (nextValue === value) continue;
+		if (value === undefined) return;
+		const nextValue = tool.resolveEventInput!(value);
+		if (nextValue === value) return;
 		if (resolved === input) resolved = { ...input };
 		resolved[key] = nextValue;
-	}
+	});
 	return resolved;
 }
 
@@ -55,30 +56,44 @@ function normalizeHashlineHeaderPath(body: string): string | undefined {
  */
 function trimEndWhiteSpace(line: string): string {
 	let end = line.length;
-	while (end > 0 && WHITE_SPACE_CHAR_RE.test(line[end - 1])) end--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > 0 && WHITE_SPACE_CHAR_RE.test(line[end - 1]))) return BREAK;
+			end--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return end === line.length ? line : line.slice(0, end);
 }
 
 function extractHashlinePaths(input: string): string[] {
 	const paths: string[] = [];
 	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
-	for (const rawLine of stripped.split("\n")) {
+	each(stripped.split("\n"), rawLine => {
 		const line = trimEndWhiteSpace(rawLine);
 		let body: string;
 		if (line.startsWith(HL_FILE_PREFIX) && line.endsWith(HL_FILE_SUFFIX)) {
 			body = line.slice(HL_FILE_PREFIX.length, line.length - HL_FILE_SUFFIX.length);
 		} else {
 			const legacyLine = line.trimStart();
-			if (!legacyLine.startsWith(LEGACY_HASHLINE_FILE_PREFIX)) continue;
+			if (!legacyLine.startsWith(LEGACY_HASHLINE_FILE_PREFIX)) return;
 			let prefixEnd = 0;
-			while (prefixEnd < legacyLine.length && legacyLine[prefixEnd] === LEGACY_HASHLINE_FILE_PREFIX) {
-				prefixEnd++;
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(prefixEnd < legacyLine.length && legacyLine[prefixEnd] === LEGACY_HASHLINE_FILE_PREFIX))
+						return BREAK;
+					prefixEnd++;
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			body = legacyLine.slice(prefixEnd);
 		}
 		const path = normalizeHashlineHeaderPath(body);
 		if (path) paths.push(path);
-	}
+	});
 	return paths;
 }
 

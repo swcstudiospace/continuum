@@ -12,6 +12,7 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
+import { BREAK, each, forInKeys, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DROPBOX_CONTENT_API = "https://content.dropboxapi.com/2";
 const DROPBOX_API = "https://api.dropboxapi.com/2";
@@ -113,10 +114,10 @@ function expandDropboxPath(template: string, filename: string): string {
 		"%s": twoDigits(now.getSeconds()),
 	};
 	let folder = template;
-	for (const token in replacements) {
+	each(forInKeys(replacements), token => {
 		const value = replacements[token];
 		if (value !== undefined) folder = folder.replaceAll(token, value);
-	}
+	});
 	folder = folder.replace(/^\/+|\/+$/g, "");
 	return `/${folder.length > 0 ? `${folder}/` : ""}${filename}`;
 }
@@ -246,21 +247,27 @@ function createOneDriveUploader(config: DestinationRuntimeConfig): BlobUploader 
 			const uploadUrl = requiredText(session.uploadUrl, "OneDrive upload URL");
 			let uploaded: OneDriveFile | undefined;
 
-			for (let start = 0; start < request.bytes.byteLength; start += ONEDRIVE_CHUNK_BYTES) {
-				const endExclusive = Math.min(start + ONEDRIVE_CHUNK_BYTES, request.bytes.byteLength);
-				const chunkResponse = await fetchImpl(uploadUrl, {
-					method: "PUT",
-					headers: {
-						"Content-Length": (endExclusive - start).toString(),
-						"Content-Range": `bytes ${start}-${endExclusive - 1}/${request.bytes.byteLength}`,
-					},
-					body: request.bytes.subarray(start, endExclusive),
+			{
+				let start = 0;
+				await unfoldAsync(async () => {
+					if (!(start < request.bytes.byteLength)) return BREAK;
+					const endExclusive = Math.min(start + ONEDRIVE_CHUNK_BYTES, request.bytes.byteLength);
+					const chunkResponse = await fetchImpl(uploadUrl, {
+						method: "PUT",
+						headers: {
+							"Content-Length": (endExclusive - start).toString(),
+							"Content-Range": `bytes ${start}-${endExclusive - 1}/${request.bytes.byteLength}`,
+						},
+						body: request.bytes.subarray(start, endExclusive),
+					});
+					if (!chunkResponse.ok) {
+						await fetchImpl(uploadUrl, { method: "DELETE" });
+						await expectOk(chunkResponse, "onedrive");
+					}
+					if (chunkResponse.status !== 202) uploaded = (await chunkResponse.json()) as OneDriveFile;
+
+					start += ONEDRIVE_CHUNK_BYTES;
 				});
-				if (!chunkResponse.ok) {
-					await fetchImpl(uploadUrl, { method: "DELETE" });
-					await expectOk(chunkResponse, "onedrive");
-				}
-				if (chunkResponse.status !== 202) uploaded = (await chunkResponse.json()) as OneDriveFile;
 			}
 			const remoteId = requiredText(uploaded?.id, "OneDrive file id");
 			const permissionResponse = await expectOk(

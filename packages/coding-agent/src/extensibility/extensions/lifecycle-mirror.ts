@@ -47,6 +47,7 @@ import type {
 	TurnStartEvent,
 } from "./types";
 import type { GoalUpdatedEvent } from "../shared-events";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Clone one top-level notification field without ever returning an object
@@ -70,11 +71,11 @@ function cloneNotificationField(value: unknown): unknown {
 /** Build a detached, notification-only snapshot of an `AgentMessage`. */
 function cloneMessageNotification(message: AgentMessage): AgentMessage {
 	const snapshot: Record<PropertyKey, unknown> = {};
-	for (const key of Reflect.ownKeys(message)) {
+	each(Reflect.ownKeys(message), key => {
 		const descriptor = Object.getOwnPropertyDescriptor(message, key);
-		if (!descriptor?.enumerable) continue;
+		if (!descriptor?.enumerable) return;
 		snapshot[key] = cloneNotificationField(Reflect.get(message, key));
-	}
+	});
 	return snapshot as unknown as AgentMessage;
 }
 

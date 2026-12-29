@@ -8,6 +8,7 @@ import type { ReadonlySessionManager } from "../../../../session/session-manager
 import { writeFileAtomically } from "../../../../utils/atomic-file";
 import { parseReviewDiffSnapshot } from "../review/diff";
 import type { ResolvedReviewTarget } from "../review/target";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AnnotationDraftSource =
 	| { kind: "text"; source: TextReviewSource }
@@ -59,9 +60,9 @@ export async function loadAnnotationDrafts(session: DraftSession): Promise<Annot
 		throw error;
 	}
 	const drafts: AnnotationDraft[] = [];
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const key = DRAFT_FILE.exec(name)?.[1];
-		if (!key) continue;
+		if (!key) return;
 		try {
 			const draft = JSON.parse(await fs.promises.readFile(path.join(directory, name), "utf8")) as AnnotationDraft;
 			if (draft.key !== key || annotationDraftKey(draft.source) !== key) throw new Error("key mismatch");
@@ -76,7 +77,7 @@ export async function loadAnnotationDrafts(session: DraftSession): Promise<Annot
 		} catch (error) {
 			logger.warn("Ignoring unreadable annotation draft", { name, error: toError(error).message });
 		}
-	}
+	});
 	return drafts.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
