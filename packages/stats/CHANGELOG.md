@@ -8,6 +8,7 @@
 
 ### Changed
 
+- The dashboard fetches and caches its data with TanStack Query.
 - The dashboard shows the Continuum name, mark and colours.
 
 ## [19.8.15] - 2026-12-27
