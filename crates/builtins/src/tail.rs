@@ -300,9 +300,9 @@ mod args {
 	
 		/// Resolves every file operand against the shell working directory.
 		pub fn resolve_paths(&mut self, host: &Host) {
-			for input in &mut self.inputs {
+			IntoIterator::into_iter(&mut self.inputs).for_each(|input| {
 				input.resolve_path(host);
-			}
+			});
 		}
 	
 	
@@ -918,7 +918,10 @@ mod chunks {
 	
 			// fill chunks with all bytes from reader and reuse already instantiated chunks
 			// if possible
-			while chunk.fill(reader)?.is_some() {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(chunk.fill(reader)?.is_some()) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				self.bytes += chunk.bytes as u64;
 				self.chunks.push_back(chunk.clone());
 	
@@ -930,7 +933,8 @@ mod chunks {
 				} else {
 					*chunk = BytesChunk::new();
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 	
 			// quit early if there are no chunks for example in case the pipe was empty
 			if self.chunks.is_empty() {
@@ -952,9 +956,10 @@ mod chunks {
 		}
 	
 		pub fn print(&self, writer: &mut impl Write) -> io::Result<()> {
-			for chunk in &self.chunks {
+			IntoIterator::into_iter(&self.chunks).try_for_each(|chunk| -> io::Result<()> {
 				writer.write_all(chunk.get_buffer())?;
-			}
+				Ok(())
+			})?;
 			Ok(())
 		}
 	}
@@ -1122,15 +1127,16 @@ mod chunks {
 		fn calculate_bytes_offset_from(&self, offset: usize) -> usize {
 			let mut lines_offset = offset;
 			let mut bytes_offset = 0;
-			for byte in self.get_buffer() {
+			let _ = IntoIterator::into_iter(self.get_buffer()).try_for_each(|byte| {
 				if lines_offset == 0 {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if byte == &self.delimiter {
 					lines_offset -= 1;
 				}
 				bytes_offset += 1;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			bytes_offset
 		}
 	
@@ -1192,7 +1198,10 @@ mod chunks {
 		pub fn fill(&mut self, reader: &mut impl BufRead) -> io::Result<()> {
 			let mut chunk = Box::new(LinesChunk::new(self.delimiter));
 	
-			while chunk.fill(reader)?.is_some() {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(chunk.fill(reader)?.is_some()) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				self.lines += chunk.lines as u64;
 				self.chunks.push_back(chunk.clone());
 	
@@ -1205,7 +1214,8 @@ mod chunks {
 				} else {
 					*chunk = LinesChunk::new(self.delimiter);
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 	
 			if self.chunks.is_empty() {
 				// chunks is empty when a file is empty so quitting early here
@@ -1221,7 +1231,7 @@ mod chunks {
 	
 			// skip unnecessary chunks and save the first chunk which may hold some lines we
 			// have to print
-			let chunk = loop {
+			let chunk = omp_continuum::unfold(|| {
 				// it's safe to call unwrap here because there is at least one chunk and sorting
 				// out more chunks than exist shouldn't be possible.
 				let chunk = self.chunks.pop_front().unwrap();
@@ -1231,9 +1241,10 @@ mod chunks {
 				if skip {
 					self.lines -= chunk.lines as u64;
 				} else {
-					break chunk;
+					return Some(chunk);
 				}
-			};
+				None
+			});
 	
 			// Calculate the number of lines to skip in the current chunk. The calculated
 			// value must be in the range 0 to BUFFER_SIZE and is therefore safely
@@ -1246,9 +1257,10 @@ mod chunks {
 		}
 	
 		pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
-			for chunk in &self.chunks {
+			IntoIterator::into_iter(&self.chunks).try_for_each(|chunk| -> io::Result<()> {
 				chunk.write_bytes(&mut writer, 0)?;
-			}
+				Ok(())
+			})?;
 			Ok(())
 		}
 	}
@@ -1414,10 +1426,13 @@ mod follow {
 		
 			/// Return true if there is at least one "tailable" path (or stdin) remaining
 			pub fn files_remaining(&self) -> bool {
-				for path in self.map.keys() {
+				if let std::ops::ControlFlow::Break(value) = self.map.keys().try_for_each(|path| {
 					if path.is_tailable(&self.fs) || path.is_stdin() {
-						return true;
+						return std::ops::ControlFlow::Break(true);
 					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 				false
 			}
@@ -1470,15 +1485,16 @@ mod follow {
 					self.header_printer.print(display_name.as_str(), writer);
 				}
 				if let Some(reader) = self.get_mut(path).reader.as_mut() {
-					loop {
+					omp_continuum::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
 						let buf = reader.fill_buf()?;
 						if buf.is_empty() {
-							break;
+							return Ok(std::ops::ControlFlow::Break(()));
 						}
 						writer.write_all(buf).map_err(crate::tail::map_output_error)?;
 						let len = buf.len();
 						reader.consume(len);
-					}
+						Ok(std::ops::ControlFlow::Continue(()))
+					})?;
 				}
 				writer.flush().map_err(crate::tail::map_output_error)?;
 		
@@ -1736,24 +1752,21 @@ mod follow {
 					return Vec::new();
 				};
 				let mut roots = Vec::new();
-				let mut ended = None;
-				let mut next = match watch.changes.recv_timeout(timeout) {
+				let next = match watch.changes.recv_timeout(timeout) {
 					Ok(batch) => Some(batch),
 					Err(RecvTimeoutError::Timeout) => None,
 					Err(RecvTimeoutError::Disconnected) => Some(Err(io::Error::other("watcher stopped"))),
 				};
 				// Batches queued behind the first (e.g. after SIGSTOP) are taken
 				// too, so each operand prints once, under one header.
-				while let Some(batch) = next {
-					match batch {
-						Ok(touched) => roots.extend(touched),
-						Err(error) => {
-							ended = Some(error);
-							break;
-						},
-					}
-					next = watch.changes.try_recv().ok();
-				}
+				let ended = next
+					.into_iter()
+					.flat_map(|first| {
+						std::iter::once(first)
+							.chain(std::iter::from_fn(|| watch.changes.try_recv().ok()))
+					})
+					.try_for_each(|batch| batch.map(|touched| roots.extend(touched)))
+					.err();
 				roots.sort_unstable();
 				roots.dedup();
 				let changed = roots
@@ -1776,14 +1789,15 @@ mod follow {
 			/// anything was printed.
 			fn check_all(&mut self, settings: &Settings) -> TailResult<bool> {
 				let mut read_some = false;
-				for input in &settings.inputs {
+				IntoIterator::into_iter(&settings.inputs).try_for_each(|input| -> TailResult<()> {
 					let InputKind::File(path) = input.kind() else {
-						continue;
+						return Ok(());
 					};
 					if self.files.contains_key(path) {
 						read_some |= self.check(path, settings, false)?;
 					}
-				}
+					Ok(())
+				})?;
 				Ok(read_some)
 			}
 
@@ -1791,11 +1805,12 @@ mod follow {
 			/// anything was printed.
 			fn check_changed(&mut self, changed: &[PathBuf], settings: &Settings) -> TailResult<bool> {
 				let mut read_some = false;
-				for path in changed {
+				IntoIterator::into_iter(changed).try_for_each(|path| -> TailResult<()> {
 					if self.files.contains_key(path) {
 						read_some |= self.check(path, settings, true)?;
 					}
-				}
+					Ok(())
+				})?;
 				Ok(read_some)
 			}
 
@@ -1992,13 +2007,13 @@ mod follow {
 			// the clock's range). A check that printed something is followed by
 			// another at once, like GNU's.
 			let mut next_check = Some(Instant::now());
-			loop {
+			return omp_continuum::try_unfold(|| -> TailResult<std::ops::ControlFlow<_>> {
 				if observer.cancel.load(Ordering::Relaxed) {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
 				// With `--pid=p`, tail stops once process p is gone.
 				if observer.pid != 0 && process.is_dead() {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
 				let now = Instant::now();
 				let read_some = if next_check.is_some_and(|at| now >= at) {
@@ -2016,9 +2031,10 @@ mod follow {
 				};
 				// Stop once the reader of our stdout pipe has gone away.
 				if !read_some && stdout.reader_gone() {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 	}
 	
@@ -2621,14 +2637,20 @@ fn consumes_separate_value(token: &str) -> bool {
 		return false;
 	};
 	let mut chars = cluster.chars();
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match c {
 			// Value-taking shorts: a trailing `-n`/`-c`/`-s`/`-b` consumes the next
 			// token; anything after them in the cluster is an attached value.
-			'n' | 'c' | 's' | 'b' => return chars.next().is_none(),
+			'n' | 'c' | 's' | 'b' => return Some(std::ops::ControlFlow::Break(chars.next().is_none())),
 			'q' | 'v' | 'z' | 'f' | 'F' | 'r' => {},
-			_ => return false,
+			_ => return Some(std::ops::ControlFlow::Break(false)),
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -2644,22 +2666,22 @@ fn rewrite_tail_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 	let mut has_operand = false;
 	let mut skip_value = false;
 	let mut seen_ddash = false;
-	for arg in iter {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(iter).try_for_each(|arg| {
 		if skip_value {
 			skip_value = false;
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if seen_ddash {
 			has_operand = true;
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let token = arg.to_string_lossy();
 		if token == "--" {
 			seen_ddash = true;
 			rewritten.push(arg);
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let bytes = token.as_bytes();
 		// `+…` is always a candidate (`+10`, `+f`); `-…` only with a leading
@@ -2676,16 +2698,16 @@ fn rewrite_tail_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 						if obsolete.plus { "+" } else { "" },
 						obsolete.num
 					)));
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				},
 				Some(Err(parse::ParseError::Context)) => {
-					return Err(format!(
+					return std::ops::ControlFlow::Break(Err(format!(
 						"option used in invalid context -- {}",
 						token.chars().nth(1).unwrap_or_default()
-					));
+					)));
 				},
 				Some(Err(parse::ParseError::InvalidEncoding)) => {
-					return Err(format!("bad argument encoding: {}", arg.quote()));
+					return std::ops::ControlFlow::Break(Err(format!("bad argument encoding: {}", arg.quote())));
 				},
 				None => {},
 			}
@@ -2696,6 +2718,9 @@ fn rewrite_tail_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 			has_operand = true;
 		}
 		rewritten.push(arg);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if follow {
 		// Obsolete `f` follows by name when a file operand is present,
@@ -2792,7 +2817,7 @@ fn run_reverse(matches: &ArgMatches, host: &mut Host) -> i32 {
 fn reverse_main(settings: &Settings, sep: u8, all_lines: bool, host: &mut Host) -> TailResult<()> {
 	let mut stdout = host.stdout_writer();
 	let mut printer = HeaderPrinter::new(settings.verbose, true);
-	for input in &settings.inputs {
+	IntoIterator::into_iter(&settings.inputs).try_for_each(|input| -> TailResult<()> {
 		let path = match input.kind() {
 			InputKind::File(path) if !(cfg!(unix) && path == &PathBuf::from(text::DEV_STDIN)) => {
 				Some(path)
@@ -2809,7 +2834,7 @@ fn reverse_main(settings: &Settings, sep: u8, all_lines: bool, host: &mut Host) 
 					"tail: error reading '{}': Is a directory",
 					input.display_name
 				);
-				continue;
+				return Ok(());
 			}
 			match host.fs().open(path) {
 				Ok(mut file) => {
@@ -2823,7 +2848,7 @@ fn reverse_main(settings: &Settings, sep: u8, all_lines: bool, host: &mut Host) 
 						"tail: cannot open '{}' for reading: No such file or directory",
 						input.display_name
 					);
-					continue;
+					return Ok(());
 				},
 				Err(error) => {
 					host.fail(1);
@@ -2832,7 +2857,7 @@ fn reverse_main(settings: &Settings, sep: u8, all_lines: bool, host: &mut Host) 
 						"tail: cannot open '{}' for reading: {error}",
 						input.display_name
 					);
-					continue;
+					return Ok(());
 				},
 			}
 		} else {
@@ -2840,7 +2865,8 @@ fn reverse_main(settings: &Settings, sep: u8, all_lines: bool, host: &mut Host) 
 			host.stdin.read_to_end(&mut data)?;
 		}
 		write_reversed_lines(&data, &settings.mode, sep, all_lines, &mut stdout)?;
-	}
+		Ok(())
+	})?;
 	stdout.flush()?;
 	Ok(())
 }
@@ -2871,17 +2897,18 @@ fn write_reversed_lines(
 	};
 	let mut segments: Vec<&[u8]> = Vec::new();
 	let mut start = 0;
-	for end in memchr_iter(sep, data) {
+	IntoIterator::into_iter(memchr_iter(sep, data)).for_each(|end| {
 		segments.push(&data[start..=end]);
 		start = end + 1;
-	}
+	});
 	if start < data.len() {
 		segments.push(&data[start..]);
 	}
 	let keep = &segments[segments.len().saturating_sub(line_count)..];
-	for segment in keep.iter().rev() {
+	keep.iter().rev().try_for_each(|segment| -> io::Result<()> {
 		writer.write_all(segment)?;
-	}
+		Ok(())
+	})?;
 	writer.flush()
 }
 
@@ -2921,7 +2948,7 @@ fn uu_tail(settings: &Settings, host: &mut Host) -> TailResult<()> {
 
 	// Do an initial tail print of each path's content.
 	// Add `path` and `reader` to `files` map if `--follow` is selected.
-	for input in &settings.inputs.clone() {
+	IntoIterator::into_iter(&settings.inputs.clone()).try_for_each(|input| -> TailResult<()> {
 		match input.kind() {
 			InputKind::Stdin => {
 				tail_stdin(settings, &mut printer, input, &mut observer, &mut host.stdin)?;
@@ -2933,7 +2960,8 @@ fn uu_tail(settings: &Settings, host: &mut Host) -> TailResult<()> {
 				tail_file(settings, &mut printer, input, path, &mut observer, 0, host)?;
 			},
 		}
-	}
+		Ok(())
+	})?;
 	observer.stdout.flush()?;
 
 	if settings.follow.is_some() {
@@ -3174,26 +3202,30 @@ fn forwards_thru_file(
 	// Iterate through the input, using `count` to record the number of times
 	// `delimiter` is seen. Once we find `num_delimiters` instances, return the
 	// offset of the byte immediately following that delimiter.
-	loop {
+	return omp_continuum::unfold(|| {
 		match reader.read(&mut buf) {
 			// Ok(0) => EoF before we found `num_delimiters` instance of `delimiter`.
 			// Return the total number of bytes read in that case.
-			Ok(0) => return Ok(total),
+			Ok(0) => return Some(Ok(total)),
 			Ok(n) => {
 				// Use memchr_iter since it greatly improves search performance.
-				for offset in memchr_iter(delimiter, &buf[..n]) {
+				if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(memchr_iter(delimiter, &buf[..n])).try_for_each(|offset| {
 					count += 1;
 					if count == num_delimiters {
 						// Return offset of the byte after the `delimiter` instance.
-						return Ok(total + offset + 1);
+						return std::ops::ControlFlow::Break(Ok(total + offset + 1));
 					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return Some(value);
 				}
 				total += n;
 			},
 			Err(e) if e.kind() == ErrorKind::Interrupted => (),
-			Err(e) => return Err(e),
+			Err(e) => return Some(Err(e)),
 		}
-	}
+		None
+	});
 }
 
 /// Iterate over bytes in the file, in reverse, until we find the
@@ -3208,7 +3240,7 @@ fn backwards_thru_file(file: &mut (impl Read + Seek), num_delimiters: u64, delim
 	// so far (reading from the end of the file toward the beginning).
 	let mut counter = 0;
 	let mut first_slice = true;
-	for slice in ReverseChunks::new(file) {
+	let found = ReverseChunks::new(file).find_map(|slice| {
 		// Iterate over each byte in the slice in reverse order.
 		let mut iter = memrchr_iter(delimiter, &slice);
 
@@ -3226,19 +3258,18 @@ fn backwards_thru_file(file: &mut (impl Read + Seek), num_delimiters: u64, delim
 		// delimiters found. If we have found more than the specified
 		// number of delimiters, terminate the search and seek to the
 		// appropriate location in the file.
-		for i in iter {
+		iter.find(|_| {
 			counter += 1;
-			if counter >= num_delimiters {
-				// We should never over-count - assert that.
-				assert_eq!(counter, num_delimiters);
-				// After each iteration of the outer loop, the
-				// cursor in the file is at the *beginning* of the
-				// block, so seeking forward by `i + 1` bytes puts
-				// us right after the found delimiter.
-				file.seek_relative((i + 1) as i64).unwrap();
-				return;
-			}
-		}
+			counter >= num_delimiters
+		})
+	});
+	if let Some(i) = found {
+		// We should never over-count - assert that.
+		assert_eq!(counter, num_delimiters);
+		// After each chunk the cursor in the file is at the *beginning* of the
+		// block, so seeking forward by `i + 1` bytes puts us right after the
+		// found delimiter.
+		file.seek_relative((i + 1) as i64).unwrap();
 	}
 }
 
@@ -3306,14 +3337,18 @@ fn unbounded_tail<T: Read>(
 		FilterMode::Lines(Signum::Positive(count), sep) => {
 			let mut num_skip = *count - 1;
 			let mut chunk = chunks::LinesChunk::new(*sep);
-			while chunk.fill(reader)?.is_some() {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(chunk.fill(reader)?.is_some()) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let lines = chunk.get_lines() as u64;
 				if lines < num_skip {
 					num_skip -= lines;
 				} else {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if chunk.has_data() {
 				chunk.write_lines(&mut *writer, num_skip as usize)?;
 				io::copy(reader, &mut *writer)?;
@@ -3335,23 +3370,27 @@ fn unbounded_tail<T: Read>(
 		FilterMode::Bytes(Signum::Positive(count)) => {
 			let mut num_skip = *count - 1;
 			let mut chunk = chunks::BytesChunk::new();
-			loop {
+			match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if let Some(bytes) = chunk.fill(reader)? {
 					let bytes: u64 = bytes as u64;
 					match bytes.cmp(&num_skip) {
 						Ordering::Less => num_skip -= bytes,
 						Ordering::Equal => {
-							break;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						},
 						Ordering::Greater => {
 							writer.write_all(chunk.get_buffer_with(num_skip as usize))?;
-							break;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						},
 					}
 				} else {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 
 			io::copy(reader, &mut *writer)?;
 		},

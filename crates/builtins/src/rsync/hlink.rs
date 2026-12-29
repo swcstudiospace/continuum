@@ -127,9 +127,9 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 	// Group key per hard-linked entry; dev/inode pairs get numbers in list order.
 	let mut dev_groups: HashMap<(u64, u64), i32> = HashMap::new();
 	let mut members: Vec<(i32, usize)> = Vec::new();
-	for (i, e) in list.entries.iter().enumerate() {
+	list.entries.iter().enumerate().for_each(|(i, e)| {
 		if !e.is_active() || e.flags & FLAG_HLINKED == 0 {
-			continue;
+			return;
 		}
 		let gnum = match e.hlink {
 			Hlink::First(g) | Hlink::Follower(g) | Hlink::Linked { gnum: g, .. } => g,
@@ -137,15 +137,18 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 				let next = dev_groups.len() as i32;
 				*dev_groups.entry((dev, ino)).or_insert(next)
 			}
-			Hlink::None | Hlink::Leader => continue,
+			Hlink::None | Hlink::Leader => return,
 		};
 		members.push((gnum, i));
-	}
+	});
 	members.sort_unstable();
 
 	let ndx_start = list.ndx_start;
 	let mut at = 0;
-	while at < members.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(at < members.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let gnum = members[at].0;
 		let end = at + members[at..].iter().take_while(|(g, _)| *g == gnum).count();
 		let group = &members[at..end];
@@ -158,11 +161,11 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 			Some((prior, clear_last)) => match prior.get(&gnum) {
 				None => {
 					if gnum < ndx_start {
-						return Err(RsyncError::new(
+						return Some(std::ops::ControlFlow::Break(Err(RsyncError::new(
 							RERR_PROTOCOL,
 							format!("hard-link gnum {gnum} precedes flist start {ndx_start}"),
 						)
-						.at("hlink.c", 141));
+						.at("hlink.c", 141))));
 					}
 					prior.insert(gnum, PriorHlink::Pending(-1));
 					list.entries[first_idx].flags |= FLAG_HLINK_FIRST;
@@ -184,10 +187,10 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 		}
 
 		let (last_member, rest) = group.split_last().unwrap_or((&group[0], &[]));
-		for &(_, i) in rest {
+		IntoIterator::into_iter(rest).for_each(|&(_, i)| {
 			list.entries[i].hlink = Hlink::Linked { gnum, prev };
 			prev = i as i32 + ndx_start;
-		}
+		});
 		let last_idx = last_member.1;
 		let last = &mut list.entries[last_idx];
 		if prev < 0 && inc.is_none() {
@@ -195,13 +198,16 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 			last.flags &= !(FLAG_HLINKED | FLAG_HLINK_FIRST);
 			last.flags |= FLAG_HLINK_DONE;
 			last.hlink = Hlink::Linked { gnum, prev };
-			continue;
+			return None;
 		}
 		last.flags |= FLAG_HLINK_LAST;
 		last.hlink = Hlink::Linked { gnum, prev };
 		if pending && let Some((prior, _)) = inc.as_mut() {
 			prior.insert(gnum, PriorHlink::Pending(last_idx as i32 + ndx_start));
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }

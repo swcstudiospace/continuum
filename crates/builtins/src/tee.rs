@@ -98,13 +98,13 @@ fn tee(options: &Options, host: &mut Host) -> io::Result<()> {
 		inner: Writer::Stdout(host.stdout_clone()),
 	});
 	let mut had_open_errors = false;
-	for name in &options.files {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&options.files).try_for_each(|name| {
 		if name == "-" {
 			writers.push(NamedWriter {
 				name:  OsString::from("standard output"),
 				inner: Writer::Stdout(host.stdout_clone()),
 			});
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		match open(host.fs(), name, &host.resolve(name), options.append) {
 			Ok(writer) => writers.push(writer),
@@ -115,10 +115,13 @@ fn tee(options: &Options, host: &mut Host) -> io::Result<()> {
 					options.output_error.as_ref(),
 					Some(OutputErrorMode::Exit | OutputErrorMode::ExitNoPipe)
 				) {
-					return Err(err);
+					return std::ops::ControlFlow::Break(Err(err));
 				}
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	let mut output = MultiWriter::new(writers, options.output_error.clone(), host.stderr_clone());
@@ -147,9 +150,12 @@ fn copy(mut input: impl Read, output: &mut MultiWriter, stderr: &mut impl Write)
 	const FIRST_BUF_SIZE: usize = 8 * 1024;
 	let mut buffer = [0_u8; FIRST_BUF_SIZE];
 	let mut len = 0;
-	while !output.writers.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if !(!output.writers.is_empty()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		match input.read(&mut buffer) {
-			Ok(0) => return Ok(len),
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(len)))),
 			Ok(received) => {
 				output.write_all(&buffer[..received])?;
 				output.flush()?;
@@ -158,9 +164,12 @@ fn copy(mut input: impl Read, output: &mut MultiWriter, stderr: &mut impl Write)
 			Err(err) if err.kind() == ErrorKind::Interrupted => {},
 			Err(err) => {
 				let _ = writeln!(stderr, "tee: error reading standard input: {err}");
-				return Err(err);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err))));
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(len)
 }
@@ -202,9 +211,9 @@ impl MultiWriter {
 	fn close(&mut self) -> io::Result<()> {
 		let mode = self.output_error_mode.clone();
 		let mut aborted = None;
-		for writer in std::mem::take(&mut self.writers) {
+		IntoIterator::into_iter(std::mem::take(&mut self.writers)).for_each(|writer| {
 			let Writer::File(file) = writer.inner else {
-				continue;
+				return;
 			};
 			if let Err(err) = file.close() {
 				let (report, exit) = error_policy(mode.as_ref(), &err);
@@ -216,7 +225,7 @@ impl MultiWriter {
 					aborted = Some(err);
 				}
 			}
-		}
+		});
 		aborted.map_or(Ok(()), Err)
 	}
 

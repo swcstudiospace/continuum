@@ -137,7 +137,7 @@ impl FileEntry {
 fn count_dir_elements(p: &[u8]) -> i32 {
 	let mut count = 0;
 	let mut new_component = true;
-	for (i, &c) in p.iter().enumerate() {
+	p.iter().enumerate().for_each(|(i, &c)| {
 		if c == b'/' {
 			let next = p.get(i + 1);
 			let after = p.get(i + 2);
@@ -146,7 +146,7 @@ fn count_dir_elements(p: &[u8]) -> i32 {
 			new_component = false;
 			count += 1;
 		}
-	}
+	});
 	count
 }
 
@@ -1225,9 +1225,9 @@ impl FileList {
 		};
 		let mut low = start;
 		let mut prev = start;
-		for i in start + 1..n {
+		(start + 1..n).for_each(|i| {
 			if !self.entries[i].is_active() {
-				continue;
+				return;
 			}
 			let found = if f_name_cmp(&self.entries[i], &self.entries[prev], proto) == Ordering::Equal {
 				Some(prev)
@@ -1245,7 +1245,7 @@ impl FileList {
 			};
 			let Some(j) = found else {
 				prev = i;
-				continue;
+				return;
 			};
 			let (keep, drop) = if self.entries[i].is_dir() {
 				if !self.entries[j].is_dir() {
@@ -1281,29 +1281,35 @@ impl FileList {
 				}
 				prev = i;
 			}
-		}
+		});
 	}
 
 	/// Binary search for `probe` among the active entries in `low..=high` (flist_find).
 	fn search(&self, probe: &FileEntry, low: usize, high: usize, proto: Proto) -> Option<usize> {
 		let (mut lo, mut hi) = (low as isize, high as isize);
-		while lo <= hi {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(lo <= hi) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let mid = lo.midpoint(hi);
 			let Some(up) = (mid..=hi).find(|&k| self.entries[k as usize].is_active()) else {
 				hi = mid - 1;
-				continue;
+				return None;
 			};
 			let found = &self.entries[up as usize];
 			match f_name_cmp(found, probe, proto) {
 				Ordering::Equal => {
 					if proto.version < 29 && found.is_dir() != probe.is_dir() {
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
-					return Some(up as usize);
+					return Some(std::ops::ControlFlow::Break(Some(up as usize)));
 				}
 				Ordering::Less => lo = up + 1,
 				Ordering::Greater => hi = mid - 1,
 			}
+			None
+		}) {
+			return value;
 		}
 		None
 	}
@@ -1311,20 +1317,20 @@ impl FileList {
 	/// Removes leading slashes from every dirname (done after sorting, for `--relative`).
 	pub(crate) fn strip_root(&mut self) {
 		let mut last: Option<(Arc<[u8]>, Arc<[u8]>)> = None;
-		for e in &mut self.entries {
+		IntoIterator::into_iter(&mut self.entries).for_each(|e| {
 			if !e.dirname.starts_with(b"/") {
-				continue;
+				return;
 			}
 			if let Some((from, to)) = &last
 				&& Arc::ptr_eq(from, &e.dirname)
 			{
 				e.dirname = Arc::clone(to);
-				continue;
+				return;
 			}
 			let stripped: Arc<[u8]> = Arc::from(e.dirname.iter().skip_while(|&&b| b == b'/').copied().collect::<Vec<u8>>());
 			last = Some((Arc::clone(&e.dirname), Arc::clone(&stripped)));
 			e.dirname = stripped;
-		}
+		});
 	}
 
 	/// `--prune-empty-dirs`: clears directories that end up with no non-directory content,
@@ -1338,47 +1344,63 @@ impl FileList {
 		// depth slot, forming a chain back to the last kept directory.
 		let mut prev = 0usize;
 		let mut prev_depth = 0i32;
-		for i in low..=high {
+		(low..=high).for_each(|i| {
 			let is_dir = self.entries[i].is_active() && self.entries[i].is_dir();
 			if is_dir && depth[i] != 0 {
 				let mut j = prev_depth;
-				while j >= depth[i] {
+				omp_continuum::unfold(|| {
+					if !(j >= depth[i]) {
+						return Some(());
+					}
 					if depth[prev] >= 0 {
-						break;
+						return Some(());
 					}
 					let up = (-depth[prev] - 1) as usize;
 					self.entries[prev] = FileEntry::default();
 					prev = up;
 					j -= 1;
-				}
+					None
+				});
 				prev_depth = depth[i];
 				if excluded(self.entries[i].name().as_slice()) {
 					let mut j = prev_depth - 1;
-					while depth[prev] < 0 {
+					omp_continuum::unfold(|| {
+						if !(depth[prev] < 0) {
+							return Some(());
+						}
 						let up = (-depth[prev] - 1) as usize;
 						depth[prev] = j;
 						prev = up;
 						j -= 1;
-					}
+						None
+					});
 				} else {
 					depth[i] = -(prev as i32) - 1;
 				}
 				prev = i;
 			} else {
 				let mut j = prev_depth;
-				while depth[prev] < 0 {
+				omp_continuum::unfold(|| {
+					if !(depth[prev] < 0) {
+						return Some(());
+					}
 					let up = (-depth[prev] - 1) as usize;
 					depth[prev] = j;
 					prev = up;
 					j -= 1;
-				}
+					None
+				});
 			}
-		}
-		while depth[prev] < 0 {
+		});
+		omp_continuum::unfold(|| {
+			if !(depth[prev] < 0) {
+				return Some(());
+			}
 			let up = (-depth[prev] - 1) as usize;
 			self.entries[prev] = FileEntry::default();
 			prev = up;
-		}
+			None
+		});
 	}
 
 	/// Binary search by name (flist_find): a non-directory of that name if present, else a
@@ -1505,31 +1527,32 @@ fn compare_names(a: &FileEntry, b: &FileEntry, proto: Proto) -> (Ordering, bool)
 		return (by_kind(&x), false);
 	}
 	let mut prefix = false;
-	loop {
+	return omp_continuum::unfold(|| {
 		if x.cur() == 0 {
 			x.advance();
 			if y.cur() != 0 && x.path != y.path {
-				return (by_kind(&x), prefix);
+				return Some((by_kind(&x), prefix));
 			}
 		}
 		if y.cur() == 0 {
 			if y.advance() {
 				prefix = true;
 				if x.cur() == 0 {
-					return (Ordering::Equal, prefix);
+					return Some((Ordering::Equal, prefix));
 				}
 			}
 			if x.path != y.path {
-				return (by_kind(&x), prefix);
+				return Some((by_kind(&x), prefix));
 			}
 		}
 		let (c1, c2) = (x.cur(), y.cur());
 		x.pos += 1;
 		y.pos += 1;
 		if c1 != c2 {
-			return (c1.cmp(&c2), prefix);
+			return Some((c1.cmp(&c2), prefix));
 		}
-	}
+		None
+	});
 }
 
 /// Upstream's file-list order: like comparing the joined names bytewise, except that

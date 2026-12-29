@@ -49,17 +49,16 @@ fn parse_line(line: &str) -> Option<Option<(&str, &str)>> {
 	};
 	if let Some(&quote @ (b'\'' | b'"')) = value.as_bytes().first() {
 		let mut last_line_len = None;
-		for close in memchr::memrchr_iter(quote, &value.as_bytes()[1..]) {
-			let end = close + 2;
+		let closing = memchr::memrchr_iter(quote, &value.as_bytes()[1..]).map(|close| close + 2).find(|&end| {
 			let tail = value[end..].trim_start_matches(dotenv_space);
-			if tail.is_empty()
+			tail.is_empty()
 				|| tail.starts_with('#')
 					&& tail.len() <= *last_line_len.get_or_insert_with(|| {
 						value.rsplit_once('\n').map_or(value.len(), |(_, line)| line.len())
 					})
-			{
-				return Some(Some((key, &value[..end])));
-			}
+		});
+		if let Some(end) = closing {
+			return Some(Some((key, &value[..end])));
 		}
 	}
 	let end = value.bytes().take_while(|b| !matches!(b, b'\t'..=b'\n' | b'\x0c' | b'\r' | b' ' | b'#')).count();
@@ -82,7 +81,7 @@ pub(super) fn parse<'a>(
 	// A quoted value still open: the lines read so far and its quote.
 	let mut open: Option<(String, char)> = None;
 	// Runs of line breaks separate lines, so a value never holds a blank one.
-	for line in data.split(['\r', '\n']).filter(|line| !line.is_empty()) {
+	if let std::ops::ControlFlow::Break(value) = data.split(['\r', '\n']).filter(|line| !line.is_empty()).try_for_each(|line| {
 		if let Some((value, quote)) = &mut open {
 			value.push('\n');
 			value.push_str(line);
@@ -93,7 +92,7 @@ pub(super) fn parse<'a>(
 				}
 				open = None;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if !line.trim_start_matches([' ', '\t']).starts_with('#')
 			&& let Some(separator) = line.find(['=', ':']).filter(|&at| at > 0)
@@ -103,16 +102,19 @@ pub(super) fn parse<'a>(
 				&& unclosed(value, quote)
 			{
 				open = Some((line.to_owned(), quote));
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 		}
 		let Some(assignment) = parse_line(line) else {
-			return Err(format!("invalid line: {line}"));
+			return std::ops::ControlFlow::Break(Err(format!("invalid line: {line}")));
 		};
 		if let Some((key, raw)) = assignment {
 			let value = unquote(raw, &vars, lookup);
 			vars.insert(key.to_owned(), value);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if open.is_some() {
 		return Err("unclosed quoted value in .env file".to_owned());
@@ -123,12 +125,18 @@ pub(super) fn parse<'a>(
 /// Whether `value`, which starts with `quote`, has no unescaped closing one.
 fn unclosed(value: &str, quote: char) -> bool {
 	let mut chars = value.chars().skip(1).peekable();
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		if c == '\\' {
 			chars.next_if_eq(&quote);
 		} else if c == quote {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -154,7 +162,8 @@ fn unquote<'a>(
 	// A backslash escapes the character after it; `\$` waits for `expand`.
 	let mut value = String::with_capacity(quoted.len());
 	let mut chars = quoted.chars().peekable();
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match chars.peek() {
 			Some(&next) if c == '\\' && next != '$' => {
 				value.push(next);
@@ -162,7 +171,10 @@ fn unquote<'a>(
 			},
 			_ => value.push(c),
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	expand(&value, vars, lookup)
 }
 
@@ -177,10 +189,10 @@ fn expand<'a>(
 	if let Some(first) = pieces.next() {
 		expand_references(&mut out, first, vars, lookup);
 	}
-	for piece in pieces {
+	IntoIterator::into_iter(pieces).for_each(|piece| {
 		out.push('$');
 		expand_references(&mut out, piece, vars, lookup);
-	}
+	});
 	out
 }
 
@@ -196,10 +208,13 @@ fn expand_references<'a>(
 	let bytes = text.as_bytes();
 	let mut copied = 0;
 	let mut at = 0;
-	while at < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(at < bytes.len()) {
+			return Some(());
+		}
 		if bytes[at] != b'$' || at + 1 == bytes.len() {
 			at += 1;
-			continue;
+			return None;
 		}
 		out.push_str(&text[copied..at]);
 		let rest = &text[at + 1..];
@@ -222,7 +237,8 @@ fn expand_references<'a>(
 		}
 		at += 1 + width;
 		copied = at;
-	}
+		None
+	});
 	out.push_str(&text[copied..]);
 }
 

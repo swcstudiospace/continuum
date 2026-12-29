@@ -400,12 +400,12 @@ mod fast_encode {
 
 		let mut bytes_added_to_print_buffer = 0;
 
-		for sl in chunks_exact {
+		IntoIterator::into_iter(chunks_exact).for_each(|sl| {
 			bytes_added_to_print_buffer += sl.len();
 
 			print_buffer.extend_from_slice(sl);
 			print_buffer.push(b'\n');
-		}
+		});
 
 		output.write_all(print_buffer)?;
 
@@ -583,12 +583,12 @@ mod fast_encode {
 		let mut encoded_buffer = VecDeque::<u8>::new();
 		let mut leftover_buffer = Vec::<u8>::with_capacity(encode_in_chunks_of_size);
 
-		loop {
+		omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
 			let read_buffer = input
 				.fill_buf()
 				.map_err(|err| BaseError::new(super::format_read_error(&err)))?;
 			if read_buffer.is_empty() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 
 			let mut consumed = 0;
@@ -622,7 +622,7 @@ mod fast_encode {
 				(remaining.len() / encode_in_chunks_of_size) * encode_in_chunks_of_size;
 
 			if full_chunk_bytes > 0 {
-				for chunk in remaining[..full_chunk_bytes].chunks_exact(encode_in_chunks_of_size) {
+				remaining[..full_chunk_bytes].chunks_exact(encode_in_chunks_of_size).try_for_each(|chunk| -> BaseResult<()> {
 					encode_in_chunks_to_buffer(
 						supports_fast_decode_and_encode,
 						chunk,
@@ -635,7 +635,8 @@ mod fast_encode {
 						false,
 						wrap == Some(0),
 					)?;
-				}
+					Ok(())
+				})?;
 				consumed += full_chunk_bytes;
 			}
 
@@ -648,7 +649,8 @@ mod fast_encode {
 
 			// `leftover_buffer` should never exceed one partial chunk.
 			debug_assert!(leftover_buffer.len() < encode_in_chunks_of_size);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		// Encode any remaining bytes and flush
 		supports_fast_decode_and_encode.encode_to_vec_deque(&leftover_buffer, &mut encoded_buffer)
@@ -673,9 +675,9 @@ mod fast_decode {
 		// decoding.
 		let mut table = [false; 256];
 
-		for &byte in alphabet {
+		IntoIterator::into_iter(alphabet).for_each(|&byte| {
 			table[usize::from(byte)] = true;
-		}
+		});
 
 		table
 	}
@@ -709,12 +711,15 @@ mod fast_decode {
 	) -> BaseResult<()> {
 		// While at least one full decode block is buffered, keep draining
 		// it and never yield more than block_limit per chunk.
-		while buffer.len() >= valid_multiple {
+		omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
+			if !(buffer.len() >= valid_multiple) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let take = buffer.len().min(block_limit);
 			let aligned_take = take - (take % valid_multiple);
 
 			if aligned_take < valid_multiple {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 
 			decode_in_chunks_to_buffer(
@@ -726,7 +731,8 @@ mod fast_decode {
 			write_to_output(decoded_buffer, output)?;
 
 			buffer.drain(..aligned_take);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		Ok(())
 	}
@@ -759,17 +765,17 @@ mod fast_decode {
 
 		let supports_partial_decode = supports_fast_decode_and_encode.supports_partial_decode();
 
-		for &byte in &input {
+		if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(&input), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
 			if byte == b'\n' || byte == b'\r' {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if alphabet_table[usize::from(byte)] {
 				buffer.push(byte);
 			} else if ignore_garbage {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			} else {
-				return Err(BaseError::new("error: invalid input"));
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 
 			// Decode a full chunk at a time: flushing every complete block as it
@@ -794,6 +800,9 @@ mod fast_decode {
 				write_to_output(&mut decoded_buffer, output)?;
 				buffer.clear();
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Err(BaseError::new("error: invalid input"));
 		}
 
 		if supports_partial_decode {
@@ -851,24 +860,24 @@ mod fast_decode {
 		let mut buffer = Vec::with_capacity(decode_in_chunks_of_size);
 		let mut decoded_buffer = Vec::<u8>::new();
 
-		loop {
+		match omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let read_buffer = input
 				.fill_buf()
 				.map_err(|err| BaseError::new(super::format_read_error(&err)))?;
 			let read_len = read_buffer.len();
 			if read_len == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 
-			for &byte in read_buffer {
+			if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(read_buffer), |&byte| -> BaseResult<std::ops::ControlFlow<_>> {
 				if byte == b'\n' || byte == b'\r' {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 
 				if alphabet_table[usize::from(byte)] {
 					buffer.push(byte);
 				} else if ignore_garbage {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				} else {
 					if supports_partial_decode {
 						flush_ready_chunks(
@@ -880,7 +889,10 @@ mod fast_decode {
 							output,
 						)?;
 					} else {
-						while buffer.len() >= decode_in_chunks_of_size {
+						omp_continuum::try_unfold(|| -> BaseResult<std::ops::ControlFlow<_>> {
+							if !(buffer.len() >= decode_in_chunks_of_size) {
+								return Ok(std::ops::ControlFlow::Break(()));
+							}
 							decode_in_chunks_to_buffer(
 								supports_fast_decode_and_encode,
 								&buffer[..decode_in_chunks_of_size],
@@ -888,9 +900,10 @@ mod fast_decode {
 							)?;
 							write_to_output(&mut decoded_buffer, output)?;
 							buffer.drain(..decode_in_chunks_of_size);
-						}
+							Ok(std::ops::ControlFlow::Continue(()))
+						})?;
 					}
-					return Err(BaseError::new("error: invalid input"));
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 
 				// Decode a full chunk at a time: flushing every complete block as
@@ -915,10 +928,17 @@ mod fast_decode {
 					write_to_output(&mut decoded_buffer, output)?;
 					buffer.clear();
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BaseError::new("error: invalid input")))));
 			}
 
 			input.consume(read_len);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 
 		if supports_partial_decode {
 			flush_ready_chunks(

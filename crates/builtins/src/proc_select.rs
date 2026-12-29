@@ -6,35 +6,38 @@
 use crate::host::ShellPaths;
 
 pub(crate) fn parse_i32_list(value: &str, target: &mut Vec<i32>) -> Result<(), (u8, String)> {
-	for item in value.split(',') {
+	value.split(',').try_for_each(|item| -> Result<(), (u8, String)> {
 		let parsed = item
 			.parse::<i32>()
 			.map_err(|_| (2, format!("invalid numeric selector '{item}'")))?;
 		target.push(parsed);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
 pub(crate) fn parse_user_list(value: &str, target: &mut Vec<u32>) -> Result<(), (u8, String)> {
-	for item in value.split(',') {
+	value.split(',').try_for_each(|item| -> Result<(), (u8, String)> {
 		// Numeric ids win even when they don't name an account, unlike
 		// uucore's name-first lookup, so check them before the passwd database.
 		let uid = item.parse().ok();
 		#[cfg(unix)]
 		let uid = uid.or_else(|| uucore::entries::usr2uid(item).ok());
 		target.push(uid.ok_or_else(|| (2, format!("unknown user '{item}'")))?);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
 pub(crate) fn parse_group_list(value: &str, target: &mut Vec<u32>) -> Result<(), (u8, String)> {
-	for item in value.split(',') {
+	value.split(',').try_for_each(|item| -> Result<(), (u8, String)> {
 		// Numeric-first for the same reason as `parse_user_list`.
 		let gid = item.parse().ok();
 		#[cfg(unix)]
 		let gid = gid.or_else(|| uucore::entries::grp2gid(item).ok());
 		target.push(gid.ok_or_else(|| (2, format!("unknown group '{item}'")))?);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -44,7 +47,7 @@ pub(crate) fn parse_terminal_list(
 	target: &mut Vec<Option<u64>>,
 	paths: &ShellPaths,
 ) -> Result<(), (u8, String)> {
-	for item in value.split(',') {
+	if let std::ops::ControlFlow::Break(value) = value.split(',').try_for_each(|item| {
 		if matches!(item, "?" | "-") {
 			target.push(None);
 		} else if let Some(id) = resolve_terminal(item, paths) {
@@ -52,8 +55,11 @@ pub(crate) fn parse_terminal_list(
 		} else if let Ok(id) = item.parse() {
 			target.push(Some(id));
 		} else {
-			return Err((2, format!("unknown terminal '{item}'")));
+			return std::ops::ControlFlow::Break(Err((2, format!("unknown terminal '{item}'"))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }

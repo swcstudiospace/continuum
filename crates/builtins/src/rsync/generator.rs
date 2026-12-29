@@ -800,9 +800,13 @@ impl<'a> Gen<'a> {
 	/// Moves every batch the receiver has delivered into the inbox (no waiting).
 	fn pull_input(&mut self) {
 		self.inbox.append(&mut self.delivered);
-		while let Ok(batch) = self.sib.try_recv() {
+		omp_continuum::unfold(|| match self.sib.try_recv() {
+			Ok(batch) => {
 			self.inbox.extend(batch);
+			None
 		}
+			_ => Some(()),
+		});
 	}
 
 	/// Entries in the lists the generator has read and not finished (upstream
@@ -874,14 +878,17 @@ impl<'a> Gen<'a> {
 		// unwritten when input arrives waits for the next pass, as upstream's.
 		let _grant = self.inbox.is_empty().then(|| self.out.grant());
 		let mut last_idle = Instant::now();
-		while self.inbox.is_empty() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			if !(self.inbox.is_empty()) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			self.check_cancel()?;
 			match self.sib.recv_timeout(Duration::from_millis(100)) {
 				Ok(batch) => {
 					self.inbox.extend(batch);
 					self.pull_input();
 				},
-				Err(flume::RecvTimeoutError::Disconnected) => return Ok(()),
+				Err(flume::RecvTimeoutError::Disconnected) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(())))),
 				Err(flume::RecvTimeoutError::Timeout) => {
 					if last_idle.elapsed() >= Duration::from_millis(500) {
 						last_idle = Instant::now();
@@ -889,6 +896,9 @@ impl<'a> Gen<'a> {
 					}
 				},
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(())
 	}
@@ -926,11 +936,14 @@ impl<'a> Gen<'a> {
 			return Ok(());
 		}
 		let mut last_idle = Instant::now();
-		while self.delivered.is_empty() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			if !(self.delivered.is_empty()) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			self.check_cancel()?;
 			match self.sib.recv_timeout(Duration::from_millis(100)) {
 				Ok(batch) => self.delivered.extend(batch),
-				Err(flume::RecvTimeoutError::Disconnected) => return Ok(()),
+				Err(flume::RecvTimeoutError::Disconnected) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(())))),
 				Err(flume::RecvTimeoutError::Timeout) => {
 					if last_idle.elapsed() >= Duration::from_millis(500) {
 						last_idle = Instant::now();
@@ -938,6 +951,9 @@ impl<'a> Gen<'a> {
 					}
 				},
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(())
 	}
@@ -1030,17 +1046,18 @@ impl<'a> Gen<'a> {
 
 	/// increment_active_files: throttles --remove-source-files bookkeeping.
 	fn increment_active_files(&mut self, file: &FileEntry) -> Result<(), RsyncError> {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let limit = if self.active_bytes >= 128 * 1024 { 10 } else { 50 };
 			if self.active_files < limit {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.check_for_finished_files(false)?;
 			if self.active_files < limit {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.wait_for_receiver()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.active_files += 1;
 		self.active_bytes += file.size as i64;
 		Ok(())
@@ -1049,7 +1066,7 @@ impl<'a> Gen<'a> {
 	// ----- phases --------------------------------------------------------------------
 
 	fn check_for_finished_files(&mut self, check_redo: bool) -> Result<(), RsyncError> {
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			if self.hard_links()
 				&& let Some(mut ndx) = self.hlink_list.pop_front()
 			{
@@ -1058,10 +1075,10 @@ impl<'a> Gen<'a> {
 					ndx = self.hlink_list.pop_front().unwrap_or(-1);
 				}
 				let Some(seg) = self.seg_for(ndx) else {
-					return Err(self.ndx_error(ndx, "check_for_finished_files.1"));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.ndx_error(ndx, "check_for_finished_files.1")))));
 				};
 				if ndx < self.flists.segment_start(seg).unwrap_or(0) {
-					return Err(RsyncError::bare(RERR_PROTOCOL).at("generator.c", 2635));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::bare(RERR_PROTOCOL).at("generator.c", 2635)))));
 				}
 				if send_failed {
 					self.handle_skipped_hlink(ndx)?;
@@ -1071,7 +1088,7 @@ impl<'a> Gen<'a> {
 					self.finish_hard_link(ndx, &name, ndx, None, self.itemizing, self.code, -1)?;
 				}
 				Self::bump(&mut self.in_progress, seg, -1);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if check_redo && let Some(ndx) = self.redo.pop_front() {
@@ -1090,10 +1107,10 @@ impl<'a> Gen<'a> {
 
 				let saved_seg = self.cur_seg;
 				let Some(seg) = self.seg_for(ndx) else {
-					return Err(self.ndx_error(ndx, "check_for_finished_files.2"));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.ndx_error(ndx, "check_for_finished_files.2")))));
 				};
 				if ndx < self.flists.segment_start(seg).unwrap_or(0) {
-					return Err(RsyncError::bare(RERR_PROTOCOL).at("generator.c", 2665));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::bare(RERR_PROTOCOL).at("generator.c", 2665)))));
 				}
 				self.cur_seg = seg;
 				let file = self.file_or_err(ndx, "check_for_finished_files.2")?;
@@ -1103,18 +1120,18 @@ impl<'a> Gen<'a> {
 				self.cur_seg = saved_seg;
 				self.t = saved;
 				result?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if self.cur_seg == self.first_seg {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			// Only reachable with incremental recursion.
 			let first = self.first_seg;
 			if self.in_progress.get(&first).copied().unwrap_or(0) > 0
 				|| self.to_redo.get(&first).copied().unwrap_or(0) > 0
 			{
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			// Upstream follows this with maybe_flush_socket(important), but only while the
 			// lists are still arriving, and that function flushes only after the last list
@@ -1127,7 +1144,11 @@ impl<'a> Gen<'a> {
 				}
 			}
 			self.first_seg += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(())
 	}
 
@@ -1159,19 +1180,31 @@ impl<'a> Gen<'a> {
 
 		let mut next_loopchk = 0i32;
 		self.cur_seg = 0;
-		'lists: loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			// Upstream's cur_flist always exists here; this only guards an empty view.
-			while self.cur_seg >= self.seen_segments {
-				if self.seen_eof {
-					self.cur_seg = self.seen_segments;
-					break 'lists;
-				}
-				self.wait_for_receiver()?;
+			let exhausted =
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
+					if self.cur_seg < self.seen_segments {
+						return Ok(std::ops::ControlFlow::Break(false));
+					}
+					if self.seen_eof {
+						self.cur_seg = self.seen_segments;
+						return Ok(std::ops::ControlFlow::Break(true));
+					}
+					self.wait_for_receiver()?;
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
+			if exhausted {
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if self.hard_links() && self.inc() {
-				while !self.seen_eof && (self.view_file_total() as i32) < MIN_FILECNT_LOOKAHEAD / 2 {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+					if !(!self.seen_eof && (self.view_file_total() as i32) < MIN_FILECNT_LOOKAHEAD / 2) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					self.wait_for_list()?;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			}
 			let start = self.flists.segment_start(self.cur_seg).unwrap_or(0);
 			let len = self.flists.segment_len(self.cur_seg).unwrap_or(0) as i32;
@@ -1190,14 +1223,14 @@ impl<'a> Gen<'a> {
 					}
 				}
 			}
-			for i in 0..len {
+			(0..len).try_for_each(|i| -> Result<(), RsyncError> {
 				self.check_cancel()?;
 				let ndx = start + i;
 				let Some(file) = self.file(ndx) else {
-					continue;
+					return Ok(());
 				};
 				if !file.is_active() {
-					continue;
+					return Ok(());
 				}
 				let fname = self.solo_or_name(&file);
 				self.recv_generator(&fname, ndx, ndx, self.itemizing, self.code)?;
@@ -1206,40 +1239,44 @@ impl<'a> Gen<'a> {
 					self.loopchk()?;
 					next_loopchk += self.loopchk_limit;
 				}
-			}
+				Ok(())
+			})?;
 
 			if !self.inc() {
 				self.write_ndx(NDX_DONE)?;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				self.check_for_finished_files(true)?;
 				if self.seen_segments > self.cur_seg + 1 || self.seen_eof {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				self.wait_for_list()?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if self.seen_segments <= self.cur_seg + 1 {
 				// Upstream's cur_flist becomes NULL here, so check_for_finished_files
 				// frees (and sends NDX_DONE for) every remaining list, the last included.
 				self.cur_seg = self.seen_segments;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.cur_seg += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		if self.opts.delete_during != 0 {
 			self.deleter.leave_all(&mut self.filters);
 		}
 		self.next_phase()?;
 
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.check_for_finished_files(true)?;
 			if self.msgdone > 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.wait_for_receiver()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		self.next_phase()?;
 		let early_delay = !self.opts.delay_updates;
@@ -1260,13 +1297,14 @@ impl<'a> Gen<'a> {
 			}
 		}
 
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.check_for_finished_files(false)?;
 			if self.msgdone > 1 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.wait_for_receiver()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		self.next_phase()?;
 		if !early_delay {
@@ -1275,9 +1313,13 @@ impl<'a> Gen<'a> {
 				self.write_ndx(NDX_DONE)?;
 			}
 		}
-		while self.msgdone == 2 {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(self.msgdone == 2) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.wait_for_receiver()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		if self.opts.delete_during == 2 {
 			self.deleter.run_delayed(self.ctx, self.trees, &self.filters)?;
@@ -1299,9 +1341,13 @@ impl<'a> Gen<'a> {
 				}
 				self.write_ndx(NDX_DONE)?;
 			}
-			while self.msgdone == 3 {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+				if !(self.msgdone == 3) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				self.wait_for_receiver()?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 
 		if (self.retouch_perms || self.retouch_times)
@@ -1344,17 +1390,19 @@ impl<'a> Gen<'a> {
 
 	fn touch_up_all_dirs(&mut self) -> Result<(), RsyncError> {
 		if self.inc() {
-			for dir_idx in 0..self.flists.dir_count() {
+			(0..self.flists.dir_count()).try_for_each(|dir_idx| -> Result<(), RsyncError> {
 				if let Some(ndx) = self.flists.dir_ndx(dir_idx) {
 					self.touch_up_dir(ndx, dir_idx as i32)?;
 				}
-			}
+				Ok(())
+			})?;
 		} else {
 			let len = self.flists.segment_len(0).unwrap_or(0) as i32;
 			let start = self.flists.segment_start(0).unwrap_or(0);
-			for i in 0..len {
+			(0..len).try_for_each(|i| -> Result<(), RsyncError> {
 				self.touch_up_dir(start + i, i)?;
-			}
+				Ok(())
+			})?;
 		}
 		Ok(())
 	}

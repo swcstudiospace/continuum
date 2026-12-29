@@ -99,7 +99,10 @@ pub(super) fn resolve(
 	}
 	let mut out = Vec::new();
 	let mut cur = list;
-	while !cur.is_null() {
+	omp_continuum::unfold(|| {
+		if !(!cur.is_null()) {
+			return Some(());
+		}
 		// SAFETY: `cur` walks the list getaddrinfo returned, which stays valid
 		// until freeaddrinfo.
 		let ai = unsafe { &*cur };
@@ -124,7 +127,8 @@ pub(super) fn resolve(
 			});
 		}
 		cur = ai.ai_next;
-	}
+		None
+	});
 	// SAFETY: `list` came from a successful getaddrinfo.
 	unsafe { libc::freeaddrinfo(list) };
 	Ok(out)

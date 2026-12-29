@@ -55,9 +55,13 @@ pub(super) fn option_opts(ctx: &Ctx) -> TreeOpts {
 /// dropped).
 fn make_dirs(ctx: &Ctx, raw: &[u8], drop_name: bool) -> std::io::Result<usize> {
 	let mut bytes = raw;
-	while bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1]) {
+	omp_continuum::unfold(|| {
+		if !(bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1])) {
+			return Some(());
+		}
 		bytes = &bytes[2..];
-	}
+		None
+	});
 	if drop_name {
 		match bytes.iter().rposition(|&b| is_separator(b)) {
 			None | Some(0) => return Ok(0),
@@ -69,25 +73,29 @@ fn make_dirs(ctx: &Ctx, raw: &[u8], drop_name: bool) -> std::io::Result<usize> {
 		.collect();
 	let mut created = 0;
 	let mut missing = Vec::new();
-	for &end in ends.iter().rev() {
+	if let std::ops::ControlFlow::Break(Some(value)) = ends.iter().rev().try_for_each(|&end| {
 		let path = ctx.paths.resolve(bytes_os_lossy(&bytes[..end]));
 		match ctx.fs.metadata(&path) {
-			Ok(meta) if meta.is_dir() => break,
+			Ok(meta) if meta.is_dir() => return std::ops::ControlFlow::Break(None),
 			Ok(_) => {
 				if missing.is_empty() {
-					return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+					return std::ops::ControlFlow::Break(Some(Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))));
 				}
-				return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+				return std::ops::ControlFlow::Break(Some(Err(std::io::Error::from(std::io::ErrorKind::NotADirectory))));
 			},
 			Err(_) => missing.push(path),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
-	for path in missing.into_iter().rev() {
+	missing.into_iter().rev().try_for_each(|path| -> std::io::Result<()> {
 		if !ctx.opts.dry_run {
 			ctx.fs.create_dir_with(&path, &DirOptions::new().mode(0o777))?;
 		}
 		created += 1;
-	}
+		Ok(())
+	})?;
 	Ok(created)
 }
 
@@ -289,7 +297,7 @@ impl DestTrees {
 		self.partial_dir = opts.partial_dir.as_ref().map(|p| crate::host::os_bytes_lossy(p).into_owned());
 
 		let alt_opt = crate::rsync::options::alt_dest_opt(opts.alt_dest_type);
-		for bdir in &opts.basis_dirs {
+		IntoIterator::into_iter(&opts.basis_dirs).for_each(|bdir| {
 			let mut raw = crate::host::os_bytes_lossy(bdir).into_owned();
 			if raw.len() > 1 {
 				raw.pop_if(|b| is_separator(*b));
@@ -325,7 +333,7 @@ impl DestTrees {
 					}
 				},
 			}
-		}
+		});
 
 		if let Some(bdir) = &opts.backup_dir {
 			let mut raw = crate::host::os_bytes_lossy(bdir).into_owned();

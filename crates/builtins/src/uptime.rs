@@ -219,9 +219,9 @@ fn uptime_line(
 		line.push_str(", no load average information available");
 	} else {
 		line.push_str(", load averages:");
-		for load in loads {
+		IntoIterator::into_iter(loads).for_each(|load| {
 			let _ = write!(line, " {load:.2}");
-		}
+		});
 	}
 	line.push('\n');
 	(line, clock.is_ok() && uptime.is_some())
@@ -238,13 +238,13 @@ fn user_count(users: usize) -> String {
 #[cfg(not(target_os = "macos"))]
 fn load_suffix(loads: &[f64]) -> String {
 	let mut suffix = String::new();
-	for (index, load) in loads.iter().enumerate() {
+	loads.iter().enumerate().for_each(|(index, load)| {
 		if index == 0 {
 			suffix.push_str(&format!(",  load average: {load:.2}"));
 		} else {
 			suffix.push_str(&format!(", {load:.2}"));
 		}
-	}
+	});
 	suffix.push('\n');
 	suffix
 }
@@ -355,7 +355,7 @@ fn read_utmp(host: &Host, name: &OsStr, check_pids: bool) -> UtmpSummary {
 		.find(|record| record.runlevel_mark)
 		.map(|record| record.seconds);
 	let mut first_boot = true;
-	for record in &records {
+	IntoIterator::into_iter(&records).for_each(|record| {
 		if record.kind == USER_PROCESS && record.has_user && !(check_pids && process_is_gone(record.pid)) {
 			summary.users += 1;
 		}
@@ -367,7 +367,7 @@ fn read_utmp(host: &Host, name: &OsStr, check_pids: bool) -> UtmpSummary {
 			first_boot = false;
 			summary.boot_time = Some(seconds);
 		}
-	}
+	});
 	// Darwin's w(1) reads the boot time from `kern.boottime`, not utmpx, whose
 	// boot record can carry a wrong time (1976 on a macOS 27.2 boot).
 	if is_default && (first_boot || cfg!(target_vendor = "apple")) {
@@ -516,12 +516,15 @@ fn system_boot_time(host: &Host) -> Option<i64> {
 	];
 	// Older stamps are bogus (2005-07-25, predating the distros involved).
 	const PLAUSIBLE: i64 = 1_122_334_455;
-	for file in BOOT_TOUCHED_FILES {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(BOOT_TOUCHED_FILES).try_for_each(|file| {
 		if let Some(mtime) = host.fs().metadata(file).ok().and_then(|metadata| metadata.mtime())
 			&& mtime >= PLAUSIBLE
 		{
-			return Some(mtime);
+			return std::ops::ControlFlow::Break(Some(mtime));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	// SAFETY: an all-zero `timespec` is valid.
 	let mut uptime: libc::timespec = unsafe { std::mem::zeroed() };

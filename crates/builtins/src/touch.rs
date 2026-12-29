@@ -486,13 +486,14 @@ fn touch(
 		(at(atime), at(mtime))
 	};
 
-	for file in files {
+	IntoIterator::into_iter(files).try_for_each(|file| -> Result<(), TouchError> {
 		let (path, is_stdout) = match file {
 			InputFile::Stdout => (Cow::Owned(pathbuf_from_stdout()?), true),
 			InputFile::Path(path) => (Cow::Borrowed(path), false),
 		};
 		touch_file(&path, is_stdout, opts, atime, mtime, host)?;
-	}
+		Ok(())
+	})?;
 
 	Ok(())
 }
@@ -735,18 +736,21 @@ fn parse_date(ref_zoned: Zoned, s: &str, time_zone: &TimeZone) -> Result<SystemT
 	// Also support other formats found in the GNU tests like
 	// in tests/misc/stat-nanoseconds.sh
 	// or tests/touch/no-rights.sh
-	for fmt in [
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
 		format::YYYYMMDDHHMMS,
 		format::YYYYMMDDHHMMSS,
 		format::YYYY_MM_DD_HH_MM,
 		format::YYYYMMDDHHMM_OFFSET,
-	] {
+	]).try_for_each(|fmt| {
 		if let Ok(parsed) = strtime::parse(fmt, s)
 			.and_then(|tm| tm.to_datetime())
 			.and_then(|dt| TimeZone::UTC.to_zoned(dt))
 		{
-			return Ok(SystemTime::from(parsed.timestamp()));
+			return std::ops::ControlFlow::Break(Ok(SystemTime::from(parsed.timestamp())));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	// "Equivalent to %Y-%m-%d (the ISO 8601 date format). (C99)"

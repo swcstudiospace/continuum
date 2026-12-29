@@ -203,7 +203,7 @@ fn display_hostname(matches: &ArgMatches, host: &mut Host) -> Result<(), String>
 
 		let mut hashset = HashSet::new();
 		let mut output = String::new();
-		for addr in addresses {
+		IntoIterator::into_iter(addresses).for_each(|addr| {
 			// XXX: not sure why this is necessary...
 			if !hashset.contains(&addr) {
 				let mut ip = addr.to_string();
@@ -215,7 +215,7 @@ fn display_hostname(matches: &ArgMatches, host: &mut Host) -> Result<(), String>
 				output.push(' ');
 				hashset.insert(addr);
 			}
-		}
+		});
 		let len = output.len();
 		if len > 0 {
 			writeln!(host.stdout, "{}", &output[0..len - 1])

@@ -419,16 +419,16 @@ impl Scanner {
 		};
 		if !sockets_only {
 			if let Some(dirs) = pid_info::<libc::proc_vnodepathinfo>(pid, libc::PROC_PIDVNODEPATHINFO, 0) {
-				for (fd, info) in [(Fd::Cwd, &dirs.pvi_cdir), (Fd::Rtd, &dirs.pvi_rdir)] {
+				IntoIterator::into_iter([(Fd::Cwd, &dirs.pvi_cdir), (Fd::Rtd, &dirs.pvi_rdir)]).for_each(|(fd, info)| {
 					let path = vnode_path(info);
 					if !path.is_empty() {
 						entries.push(vnode_entry(fd, &info.vip_vi.vi_stat, path));
 					}
-				}
+				});
 			}
 			mapped_files(pid, &mut entries);
 		}
-		for fd in fds {
+		IntoIterator::into_iter(fds).for_each(|fd| {
 			let number = fd.proc_fd;
 			let entry = match fd.proc_fdtype as c_int {
 				libc::PROX_FDTYPE_SOCKET => socket_entry(pid, number),
@@ -474,7 +474,7 @@ impl Scanner {
 				})),
 			};
 			entries.extend(entry);
-		}
+		});
 		Listing { entries, denied: false }
 	}
 }
@@ -484,9 +484,9 @@ impl Scanner {
 fn mapped_files(pid: i32, entries: &mut Vec<Entry>) {
 	let mut seen = HashSet::new();
 	let mut address = 0u64;
-	for _ in 0..MAX_REGIONS {
+	let _ = (0..MAX_REGIONS).try_for_each(|_| {
 		let Some(region) = pid_info::<ProcRegionWithPathInfo>(pid, PROC_PIDREGIONPATHINFO, address) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		let stat = &region.prp_vip.vip_vi.vi_stat;
 		let path = vnode_path(&region.prp_vip);
@@ -495,10 +495,11 @@ fn mapped_files(pid: i32, entries: &mut Vec<Entry>) {
 		}
 		let next = region.prp_prinfo.pri_address.saturating_add(region.prp_prinfo.pri_size);
 		if next <= address {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		address = next;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if seen.is_empty() {
 		let mut buffer = [0u8; sys::PATH_CAPACITY];
 		if let Some(path) = sys::executable_path(pid, &mut buffer) {
@@ -523,9 +524,9 @@ fn in_address(words: &[u32; 4], flags: u8) -> Option<IpAddr> {
 		Some(IpAddr::V4(Ipv4Addr::from(words[3].to_ne_bytes())))
 	} else if flags & INI_IPV6 != 0 {
 		let mut bytes = [0u8; 16];
-		for (chunk, word) in bytes.chunks_exact_mut(4).zip(words) {
+		bytes.chunks_exact_mut(4).zip(words).for_each(|(chunk, word)| {
 			chunk.copy_from_slice(&word.to_ne_bytes());
-		}
+		});
 		Some(IpAddr::V6(Ipv6Addr::from(bytes)))
 	} else {
 		None

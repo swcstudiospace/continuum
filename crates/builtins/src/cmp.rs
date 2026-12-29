@@ -292,12 +292,15 @@ fn parse_count(value: &str) -> Result<u64, String> {
 		(10, 0)
 	};
 	let mut digits_end = digits_start;
-	while bytes
+	omp_continuum::unfold(|| {
+		if !(bytes
 		.get(digits_end)
-		.is_some_and(|byte| char::from(*byte).is_digit(radix))
-	{
+		.is_some_and(|byte| char::from(*byte).is_digit(radix))) {
+			return Some(());
+		}
 		digits_end += 1;
-	}
+		None
+	});
 	if digits_end == digits_start {
 		return Err(format!("invalid byte count '{value}'"));
 	}
@@ -419,18 +422,18 @@ fn compare_readers(
 	let mut compared = 0u64;
 	let mut different = false;
 
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		if cancel.load(Ordering::Relaxed) {
-			return Err("interrupted".to_string());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("interrupted".to_string()))));
 		}
 		if options.limit.is_some_and(|limit| compared >= limit) {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		let left = input1.fill_buf().map_err(io_message)?;
 		let right = input2.fill_buf().map_err(io_message)?;
 		if left.is_empty() || right.is_empty() {
 			if left.is_empty() && right.is_empty() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			different = true;
 			if !options.quiet {
@@ -443,18 +446,18 @@ fn compare_readers(
 				)
 				.map_err(io_message)?;
 			}
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 
 		let remaining = options.limit.map_or(u64::MAX, |limit| limit - compared);
 		let available = left.len().min(right.len());
 		let count = available.min(usize::try_from(remaining).unwrap_or(usize::MAX));
 		let mut consumed = 0usize;
-		for (&left_byte, &right_byte) in left[..count].iter().zip(&right[..count]) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(left[..count].iter().zip(&right[..count]), |(&left_byte, &right_byte)| -> Result<std::ops::ControlFlow<_>, String> {
 			if left_byte != right_byte {
 				different = true;
 				if options.quiet {
-					return Ok(1);
+					return Ok(std::ops::ControlFlow::Break(Ok(1)));
 				}
 				report_difference(
 					left_byte,
@@ -467,7 +470,7 @@ fn compare_readers(
 					stdout,
 				)?;
 				if !options.verbose && !options.hex {
-					return Ok(1);
+					return Ok(std::ops::ControlFlow::Break(Ok(1)));
 				}
 			}
 			consumed += 1;
@@ -476,10 +479,17 @@ fn compare_readers(
 			if left_byte == b'\n' {
 				line_number += 1;
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 		}
 		input1.consume(consumed);
 		input2.consume(consumed);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	Ok(i32::from(different))
 }
 

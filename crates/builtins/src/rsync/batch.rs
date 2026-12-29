@@ -122,7 +122,7 @@ pub(crate) fn check_batch_flags(
 	};
 	let mut append = opts.append_mode == 1;
 	let mut append_verify = opts.append_mode == 2;
-	for (i, name) in FLAG_NAMES.iter().enumerate().take(count) {
+	if let std::ops::ControlFlow::Break(value) = FLAG_NAMES.iter().enumerate().take(count).try_for_each(|(i, name)| {
 		let set = flags & (1 << i) != 0;
 		let current = match i {
 			13 => append,
@@ -130,15 +130,15 @@ pub(crate) fn check_batch_flags(
 			_ => flag_value(opts, i),
 		};
 		if current == set {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if i == ICONV_BIT {
 			let verb = if set { "Please" } else { "Do not" };
-			return Err(RsyncError::new(
+			return std::ops::ControlFlow::Break(Err(RsyncError::new(
 				RERR_SYNTAX,
 				format!("{verb} specify the --iconv option to use this batch file."),
 			)
-			.at("batch.c", 141));
+			.at("batch.c", 141)));
 		}
 		if logger.levels().info(Info::Misc) >= 1 {
 			let verb = if set { "Sett" } else { "Clear" };
@@ -152,6 +152,9 @@ pub(crate) fn check_batch_flags(
 			14 => append_verify = set,
 			_ => set_flag(opts, i, set),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if protocol < 29 {
 		if opts.recurse != 0 {
@@ -252,13 +255,13 @@ fn write_arg(out: &mut Vec<u8>, arg: &[u8]) {
 		arg = &arg[eq + 1..];
 	}
 	out.push(b'\'');
-	for &b in arg {
+	IntoIterator::into_iter(arg).for_each(|&b| {
 		if b == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(b);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -298,29 +301,36 @@ pub(crate) fn shell_script(
 	// Elide the operands, scanning both lists from the end.
 	let mut j = cooked.len();
 	let mut i = raw.len();
-	while i > 1 && j > 0 {
+	omp_continuum::unfold(|| {
+		if !(i > 1 && j > 0) {
+			return Some(());
+		}
 		i -= 1;
 		if raw[i].as_deref() == Some(cooked[j - 1].as_slice()) {
 			raw[i] = None;
 			j -= 1;
 		}
-	}
+		None
+	});
 	let mut i = 1;
-	while i < raw.len() {
+	omp_continuum::unfold(|| {
+		if !(i < raw.len()) {
+			return Some(());
+		}
 		let Some(p) = raw[i].clone() else {
 			i += 1;
-			continue;
+			return None;
 		};
 		if [&b"--files-from"[..], b"--filter", b"--include", b"--exclude"].iter().any(|pre| p.starts_with(pre)) {
 			if !p.contains(&b'=') {
 				i += 1;
 			}
 			i += 1;
-			continue;
+			return None;
 		}
 		if p == b"-f" {
 			i += 2;
-			continue;
+			return None;
 		}
 		let batch_opt = [&b"--write-batch"[..], b"--only-write-batch"].into_iter().find(|pre| p.starts_with(pre));
 		if let Some(pre) = batch_opt {
@@ -331,7 +341,8 @@ pub(crate) fn shell_script(
 			write_arg(&mut out, &p);
 		}
 		i += 1;
-	}
+		None
+	});
 	let last = cooked.last().cloned().unwrap_or_default();
 	let hostspec = crate::rsync::operands::files_from_hostspec(&bytes_os_lossy(&last), is_local_vfs);
 	let dest = match hostspec {
@@ -343,16 +354,19 @@ pub(crate) fn shell_script(
 	out.push(b'}');
 	if !filter_lines.is_empty() {
 		out.extend_from_slice(b" <<'#E#'\n");
-		for line in filter_lines {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(filter_lines).try_for_each(|line| {
 			if line.contains(&b'\n') {
-				return Err(RsyncError::new(
+				return std::ops::ControlFlow::Break(Err(RsyncError::new(
 					RERR_SYNTAX,
 					"cannot write a filter rule containing a newline to the batch replay script",
 				)
-				.at("batch.c", 229));
+				.at("batch.c", 229)));
 			}
 			out.extend_from_slice(line);
 			out.push(if eol_nulls { 0 } else { b'\n' });
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if eol_nulls {
 			out.extend_from_slice(b";\n");

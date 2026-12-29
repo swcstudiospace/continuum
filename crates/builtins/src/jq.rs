@@ -276,7 +276,10 @@ mod cli {
 			let mut args_done = false;
 			let argc = argv.len();
 			let mut i = 1;
-			while i < argc {
+			let exit = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
+				if i >= argc {
+					return std::ops::ControlFlow::Break(None);
+				}
 				let arg = &argv[i];
 				let bytes = arg.as_encoded_bytes();
 				if args_done || !is_optish(bytes) {
@@ -287,18 +290,18 @@ mod cli {
 							Mode::Strings => cli.positional.push(Positional::Str(arg.to_string_lossy().into_owned())),
 							Mode::Json => match json(arg) {
 								Some(text) => cli.positional.push(Positional::Json(text)),
-								None => return die("jq: invalid JSON text passed to --jsonargs\n"),
+								None => return std::ops::ControlFlow::Break(Some(die("jq: invalid JSON text passed to --jsonargs\n"))),
 							},
 							Mode::Files => cli.files.push(arg.into()),
 						}
 					}
 					i += 1;
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				if bytes == b"--" {
 					args_done = true;
 					i += 1;
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				let text = arg.to_string_lossy();
 				let (mut text, is_short) = match text.strip_prefix("--") {
@@ -306,17 +309,20 @@ mod cli {
 					None => (&text[1..], true),
 				};
 				// a long option in one step, or a cluster of short ones
-				while !text.is_empty() {
+				let done = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
+					if text.is_empty() {
+						return std::ops::ControlFlow::Break(None);
+					}
 					let opt = if is_short {
 						let c = text.chars().next().expect("not empty");
 						let Some(opt) = Opt::short(c) else {
-							return die(format!("jq: Unknown option -{c}\n"));
+							return std::ops::ControlFlow::Break(Some(die(format!("jq: Unknown option -{c}\n"))));
 						};
 						text = &text[c.len_utf8()..];
 						opt
 					} else {
 						let Some(opt) = Opt::long(text) else {
-							return die(format!("jq: Unknown option --{text}\n"));
+							return std::ops::ControlFlow::Break(Some(die(format!("jq: Unknown option --{text}\n"))));
 						};
 						text = "";
 						opt
@@ -348,7 +354,7 @@ mod cli {
 								cli.library_path.push(PathBuf::from(text));
 								text = "";
 							} else if i + 1 >= argc {
-								return die("-L takes a parameter: (e.g. -L /search/path or -L/search/path)\n");
+								return std::ops::ControlFlow::Break(Some(die("-L takes a parameter: (e.g. -L /search/path or -L/search/path)\n")));
 							} else {
 								cli.library_path.push(PathBuf::from(&argv[i + 1]));
 								i += 1;
@@ -358,12 +364,12 @@ mod cli {
 						Opt::Tab => cli.indent = Indent::Tab,
 						Opt::Indent => {
 							if i + 1 >= argc {
-								return die("jq: --indent takes one parameter\n");
+								return std::ops::ControlFlow::Break(Some(die("jq: --indent takes one parameter\n")));
 							}
 							cli.indent = match parse_indent(argv[i + 1].as_encoded_bytes()) {
 								Some(-1) => Indent::Tab,
 								Some(n) => Indent::Spaces(n as u8),
-								None => return die("jq: --indent takes a number between -1 and 7\n"),
+								None => return std::ops::ControlFlow::Break(Some(die("jq: --indent takes a number between -1 and 7\n"))),
 							};
 							i += 1;
 						},
@@ -376,7 +382,7 @@ mod cli {
 						Opt::Arg => {
 							let (name, value) = match pair("arg", "value") {
 								Ok(pair) => pair,
-								Err(action) => return action,
+								Err(action) => return std::ops::ControlFlow::Break(Some(action)),
 							};
 							if !cli.has_named(&name) {
 								let value = Named::Str(value.to_string_lossy().into_owned());
@@ -387,11 +393,11 @@ mod cli {
 						Opt::ArgJson => {
 							let (name, text) = match pair("argjson", "text") {
 								Ok(pair) => pair,
-								Err(action) => return action,
+								Err(action) => return std::ops::ControlFlow::Break(Some(action)),
 							};
 							if !cli.has_named(&name) {
 								let Some(text) = json(text) else {
-									return die("jq: invalid JSON text passed to --argjson\n");
+									return std::ops::ControlFlow::Break(Some(die("jq: invalid JSON text passed to --argjson\n")));
 								};
 								cli.named.push((name, Named::Json(text)));
 							}
@@ -402,7 +408,7 @@ mod cli {
 							let which = if raw { "rawfile" } else { "slurpfile" };
 							let (name, path) = match pair(which, "filename") {
 								Ok(pair) => pair,
-								Err(action) => return action,
+								Err(action) => return std::ops::ControlFlow::Break(Some(action)),
 							};
 							if !cli.has_named(&name) {
 								let path = path.clone();
@@ -413,23 +419,31 @@ mod cli {
 						},
 						Opt::Help => {
 							let stdout = include_str!("jq-help.txt").to_owned();
-							return Action::Exit { stdout, stderr: String::new(), code: 0 };
+							return std::ops::ControlFlow::Break(Some(Action::Exit { stdout, stderr: String::new(), code: 0 }));
 						},
 						Opt::Version => {
 							let stdout = format!("jq-{}\n", super::VERSION);
-							return Action::Exit { stdout, stderr: String::new(), code: 0 };
+							return std::ops::ControlFlow::Break(Some(Action::Exit { stdout, stderr: String::new(), code: 0 }));
 						},
 						Opt::BuildConfiguration => {
 							let stdout = format!("{}\n", super::BUILD_CONFIGURATION);
-							return Action::Exit { stdout, stderr: String::new(), code: 0 };
+							return std::ops::ControlFlow::Break(Some(Action::Exit { stdout, stderr: String::new(), code: 0 }));
 						},
 						Opt::RunTests => {
 							let args = argv[i + 1..].to_vec();
-							return Action::RunTests { library_path: cli.library_path, args };
+							return std::ops::ControlFlow::Break(Some(Action::RunTests { library_path: std::mem::take(&mut cli.library_path), args }));
 						},
 					}
+					std::ops::ControlFlow::Continue(())
+				});
+				if done.is_some() {
+					return std::ops::ControlFlow::Break(done);
 				}
 				i += 1;
+				std::ops::ControlFlow::Continue(())
+			});
+			if let Some(action) = exit {
+				return action;
 			}
 			// `-f` makes the program a file name wherever it is given
 			cli.filter = program.map(|program| {
@@ -626,7 +640,7 @@ def tonumber: tonumber_;
 			return Err(type_error(v, msg).into());
 		};
 		let mut buf = Vec::new();
-		for (i, field) in row.iter().enumerate() {
+		row.iter().enumerate().try_for_each(|(i, field)| -> Result<(), Exn<'a, Val>> {
 			if i != 0 {
 				buf.push(if csv { b',' } else { b'\t' });
 			}
@@ -638,7 +652,7 @@ def tonumber: tonumber_;
 					if csv {
 						buf.push(b'"');
 					}
-					for byte in s.iter() {
+					s.iter().for_each(|byte| {
 						match byte {
 							0 => buf.extend_from_slice(b"\\0"),
 							b'"' if csv => buf.extend_from_slice(b"\"\""),
@@ -648,7 +662,7 @@ def tonumber: tonumber_;
 							b'\\' if !csv => buf.extend_from_slice(b"\\\\"),
 							byte => buf.push(*byte),
 						}
-					}
+					});
 					if csv {
 						buf.push(b'"');
 					}
@@ -656,7 +670,8 @@ def tonumber: tonumber_;
 				Val::Bool(_) | Val::Num(_) => buf.extend(message(field)?),
 				Val::Arr(_) | Val::Obj(_) => return Err(type_error(field, "is not valid in a csv row").into()),
 			}
-		}
+			Ok(())
+		})?;
 		Ok(Val::utf8_str(buf))
 	}
 
@@ -900,15 +915,21 @@ def tonumber: tonumber_;
 		ext: &str,
 	) -> Result<PathBuf, String> {
 		let base = rel.rfind('/').map_or(rel, |i| &rel[i..]);
-		for dir in dirs.flatten() {
-			let Some(dir) = expand_prefix(dir, lib_origin) else { continue };
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(dirs.flatten()).try_for_each(|dir| {
+			let Some(dir) = expand_prefix(dir, lib_origin) else { return std::ops::ControlFlow::Continue(()) };
 			let candidates = [format!("{rel}{ext}"), format!("{rel}/jq/main{ext}"), format!("{rel}/{base}{ext}")];
-			for candidate in candidates {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(candidates).try_for_each(|candidate| {
 				let path = PathBuf::from(format!("{}/{candidate}", dir.display()));
 				if let Ok(found) = linker.fs.canonicalize(&path) {
-					return Ok(found);
+					return std::ops::ControlFlow::Break(Ok(found));
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Err(format!("module not found: {rel}"))
 	}
@@ -978,18 +999,24 @@ def tonumber: tonumber_;
 			return read_error.take();
 		}
 		let mut inputs = data.inputs;
-		while !stop() && !session.cancelled() {
-			let Some(item) = inputs.next() else { break };
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(!stop() && !session.cancelled()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let Some(item) = inputs.next() else { return Some(std::ops::ControlFlow::Continue(())) };
 			let flow = match item {
 				Ok(input) => run(input),
 				Err(message) => match read_error.take() {
-					Some(e) => return Some(e),
+					Some(e) => return Some(std::ops::ControlFlow::Break(Some(e))),
 					None => parse_error(&message),
 				},
 			};
 			if flow.is_break() {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
+			None
+		}) {
+			return value;
 		}
 		read_error.take()
 	}
@@ -1006,7 +1033,7 @@ def tonumber: tonumber_;
 
 	impl Display for FileReports {
 		fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-			for report in &self.reports {
+			IntoIterator::into_iter(&self.reports).try_for_each(|report| -> Result<(), std::fmt::Error> {
 				let Some(range) = &report.span else {
 					// linker messages such as `jq: error loading data file ...` come complete
 					if report.blank && report.message.starts_with("jq: ") {
@@ -1017,7 +1044,7 @@ def tonumber: tonumber_;
 					if report.blank {
 						writeln!(f)?;
 					}
-					continue;
+					return Ok(());
 				};
 				// as jq's `locfile_locate`
 				let code = self.code.as_bytes();
@@ -1036,7 +1063,8 @@ def tonumber: tonumber_;
 					" ".repeat(start - offset),
 					"^".repeat(end - start),
 				)?;
-			}
+				Ok(())
+			})?;
 			Ok(())
 		}
 	}
@@ -1184,43 +1212,52 @@ mod read {
 	/// reading hit the end of input.
 	fn gets(read: &mut dyn BufRead, buf: &mut Vec<u8>) -> io::Result<(bool, bool)> {
 		fn fill(read: &mut dyn BufRead) -> io::Result<&[u8]> {
-			loop {
-				match read.fill_buf() {
-					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-					// reborrow to return the buffer out of the loop
-					Ok(_) => return read.fill_buf(),
-					Err(e) => return Err(e),
-				}
-			}
+			omp_continuum::unfold(|| match read.fill_buf() {
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
+				Ok(_) => Some(Ok(())),
+				Err(e) => Some(Err(e)),
+			})?;
+			// reborrow to return the buffer out of the loop
+			read.fill_buf()
 		}
-		loop {
+		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let available = fill(read)?;
 			if available.is_empty() {
-				return Ok((false, true));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok((false, true)))));
 			}
 			let available = &available[..available.len().min(GETS_MAX - buf.len())];
 			if let Some(i) = memchr::memchr(b'\n', available) {
 				buf.extend_from_slice(&available[..=i]);
 				read.consume(i + 1);
-				return Ok((true, false));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok((true, false)))));
 			}
 			let n = available.len();
 			buf.extend_from_slice(available);
 			read.consume(n);
 			if buf.len() == GETS_MAX {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let mut missing = utf8::missing_bytes(buf).unwrap_or(0);
-		while missing > 0 {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(missing > 0) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let available = fill(read)?;
 			if available.is_empty() {
-				return Ok((false, true));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok((false, true)))));
 			}
 			let n = available.len().min(missing);
 			buf.extend_from_slice(&available[..n]);
 			read.consume(n);
 			missing -= n;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok((false, false))
 	}
@@ -1305,27 +1342,27 @@ mod read {
 		fn next(&mut self) -> Option<Self::Item> {
 			let mut is_last = false;
 			let mut line: Option<Vec<u8>> = None;
-			loop {
+			match omp_continuum::unfold(|| {
 				if let Some(parser) = &mut self.parser {
 					if parser.remaining() == 0 {
 						is_last = match self.reader.read_more() {
 							Ok(is_last) => is_last,
-							Err(e) => return Some(Err(e)),
+							Err(e) => return Some(std::ops::ControlFlow::Break(Some(Err(e)))),
 						};
 						parser.set_buf(&self.reader.buf, !is_last);
 					}
 					match parser.next(&self.reader.buf) {
 						Some(Ok(v)) => match &mut self.slurped {
 							Some(Slurped::Values(vals)) => vals.push(v),
-							_ => return Some(Ok(v)),
+							_ => return Some(std::ops::ControlFlow::Break(Some(Ok(v)))),
 						},
-						Some(Err(e)) => return Some(Err(invalid_data(e))),
+						Some(Err(e)) => return Some(std::ops::ControlFlow::Break(Some(Err(invalid_data(e))))),
 						None => {},
 					}
 				} else {
 					is_last = match self.reader.read_more() {
 						Ok(is_last) => is_last,
-						Err(e) => return Some(Err(e)),
+						Err(e) => return Some(std::ops::ControlFlow::Break(Some(Err(e)))),
 					};
 					let buf = &self.reader.buf;
 					match &mut self.slurped {
@@ -1335,16 +1372,20 @@ mod read {
 							let line = line.get_or_insert_with(Vec::new);
 							if let Some(whole) = buf.strip_suffix(b"\n") {
 								utf8::push_lossy(line, whole);
-								return Some(Ok(Val::utf8_str(core::mem::take(line))));
+								return Some(std::ops::ControlFlow::Break(Some(Ok(Val::utf8_str(core::mem::take(line))))));
 							}
 							utf8::push_lossy(line, buf);
 						},
 					}
 				}
 				if is_last {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
-			}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 			match self.slurped.take() {
 				Some(Slurped::Text(text)) => Some(Ok(Val::utf8_str(text))),
 				Some(Slurped::Values(vals)) => Some(Ok(Val::Arr(vals.into()))),
@@ -1403,26 +1444,27 @@ mod output {
 			// where each code starts, then one past the end of the last
 			let mut codes = Vec::with_capacity(9);
 			let mut pos = 0;
-			loop {
+			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<()>> {
 				codes.push(pos);
 				pos += s[pos..].iter().take_while(|c| c.is_ascii_digit() || **c == b';').count();
 				if pos == s.len() || codes.len() >= colors.0.len() {
-					break;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				if s[pos] != b':' {
 					return None;
 				}
 				pos += 1;
-			}
+				Some(std::ops::ControlFlow::Continue(()))
+			})?;
 			// an empty last code is ignored
 			if codes.last() != Some(&pos) {
 				codes.push(pos + 1);
 			} else if codes.len() == 1 {
 				return Some(colors);
 			}
-			for (color, code) in colors.0.iter_mut().zip(codes.windows(2)) {
+			colors.0.iter_mut().zip(codes.windows(2)).for_each(|(color, code)| {
 				*color = escape(&s[code[0]..code[1] - 1]);
-			}
+			});
 			Some(colors)
 		}
 
@@ -1521,7 +1563,7 @@ mod output {
 			let mut pending: Option<(&Val, usize, Option<&[u8]>)> =
 				Some((v, level, self.colors.as_ref().map(|colors| colors.of(v))));
 
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, WriteError> {
 				if let Some((v, level, color)) = pending.take() {
 					if let Some(color) = color {
 						w.write_all(color)?;
@@ -1529,7 +1571,7 @@ mod output {
 					if level > jaq_json::write::MAX_DEPTH {
 						w.write_all(jaq_json::write::TOO_DEEP.as_bytes())?;
 						reset!(color);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					match v {
 						Val::Null => {
@@ -1590,9 +1632,9 @@ mod output {
 							stack.push(Frame::Entries { entries, next: 0, level, color });
 						},
 					}
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				let Some(frame) = stack.last_mut() else { return Ok(()) };
+				let Some(frame) = stack.last_mut() else { return Ok(std::ops::ControlFlow::Break(())) };
 				match frame {
 					Frame::Items { items, next, level, color } => {
 						if *next < items.len() {
@@ -1647,7 +1689,8 @@ mod output {
 						}
 					},
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})
 		}
 	}
 
@@ -1804,9 +1847,9 @@ impl Utility for Jq {
 				run_tests(host, &library_path, &args)
 			},
 			cli::Action::Run(mut cli) => {
-				for path in &mut cli.library_path {
+				IntoIterator::into_iter(&mut cli.library_path).for_each(|path| {
 					*path = host.resolve(&*path);
-				}
+				});
 				let session = Session::new(host);
 				let colors = output::Colors::parse(host.var("JQ_COLORS")).unwrap_or_else(|| {
 					session.write_stderr(b"Failed to set $JQ_COLORS\n");
@@ -2133,22 +2176,25 @@ fn process(
 	session: &Session,
 ) -> io::Result<Processed> {
 	let mut status = JQ_OK_NO_OUTPUT;
-	for output in outputs {
+	let flow = omp_continuum::try_each(outputs, |output| -> std::ops::ControlFlow<io::Result<Processed>> {
 		let error = match output {
 			Ok(v) => match out.print(buf, stdout, &v) {
 				Ok(printed) => {
 					status = printed;
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				},
-				Err(output::PrintError::Io(e)) => return Err(e),
+				Err(output::PrintError::Io(e)) => return std::ops::ControlFlow::Break(Err(e)),
 				Err(output::PrintError::Raised(e)) => e,
 			},
 			// `halt_error` printed its message already
-			Err(Error::Halt(code)) => return Ok(Processed { status: code, halted: true, raised: false }),
+			Err(Error::Halt(code)) => return std::ops::ControlFlow::Break(Ok(Processed { status: code, halted: true, raised: false })),
 			Err(Error::Jq(e)) => e,
 		};
 		session.report_uncaught(error);
-		return Ok(Processed { status: JQ_ERROR_UNKNOWN, halted: false, raised: true });
+		std::ops::ControlFlow::Break(Ok(Processed { status: JQ_ERROR_UNKNOWN, halted: false, raised: true }))
+	});
+	if let std::ops::ControlFlow::Break(result) = flow {
+		return result;
 	}
 	Ok(Processed { status, halted: false, raised: false })
 }
@@ -2167,7 +2213,7 @@ fn compile_errors(reports: &[FileReports]) -> String {
 /// jq's message for a file that could not be loaded.
 fn binds(cli: &Cli, fs: &BlockingFs, host: &Host, env: &Val) -> Result<Vec<(String, Val)>, String> {
 	let mut named = Vec::with_capacity(cli.named.len() + 3);
-	for (name, value) in &cli.named {
+	IntoIterator::into_iter(&cli.named).try_for_each(|(name, value)| -> Result<(), String> {
 		let value = match value {
 			cli::Named::Str(s) => Val::from(s.clone()),
 			cli::Named::Json(text) => jaq_json::read::parse_single(text.as_bytes())
@@ -2188,15 +2234,17 @@ fn binds(cli: &Cli, fs: &BlockingFs, host: &Host, env: &Val) -> Result<Vec<(Stri
 			},
 		};
 		named.push((name.clone(), value));
-	}
+		Ok(())
+	})?;
 	let mut positional = Vec::with_capacity(cli.positional.len());
-	for arg in &cli.positional {
+	IntoIterator::into_iter(&cli.positional).try_for_each(|arg| -> Result<(), String> {
 		positional.push(match arg {
 			cli::Positional::Str(s) => Val::from(s.clone()),
 			cli::Positional::Json(text) => jaq_json::read::parse_single(text.as_bytes())
 				.map_err(|_| "jq: invalid JSON text passed to --jsonargs\n".to_string())?,
 		});
-	}
+		Ok(())
+	})?;
 
 	let key = |k: &str| Val::from(k.to_string());
 	let named_obj = named.iter().map(|(var, val)| (key(var), val.clone()));
@@ -2253,7 +2301,8 @@ fn run_tests(host: &mut Host, library_path: &[PathBuf], args: &[OsString]) -> i3
 	let code = (|| {
 		let (mut skip, mut take, mut nfiles) = (-1, -1, 0);
 		let mut args = args.iter();
-		while let Some(arg) = args.next() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.next() {
+			Some(arg) => {
 			let count = match arg.as_encoded_bytes() {
 				b"--skip" => Some((&mut skip, "--skip")),
 				b"--take" => Some((&mut take, "--take")),
@@ -2262,23 +2311,28 @@ fn run_tests(host: &mut Host, library_path: &[PathBuf], args: &[OsString]) -> i3
 			if let Some((count, option)) = count {
 				let Some(n) = args.next() else {
 					session.report(format!("{option} requires an argument\n").as_bytes());
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				};
 				*count = atoi(n.as_encoded_bytes());
-				continue;
+				return None;
 			}
 			let file = match read::load_file(&fs, &host.resolve(Path::new(arg))) {
 				Ok(file) => file,
 				Err(e) => {
 					session.report(format!("fopen: {}\n", strerror(&e)).as_bytes());
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				},
 			};
 			let tests = Tests { fs: &fs, session: &session, library_path, out: &mut stdout };
 			if let Some(code) = tests.run_file(&file[..], skip, take) {
-				return code;
+				return Some(std::ops::ControlFlow::Break(code));
 			}
 			nfiles += 1;
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		if nfiles == 0 {
 			let stdin = io::BufReader::new(&mut host.stdin);
@@ -2334,14 +2388,15 @@ impl Tests<'_> {
 		let mut err_msg = String::new();
 		let w = &mut *self.out;
 
-		'tests: while let Some(line) = lines.next_line() {
+		omp_continuum::unfold(|| match lines.next_line() {
+			Some(line) => {
 			if skipline(&line) {
-				continue;
+				return None;
 			}
 			if line == "%%FAIL\n" || line == "%%FAIL IGNORE MSG\n" {
 				must_fail = true;
 				check_msg = line == "%%FAIL\n";
-				continue;
+				return None;
 			}
 			let prog = line.strip_suffix('\n').unwrap_or(&line);
 
@@ -2357,7 +2412,7 @@ impl Tests<'_> {
 					take -= 1;
 				} else if take == 0 {
 					let _ = writeln!(w, "Hit the number of tests limit ({tests_to_take}), breaking");
-					break;
+					return Some(());
 				}
 				let mut pass = true;
 				tests += 1;
@@ -2376,9 +2431,10 @@ impl Tests<'_> {
 								err_msg = last;
 							}
 							let mut err_buf = &err_msg[..];
-							while let Some(buf) = lines.next_line() {
+							omp_continuum::unfold(|| match lines.next_line() {
+								Some(buf) => {
 								if skipline(&buf) {
-									break;
+									return Some(());
 								}
 								if check_msg {
 									let buf = buf.strip_suffix('\n').unwrap_or(&buf);
@@ -2386,12 +2442,15 @@ impl Tests<'_> {
 										let shown = err_buf.split('\n').next().unwrap_or_default();
 										let _ = writeln!(w, "*** Erroneous program failed with '{shown}', but expected '{buf}' at line number {}: {prog}", lines.n);
 										fail = true;
-										break;
+										return Some(());
 									}
 									err_buf = &err_buf[buf.len()..];
 									err_buf = err_buf.strip_prefix('\n').unwrap_or(err_buf);
 								}
+								None
 							}
+								_ => Some(()),
+							});
 							if !fail {
 								if check_msg && !err_buf.is_empty() {
 									let shown = err_buf.split('\n').next().unwrap_or_default();
@@ -2402,7 +2461,7 @@ impl Tests<'_> {
 								must_fail = false;
 								check_msg = false;
 								passed += i32::from(pass);
-								continue 'tests;
+								return None;
 							}
 						},
 					}
@@ -2417,7 +2476,7 @@ impl Tests<'_> {
 						Ok(mut program) => {
 							let Some(buf) = lines.next_line() else {
 								invalid += 1;
-								break;
+								return Some(());
 							};
 							match jaq_json::read::parse_single(buf.as_bytes()) {
 								Err(_) => {
@@ -2429,14 +2488,15 @@ impl Tests<'_> {
 									vals.append(&mut program.vals);
 									let inputs = core::iter::once(Ok(input));
 									filter::run(false, &program, &vals, self.session, inputs, || false, |outputs| {
-										while let Some(buf) = lines.next_line() {
+										if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match lines.next_line() {
+											Some(buf) => {
 											if skipline(&buf) {
-												break;
+												return Some(std::ops::ControlFlow::Continue(()));
 											}
 											let Ok(expected) = jaq_json::read::parse_single(buf.as_bytes()) else {
 												let _ = write!(w, "*** Expected result is invalid on line {}: {buf}\n", lines.n);
 												fail = true;
-												return ControlFlow::Break(());
+												return Some(std::ops::ControlFlow::Break(ControlFlow::Break(())));
 											};
 											match outputs.next() {
 												Some(Ok(actual)) => {
@@ -2449,9 +2509,14 @@ impl Tests<'_> {
 												_ => {
 													let _ = writeln!(w, "*** Insufficient results for test at line number {}: {prog}", lines.n);
 													pass = false;
-													break;
+													return Some(std::ops::ControlFlow::Continue(()));
 												},
 											}
+											None
+										}
+											_ => Some(std::ops::ControlFlow::Continue(())),
+										}) {
+											return value;
 										}
 										if pass && let Some(Ok(extra)) = outputs.next() {
 											let _ = writeln!(w, "*** Superfluous result: {} for test at line number {}, {prog}", dump(&extra), lines.n);
@@ -2462,7 +2527,7 @@ impl Tests<'_> {
 									}, |_| ControlFlow::Break(()));
 									if !fail {
 										passed += i32::from(pass);
-										continue 'tests;
+										return None;
 									}
 								},
 							}
@@ -2474,14 +2539,21 @@ impl Tests<'_> {
 				invalid += 1;
 			}
 			// skip the rest of the test
-			while let Some(buf) = lines.next_line() {
+			omp_continuum::unfold(|| match lines.next_line() {
+				Some(buf) => {
 				if skipline(&buf) {
-					break;
+					return Some(());
 				}
+				None
 			}
+				_ => Some(()),
+			});
 			must_fail = false;
 			check_msg = false;
+			None
 		}
+			_ => Some(()),
+		});
 
 		let total_skipped = if skip > 0 { tests_to_skip - skip } else { tests_to_skip };
 		let _ = writeln!(w, "{passed} of {tests} tests passed ({invalid} malformed, {total_skipped} skipped)");
@@ -2518,12 +2590,12 @@ impl<R: BufRead> TestLines<R> {
 fn last_error(report: &str) -> Option<String> {
 	let mut starts: Vec<usize> = Vec::new();
 	let mut offset = 0;
-	for line in report.split_inclusive('\n') {
+	report.split_inclusive('\n').for_each(|line| {
 		if line.starts_with("jq: ") {
 			starts.push(offset);
 		}
 		offset += line.len();
-	}
+	});
 	starts.push(report.len());
 	starts
 		.windows(2)

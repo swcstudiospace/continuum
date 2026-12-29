@@ -326,7 +326,7 @@ impl FileTimes {
 
 	fn marshal(&self) -> String {
 		let mut json = String::from("[");
-		for (index, time) in self.0.iter().enumerate() {
+		self.0.iter().enumerate().for_each(|(index, time)| {
 			if index > 0 {
 				json.push(',');
 			}
@@ -338,7 +338,7 @@ impl FileTimes {
 				json_string(&mut json, hash);
 			}
 			json.push('}');
-		}
+		});
 		json.push(']');
 		gzenv_encode(&json)
 	}
@@ -349,14 +349,14 @@ impl FileTimes {
 		match gzenv_decode(gzenv)? {
 			Value::Null => {},
 			Value::Array(items) => {
-				for item in &items {
+				IntoIterator::into_iter(&items).for_each(|item| {
 					times.push(FileTime {
 						path:    item["path"].as_str().unwrap_or_default().to_owned(),
 						modtime: item["modtime"].as_i64().unwrap_or_default(),
 						exists:  item["exists"].as_bool().unwrap_or_default(),
 						hash:    item["hash"].as_str().map(str::to_owned),
 					});
-				}
+				});
 			},
 			_ => return Err(malformed()),
 		}
@@ -429,13 +429,13 @@ impl EnvDiff {
 	fn status(&self) -> String {
 		let own = |key: &str| key.starts_with("DIRENV_");
 		let mut marks: Vec<String> = Vec::new();
-		for key in self.prev.keys().filter(|key| !own(key) && !self.next.contains_key(*key)) {
+		self.prev.keys().filter(|key| !own(key) && !self.next.contains_key(*key)).for_each(|key| {
 			marks.push(format!("-{key}"));
-		}
-		for key in self.next.keys().filter(|key| !own(key)) {
+		});
+		self.next.keys().filter(|key| !own(key)).for_each(|key| {
 			let mark = if self.prev.contains_key(key) { '~' } else { '+' };
 			marks.push(format!("{mark}{key}"));
-		}
+		});
 		marks.sort_unstable();
 		marks.join(" ")
 	}
@@ -470,16 +470,14 @@ fn shell_owned(key: &str) -> bool {
 
 /// `command` with the environment changes that take `current` to `target`.
 fn with_env(mut command: ShellCommand, current: &Env, target: &Env) -> ShellCommand {
-	for name in current.keys() {
-		if !target.contains_key(name) && !shell_owned(name) {
-			command = command.env_remove(name);
-		}
-	}
-	for (name, value) in target {
-		if current.get(name) != Some(value) && !shell_owned(name) && !name.is_empty() {
-			command = command.env(name, value);
-		}
-	}
+	command = current
+		.keys()
+		.filter(|&name| !target.contains_key(name) && !shell_owned(name))
+		.fold(command, |command, name| command.env_remove(name));
+	command = target
+		.iter()
+		.filter(|&(name, value)| current.get(name) != Some(value) && !shell_owned(name) && !name.is_empty())
+		.fold(command, |command, (name, value)| command.env(name, value));
 	command
 }
 
@@ -513,13 +511,16 @@ fn string_map(value: Option<&Value>) -> Outcome<Env> {
 	match value {
 		None | Some(Value::Null) => {},
 		Some(Value::Object(map)) => {
-			for (key, value) in map {
+			if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(map).try_for_each(|(key, value)| {
 				let value = match value {
 					Value::String(value) => value.clone(),
 					Value::Null => String::new(),
-					_ => return Err(wrong()),
+					_ => return std::ops::ControlFlow::Break(()),
 				};
 				env.insert(key.clone(), value);
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return Err(wrong());
 			}
 		},
 		Some(_) => return Err(wrong()),
@@ -600,9 +601,9 @@ fn relative_to(base: &str, path: &str) -> String {
 	let (base, path) = (Path::new(base), Path::new(path));
 	let shared = base.components().zip(path.components()).take_while(|(a, b)| a == b).count();
 	let mut relative = std::path::PathBuf::new();
-	for _ in base.components().skip(shared) {
+	IntoIterator::into_iter(base.components().skip(shared)).for_each(|_| {
 		relative.push("..");
-	}
+	});
 	relative.extend(path.components().skip(shared));
 	if relative.as_os_str().is_empty() { ".".to_owned() } else { lossy(&relative) }
 }
@@ -621,7 +622,10 @@ fn parse_duration(text: &str) -> Outcome<i64> {
 		return Err(invalid());
 	}
 	let mut total: i128 = 0;
-	while !rest.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Outcome<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if !(!rest.is_empty()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
 		let whole = &rest[..digits(rest)];
 		rest = &rest[whole.len()..];
@@ -634,7 +638,7 @@ fn parse_duration(text: &str) -> Outcome<i64> {
 			None => "",
 		};
 		if whole.is_empty() && fraction.is_empty() {
-			return Err(invalid());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(invalid()))));
 		}
 		let unit_len = rest.find(|c: char| c == '.' || c.is_ascii_digit()).unwrap_or(rest.len());
 		let unit = &rest[..unit_len];
@@ -646,16 +650,19 @@ fn parse_duration(text: &str) -> Outcome<i64> {
 			"s" => 1_000_000_000,
 			"m" => 60_000_000_000,
 			"h" => 3_600_000_000_000,
-			"" => return Err(format!("time: missing unit in duration {text:?}")),
-			_ => return Err(format!("time: unknown unit {unit:?} in duration {text:?}")),
+			"" => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("time: missing unit in duration {text:?}"))))),
+			_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("time: unknown unit {unit:?} in duration {text:?}"))))),
 		};
 		let whole: i128 = if whole.is_empty() { 0 } else { whole.parse().map_err(|_| invalid())? };
 		total = total.saturating_add(whole.saturating_mul(scale));
 		let mut place = scale;
-		for digit in fraction.bytes() {
+		fraction.bytes().for_each(|digit| {
 			place /= 10;
 			total = total.saturating_add(i128::from(digit - b'0') * place);
-		}
+		});
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	i64::try_from(if negative { -total } else { total }).map_err(|_| invalid())
 }
@@ -1092,17 +1099,17 @@ impl Run<'_> {
 					Some(Regex::new(filter).map_err(|err| format!("error in log filter: {err}"))?);
 			}
 			cfg.hide_env_diff = flag("hide_env_diff")?;
-			for prefix in list("prefix")? {
+			IntoIterator::into_iter(list("prefix")?).for_each(|prefix| {
 				cfg.whitelist_prefix.push(self.expand_tilde(prefix));
-			}
-			for exact in list("exact")? {
+			});
+			IntoIterator::into_iter(list("exact")?).for_each(|exact| {
 				let exact = if exact.ends_with("/.envrc") || exact.ends_with("/.env") {
 					exact.to_owned()
 				} else {
 					join(exact, ".envrc")
 				};
 				cfg.whitelist_exact.insert(self.expand_tilde(&exact));
-			}
+			});
 			inverted_setting = flag("skip_dotenv")?;
 			text("bash_path")?.clone_into(&mut cfg.bash_path);
 			cfg.disable_stdin = flag("disable_stdin")?;
@@ -1317,14 +1324,14 @@ impl Run<'_> {
 			"direnv v{VERSION}\nUsage: direnv COMMAND [...ARGS]\n\nAvailable \
 			 commands\n------------------\n"
 		);
-		for command in &COMMANDS {
+		IntoIterator::into_iter(&COMMANDS).for_each(|command| {
 			let Command { name, args, desc, .. } = command;
 			let shells = if *name == "export" { SHELL_NAMES } else { "" };
 			if command.private {
 				if show_private {
 					let _ = writeln!(text, "*{name}{args}:\n  {desc}");
 				}
-				continue;
+				return;
 			}
 			let _ = writeln!(text, "{name}{args}:");
 			let aliases: Vec<&str> = command
@@ -1337,7 +1344,7 @@ impl Run<'_> {
 				let _ = writeln!(text, "  aliases: {}", aliases.join(", "));
 			}
 			let _ = writeln!(text, "  {desc}{shells}");
-		}
+		});
 		if show_private {
 			text.push_str("* = private commands\n");
 		}
@@ -1388,7 +1395,7 @@ impl Run<'_> {
 		// The files `require_allowed` found unapproved are approved with it.
 		let rc_dir = dirname(&rc.path);
 		let approved_dir = join(&cfg.allowed_required_dir(), &path_hash(&self.abs(&rc.path)));
-		for relative in required.split(':') {
+		required.split(':').try_for_each(|relative| -> Outcome {
 			let hash = self.file_hash(&join(&rc_dir, relative)).map_err(|err| {
 				if err.ends_with("no such file or directory") {
 					format!("required file does not exist: {relative}")
@@ -1399,7 +1406,8 @@ impl Run<'_> {
 			self.write_entry(&join(&approved_dir, &hash), relative)
 				.map_err(|err| format!("failed to write allowed-required file entry: {err}"))?;
 			self.print(&format!("direnv: allowing {relative}\n"));
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1438,9 +1446,9 @@ impl Run<'_> {
 		// The directory as a shell that entered it would name it.
 		let dir = self.host.fs().canonicalize(&dir).map_or(dir, |real| lossy(&real));
 		let mut previous = self.revert()?;
-		for name in [DIRENV_DIFF, DIRENV_DIR, DIRENV_FILE, DIRENV_DUMP_FILE_PATH, DIRENV_WATCHES] {
+		IntoIterator::into_iter([DIRENV_DIFF, DIRENV_DIR, DIRENV_FILE, DIRENV_DUMP_FILE_PATH, DIRENV_WATCHES]).for_each(|name| {
 			previous.remove(name);
-		}
+		});
 		let env = match self.find_env_up(&dir, &cfg) {
 			Some(path) => {
 				let rc = self.rc_from_path(&path, &cfg)?;
@@ -1500,9 +1508,9 @@ impl Run<'_> {
 					self.log_status(&cfg, "unloading");
 				}
 				let mut env = previous.clone();
-				for name in [DIRENV_DIFF, DIRENV_DIR, DIRENV_FILE, DIRENV_DUMP_FILE_PATH, DIRENV_WATCHES] {
+				IntoIterator::into_iter([DIRENV_DIFF, DIRENV_DIR, DIRENV_FILE, DIRENV_DUMP_FILE_PATH, DIRENV_WATCHES]).for_each(|name| {
 					env.remove(name);
-				}
+				});
 				(env, Ok(()))
 			},
 			Some(path) => {
@@ -1551,7 +1559,7 @@ impl Run<'_> {
 		let dir = dirname(&rc.path);
 		let zone = shell_time_zone(self.host);
 		let _ = writeln!(text, "{label} RC path {}", rc.path);
-		for time in &rc.times.0 {
+		IntoIterator::into_iter(&rc.times.0).for_each(|time| {
 			let stamp = jiff::Timestamp::from_second(time.modtime)
 				.ok()
 				.map(|stamp| stamp.to_zoned(zone.clone()))
@@ -1568,7 +1576,7 @@ impl Run<'_> {
 					},
 				);
 			let _ = writeln!(text, "{label} watch: {:?} - {stamp}", relative_to(&dir, &time.path));
-		}
+		});
 		let _ = writeln!(text, "{label} RC allowed {}", rc.allowed as u8);
 		let _ = writeln!(text, "{label} RC allowPath {}", rc.allow_path);
 	}
@@ -1654,48 +1662,49 @@ impl Run<'_> {
 		let allow_dir = cfg.allow_dir();
 		// The allowed files that still exist unchanged, by deny-list name.
 		let mut valid: BTreeMap<String, String> = BTreeMap::new();
-		for hash in names(&allow_dir).map_err(|err| path_error("open", &allow_dir, &err))? {
+		names(&allow_dir).map_err(|err| path_error("open", &allow_dir, &err))?.into_iter().try_for_each(|hash| -> Outcome {
 			let entry = join(&allow_dir, &hash);
 			let meta = fs.metadata(&entry).map_err(|err| path_error("stat", &entry, &err))?;
 			if meta.is_dir() {
-				continue;
+				return Ok(());
 			}
 			let rc_path = fs.read_to_string(&entry).map_err(|err| path_error("open", &entry, &err))?;
 			let rc_path = rc_path.trim();
 			// Entries of old releases name no file.
 			if rc_path.is_empty() {
-				continue;
+				return Ok(());
 			}
 			if self.is_regular(rc_path) && self.file_hash(rc_path)? == hash {
 				valid.insert(path_hash(&self.abs(rc_path)), rc_path.to_owned());
 			} else {
 				let _ = fs.remove_file(&entry);
 			}
-		}
+			Ok(())
+		})?;
 		let required_dir = cfg.allowed_required_dir();
 		let approved = match names(&required_dir) {
 			Ok(approved) => approved,
 			Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
 			Err(err) => return Err(path_error("open", &required_dir, &err)),
 		};
-		for rc_hash in approved {
+		IntoIterator::into_iter(approved).for_each(|rc_hash| {
 			let dir = join(&required_dir, &rc_hash);
 			let Some(rc_path) = valid.get(&rc_hash) else {
 				let _ = fs.remove_dir_all(&dir);
-				continue;
+				return;
 			};
 			let rc_dir = dirname(rc_path);
-			for hash in names(&dir).unwrap_or_default() {
+			IntoIterator::into_iter(names(&dir).unwrap_or_default()).for_each(|hash| {
 				let entry = join(&dir, &hash);
 				let Ok(relative) = fs.read_to_string(&entry) else {
-					continue;
+					return;
 				};
 				let required = join(&rc_dir, relative.trim());
 				if !self.is_regular(&required) || self.file_hash(&required).ok().as_ref() != Some(&hash) {
 					let _ = fs.remove_file(&entry);
 				}
-			}
-		}
+			});
+		});
 		Ok(())
 	}
 
@@ -1791,12 +1800,15 @@ impl Run<'_> {
 		let mut digest = Sha256::new();
 		let mut file = std::fs::File::open(body.path()).map_err(io_failed)?;
 		let mut chunk = [0u8; 64 * 1024];
-		loop {
-			match file.read(&mut chunk).map_err(io_failed)? {
-				0 => break,
-				read => digest.update(&chunk[..read]),
-			}
-		}
+		omp_continuum::try_unfold(|| -> Outcome<std::ops::ControlFlow<()>> {
+			Ok(match file.read(&mut chunk).map_err(io_failed)? {
+				0 => std::ops::ControlFlow::Break(()),
+				read => {
+					digest.update(&chunk[..read]);
+					std::ops::ControlFlow::Continue(())
+				},
+			})
+		})?;
 		let digest = digest.finalize();
 		let calculated = format!(
 			"sha256-{}",
@@ -1943,9 +1955,7 @@ impl Run<'_> {
 		let shell =
 			Shell::detect(target).ok_or_else(|| format!("unknown target shell '{target}'"))?;
 		let mut times = FileTimes::from_env(&self.env)?;
-		for path in paths {
-			self.watch_path(&mut times, path)?;
-		}
+		paths.iter().try_for_each(|path| self.watch_path(&mut times, path).map(drop))?;
 		self.print_watches(shell, &times)
 	}
 
@@ -1965,9 +1975,10 @@ impl Run<'_> {
 				.map(|entry| entry.map(|entry| entry.file_name()))
 				.collect::<io::Result<_>>()?;
 			names.sort_unstable();
-			for name in names {
+			IntoIterator::into_iter(names).try_for_each(|name| -> io::Result<()> {
 				self.watch_tree(times, &lossy(&Path::new(path).join(name)))?;
-			}
+				Ok(())
+			})?;
 		}
 		Ok(())
 	}
@@ -1997,7 +2008,7 @@ impl Run<'_> {
 		self.host.stdin.read_to_string(&mut input).map_err(|err| os_error(&err))?;
 		// `MTIME PATH` lines; an unterminated last line is not one.
 		let lines = input.rfind('\n').map(|end| input[..end].split('\n'));
-		for (index, line) in lines.into_iter().flatten().enumerate() {
+		lines.into_iter().flatten().enumerate().try_for_each(|(index, line)| -> Outcome {
 			let number = index + 1;
 			let Some((mtime, path)) = line.split_once(' ') else {
 				return Err(format!("line {number}: expected to contain two elements"));
@@ -2006,17 +2017,18 @@ impl Run<'_> {
 				format!("line {number}: strconv.Atoi: parsing {mtime:?}: invalid syntax")
 			})?;
 			times.set(self.abs(path), mtime, true);
-		}
+			Ok(())
+		})?;
 		self.print_watches(shell, &times)
 	}
 
 	fn watch_print(&mut self, args: &[String]) -> Outcome {
 		let separator = if args.first().is_some_and(|arg| arg == "--null") { '\0' } else { '\n' };
 		let mut text = String::new();
-		for time in FileTimes::from_env(&self.env)?.0 {
+		IntoIterator::into_iter(FileTimes::from_env(&self.env)?.0).for_each(|time| {
 			text.push_str(&time.path);
 			text.push(separator);
-		}
+		});
 		self.print(&text);
 		Ok(())
 	}
@@ -2048,7 +2060,7 @@ impl Run<'_> {
 		let approved_dir = join(&cfg.allowed_required_dir(), &path_hash(&envrc));
 		let mut times = FileTimes::from_env(&self.env)?;
 		let mut missing: Vec<&str> = Vec::new();
-		for relative in paths {
+		let flow = omp_continuum::try_each(paths, |relative| -> Outcome<std::ops::ControlFlow<()>> {
 			let refusal = if Path::new(relative).is_absolute() {
 				Some("path must be relative")
 			} else if relative.contains("..") {
@@ -2059,7 +2071,7 @@ impl Run<'_> {
 			if let Some(refusal) = refusal {
 				let message = bash_escape(&format!("require_allowed: {refusal}: {relative}"));
 				self.print(&format!("log_error {message};\nexit 1;\n"));
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let path = join(&envrc_dir, relative);
 			let exists = self.watch_path(&mut times, &path)?;
@@ -2074,6 +2086,10 @@ impl Run<'_> {
 			if !approved {
 				missing.push(relative);
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if flow.is_break() {
+			return Ok(());
 		}
 		self.print_watches(shell, &times)?;
 		if missing.is_empty() {
@@ -2109,9 +2125,9 @@ impl Run<'_> {
 /// Lowercase hex of `bytes`.
 fn hex(bytes: &[u8]) -> String {
 	let mut text = String::with_capacity(bytes.len() * 2);
-	for byte in bytes {
+	IntoIterator::into_iter(bytes).for_each(|byte| {
 		let _ = write!(text, "{byte:02x}");
-	}
+	});
 	text
 }
 

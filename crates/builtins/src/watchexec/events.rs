@@ -163,16 +163,16 @@ impl Change {
 	pub(super) fn expand(path: &Path, flags: Flags, out: &mut Vec<Self>) {
 		let file_type = FileType::of(path, flags);
 		let mut push = |kind| out.push(Self { path: path.to_path_buf(), kind, file_type });
-		for (flag, kind) in Kind::OF_FLAG {
+		IntoIterator::into_iter(Kind::OF_FLAG).for_each(|(flag, kind)| {
 			if !flags.contains(flag) {
-				continue;
+				return;
 			}
 			push(match kind {
 				Kind::Rename if flags.contains(Flags::MOVED_FROM) => Kind::RenameFrom,
 				Kind::Rename if flags.contains(Flags::MOVED_TO) => Kind::RenameTo,
 				kind => kind,
 			});
-		}
+		});
 		if flags.contains(Flags::OVERFLOW) {
 			push(Kind::Other);
 		}
@@ -246,7 +246,7 @@ struct JsonString<'a>(&'a str);
 impl fmt::Display for JsonString<'_> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_char('"')?;
-		for c in self.0.chars() {
+		self.0.chars().try_for_each(|c| -> Result<(), std::fmt::Error> {
 			match c {
 				'"' => f.write_str("\\\"")?,
 				'\\' => f.write_str("\\\\")?,
@@ -256,7 +256,8 @@ impl fmt::Display for JsonString<'_> {
 				c if (c as u32) < 0x20 => write!(f, "\\u{:04x}", c as u32)?,
 				c => f.write_char(c)?,
 			}
-		}
+			Ok(())
+		})?;
 		f.write_char('"')
 	}
 }
@@ -265,14 +266,14 @@ impl fmt::Display for JsonString<'_> {
 pub(super) fn common_prefix<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
 	let mut paths = paths.into_iter();
 	let mut common: Vec<Component<'a>> = paths.next()?.components().collect();
-	for path in paths {
+	IntoIterator::into_iter(paths).for_each(|path| {
 		let shared = common
 			.iter()
 			.zip(path.components())
 			.take_while(|(a, b)| *a == b)
 			.count();
 		common.truncate(shared);
-	}
+	});
 	(!common.is_empty()).then(|| common.iter().collect())
 }
 
@@ -288,7 +289,7 @@ pub(super) fn environment(changes: &[Change]) -> Vec<(&'static str, String)> {
 	});
 	let common = common_prefix(trunks);
 	let mut groups: Vec<(&'static str, BTreeSet<&Path>)> = Vec::new();
-	for change in changes {
+	IntoIterator::into_iter(changes).for_each(|change| {
 		let below = common
 			.as_deref()
 			.and_then(|common| change.path.strip_prefix(common).ok())
@@ -300,7 +301,7 @@ pub(super) fn environment(changes: &[Change]) -> Vec<(&'static str, String)> {
 			},
 			None => groups.push((variable, BTreeSet::from([below]))),
 		}
-	}
+	});
 	let separator = if cfg!(windows) { ";" } else { ":" };
 	let mut variables: Vec<(&'static str, String)> = groups
 		.into_iter()

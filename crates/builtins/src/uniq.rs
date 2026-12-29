@@ -103,9 +103,9 @@ impl UniqState {
 		let mut next_buf = Vec::with_capacity(1024);
 		let mut next_meta = LineMeta::default();
 
-		loop {
+		omp_continuum::try_unfold(|| -> PortResult<std::ops::ControlFlow<_>> {
 			if !Self::read_line(&mut reader, &mut next_buf, line_terminator)? {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 
 			self.build_meta(&next_buf, &mut next_meta);
@@ -128,7 +128,8 @@ impl UniqState {
 				group_count = 1;
 			}
 			next_buf.clear();
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		if (group_count == 1 && !self.repeats_only) || (group_count > 1 && !self.uniques_only) {
 			self.write_line(writer, &current_buf, group_count, first_line_printed)?;
@@ -179,19 +180,30 @@ impl UniqState {
 	fn skip_fields_offset(&self, line: &[u8]) -> usize {
 		if let Some(skip_fields) = self.skip_fields {
 			let mut idx = 0;
-			for _ in 0..skip_fields {
-				while idx < line.len() && line[idx].is_ascii_whitespace() {
+			if let std::ops::ControlFlow::Break(value) = (0..skip_fields).try_for_each(|_| {
+				omp_continuum::unfold(|| {
+					if !(idx < line.len() && line[idx].is_ascii_whitespace()) {
+						return Some(());
+					}
 					idx += 1;
-				}
+					None
+				});
 				if idx >= line.len() {
-					return line.len();
+					return std::ops::ControlFlow::Break(line.len());
 				}
-				while idx < line.len() && !line[idx].is_ascii_whitespace() {
+				omp_continuum::unfold(|| {
+					if !(idx < line.len() && !line[idx].is_ascii_whitespace()) {
+						return Some(());
+					}
 					idx += 1;
-				}
+					None
+				});
 				if idx >= line.len() {
-					return line.len();
+					return std::ops::ControlFlow::Break(line.len());
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			idx
 		} else {
@@ -225,10 +237,13 @@ impl UniqState {
 	}
 
 	fn char_prefix_len(text: &str, limit: usize) -> usize {
-		for (count, (idx, _)) in text.char_indices().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = text.char_indices().enumerate().try_for_each(|(count, (idx, _))| {
 			if count == limit {
-				return idx;
+				return std::ops::ControlFlow::Break(idx);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		text.len()
 	}
@@ -566,7 +581,7 @@ fn handle_extract_obs_skip_chars(
 	let mut obs_extracted: Vec<char> = vec![];
 	let mut slice_chars = slice.chars();
 	slice_chars.next(); // drop leading '+' character
-	for c in slice_chars {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(slice_chars).try_for_each(|c| {
 		if c.is_ascii_digit() {
 			obs_extracted.push(c);
 		} else {
@@ -575,8 +590,11 @@ fn handle_extract_obs_skip_chars(
 			// etc) set skip_chars_old to None and return whole slice back.
 			// It will be parsed by clap and panic with appropriate error message
 			*skip_chars_old = None;
-			return Some(OsString::from(slice));
+			return std::ops::ControlFlow::Break(Some(OsString::from(slice)));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if obs_extracted.is_empty() {
 		// no obsolete value found/extracted
@@ -626,17 +644,17 @@ fn long_arg(arg: &str) -> Option<(&str, Option<&str>)> {
 fn option_present(args: &[OsString], short: char, long: &str) -> bool {
 	let long = long.trim_start_matches('-');
 	let mut option_value_follows = false;
-	for arg in args.iter().skip(1).filter_map(|arg| arg.to_str()) {
+	if let std::ops::ControlFlow::Break(Some(value)) = args.iter().skip(1).filter_map(|arg| arg.to_str()).try_for_each(|arg| {
 		if option_value_follows {
 			option_value_follows = false;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if arg == "--" {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if let Some((name, value)) = long_arg(arg) {
 			if inferred_long_is(name, long) {
-				return true;
+				return std::ops::ControlFlow::Break(Some(true));
 			}
 			if value.is_none()
 				&& ["skip-fields", "skip-chars", "check-chars"]
@@ -645,19 +663,25 @@ fn option_present(args: &[OsString], short: char, long: &str) -> bool {
 			{
 				option_value_follows = true;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if let Some(shorts) = arg.strip_prefix('-') {
-			for option in shorts.chars() {
+			if let std::ops::ControlFlow::Break(Some(value)) = shorts.chars().try_for_each(|option| {
 				if option == short {
-					return true;
+					return std::ops::ControlFlow::Break(Some(true));
 				}
 				if matches!(option, 'f' | 's' | 'w') {
 					option_value_follows = true;
-					break;
+					return std::ops::ControlFlow::Break(None);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(Some(value));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -668,37 +692,37 @@ fn validate_special_clap_errors(args: &[OsString]) -> Result<(), String> {
 	let mut has_conflict = false;
 	let mut option_value_follows = false;
 
-	for arg in args.iter().skip(1).filter_map(|arg| arg.to_str()) {
+	if let std::ops::ControlFlow::Break(Some(value)) = args.iter().skip(1).filter_map(|arg| arg.to_str()).try_for_each(|arg| {
 		if option_value_follows {
 			option_value_follows = false;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if arg == "--" {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if let Some((name, value)) = long_arg(arg) {
 			if inferred_long_is(name, "group") {
 				has_group = true;
 				if value == Some("badoption") {
-					return Err(format!(
+					return std::ops::ControlFlow::Break(Some(Err(format!(
 						"invalid argument 'badoption' for '--group'\nValid arguments are:\n  - \
 						 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\n{footer}"
-					));
+					))));
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if inferred_long_is(name, "all-repeated") && value == Some("badoption") {
-				return Err(format!(
+				return std::ops::ControlFlow::Break(Some(Err(format!(
 					"invalid argument 'badoption' for '--all-repeated'\nValid arguments are:\n  - \
 					 'none'\n  - 'prepend'\n  - 'separate'\n{footer}"
-				));
+				))));
 			}
 			if ["count", "repeated", "all-repeated", "unique"]
 				.iter()
 				.any(|option| inferred_long_is(name, option))
 			{
 				has_conflict = true;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if value.is_none()
 				&& ["skip-fields", "skip-chars", "check-chars"]
@@ -707,20 +731,27 @@ fn validate_special_clap_errors(args: &[OsString]) -> Result<(), String> {
 			{
 				option_value_follows = true;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if let Some(shorts) = arg.strip_prefix('-') {
 			let mut chars = shorts.chars();
-			while let Some(option) = chars.next() {
+			omp_continuum::unfold(|| match chars.next() {
+				Some(option) => {
 				if matches!(option, 'c' | 'd' | 'D' | 'u') {
 					has_conflict = true;
 				}
 				if matches!(option, 'f' | 's' | 'w') {
 					option_value_follows = chars.as_str().is_empty();
-					break;
+					return Some(());
 				}
+				None
 			}
+				_ => Some(()),
+			});
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if has_group && has_conflict {

@@ -219,14 +219,14 @@ impl Resolver {
 		if args.len() > self.locals[callee].len() {
 			return Err(err(pos, format!("{name:?} called with more arguments than declared")));
 		}
-		for (i, arg) in args.iter().enumerate() {
+		args.iter().enumerate().try_for_each(|(i, arg)| -> RResult<()> {
 			let (param, param_type) = self.locals[callee][i].clone();
 			let Expr::Var(var) = arg else {
 				if param_type == Type::Array {
 					return Err(err(pos, format!("can't pass scalar as array param {param:?} of {name:?}")));
 				}
 				self.expr(func, arg)?;
-				continue;
+				return Ok(());
 			};
 			let (_, var_type) = self.lookup(func, &var.name);
 			match (var_type, param_type) {
@@ -243,18 +243,21 @@ impl Resolver {
 				},
 				_ => self.record(func, &var.name, Type::Unknown, var.pos)?,
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
 	fn walk(&mut self, prog: &Program) -> RResult<()> {
-		for (index, function) in prog.functions.iter().enumerate() {
+		prog.functions.iter().enumerate().try_for_each(|(index, function)| -> RResult<()> {
 			self.stmts(Some(index), &function.body)?;
-		}
-		for stmts in &prog.begin {
+			Ok(())
+		})?;
+		IntoIterator::into_iter(&prog.begin).try_for_each(|stmts| -> RResult<()> {
 			self.stmts(None, stmts)?;
-		}
-		for action in &prog.actions {
+			Ok(())
+		})?;
+		IntoIterator::into_iter(&prog.actions).try_for_each(|action| -> RResult<()> {
 			match &action.pattern {
 				super::ast::Pattern::All => {},
 				super::ast::Pattern::Expr(e) => self.expr(None, e)?,
@@ -266,10 +269,12 @@ impl Resolver {
 			if let Some(body) = &action.body {
 				self.stmts(None, body)?;
 			}
-		}
-		for stmts in &prog.end {
+			Ok(())
+		})?;
+		IntoIterator::into_iter(&prog.end).try_for_each(|stmts| -> RResult<()> {
 			self.stmts(None, stmts)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 }
@@ -311,9 +316,9 @@ impl Assigner<'_> {
 	}
 
 	fn stmts(&self, func: Option<usize>, stmts: &mut [Stmt]) {
-		for stmt in stmts {
+		IntoIterator::into_iter(stmts).for_each(|stmt| {
 			self.stmt(func, stmt);
-		}
+		});
 	}
 
 	fn stmt(&self, func: Option<usize>, stmt: &mut Stmt) {
@@ -368,9 +373,9 @@ impl Assigner<'_> {
 	}
 
 	fn exprs(&self, func: Option<usize>, exprs: &mut [Expr]) {
-		for expr in exprs {
+		IntoIterator::into_iter(exprs).for_each(|expr| {
 			self.expr(func, expr);
-		}
+		});
 	}
 
 	fn expr(&self, func: Option<usize>, expr: &mut Expr) {
@@ -420,7 +425,7 @@ impl Assigner<'_> {
 			},
 			Expr::UserCall { name, func: callee, args, .. } => {
 				*callee = self.funcs.get(name).copied().unwrap_or(usize::MAX);
-				for (i, arg) in args.iter_mut().enumerate() {
+				args.iter_mut().enumerate().for_each(|(i, arg)| {
 					let is_array_param =
 						matches!(self.params.get(*callee).and_then(|p| p.get(i)), Some((_, Param::Array(_))));
 					match arg {
@@ -434,7 +439,7 @@ impl Assigner<'_> {
 						},
 						_ => self.expr(func, arg),
 					}
-				}
+				});
 			},
 			Expr::Getline { target, from, .. } => {
 				if let Some(target) = target {
@@ -452,13 +457,16 @@ impl Assigner<'_> {
 /// Resolves every variable in `prog` and fills in its slot tables.
 pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 	let mut funcs = HashMap::new();
-	for (index, function) in prog.functions.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = prog.functions.iter().enumerate().try_for_each(|(index, function)| {
 		if funcs.insert(Rc::clone(&function.name), index).is_some() {
-			return Err(err(function.pos, format!("function {:?} already defined", function.name)));
+			return std::ops::ControlFlow::Break(Err(err(function.pos, format!("function {:?} already defined", function.name))));
 		}
 		if Special::lookup(&function.name).is_some() {
-			return Err(err(function.pos, format!("can't use special variable {:?} as a function", function.name)));
+			return std::ops::ControlFlow::Break(Err(err(function.pos, format!("can't use special variable {:?} as a function", function.name))));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let mut resolver = Resolver {
 		globals:  HashMap::new(),
@@ -476,23 +484,27 @@ pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 	resolver.record(None, &Rc::from("ENVIRON"), Type::Array, start)?;
 
 	let mut iterations = 0;
-	loop {
+	match omp_continuum::try_unfold(|| -> RResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let before = resolver.updates;
 		resolver.walk(prog)?;
 		if resolver.updates == before {
-			break;
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		iterations += 1;
 		if iterations > 100 {
-			return Err(err(start, "too many iterations trying to resolve variable types"));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(()) => return Err(err(start, "too many iterations trying to resolve variable types")),
+	};
 
 	let mut names: Vec<(Rc<str>, Type)> = resolver.globals.iter().map(|(n, t)| (Rc::clone(n), *t)).collect();
 	names.sort_by(|a, b| a.0.cmp(&b.0));
 	let mut global_scalars = HashMap::new();
 	let mut global_arrays = HashMap::new();
-	for (name, typ) in names {
+	IntoIterator::into_iter(names).for_each(|(name, typ)| {
 		if typ == Type::Array {
 			global_arrays.insert(Rc::clone(&name), prog.arrays.len());
 			prog.arrays.push(name);
@@ -500,7 +512,7 @@ pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 			global_scalars.insert(Rc::clone(&name), prog.scalars.len());
 			prog.scalars.push(name);
 		}
-	}
+	});
 	let params: Vec<Vec<(Rc<str>, Param)>> = resolver
 		.locals
 		.iter()
@@ -521,18 +533,18 @@ pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 				.collect()
 		})
 		.collect();
-	for (function, params) in prog.functions.iter_mut().zip(&params) {
+	prog.functions.iter_mut().zip(&params).for_each(|(function, params)| {
 		function.kinds = params.iter().map(|(_, kind)| *kind).collect();
-	}
+	});
 
 	let assigner = Assigner { global_scalars, global_arrays, params, funcs: &resolver.funcs };
-	for (index, function) in prog.functions.iter_mut().enumerate() {
+	prog.functions.iter_mut().enumerate().for_each(|(index, function)| {
 		assigner.stmts(Some(index), &mut function.body);
-	}
-	for stmts in &mut prog.begin {
+	});
+	IntoIterator::into_iter(&mut prog.begin).for_each(|stmts| {
 		assigner.stmts(None, stmts);
-	}
-	for action in &mut prog.actions {
+	});
+	IntoIterator::into_iter(&mut prog.actions).for_each(|action| {
 		match &mut action.pattern {
 			super::ast::Pattern::All => {},
 			super::ast::Pattern::Expr(e) => assigner.expr(None, e),
@@ -544,9 +556,9 @@ pub(super) fn resolve(prog: &mut Program) -> RResult<()> {
 		if let Some(body) = &mut action.body {
 			assigner.stmts(None, body);
 		}
-	}
-	for stmts in &mut prog.end {
+	});
+	IntoIterator::into_iter(&mut prog.end).for_each(|stmts| {
 		assigner.stmts(None, stmts);
-	}
+	});
 	Ok(())
 }

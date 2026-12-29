@@ -298,11 +298,15 @@ impl NumberFormat {
 /// Writes `count` bytes of `source`'s fill character in bounded chunks: GNU
 /// accepts widths up to `INT_MAX`, which must not become one allocation.
 fn fill(out: &mut impl Write, source: &[u8; 64], mut count: usize) -> io::Result<()> {
-	while count > 0 {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		if !(count > 0) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let chunk = count.min(source.len());
 		out.write_all(&source[..chunk])?;
 		count -= chunk;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 
@@ -459,15 +463,18 @@ impl Settings {
 		given.sort_unstable();
 
 		let mut diagnostics = Vec::new();
-		for (_, id) in given {
+		if let std::ops::ControlFlow::Break(()) = IntoIterator::into_iter(given).try_for_each(|(_, id)| {
 			match settings.apply(matches, id) {
 				Ok(()) => {},
 				Err(Invalid::Usage(message)) => diagnostics.push(message),
 				Err(Invalid::Fatal(message)) => {
 					diagnostics.push(message);
-					return Err(diagnostics.join("\nnl: "));
+					return std::ops::ControlFlow::Break(());
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Err(diagnostics.join("\nnl: "));
 		}
 		if diagnostics.is_empty() {
 			Ok(settings)
@@ -598,13 +605,13 @@ impl<'s> Numberer<'s> {
 		cancel: &AtomicBool,
 	) -> Result<(), Stop> {
 		let settings = self.settings;
-		loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(Stop::Cancelled);
+				return Ok(std::ops::ControlFlow::Break(Err(Stop::Cancelled)));
 			}
 			self.line.clear();
 			if input.read_until(b'\n', &mut self.line).map_err(Stop::read)? == 0 {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			// Like GNU, complete a final line that lacks its newline.
 			if self.line.last() != Some(&b'\n') {
@@ -618,12 +625,12 @@ impl<'s> Numberer<'s> {
 					self.next = Some(settings.start);
 				}
 				out.write_all(b"\n").map_err(Stop::write)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if self.style.numbers(text, settings.join_blank, &mut self.blank_run)? {
 				let Some(number) = self.next else {
-					return Err(Stop::Fatal("line number overflow".to_owned()));
+					return Ok(std::ops::ControlFlow::Break(Err(Stop::Fatal("line number overflow".to_owned()))));
 				};
 				settings
 					.format
@@ -635,7 +642,8 @@ impl<'s> Numberer<'s> {
 				fill(out, &SPACES, settings.width + settings.separator.len()).map_err(Stop::write)?;
 			}
 			out.write_all(&self.line).map_err(Stop::write)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -645,7 +653,7 @@ fn number_files(host: &mut Host, settings: &Settings, files: &[&OsString]) -> i3
 	let cancel = host.cancel_flag();
 	let mut out = host.stdout_writer();
 	let mut numberer = Numberer::new(settings);
-	for &file in files {
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(files).try_for_each(|&file| {
 		let result = if file == "-" {
 			numberer.number(&mut BufReader::new(&mut host.stdin), &mut out, &cancel)
 		} else {
@@ -656,16 +664,19 @@ fn number_files(host: &mut Host, settings: &Settings, files: &[&OsString]) -> i3
 		};
 		match result {
 			Ok(()) => {},
-			Err(Stop::Cancelled) => break,
+			Err(Stop::Cancelled) => return std::ops::ControlFlow::Break(None),
 			Err(Stop::Read(error)) => {
 				host.error(format_args!("{}: {}", file.maybe_quote(), strip_errno(&error)), 1);
 			},
 			Err(Stop::Fatal(message)) => {
 				let _ = out.flush();
 				host.error(message, 1);
-				return 1;
+				return std::ops::ControlFlow::Break(Some(1));
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if let Err(error) = out.flush() {
 		host.error(format_args!("write error: {}", strip_errno(&error)), 1);

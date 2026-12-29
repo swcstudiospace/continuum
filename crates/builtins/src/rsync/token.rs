@@ -192,16 +192,16 @@ impl SkipCompress {
 		let mut suffixes = HashSet::new();
 		match spec {
 			None => {
-				for word in DEFAULT_SKIP_SUFFIXES.split(' ') {
+				DEFAULT_SKIP_SUFFIXES.split(' ').for_each(|word| {
 					suffixes.insert(word.as_bytes().into());
-				}
+				});
 			},
 			Some(spec) => {
-				for token in spec.as_bytes().split(|&b| b == b'/').filter(|t| !t.is_empty()) {
+				spec.as_bytes().split(|&b| b == b'/').filter(|t| !t.is_empty()).for_each(|token| {
 					let mut token = token.to_ascii_lowercase();
 					token.truncate(MAX_SUFFIX_LEN);
 					expand_suffix(token[0], &token[1..], &mut Vec::new(), &mut suffixes);
-				}
+				});
 			},
 		}
 		Self { suffixes }
@@ -231,9 +231,9 @@ fn expand_suffix(ltr: u8, rest: &[u8], prefix: &mut Vec<u8>, out: &mut HashSet<B
 		&& close != 1
 	{
 		let after = &rest[close + 1..];
-		for &member in &rest[..close] {
+		IntoIterator::into_iter(&rest[..close]).for_each(|&member| {
 			expand_suffix(member, after, prefix, out);
-		}
+		});
 		return;
 	}
 	prefix.push(ltr);
@@ -429,7 +429,10 @@ impl TokenEncoder {
 		} else if token != DATA_ONLY && self.kind == Compress::Zlib {
 			let mut offset = 0;
 			let mut left = matched.len();
-			while left > 0 {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if !(left > 0) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let n = left.min(MAX_STORED_LEN);
 				let piece = &matched[offset..offset + n];
 				deflate.set_dictionary(piece).map_err(|e| {
@@ -439,7 +442,8 @@ impl TokenEncoder {
 				if self.proto_version >= 31 {
 					offset += n;
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		Ok(())
 	}
@@ -465,7 +469,7 @@ impl TokenEncoder {
 			let flush = token != DATA_ONLY;
 			let directive = if flush { ZSTD_EndDirective::ZSTD_e_flush } else { ZSTD_EndDirective::ZSTD_e_continue };
 			let mut input = InBuffer::around(data);
-			loop {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let (left, produced) = {
 					let mut out = OutBuffer::around(&mut self.obuf[2..2 + MAX_DATA_COUNT]);
 					let left = cctx
@@ -478,9 +482,10 @@ impl TokenEncoder {
 					write_frame(w, &mut self.obuf, produced)?;
 				}
 				if finished {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			self.flush_pending = token == DATA_ONLY;
 		}
 		if token == END_TOKEN {
@@ -498,19 +503,24 @@ impl TokenEncoder {
 		// Every frame is an independent LZ4 block. Unlike upstream, an empty
 		// frame is never sent: upstream receivers would take it for end-of-file.
 		let mut rest = data;
-		while !rest.is_empty() {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(!rest.is_empty()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let mut take = rest.len().min(MAX_DATA_COUNT);
-			loop {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let out_len = lz4_flex::block::compress_into(&rest[..take], &mut self.obuf[2..2 + cap])
 					.map_err(|e| encode_error(format!("compress returned 0: {e}")))?;
 				if out_len <= MAX_DATA_COUNT {
 					write_frame(w, &mut self.obuf, out_len)?;
 					rest = &rest[take..];
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				take /= 2;
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if token == END_TOKEN {
 			w.write_u8(END_FLAG)?;
 		}
@@ -520,10 +530,11 @@ impl TokenEncoder {
 
 /// Uncompressed tokens: literal pieces of at most CHUNK_SIZE, then the token.
 fn simple_send(w: &mut dyn io::Write, token: i64, data: &[u8]) -> io::Result<()> {
-	for piece in data.chunks(consts::CHUNK_SIZE) {
+	data.chunks(consts::CHUNK_SIZE).try_for_each(|piece| -> io::Result<()> {
 		w.write_int(piece.len() as i32)?;
 		w.write_all(piece)?;
-	}
+		Ok(())
+	})?;
 	if token != DATA_ONLY {
 		w.write_int((-(token + 1)) as i32)?;
 	}
@@ -552,7 +563,7 @@ fn deflate_frames(
 	let mut filled = 0usize;
 	let mut room = 0usize;
 	let mut mode = FlushCompress::None;
-	loop {
+	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if avail.is_empty() && !rest.is_empty() {
 			let n = rest.len().min(consts::CHUNK_SIZE);
 			(avail, rest) = rest.split_at(n);
@@ -574,7 +585,7 @@ fn deflate_frames(
 			.compress(avail, &mut obuf[2 + filled..2 + filled + room], mode)
 			.map_err(|e| encode_error(format!("deflate returned -2: {e}")))?;
 		if status == Status::StreamEnd {
-			return Err(encode_error("deflate returned 1".into()));
+			return Ok(std::ops::ControlFlow::Break(Err(encode_error("deflate returned 1".into()))));
 		}
 		let consumed = (deflate.total_in() - in_before) as usize;
 		let produced = (deflate.total_out() - out_before) as usize;
@@ -589,12 +600,13 @@ fn deflate_frames(
 			}
 		}
 		if all_given && room != 0 {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		if consumed == 0 && produced == 0 {
-			return Err(encode_error("deflate returned -5".into()));
+			return Ok(std::ops::ControlFlow::Break(Err(encode_error("deflate returned -5".into()))));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Decoder state (upstream recv_state).
@@ -796,7 +808,7 @@ impl TokenDecoder {
 	}
 
 	fn inflate_step(&mut self, r: &mut dyn io::Read) -> Result<Step, RsyncError> {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					if self.inflate.is_some() {
@@ -811,11 +823,11 @@ impl TokenDecoder {
 					let flag = self.read_flag(r)?;
 					if flag & 0xc0 == DEFLATED_DATA {
 						self.read_frame(r, flag)?;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if self.state == RecvState::Inflated {
 						let out = avail_out_size(consts::CHUNK_SIZE);
-						let Self { inflate, data, .. } = self;
+						let Self { inflate, data, .. } = &mut *self;
 						let Some(inflate) = inflate.as_mut() else { return Err(invalid_token()) };
 						let before = inflate.total_out();
 						let result = inflate.decompress(&[], &mut data[..out], FlushDecompress::Sync);
@@ -829,7 +841,7 @@ impl TokenDecoder {
 						}
 						if n != 0 && code != -5 {
 							self.saved_flag = Some(flag);
-							return Ok(Step::Data(n));
+							return Ok(std::ops::ControlFlow::Break(Step::Data(n)));
 						}
 						// The sender trimmed the sync flush's empty stored block;
 						// supply it, which must complete without output.
@@ -845,13 +857,13 @@ impl TokenDecoder {
 					}
 					if flag == END_FLAG {
 						self.state = RecvState::Init;
-						return Ok(Step::End);
+						return Ok(std::ops::ControlFlow::Break(Step::End));
 					}
-					return self.token_num(r, flag);
+					return self.token_num(r, flag).map(std::ops::ControlFlow::Break);
 				},
 				RecvState::Inflating => {
 					let out = avail_out_size(consts::CHUNK_SIZE);
-					let Self { inflate, data, cbuf, cpos, clen, state, .. } = self;
+					let Self { inflate, data, cbuf, cpos, clen, state, .. } = &mut *self;
 					let Some(inflate) = inflate.as_mut() else { return Err(invalid_token()) };
 					let (in_before, out_before) = (inflate.total_in(), inflate.total_out());
 					let result = inflate.decompress(&cbuf[*cpos..*clen], &mut data[..out], FlushDecompress::None);
@@ -865,12 +877,13 @@ impl TokenDecoder {
 						*state = RecvState::Inflated;
 					}
 					if n != 0 {
-						return Ok(Step::Data(n));
+						return Ok(std::ops::ControlFlow::Break(Step::Data(n)));
 					}
 				},
-				RecvState::Running => return self.run_step(),
+				RecvState::Running => return self.run_step().map(std::ops::ControlFlow::Break),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// Inflates `data` as stored blocks so it lands in the history window.
@@ -882,7 +895,10 @@ impl TokenDecoder {
 		let Some(inflate) = inflate.as_mut() else { return Err(invalid_token()) };
 		let mut offset = 0;
 		let mut left = data.len();
-		while left > 0 {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(left > 0) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let n = left.min(MAX_STORED_LEN);
 			let header = [0, n as u8, (n >> 8) as u8, !(n as u8), !((n >> 8) as u8)];
 			inflate_all(inflate, &header, &mut scratch[..out])?;
@@ -891,7 +907,8 @@ impl TokenDecoder {
 			if proto_version >= 31 {
 				offset += n;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -903,7 +920,7 @@ impl TokenDecoder {
 			self.zstd = Some(dctx);
 			self.data.resize(DCtx::out_size() * 2, 0);
 		}
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					self.state = RecvState::Idle;
@@ -913,16 +930,16 @@ impl TokenDecoder {
 					let flag = self.read_flag(r)?;
 					if flag & 0xc0 == DEFLATED_DATA {
 						self.read_frame(r, flag)?;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if flag == END_FLAG {
 						self.state = RecvState::Init;
-						return Ok(Step::End);
+						return Ok(std::ops::ControlFlow::Break(Step::End));
 					}
-					return self.token_num(r, flag);
+					return self.token_num(r, flag).map(std::ops::ControlFlow::Break);
 				},
 				RecvState::Inflating => {
-					let Self { zstd, data, cbuf, cpos, clen, state, .. } = self;
+					let Self { zstd, data, cbuf, cpos, clen, state, .. } = &mut *self;
 					let Some(dctx) = zstd.as_mut() else { return Err(invalid_token()) };
 					let out_size = data.len();
 					let mut input = InBuffer { src: &cbuf[..*clen], pos: *cpos };
@@ -940,12 +957,13 @@ impl TokenDecoder {
 						*state = RecvState::Idle;
 					}
 					if n != 0 {
-						return Ok(Step::Data(n));
+						return Ok(std::ops::ControlFlow::Break(Step::Data(n)));
 					}
 				},
-				RecvState::Running => return self.run_step(),
+				RecvState::Running => return self.run_step().map(std::ops::ControlFlow::Break),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	fn lz4_step(&mut self, r: &mut dyn io::Read) -> Result<Step, RsyncError> {
@@ -953,7 +971,7 @@ impl TokenDecoder {
 		if self.data.len() < size {
 			self.data.resize(size, 0);
 		}
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Step>, RsyncError> {
 			match self.state {
 				RecvState::Init => {
 					self.state = RecvState::Idle;
@@ -963,13 +981,13 @@ impl TokenDecoder {
 					let flag = self.read_flag(r)?;
 					if flag & 0xc0 == DEFLATED_DATA {
 						self.read_frame(r, flag)?;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if flag == END_FLAG {
 						self.state = RecvState::Init;
-						return Ok(Step::End);
+						return Ok(std::ops::ControlFlow::Break(Step::End));
 					}
-					return self.token_num(r, flag);
+					return self.token_num(r, flag).map(std::ops::ControlFlow::Break);
 				},
 				RecvState::Inflating => {
 					let n = lz4_flex::block::decompress_into(&self.cbuf[..self.clen], &mut self.data[..size])
@@ -977,35 +995,37 @@ impl TokenDecoder {
 					self.state = RecvState::Idle;
 					// An empty block is not end-of-file; skip it.
 					if n != 0 {
-						return Ok(Step::Data(n));
+						return Ok(std::ops::ControlFlow::Break(Step::Data(n)));
 					}
 				},
-				RecvState::Running => return self.run_step(),
+				RecvState::Running => return self.run_step().map(std::ops::ControlFlow::Break),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 }
 
 /// Inflates all of `input` (with sync flushes), discarding the output.
 fn inflate_all(inflate: &mut Decompress, input: &[u8], scratch: &mut [u8]) -> Result<(), RsyncError> {
 	let mut pos = 0;
-	loop {
+	return omp_continuum::unfold(|| {
 		let (in_before, out_before) = (inflate.total_in(), inflate.total_out());
 		let result = inflate.decompress(&input[pos..], scratch, FlushDecompress::Sync);
 		let code = zlib_code(&result);
 		if code != 0 && code != -5 {
-			return Err(decode_error(format!("inflate (token) returned {code}"), 724));
+			return Some(Err(decode_error(format!("inflate (token) returned {code}"), 724)));
 		}
 		let consumed = (inflate.total_in() - in_before) as usize;
 		let produced = (inflate.total_out() - out_before) as usize;
 		pos += consumed;
 		if pos == input.len() && produced < scratch.len() {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		if consumed == 0 && produced == 0 {
-			return Err(decode_error("inflate (token) returned -5".into(), 724));
+			return Some(Err(decode_error("inflate (token) returned -5".into(), 724)));
 		}
-	}
+		None
+	});
 }
 
 #[cfg(test)]

@@ -280,7 +280,7 @@ fn inner_gutter(
 	multi: &[(usize, LabelStyle, MultiSpan)],
 ) -> fmt::Result {
 	let mut iter = multi.iter().peekable();
-	for column in 0..num_multi {
+	(0..num_multi).try_for_each(|column| -> Result<(), std::fmt::Error> {
 		match iter.peek() {
 			Some((index, _, label)) if *index == column => {
 				match label {
@@ -291,7 +291,8 @@ fn inner_gutter(
 			},
 			Some(_) | None => inner_gutter_space(out)?,
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -335,7 +336,7 @@ fn render_snippet_start(
 
 /// Renders a note, wrapping continuation lines in the outer gutter.
 fn render_snippet_note(out: &mut String, outer_padding: usize, message: &str) -> fmt::Result {
-	for (index, line) in message.lines().enumerate() {
+	message.lines().enumerate().try_for_each(|(index, line)| -> Result<(), std::fmt::Error> {
 		outer_gutter(out, outer_padding)?;
 		if index == 0 {
 			write!(out, "{NOTE_BULLET}")?;
@@ -343,7 +344,8 @@ fn render_snippet_note(out: &mut String, outer_padding: usize, message: &str) ->
 			write!(out, " ")?;
 		}
 		writeln!(out, " {line}")?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -355,7 +357,7 @@ fn caret_pointers(
 	trailing: Option<usize>,
 	metrics: &[Metric],
 ) -> fmt::Result {
-	for m in metrics {
+	IntoIterator::into_iter(metrics).try_for_each(|m| -> Result<(), std::fmt::Error> {
 		let column = m.byte_index..(m.byte_index + m.len);
 		let style = hanging_labels(single, trailing)
 			.filter(|(_, range, _)| column.contains(&range.start))
@@ -369,11 +371,13 @@ fn caret_pointers(
 				None => 0..m.width,
 				Some(_) => 1..m.width,
 			};
-			for _ in spaces {
+			IntoIterator::into_iter(spaces).try_for_each(|_| -> Result<(), std::fmt::Error> {
 				write!(out, " ")?;
-			}
+				Ok(())
+			})?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -404,7 +408,7 @@ fn render_snippet_source(
 	outer_gutter_number(out, line_number, outer_padding)?;
 	border_left(out, false)?;
 	let mut iter = multi.iter().peekable();
-	for column in 0..num_multi {
+	(0..num_multi).try_for_each(|column| -> Result<(), std::fmt::Error> {
 		match iter.peek() {
 			Some((index, _, label)) if *index == column => {
 				match label {
@@ -416,18 +420,21 @@ fn render_snippet_source(
 			},
 			Some(_) | None => write!(out, "  ")?,
 		}
-	}
+		Ok(())
+	})?;
 	write!(out, " ")?;
-	for m in char_metrics(source) {
+	IntoIterator::into_iter(char_metrics(source)).try_for_each(|m| -> Result<(), std::fmt::Error> {
 		match m.ch {
 			'\t' => {
-				for _ in 0..m.width {
+				(0..m.width).try_for_each(|_| -> Result<(), std::fmt::Error> {
 					write!(out, " ")?;
-				}
+					Ok(())
+				})?;
 			},
 			_ => write!(out, "{}", m.ch)?,
 		}
-	}
+		Ok(())
+	})?;
 	writeln!(out)?;
 
 	// Single-line labels under the source line.
@@ -436,7 +443,7 @@ fn render_snippet_source(
 		let mut max_label_start = 0;
 		let mut max_label_end = 0;
 		let mut trailing = None;
-		for (index, (_, range, message)) in single.iter().enumerate() {
+		single.iter().enumerate().for_each(|(index, (_, range, message))| {
 			if !message.is_empty() {
 				num_messages += 1;
 			}
@@ -445,7 +452,7 @@ fn render_snippet_source(
 			if range.end == max_label_end {
 				trailing = if message.is_empty() { None } else { Some(index) };
 			}
-		}
+		});
 		if let Some(index) = trailing {
 			let range = &single[index].1;
 			let overlaps = single
@@ -470,7 +477,7 @@ fn render_snippet_source(
 			ch: '\0',
 			len: 1,
 		});
-		for m in &metrics {
+		IntoIterator::into_iter(&metrics).try_for_each(|m| -> Result<(), std::fmt::Error> {
 			let column = m.byte_index..(m.byte_index + m.len);
 			let style = single
 				.iter()
@@ -484,11 +491,13 @@ fn render_snippet_source(
 				None => None,
 			};
 			if let Some(ch) = caret {
-				for _ in 0..m.width {
+				(0..m.width).try_for_each(|_| -> Result<(), std::fmt::Error> {
 					write!(out, "{ch}")?;
-				}
+					Ok(())
+				})?;
 			}
-		}
+			Ok(())
+		})?;
 		if let Some(index) = trailing {
 			write!(out, " {}", single[index].2)?;
 		}
@@ -510,7 +519,7 @@ fn render_snippet_source(
 				.map(|(index, _)| index)
 				.filter(|index| trailing.is_none_or(|t| *index != t))
 				.collect();
-			for &index in hanging.iter().rev() {
+			hanging.iter().rev().try_for_each(|&index| -> Result<(), std::fmt::Error> {
 				let (_, range, message) = &single[index];
 				outer_gutter(out, outer_padding)?;
 				border_left(out, false)?;
@@ -520,15 +529,16 @@ fn render_snippet_source(
 				caret_pointers(out, max_label_start, single, trailing, &metrics[..cut])?;
 				write!(out, "{message}")?;
 				writeln!(out)?;
-			}
+				Ok(())
+			})?;
 		}
 	}
 
 	// Multi-line label carets.
-	for (multi_index, (_, label_style, label)) in multi.iter().enumerate() {
+	multi.iter().enumerate().try_for_each(|(multi_index, (_, label_style, label))| -> Result<(), std::fmt::Error> {
 		let (style, range, bottom_message) = match label {
-			MultiSpan::Left => continue,
-			MultiSpan::Top(start) if *start <= leading => continue,
+			MultiSpan::Left => return Ok(()),
+			MultiSpan::Top(start) if *start <= leading => return Ok(()),
 			MultiSpan::Top(range) => (*label_style, range, None),
 			MultiSpan::Bottom(range, message) => (*label_style, range, Some(message)),
 		};
@@ -537,7 +547,7 @@ fn render_snippet_source(
 		border_left(out, false)?;
 		let mut underline: Option<LabelStyle> = None;
 		let mut iter = multi.iter().enumerate().peekable();
-		for column in 0..num_multi {
+		(0..num_multi).try_for_each(|column| -> Result<(), std::fmt::Error> {
 			match iter.peek() {
 				Some((index, (label_index, style, label))) if *label_index == column => {
 					match label {
@@ -558,15 +568,18 @@ fn render_snippet_source(
 				},
 				Some(_) | None => inner_gutter_column(out, underline)?,
 			}
-		}
+			Ok(())
+		})?;
 
 		match bottom_message {
 			None => {
-				for m in char_metrics(source).iter().take_while(|m| m.byte_index < range + 1) {
-					for _ in 0..m.width {
+				IntoIterator::into_iter(char_metrics(source).iter().take_while(|m| m.byte_index < range + 1)).try_for_each(|m| -> Result<(), std::fmt::Error> {
+					(0..m.width).try_for_each(|_| -> Result<(), std::fmt::Error> {
 						write!(out, "{MULTI_TOP}")?;
-					}
-				}
+						Ok(())
+					})?;
+					Ok(())
+				})?;
 				let caret = match style {
 					LabelStyle::Primary => MULTI_PRIMARY_CARET,
 					LabelStyle::Secondary => MULTI_SECONDARY_CARET,
@@ -574,11 +587,13 @@ fn render_snippet_source(
 				writeln!(out, "{caret}")?;
 			},
 			Some(message) => {
-				for m in char_metrics(source).iter().take_while(|m| m.byte_index < *range) {
-					for _ in 0..m.width {
+				IntoIterator::into_iter(char_metrics(source).iter().take_while(|m| m.byte_index < *range)).try_for_each(|m| -> Result<(), std::fmt::Error> {
+					(0..m.width).try_for_each(|_| -> Result<(), std::fmt::Error> {
 						write!(out, "{MULTI_BOTTOM}")?;
-					}
-				}
+						Ok(())
+					})?;
+					Ok(())
+				})?;
 				let caret = match style {
 					LabelStyle::Primary => MULTI_PRIMARY_CARET,
 					LabelStyle::Secondary => MULTI_SECONDARY_CARET,
@@ -590,7 +605,8 @@ fn render_snippet_source(
 				writeln!(out)?;
 			},
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -603,7 +619,7 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 	let mut num_multi = 0usize;
 	let mut lines: BTreeMap<usize, LinePlan> = BTreeMap::new();
 
-	for label in report.labels {
+	IntoIterator::into_iter(report.labels).for_each(|label| {
 		let start_line_index = line_index(&starts, label.range.start);
 		let start_line_range = line_range(&starts, source, start_line_index).expect("start line exists");
 		let end_line_index = line_index(&starts, label.range.end);
@@ -634,7 +650,7 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 			start_line.multi.push((label_index, style, MultiSpan::Top(label_start)));
 			start_line.must_render = true;
 
-			for index in (start_line_index + 1)..end_line_index {
+			((start_line_index + 1)..end_line_index).for_each(|index| {
 				let range = line_range(&starts, source, index).expect("interior line exists");
 				let number = index + 1;
 				outer_padding = cmp::max(outer_padding, count_digits(number));
@@ -642,14 +658,14 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 				line.multi.push((label_index, style, MultiSpan::Left));
 				line.must_render |= index - start_line_index <= report.start_context_lines
 					|| end_line_index - index <= report.end_context_lines;
-			}
+			});
 
 			let label_end = label.range.end - end_line_range.start;
 			let end_line = get_or_insert(&mut lines, end_line_index, end_line_range, end_line_number);
 			end_line.multi.push((label_index, style, MultiSpan::Bottom(label_end, label.message.clone())));
 			end_line.must_render = true;
 		}
-	}
+	});
 
 	render_header(out, None, report.severity, report.code, report.message)?;
 
@@ -657,14 +673,14 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 		// The locus is the primary label with the earliest start, falling back
 		// to the earliest secondary label.
 		let (mut start, mut style) = (report.labels[0].range.start, label_style_of(&report.labels[0]));
-		for label in &report.labels[1..] {
+		IntoIterator::into_iter(&report.labels[1..]).for_each(|label| {
 			let label_style = label_style_of(label);
 			let (current, new) = (label_priority(style), label_priority(label_style));
 			if current < new || (current == new && start > label.range.start) {
 				start = label.range.start;
 				style = label_style;
 			}
-		}
+		});
 		let locus_line = line_index(&starts, start);
 		let locus_range = line_range(&starts, source, locus_line).expect("locus line exists");
 		let column = column_number(source, &locus_range, start) + 1;
@@ -672,7 +688,8 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 		render_snippet_empty(out, outer_padding, num_multi, &[])?;
 
 		let mut iter = lines.iter().filter(|(_, line)| line.must_render).peekable();
-		while let Some((index, line)) = iter.next() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, std::fmt::Error> { match iter.next() {
+			Some((index, line)) => {
 			let index = *index;
 			render_snippet_source(
 				out,
@@ -694,16 +711,20 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 					Some(_) | None => render_snippet_break(out, outer_padding, num_multi, &next_line.multi)?,
 				}
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 
 		if !report.notes.is_empty() {
 			render_snippet_empty(out, outer_padding, num_multi, &[])?;
 		}
 	}
 
-	for note in report.notes {
+	IntoIterator::into_iter(report.notes).try_for_each(|note| -> Result<(), std::fmt::Error> {
 		render_snippet_note(out, outer_padding, note)?;
-	}
+		Ok(())
+	})?;
 	writeln!(out)
 }
 
@@ -732,7 +753,7 @@ fn get_or_insert<'a>(
 fn render_short(out: &mut String, report: &Report<'_>, show_notes: bool) -> fmt::Result {
 	let starts = line_starts(report.source);
 	let mut encountered = 0;
-	for label in report.labels.iter().filter(|label| label.primary) {
+	report.labels.iter().filter(|label| label.primary).try_for_each(|label| -> Result<(), std::fmt::Error> {
 		encountered += 1;
 		let index = line_index(&starts, label.range.start);
 		let range = line_range(&starts, report.source, index).expect("label line exists");
@@ -744,14 +765,16 @@ fn render_short(out: &mut String, report: &Report<'_>, show_notes: bool) -> fmt:
 			report.code,
 			report.message,
 		)?;
-	}
+		Ok(())
+	})?;
 	if encountered == 0 {
 		render_header(out, None, report.severity, report.code, report.message)?;
 	}
 	if show_notes {
-		for note in report.notes {
+		IntoIterator::into_iter(report.notes).try_for_each(|note| -> Result<(), std::fmt::Error> {
 			render_snippet_note(out, 0, note)?;
-		}
+			Ok(())
+		})?;
 	}
 	Ok(())
 }

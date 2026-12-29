@@ -404,13 +404,13 @@ pub(crate) fn set_file_attrs_with(
 					return Ok(updated);
 				}
 			}
-			for (what, new, old) in [("uid", uid, cur.uid), ("gid", gid, cur.gid)] {
+			IntoIterator::into_iter([("uid", uid, cur.uid), ("gid", gid, cur.gid)]).for_each(|(what, new, old)| {
 				if new == Some(u32::MAX) && old != Some(u32::MAX) {
 					let head = format!("{what} 4294967295 (-1) is impossible to set on ");
 					let text = [head.as_bytes(), &full_fname(tree, rel), b"\n"].concat();
 					logger.rprintf(LogCode::ErrorXfer, &text);
 				}
-			}
+			});
 			if !opts.dry_run && cur.mode & (S_ISUID | S_ISGID) != 0 {
 				// chown clears setuid/setgid: see what is left before deciding on chmod.
 				let restat = if opts.keep_dirlinks && mode_is_dir(cur.mode) {
@@ -638,9 +638,13 @@ struct Scan<'a> {
 
 impl Scan<'_> {
 	fn number(&mut self, radix: u32) -> Option<u32> {
-		while self.buf.get(self.pos).is_some_and(u8::is_ascii_whitespace) {
+		omp_continuum::unfold(|| {
+			if !(self.buf.get(self.pos).is_some_and(u8::is_ascii_whitespace)) {
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 		let negative = match self.buf.get(self.pos) {
 			Some(b'-') => {
 				self.pos += 1;
@@ -654,10 +658,14 @@ impl Scan<'_> {
 		};
 		let start = self.pos;
 		let mut value = 0u32;
-		while let Some(digit) = self.buf.get(self.pos).and_then(|&b| char::from(b).to_digit(radix)) {
+		omp_continuum::unfold(|| match self.buf.get(self.pos).and_then(|&b| char::from(b).to_digit(radix)) {
+			Some(digit) => {
 			value = value.wrapping_mul(radix).wrapping_add(digit);
 			self.pos += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		if self.pos == start {
 			return None;
 		}

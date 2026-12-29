@@ -97,19 +97,22 @@ fn args_into_buffer<'a>(
 		#[cfg(target_os = "wasi")]
 		use std::os::wasi::ffi::OsStrExt;
 
-		for part in itertools::intersperse(strings.map(|argument| argument.as_bytes()), b" ") {
+		IntoIterator::into_iter(itertools::intersperse(strings.map(|argument| argument.as_bytes()), b" ")).for_each(|part| {
 			buffer.extend_from_slice(part);
-		}
+		});
 	}
 
 	// On Windows, we must hop through a String.
 	#[cfg(not(any(unix, target_os = "wasi")))]
 	{
-		for part in itertools::intersperse(strings.map(|argument| argument.to_str()), Some(" ")) {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(itertools::intersperse(strings.map(|argument| argument.to_str()), Some(" "))).try_for_each(|part| {
 			let Some(part) = part else {
-				return Err("arguments contain invalid UTF-8");
+				return std::ops::ControlFlow::Break(Err("arguments contain invalid UTF-8"));
 			};
 			buffer.extend_from_slice(part.as_bytes());
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
 
@@ -123,11 +126,15 @@ fn prepare_buffer(buffer: &mut Vec<u8>) {
 	debug_assert!(line_len > 0, "buffer is not empty since we have newline");
 	let target_size = line_len * (BUF_SIZE / line_len);
 
-	while buffer.len() < target_size {
+	omp_continuum::unfold(|| {
+		if !(buffer.len() < target_size) {
+			return Some(());
+		}
 		let to_copy = std::cmp::min(target_size - buffer.len(), buffer.len());
 		debug_assert_eq!(to_copy % line_len, 0);
 		buffer.extend_from_within(..to_copy);
-	}
+		None
+	});
 }
 
 /// Why the otherwise-infinite output loop stopped.
@@ -138,16 +145,17 @@ enum ExecStop {
 
 /// Writes one prepared batch at a time until output fails or the host is cancelled.
 fn exec(bytes: &[u8], host: &mut Host) -> ExecStop {
-	loop {
+	return omp_continuum::unfold(|| {
 		// Poll immediately before every batch write. This is the flush boundary of
 		// the batching fast path and keeps abort/timeout latency bounded by a batch.
 		if host.is_cancelled() {
-			return ExecStop::Cancelled;
+			return Some(ExecStop::Cancelled);
 		}
 		if let Err(error) = host.stdout.write_all(bytes) {
-			return ExecStop::Io(error);
+			return Some(ExecStop::Io(error));
 		}
-	}
+		None
+	});
 }
 
 #[cfg(test)]

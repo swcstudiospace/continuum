@@ -87,14 +87,12 @@ impl RecordReader {
 		}
 		let old = self.buf.len();
 		self.buf.resize(old + CHUNK, 0);
-		let read = loop {
-			match self.src.read(&mut self.buf[old..]) {
-				Ok(n) => break n,
-				Err(err) => {
-					self.buf.truncate(old);
-					return Err(err);
-				},
-			}
+		let read = match self.src.read(&mut self.buf[old..]) {
+			Ok(n) => n,
+			Err(err) => {
+				self.buf.truncate(old);
+				return Err(err);
+			},
 		};
 		self.buf.truncate(old + read);
 		if read == 0 {
@@ -118,78 +116,94 @@ impl RecordReader {
 		match sep {
 			RecordSep::Newline | RecordSep::Byte(_) => {
 				let byte = if let RecordSep::Byte(byte) = sep { *byte } else { b'\n' };
-				loop {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 					let data = &self.buf[self.start..];
 					if let Some(found) = memchr::memchr(byte, &data[self.scanned.min(data.len())..]) {
 						let len = self.scanned + found;
 						self.take(out, len, 1);
-						return Ok(true);
+						return Ok(std::ops::ControlFlow::Break(true));
 					}
 					self.scanned = data.len();
 					if !self.fill()? {
-						return Ok(self.take_rest(out, false));
+						return Ok(std::ops::ControlFlow::Break(self.take_rest(out, false)));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
 			},
 			RecordSep::Paragraph => {
-				loop {
-					while self.buf.get(self.start) == Some(&b'\n') {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+					omp_continuum::unfold(|| {
+						if !(self.buf.get(self.start) == Some(&b'\n')) {
+							return Some(());
+						}
 						self.start += 1;
-					}
+						None
+					});
 					if self.start < self.buf.len() || !self.fill()? {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				self.scanned = 0;
-				loop {
+				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 					let data = &self.buf[self.start..];
 					let mut found = None;
 					let mut i = self.scanned.saturating_sub(1);
-					while let Some(nl) = memchr::memchr(b'\n', &data[i..]) {
-						let at = i + nl;
-						if data.get(at + 1) == Some(&b'\n') {
-							found = Some(at);
-							break;
-						}
-						i = at + 1;
-					}
+					omp_continuum::unfold(|| match memchr::memchr(b'\n', &data[i..]) {
+						Some(nl) => {
+							let at = i + nl;
+							if data.get(at + 1) == Some(&b'\n') {
+								found = Some(at);
+								return Some(());
+							}
+							i = at + 1;
+							None
+						},
+						_ => Some(()),
+					});
 					if let Some(at) = found {
 						self.take(out, at, 2);
-						return Ok(true);
+						return Ok(std::ops::ControlFlow::Break(true));
 					}
 					self.scanned = data.len();
 					if !self.fill()? {
-						return Ok(self.take_rest(out, true));
+						return Ok(std::ops::ControlFlow::Break(self.take_rest(out, true)));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
 			},
-			RecordSep::Regex(regex) => loop {
+			RecordSep::Regex(regex) => omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 				let data = &self.buf[self.start..];
 				let mut from = 0;
 				let mut found = None;
-				while let Some((s, e)) = regex.find_at(data, from) {
-					if e > s {
-						found = Some((s, e));
-						break;
-					}
-					from = s + 1;
-					if from > data.len() {
-						break;
-					}
-				}
+				omp_continuum::unfold(|| match regex.find_at(data, from) {
+					Some((s, e)) => {
+						if e > s {
+							found = Some((s, e));
+							return Some(());
+						}
+						from = s + 1;
+						if from > data.len() {
+							return Some(());
+						}
+						None
+					},
+					_ => Some(()),
+				});
 				match found {
 					// A match touching the end of the buffer might grow.
 					Some((s, e)) if e < data.len() || self.eof => {
 						self.take(out, s, e - s);
-						return Ok(true);
+						return Ok(std::ops::ControlFlow::Break(true));
 					},
 					_ => {
 						if !self.fill()? && found.is_none() {
-							return Ok(self.take_rest(out, false));
+							return Ok(std::ops::ControlFlow::Break(self.take_rest(out, false)));
 						}
 					},
 				}
-			},
+				Ok(std::ops::ControlFlow::Continue(()))
+			}),
 		}
 	}
 

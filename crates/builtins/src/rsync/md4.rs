@@ -30,13 +30,17 @@ pub(super) fn md4(parts: &[&[u8]]) -> [u8; 16] {
 	let bit_length = (total as u64).wrapping_mul(8);
 
 	let mut message = Vec::with_capacity(total + 72);
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		message.extend_from_slice(part);
-	}
+	});
 	message.push(0x80);
-	while message.len() % 64 != 56 {
+	omp_continuum::unfold(|| {
+		if !(message.len() % 64 != 56) {
+			return Some(());
+		}
 		message.push(0);
-	}
+		None
+	});
 	message.extend_from_slice(&bit_length.to_le_bytes());
 
 	macro_rules! round {
@@ -49,11 +53,11 @@ pub(super) fn md4(parts: &[&[u8]]) -> [u8; 16] {
 		};
 	}
 
-	for chunk in message.chunks_exact(64) {
+	message.chunks_exact(64).for_each(|chunk| {
 		let mut x = [0u32; 16];
-		for (i, word) in x.iter_mut().enumerate() {
+		x.iter_mut().enumerate().for_each(|(i, word)| {
 			*word = u32::from_le_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
-		}
+		});
 
 		let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
 
@@ -115,7 +119,7 @@ pub(super) fn md4(parts: &[&[u8]]) -> [u8; 16] {
 		b0 = b0.wrapping_add(b);
 		c0 = c0.wrapping_add(c);
 		d0 = d0.wrapping_add(d);
-	}
+	});
 
 	let mut digest = [0u8; 16];
 	digest[0..4].copy_from_slice(&a0.to_le_bytes());

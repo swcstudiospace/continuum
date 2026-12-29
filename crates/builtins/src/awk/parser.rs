@@ -114,9 +114,13 @@ impl<'a> Parser<'a> {
 	}
 
 	fn optional_newlines(&mut self) -> PResult<()> {
-		while self.tok == Tok::Newline {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(self.tok == Tok::Newline) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.next()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -135,10 +139,13 @@ impl<'a> Parser<'a> {
 			arrays:    Vec::new(),
 		};
 		let mut needs_terminator = false;
-		while self.tok != Tok::Eof {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(self.tok != Tok::Eof) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			if needs_terminator {
 				if !self.matches(&[Tok::Newline, Tok::Semicolon]) {
-					return Err(self.error("expected ; or newline between items"));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.error("expected ; or newline between items")))));
 				}
 				self.next()?;
 				needs_terminator = false;
@@ -177,6 +184,9 @@ impl<'a> Parser<'a> {
 					self.in_action = false;
 				},
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		if let Some(&(_, pos)) = self.multis.iter().min_by_key(|(_, pos)| (pos.line, pos.col)) {
 			return Err(Self::error_at(pos, "unexpected comma-separated expression"));
@@ -199,13 +209,17 @@ impl<'a> Parser<'a> {
 		self.expect(Tok::LBrace)?;
 		self.optional_newlines()?;
 		let mut stmts = Vec::new();
-		while self.tok != Tok::RBrace && self.tok != Tok::Eof {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(self.tok != Tok::RBrace && self.tok != Tok::Eof) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			if self.matches(&[Tok::Semicolon, Tok::Newline]) {
 				self.next()?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			stmts.push(self.stmt()?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.expect(Tok::RBrace)?;
 		if self.tok == Tok::Semicolon {
 			self.next()?;
@@ -400,9 +414,13 @@ impl<'a> Parser<'a> {
 		{
 			return Err(self.error("expected ; or newline between statements"));
 		}
-		while self.matches(&[Tok::Newline, Tok::Semicolon]) {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(self.matches(&[Tok::Newline, Tok::Semicolon])) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.next()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(stmt)
 	}
 
@@ -415,7 +433,10 @@ impl<'a> Parser<'a> {
 		self.expect(Tok::LParen)?;
 		let mut params: Vec<Rc<str>> = Vec::new();
 		let mut first = true;
-		while self.tok != Tok::RParen {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if !(self.tok != Tok::RParen) {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			if !first {
 				self.comma_newlines()?;
 			}
@@ -423,14 +444,17 @@ impl<'a> Parser<'a> {
 			let param = String::from_utf8_lossy(&self.val).into_owned();
 			if self.tok == Tok::Name {
 				if *param == *name {
-					return Err(self.error("can't use function name as parameter name"));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.error("can't use function name as parameter name")))));
 				}
 				if params.iter().any(|p| **p == *param) {
-					return Err(self.error(format!("duplicate parameter name {param:?}")));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(self.error(format!("duplicate parameter name {param:?}"))))));
 				}
 			}
 			self.expect(Tok::Name)?;
 			params.push(Rc::from(param));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		self.expect(Tok::RParen)?;
 		self.optional_newlines()?;
@@ -445,7 +469,8 @@ impl<'a> Parser<'a> {
 	fn expr_list(&mut self, parse: Level<'a>) -> PResult<Vec<Expr>> {
 		let mut exprs = Vec::new();
 		let mut first = true;
-		while !self.matches(&[
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(!self.matches(&[
 			Tok::Newline,
 			Tok::Semicolon,
 			Tok::RBrace,
@@ -454,13 +479,16 @@ impl<'a> Parser<'a> {
 			Tok::Greater,
 			Tok::Pipe,
 			Tok::Append,
-		]) {
+		])) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			if !first {
 				self.comma_newlines()?;
 			}
 			first = false;
 			exprs.push(parse(self)?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(exprs)
 	}
 
@@ -560,17 +588,21 @@ impl<'a> Parser<'a> {
 	}
 
 	fn logical(&mut self, higher: Level<'a>, op: Tok) -> PResult<Expr> {
-		let mut expr = higher(self)?;
-		while self.tok == op {
-			self.next()?;
-			self.optional_newlines()?;
-			let right = higher(self)?;
-			expr = if op == Tok::Or {
-				Expr::Or(Box::new(expr), Box::new(right))
+		let expr = higher(self)?;
+		let expr = std::iter::from_fn(|| {
+			(self.tok == op).then(|| -> PResult<Expr> {
+				self.next()?;
+				self.optional_newlines()?;
+				higher(self)
+			})
+		})
+		.try_fold(expr, |expr, right| -> PResult<Expr> {
+			Ok(if op == Tok::Or {
+				Expr::Or(Box::new(expr), Box::new(right?))
 			} else {
-				Expr::And(Box::new(expr), Box::new(right))
-			};
-		}
+				Expr::And(Box::new(expr), Box::new(right?))
+			})
+		})?;
 		Ok(expr)
 	}
 
@@ -583,12 +615,17 @@ impl<'a> Parser<'a> {
 	}
 
 	fn in_level(&mut self, higher: Level<'a>) -> PResult<Expr> {
-		let mut expr = higher(self)?;
-		while self.tok == Tok::In {
-			self.next()?;
-			let (name, pos) = self.expect_name()?;
-			expr = Expr::In(vec![expr], ArrayRef::new(name, pos));
-		}
+		let expr = higher(self)?;
+		let expr = std::iter::from_fn(|| {
+			(self.tok == Tok::In).then(|| -> PResult<_> {
+				self.next()?;
+				self.expect_name()
+			})
+		})
+		.try_fold(expr, |expr, name| -> PResult<Expr> {
+			let (name, pos) = name?;
+			Ok(Expr::In(vec![expr], ArrayRef::new(name, pos)))
+		})?;
 		Ok(expr)
 	}
 
@@ -638,31 +675,36 @@ impl<'a> Parser<'a> {
 	}
 
 	fn concat(&mut self) -> PResult<Expr> {
-		let mut expr = self.add()?;
-		while self.matches(&[
-			Tok::Dollar,
-			Tok::Not,
-			Tok::Name,
-			Tok::Number,
-			Tok::Str,
-			Tok::LParen,
-			Tok::Incr,
-			Tok::Decr,
-		]) || matches!(self.tok, Tok::Builtin(_))
-		{
-			let right = self.add()?;
-			expr = Expr::Binary(Box::new(expr), BinOp::Concat, Box::new(right));
-		}
+		let expr = self.add()?;
+		let expr = std::iter::from_fn(|| {
+			(self.matches(&[
+				Tok::Dollar,
+				Tok::Not,
+				Tok::Name,
+				Tok::Number,
+				Tok::Str,
+				Tok::LParen,
+				Tok::Incr,
+				Tok::Decr,
+			]) || matches!(self.tok, Tok::Builtin(_)))
+			.then(|| self.add())
+		})
+		.try_fold(expr, |expr, right| -> PResult<Expr> {
+			Ok(Expr::Binary(Box::new(expr), BinOp::Concat, Box::new(right?)))
+		})?;
 		Ok(expr)
 	}
 
 	fn binary_left(&mut self, higher: Level<'a>, ops: &[(Tok, BinOp)]) -> PResult<Expr> {
-		let mut expr = higher(self)?;
-		while let Some(&(_, op)) = ops.iter().find(|(tok, _)| *tok == self.tok) {
-			self.next()?;
-			let right = higher(self)?;
-			expr = Expr::Binary(Box::new(expr), op, Box::new(right));
-		}
+		let expr = higher(self)?;
+		let expr = std::iter::from_fn(|| {
+			let &(_, op) = ops.iter().find(|(tok, _)| *tok == self.tok)?;
+			Some(self.next().and_then(|_| Ok((op, higher(self)?))))
+		})
+		.try_fold(expr, |expr, next| -> PResult<Expr> {
+			let (op, right) = next?;
+			Ok(Expr::Binary(Box::new(expr), op, Box::new(right)))
+		})?;
 		Ok(expr)
 	}
 
@@ -888,22 +930,30 @@ impl<'a> Parser<'a> {
 			Func::Sprintf => {
 				self.expect(Tok::LParen)?;
 				let mut args = vec![self.expr()?];
-				while self.tok == Tok::Comma {
+				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+					if !(self.tok == Tok::Comma) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					self.comma_newlines()?;
 					args.push(self.expr()?);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				self.expect(Tok::RParen)?;
 				Ok(Expr::Call(func, args))
 			},
 			Func::Strftime => {
 				self.expect(Tok::LParen)?;
 				let mut args = Vec::new();
-				while self.tok != Tok::RParen && args.len() < 3 {
+				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+					if !(self.tok != Tok::RParen && args.len() < 3) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					if !args.is_empty() {
 						self.comma_newlines()?;
 					}
 					args.push(self.expr()?);
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				self.expect(Tok::RParen)?;
 				Ok(Expr::Call(func, args))
 			},
@@ -975,12 +1025,16 @@ impl<'a> Parser<'a> {
 	fn user_call(&mut self, name: Rc<str>, pos: Pos) -> PResult<Expr> {
 		self.expect(Tok::LParen)?;
 		let mut args = Vec::new();
-		while !self.matches(&[Tok::Newline, Tok::RParen]) {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(!self.matches(&[Tok::Newline, Tok::RParen])) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			if !args.is_empty() {
 				self.comma_newlines()?;
 			}
 			args.push(self.expr()?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.expect(Tok::RParen)?;
 		Ok(Expr::UserCall { name, pos, func: usize::MAX, args })
 	}

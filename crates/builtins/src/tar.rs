@@ -273,14 +273,17 @@ fn expand_old_options(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
 	let mut words = argv.into_iter();
 	let mut expanded: Vec<OsString> = words.next().into_iter().collect();
 	words.next();
-	for letter in letters.chars() {
+	if let std::ops::ControlFlow::Break(value) = letters.chars().try_for_each(|letter| {
 		expanded.push(format!("-{letter}").into());
 		if matches!(letter, 'f' | 'C' | 'T') {
 			let Some(value) = words.next() else {
-				return Err(format!("option requires an argument -- '{letter}'\n{TRY_HELP}"));
+				return std::ops::ControlFlow::Break(Err(format!("option requires an argument -- '{letter}'\n{TRY_HELP}")));
 			};
 			expanded.push(value);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	expanded.extend(words);
 	Ok(expanded)
@@ -412,13 +415,13 @@ impl Config {
 			(opt::OPERANDS, Operand::Name),
 			(opt::FILES_FROM, Operand::FilesFrom),
 		];
-		for (id, make) in kinds {
+		IntoIterator::into_iter(kinds).for_each(|(id, make)| {
 			if let (Some(values), Some(indices)) =
 				(matches.get_many::<OsString>(id), matches.indices_of(id))
 			{
 				ordered.extend(indices.zip(values).map(|(index, value)| (index, make(value.clone()))));
 			}
-		}
+		});
 		ordered.sort_by_key(|&(index, _)| index);
 
 		Ok(Self {
@@ -513,8 +516,8 @@ fn stream_failure(host: &mut Host, archive: &OsStr, what: &str, err: &io::Error)
 /// GNU's default `escape` quoting of a file name: backslash escapes for
 /// backslash and control characters, octal for bytes that are not text.
 fn quote_into(out: &mut Vec<u8>, name: &[u8]) {
-	for chunk in name.utf8_chunks() {
-		for c in chunk.valid().chars() {
+	IntoIterator::into_iter(name.utf8_chunks()).for_each(|chunk| {
+		chunk.valid().chars().for_each(|c| {
 			let escape: &[u8] = match c {
 				'\\' => b"\\\\",
 				'\x07' => b"\\a",
@@ -526,23 +529,23 @@ fn quote_into(out: &mut Vec<u8>, name: &[u8]) {
 				'\x0b' => b"\\v",
 				c if c.is_control() => {
 					let mut utf8 = [0; 4];
-					for byte in c.encode_utf8(&mut utf8).bytes() {
+					c.encode_utf8(&mut utf8).bytes().for_each(|byte| {
 						let _ = write!(out, "\\{byte:03o}");
-					}
-					continue;
+					});
+					return;
 				},
 				c => {
 					let mut utf8 = [0; 4];
 					out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
-					continue;
+					return;
 				},
 			};
 			out.extend_from_slice(escape);
-		}
-		for byte in chunk.invalid() {
+		});
+		IntoIterator::into_iter(chunk.invalid()).for_each(|byte| {
 			let _ = write!(out, "\\{byte:03o}");
-		}
-	}
+		});
+	});
 }
 
 fn quote(name: &[u8]) -> String {
@@ -617,20 +620,32 @@ fn join_member(parent: &[u8], child: &[u8]) -> Vec<u8> {
 fn safer_prefix_len(name: &[u8]) -> usize {
 	let mut prefix = drive_prefix_len(name);
 	let mut p = prefix;
-	while p < name.len() {
+	omp_continuum::unfold(|| {
+		if !(p < name.len()) {
+			return Some(());
+		}
 		if name[p..].starts_with(b"..") && (p + 2 == name.len() || name[p + 2] == b'/') {
 			prefix = p + 2;
 		}
-		while p < name.len() {
+		omp_continuum::unfold(|| {
+			if !(p < name.len()) {
+				return Some(());
+			}
 			p += 1;
 			if name[p - 1] == b'/' {
-				break;
+				return Some(());
 			}
+			None
+		});
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(prefix < name.len() && name[prefix] == b'/') {
+			return Some(());
 		}
-	}
-	while prefix < name.len() && name[prefix] == b'/' {
 		prefix += 1;
-	}
+		None
+	});
 	prefix
 }
 
@@ -663,13 +678,16 @@ fn strip_components(name: &[u8], strip: usize) -> Option<Vec<&[u8]>> {
 fn fnmatch(pattern: &[u8], name: &[u8]) -> bool {
 	let (mut p, mut n) = (0, 0);
 	let mut backtrack: Option<(usize, usize)> = None;
-	while n < name.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(n < name.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = name[n];
 		let next = match pattern.get(p) {
 			Some(b'*') => {
 				backtrack = Some((p, n));
 				p += 1;
-				continue;
+				return None;
 			},
 			Some(b'?') => Some(p + 1),
 			Some(b'[') => match bracket(pattern, p + 1, c) {
@@ -691,8 +709,11 @@ fn fnmatch(pattern: &[u8], name: &[u8]) -> bool {
 				n = start + 1;
 				backtrack = Some((star, start + 1));
 			},
-			(None, None) => return false,
+			(None, None) => return Some(std::ops::ControlFlow::Break(false)),
 		}
+		None
+	}) {
+		return value;
 	}
 	pattern[p.min(pattern.len())..].iter().all(|&b| b == b'*')
 }
@@ -707,10 +728,11 @@ fn bracket(pattern: &[u8], start: usize, c: u8) -> Option<(bool, usize)> {
 	}
 	let mut matched = false;
 	let mut first = true;
-	loop {
+	{
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let &b = pattern.get(i)?;
 		if b == b']' && !first {
-			return Some((matched != negate, i + 1));
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		first = false;
 		if b == b'[' && pattern.get(i + 1) == Some(&b':') {
@@ -732,7 +754,7 @@ fn bracket(pattern: &[u8], start: usize, c: u8) -> Option<(bool, usize)> {
 				_ => false,
 			};
 			i += close + 4;
-			continue;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let (low, after) = if b == b'\\' {
 			(*pattern.get(i + 1)?, i + 2)
@@ -751,7 +773,10 @@ fn bracket(pattern: &[u8], start: usize, c: u8) -> Option<(bool, usize)> {
 			matched |= low == c;
 			i = after;
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
+		return Some((matched != negate, i + 1))
+	};
 }
 
 /// GNU's `--exclude` matching: unanchored (the pattern may match any trailing
@@ -826,16 +851,16 @@ fn mode_string(type_char: u8, mode: u32) -> [u8; 10] {
 	let mut out = *b"----------";
 	out[0] = type_char;
 	let bits = [(0o400, b'r'), (0o200, b'w'), (0o100, b'x'), (0o040, b'r'), (0o020, b'w'), (0o010, b'x'), (0o004, b'r'), (0o002, b'w'), (0o001, b'x')];
-	for (i, (bit, letter)) in bits.into_iter().enumerate() {
+	bits.into_iter().enumerate().for_each(|(i, (bit, letter))| {
 		if mode & bit != 0 {
 			out[i + 1] = letter;
 		}
-	}
-	for (special, index, set, unset) in [(0o4000, 3, b's', b'S'), (0o2000, 6, b's', b'S'), (0o1000, 9, b't', b'T')] {
+	});
+	IntoIterator::into_iter([(0o4000, 3, b's', b'S'), (0o2000, 6, b's', b'S'), (0o1000, 9, b't', b'T')]).for_each(|(special, index, set, unset)| {
 		if mode & special != 0 {
 			out[index] = if out[index] == b'x' { set } else { unset };
 		}
-	}
+	});
 	out
 }
 
@@ -1161,16 +1186,17 @@ impl Read for FileData {
 		let read = if self.error.is_some() || self.missing > 0 {
 			0
 		} else {
-			loop {
+			omp_continuum::unfold(|| {
 				match self.file.read(buf) {
-					Ok(read) => break read,
+					Ok(read) => return Some(read),
 					Err(err) if err.kind() == ErrorKind::Interrupted => {},
 					Err(err) => {
 						self.error = Some(err);
-						break 0;
+						return Some(0);
 					},
 				}
-			}
+				None
+			})
 		};
 		let read = if read == 0 {
 			buf.fill(0);
@@ -1308,9 +1334,9 @@ fn create(host: &mut Host, config: &Config) -> i32 {
 		cancel: host.cancel_flag(),
 	};
 	let mut base: Option<PathBuf> = None;
-	for operand in &config.operands {
+	let added = config.operands.iter().try_for_each(|operand| -> std::ops::ControlFlow<i32> {
 		if host.is_cancelled() {
-			return INTERRUPTED_EXIT_CODE;
+			return std::ops::ControlFlow::Break(INTERRUPTED_EXIT_CODE);
 		}
 		let result = match operand {
 			Operand::Chdir(dir) => match change_dir(host, base.as_deref(), dir) {
@@ -1318,19 +1344,28 @@ fn create(host: &mut Host, config: &Config) -> i32 {
 					base = Some(dir);
 					Ok(())
 				},
-				Err(code) => return code,
+				Err(code) => return std::ops::ControlFlow::Break(code),
 			},
 			Operand::Name(name) => creator.add_operand(host, base.as_deref(), name),
 			Operand::FilesFrom(list) => match read_name_list(host, list, config.null) {
 				Ok(names) => names
 					.iter()
 					.try_for_each(|name| creator.add_operand(host, base.as_deref(), name)),
-				Err(code) => return code,
+				Err(code) => return std::ops::ControlFlow::Break(code),
 			},
 		};
 		if let Err(err) = result {
-			return stream_failure(host, &config.archive, "Cannot write", &err);
+			return std::ops::ControlFlow::Break(stream_failure(
+				host,
+				&config.archive,
+				"Cannot write",
+				&err,
+			));
 		}
+		std::ops::ControlFlow::Continue(())
+	});
+	if let std::ops::ControlFlow::Break(code) = added {
+		return code;
 	}
 	let Creator { builder, mut lister, .. } = creator;
 	let finished = builder
@@ -1441,16 +1476,17 @@ impl Creator<'_> {
 			},
 		};
 		let mut children: Vec<(Vec<u8>, PathBuf)> = Vec::new();
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			match entry {
 				Ok(entry) => children.push((path_bytes(&entry.file_name()), entry.path())),
 				Err(err) => report(host, display, "Cannot read", &err),
 			}
-		}
+		});
 		children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-		for (child, child_path) in children {
+		IntoIterator::into_iter(children).try_for_each(|(child, child_path)| -> io::Result<()> {
 			self.add(host, &child_path, join_member(member, &child), join_member(display, &child))?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1545,13 +1581,19 @@ impl Creator<'_> {
 fn open_input(mut source: Box<dyn Read>, explicit: Option<Compression>) -> io::Result<Box<dyn Read>> {
 	let mut prefix = [0u8; 6];
 	let mut filled = 0;
-	while filled < prefix.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(filled < prefix.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match source.read(&mut prefix[filled..]) {
-			Ok(0) => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(read) => filled += read,
 			Err(err) if err.kind() == ErrorKind::Interrupted => {},
-			Err(err) => return Err(err),
+			Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 		}
+		None
+	}) {
+		return value;
 	}
 	let compression = explicit.or_else(|| Compression::from_magic(&prefix[..filled]));
 	let stream: Box<dyn Read> = Box::new(io::Cursor::new(prefix).take(filled as u64).chain(source));
@@ -1604,18 +1646,21 @@ struct Extractor {
 fn read_archive(host: &mut Host, config: &Config) -> i32 {
 	let mut members: Vec<Member> = Vec::new();
 	let mut base: Option<PathBuf> = None;
-	for operand in &config.operands {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&config.operands).try_for_each(|operand| {
 		match operand {
 			Operand::Chdir(dir) => match change_dir(host, base.as_deref(), dir) {
 				Ok(dir) => base = Some(dir),
-				Err(code) => return code,
+				Err(code) => return std::ops::ControlFlow::Break(code),
 			},
 			Operand::Name(name) => members.push(Member::new(name)),
 			Operand::FilesFrom(list) => match read_name_list(host, list, config.null) {
 				Ok(names) => members.extend(names.iter().map(|name| Member::new(name))),
-				Err(code) => return code,
+				Err(code) => return std::ops::ControlFlow::Break(code),
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	let source: Box<dyn Read> = if config.archive_is_stdio() {
@@ -1672,22 +1717,34 @@ fn read_archive(host: &mut Host, config: &Config) -> i32 {
 		Err(err) => return stream_failure(host, &config.archive, "Cannot read", &err),
 	};
 	let mut first = true;
-	for entry in entries {
+	// Breaks with the status to return at once, or `None` to stop reading.
+	let read = entries.into_iter().try_for_each(|entry| -> std::ops::ControlFlow<Option<i32>> {
 		if host.is_cancelled() {
-			return INTERRUPTED_EXIT_CODE;
+			return std::ops::ControlFlow::Break(Some(INTERRUPTED_EXIT_CODE));
 		}
 		let mut entry = match entry {
 			Ok(entry) => entry,
 			Err(err) if first && err.kind() == ErrorKind::Other => {
 				host.error("This does not look like a tar archive", 2);
-				break;
+				return std::ops::ControlFlow::Break(None);
 			},
-			Err(err) => return stream_failure(host, &config.archive, "Cannot read", &err),
+			Err(err) => {
+				return std::ops::ControlFlow::Break(Some(stream_failure(
+					host,
+					&config.archive,
+					"Cannot read",
+					&err,
+				)));
+			},
 		};
 		first = false;
 		if let Err(err) = reader.entry(host, &mut entry) {
-			return stream_failure(host, &config.archive, "", &err);
+			return std::ops::ControlFlow::Break(Some(stream_failure(host, &config.archive, "", &err)));
 		}
+		std::ops::ControlFlow::Continue(())
+	});
+	if let std::ops::ControlFlow::Break(Some(code)) = read {
+		return code;
 	}
 	reader.finish(host)
 }
@@ -1711,12 +1768,12 @@ impl Reader<'_> {
 			return true;
 		}
 		let mut selected = false;
-		for member in &mut self.members {
+		IntoIterator::into_iter(&mut self.members).for_each(|member| {
 			if member.matches(name) {
 				member.found = true;
 				selected = true;
 			}
-		}
+		});
 		selected
 	}
 
@@ -1784,9 +1841,9 @@ impl Reader<'_> {
 		if let Err(err) = flushed {
 			return stream_failure(host, OsStr::new("-"), "", &err);
 		}
-		for member in self.members.iter().filter(|member| !member.found) {
+		self.members.iter().filter(|member| !member.found).for_each(|member| {
 			host.error(format_args!("{}: Not found in archive", quote(&member.name)), 2);
-		}
+		});
 		finish(host)
 	}
 }
@@ -1796,19 +1853,23 @@ impl Reader<'_> {
 fn copy_member(data: &mut impl Read, out: &mut impl Write, cancel: &AtomicBool, size: u64) -> io::Result<()> {
 	let mut buffer = [0u8; 8192];
 	let mut copied = 0;
-	loop {
+	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled()))));
 		}
 		let read = match data.read(&mut buffer) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(read) => read,
-			Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-			Err(err) => return Err(err),
+			Err(err) if err.kind() == ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(err) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(err)))),
 		};
 		out.write_all(&buffer[..read])?;
 		copied += read as u64;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	if copied < size {
 		return Err(ErrorKind::UnexpectedEof.into());
 	}
@@ -1837,7 +1898,7 @@ impl Extractor {
 		let Some((last, parents)) = parts.split_last() else {
 			return Ok(path);
 		};
-		for part in parents {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(parents), |part| -> Result<std::ops::ControlFlow<_>, String> {
 			path.push(bytes_to_path(part));
 			match self.fs.symlink_metadata(&path) {
 				Ok(metadata) if metadata.is_dir() => {},
@@ -1847,22 +1908,25 @@ impl Extractor {
 						.canonicalize(&path)
 						.map_err(|err| format!("Cannot open: {}", strip_errno(&err)))?;
 					if !target.starts_with(&self.root_canon) {
-						return Err("Cannot open: Path leads outside the extraction directory through a \
+						return Ok(std::ops::ControlFlow::Break(Err("Cannot open: Path leads outside the extraction directory through a \
 						            symbolic link"
-							.to_owned());
+							.to_owned())));
 					}
 					if !self.fs.is_dir(&target) {
-						return Err("Cannot open: Not a directory".to_owned());
+						return Ok(std::ops::ControlFlow::Break(Err("Cannot open: Not a directory".to_owned())));
 					}
 				},
-				Ok(_) => return Err("Cannot open: Not a directory".to_owned()),
+				Ok(_) => return Ok(std::ops::ControlFlow::Break(Err("Cannot open: Not a directory".to_owned()))),
 				Err(err) if err.kind() == ErrorKind::NotFound => match self.fs.create_dir(&path) {
 					Ok(()) => {},
 					Err(err) if err.kind() == ErrorKind::AlreadyExists => {},
-					Err(err) => return Err(format!("Cannot mkdir: {}", strip_errno(&err))),
+					Err(err) => return Ok(std::ops::ControlFlow::Break(Err(format!("Cannot mkdir: {}", strip_errno(&err))))),
 				},
-				Err(err) => return Err(format!("Cannot open: {}", strip_errno(&err))),
+				Err(err) => return Ok(std::ops::ControlFlow::Break(Err(format!("Cannot open: {}", strip_errno(&err))))),
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		path.push(bytes_to_path(last));
 		Ok(path)
@@ -2054,22 +2118,26 @@ impl Extractor {
 			},
 		};
 		let mut write_error = None;
-		loop {
+		match omp_continuum::unfold(|| {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(omp_vfs::cancelled());
+				return Some(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled())));
 			}
 			let read = match data.read(&mut self.buffer) {
-				Ok(0) => break,
+				Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 				Ok(read) => read,
-				Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-				Err(err) => return Err(err),
+				Err(err) if err.kind() == ErrorKind::Interrupted => return None,
+				Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 			};
 			if write_error.is_none()
 				&& let Err(err) = file.write_all(&self.buffer[..read])
 			{
 				write_error = Some(err);
 			}
-		}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let closed = file.close();
 		if let Some(err) = write_error.or(closed.err()) {
 			report(host, name, "Cannot write", &err);
@@ -2083,10 +2151,10 @@ impl Extractor {
 	/// Applies directory modes and mtimes, deepest first, once their contents
 	/// are in place.
 	fn finish(&mut self, host: &mut Host, config: &Config) {
-		for dir in std::mem::take(&mut self.directories).into_iter().rev() {
+		std::mem::take(&mut self.directories).into_iter().rev().for_each(|dir| {
 			self.set_mode(host, &dir.name, &dir.path, dir.mode);
 			self.set_mtime(host, config, &dir.name, &dir.path, dir.mtime, true);
-		}
+		});
 	}
 }
 

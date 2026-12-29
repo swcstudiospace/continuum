@@ -86,7 +86,7 @@ impl Utility for Isutf8 {
 				},
 			}
 		} else {
-			for name in &files {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&files).try_for_each(|name| {
 				let display = display_name(name);
 				let result = if name == "-" {
 					validate(&mut host.stdin, &cancel)
@@ -99,16 +99,19 @@ impl Utility for Isutf8 {
 				let verdict = match result {
 					// A cancelled provider operation is the shell abort itself,
 					// not an I/O failure of this operand.
-					Err(err) if omp_vfs::is_cancelled(&err) => return 130,
+					Err(err) if omp_vfs::is_cancelled(&err) => return std::ops::ControlFlow::Break(130),
 					Err(err) => {
 						host.error(format!("{display}: {err}"), 2);
 						io_error = true;
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					},
-					Ok(Verdict::Cancelled) => return 130,
+					Ok(Verdict::Cancelled) => return std::ops::ControlFlow::Break(130),
 					Ok(verdict) => verdict,
 				};
 				any_failed |= report_verdict(host, &display, verdict, quiet, list, invert);
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
 
@@ -192,15 +195,15 @@ fn validate(input: &mut impl Read, cancel: &Arc<AtomicBool>) -> io::Result<Verdi
 	let mut line = 1u64;
 	let mut chars_in_line = 0u64; // complete chars decoded on the current line
 
-	loop {
+	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if cancel.load(Ordering::Relaxed) {
-			return Ok(Verdict::Cancelled);
+			return Ok(std::ops::ControlFlow::Break(Ok(Verdict::Cancelled)));
 		}
 		let read = input.read(&mut buf[carry..carry + CHUNK_SIZE])?;
 		let eof = read == 0;
 		let data_len = carry + read;
 		if data_len == 0 {
-			return Ok(Verdict::Valid);
+			return Ok(std::ops::ControlFlow::Break(Ok(Verdict::Valid)));
 		}
 
 		let (valid, invalid) = match xutf::decode(&buf[..data_len]) {
@@ -211,17 +214,18 @@ fn validate(input: &mut impl Read, cancel: &Arc<AtomicBool>) -> io::Result<Verdi
 		advance(valid.as_bytes(), &mut line, &mut chars_in_line);
 		let pos = valid.len();
 		if invalid {
-			return Ok(Verdict::Invalid {
+			return Ok(std::ops::ControlFlow::Break(Ok(Verdict::Invalid {
 				line,
 				character: chars_in_line + 1,
 				byte: offset + pos as u64,
-			});
+			})));
 		}
 		// Slide the unconsumed tail (at most 3 bytes) to the front of the buffer.
 		buf.copy_within(pos..data_len, 0);
 		carry = data_len - pos;
 		offset += pos as u64;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// Updates line/char counters over `text`, a slice already known to be valid

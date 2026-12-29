@@ -109,7 +109,7 @@ fn mangle(word: &str) -> String {
 fn render_flags(flags: &[Flag], json: bool, out: &mut String) {
 	let mut line = String::new();
 	let mut in_section = false;
-	for (i, flag) in flags.iter().enumerate() {
+	flags.iter().enumerate().for_each(|(i, flag)| {
 		let item = match *flag {
 			Flag::Section(_) => None,
 			Flag::Item(word) => {
@@ -142,7 +142,7 @@ fn render_flags(flags: &[Flag], json: bool, out: &mut String) {
 			(Flag::Item(_), Some(item)) => line.push_str(&item),
 			(Flag::Item(_), None) => {}
 		}
-	}
+	});
 	if !line.is_empty() {
 		out.push_str("   ");
 		out.push_str(&line);
@@ -163,9 +163,9 @@ fn version_text_with(flags: &[Flag]) -> String {
 		"rsync  version {RSYNC_VERSION}  protocol version {PROTOCOL_VERSION}\nCopyright {COPYRIGHT}\nWeb site: {URL}\n"
 	);
 	render_flags(flags, false, &mut out);
-	for (name, list) in NNO_LISTS {
+	IntoIterator::into_iter(NNO_LISTS).for_each(|(name, list)| {
 		out.push_str(&format!("{name}:\n    {list}\n"));
-	}
+	});
 	out.push_str(concat!(
 		"\n",
 		"rsync comes with ABSOLUTELY NO WARRANTY.  This is free software, and you\n",
@@ -190,20 +190,20 @@ fn version_json_with(flags: &[Flag]) -> String {
 		("copyright", COPYRIGHT),
 		("url", URL),
 	];
-	for (i, (name, value)) in fields.iter().enumerate() {
+	fields.iter().enumerate().for_each(|(i, (name, value))| {
 		out.push_str(&format!("{}\n  \"{name}\": \"{value}\"", if i == 0 { '{' } else { ',' }));
-	}
+	});
 	render_flags(flags, true, &mut out);
-	for (name, list) in NNO_LISTS {
+	IntoIterator::into_iter(NNO_LISTS).for_each(|(name, list)| {
 		let key = name.to_ascii_lowercase().replace(' ', "_");
 		out.push_str(&format!(",\n  \"{key}\": [\n   "));
 		let words: Vec<&str> = list.split(' ').filter(|w| !w.starts_with('(')).collect();
-		for (i, word) in words.iter().enumerate() {
+		words.iter().enumerate().for_each(|(i, word)| {
 			let comma = if i + 1 < words.len() { "," } else { "" };
 			out.push_str(&format!(" \"{word}\"{comma}"));
-		}
+		});
 		out.push_str("\n  ]");
-	}
+	});
 	out.push_str(",\n  \"license\": \"GPLv3\"");
 	out.push_str(",\n  \"caveat\": \"rsync comes with ABSOLUTELY NO WARRANTY\"");
 	out.push_str("\n}\n");

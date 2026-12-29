@@ -314,13 +314,13 @@ fn truncate(
 		return Err("you must specify a relative '--size' with '--reference'".to_string());
 	}
 
-	for filename in filenames {
+	IntoIterator::into_iter(filenames).for_each(|filename| {
 		if let Err(error) =
 			file_truncate(host, no_create, io_blocks, reference_size, &mode, filename)
 		{
 			host.error(error, 1);
 		}
-	}
+	});
 
 	Ok(())
 }

@@ -170,11 +170,11 @@ fn app() -> Command {
 }
 
 fn exec(dirs: ValuesRef<'_, OsString>, config: &Config, host: &mut Host) {
-	for dir in dirs {
+	IntoIterator::into_iter(dirs).for_each(|dir| {
 		if let Err(error) = mkdir(Path::new(dir), config, host) {
 			host.error(error, 1);
 		}
-	}
+	});
 }
 
 /// Creates a directory at `path`, including parents when requested.
@@ -200,13 +200,17 @@ fn strip_dot_for_creation(path: &Path) -> PathBuf {
 	let Some(mut spelled) = path.to_str() else {
 		return path.to_path_buf();
 	};
-	while let Some(stripped) = spelled.strip_suffix("/.").or_else(|| spelled.strip_suffix("/./")) {
+	omp_continuum::unfold(|| match spelled.strip_suffix("/.").or_else(|| spelled.strip_suffix("/./")) {
+		Some(stripped) => {
 		if stripped.ends_with(":/") {
 			// `scheme://.` names the root itself.
-			break;
+			return Some(());
 		}
 		spelled = stripped;
+		None
 	}
+		_ => Some(()),
+	});
 	PathBuf::from(spelled)
 }
 
@@ -285,18 +289,23 @@ fn create_dir(
 	// stack.
 	let mut dirs_to_create = Vec::with_capacity(16);
 	let mut current = path;
-	while let Some(parent) = parent_path(current) {
+	omp_continuum::unfold(|| match parent_path(current) {
+		Some(parent) => {
 		if parent.is_empty() {
-			break;
+			return Some(());
 		}
 		dirs_to_create.push(parent);
 		current = parent;
+		None
 	}
-	for dir in dirs_to_create.iter().rev() {
+		_ => Some(()),
+	});
+	dirs_to_create.iter().rev().try_for_each(|dir| -> Result<(), MkdirError> {
 		if !host.fs().exists(host.resolve(dir)) {
 			create_single_dir(dir, true, config, host)?;
 		}
-	}
+		Ok(())
+	})?;
 	create_single_dir(path, is_parent, config, host)
 }
 

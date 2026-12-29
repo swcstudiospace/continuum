@@ -476,13 +476,14 @@ fn read_local_ns(
 		return Ok(XattrSet::default());
 	}
 	let mut items = Vec::new();
-	for name in list_names(tree, rel, follow, ctx.logger)? {
+	IntoIterator::into_iter(list_names(tree, rel, follow, ctx.logger)?).try_for_each(|name| -> io::Result<()> {
 		if !ns.keep_local(&name, ctx.filter) {
-			continue;
+			return Ok(());
 		}
 		let value = get_value(tree, rel, &name, follow, ctx.logger)?;
 		items.push((name, value));
-	}
+		Ok(())
+	})?;
 	items.sort_by(|a, b| a.0.cmp(&b.0));
 	Ok(XattrSet { items, abbrev: Vec::new() })
 }
@@ -578,12 +579,12 @@ fn apply_items(
 		}
 	};
 
-	for (i, (name, value)) in set.items.iter().enumerate() {
+	set.items.iter().enumerate().for_each(|(i, (name, value))| {
 		let os = match bytes_os(name) {
 			Ok(os) => os,
 			Err(err) => {
 				fail(err, b"setxattr", name);
-				continue;
+				return;
 			},
 		};
 		if let Some(full_len) = set.abbreviated_len(i) {
@@ -594,7 +595,7 @@ fn apply_items(
 				.filter(|data| data.len() as u64 == full_len && xattr_digest(data)[..] == value[..]);
 			let Some(data) = found else {
 				if ctx.am_generator {
-					continue;
+					return;
 				}
 				if let Some(logger) = ctx.logger {
 					let mut text = b"Missing abbreviated xattr value, ".to_vec();
@@ -604,7 +605,7 @@ fn apply_items(
 					text.push(b'\n');
 					logger.rprintf(LogCode::Error, &text);
 				}
-				continue;
+				return;
 			};
 			if !basis_is_target && let Err(err) = tree.set_xattr(rel, os, &data, follow) {
 				fail(err, b"setxattr", name);
@@ -612,28 +613,28 @@ fn apply_items(
 			if !ctx.am_generator {
 				out.resolved.push((i, data));
 			}
-			continue;
+			return;
 		}
 		if let Err(err) = tree.set_xattr(rel, os, value, follow) {
 			fail(err, b"setxattr", name);
 		}
-	}
+	});
 
 	let xstat = [ns.prefix(), b"%stat"].concat();
-	for name in listed {
+	IntoIterator::into_iter(listed).for_each(|name| {
 		if ns.screened(&name, ctx.filter, ns.root <= 0) {
-			continue;
+			return;
 		}
 		if ns.root < 0 && name == xstat {
-			continue;
+			return;
 		}
 		if set.items.iter().any(|(wanted, _)| *wanted == name) {
-			continue;
+			return;
 		}
 		if let Err(err) = bytes_os(&name).and_then(|os| tree.remove_xattr(rel, os, follow)) {
 			fail(err, b"removexattr", &name);
 		}
-	}
+	});
 	Ok(())
 }
 
@@ -651,9 +652,9 @@ pub(crate) fn copy_local(
 	let (dst_tree, dst_rel) = dst;
 	let user_only = !ns.sender && ns.root <= 0;
 	let dst_mode = local_mode(dst_tree, dst_rel, follow)?.unwrap_or(0);
-	for name in list_names(src_tree, src_rel, follow, ctx.logger)? {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(list_names(src_tree, src_rel, follow, ctx.logger)?), |name| -> io::Result<std::ops::ControlFlow<_>> {
 		if ns.screened(&name, ctx.filter, user_only) {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let value = get_value(src_tree, src_rel, &name, follow, ctx.logger)?;
 		if let Err(err) = bytes_os(&name).and_then(|os| dst_tree.set_xattr(dst_rel, os, &value, follow)) {
@@ -667,8 +668,11 @@ pub(crate) fn copy_local(
 				text.extend_from_slice(b"\") failed");
 				logger.rsyserr(LogCode::ErrorXfer, &err, &text);
 			}
-			return Err(err);
+			return Ok(std::ops::ControlFlow::Break(Err(err)));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }
@@ -681,7 +685,10 @@ fn diff_sets(snd: &XattrSet, mut states: Option<&mut [XState]>, rec: &XattrSet, 
 		return true;
 	}
 	let (mut i, mut j) = (0, 0);
-	while i < snd.items.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < snd.items.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (snd_name, snd_value) = &snd.items[i];
 		let cmp = match rec.items.get(j) {
 			Some((rec_name, _)) => snd_name.cmp(rec_name),
@@ -709,7 +716,7 @@ fn diff_sets(snd: &XattrSet, mut states: Option<&mut [XState]>, rec: &XattrSet, 
 		};
 		if !same {
 			if !find_all {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			equal = false;
 		}
@@ -719,6 +726,9 @@ fn diff_sets(snd: &XattrSet, mut states: Option<&mut [XState]>, rec: &XattrSet, 
 		if cmp.is_ge() {
 			j += 1;
 		}
+		None
+	}) {
+		return value;
 	}
 	if j < rec.items.len() {
 		equal = false;
@@ -868,14 +878,15 @@ impl XattrSender {
 		}
 		w.write_varint(0)?;
 		w.write_varint(varint_len(key.len() as u64)?)?;
-		for item in &key {
+		IntoIterator::into_iter(&key).try_for_each(|item| -> io::Result<()> {
 			let wire = self.ns.to_wire(&item.name);
 			w.write_varint(varint_len(wire.len() as u64 + 1)?)?;
 			w.write_varint(varint_len(item.len)?)?;
 			w.write_all(&wire)?;
 			w.write_u8(0)?;
 			w.write_all(&item.datum)?;
-		}
+			Ok(())
+		})?;
 		let ndx = u32::try_from(self.sets.len())
 			.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many xattr sets"))?;
 		let states = initial_states(key.iter().map(|item| item.len));
@@ -908,10 +919,10 @@ impl XattrSender {
 		let role = self.role;
 		let sent = ndx.and_then(|ndx| self.sets.get_mut(ndx as usize)).ok_or_else(internal_data_error)?;
 		let mut num = 0i32;
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			let rel_pos = r.read_varint().map_err(RsyncError::from_stream)?;
 			if rel_pos == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			num = advance_num(num, rel_pos, role)?;
 			let i = usize::try_from(num)
@@ -924,14 +935,15 @@ impl XattrSender {
 				return Err(abbrev_error(role, fname, &item.name, item.len));
 			}
 			sent.states[i] = XState::Todo;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		let wr = RsyncError::from_stream;
 		let mut prior = 0i32;
 		let mut any = false;
-		for (i, item) in sent.key.iter().enumerate() {
+		sent.key.iter().enumerate().try_for_each(|(i, item)| -> Result<(), RsyncError> {
 			if item.len <= MAX_FULL_DATUM as u64 || sent.states[i] != XState::Todo {
-				continue;
+				return Ok(());
 			}
 			sent.states[i] = XState::Done;
 			let num = i32::try_from(i + 1).map_err(|_| internal_data_error())?;
@@ -955,7 +967,8 @@ impl XattrSender {
 					w.write_varint(0).map_err(wr)?;
 				},
 			}
-		}
+			Ok(())
+		})?;
 		w.write_u8(0).map_err(wr)?;
 		Ok(any)
 	}
@@ -1034,34 +1047,34 @@ impl XattrReceiver {
 		let mut entries: Vec<(Vec<u8>, Vec<u8>, Option<u64>, u32)> = Vec::new();
 		let mut total: u64 = 0;
 		let mut need_sort = !self.ns.linux;
-		for num in 1..=count as u32 {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(1..=count as u32, |num| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let name_len = read_varint_size(r, MAX_WIRE_XATTR_NAMELEN, "xattr name_len", role)?;
 			let datum_len = read_varint_size(r, MAX_WIRE_XATTR_DATALEN, "xattr datum_len", role)? as u64;
 			let dget_len =
 				if datum_len > MAX_FULL_DATUM as u64 { 1 + XATTR_SUM_LEN as u64 } else { datum_len };
 			if datum_len > MAX_XATTR_VALUE_BYTES {
-				return Err(RsyncError::new(
+				return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 					RERR_PROTOCOL,
 					format!("xattr datum_len exceeds per-value limit [{}]", role.name()),
 				)
-				.at("xattrs.c", 841));
+				.at("xattrs.c", 841))));
 			}
 			total += name_len as u64 + datum_len;
 			if total > MAX_XATTR_LIST_BYTES {
-				return Err(RsyncError::new(
+				return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 					RERR_PROTOCOL,
 					format!("xattr list exceeds per-file limit [{}]", role.name()),
 				)
-				.at("xattrs.c", 850));
+				.at("xattrs.c", 850))));
 			}
 			alloc_check(self.max_alloc, dget_len + extra_len + name_len as u64, 1, role, "xattrs.c", 854)?;
 			let mut name = read_exact_vec(r, name_len)?;
 			if name.last() != Some(&0) {
-				return Err(RsyncError::new(
+				return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(
 					RERR_FILEIO,
 					"Invalid xattr name received (missing trailing \\0).",
 				)
-				.at("xattrs.c", 859));
+				.at("xattrs.c", 859))));
 			}
 			// C string semantics: the name ends at its first NUL.
 			if let Some(end) = name.iter().position(|&b| b == 0) {
@@ -1074,10 +1087,13 @@ impl XattrReceiver {
 			};
 			let filter = self.filter.as_deref().map(|f| f as &dyn Fn(&[u8]) -> bool);
 			let Some((local, prefixed)) = self.ns.from_wire(&name, filter) else {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			need_sort |= prefixed;
 			entries.push((local, value, abbrev, num));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		if need_sort {
 			entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1086,13 +1102,13 @@ impl XattrReceiver {
 		let mut set = XattrSet::default();
 		let mut nums = Vec::with_capacity(entries.len());
 		let any_abbrev = entries.iter().any(|e| e.2.is_some());
-		for (name, value, abbrev, num) in entries {
+		IntoIterator::into_iter(entries).for_each(|(name, value, abbrev, num)| {
 			set.items.push((name, value));
 			if any_abbrev {
 				set.abbrev.push(abbrev);
 			}
 			nums.push(num);
-		}
+		});
 		let ndx = self.sets.len() as u32;
 		let states = initial_states((0..set.items.len()).map(|i| set.full_len(i)));
 		self.sets.push(RecvSet { set, nums, states });
@@ -1121,9 +1137,9 @@ impl XattrReceiver {
 		let mut any = false;
 		if let Some(entry) = self.sets.get_mut(ndx as usize) {
 			let mut prior = 0i64;
-			for i in 0..entry.states.len() {
+			(0..entry.states.len()).try_for_each(|i| -> io::Result<()> {
 				if entry.set.full_len(i) <= MAX_FULL_DATUM as u64 {
-					continue;
+					return Ok(());
 				}
 				match entry.states[i] {
 					XState::Abbrev => entry.states[i] = XState::Done,
@@ -1136,7 +1152,8 @@ impl XattrReceiver {
 					},
 					XState::Done => {},
 				}
-			}
+				Ok(())
+			})?;
 		}
 		w.write_u8(0)?;
 		Ok(any)
@@ -1145,11 +1162,11 @@ impl XattrReceiver {
 	/// Generator without a request channel: marks untouched abbreviated items handled.
 	pub(crate) fn settle(&mut self, ndx: u32) {
 		if let Some(entry) = self.sets.get_mut(ndx as usize) {
-			for state in &mut entry.states {
+			IntoIterator::into_iter(&mut entry.states).for_each(|state| {
 				if *state == XState::Abbrev {
 					*state = XState::Done;
 				}
-			}
+			});
 		}
 	}
 
@@ -1161,10 +1178,10 @@ impl XattrReceiver {
 		let entry = self.sets.get_mut(ndx as usize).ok_or_else(internal_data_error)?;
 		let mut num = 0i32;
 		let mut got = false;
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			let rel_pos = r.read_varint().map_err(RsyncError::from_stream)?;
 			if rel_pos == 0 {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			num = advance_num(num, rel_pos, role)?;
 			let i = entry
@@ -1189,7 +1206,8 @@ impl XattrReceiver {
 			let value = read_exact_vec(r, len)?;
 			entry.set.set_resolved(i, value);
 			got = true;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(got)
 	}
 
@@ -1212,9 +1230,9 @@ impl XattrReceiver {
 		};
 		let applied = apply_ns(tree, rel, &entry.set, follow, &opts, ns, ctx)?;
 		if !ctx.am_generator {
-			for (i, value) in &applied.resolved {
+			IntoIterator::into_iter(&applied.resolved).for_each(|(i, value)| {
 				entry.set.set_resolved(*i, value.clone());
-			}
+			});
 		}
 		Ok(applied)
 	}

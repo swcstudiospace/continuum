@@ -96,25 +96,26 @@ fn file_size_hint(fs: &BlockingFs, files: &[OsString]) -> Option<usize> {
 	// Estimate total bytes across real files; non-regular inputs are skipped.
 	let mut total_bytes: u128 = 0;
 
-	for file in files {
+	let _ = IntoIterator::into_iter(files).try_for_each(|file| {
 		if file == super::STDIN_FILE {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		let Ok(metadata) = fs.metadata(Path::new(file)) else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 
 		if !metadata.is_file() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		total_bytes = total_bytes.saturating_add(metadata.len() as u128);
 
 		if total_bytes >= (super::MAX_AUTOMATIC_BUF_SIZE as u128) * 8 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if total_bytes == 0 {
 		return None;
@@ -196,11 +197,11 @@ fn linux_cgroup_memory_headroom() -> Option<u128> {
 /// when no cgroup on the path sets a limit.
 #[cfg(any(target_os = "linux", test))]
 fn cgroup_memory_headroom(membership: &str, root: &Path) -> Option<u128> {
-	for line in membership.lines() {
+	if let std::ops::ControlFlow::Break(value) = membership.lines().try_for_each(|line| {
 		let mut fields = line.splitn(3, ':');
 		let (Some(_), Some(controllers), Some(path)) = (fields.next(), fields.next(), fields.next())
 		else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		let relative = path.trim_start_matches('/');
 		let headroom = if controllers.is_empty() {
@@ -213,8 +214,11 @@ fn cgroup_memory_headroom(membership: &str, root: &Path) -> Option<u128> {
 			None
 		};
 		if headroom.is_some() {
-			return headroom;
+			return std::ops::ControlFlow::Break(headroom);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -256,7 +260,8 @@ fn headroom_along(dir: &Path, top: &Path, files: &MemoryFiles) -> Option<u128> {
 	};
 	let mut smallest: Option<u128> = None;
 	let mut level = Some(dir);
-	while let Some(dir) = level {
+	omp_continuum::unfold(|| match level {
+		Some(dir) => {
 		// v2's "max" does not parse and so sets no limit; v1's "unlimited" is
 		// a huge number that never wins the minimum.
 		if let Some(limit) = files.limits.iter().filter_map(|name| read(dir, name)).min() {
@@ -267,10 +272,13 @@ fn headroom_along(dir: &Path, top: &Path, files: &MemoryFiles) -> Option<u128> {
 			smallest = Some(smallest.map_or(headroom, |smallest| smallest.min(headroom)));
 		}
 		if dir == top {
-			break;
+			return Some(());
 		}
 		level = dir.parent().filter(|parent| parent.starts_with(top));
+		None
 	}
+		_ => Some(()),
+	});
 	smallest
 }
 
@@ -497,7 +505,7 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 		let settings = settings.clone();
 		move || reader(file, &recycled_receiver, &loaded_sender, &settings)
 	});
-	for _ in 0..2 {
+	(0..2).for_each(|_| {
 		let _ = recycled_sender.send(RecycledChunk::new(if settings.buffer_size < 100 * 1024 {
 			// when the buffer size is smaller than 100KiB we choose it instead of the
 			// default. this improves testability.
@@ -505,11 +513,12 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 		} else {
 			100 * 1024
 		}));
-	}
+	});
 
 	let mut prev_chunk: Option<Chunk> = None;
 	let mut line_idx = 0;
-	while let Ok(chunk) = loaded_receiver.recv() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match loaded_receiver.recv() {
+		Ok(chunk) => {
 		line_idx += 1;
 		if let Some(prev_chunk) = prev_chunk.take() {
 			// Check if the first element of the new chunk is greater than the last
@@ -520,7 +529,7 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 			if compare_by(prev_last, new_first, settings, prev_chunk.line_data(), chunk.line_data())
 				> max_allowed_cmp
 			{
-				return Err(
+				return Some(std::ops::ControlFlow::Break(Err(
 					SortError::Disorder {
 						file:        path.to_owned(),
 						line_number: line_idx,
@@ -528,15 +537,15 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 						silent:      settings.check_silent,
 					}
 					.into(),
-				);
+				)));
 			}
 			let _ = recycled_sender.send(prev_chunk.recycle());
 		}
 
-		for [a, b] in chunk.lines().array_windows() {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chunk.lines().array_windows()).try_for_each(|[a, b]| {
 			line_idx += 1;
 			if compare_by(a, b, settings, chunk.line_data(), chunk.line_data()) > max_allowed_cmp {
-				return Err(
+				return std::ops::ControlFlow::Break(Err(
 					SortError::Disorder {
 						file:        path.to_owned(),
 						line_number: line_idx,
@@ -544,11 +553,19 @@ pub fn check(fs: &BlockingFs, path: &OsStr, settings: &GlobalSettings) -> SortRe
 						silent:      settings.check_silent,
 					}
 					.into(),
-				);
+				));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
 
 		prev_chunk = Some(chunk);
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	// The reader stops at cancellation, which would pass for the end of an
 	// input in order.
@@ -566,9 +583,10 @@ fn reader(
 	settings: &GlobalSettings,
 ) -> SortResult<()> {
 	let mut carry_over = vec![];
-	while let Ok(recycled_chunk) = receiver.recv() {
+	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match receiver.recv() {
+		Ok(recycled_chunk) => {
 		if settings.cancel.load(AtomicOrdering::Relaxed) {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let should_continue = chunks::read(
 			sender,
@@ -581,9 +599,12 @@ fn reader(
 			settings,
 		)?;
 		if !should_continue {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok(())
 }
 
@@ -992,14 +1013,17 @@ fn parse_lines<'a>(
 	});
 	let mut start = 0usize;
 	let mut index = 0usize;
-	for sep_idx in memchr_iter(separator, read) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(memchr_iter(separator, read)).try_for_each(|sep_idx| {
 		if index.is_multiple_of(64 * 1024) && settings.cancel.load(AtomicOrdering::Relaxed) {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
 		let line = &read[start..sep_idx];
 		lines.push(Line::create(line, index, line_data, token_buffer, settings));
 		index += 1;
 		start = sep_idx + 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let line = &read[start..];
 	lines.push(Line::create(line, index, line_data, token_buffer, settings));
@@ -1070,9 +1094,14 @@ fn read_to_buffer<T: Read>(
 	if let Some(fill) = cut_at_budget(buffer, 0, filled, 0, separators, separator, budget) {
 		return Ok(fill);
 	}
-	loop {
+	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<Fill>> {
 		if cancel.load(AtomicOrdering::Relaxed) {
-			return Ok(Fill { complete: 0, filled: 0, separators: 0, more: false });
+			return Ok(std::ops::ControlFlow::Break(Fill {
+				complete: 0,
+				filled: 0,
+				separators: 0,
+				more: false,
+			}));
 		}
 		let room = match budget {
 			Some((budget, cost)) => cost.room(budget, buffer.len(), filled, separators),
@@ -1095,7 +1124,7 @@ fn read_to_buffer<T: Read>(
 			// The chunk is full. The separator ends the last whole line, so
 			// it is not carried over.
 			let complete = memrchr(separator, &buffer[..filled]).map_or(0, |end| end + 1);
-			return Ok(Fill { complete, filled, separators, more: true });
+			return Ok(std::ops::ControlFlow::Break(Fill { complete, filled, separators, more: true }));
 		} else {
 			// We need to read more lines.
 			step
@@ -1123,7 +1152,12 @@ fn read_to_buffer<T: Read>(
 				if let Some(next_file) = next_files.next() {
 					*file = next_file?;
 				} else {
-					return Ok(Fill { complete: filled, filled, separators, more: false });
+					return Ok(std::ops::ControlFlow::Break(Fill {
+						complete: filled,
+						filled,
+						separators,
+						more: false,
+					}));
 				}
 			},
 			Ok(n) => {
@@ -1131,7 +1165,7 @@ fn read_to_buffer<T: Read>(
 				filled += n;
 				let added = memchr_iter(separator, &buffer[start..filled]).count();
 				if let Some(fill) = cut_at_budget(buffer, start, filled, separators, added, separator, budget) {
-					return Ok(fill);
+					return Ok(std::ops::ControlFlow::Break(fill));
 				}
 				separators += added;
 			},
@@ -1140,7 +1174,8 @@ fn read_to_buffer<T: Read>(
 			},
 			Err(e) => return Err(SortError::message(e.to_string())),
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// Where a chunk of `buffer[..filled]` ends to stay within `budget`, if the
@@ -1165,14 +1200,17 @@ fn cut_at_budget(
 	}
 	let mut records = before;
 	let mut complete = None;
-	for end in memchr_iter(separator, &buffer[from..filled]).map(|i| from + i + 1) {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(memchr_iter(separator, &buffer[from..filled]).map(|i| from + i + 1)).try_for_each(|end| {
 		records += 1;
 		if records > 2 && cost.of_chunk(end, end, records) > budget {
 			let complete = complete
 				.unwrap_or_else(|| memrchr(separator, &buffer[..from]).map_or(0, |end| end + 1));
-			return Some(Fill { complete, filled, separators: records - 1, more: true });
+			return std::ops::ControlFlow::Break(Some(Fill { complete, filled, separators: records - 1, more: true }));
 		}
 		complete = Some(end);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -1639,21 +1677,22 @@ pub fn custom_str_cmp(
 	let mut b_chars = b
 		.iter()
 		.filter(|&&c| filter_char(c, ignore_non_printing, ignore_non_dictionary));
-	loop {
+	return omp_continuum::unfold(|| {
 		let a_char = a_chars.next();
 		let b_char = b_chars.next();
 		match (a_char, b_char) {
-			(None, None) => return Ordering::Equal,
-			(Some(_), None) => return Ordering::Greater,
-			(None, Some(_)) => return Ordering::Less,
+			(None, None) => return Some(Ordering::Equal),
+			(Some(_), None) => return Some(Ordering::Greater),
+			(None, Some(_)) => return Some(Ordering::Less),
 			(Some(a_char), Some(b_char)) => {
 				let ordering = cmp_chars(*a_char, *b_char, ignore_case);
 				if ordering != Ordering::Equal {
-					return ordering;
+					return Some(ordering);
 				}
 			},
 		}
-	}
+		None
+	});
 }
 
 }
@@ -1870,22 +1909,28 @@ fn reader_writer<
 
 /// The function that is executed on the sorter thread.
 fn sorter(receiver: &Receiver<Chunk>, sender: &Sender<Chunk>, settings: &GlobalSettings) {
-	while let Ok(mut payload) = receiver.recv() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match receiver.recv() {
+		Ok(mut payload) => {
 		if settings.cancel.load(AtomicOrdering::Relaxed) {
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		let sorted = payload
 			.with_dependent_mut(|_, contents| sort_by(&mut contents.lines, settings, &contents.line_data));
 		if !sorted {
 			// Cancelled: the chunk is unsorted, and `reader_writer` reports the
 			// cancellation.
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		if sender.send(payload).is_err() {
 			// The receiver has gone away, likely because the other thread hit an error.
 			// We stop silently because the actual error is printed by the other thread.
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 }
 
@@ -1915,7 +1960,8 @@ fn read_write_loop<I: WriteableTmpFile>(
 
 	let mut carry_over = vec![];
 	// kick things off with two reads
-	for _ in 0..2 {
+	// Breaks once the whole input has been read.
+	let first_reads = omp_continuum::try_each(0..2, |_| -> SortResult<std::ops::ControlFlow<()>> {
 		let should_continue = chunks::read(
 			&sender,
 			RecycledChunk::new(chunk_budget.min(DEFAULT_BUF_SIZE)),
@@ -1926,29 +1972,33 @@ fn read_write_loop<I: WriteableTmpFile>(
 			separator,
 			settings,
 		)?;
-
-		if !should_continue {
-			drop(sender);
-			// We have already read the whole input. Since we are in our first two reads,
-			// this means that we can fit the whole input into memory. Bypass writing below
-			// and handle this case in a more straightforward way.
-			return Ok(if let Ok(first_chunk) = receiver.recv() {
-				if let Ok(second_chunk) = receiver.recv() {
-					ReadResult::SortedTwoChunks([first_chunk, second_chunk])
-				} else {
-					ReadResult::SortedSingleChunk(first_chunk)
-				}
+		Ok(if should_continue {
+			std::ops::ControlFlow::Continue(())
+		} else {
+			std::ops::ControlFlow::Break(())
+		})
+	})?;
+	if first_reads.is_break() {
+		drop(sender);
+		// We have already read the whole input. Since we are in our first two reads,
+		// this means that we can fit the whole input into memory. Bypass writing below
+		// and handle this case in a more straightforward way.
+		return Ok(if let Ok(first_chunk) = receiver.recv() {
+			if let Ok(second_chunk) = receiver.recv() {
+				ReadResult::SortedTwoChunks([first_chunk, second_chunk])
 			} else {
-				ReadResult::EmptyInput
-			});
-		}
+				ReadResult::SortedSingleChunk(first_chunk)
+			}
+		} else {
+			ReadResult::EmptyInput
+		});
 	}
 
 	let mut sender_option = Some(sender);
 	let mut tmp_files = vec![];
-	loop {
+	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<()>> {
 		let Ok(chunk) = receiver.recv() else {
-			return Ok(ReadResult::WroteChunksToFile { tmp_files });
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 
 		let tmp_file = write::<I>(&chunk, tmp_dir.next_file()?, settings, separator)?;
@@ -1971,7 +2021,9 @@ fn read_write_loop<I: WriteableTmpFile>(
 				sender_option = None;
 			}
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	Ok(ReadResult::WroteChunksToFile { tmp_files })
 }
 
 /// Write the lines in `chunk` to `file`, separated by `separator`, piped
@@ -1984,22 +2036,26 @@ fn write<I: WriteableTmpFile>(
 ) -> SortResult<I::Closed> {
 	let mut tmp_file = I::create(file, settings.compress.as_ref())?;
 	// A chunk of tens of millions of records takes a while to write.
-	for lines in chunk.lines().chunks(64 * 1024) {
+	let cancelled = chunk.lines().chunks(64 * 1024).any(|lines| {
 		if settings.cancel.load(AtomicOrdering::Relaxed) {
-			// Closed properly, so a `--compress-program` child is waited for.
-			let _ = tmp_file.finished_writing();
-			return Err(SortError::Cancelled);
+			return true;
 		}
 		write_lines(lines, tmp_file.as_write(), separator);
+		false
+	});
+	if cancelled {
+		// Closed properly, so a `--compress-program` child is waited for.
+		let _ = tmp_file.finished_writing();
+		return Err(SortError::Cancelled);
 	}
 	tmp_file.finished_writing()
 }
 
 fn write_lines<T: Write>(lines: &[Line], writer: &mut T, separator: u8) {
-	for s in lines {
+	IntoIterator::into_iter(lines).for_each(|s| {
 		writer.write_all(s.line).unwrap();
 		writer.write_all(&[separator]).unwrap();
-	}
+	});
 }
 
 #[cfg(test)]
@@ -2087,9 +2143,10 @@ pub fn ext_sort(
 	// Note: there is no size limit here — WASI targets are expected to handle
 	// moderately sized inputs; very large files may cause OOM.
 	let mut input = Vec::new();
-	for file in files {
+	IntoIterator::into_iter(files).try_for_each(|file| -> SortResult<()> {
 		file?.read_to_end(&mut input)?;
-	}
+		Ok(())
+	})?;
 	if input.is_empty() {
 		return Ok(());
 	}
@@ -2173,7 +2230,7 @@ fn replace_output_file_in_input_files(
 ) -> SortResult<()> {
 	let mut copy: Option<PathBuf> = None;
 	if let Some(Ok(output_path)) = output.map(|path| fs.canonicalize(Path::new(path))) {
-		for file in files.iter_mut().filter(|file| *file != super::STDIN_FILE) {
+		files.iter_mut().filter(|file| *file != super::STDIN_FILE).try_for_each(|file| -> SortResult<()> {
 			if let Ok(file_path) = fs.canonicalize(Path::new(file.as_os_str()))
 				&& file_path == output_path
 			{
@@ -2189,7 +2246,8 @@ fn replace_output_file_in_input_files(
 					copy = Some(copy_path);
 				}
 			}
-		}
+			Ok(())
+		})?;
 	}
 	Ok(())
 }
@@ -2266,12 +2324,12 @@ pub fn merge_with_file_limit<
 	} else {
 		let mut temporary_files = vec![];
 		let mut batch = Vec::with_capacity(batch_size);
-		for file in files {
+		files.into_iter().try_for_each(|file| -> SortResult<()> {
 			batch.push(file);
 			if batch.len() >= batch_size {
 				assert_eq!(batch.len(), batch_size);
-				let merger = merge_without_limit(batch.into_iter(), settings)?;
-				batch = Vec::with_capacity(batch_size);
+				let full = std::mem::replace(&mut batch, Vec::with_capacity(batch_size));
+				let merger = merge_without_limit(full.into_iter(), settings)?;
 
 				let mut tmp_file =
 					Tmp::create(tmp_dir.next_file()?, settings.compress.as_ref())?;
@@ -2282,7 +2340,8 @@ pub fn merge_with_file_limit<
 				}
 				temporary_files.push(tmp_file.finished_writing()?);
 			}
-		}
+			Ok(())
+		})?;
 		// Merge any remaining files that didn't get merged in a full batch above.
 		if !batch.is_empty() {
 			assert!(batch.len() < batch_size);
@@ -2318,7 +2377,7 @@ fn merge_without_limit<M: MergeInput + 'static, F: Iterator<Item = SortResult<M>
 	let (request_sender, request_receiver) = flume::unbounded();
 	let mut reader_files = Vec::with_capacity(files.size_hint().0);
 	let mut loaded_receivers = Vec::with_capacity(files.size_hint().0);
-	for (file_number, file) in files.enumerate() {
+	IntoIterator::into_iter(files.enumerate()).try_for_each(|(file_number, file)| -> SortResult<()> {
 		let (sender, receiver) = flume::bounded(2);
 		loaded_receivers.push(receiver);
 		reader_files.push(Some(ReaderFile { file: file?, sender, carry_over: vec![] }));
@@ -2326,14 +2385,15 @@ fn merge_without_limit<M: MergeInput + 'static, F: Iterator<Item = SortResult<M>
 		request_sender
 			.send((file_number, RecycledChunk::new(8 * 1024)))
 			.unwrap();
-	}
+		Ok(())
+	})?;
 
 	// Send the second chunk for each file
-	for file_number in 0..reader_files.len() {
+	(0..reader_files.len()).for_each(|file_number| {
 		request_sender
 			.send((file_number, RecycledChunk::new(8 * 1024)))
 			.unwrap();
-	}
+	});
 
 	let reader_join_handle = thread::spawn({
 		let settings = settings.clone();
@@ -2342,7 +2402,7 @@ fn merge_without_limit<M: MergeInput + 'static, F: Iterator<Item = SortResult<M>
 
 	let mut mergeable_files = vec![];
 
-	for (file_number, receiver) in loaded_receivers.into_iter().enumerate() {
+	loaded_receivers.into_iter().enumerate().for_each(|(file_number, receiver)| {
 		if let Ok(chunk) = receiver.recv() {
 			mergeable_files.push(MergeHeapEntry {
 				file: MergeableFile {
@@ -2354,7 +2414,7 @@ fn merge_without_limit<M: MergeInput + 'static, F: Iterator<Item = SortResult<M>
 				settings,
 			});
 		}
-	}
+	});
 
 	Ok(FileMerger {
 		heap: std::collections::BinaryHeap::from(mergeable_files),
@@ -2379,9 +2439,10 @@ fn reader(
 	separator: u8,
 ) -> SortResult<()> {
 	let mut read_all = || -> SortResult<()> {
-		while let Ok((file_idx, recycled_chunk)) = recycled_receiver.recv() {
+		omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> { match recycled_receiver.recv() {
+			Ok((file_idx, recycled_chunk)) => {
 			if settings.cancel.load(AtomicOrdering::Relaxed) {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if let Some(ReaderFile { file, sender, carry_over }) = &mut files[file_idx] {
 				let should_continue = chunks::read(
@@ -2401,15 +2462,18 @@ fn reader(
 					file.finished_reading()?;
 				}
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(())
 	};
 	let result = read_all();
 	// Inputs still open after a cancel or an error: closed properly, so a
 	// decompressor child is waited for and a temporary file removed.
-	for ReaderFile { file, .. } in files.iter_mut().filter_map(Option::take) {
+	files.iter_mut().filter_map(Option::take).for_each(|ReaderFile { file, .. }| {
 		let _ = file.finished_reading();
-	}
+	});
 	result
 }
 /// The struct on the main thread representing an input file
@@ -2457,18 +2521,19 @@ impl FileMerger<'_> {
 		// The readers stop at cancellation, which would pass for the end of
 		// the input and a merge that succeeded.
 		let cancelled = || settings.cancel.load(AtomicOrdering::Relaxed);
-		let written = loop {
+		let written = omp_continuum::unfold(|| {
 			if cancelled() {
-				break Ok(());
+				return Some(Ok(()));
 			}
 			match self.write_next(settings, out) {
 				Ok(true) => {},
-				Ok(false) => break Ok(()),
+				Ok(false) => return Some(Ok(())),
 				Err(error) => {
-					break Err(SortError::WriteFailed { path: OsString::from("standard output"), error });
+					return Some(Err(SortError::WriteFailed { path: OsString::from("standard output"), error }));
 				},
 			}
-		};
+			None
+		});
 		drop(self.request_sender);
 		if written.is_ok() && !cancelled() {
 			return self.reader_join_handle.join().unwrap();
@@ -3021,15 +3086,15 @@ impl NumInfo {
 
 		let mut first_char = true;
 
-		for (idx, &char) in num.iter().enumerate() {
+		let invalid = num.iter().enumerate().try_for_each(|(idx, &char)| {
 			if first_char && char.is_ascii_whitespace() {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 
 			if first_char && char == b'-' {
 				sign = Sign::Negative;
 				first_char = false;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			first_char = false;
 
@@ -3037,17 +3102,17 @@ impl NumInfo {
 				 parse_settings.thousands_separator,
 				 Some(c) if c == char
 			) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 
 			if Self::is_invalid_char(char, &mut had_decimal_pt, parse_settings) {
-				return if let Some(start) = start {
+				return std::ops::ControlFlow::Break(if let Some(start) = start {
 					let has_si_unit = parse_settings.accept_si_units
 						&& matches!(
 							char,
 							b'K' | b'k' | b'M' | b'G' | b'T' | b'P' | b'E' | b'Z' | b'Y' | b'R' | b'Q'
 						);
-					(Self { exponent, sign }, start..if has_si_unit { idx + 1 } else { idx })
+					(Self { exponent, sign: sign.clone() }, start..if has_si_unit { idx + 1 } else { idx })
 				} else {
 					(
 						Self { sign: Sign::Positive, exponent: 0 },
@@ -3062,10 +3127,10 @@ impl NumInfo {
 							0..0
 						},
 					)
-				};
+				});
 			}
 			if Some(char) == parse_settings.decimal_pt {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			had_digit = true;
 			if start.is_none() && char == b'0' {
@@ -3074,7 +3139,7 @@ impl NumInfo {
 					exponent -= 1;
 				} else {
 					// Skip leading zeroes
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			}
 			if !had_decimal_pt {
@@ -3083,6 +3148,10 @@ impl NumInfo {
 			if start.is_none() && char != b'0' {
 				start = Some(idx);
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(parsed) = invalid {
+			return parsed;
 		}
 		if let Some(start) = start {
 			(Self { exponent, sign }, start..num.len())
@@ -3184,33 +3253,34 @@ pub fn numeric_str_cmp((a, a_info): (&[u8], &NumInfo), (b, b_info): (&[u8], &Num
 		// walk the characters from the front until we find a difference
 		let mut a_chars = a.iter().copied().filter(u8::is_ascii_digit);
 		let mut b_chars = b.iter().copied().filter(u8::is_ascii_digit);
-		loop {
+		omp_continuum::unfold(|| {
 			let a_next = a_chars.next();
 			let b_next = b_chars.next();
 			match (a_next, b_next) {
-				(None, None) => break Ordering::Equal,
+				(None, None) => return Some(Ordering::Equal),
 				(Some(c), None) => {
-					break if c == b'0' && a_chars.all(|c| c == b'0') {
+					return Some(if c == b'0' && a_chars.all(|c| c == b'0') {
 						Ordering::Equal
 					} else {
 						Ordering::Greater
-					};
+					});
 				},
 				(None, Some(c)) => {
-					break if c == b'0' && b_chars.all(|c| c == b'0') {
+					return Some(if c == b'0' && b_chars.all(|c| c == b'0') {
 						Ordering::Equal
 					} else {
 						Ordering::Less
-					};
+					});
 				},
 				(Some(a_char), Some(b_char)) => {
 					let ord = a_char.cmp(&b_char);
 					if ord != Ordering::Equal {
-						break ord;
+						return Some(ord);
 					}
 				},
 			}
-		}
+			None
+		})
 	};
 
 	if a_info.sign == Sign::Negative {
@@ -3555,7 +3625,7 @@ fn materialize_stdin(
 	tmp_dir: &mut TmpDirWrapper,
 ) -> SortResult<()> {
 	let mut stdin = Some(&mut host.stdin);
-	for file in files.iter_mut().filter(|file| file.as_os_str() == OsStr::new(STDIN_FILE)) {
+	files.iter_mut().filter(|file| file.as_os_str() == OsStr::new(STDIN_FILE)).try_for_each(|file| -> SortResult<()> {
 		let TmpFile { file: mut temp, path, .. } = tmp_dir.next_file()?;
 		if let Some(reader) = stdin.take() {
 			std::io::copy(reader, &mut temp)
@@ -3566,7 +3636,8 @@ fn materialize_stdin(
 			error,
 		})?;
 		*file = path.into_os_string();
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -4243,9 +4314,9 @@ impl<'a> Line<'a> {
 				.and_then(|s| s.parse::<f64>().ok());
 			line_data.line_num_floats.push(line_num_float);
 		}
-		for (selector, selection) in settings.selectors.iter().map(|selector| {
+		settings.selectors.iter().map(|selector| {
 			(selector, selector.get_selection(line, tokens, settings.numeric_locale))
-		}) {
+		}).for_each(|(selector, selection)| {
 			match selection {
 				Selection::AsBigDecimal(parsed_float) => line_data.parsed_floats.push(parsed_float),
 				Selection::WithNumInfo(str, num_info) => {
@@ -4258,7 +4329,7 @@ impl<'a> Line<'a> {
 					}
 				},
 			}
-		}
+		});
 		Self { line, index }
 	}
 
@@ -4295,7 +4366,7 @@ impl<'a> Line<'a> {
 
 		let mut fields = vec![];
 		let tokens = tokenize(self.line, settings.separator, &mut fields, &settings.precomputed);
-		for selector in &settings.selectors {
+		IntoIterator::into_iter(&settings.selectors).try_for_each(|selector| -> std::io::Result<()> {
 			let mut selection = selector.get_range(self.line, Some(tokens));
 			match selector.settings.mode {
 				SortMode::Numeric | SortMode::HumanNumeric => {
@@ -4332,11 +4403,13 @@ impl<'a> Line<'a> {
 						}
 
 						// include leading zeroes, a leading minus or a leading decimal point
-						while let Some(b'-' | b'0' | b'.') =
-							self.line[initial_selection.start..selection.start].last()
-						{
+						omp_continuum::unfold(|| match self.line[initial_selection.start..selection.start].last() {
+							Some(b'-' | b'0' | b'.') => {
 							selection.start -= 1;
+							None
 						}
+							_ => Some(()),
+						});
 					}
 				},
 				SortMode::GeneralNumeric => {
@@ -4385,7 +4458,8 @@ impl<'a> Line<'a> {
 				let underline_len = count_non_null_bytes(select);
 				writeln!(writer, "{}", "_".repeat(underline_len))?;
 			}
-		}
+			Ok(())
+		})?;
 
 		if settings.mode != SortMode::Random
 			&& !settings.stable
@@ -4500,7 +4574,7 @@ fn tokenize_default(
 	let mut start = 0;
 	// pretend that there was whitespace in front of the line
 	let mut previous_was_whitespace = true;
-	for (idx, char) in line.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = line.iter().enumerate().try_for_each(|(idx, char)| {
 		let is_whitespace = char.is_ascii_whitespace();
 		let treat_as_separator = if is_whitespace {
 			if blank_thousands_sep && *char == b' ' {
@@ -4515,7 +4589,7 @@ fn tokenize_default(
 		if treat_as_separator {
 			if !previous_was_whitespace {
 				if !sink.push(start..idx) {
-					return;
+					return std::ops::ControlFlow::Break(());
 				}
 				start = idx;
 			}
@@ -4523,6 +4597,9 @@ fn tokenize_default(
 		} else {
 			previous_was_whitespace = false;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	sink.push(start..line.len());
 }
@@ -4560,11 +4637,14 @@ fn tokenize_with_separator(line: &[u8], separator: u8, sink: &mut FieldSink<'_>)
 		.enumerate()
 		.filter_map(|(i, &c)| if c == separator { Some(i) } else { None });
 	let mut start = 0;
-	for sep_idx in separator_indices {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(separator_indices).try_for_each(|sep_idx| {
 		if !sink.push(start..sep_idx) {
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
 		start = sep_idx + 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if start < line.len() {
 		sink.push(start..line.len());
@@ -4605,9 +4685,13 @@ fn invalid_count_error(msg_key: &str, input: &str) -> SortError {
 fn parse_field_count<'a>(input: &'a str, msg_key: &str) -> SortResult<(usize, &'a str)> {
 	let bytes = input.as_bytes();
 	let mut idx = 0;
-	while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(idx < bytes.len() && bytes[idx].is_ascii_digit()) {
+			return Some(());
+		}
 		idx += 1;
-	}
+		None
+	});
 	if idx == 0 {
 		return Err(invalid_count_error(msg_key, input));
 	}
@@ -4632,7 +4716,10 @@ fn parse_ordering_options<'a>(
 	let mut ignore_blanks = false;
 	let bytes = input.as_bytes();
 	let mut idx = 0;
-	while idx < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(idx < bytes.len()) {
+			return Some(());
+		}
 		match bytes[idx] {
 			b'b' => ignore_blanks = true,
 			b'd' => {
@@ -4652,10 +4739,11 @@ fn parse_ordering_options<'a>(
 			b'R' => flags.random = true,
 			b'r' => settings.reverse = true,
 			b'V' => flags.version = true,
-			_ => break,
+			_ => return Some(()),
 		}
 		idx += 1;
-	}
+		None
+	});
 	(&input[idx..], ignore_blanks)
 }
 
@@ -4994,13 +5082,13 @@ pub(crate) fn current_open_fd_count() -> Option<usize> {
 	fn count_dir(path: &str) -> Option<usize> {
 		let entries = std::fs::read_dir(path).ok()?;
 		let mut count = 0usize;
-		for entry in entries.flatten() {
+		IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
 			let name = entry.file_name();
 			let name = name.to_string_lossy();
 			if name.parse::<usize>().is_ok() {
 				count = count.saturating_add(1);
 			}
-		}
+		});
 		Some(count)
 	}
 
@@ -5014,13 +5102,13 @@ pub(crate) fn current_open_fd_count() -> Option<usize> {
 	}
 
 	let mut count = 0usize;
-	for fd in 0..limit {
+	(0..limit).for_each(|fd| {
 		let fd = fd as libc::c_int;
 		// Probe with libc::fcntl because the fd may be invalid.
 		if unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1 {
 			count = count.saturating_add(1);
 		}
-	}
+	});
 	Some(count)
 }
 
@@ -5203,11 +5291,14 @@ where
 	let mut legacy_warnings = Vec::new();
 	let mut iter = args.into_iter().map(Into::into).peekable();
 
-	while let Some(arg) = iter.next() {
+	omp_continuum::unfold(|| {
+		let Some(arg) = iter.next() else {
+			return Some(());
+		};
 		if arg == "--" {
 			processed.push(arg);
-			processed.extend(iter);
-			break;
+			processed.extend(iter.by_ref());
+			return Some(());
 		}
 
 		if starts_with_plus(&arg) {
@@ -5229,7 +5320,7 @@ where
 					} else {
 						processed.push(arg);
 						processed.push(next_arg);
-						continue;
+						return None;
 					}
 				}
 
@@ -5243,12 +5334,13 @@ where
 					to_char: to_part.as_ref().map(|p| p.char_pos),
 				});
 				processed.push(OsString::from(format!("-k{keydef}")));
-				continue;
+				return None;
 			}
 		}
 
 		processed.push(arg);
-	}
+		None
+	});
 
 	(processed, legacy_warnings)
 }
@@ -5270,16 +5362,19 @@ fn index_legacy_warnings(processed_args: &[OsString], legacy_warnings: &mut [Leg
 	}
 
 	let mut index_by_arg = HashMap::default();
-	for (warning_idx, warning) in legacy_warnings.iter().enumerate() {
+	legacy_warnings.iter().enumerate().for_each(|(warning_idx, warning)| {
 		index_by_arg.insert(warning.arg_index, warning_idx);
-	}
+	});
 
 	let mut key_index = 0usize;
 	let mut i = 0usize;
-	while i < processed_args.len() {
+	omp_continuum::unfold(|| {
+		if !(i < processed_args.len()) {
+			return Some(());
+		}
 		let arg = &processed_args[i];
 		if arg == OsStr::new("--") {
-			break;
+			return Some(());
 		}
 
 		let mut matched_key = false;
@@ -5310,7 +5405,8 @@ fn index_legacy_warnings(processed_args: &[OsString], legacy_warnings: &mut [Leg
 		if matched_key && let Some(&warning_idx) = index_by_arg.get(&i.saturating_sub(1)) {
 			legacy_warnings[warning_idx].key_index = Some(key_index);
 		}
-	}
+		None
+	});
 }
 
 #[cfg(target_os = "linux")]
@@ -5389,7 +5485,7 @@ fn emit_debug_warnings(
 		show_error!(&mut host.stderr, "{}", "text ordering performed using simple byte comparison");
 	}
 
-	for (key_index, selector) in (1..).zip(settings.selectors.iter()) {
+	(1..).zip(settings.selectors.iter()).for_each(|(key_index, selector)| {
 		if let Some(legacy) = legacy_warnings
 			.iter()
 			.find(|warning| warning.key_index == Some(key_index))
@@ -5406,7 +5502,7 @@ fn emit_debug_warnings(
 
 		if key_zero_width(selector) {
 			show_error!(&mut host.stderr, "{}", format!("key {key_index} has zero width and will be ignored"));
-			continue;
+			return;
 		}
 
 		if flags.keys_specified && key_spans_multiple_fields(selector) {
@@ -5419,7 +5515,7 @@ fn emit_debug_warnings(
 				)
 			);
 		}
-	}
+	});
 
 	let numeric_used = settings.selectors.iter().any(|selector| {
 		matches!(
@@ -5607,12 +5703,15 @@ fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
 	let mut out = Vec::with_capacity(argv.len() + 1);
 	let mut args = argv.into_iter();
 	out.extend(args.next());
-	while let Some(arg) = args.next() {
+	omp_continuum::unfold(|| {
+		let Some(arg) = args.next() else {
+			return Some(());
+		};
 		let bytes = arg.as_encoded_bytes();
 		if bytes == b"--" {
 			out.push(arg);
-			out.extend(args);
-			break;
+			out.extend(args.by_ref());
+			return Some(());
 		}
 		if let Some(long) = bytes.strip_prefix(b"--") {
 			let value_follows = !long.contains(&b'=')
@@ -5621,21 +5720,26 @@ fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
 			if value_follows {
 				out.extend(args.next());
 			}
-			continue;
+			return None;
 		}
 		let Some(cluster) = bytes.strip_prefix(b"-") else {
 			out.push(arg);
-			continue;
+			return None;
 		};
 		let mut value_follows = false;
 		let mut split_at = None;
-		for (index, &short) in cluster.iter().enumerate() {
-			match short.is_ascii().then(|| short_takes_value(short)).flatten() {
-				Some(false) => continue,
-				// An unknown option ends the scan; clap reports it unchanged.
-				None => break,
-				Some(true) => {},
-			}
+		// The first letter that takes a value; an unknown option ends the scan,
+		// and clap reports it unchanged.
+		let valued = cluster
+			.iter()
+			.enumerate()
+			.find_map(|(index, &short)| match short.is_ascii().then(|| short_takes_value(short)).flatten() {
+				Some(false) => None,
+				None => Some(None),
+				Some(true) => Some(Some((index, short))),
+			})
+			.flatten();
+		if let Some((index, short)) = valued {
 			let value = &cluster[index + 1..];
 			if value.is_empty() {
 				value_follows = true;
@@ -5643,7 +5747,6 @@ fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
 				// `-` plus the cluster up to and including `t`.
 				split_at = Some(index + 2);
 			}
-			break;
 		}
 		match split_at {
 			Some(split_at) => {
@@ -5660,7 +5763,8 @@ fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
 				}
 			},
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -5736,7 +5840,7 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 			open_with_open_failed_error(&fs, &files0_from)?
 		};
 		let buf_reader = BufReader::new(reader);
-		for (line_num, line_res) in buf_reader.split(b'\0').enumerate() {
+		buf_reader.split(b'\0').enumerate().try_for_each(|(line_num, line_res)| -> SortResult<()> {
 			let line =
 				line_res.map_err(|error| SortError::ReadFailed { path: files0_from.clone(), error })?;
 			let f =
@@ -5747,7 +5851,7 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 				},
 				"" => {
 					return Err(
-						SortError::ZeroLengthFileName { file: files0_from, line_num: line_num + 1 }
+						SortError::ZeroLengthFileName { file: files0_from.clone(), line_num: line_num + 1 }
 							.into(),
 					);
 				},
@@ -5758,7 +5862,8 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 				check_name = Some(OsString::from(f));
 			}
 			files.push(host.resolve(OsStr::new(f)).into_os_string());
-		}
+			Ok(())
+		})?;
 		if files.is_empty() {
 			return Err(SortError::EmptyInputFile { file: files0_from }.into());
 		}
@@ -5937,10 +6042,11 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 	}
 
 	if let Some(values) = matches.get_many::<String>(options::KEY) {
-		for value in values {
+		values.into_iter().try_for_each(|value| -> SortResult<()> {
 			let selector = FieldSelector::parse(value, &settings)?;
 			settings.selectors.push(selector);
-		}
+			Ok(())
+		})?;
 	}
 
 	if !matches.contains_id(options::KEY) {
@@ -5993,9 +6099,10 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 
 	// Verify that we can open all input files. They are reopened later to avoid
 	// holding every descriptor while the output file is prepared.
-	for file in files.iter().filter(|file| *file != STDIN_FILE) {
-		open(&fs, file)?;
-	}
+	files
+		.iter()
+		.filter(|file| *file != STDIN_FILE)
+		.try_for_each(|file| open(&fs, file).map(drop))?;
 
 	let output_path = matches
 		.get_one::<OsString>(options::OUTPUT)
@@ -6441,7 +6548,7 @@ fn compare_by<'a>(
 		}
 	}
 
-	for selector in &global_settings.selectors {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&global_settings.selectors).try_for_each(|selector| {
 		let (a_str, b_str) = if selector.needs_selection {
 			let selections = (
 				a_line_data.selections
@@ -6520,8 +6627,11 @@ fn compare_by<'a>(
 			},
 		};
 		if cmp != Ordering::Equal {
-			return if settings.reverse { cmp.reverse() } else { cmp };
+			return std::ops::ControlFlow::Break(if settings.reverse { cmp.reverse() } else { cmp });
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	// Call "last resort compare" if all selectors returned Equal
@@ -6550,12 +6660,15 @@ fn ascii_case_insensitive_cmp(a: &[u8], b: &[u8]) -> Ordering {
 		byte.to_ascii_uppercase()
 	}
 
-	for (lhs, rhs) in a.iter().copied().zip(b.iter().copied()) {
+	if let std::ops::ControlFlow::Break(value) = a.iter().copied().zip(b.iter().copied()).try_for_each(|(lhs, rhs)| {
 		let l = fold(lhs);
 		let r = fold(rhs);
 		if l != r {
-			return l.cmp(&r);
+			return std::ops::ControlFlow::Break(l.cmp(&r));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	a.len().cmp(&b.len())
@@ -6574,12 +6687,15 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 
 	// check for inf, -inf and nan
 	const ALLOWED_PREFIXES: &[&[u8]] = &[b"inf", b"-inf", b"nan"];
-	for &allowed_prefix in ALLOWED_PREFIXES {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(ALLOWED_PREFIXES).try_for_each(|&allowed_prefix| {
 		if trimmed.len() >= allowed_prefix.len()
 			&& trimmed[..allowed_prefix.len()].eq_ignore_ascii_case(allowed_prefix)
 		{
-			return leading_whitespace_len..(leading_whitespace_len + allowed_prefix.len());
+			return std::ops::ControlFlow::Break(leading_whitespace_len..(leading_whitespace_len + allowed_prefix.len()));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	// Make this iter peekable to see if next char is numeric
 	let mut char_indices = itertools::peek_nth(trimmed.iter().enumerate());
@@ -6593,9 +6709,10 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 	let mut had_e_notation = false;
 	let mut had_decimal_pt = false;
 	let mut had_hex_notation: bool = false;
-	while let Some((idx, &c)) = char_indices.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match char_indices.next() {
+		Some((idx, &c)) => {
 		if had_hex_notation && c.is_ascii_hexdigit() {
-			continue;
+			return None;
 		}
 
 		if c.is_ascii_digit() {
@@ -6603,12 +6720,12 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 				had_hex_notation = true;
 				char_indices.next();
 			}
-			continue;
+			return None;
 		}
 
 		if c == decimal_pt && !had_decimal_pt && !had_e_notation {
 			had_decimal_pt = true;
-			continue;
+			return None;
 		}
 		let is_decimal_e = (c == b'e' || c == b'E') && !had_hex_notation;
 		let is_hex_e = (c == b'p' || c == b'P') && had_hex_notation;
@@ -6624,15 +6741,19 @@ fn get_leading_gen(inp: &[u8], decimal_pt: u8) -> Range<usize> {
 					// Consume the sign. The following digits will be consumed by the main loop.
 					char_indices.next();
 					had_e_notation = true;
-					continue;
+					return None;
 				}
 				if next_char.is_ascii_digit() {
 					had_e_notation = true;
-					continue;
+					return None;
 				}
 			}
 		}
-		return leading_whitespace_len..(leading_whitespace_len + idx);
+		return Some(std::ops::ControlFlow::Break(leading_whitespace_len..(leading_whitespace_len + idx)));
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	leading_whitespace_len..inp.len()
 }
@@ -6713,24 +6834,25 @@ fn salt_from_random_source(fs: &BlockingFs, path: &Path) -> SortResult<[u8; SALT
 	// freeze seed for --random-source
 	let mut hasher = FoldHasher::with_seed(1, SharedSeed::global_fixed());
 
-	loop {
+	omp_continuum::try_unfold(|| -> SortResult<std::ops::ControlFlow<_>> {
 		let n = reader
 			.read(&mut buf)
 			.map_err(|error| SortError::ReadFailed { path: path.to_owned(), error })?;
 		if n == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let remaining = MAX_BYTES.saturating_sub(total);
 		if remaining == 0 {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let take = n.min(remaining);
 		hasher.write(&buf[..take]);
 		total = total.saturating_add(take);
 		if take < n {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	let first = hasher.finish();
 	// freeze seed for --random-source
@@ -6822,14 +6944,14 @@ fn month_parse(line: &[u8]) -> (Month, usize) {
 	// (e.g., Japanese "1" vs "10", "11", "12").
 	if let Some(table) = get_locale_month_table() {
 		let mut best = None;
-		for (name, month) in table {
+		IntoIterator::into_iter(table).for_each(|(name, month)| {
 			if line.len() >= name.len()
 				&& line[..name.len()].eq_ignore_ascii_case(name)
 				&& best.as_ref().is_none_or(|&(len, _)| name.len() > len)
 			{
 				best = Some((name.len(), *month));
 			}
-		}
+		});
 		if let Some((len, month)) = best {
 			return (month, len);
 		}
@@ -6870,13 +6992,16 @@ fn print_sorted<'a, T: Iterator<Item = &'a Line<'a>>>(
 	let mut writer = output
 		.into_write()
 		.map_err(|error| SortError::WriteFailed { path: output_name.clone(), error })?;
-	for (index, line) in iter.enumerate() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(iter.enumerate()), |(index, line)| -> SortResult<std::ops::ControlFlow<_>> {
 		// A result held in memory can be a gigabyte of lines.
 		if index.is_multiple_of(64 * 1024) && settings.cancel.load(AtomicOrdering::Relaxed) {
-			return Err(SortError::Cancelled);
+			return Ok(std::ops::ControlFlow::Break(Err(SortError::Cancelled)));
 		}
 		line.print(&mut writer, settings)
 			.map_err(|error| SortError::WriteFailed { path: output_name.clone(), error })?;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	OutputSink::finish(writer)
 		.map_err(|error| SortError::WriteFailed { path: output_name, error })?;

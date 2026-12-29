@@ -277,7 +277,8 @@ pub(crate) fn daemon_handshake(
 	send(conn, &request, role)?;
 
 	let mut auth_digest = None;
-	loop {
+	// Ends with whether the server asked to exit.
+	let exited = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
 		let Some(line) = read_line(conn, role)? else {
 			return Err(startclient("rsync: didn't get server startup line"));
 		};
@@ -287,20 +288,13 @@ pub(crate) fn daemon_handshake(
 				auth_reply(cfg, user.as_deref(), challenge, protocol, choices, logger)?;
 			send(conn, &reply, role)?;
 			auth_digest = Some(digest);
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if line == b"@RSYNCD: OK" {
-			break;
+			return Ok(std::ops::ControlFlow::Break(false));
 		}
 		if line == b"@RSYNCD: EXIT" {
-			return Ok(DaemonSession {
-				remote_protocol: remote,
-				remote_sub: u32::try_from(remote_sub).unwrap_or(0),
-				protocol,
-				auth_choices,
-				auth_digest,
-				exited: true,
-			});
+			return Ok(std::ops::ControlFlow::Break(true));
 		}
 		if line.starts_with(b"@ERROR") {
 			return Err(startclient(String::from_utf8_lossy_owned(line)));
@@ -310,13 +304,24 @@ pub(crate) fn daemon_handshake(
 			text.push(b'\n');
 			logger.rprintf(LogCode::Info, &text);
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if exited {
+		return Ok(DaemonSession {
+			remote_protocol: remote,
+			remote_sub: u32::try_from(remote_sub).unwrap_or(0),
+			protocol,
+			auth_choices,
+			auth_digest,
+			exited: true,
+		});
 	}
 
 	let mut out = Vec::new();
-	for arg in &sargs[..visible] {
+	IntoIterator::into_iter(&sargs[..visible]).for_each(|arg| {
 		out.extend_from_slice(arg);
 		out.push(if protocol >= 30 { 0 } else { b'\n' });
-	}
+	});
 	out.push(if protocol >= 30 { 0 } else { b'\n' });
 	if let Some(cut) = cut {
 		let mut secluded = vec![b"rsync".to_vec()];
@@ -352,13 +357,13 @@ fn daemon_arg(arg: &[u8], module: &[u8], old_args: bool) -> Vec<u8> {
 	marker.push(b' ');
 	marker.extend_from_slice(module);
 	marker.push(b'/');
-	for (i, &b) in arg.iter().enumerate() {
+	arg.iter().enumerate().for_each(|(i, &b)| {
 		if !old_args && b == b' ' && arg[i..].starts_with(&marker) {
 			out.extend_from_slice(b"[ ]");
 		} else {
 			out.push(b);
 		}
-	}
+	});
 	out
 }
 
@@ -388,10 +393,14 @@ fn scan_int(s: &[u8]) -> Option<(i32, &[u8])> {
 	};
 	let digits = i;
 	let mut value: i64 = 0;
-	while let Some(d) = s.get(i).filter(|b| b.is_ascii_digit()) {
+	omp_continuum::unfold(|| match s.get(i).filter(|b| b.is_ascii_digit()) {
+		Some(d) => {
 		value = value.saturating_mul(10).saturating_add(i64::from(d - b'0'));
 		i += 1;
+		None
 	}
+		_ => Some(()),
+	});
 	if i == digits {
 		return None;
 	}
@@ -498,14 +507,18 @@ fn read_password_file(
 		let _ = meta;
 		let mut buf = vec![0u8; PASSWORD_MAX];
 		let mut len = 0;
-		while len < buf.len() {
+		omp_continuum::unfold(|| {
+			if !(len < buf.len()) {
+				return Some(());
+			}
 			match file.read(&mut buf[len..]) {
-				Ok(0) => break,
+				Ok(0) => return Some(()),
 				Ok(n) => len += n,
 				Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-				Err(_) => break,
+				Err(_) => return Some(()),
 			}
-		}
+			None
+		});
 		buf.truncate(len);
 		buf
 	};
@@ -546,13 +559,19 @@ fn send_early_input(
 	let len = usize::try_from(len).unwrap_or(BIGPATHBUFLEN);
 	let mut data = vec![0u8; len];
 	let mut got = 0;
-	while got < len {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+		if !(got < len) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match file.read(&mut data[got..]) {
-			Ok(0) => return Err(startclient(format!("Early EOF in {shown}"))),
+			Ok(0) => return Some(std::ops::ControlFlow::Break(())),
 			Ok(n) => got += n,
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-			Err(_) => return Err(startclient(format!("Early EOF in {shown}"))),
+			Err(_) => return Some(std::ops::ControlFlow::Break(())),
 		}
+		None
+	}) {
+		return Err(startclient(format!("Early EOF in {shown}")));
 	}
 	let mut out = format!("#early_input={len}\n").into_bytes();
 	out.extend_from_slice(&data);
@@ -580,27 +599,30 @@ fn send(conn: &mut Connection, bytes: &[u8], role: Role) -> Result<(), RsyncErro
 fn read_line(conn: &mut Connection, role: Role) -> Result<Option<Vec<u8>>, RsyncError> {
 	let mut line = Vec::new();
 	let mut room = BIGPATHBUFLEN - 1;
-	while room > 0 {
+	omp_continuum::unfold(|| {
+		if room == 0 {
+			return Some(Ok(None));
+		}
 		let mut byte = [0u8; 1];
 		match conn.reader.read(&mut byte) {
-			Ok(0) => return Ok(None),
+			Ok(0) => return Some(Ok(None)),
 			Ok(_) => {}
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => return None,
 			Err(err) => {
-				return Err(io_failure(&err, role, "safe_read failed to read 1 bytes".to_owned(), 358));
+				return Some(Err(io_failure(&err, role, "safe_read failed to read 1 bytes".to_owned(), 358)));
 			}
 		}
 		match byte[0] {
-			0 => return Ok(None),
-			b'\n' => return Ok(Some(line)),
-			b'\r' => {}
+			0 => Some(Ok(None)),
+			b'\n' => Some(Ok(Some(std::mem::take(&mut line)))),
+			b'\r' => None,
 			b => {
 				line.push(b);
 				room -= 1;
+				None
 			}
 		}
-	}
-	Ok(None)
+	})
 }
 
 #[cfg(test)]

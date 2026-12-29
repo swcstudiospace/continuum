@@ -37,7 +37,7 @@ impl Utility for Dirname {
 		}
 
 		let line_ending = LineEnding::from_zero_flag(self.matches.get_flag(options::ZERO));
-		for path in dirnames {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(dirnames).try_for_each(|path| {
 			let Some(path_bytes) = os_bytes(path.as_os_str()) else {
 				host.error(
 					format!(
@@ -46,15 +46,18 @@ impl Utility for Dirname {
 					),
 					1,
 				);
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			};
 			let result = dirname_string_manipulation(path_bytes);
 
 			if host.stdout.write_all(&result).is_err()
 				|| write!(host.stdout, "{line_ending}").is_err()
 			{
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if host.stdout.flush().is_err() {
 			return 1;
@@ -133,17 +136,25 @@ fn parent(bytes: &[u8]) -> Parent {
 		return Parent::Root;
 	}
 	let mut end = bytes.len();
-	while end > 1 && is_sep(bytes[end - 1]) {
+	omp_continuum::unfold(|| {
+		if !(end > 1 && is_sep(bytes[end - 1])) {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	let bytes = &bytes[..end];
 
 	// Step 2: Check if it ends with `/.` and strip the `/+.` pattern
 	if end >= 2 && bytes[end - 1] == b'.' && is_sep(bytes[end - 2]) {
 		let mut slash_start = end - 2;
-		while slash_start > 0 && is_sep(bytes[slash_start - 1]) {
+		omp_continuum::unfold(|| {
+			if !(slash_start > 0 && is_sep(bytes[slash_start - 1])) {
+				return Some(());
+			}
 			slash_start -= 1;
-		}
+			None
+		});
 		return if slash_start == 0 {
 			Parent::Root
 		} else {
@@ -156,9 +167,13 @@ fn parent(bytes: &[u8]) -> Parent {
 	let Some(mut result_end) = bytes.iter().rposition(|&b| is_sep(b)) else {
 		return Parent::Dot;
 	};
-	while result_end > 1 && is_sep(bytes[result_end - 1]) {
+	omp_continuum::unfold(|| {
+		if !(result_end > 1 && is_sep(bytes[result_end - 1])) {
+			return Some(());
+		}
 		result_end -= 1;
-	}
+		None
+	});
 	if result_end == 0 {
 		Parent::Root
 	} else {

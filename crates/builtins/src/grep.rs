@@ -79,14 +79,17 @@ impl RecordFormat {
 			return out.write_all(path);
 		};
 		let mut rest = path;
-		while let Some(pos) = rest
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match rest
 			.iter()
-			.position(|&byte| byte == b'/' || (cfg!(windows) && byte == b'\\'))
-		{
+			.position(|&byte| byte == b'/' || (cfg!(windows) && byte == b'\\')) {
+			Some(pos) => {
 			out.write_all(&rest[..pos])?;
 			out.write_all(&[separator])?;
 			rest = &rest[pos + 1..];
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		out.write_all(rest)
 	}
 
@@ -162,23 +165,27 @@ pub(crate) fn for_each_nonempty_match<M: Matcher>(
 	mut visit: impl FnMut(grep_matcher::Match, u64) -> io::Result<()>,
 ) -> io::Result<()> {
 	let mut at = 0usize;
-	while at <= line.len() {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		if !(at <= line.len()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let Some(found) = matcher
 			.find_at(line, at)
 			.map_err(|error| io::Error::other(error.to_string()))?
 		else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		if found.is_empty() {
 			at = found.end() + 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let match_offset = line_offset.saturating_add(
 			u64::try_from(found.start()).map_err(|error| io::Error::other(error.to_string()))?,
 		);
 		visit(found, match_offset)?;
 		at = found.end();
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok(())
 }
 
@@ -556,29 +563,30 @@ impl PathRules {
 
 	fn allows(rules: &[PathRule], path: &Path) -> bool {
 		let mut allowed = rules.first().is_none_or(|first| !first.include);
-		for rule in rules {
+		IntoIterator::into_iter(rules).for_each(|rule| {
 			if path_suffix_matches(&rule.matcher, path) {
 				allowed = rule.include;
 			}
-		}
+		});
 		allowed
 	}
 }
 
 fn path_suffix_matches(matcher: &GlobMatcher, path: &Path) -> bool {
 	let mut components = path.components();
-	loop {
+	return omp_continuum::unfold(|| {
 		let suffix = components.as_path();
 		if suffix.is_empty() {
-			return false;
+			return Some(false);
 		}
 		if matcher.is_match(suffix) {
-			return true;
+			return Some(true);
 		}
 		if components.next().is_none() {
-			return false;
+			return Some(false);
 		}
-	}
+		None
+	});
 }
 
 fn last_index(matches: &ArgMatches, id: &str) -> Option<usize> {
@@ -651,13 +659,13 @@ fn resolve_context(cli: &GrepArgs, matches: &ArgMatches) -> Option<(usize, usize
 
 	let mut before = 0;
 	let mut after = 0;
-	for (_, is_before, value) in events {
+	IntoIterator::into_iter(events).for_each(|(_, is_before, value)| {
 		if is_before {
 			before = value;
 		} else {
 			after = value;
 		}
-	}
+	});
 	Some((before, after))
 }
 
@@ -739,23 +747,23 @@ fn normalize_context_args(argv: Vec<OsString>) -> Vec<OsString> {
 	let mut normalized = Vec::with_capacity(argv.len());
 	let mut literal = false;
 	let mut value_pending = false;
-	for (index, arg) in argv.into_iter().enumerate() {
+	argv.into_iter().enumerate().for_each(|(index, arg)| {
 		if index == 0 || literal || value_pending {
 			value_pending = false;
 			normalized.push(arg);
-			continue;
+			return;
 		}
-		let Some(text) = arg.to_str() else { normalized.push(arg); continue };
-		if text == "--" { literal = true; normalized.push(arg); continue }
+		let Some(text) = arg.to_str() else { normalized.push(arg); return };
+		if text == "--" { literal = true; normalized.push(arg); return }
 		if let Some(digits) = text.strip_prefix('-')
 			&& !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 		{
 			normalized.push(OsString::from(format!("--context={digits}")));
-			continue;
+			return;
 		}
 		value_pending = option_takes_next_value(text);
 		normalized.push(arg);
-	}
+	});
 	normalized
 }
 
@@ -806,10 +814,16 @@ fn build_default_matcher<P: AsRef<str>, F: AsRef<str>>(
 /// Whether a translated pattern holds a `\1`-`\9` back-reference.
 fn has_backreference(pattern: &str) -> bool {
 	let mut chars = pattern.chars();
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		if c == '\\' && chars.next().is_some_and(|next| matches!(next, '1'..='9')) {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -851,16 +865,16 @@ fn for_locale(pattern: String, utf8: bool) -> String {
 	}
 	let mut written = String::with_capacity(pattern.len() * 4);
 	let mut escaped = false;
-	for c in pattern.chars() {
+	pattern.chars().for_each(|c| {
 		if c.is_ascii() || escaped {
 			written.push(c);
 		} else {
-			for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+			c.encode_utf8(&mut [0; 4]).bytes().for_each(|byte| {
 				let _ = write!(written, r"\x{byte:02X}");
-			}
+			});
 		}
 		escaped = c == '\\' && !escaped;
-	}
+	});
 	written
 }
 
@@ -1089,13 +1103,24 @@ struct RecordDelivery<'a, W> {
 impl<W: Write> RecordDelivery<'_, W> {
 	async fn drain(&mut self, host: &Host) -> io::Result<()> {
 		let mut records = std::mem::take(&mut *self.pending.lock());
-		let mut start = 0;
-		for end in records.ends.drain(..) {
-			self.out.write_all(&records.bytes[start..end])?;
-			self.out.flush()?;
-			host.sync_output().await?;
-			start = end;
-		}
+		let bytes = &records.bytes;
+		let draining = (records.ends.drain(..), &mut *self.out, host, 0);
+		omp_continuum::drive(draining, |(mut ends, out, host, start)| async move {
+			let Some(end) = ends.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
+			let step = async {
+				out.write_all(&bytes[start..end])?;
+				out.flush()?;
+				host.sync_output().await
+			}
+			.await;
+			match step {
+				Ok(()) => std::ops::ControlFlow::Continue((ends, out, host, end)),
+				Err(error) => std::ops::ControlFlow::Break(Err::<(), io::Error>(error)),
+			}
+		})
+		.await?;
 		records.bytes.clear();
 		*self.pending.lock() = records;
 		Ok(())
@@ -1540,32 +1565,40 @@ async fn scan_into<M: Matcher, W: Write, D: Write>(
 	let mode = sink.opts.binary_files;
 	let detect = mode != BinaryFiles::Text && sink.opts.record.terminator != b'\0';
 	let mut search = searcher.search_push(sink.matcher, &mut *sink);
-	let mut run = 0;
-	loop {
-		let read = input.read(buf).await?;
-		if read == 0 {
-			break;
-		}
-		let chunk = &mut buf[..read];
-		if detect && let Some(first) = memchr::memchr(0, chunk) {
-			binary.store(true, Ordering::Relaxed);
-			if mode == BinaryFiles::WithoutMatch {
-				break;
+	let run = 0;
+	let reading = (&mut *input, &mut search, buf, &mut delivery, run);
+	omp_continuum::drive(reading, |(input, search, buf, delivery, mut run)| async move {
+		let step = async {
+			let read = input.read(&mut *buf).await?;
+			if read == 0 {
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			// In binary mode GNU searches each NUL-separated piece as a line.
-			for byte in &mut chunk[first..] {
-				if *byte == 0 {
-					*byte = b'\n';
+			let chunk = &mut buf[..read];
+			if detect && let Some(first) = memchr::memchr(0, chunk) {
+				binary.store(true, Ordering::Relaxed);
+				if mode == BinaryFiles::WithoutMatch {
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
+				// In binary mode GNU searches each NUL-separated piece as a line.
+				IntoIterator::into_iter(&mut chunk[first..]).for_each(|byte| {
+					if *byte == 0 {
+						*byte = b'\n';
+					}
+				});
 			}
+			check_run(terminator, &mut run, chunk)?;
+			let more = search.push(chunk)?;
+			deliver_scan_output(input.host(), delivery.as_mut()).await?;
+			Ok::<_, io::Error>(if more { std::ops::ControlFlow::Continue(()) } else { std::ops::ControlFlow::Break(()) })
 		}
-		check_run(terminator, &mut run, chunk)?;
-		let more = search.push(chunk)?;
-		deliver_scan_output(input.host(), delivery.as_mut()).await?;
-		if !more {
-			break;
+		.await;
+		match step {
+			Ok(std::ops::ControlFlow::Continue(())) => std::ops::ControlFlow::Continue((input, search, buf, delivery, run)),
+			Ok(std::ops::ControlFlow::Break(())) => std::ops::ControlFlow::Break(Ok(())),
+			Err(error) => std::ops::ControlFlow::Break(Err::<(), io::Error>(error)),
 		}
-	}
+	})
+	.await?;
 	search.finish()?;
 	deliver_scan_output(input.host(), delivery.as_mut()).await
 }
@@ -1820,13 +1853,13 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 	};
 	let mut errors: Vec<_> = files.errors().iter().collect();
 	errors.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-	for error in errors {
+	IntoIterator::into_iter(errors).for_each(|error| {
 		*had_error = true;
 		if !opts.no_messages {
 			let display_path = display_path_for_operand(operand, resolved, &error.path);
 			let _ = writeln!(host.stderr, "grep: {}: {}", display_path.display(), strip_errno(&error.error));
 		}
-	}
+	});
 	let count = files.len();
 	let workers = walk_opts.parallelism(&layer);
 	let shared = Arc::new(DirSearch {
@@ -1843,18 +1876,28 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 	let mut any = false;
 	if opts.line_buffered {
 		let mut worker = shared.worker();
-		for index in 0..count {
-			let found = shared.search_listed(&mut worker, index, Some((host, out)), *grouped).await;
-			any |= found.publish(host, out, had_error, grouped, opts)?;
-			host.sync_output().await?;
-			if opts.quiet && any {
-				break;
+		let shared = &shared;
+		let listed = (0..count, &mut worker, host, out, had_error, grouped, any);
+		return omp_continuum::drive(listed, |(mut indices, worker, host, out, had_error, grouped, mut any)| async move {
+			let Some(index) = indices.next() else {
+				return std::ops::ControlFlow::Break(Ok(any));
+			};
+			let found = shared.search_listed(worker, index, Some((&mut *host, &mut *out)), *grouped).await;
+			match found.publish(host, out, had_error, grouped, opts) {
+				Ok(matched) => any |= matched,
+				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
 			}
-		}
-		return Ok(any);
+			if let Err(error) = host.sync_output().await {
+				return std::ops::ControlFlow::Break(Err(error));
+			}
+			if opts.quiet && any {
+				return std::ops::ControlFlow::Break(Ok(any));
+			}
+			std::ops::ControlFlow::Continue((indices, worker, host, out, had_error, grouped, any))
+		})
+		.await;
 	}
 
-	let mut failed = None;
 	let mut pace = host.output_pace();
 	let mut results = exec::adaptive(0..count, workers, exec::INLINE_BUDGET, || shared.worker(), {
 		let shared = Arc::clone(&shared);
@@ -1866,27 +1909,29 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 			}
 		}
 	});
-	while let Some(found) = results.next().await {
+	let publishing = (&mut results, &mut *host, &mut *out, &mut *had_error, &mut *grouped, &mut any, &mut pace);
+	let failed = omp_continuum::drive(publishing, |(results, host, out, had_error, grouped, any, pace)| async move {
+		let Some(found) = results.next().await else {
+			return std::ops::ControlFlow::Break(None);
+		};
 		match found.publish(host, out, had_error, grouped, opts) {
-			Ok(matched) => any |= matched,
-			Err(error) => {
-				failed = Some(error);
-				break;
-			},
+			Ok(matched) => *any |= matched,
+			Err(error) => return std::ops::ControlFlow::Break(Some(error)),
 		}
 		let delivered = if !results.next_ready() {
 			host.flush_output().await
 		} else {
-			host.pace_output(&mut pace).await
+			host.pace_output(pace).await
 		};
 		if let Err(error) = delivered {
-			failed = Some(error);
-			break;
+			return std::ops::ControlFlow::Break(Some(error));
 		}
-		if opts.quiet && any {
-			break;
+		if opts.quiet && *any {
+			return std::ops::ControlFlow::Break(None);
 		}
-	}
+		std::ops::ControlFlow::Continue((results, host, out, had_error, grouped, any, pace))
+	})
+	.await;
 	drop(results);
 	if let Some(error) = failed {
 		return Err(error);
@@ -1927,12 +1972,21 @@ async fn resolve_patterns(host: &mut Host, cli: &GrepArgs) -> Result<(Vec<String
 	let mut files = Vec::new();
 
 	if has_explicit_patterns {
-		for pattern in &cli.patterns {
+		IntoIterator::into_iter(&cli.patterns).for_each(|pattern| {
 			patterns.extend(pattern.split('\n').map(str::to_owned));
-		}
-		for path in &cli.pattern_files {
-			patterns.extend(pattern_file_lines(&read_auxiliary_file(host, path).await?));
-		}
+		});
+		let reading = (cli.pattern_files.iter(), &mut patterns, &mut *host);
+		omp_continuum::drive(reading, |(mut paths, patterns, host)| async move {
+			let Some(path) = paths.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
+			match read_auxiliary_file(host, path).await {
+				Ok(bytes) => patterns.extend(pattern_file_lines(&bytes)),
+				Err(error) => return std::ops::ControlFlow::Break(Err::<(), String>(error)),
+			}
+			std::ops::ControlFlow::Continue((paths, patterns, host))
+		})
+		.await?;
 		files.clone_from(&cli.args);
 		return Ok((patterns, files));
 	}
@@ -1953,33 +2007,43 @@ async fn collect_rule_specs(
 ) -> Result<(Vec<RuleSpec>, Vec<RuleSpec>), String> {
 	let mut files = Vec::new();
 	if let Some(indices) = matches.indices_of("include") {
-		for (index, pattern) in indices.zip(&cli.include) {
+		IntoIterator::into_iter(indices.zip(&cli.include)).for_each(|(index, pattern)| {
 			files.push(RuleSpec { index, include: true, pattern: pattern.clone() });
-		}
+		});
 	}
 	if let Some(indices) = matches.indices_of("exclude") {
-		for (index, pattern) in indices.zip(&cli.exclude) {
+		IntoIterator::into_iter(indices.zip(&cli.exclude)).for_each(|(index, pattern)| {
 			files.push(RuleSpec { index, include: false, pattern: pattern.clone() });
-		}
+		});
 	}
 	if let Some(indices) = matches.indices_of("exclude_from") {
-		for (index, path) in indices.zip(&cli.exclude_from) {
-			for pattern in pattern_file_lines(&read_auxiliary_file(host, path).await?) {
+		let excluding = (indices.zip(&cli.exclude_from), &mut files, &mut *host);
+		omp_continuum::drive(excluding, |(mut pending, files, host)| async move {
+			let Some((index, path)) = pending.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
+			};
+			let bytes = match read_auxiliary_file(host, path).await {
+				Ok(bytes) => bytes,
+				Err(error) => return std::ops::ControlFlow::Break(Err::<(), String>(error)),
+			};
+			IntoIterator::into_iter(pattern_file_lines(&bytes)).for_each(|pattern| {
 				files.push(RuleSpec { index, include: false, pattern });
-			}
-		}
+			});
+			std::ops::ControlFlow::Continue((pending, files, host))
+		})
+		.await?;
 	}
 
 	let mut dirs = Vec::new();
 	if let Some(indices) = matches.indices_of("include_dir") {
-		for (index, pattern) in indices.zip(&cli.include_dir) {
+		IntoIterator::into_iter(indices.zip(&cli.include_dir)).for_each(|(index, pattern)| {
 			dirs.push(RuleSpec { index, include: true, pattern: pattern.clone() });
-		}
+		});
 	}
 	if let Some(indices) = matches.indices_of("exclude_dir") {
-		for (index, pattern) in indices.zip(&cli.exclude_dir) {
+		IntoIterator::into_iter(indices.zip(&cli.exclude_dir)).for_each(|(index, pattern)| {
 			dirs.push(RuleSpec { index, include: false, pattern: pattern.clone() });
-		}
+		});
 	}
 	Ok((files, dirs))
 }
@@ -2165,134 +2229,155 @@ async fn execute_search<M: Matcher + Clone + Send + Sync + 'static>(
 	let mut grouped = false;
 	let mut had_error = false;
 
-	for operand in files {
-		if opts.quiet && any_match {
-			break;
-		}
-
-		if operand == OsStr::new("-") {
-			// `--label` names standard input everywhere else, so it names it
-			// in the refusal diagnostic too.
-			let input_name = cli.label.as_deref().unwrap_or_else(|| OsStr::new("(standard input)"));
-			if opts.refuse_output_file && host.stdin_is_stdout() {
-				// GNU grep refuses standard input that is the file its output
-				// lands in: the matches it writes would be read back and
-				// matched again, so the input is never read.
-				had_error = true;
-				if !opts.no_messages {
-					let _ = writeln!(
-						host.stderr,
-						"grep: {}: input file is also the output",
-						input_name.to_string_lossy()
-					);
+	let stopped = {
+		let directory_action = &directory_action;
+		let (fs, builder, outer) = (&fs, &builder, &outer);
+		let searching = (files.iter(), &mut *host, &mut out, &mut any_match, &mut grouped, &mut had_error);
+		omp_continuum::drive(searching, |(mut operands, host, out, any_match, grouped, had_error)| async move {
+			let Some(operand) = operands.next() else {
+				return std::ops::ControlFlow::Break(None);
+			};
+			let step = async {
+				if opts.quiet && *any_match {
+					return std::ops::ControlFlow::Break(None);
 				}
-				continue;
-			}
-			let display = input_name.as_encoded_bytes();
-			let (result, searched) = search_stdin(host, matcher, &builder, display, opts, grouped, &mut out).await;
-			// The lines selected before an error count too: the next input's
-			// first group follows a separator.
-			any_match |= result.count != 0;
-			grouped |= result.count != 0 || result.opened_group;
-			match searched {
-				Ok(()) => {
-					let _ = result.report_binary(&mut host.stderr, display);
-				},
-				// Abort remaining work; the host maps the BrokenPipe status.
-				Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
-					return crate::host::SIGPIPE_EXIT_CODE;
-				},
-				Err(error) => {
-					had_error = true;
-					if !opts.no_messages {
-						let _ = writeln!(host.stderr, "grep: (standard input): {}", strip_errno(&error));
-					}
-				},
-			}
-			continue;
-		}
 
-		let resolved = host.resolve(operand);
-		match fs.metadata(&resolved).await {
-			Ok(metadata) if metadata.is_dir() => match directory_action {
-				DirectoryAction::Recurse => {
-					if rules.allows_dir(Path::new(operand)) {
-						match search_dir(
-							host,
-							operand.as_os_str(),
-							&resolved,
-							matcher,
-							&builder,
-							opts,
-							rules,
-							follow_links,
-							&outer,
-							&mut grouped,
-							&mut out,
-							&mut had_error,
-						)
-						.await
-						{
-							Ok(matched) => any_match |= matched,
-							Err(_) => return crate::host::SIGPIPE_EXIT_CODE,
+				if operand == OsStr::new("-") {
+					// `--label` names standard input everywhere else, so it names it
+					// in the refusal diagnostic too.
+					let input_name = cli.label.as_deref().unwrap_or_else(|| OsStr::new("(standard input)"));
+					if opts.refuse_output_file && host.stdin_is_stdout() {
+						// GNU grep refuses standard input that is the file its output
+						// lands in: the matches it writes would be read back and
+						// matched again, so the input is never read.
+						*had_error = true;
+						if !opts.no_messages {
+							let _ = writeln!(
+								host.stderr,
+								"grep: {}: input file is also the output",
+								input_name.to_string_lossy()
+							);
 						}
+						return std::ops::ControlFlow::Continue(());
 					}
-				},
-				DirectoryAction::Skip => {},
-				DirectoryAction::Read => {
-					had_error = true;
-					if !opts.no_messages {
-						let _ = writeln!(host.stderr, "grep: {}: Is a directory", operand.display());
+					let display = input_name.as_encoded_bytes();
+					let (result, searched) = search_stdin(host, matcher, &builder, display, opts, *grouped, out).await;
+					// The lines selected before an error count too: the next input's
+					// first group follows a separator.
+					*any_match |= result.count != 0;
+					*grouped |= result.count != 0 || result.opened_group;
+					match searched {
+						Ok(()) => {
+							let _ = result.report_binary(&mut host.stderr, display);
+						},
+						// Abort remaining work; the host maps the BrokenPipe status.
+						Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+							return std::ops::ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE));
+						},
+						Err(error) => {
+							*had_error = true;
+							if !opts.no_messages {
+								let _ = writeln!(host.stderr, "grep: (standard input): {}", strip_errno(&error));
+							}
+						},
 					}
-				},
-			},
-			Ok(metadata) => {
-				if cli.devices == Some(DeviceAction::Skip) && !metadata.is_file() {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
-				if !rules.allows_file(Path::new(operand)) {
-					continue;
+
+				let resolved = host.resolve(operand);
+				match fs.metadata(&resolved).await {
+					Ok(metadata) if metadata.is_dir() => match directory_action {
+						DirectoryAction::Recurse => {
+							if rules.allows_dir(Path::new(operand)) {
+								match search_dir(
+									host,
+									operand.as_os_str(),
+									&resolved,
+									matcher,
+									&builder,
+									opts,
+									rules,
+									follow_links,
+									&outer,
+									grouped,
+									out,
+									had_error,
+								)
+								.await
+								{
+									Ok(matched) => *any_match |= matched,
+									Err(_) => return std::ops::ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE)),
+								}
+							}
+						},
+						DirectoryAction::Skip => {},
+						DirectoryAction::Read => {
+							*had_error = true;
+							if !opts.no_messages {
+								let _ = writeln!(host.stderr, "grep: {}: Is a directory", operand.display());
+							}
+						},
+					},
+					Ok(metadata) => {
+						if cli.devices == Some(DeviceAction::Skip) && !metadata.is_file() {
+							return std::ops::ControlFlow::Continue(());
+						}
+						if !rules.allows_file(Path::new(operand)) {
+							return std::ops::ControlFlow::Continue(());
+						}
+						let shared = DirSearch {
+							fs:       fs.clone(),
+							listed:   None,
+							halt:     Halt { scope: Arc::clone(&outer), outer: Arc::clone(&outer) },
+							operand:  operand.clone(),
+							resolved: resolved.clone(),
+							matcher:  matcher.clone(),
+							searcher: builder.clone(),
+							opts:     opts.clone(),
+							stdout:   host.stdout_file(),
+						};
+						let start_grouped = *grouped;
+						let found = if opts.line_buffered {
+							shared.search(&mut shared.worker(), &resolved, Some((&mut *host, &mut *out)), *grouped).await
+						} else {
+							// Dropping this body raises the halt flag the search checks between reads.
+							match tokio::spawn(async move {
+								let mut worker = shared.worker();
+								shared.search(&mut worker, &resolved, None, start_grouped).await
+							})
+							.await
+							{
+								Ok(found) => found,
+								Err(join) => std::panic::resume_unwind(join.into_panic()),
+							}
+						};
+						match found.publish(host, out, had_error, grouped, opts) {
+							Ok(matched) => *any_match |= matched,
+							Err(_) => return std::ops::ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE)),
+						}
+						if host.flush_output().await.is_err() {
+							return std::ops::ControlFlow::Break(Some(crate::host::SIGPIPE_EXIT_CODE));
+						}
+					},
+					Err(error) => {
+						*had_error = true;
+						if !opts.no_messages {
+							let _ = writeln!(host.stderr, "grep: {}: {}", operand.display(), strip_errno(&error));
+						}
+					},
 				}
-				let shared = DirSearch {
-					fs:       fs.clone(),
-					listed:   None,
-					halt:     Halt { scope: Arc::clone(&outer), outer: Arc::clone(&outer) },
-					operand:  operand.clone(),
-					resolved: resolved.clone(),
-					matcher:  matcher.clone(),
-					searcher: builder.clone(),
-					opts:     opts.clone(),
-					stdout:   host.stdout_file(),
-				};
-				let found = if opts.line_buffered {
-					shared.search(&mut shared.worker(), &resolved, Some((host, &mut out)), grouped).await
-				} else {
-					// Dropping this body raises the halt flag the search checks between reads.
-					match tokio::spawn(async move {
-						let mut worker = shared.worker();
-						shared.search(&mut worker, &resolved, None, grouped).await
-					})
-					.await
-					{
-						Ok(found) => found,
-						Err(join) => std::panic::resume_unwind(join.into_panic()),
-					}
-				};
-				match found.publish(host, &mut out, &mut had_error, &mut grouped, opts) {
-					Ok(matched) => any_match |= matched,
-					Err(_) => return crate::host::SIGPIPE_EXIT_CODE,
-				}
-				if host.flush_output().await.is_err() {
-					return crate::host::SIGPIPE_EXIT_CODE;
-				}
-			},
-			Err(error) => {
-				had_error = true;
-				if !opts.no_messages {
-					let _ = writeln!(host.stderr, "grep: {}: {}", operand.display(), strip_errno(&error));
-				}
-			},
-		}
+				std::ops::ControlFlow::Continue(())
+			}
+			.await;
+			match step {
+				std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue((operands, host, out, any_match, grouped, had_error)),
+				std::ops::ControlFlow::Break(status) => std::ops::ControlFlow::Break(status),
+			}
+		})
+		.await
+	};
+	if let Some(status) = stopped {
+		return status;
 	}
 
 	if let Err(error) = out.flush() {

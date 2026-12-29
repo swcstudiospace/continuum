@@ -71,12 +71,16 @@ pub(super) const fn candidates(platform: Platform, to_file: bool) -> &'static [(
 
 /// The first of [`candidates`] present on this machine.
 pub(super) async fn find(host: &Host, platform: Platform, to_file: bool) -> Option<Synthesizer> {
-	for &(name, engine) in candidates(platform, to_file) {
-		if let Some(program) = locate(host, name).await {
-			return Some(Synthesizer { engine, program });
+	omp_continuum::drive(candidates(platform, to_file).iter(), move |mut rest| async move {
+		let Some(&(name, engine)) = rest.next() else {
+			return std::ops::ControlFlow::Break(None);
+		};
+		match locate(host, name).await {
+			Some(program) => std::ops::ControlFlow::Break(Some(Synthesizer { engine, program })),
+			None => std::ops::ControlFlow::Continue(rest),
 		}
-	}
-	None
+	})
+	.await
 }
 
 /// The executable file `name` stands for: itself when it has a directory,
@@ -91,15 +95,20 @@ pub(super) async fn locate(host: &Host, name: &str) -> Option<PathBuf> {
 		return runnable(PathBuf::from(name)).await;
 	}
 	let search_path = host.var("PATH")?.to_owned();
-	for dir in std::env::split_paths(&search_path) {
+	let runnable = &runnable;
+	omp_continuum::drive(std::env::split_paths(&search_path), move |mut dirs| async move {
+		let Some(dir) = dirs.next() else {
+			return std::ops::ControlFlow::Break(None);
+		};
 		if dir.as_os_str().is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(dirs);
 		}
-		if let Some(found) = runnable(omp_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
-			return Some(found);
+		match runnable(omp_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
+			Some(found) => std::ops::ControlFlow::Break(Some(found)),
+			None => std::ops::ControlFlow::Continue(dirs),
 		}
-	}
-	None
+	})
+	.await
 }
 
 /// What `say` was asked for, as far as a system synthesizer can honor it.
@@ -182,26 +191,26 @@ impl Synthesizer {
 		let mut argv: Vec<OsString> = vec![self.program.clone().into()];
 		match self.engine {
 			Engine::Say => {
-				for (flag, value) in [("-v", speech.voice), ("-r", speech.rate), ("-a", speech.device), ("-n", speech.network)] {
+				IntoIterator::into_iter([("-v", speech.voice), ("-r", speech.rate), ("-a", speech.device), ("-n", speech.network)]).for_each(|(flag, value)| {
 					if let Some(value) = value {
 						option(&mut argv, flag, value);
 					}
-				}
+				});
 				if let Some(output) = speech.output {
 					argv.push("-o".into());
 					argv.push(output.into());
 				}
-				for (flag, value) in [
+				IntoIterator::into_iter([
 					("--file-format", speech.file_format),
 					("--data-format", speech.data_format),
 					("--channels", speech.channels),
 					("--bit-rate", speech.bit_rate),
 					("--quality", speech.quality),
-				] {
+				]).for_each(|(flag, value)| {
 					if let Some(value) = value {
 						argv.push(format!("{flag}={value}").into());
 					}
-				}
+				});
 				if speech.progress {
 					argv.push("--progress".into());
 				}

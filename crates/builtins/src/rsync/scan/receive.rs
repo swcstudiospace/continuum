@@ -275,10 +275,10 @@ impl FlistReceiver {
 		let mut dir_cache: HashMap<Vec<u8>, Arc<[u8]>> = HashMap::new();
 		let mut counts = (0i32, 0i32, 0i32, 0i32, 0i64);
 		let mut good_dir: Option<Vec<u8>> = None;
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			ctx.check_cancel()?;
 			let Some(mut e) = self.dec.recv_entry(r, &mut self.ids)? else {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			};
 			let who = logger.role().name();
 			if let Some(ic) = ic.as_deref() {
@@ -355,7 +355,7 @@ impl FlistReceiver {
 					if cur != want_dir.as_slice() {
 						let text = [&b"ABORTING due to invalid path from sender: "[..], cur, b"/", &e.basename].concat();
 						logger.rprintf(LogCode::Error, &[&text[..], b"\n"].concat());
-						return Err(RsyncError::new(RERR_UNSUPPORTED, String::from_utf8_lossy(&text)).at("flist.c", 3230));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_UNSUPPORTED, String::from_utf8_lossy(&text)).at("flist.c", 3230)))));
 					}
 					good_dir = Some(cur.to_vec());
 				}
@@ -378,7 +378,11 @@ impl FlistReceiver {
 			}
 			received.push((e, ()));
 			maybe_emit_filelist_progress(&ctx, show_progress, received.len());
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		let used = received.len();
 		if logger.levels().debug(DebugFlag::Flist) >= 2 {
 			logger.rprintf(LogCode::Info, format!("received {used} names\n").as_bytes());

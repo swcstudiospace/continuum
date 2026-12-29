@@ -221,7 +221,8 @@ pub(crate) fn bre_to_ere_with_bar(
 	let mut anchored = false;
 	// Whether the previous token was a repetition operator, for `stacked`.
 	let mut after_repeat = false;
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
+		Some(c) => {
 		let mut token_start = result.len();
 		let was_repeat = after_repeat;
 		let stacking = was_repeat && stacked == StackedRepeats::Refused;
@@ -293,7 +294,7 @@ pub(crate) fn bre_to_ere_with_bar(
 					// the same fail-open this module exists to close, and it
 					// has to be refused here because no later layer sees it.
 					if !has_atom || stacking {
-						return Err(BreError::RepetitionOperandMissing);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::RepetitionOperandMissing))));
 					}
 					group_stacked(&mut result, piece_start, was_repeat);
 					push_bre_interval(&mut result, &mut chars)?;
@@ -317,7 +318,7 @@ pub(crate) fn bre_to_ere_with_bar(
 					if let Some(group @ 1..=9) = v.to_digit(10)
 						&& !groups.may_name(group)
 					{
-						return Err(BreError::InvalidBackReference);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::InvalidBackReference))));
 					}
 					match backrefs {
 						Backrefs::Supported => result.push_str(&format!(r"(?:\{v})")),
@@ -335,7 +336,7 @@ pub(crate) fn bre_to_ere_with_bar(
 					result.push(next);
 					has_atom = true;
 				},
-				None => return Err(BreError::TrailingBackslash),
+				None => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::TrailingBackslash)))),
 			}
 		} else {
 			match c {
@@ -351,7 +352,7 @@ pub(crate) fn bre_to_ere_with_bar(
 				},
 				'*' => {
 					if stacking {
-						return Err(BreError::RepetitionOperandMissing);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::RepetitionOperandMissing))));
 					}
 					if has_atom {
 						group_stacked(&mut result, piece_start, was_repeat);
@@ -409,6 +410,11 @@ pub(crate) fn bre_to_ere_with_bar(
 		if has_atom && !after_repeat && !not_atom {
 			piece_start = token_start;
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 
 	if groups.any_open() {
@@ -509,10 +515,10 @@ fn push_literal(result: &mut String, c: char, encoding: Encoding) -> usize {
 		return start;
 	}
 	let mut start = result.len();
-	for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+	c.encode_utf8(&mut [0; 4]).bytes().for_each(|byte| {
 		start = result.len();
 		result.push_str(&format!(r"\x{byte:02X}"));
-	}
+	});
 	start
 }
 
@@ -521,16 +527,20 @@ fn push_literal(result: &mut String, c: char, encoding: Encoding) -> usize {
 /// and anything but `n`, `n,`, `,m` or `n,m` (with `n <= m`) as invalid.
 fn push_bre_interval(result: &mut String, chars: &mut Peekable<Chars<'_>>) -> Result<(), BreError> {
 	let mut content = String::new();
-	loop {
+	match omp_continuum::unfold(|| {
 		match chars.next() {
-			None => return Err(BreError::UnmatchedBrace),
+			None => return Some(std::ops::ControlFlow::Break(Err(BreError::UnmatchedBrace))),
 			Some('\\') if chars.peek() == Some(&'}') => {
 				chars.next();
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			},
 			Some(c) => content.push(c),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 	let (min, max) = match content.split_once(',') {
 		Some((min, max)) => (min, Some(max)),
 		None => (content.as_str(), None),
@@ -631,7 +641,10 @@ fn push_bracket_expression(
 	let mut range_from = leading_close.then_some(']');
 	let mut from_at = members;
 	let mut any = leading_close;
-	while let Some(c) = probe.next() {
+	let closed = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, BreError> {
+		let Some(c) = probe.next() else {
+			return Ok(std::ops::ControlFlow::Break(false));
+		};
 		any = true;
 		if c == ']' {
 			// Under `Filtered`, a list that holds a range that runs backwards
@@ -653,8 +666,7 @@ fn push_bracket_expression(
 			} else {
 				result.push(c);
 			}
-			*chars = probe;
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(true));
 		}
 		if c == '-' && !first && !in_range && probe.peek().is_some_and(|&next| next != ']') {
 			if !endpoint {
@@ -662,7 +674,7 @@ fn push_bracket_expression(
 			}
 			result.push('-');
 			in_range = true;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let member_at = result.len();
 		let range_eligible = if c == '[' && matches!(probe.peek(), Some(':' | '.' | '=')) {
@@ -670,13 +682,14 @@ fn push_bracket_expression(
 			let body_start = result.len();
 			result.push('[');
 			result.push(marker);
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, BreError> {
 				let next = probe.next().ok_or(BreError::UnmatchedBracket)?;
 				if next == marker && probe.next_if_eq(&']').is_some() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				result.push(next);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if marker == ':' {
 				// Rust recognizes the POSIX names, but silently falls back
 				// to a nested set for unknown names instead of diagnosing them.
@@ -730,6 +743,11 @@ fn push_bracket_expression(
 		from_at = member_at;
 		in_range = false;
 		first = false;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if closed {
+		*chars = probe;
+		return Ok(());
 	}
 
 	result.truncate(start);
@@ -801,12 +819,19 @@ fn upper(c: char, utf8: bool) -> char {
 /// `held` holds.
 fn push_ascii_members(result: &mut String, held: impl Fn(u8) -> bool) {
 	let mut c = 0u8;
-	while c.is_ascii() {
+	omp_continuum::unfold(|| {
+		if !(c.is_ascii()) {
+			return Some(());
+		}
 		if held(c) {
 			let first = c;
-			while (c + 1).is_ascii() && held(c + 1) {
+			omp_continuum::unfold(|| {
+				if !((c + 1).is_ascii() && held(c + 1)) {
+					return Some(());
+				}
 				c += 1;
-			}
+				None
+			});
 			push_class_literal(result, char::from(first));
 			if c > first {
 				result.push('-');
@@ -814,27 +839,38 @@ fn push_ascii_members(result: &mut String, held: impl Fn(u8) -> bool) {
 			}
 		}
 		c += 1;
-	}
+		None
+	});
 }
 
 /// Whether the bracket expression that `chars` reads, past its `[` and any
 /// `^`, holds an equivalence class or a collating symbol.
 fn holds_collating_element(mut chars: Peekable<Chars<'_>>) -> bool {
 	chars.next_if_eq(&']');
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match c {
-			']' => return false,
-			'[' if chars.next_if(|&marker| marker == '.' || marker == '=').is_some() => return true,
+			']' => return Some(std::ops::ControlFlow::Break(false)),
+			'[' if chars.next_if(|&marker| marker == '.' || marker == '=').is_some() => return Some(std::ops::ControlFlow::Break(true)),
 			'[' if chars.next_if_eq(&':').is_some() => {
 				// Past the class name, which `:]` closes.
-				while let Some(c) = chars.next() {
+				omp_continuum::unfold(|| match chars.next() {
+					Some(c) => {
 					if c == ':' && chars.next_if_eq(&']').is_some() {
-						break;
+						return Some(());
 					}
+					None
 				}
+					_ => Some(()),
+				});
 			},
 			_ => {},
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -937,7 +973,8 @@ pub(crate) fn fold_dotless_i(pattern: Cow<'_, str>, fold: bool) -> Cow<'_, str> 
 	}
 	let mut written = String::with_capacity(pattern.len() + 8);
 	let mut chars = pattern.chars().peekable();
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match c {
 			'\\' => {
 				written.push(c);
@@ -945,12 +982,17 @@ pub(crate) fn fold_dotless_i(pattern: Cow<'_, str>, fold: bool) -> Cow<'_, str> 
 			},
 			'[' => {
 				if !push_bracket_folding_dotless_i(&mut written, &mut chars) {
-					return pattern;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 			},
 			'I' | 'i' | DOTLESS_I => written.push_str(CASES_OF_I_APART),
 			_ => written.push(c),
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return pattern;
 	}
 	Cow::Owned(written)
 }
@@ -979,7 +1021,8 @@ fn push_bracket_folding_dotless_i(written: &mut String, chars: &mut Peekable<Cha
 	}
 	// Whether the list holds one of `CASES_OF_I`, which then needs them all.
 	let mut holds_i = false;
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		let low = match c {
 			']' => {
 				if !holds_i {
@@ -991,27 +1034,28 @@ fn push_bracket_folding_dotless_i(written: &mut String, chars: &mut Peekable<Cha
 					written.insert_str(start, "(?:");
 					written.push_str("Ii]|\u{131})");
 				}
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			},
 			'[' => {
 				// A class name, `[:alpha:]`.
 				let name_start = written.len();
 				written.push(c);
-				for c in chars.by_ref() {
+				let _ = IntoIterator::into_iter(chars.by_ref()).try_for_each(|c| {
 					written.push(c);
 					if c == ']' {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				holds_i |= matches!(
 					&written[name_start..],
 					"[:alnum:]" | "[:alpha:]" | "[:graph:]" | "[:lower:]" | "[:print:]" | "[:upper:]"
 				);
-				continue;
+				return None;
 			},
 			'\\' => match chars.next() {
 				Some(escaped) => escaped,
-				None => return false,
+				None => return Some(std::ops::ControlFlow::Break(false)),
 			},
 			_ => c,
 		};
@@ -1021,19 +1065,24 @@ fn push_bracket_folding_dotless_i(written: &mut String, chars: &mut Peekable<Cha
 			if negated || low != DOTLESS_I {
 				push_class_literal(written, low);
 			}
-			continue;
+			return None;
 		}
 		let high = match chars.next() {
 			Some('\\') => chars.next(),
 			high => high,
 		};
 		let Some(high) = high else {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		};
 		holds_i |= CASES_OF_I.chars().any(|c| (low..=high).contains(&c));
 		push_class_literal(written, low);
 		written.push('-');
 		push_class_literal(written, high);
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -1060,7 +1109,8 @@ pub(crate) fn ere_to_rust(
 	let mut group_starts = Vec::new();
 	let mut piece_start = 0usize;
 	let mut after_repeat = false;
-	while let Some(c) = chars.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
+		Some(c) => {
 		let token_start = result.len();
 		let was_repeat = std::mem::take(&mut after_repeat);
 		match c {
@@ -1071,21 +1121,21 @@ pub(crate) fn ere_to_rust(
 						if let Some(group @ 1..=9) = next.to_digit(10)
 							&& !groups.may_name(group)
 						{
-							return Err(BreError::InvalidBackReference);
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::InvalidBackReference))));
 						}
 						result.push(next);
 					},
-					None => return Err(BreError::TrailingBackslash),
+					None => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::TrailingBackslash)))),
 				}
 				has_atom = true;
 				piece_start = token_start;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			'[' => {
 				push_bracket_expression(&mut result, &mut chars, case, encoding)?;
 				has_atom = true;
 				piece_start = token_start;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			'(' => {
 				groups.open();
@@ -1100,7 +1150,7 @@ pub(crate) fn ere_to_rust(
 						result.push('\\');
 						piece_start = token_start;
 					},
-					None => return Err(BreError::UnmatchedCloseParen),
+					None => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::UnmatchedCloseParen)))),
 				}
 				has_atom = true;
 			},
@@ -1110,7 +1160,7 @@ pub(crate) fn ere_to_rust(
 			},
 			'^' | '$' => has_atom = false,
 			'*' | '+' | '?' if !has_atom => {
-				return Err(BreError::RepetitionOperandMissing);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::RepetitionOperandMissing))));
 			},
 			'*' | '+' | '?' => {
 				group_stacked(&mut result, piece_start, was_repeat);
@@ -1118,7 +1168,7 @@ pub(crate) fn ere_to_rust(
 			},
 			'{' => match classify_brace(chars.clone()) {
 				Brace::Interval | Brace::Invalid(BreError::IntervalTooBig) if !has_atom => {
-					return Err(BreError::RepetitionOperandMissing);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(BreError::RepetitionOperandMissing))));
 				},
 				Brace::Interval => {
 					group_stacked(&mut result, piece_start, was_repeat);
@@ -1127,16 +1177,17 @@ pub(crate) fn ere_to_rust(
 					if chars.peek() == Some(&',') {
 						result.push('0');
 					}
-					for next in chars.by_ref() {
+					let _ = IntoIterator::into_iter(chars.by_ref()).try_for_each(|next| {
 						result.push(next);
 						if next == '}' {
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 					after_repeat = true;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
-				Brace::Invalid(error) if has_atom => return Err(error),
+				Brace::Invalid(error) if has_atom => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(error)))),
 				// glibc reads a brace with nothing to repeat as a literal.
 				Brace::Literal | Brace::Invalid(_) => {
 					result.push('\\');
@@ -1147,10 +1198,15 @@ pub(crate) fn ere_to_rust(
 			_ => {
 				piece_start = push_literal(&mut result, c, encoding);
 				has_atom = true;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		}
 		result.push(c);
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	if groups.any_open() {
 		return Err(BreError::UnmatchedParen);
@@ -1176,10 +1232,14 @@ enum Brace {
 fn classify_brace(mut chars: Peekable<Chars<'_>>) -> Brace {
 	let number = |chars: &mut Peekable<Chars<'_>>| {
 		let mut value = None;
-		while let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) {
+		omp_continuum::unfold(|| match chars.peek().and_then(|c| c.to_digit(10)) {
+			Some(digit) => {
 			chars.next();
 			value = Some((value.unwrap_or(0) * 10 + digit).min(DUP_MAX + 1));
+			None
 		}
+			_ => Some(()),
+		});
 		value
 	};
 	let min = number(&mut chars);
@@ -1229,7 +1289,8 @@ pub(crate) fn utf8_letter_classes(pattern: Cow<'_, str>, ignore_case: bool) -> C
 	let mut written = String::with_capacity(pattern.len() + 64);
 	let mut in_bracket = false;
 	let mut rest = &*pattern;
-	while let Some(c) = rest.chars().next() {
+	omp_continuum::unfold(|| match rest.chars().next() {
+		Some(c) => {
 		let mut taken = c.len_utf8();
 		if c == '\\' {
 			taken += rest[1..].chars().next().map_or(0, char::len_utf8);
@@ -1240,7 +1301,7 @@ pub(crate) fn utf8_letter_classes(pattern: Cow<'_, str>, ignore_case: bool) -> C
 			if let Some(class) = class(&body[..len]) {
 				written.push_str(class);
 				rest = &rest[len + 4..];
-				continue;
+				return None;
 			}
 			taken = len + 4;
 		} else if c == '[' {
@@ -1250,7 +1311,10 @@ pub(crate) fn utf8_letter_classes(pattern: Cow<'_, str>, ignore_case: bool) -> C
 		}
 		written.push_str(&rest[..taken]);
 		rest = &rest[taken..];
+		None
 	}
+		_ => Some(()),
+	});
 	Cow::Owned(written)
 }
 

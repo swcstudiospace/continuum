@@ -274,16 +274,13 @@ const SCALES: [(&str, Scale); 5] = [
 /// spells powers of 1000 with `B` (`1K`, `1.6kB`, `512B`).
 fn block_header(bytes: u64, symbols: NumericSymbols) -> String {
 	let (mut q1000, mut q1024) = (bytes, bytes);
-	let (mut by_1000, mut by_1024);
-	loop {
-		by_1000 = q1000.is_multiple_of(1000);
+	let (by_1000, by_1024) = omp_continuum::unfold(|| {
+		let by_1000 = q1000.is_multiple_of(1000);
 		q1000 /= 1000;
-		by_1024 = q1024.is_multiple_of(1024);
+		let by_1024 = q1024.is_multiple_of(1024);
 		q1024 /= 1024;
-		if !(by_1000 && by_1024) {
-			break;
-		}
-	}
+		(!(by_1000 && by_1024)).then_some((by_1000, by_1024))
+	});
 	let binary = by_1024 && !by_1000;
 	let format = if binary {
 		SizeFormat::Binary
@@ -462,7 +459,10 @@ fn unescape_octal(text: &str) -> String {
 	let bytes = text.as_bytes();
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if !(i < bytes.len()) {
+			return Some(());
+		}
 		if bytes[i] == b'\\'
 			&& i + 4 <= bytes.len()
 			&& bytes[i + 1..i + 4]
@@ -478,7 +478,8 @@ fn unescape_octal(text: &str) -> String {
 			out.push(bytes[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	String::from_utf8_lossy_owned(out)
 }
 
@@ -782,17 +783,17 @@ fn replace_problematic(cell: &[u8], tty: bool, utf8: bool) -> Vec<u8> {
 			.collect();
 	}
 	let mut out = Vec::with_capacity(cell.len());
-	for chunk in cell.utf8_chunks() {
-		for c in chunk.valid().chars() {
+	IntoIterator::into_iter(cell.utf8_chunks()).for_each(|chunk| {
+		chunk.valid().chars().for_each(|c| {
 			if c.is_control() {
 				out.push(b'?');
 			} else {
 				let mut buf = [0; char::MAX_LEN_UTF8];
 				out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
 			}
-		}
+		});
 		out.extend(std::iter::repeat_n(b'?', chunk.invalid().len()));
-	}
+	});
 	out
 }
 
@@ -807,16 +808,22 @@ fn mbswidth(cell: &[u8], utf8: bool) -> Option<usize> {
 			.then_some(cell.len());
 	}
 	let mut width = 0;
-	for chunk in cell.utf8_chunks() {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(cell.utf8_chunks()).try_for_each(|chunk| {
 		if !chunk.invalid().is_empty() {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
-		for c in chunk.valid().chars() {
+		if let std::ops::ControlFlow::Break(value) = chunk.valid().chars().try_for_each(|c| {
 			if c.is_control() {
-				return None;
+				return std::ops::ControlFlow::Break(None);
 			}
 			width += xutf::width_char(c);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return std::ops::ControlFlow::Break(value);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(width)
 }
@@ -961,9 +968,10 @@ impl DfState {
 			},
 			HeaderMode::Output => {
 				if self.columns.is_empty() {
-					for name in OUTPUT_FIELDS {
+					IntoIterator::into_iter(OUTPUT_FIELDS).try_for_each(|name| -> Result<(), Early> {
 						self.add_output_field(host, name)?;
-					}
+						Ok(())
+					})?;
 				}
 			},
 		}
@@ -973,7 +981,7 @@ impl DfState {
 	/// GNU `get_header`.
 	fn header(&mut self) {
 		let mut row = Vec::with_capacity(self.columns.len());
-		for &index in &self.columns {
+		IntoIterator::into_iter(&self.columns).for_each(|&index| {
 			let data = &self.fields[index];
 			let cell = if data.field == Field::Size
 				&& (self.header_mode == HeaderMode::Default
@@ -1000,7 +1008,7 @@ impl DfState {
 				self.fields[index].width = self.fields[index].width.max(width);
 			}
 			row.push(cell);
-		}
+		});
 		self.table.push(row);
 	}
 
@@ -1056,7 +1064,7 @@ impl DfState {
 	/// for `me_for_dev`.
 	fn filter_mount_list(&mut self, host: &mut Host, devices_only: bool) -> Vec<usize> {
 		let mut list = DevList::default();
-		for index in 0..self.mounts.len() {
+		(0..self.mounts.len()).for_each(|index| {
 			let me = &self.mounts[index];
 			let filtered = (me.remote && self.show_local)
 				|| (me.dummy && !self.show_all && !self.show_listed)
@@ -1079,9 +1087,9 @@ impl DfState {
 				Some(stat) => {
 					let last_seen = list.last.get(&Some(stat.dev)).copied();
 					let mut seen = last_seen;
-					while let Some(slot) = seen
-						&& !discard
-					{
+					omp_continuum::unfold(|| {
+						if let Some(slot) = seen
+						&& !discard {
 						let (seen_index, next_same) = list.entries[slot];
 						let seen_me = &self.mounts[seen_index];
 						let me = &self.mounts[index];
@@ -1106,7 +1114,11 @@ impl DfState {
 							discard = true;
 						}
 						seen = next_same;
-					}
+						None
+					} else {
+							Some(())
+						}
+					});
 					(Some(stat.dev), last_seen)
 				},
 			};
@@ -1114,7 +1126,7 @@ impl DfState {
 				list.entries.push((index, last_seen));
 				list.last.insert(dev, list.entries.len() - 1);
 			}
-		}
+		});
 		if devices_only {
 			let order = (0..self.mounts.len()).collect();
 			self.devlist = Some(list);
@@ -1221,7 +1233,7 @@ impl DfState {
 		}
 
 		let mut row = Vec::with_capacity(self.columns.len());
-		for col in 0..self.columns.len() {
+		(0..self.columns.len()).for_each(|col| {
 			let index = self.columns[col];
 			let values = match self.fields[index].kind {
 				Kind::Block => Some(&blocks),
@@ -1269,7 +1281,7 @@ impl DfState {
 				self.fields[index].width = self.fields[index].width.max(width);
 			}
 			row.push(cell);
-		}
+		});
 		self.table.push(row);
 	}
 
@@ -1318,12 +1330,15 @@ impl DfState {
 	/// GNU `get_all_entries`.
 	fn all_entries(&mut self, host: &mut Host) {
 		let order = self.filter_mount_list(host, self.show_all);
-		for index in order {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(order).try_for_each(|index| {
 			if host.is_cancelled() {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			let args = self.mount_args(index);
 			self.get_dev(host, args, None, true);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
 
@@ -1354,9 +1369,9 @@ impl DfState {
 		let mut best_accessible = false;
 		let mut eclipsed = false;
 		let mut best_len = usize::MAX;
-		for index in 0..self.mounts.len() {
+		let _ = (0..self.mounts.len()).try_for_each(|index| {
 			if canonical[index] != device {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let mountdir = &self.mounts[index].mountdir;
 			let last = self.mounts.iter().rposition(|me| &me.mountdir == mountdir);
@@ -1370,12 +1385,13 @@ impl DfState {
 				if accessible || (!best_accessible && len < best_len) {
 					best = Some(index);
 					if len == 1 {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					best_len = len;
 				}
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if let Some(index) = best {
 			let mut args = self.mount_args(index);
 			args.file = Some(name.to_os_string());
@@ -1397,9 +1413,9 @@ impl DfState {
 		{
 			let canonical = os_bytes_lossy(canonical.as_os_str()).into_owned();
 			let mut best_len = 0;
-			for (index, me) in self.mounts.iter().enumerate() {
+			self.mounts.iter().enumerate().for_each(|(index, me)| {
 				if me.fstype == "lofs" || !(best.is_none_or(|b| self.mounts[b].dummy) || !me.dummy) {
-					continue;
+					return;
 				}
 				let dir = os_bytes_lossy(&me.mountdir);
 				let len = dir.len();
@@ -1412,7 +1428,7 @@ impl DfState {
 					best = Some(index);
 					best_len = len;
 				}
-			}
+			});
 		}
 		if let Some(index) = best
 			&& stat_path(host, Path::new(&self.mounts[index].mountdir))
@@ -1422,7 +1438,7 @@ impl DfState {
 			best = None;
 		}
 		if best.is_none() {
-			for index in 0..self.mounts.len() {
+			(0..self.mounts.len()).for_each(|index| {
 				let dev = self.mount_dev(host, index, true);
 				let me = &self.mounts[index];
 				if dev == Dev::Known(stat.dev)
@@ -1435,7 +1451,7 @@ impl DfState {
 						_ => self.mounts[index].dev = Dev::Failed,
 					}
 				}
-			}
+			});
 		}
 		if let Some(index) = best {
 			let mut args = self.mount_args(index);
@@ -1458,9 +1474,9 @@ impl DfState {
 
 	/// GNU `print_table`.
 	fn print_table(&self, out: &mut impl Write) -> io::Result<()> {
-		for row in &self.table {
+		IntoIterator::into_iter(&self.table).try_for_each(|row| -> io::Result<()> {
 			let mut line = Vec::new();
-			for (col, cell) in row.iter().enumerate() {
+			row.iter().enumerate().for_each(|(col, cell)| {
 				let data = &self.fields[self.columns[col]];
 				if col != 0 {
 					line.push(b' ');
@@ -1475,10 +1491,11 @@ impl DfState {
 				if col + 1 < row.len() {
 					line.extend(std::iter::repeat_n(b' ', fill));
 				}
-			}
+			});
 			line.push(b'\n');
 			out.write_all(&line)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 }
@@ -1520,21 +1537,22 @@ fn find_mount_point(host: &mut Host, name: &OsStr, resolved: &Path, stat: Stat) 
 	};
 	let mut current = start;
 	let mut last = last;
-	loop {
+	omp_continuum::unfold(|| {
 		let parent = current.parent().unwrap_or(&current).to_path_buf();
 		let parent_stat = match stat_path(host, &parent) {
 			Ok(stat) => stat,
 			Err(error) => {
 				host.error(format!("cannot stat {}: {}", "..".quote(), error_text(&error)), 1);
-				return None;
+				return Some(None);
 			},
 		};
 		if parent_stat.dev != last.dev || parent_stat.ino == last.ino {
-			return Some(current);
+			return Some(Some(std::mem::take(&mut current)));
 		}
 		current = parent;
 		last = parent_stat;
-	}
+		None
+	})
 }
 
 /// The body of `df`, following GNU `main`.
@@ -1570,9 +1588,10 @@ fn run_df(host: &mut Host, matches: &ArgMatches) -> Result<(), Early> {
 			.into_iter()
 			.flatten()
 			.collect();
-		for field in fields {
+		IntoIterator::into_iter(fields).try_for_each(|field| -> Result<(), Early> {
 			state.add_output_field(host, field)?;
-		}
+			Ok(())
+		})?;
 	}
 
 	let scaled = SCALES
@@ -1605,7 +1624,7 @@ fn run_df(host: &mut Host, matches: &ArgMatches) -> Result<(), Early> {
 
 	// GNU keeps both lists newest first.
 	let mut both = false;
-	for included in state.select.iter().rev() {
+	state.select.iter().rev().for_each(|included| {
 		if state
 			.exclude
 			.iter()
@@ -1616,14 +1635,14 @@ fn run_df(host: &mut Host, matches: &ArgMatches) -> Result<(), Early> {
 			host.error(format!("file system type {} both selected and excluded", name.quote()), 1);
 			both = true;
 		}
-	}
+	});
 	if both {
 		return Err(Early::Exit(1));
 	}
 
 	// Stat every operand first, reporting failures in order.
 	let mut entries = Vec::with_capacity(operands.len());
-	for name in &operands {
+	IntoIterator::into_iter(&operands).for_each(|name| {
 		match stat_operand(host, name) {
 			Ok((resolved, stat)) => entries.push(Some((name.clone(), resolved, stat))),
 			Err(error) => {
@@ -1631,7 +1650,7 @@ fn run_df(host: &mut Host, matches: &ArgMatches) -> Result<(), Early> {
 				entries.push(None);
 			},
 		}
-	}
+	});
 
 	match read_mounts() {
 		Ok(mounts) => state.mounts = mounts,
@@ -1667,14 +1686,15 @@ fn run_df(host: &mut Host, matches: &ArgMatches) -> Result<(), Early> {
 		state.all_entries(host);
 	} else {
 		state.show_listed = true;
-		for (name, resolved, stat) in entries.into_iter().flatten() {
+		let _ = IntoIterator::into_iter(entries.into_iter().flatten()).try_for_each(|(name, resolved, stat)| {
 			if host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if !(stat.is_dev && state.get_device(host, &name, &resolved)) {
 				state.get_point(host, &name, &resolved, stat);
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	if state.processed {

@@ -167,17 +167,17 @@ impl Utility for Diff {
 			out.push(name);
 		}
 		let mut past_separator = false;
-		for arg in iter {
+		IntoIterator::into_iter(iter).for_each(|arg| {
 			if !past_separator {
 				if arg == "--" {
 					past_separator = true;
 				} else if let Some(rewritten) = rewrite_obsolete_count(&arg) {
 					out.push(rewritten);
-					continue;
+					return;
 				}
 			}
 			out.push(arg);
-		}
+		});
 		Ok(out)
 	}
 
@@ -385,7 +385,7 @@ fn normalize_line<'a>(line: &'a str, opts: Options<'_>) -> Cow<'a, str> {
 fn collapse_spaces(line: &str) -> String {
 	let mut out = String::with_capacity(line.len());
 	let mut in_space = false;
-	for ch in line.chars() {
+	line.chars().for_each(|ch| {
 		if ch.is_whitespace() {
 			if !in_space {
 				out.push(' ');
@@ -395,7 +395,7 @@ fn collapse_spaces(line: &str) -> String {
 			out.push(ch);
 			in_space = false;
 		}
-	}
+	});
 	out
 }
 
@@ -432,7 +432,7 @@ struct LineEdit {
 fn line_edits(runs: &[Run]) -> Vec<LineEdit> {
 	let mut edits: Vec<LineEdit> = Vec::with_capacity(runs.len());
 	let (mut old, mut new) = (0, 0);
-	for run in runs {
+	IntoIterator::into_iter(runs).for_each(|run| {
 		let old_end = old + if run.added { 0 } else { run.count as usize };
 		let new_end = new + if run.removed { 0 } else { run.count as usize };
 		let kind = if run.added {
@@ -459,7 +459,7 @@ fn line_edits(runs: &[Run]) -> Vec<LineEdit> {
 		}
 		old = old_end;
 		new = new_end;
-	}
+	});
 	edits
 }
 
@@ -587,12 +587,13 @@ fn write_marked(
 	range: Range<usize>,
 	file: &FileLines<'_>,
 ) -> Result<(), String> {
-	for idx in range {
+	IntoIterator::into_iter(range).try_for_each(|idx| -> Result<(), String> {
 		wline(out, format_args!("{marker}{}", file.lines[idx]))?;
 		if idx + 1 == file.lines.len() && file.missing_newline {
 			wline(out, format_args!("\\ No newline at end of file"))?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -613,9 +614,9 @@ fn write_normal(
 	old: &FileLines<'_>,
 	new: &FileLines<'_>,
 ) -> Result<(), String> {
-	for (op, &sup) in ops.iter().zip(suppressed) {
+	ops.iter().zip(suppressed).try_for_each(|(op, &sup)| -> Result<(), String> {
 		if sup || op.kind == LineChange::Equal {
-			continue;
+			return Ok(());
 		}
 		let (old_range, new_range) = (op.old.clone(), op.new.clone());
 		match op.kind {
@@ -640,7 +641,8 @@ fn write_normal(
 			},
 			LineChange::Equal => unreachable!(),
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -649,19 +651,19 @@ fn write_normal(
 /// `-B`-suppressed are dropped.
 fn group_ops(ops: &[LineEdit], suppressed: &[bool], context: usize) -> Vec<(usize, usize)> {
 	let mut groups: Vec<(usize, usize)> = Vec::new();
-	for (idx, op) in ops.iter().enumerate() {
+	ops.iter().enumerate().for_each(|(idx, op)| {
 		if op.kind == LineChange::Equal {
-			continue;
+			return;
 		}
 		if let Some(last) = groups.last_mut() {
 			let gap = op.old.start - ops[last.1].old.end;
 			if gap <= 2 * context {
 				last.1 = idx;
-				continue;
+				return;
 			}
 		}
 		groups.push((idx, idx));
-	}
+	});
 	groups.retain(|&(first, last)| {
 		ops[first..=last]
 			.iter()
@@ -696,7 +698,7 @@ fn write_unified(
 	new: &FileLines<'_>,
 	context: usize,
 ) -> Result<(), String> {
-	for (first, last) in group_ops(ops, suppressed, context) {
+	IntoIterator::into_iter(group_ops(ops, suppressed, context)).try_for_each(|(first, last)| -> Result<(), String> {
 		let (lead, trail) = group_padding(ops, first, last, context);
 		let old_start = ops[first].old.start - lead;
 		let new_start = ops[first].new.start - lead;
@@ -711,7 +713,7 @@ fn write_unified(
 			),
 		)?;
 		write_marked(out, " ", old_start..ops[first].old.start, old)?;
-		for op in &ops[first..=last] {
+		IntoIterator::into_iter(&ops[first..=last]).try_for_each(|op| -> Result<(), String> {
 			match op.kind {
 				LineChange::Equal => write_marked(out, " ", op.old.clone(), old)?,
 				LineChange::Delete => write_marked(out, "-", op.old.clone(), old)?,
@@ -721,10 +723,12 @@ fn write_unified(
 					write_marked(out, "+", op.new.clone(), new)?;
 				},
 			}
-		}
+			Ok(())
+		})?;
 		let tail = ops[last].old.end;
 		write_marked(out, " ", tail..tail + trail, old)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -745,7 +749,7 @@ fn write_context_format(
 	new: &FileLines<'_>,
 	context: usize,
 ) -> Result<(), String> {
-	for (first, last) in group_ops(ops, suppressed, context) {
+	IntoIterator::into_iter(group_ops(ops, suppressed, context)).try_for_each(|(first, last)| -> Result<(), String> {
 		let (lead, trail) = group_padding(ops, first, last, context);
 		let old_start = ops[first].old.start - lead;
 		let new_start = ops[first].new.start - lead;
@@ -757,32 +761,35 @@ fn write_context_format(
 		// GNU omits a side's body entirely when it has no changes.
 		if group.iter().any(|op| matches!(op.kind, LineChange::Delete | LineChange::Replace)) {
 			write_marked(out, "  ", old_start..ops[first].old.start, old)?;
-			for op in group {
+			IntoIterator::into_iter(group).try_for_each(|op| -> Result<(), String> {
 				match op.kind {
 					LineChange::Equal => write_marked(out, "  ", op.old.clone(), old)?,
 					LineChange::Delete => write_marked(out, "- ", op.old.clone(), old)?,
 					LineChange::Replace => write_marked(out, "! ", op.old.clone(), old)?,
 					LineChange::Insert => {},
 				}
-			}
+				Ok(())
+			})?;
 			let tail = ops[last].old.end;
 			write_marked(out, "  ", tail..tail + trail, old)?;
 		}
 		wline(out, format_args!("--- {} ----", context_range(new_start, new_count)))?;
 		if group.iter().any(|op| matches!(op.kind, LineChange::Insert | LineChange::Replace)) {
 			write_marked(out, "  ", new_start..ops[first].new.start, new)?;
-			for op in group {
+			IntoIterator::into_iter(group).try_for_each(|op| -> Result<(), String> {
 				match op.kind {
 					LineChange::Equal => write_marked(out, "  ", op.new.clone(), new)?,
 					LineChange::Insert => write_marked(out, "+ ", op.new.clone(), new)?,
 					LineChange::Replace => write_marked(out, "! ", op.new.clone(), new)?,
 					LineChange::Delete => {},
 				}
-			}
+				Ok(())
+			})?;
 			let tail = ops[last].new.end;
 			write_marked(out, "  ", tail..tail + trail, new)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -815,24 +822,26 @@ fn diff_dirs(
 	out: &mut impl Write,
 ) -> Result<bool, String> {
 	let mut names: BTreeSet<OsString> = BTreeSet::new();
-	for (dir_name, dir_res) in [(name_a, res_a), (name_b, res_b)] {
+	IntoIterator::into_iter([(name_a, res_a), (name_b, res_b)]).try_for_each(|(dir_name, dir_res)| -> Result<(), String> {
 		let entries = host
 			.fs()
 			.read_dir(dir_res)
 			.map_err(|err| format!("{}: {}", dir_name.display(), strip_errno(&err)))?;
-		for entry in entries {
+		IntoIterator::into_iter(entries).try_for_each(|entry| -> Result<(), String> {
 			let entry = entry.map_err(|err| format!("{}: {}", dir_name.display(), strip_errno(&err)))?;
 			let name = entry.file_name();
 			if !is_excluded(&name, opts.excludes) {
 				names.insert(name);
 			}
-		}
-	}
+			Ok(())
+		})?;
+		Ok(())
+	})?;
 
 	let mut differed = false;
-	for name in names {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |name| -> Result<std::ops::ControlFlow<_>, String> {
 		if host.is_cancelled() {
-			return Err("interrupted".to_string());
+			return Ok(std::ops::ControlFlow::Break(Err("interrupted".to_string())));
 		}
 		let (child_name_a, child_name_b) = (child_display(name_a, &name), child_display(name_b, &name));
 		// Resolve every recursively discovered display path through the host too;
@@ -948,6 +957,9 @@ fn diff_dirs(
 			},
 			(None, None) => {},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(differed)
 }

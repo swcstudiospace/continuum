@@ -255,9 +255,10 @@ for details about the options it supports.";
 	/// n is the calculated padding size
 	#[cfg(unix)]
 	fn write_padding<W: Write>(writer: &mut W, n: usize) -> Result<(), std::io::Error> {
-		for _ in 0..n {
+		(0..n).try_for_each(|_| -> Result<(), std::io::Error> {
 			writer.write_all(b" ")?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -349,9 +350,9 @@ for details about the options it supports.";
 			let chars = self.chars().enumerate();
 			let mut res = 0;
 			let mut offset = 0;
-			for (i, c) in chars {
+			let _ = IntoIterator::into_iter(chars).try_for_each(|(i, c)| {
 				if i >= count {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				match c.to_digit(radix) {
 					Some(digit) => {
@@ -359,13 +360,14 @@ for details about the options it supports.";
 						if tmp < 256 {
 							res = tmp;
 						} else {
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 					},
-					None => break,
+					None => return std::ops::ControlFlow::Break(()),
 				}
 				offset = i + 1;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if offset > 0 {
 				Some((res as u8 as char, offset))
 			} else {
@@ -390,11 +392,15 @@ for details about the options it supports.";
 		};
 		let mut alone = (s.len() - 1) % 3 + 1;
 		res.push_str(&s[..alone]);
-		while alone != s.len() {
+		omp_continuum::unfold(|| {
+			if !(alone != s.len()) {
+				return Some(());
+			}
 			res.push(',');
 			res.push_str(&s[alone..alone + 3]);
 			alone += 3;
-		}
+			None
+		});
 		res.into()
 	}
 
@@ -848,7 +854,10 @@ for details about the options it supports.";
 
 	impl Stater {
 		fn process_flags(chars: &[char], i: &mut usize, bound: usize, flag: &mut Flags) {
-			while *i < bound {
+			omp_continuum::unfold(|| {
+				if !(*i < bound) {
+					return Some(());
+				}
 				match chars[*i] {
 					'#' => flag.alter = true,
 					'0' => flag.zero = true,
@@ -860,10 +869,11 @@ for details about the options it supports.";
 					'I' => flag.space = true,
 					'+' => flag.sign = true,
 					'\'' => flag.group = true,
-					_ => break,
+					_ => return Some(()),
 				}
 				*i += 1;
-			}
+				None
+			});
 		}
 
 		/// Converts a character index to a byte index in a UTF-8 string
@@ -977,15 +987,19 @@ for details about the options it supports.";
 					// Parse octal escape sequence (up to 3 digits)
 					let mut value = 0u8;
 					let mut count = 0;
-					while *i < bound && count < 3 {
+					omp_continuum::unfold(|| {
+						if !(*i < bound && count < 3) {
+							return Some(());
+						}
 						if let Some(digit) = chars[*i].to_digit(8) {
 							value = value * 8 + digit as u8;
 							*i += 1;
 							count += 1;
 						} else {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					*i -= 1; // Adjust index to account for the outer loop increment
 					Token::Byte(value)
 				},
@@ -1034,7 +1048,10 @@ for details about the options it supports.";
 			let chars = format_str.chars().collect::<Vec<char>>();
 			let bound = chars.len();
 			let mut i = 0;
-			while i < bound {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, StatError> {
+				if !(i < bound) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				match chars.get(i) {
 					Some('%') => {
 						tokens.push(Self::handle_percent_case(&chars, &mut i, bound, format_str)?);
@@ -1047,10 +1064,11 @@ for details about the options it supports.";
 						}
 					},
 					Some(c) => tokens.push(Token::Char(*c)),
-					None => break,
+					None => return Ok(std::ops::ControlFlow::Break(())),
 				}
 				i += 1;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if !use_printf && !format_str.ends_with('\n') {
 				tokens.push(Token::Char('\n'));
 			}
@@ -1170,9 +1188,9 @@ for details about the options it supports.";
 			let stdin_is_fifo = false;
 
 			let mut ret = 0;
-			for f in &self.files {
+			IntoIterator::into_iter(&self.files).for_each(|f| {
 				ret |= self.do_stat(f, stdin_is_fifo, host);
-			}
+			});
 			ret
 		}
 
@@ -1361,9 +1379,9 @@ for details about the options it supports.";
 
 						// Usage
 						let mut out = Vec::with_capacity(256);
-						for t in tokens {
+						IntoIterator::into_iter(tokens).for_each(|t| {
 							process_token_filesystem(&mut out, t, &meta, &display_name);
-						}
+						});
 						let _ = host.stdout.write_all(&out);
 					},
 					Err(error) => {

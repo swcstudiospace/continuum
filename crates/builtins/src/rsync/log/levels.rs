@@ -206,13 +206,13 @@ impl OutLevels {
 	/// Adds the `-v` defaults at [`Priority::Default`] (never overrides user words).
 	pub(crate) fn apply_verbose(&mut self, verbose: u8) {
 		let top = usize::from(verbose).min(MAX_VERBOSITY);
-		for level in 0..=top {
-			for kind in [Kind::Info, Kind::Debug] {
+		(0..=top).for_each(|level| {
+			IntoIterator::into_iter([Kind::Info, Kind::Debug]).for_each(|kind| {
 				if let Some(words) = kind.verbosity()[level] {
 					let _ = self.parse(kind, words, Priority::Default, true);
 				}
-			}
-		}
+			});
+		});
 	}
 
 	/// `--info=WORDS` at user priority; `help` is accepted and ignored here (see `parse_info`).
@@ -267,9 +267,9 @@ impl OutLevels {
 	/// Flips every level's sign; negated levels read as 0 until negated back
 	/// (negate_output_levels, used while files-from data shares the socket).
 	pub(crate) fn negate(&mut self) {
-		for level in self.info.iter_mut().chain(self.debug.iter_mut()) {
+		self.info.iter_mut().chain(self.debug.iter_mut()).for_each(|level| {
 			*level = -*level;
-		}
+		});
 	}
 
 	/// The `--info=…` argument conveying non-implied info levels to the peer
@@ -311,15 +311,19 @@ impl OutLevels {
 	) -> Result<Words, String> {
 		let table = kind.words();
 		let (levels, prios) = self.slots(kind);
-		for item in words.as_bytes().split(|&b| b == b',') {
+		if let std::ops::ControlFlow::Break(value) = words.as_bytes().split(|&b| b == b',').try_for_each(|item| {
 			if item.is_empty() {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let mut len = item.len();
 			if !item[0].is_ascii_digit() {
-				while len > 0 && item[len - 1].is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(len > 0 && item[len - 1].is_ascii_digit()) {
+						return Some(());
+					}
 					len -= 1;
-				}
+					None
+				});
 			}
 			let digits = &item[len..];
 			let mut level = if digits.first().is_some_and(u8::is_ascii_digit) {
@@ -329,7 +333,7 @@ impl OutLevels {
 			};
 			let mut name = &item[..len];
 			if name.eq_ignore_ascii_case(b"help") {
-				return Ok(Words::Help);
+				return std::ops::ControlFlow::Break(Ok(Words::Help));
 			}
 			if name.eq_ignore_ascii_case(b"none") {
 				name = b"";
@@ -338,7 +342,7 @@ impl OutLevels {
 				name = b"";
 			}
 			let mut matched = false;
-			for (index, word) in table.iter().enumerate() {
+			let _ = table.iter().enumerate().try_for_each(|(index, word)| {
 				if name.is_empty() || name.eq_ignore_ascii_case(word.name.as_bytes()) {
 					if priority as u8 >= prios[index] {
 						prios[index] = priority as u8;
@@ -346,17 +350,21 @@ impl OutLevels {
 					}
 					matched = true;
 					if !name.is_empty() {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if !matched && !am_server {
-				return Err(format!(
+				return std::ops::ControlFlow::Break(Err(format!(
 					"Unknown {} item: \"{}\"",
 					kind.option(),
 					String::from_utf8_lossy(name)
-				));
+				)));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(Words::Done)
 	}
@@ -368,17 +376,17 @@ impl OutLevels {
 		let mut skipped = false;
 		let mut any = false;
 		let mut best = (0i16, 0usize);
-		for (index, word) in table.iter().enumerate() {
+		table.iter().enumerate().for_each(|(index, word)| {
 			if word.scope & scope == 0 {
-				continue;
+				return;
 			}
 			if prios[index] == Priority::Default as u8 {
 				skipped = true;
-				continue;
+				return;
 			}
 			any = true;
 			if prios[index] == Priority::Help as u8 {
-				continue;
+				return;
 			}
 			let level = levels[index].clamp(0, MAX_OUT_LEVEL);
 			let count = &mut counts[level as usize];
@@ -386,7 +394,7 @@ impl OutLevels {
 			if *count > best.1 {
 				best = (level, *count);
 			}
-		}
+		});
 		if !any {
 			return None;
 		}
@@ -406,13 +414,13 @@ impl OutLevels {
 			}
 			Some(best.0)
 		};
-		for (index, word) in table.iter().enumerate() {
+		table.iter().enumerate().for_each(|(index, word)| {
 			let level = levels[index].clamp(0, MAX_OUT_LEVEL);
 			if prios[index] == Priority::Default as u8
 				|| abbreviated == Some(level)
 				|| word.scope & scope == 0
 			{
-				continue;
+				return;
 			}
 			if out.is_empty() {
 				out.push_str(kind.option());
@@ -424,7 +432,7 @@ impl OutLevels {
 			if level != 1 {
 				out.push(char::from(b'0' + level as u8));
 			}
-		}
+		});
 		Some(out)
 	}
 }
@@ -440,18 +448,18 @@ fn clamp_level(level: i16) -> u8 {
 /// Trailing digits of a word; out-of-range values (including overflow) mean the maximum.
 fn parse_level(digits: &[u8]) -> i16 {
 	let mut value: u64 = 0;
-	for &digit in digits.iter().take_while(|b| b.is_ascii_digit()) {
+	IntoIterator::into_iter(digits.iter().take_while(|b| b.is_ascii_digit())).for_each(|&digit| {
 		value = value.saturating_mul(10).saturating_add(u64::from(digit - b'0'));
-	}
+	});
 	if value > MAX_OUT_LEVEL as u64 { MAX_OUT_LEVEL } else { value as i16 }
 }
 
 fn help_text(kind: Kind) -> String {
 	let mut out =
 		String::from("Use OPT or OPT1 for level 1 output, OPT2 for level 2, etc.; OPT0 silences.\n\n");
-	for word in kind.words() {
+	IntoIterator::into_iter(kind.words()).for_each(|word| {
 		out.push_str(&format!("{:<10} {}\n", word.name, word.help));
-	}
+	});
 	out.push('\n');
 	let option = kind.option();
 	out.push_str(&format!(
@@ -463,7 +471,7 @@ fn help_text(kind: Kind) -> String {
 	out.push_str(&format!("{:<10} {}\n", "HELP", "Output this help message"));
 	out.push('\n');
 	out.push_str("Options added at each level of verbosity:\n");
-	for (level, words) in kind.verbosity().iter().enumerate() {
+	kind.verbosity().iter().enumerate().for_each(|(level, words)| {
 		let mut levels = OutLevels::default();
 		if let Some(words) = words {
 			let _ = levels.parse(kind, words, Priority::Help, true);
@@ -473,7 +481,7 @@ fn help_text(kind: Kind) -> String {
 		{
 			out.push_str(&format!("{level}) {list}\n"));
 		}
-	}
+	});
 	out
 }
 

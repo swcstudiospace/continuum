@@ -310,22 +310,25 @@ impl CaseState {
 		}
 		let mut next = self.next.take();
 		let mut copied = 0;
-		'chunks: for chunk in text.utf8_chunks() {
-			for ch in chunk.valid().chars() {
+		// Stops early at the first character left unconverted.
+		let _ = text.utf8_chunks().try_for_each(|chunk| -> std::ops::ControlFlow<()> {
+			chunk.valid().chars().try_for_each(|ch| {
 				// Past a `\u` or `\l` alone, the rest is copied as it is.
 				let Some(case) = next.take().or(self.run) else {
-					break 'chunks;
+					return std::ops::ControlFlow::Break(());
 				};
 				if ch == '\0' {
-					break 'chunks;
+					return std::ops::ControlFlow::Break(());
 				}
 				result.extend_from_slice(case.map(ch).encode_utf8(&mut [0; 4]).as_bytes());
 				copied += ch.len_utf8();
-			}
+				std::ops::ControlFlow::Continue(())
+			})?;
 			next = None;
 			result.extend_from_slice(chunk.invalid());
 			copied += chunk.invalid().len();
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		result.extend_from_slice(&text[copied..]);
 	}
 
@@ -380,7 +383,7 @@ impl ReplacementTemplate {
 	/// a group the regex lacks expands to nothing, as in GNU.
 	pub fn apply_captures(&self, caps: &Captures, result: &mut Vec<u8>) {
 		let mut case = CaseState::default();
-		for part in &self.parts {
+		IntoIterator::into_iter(&self.parts).for_each(|part| {
 			match part {
 				ReplacementPart::Literal(s) => case.append(s.as_bytes(), result),
 				ReplacementPart::WholeMatch => case.append(caps.get(0).unwrap().as_bytes(), result),
@@ -390,13 +393,13 @@ impl ReplacementTemplate {
 				ReplacementPart::Case(conversion) => case.set(*conversion),
 				ReplacementPart::Unconverted(ch) => case.append_unconverted(*ch, result),
 			}
-		}
+		});
 	}
 
 	/// Apply the template to the given RE single match.
 	pub fn apply_match(&self, m: &Match, result: &mut Vec<u8>) {
 		let mut case = CaseState::default();
-		for part in &self.parts {
+		IntoIterator::into_iter(&self.parts).for_each(|part| {
 			match part {
 				ReplacementPart::Literal(s) => case.append(s.as_bytes(), result),
 				ReplacementPart::WholeMatch => case.append(m.as_bytes(), result),
@@ -404,7 +407,7 @@ impl ReplacementTemplate {
 				ReplacementPart::Case(conversion) => case.set(*conversion),
 				ReplacementPart::Unconverted(ch) => case.append_unconverted(*ch, result),
 			}
-		}
+		});
 	}
 }
 
@@ -438,9 +441,9 @@ impl Default for Transliteration {
 	/// Create a new Transliteration with identity mapping for the fast-path.
 	fn default() -> Self {
 		let mut fast = ['\0'; COMMON_UNICODE];
-		for (i, slot) in fast.iter_mut().enumerate() {
+		fast.iter_mut().enumerate().for_each(|(i, slot)| {
 			*slot = char::from_u32(i as u32).unwrap_or('\0');
-		}
+		});
 		Self { fast, slow: HashMap::new() }
 	}
 }
@@ -449,9 +452,9 @@ impl Transliteration {
 	/// Create through character mappings from `source` to `target`.
 	pub fn from_strings(source: &str, target: &str) -> Self {
 		let mut result = Self::default();
-		for (from, to) in source.chars().zip(target.chars()) {
+		source.chars().zip(target.chars()).for_each(|(from, to)| {
 			result.insert(from, to);
-		}
+		});
 		result
 	}
 
@@ -534,12 +537,16 @@ impl Drop for Command {
 	fn drop(&mut self) {
 		let mut owned = Vec::new();
 		self.unlink(&mut owned);
-		while let Some(cmd) = owned.pop() {
+		omp_continuum::unfold(|| match owned.pop() {
+			Some(cmd) => {
 			// A command held elsewhere too lives on as it is.
 			if let Ok(cmd) = Rc::try_unwrap(cmd) {
 				cmd.into_inner().unlink(&mut owned);
 			}
+			None
 		}
+			_ => Some(()),
+		});
 	}
 }
 
@@ -907,9 +914,15 @@ fn compile_with_provider(
 fn patch_block_endings(head: Option<Rc<RefCell<Command>>>) {
 	// Each chain to walk, with the command its last command goes on to.
 	let mut chains = vec![(head, None)];
-	while let Some((mut cur, parent_next)) = chains.pop() {
+	omp_continuum::unfold(|| {
+		let Some((mut cur, parent_next)) = chains.pop() else {
+			return Some(());
+		};
 		let mut tail = None;
-		while let Some(rc_cmd) = cur {
+		omp_continuum::unfold(|| {
+			let Some(rc_cmd) = cur.take() else {
+				return Some(());
+			};
 			let cmd = rc_cmd.borrow();
 			let own_next = cmd.next.clone();
 			if let CommandData::BranchTarget(Some(sub_head)) = &cmd.data
@@ -921,12 +934,14 @@ fn patch_block_endings(head: Option<Rc<RefCell<Command>>>) {
 			drop(cmd);
 			tail = Some(rc_cmd);
 			cur = own_next;
-		}
+			None
+		});
 		// The top-level chain has no parent, so its last command stays last.
 		if let Some(tail) = tail {
 			tail.borrow_mut().next = parent_next;
 		}
-	}
+		None
+	});
 }
 
 /// The commands of the tree `head` in script order, the commands of a block
@@ -954,25 +969,25 @@ fn commands(head: Option<Rc<RefCell<Command>>>) -> impl Iterator<Item = Rc<RefCe
 /// Populate the context's label map with references to associated commands.
 /// Like GNU sed, a label defined twice resolves to its last definition.
 fn populate_label_map(head: Option<Rc<RefCell<Command>>>, context: &mut ProcessingContext) {
-	for rc_cmd in commands(head) {
+	IntoIterator::into_iter(commands(head)).for_each(|rc_cmd| {
 		let cmd = rc_cmd.borrow();
 		if let CommandData::Label(Some(label)) = &cmd.data
 			&& cmd.code == ':'
 		{
 			context.label_to_command_map.insert(label.clone(), Rc::clone(&rc_cmd));
 		}
-	}
+	});
 }
 
 /// Populate the context's address range command list with references to
 /// associated commands.
 fn populate_range_commands(head: Option<Rc<RefCell<Command>>>, context: &mut ProcessingContext) {
-	for rc_cmd in commands(head) {
+	IntoIterator::into_iter(commands(head)).for_each(|rc_cmd| {
 		if rc_cmd.borrow().addr2.is_some() {
 			// Save detected range command.
 			context.range_commands.push(rc_cmd);
 		}
-	}
+	});
 }
 
 /// Replace branch labels with references to the corresponding commands.
@@ -981,11 +996,11 @@ fn resolve_branch_targets(
 	head: Option<Rc<RefCell<Command>>>,
 	context: &mut ProcessingContext,
 ) -> SedResult<()> {
-	for rc_cmd in commands(head) {
+	IntoIterator::into_iter(commands(head)).try_for_each(|rc_cmd| -> SedResult<()> {
 		let mut cmd = rc_cmd.borrow_mut();
 		// Only for 't' or 'b' commands:
 		if !matches!(cmd.code, 't' | 'b') {
-			continue;
+			return Ok(());
 		}
 		let target = match &cmd.data {
 			// GNU reports this without a location and with its panic status, 4.
@@ -995,10 +1010,11 @@ fn resolve_branch_targets(
 				})?,
 			),
 			CommandData::Label(None) => None,
-			_ => continue, // anything else stays as it is
+			_ => return Ok(()), // anything else stays as it is
 		};
 		cmd.data = CommandData::BranchTarget(target);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -1045,7 +1061,8 @@ fn compile_sequence(
 	let mut tail: Option<Rc<RefCell<Command>>> = None;
 	let mut open_blocks = Vec::new();
 
-	loop {
+	{
+		omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 		line.eat_ascii_spaces();
 
 		// According to POSIX: "If the first two characters in the script are
@@ -1057,27 +1074,35 @@ fn compile_sequence(
 				context.quiet = true;
 			}
 			// Ignore rest of line
-			while !line.eol() {
+			omp_continuum::unfold(|| {
+				if !(!line.eol()) {
+					return Some(());
+				}
 				line.advance();
-			}
+				None
+			});
 		}
 
 		if line.eol() || line.current() == '#' {
 			match lines.next_line()? {
 				None => {
-					while !open_blocks.is_empty() {
+					omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+						if !(!open_blocks.is_empty()) {
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
 						close_block(&mut open_blocks, &mut head, context)?;
-					}
-					return Ok(head);
+						Ok(std::ops::ControlFlow::Continue(()))
+					})?;
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 				Some(line_string) => {
 					*line = ScriptCharProvider::new(&line_string);
 				},
 			}
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		} else if line.current() == ';' {
 			line.advance();
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 
 		let mut cmd = Rc::new(RefCell::new(Command::at_position(lines, line)));
@@ -1098,9 +1123,9 @@ fn compile_sequence(
 				drop(cmd_mut);
 				match close_block(&mut open_blocks, &mut head, context)? {
 					Some(block) => tail = Some(block),
-					None => return Ok(head),
+					None => return Ok(std::ops::ControlFlow::Break(())),
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			CommandHandling::Continue => (),
 		}
@@ -1122,7 +1147,10 @@ fn compile_sequence(
 		} else {
 			tail = Some(cmd);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+		return Ok(head)
+	};
 }
 
 /// Return true if c is a valid character for specifying a context address
@@ -1218,10 +1246,14 @@ fn read_argument(line: &mut ScriptCharProvider) -> String {
 	line.eat_spaces(); // Skip any leading whitespace
 
 	let mut argument = String::new();
-	while !line.eol() {
+	omp_continuum::unfold(|| {
+		if !(!line.eol()) {
+			return Some(());
+		}
 		argument.push(line.current());
 		line.advance();
-	}
+		None
+	});
 	argument
 }
 
@@ -1257,18 +1289,19 @@ fn compile_address(
 
 			// GNU's `I` and `M` address flags, in any order and spacing; --posix has neither.
 			let mut multiline = false;
-			loop {
+			omp_continuum::unfold(|| {
 				line.eat_blanks();
 				if context.posix || line.eol() {
-					break;
+					return Some(());
 				}
 				match line.current() {
 					'I' => icase = true,
 					'M' => multiline = true,
-					_ => break,
+					_ => return Some(()),
 				}
 				line.advance();
-			}
+				None
+			});
 
 			// GNU compiles an address regex before reading the command after it.
 			if let Some(msg) = re.error {
@@ -1306,10 +1339,14 @@ fn parse_number(
 ) -> SedResult<Option<usize>> {
 	let mut num_str = String::new();
 
-	while !line.eol() && line.current().is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(!line.eol() && line.current().is_ascii_digit()) {
+			return Some(());
+		}
 		num_str.push(line.current());
 		line.advance();
-	}
+		None
+	});
 
 	if num_str.is_empty() {
 		if required {
@@ -1424,7 +1461,8 @@ fn exclude_newline_from_negated_classes(pattern: &str) -> String {
 	let mut chars = pattern.chars().peekable();
 	// Nesting depth inside a bracket class (Rust classes nest).
 	let mut depth = 0usize;
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		result.push(c);
 		match c {
 			'\\' => result.extend(chars.next()),
@@ -1449,7 +1487,10 @@ fn exclude_newline_from_negated_classes(pattern: &str) -> String {
 			']' if depth > 0 => depth -= 1,
 			_ => {},
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	result
 }
 
@@ -1466,14 +1507,15 @@ pub fn compile_replacement(
 	let delimiter = line.current();
 	line.advance();
 
-	while !line.eol() {
+	// Breaks with whether the closing delimiter was reached.
+	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+		if line.eol() {
+			return Ok(std::ops::ControlFlow::Break(false));
+		}
 		match line.current() {
 			c if c == delimiter => {
 				line.advance(); // skip closing delimiter
-				if !literal.is_empty() {
-					parts.push(ReplacementPart::Literal(literal));
-				}
-				return Ok(ReplacementTemplate::new(parts));
+				return Ok(std::ops::ControlFlow::Break(true));
 			},
 
 			'\\' => {
@@ -1484,7 +1526,7 @@ pub fn compile_replacement(
 					if let Some(next_line_string) = lines.next_line()? {
 						literal.push('\n');
 						*line = ScriptCharProvider::new(&next_line_string);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					return compilation_error(lines, line, ERR_UNTERMINATED_S);
 				}
@@ -1590,8 +1632,15 @@ pub fn compile_replacement(
 				line.advance();
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
+	if closed {
+		if !literal.is_empty() {
+			parts.push(ReplacementPart::Literal(literal));
+		}
+		return Ok(ReplacementTemplate::new(parts));
+	}
 	// An unescaped newline ends the line before the closing delimiter.
 	compilation_error(lines, line, ERR_UNTERMINATED_S)
 }
@@ -1698,10 +1747,10 @@ pub fn compile_subst_flags(
 	subst.multiline = false;
 	subst.write_file = None;
 
-	loop {
+	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
 		line.eat_blanks();
 		if line.eol() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 
 		match line.current() {
@@ -1759,7 +1808,10 @@ pub fn compile_subst_flags(
 				}
 
 				let mut number = 0usize;
-				while !line.eol() && line.current().is_ascii_digit() {
+				omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+					if !(!line.eol() && line.current().is_ascii_digit()) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					number = number
 						.checked_mul(10)
 						.and_then(|n| n.checked_add(line.current().to_digit(10).unwrap() as usize))
@@ -1768,7 +1820,8 @@ pub fn compile_subst_flags(
 								.unwrap_err()
 						})?;
 					line.advance();
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 
 				subst.occurrence = number;
 				seen_n = true;
@@ -1780,10 +1833,10 @@ pub fn compile_subst_flags(
 				}
 				let path = read_file_path(lines, line)?;
 				subst.write_file = Some(NamedWriter::new(path, paths)?);
-				return Ok(()); // 'w' is the last flag allowed
+				return Ok(std::ops::ControlFlow::Break(())); // 'w' is the last flag allowed
 			},
 
-			';' | '\n' | '}' | '#' => break,
+			';' | '\n' | '}' | '#' => return Ok(std::ops::ControlFlow::Break(())),
 
 			// As in GNU sed, a CR right before the newline ends the flags (a CRLF
 			// script); followed by anything else, or by no newline, it is junk.
@@ -1798,9 +1851,8 @@ pub fn compile_subst_flags(
 				return compilation_error(lines, line, ERR_UNKNOWN_OPTION_TO_S);
 			},
 		}
-	}
-
-	Ok(())
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 // Handles }
@@ -1948,10 +2000,14 @@ fn compile_label_command(
 	line.eat_blanks(); // Skip any leading blanks
 
 	let mut label = String::new();
-	while !line.eol() && !ends_label(line.current()) {
+	omp_continuum::unfold(|| {
+		if !(!line.eol() && !ends_label(line.current())) {
+			return Some(());
+		}
 		label.push(line.current());
 		line.advance();
-	}
+		None
+	});
 	// GNU sed keeps a label only up to a NUL in it: `b x\0tail` jumps to `x`.
 	if let Some(nul) = label.find('\0') {
 		label.truncate(nul);
@@ -2035,7 +2091,7 @@ fn compile_text_command(
 
 	// Gather replacement text.  Stop on a non-escaped newline.
 	let mut text = String::new();
-	loop {
+	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 		if escaped_newline {
 			let next_line = if context.posix {
 				let incomplete = compilation_error::<()>(lines, line, "incomplete command").unwrap_err();
@@ -2044,7 +2100,7 @@ fn compile_text_command(
 				lines.next_line()?
 			};
 			match next_line {
-				None => break,
+				None => return Ok(std::ops::ControlFlow::Break(())),
 				Some(line_string) => *line = ScriptCharProvider::new(&line_string),
 			}
 			escaped_newline = false;
@@ -2053,7 +2109,7 @@ fn compile_text_command(
 		// Non-escaped newline
 		if line.eol() {
 			text.push('\n');
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 
 		if line.current() == '\\' {
@@ -2062,7 +2118,7 @@ fn compile_text_command(
 			if line.eol() {
 				escaped_newline = true;
 				text.push('\n');
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			if let Some(decoded) = parse_char_escape(line) {
@@ -2076,7 +2132,8 @@ fn compile_text_command(
 			text.push(line.current());
 			line.advance();
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	cmd.data = CommandData::Text(Rc::from(text));
 	Ok(CommandHandling::Continue)
 }
@@ -3902,14 +3959,15 @@ fn parse_numeric_escape(
 ) -> Option<char> {
 	let mut valid_chars = Vec::new();
 
-	for _ in 0..ndigits {
+	let _ = (0..ndigits).try_for_each(|_| {
 		if !line.eol() && is_allowed_char(line.current()) {
 			valid_chars.push(line.current());
 			line.advance();
 		} else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if valid_chars.is_empty() {
 		return None;
@@ -4072,20 +4130,24 @@ fn parse_character_class(
 		line.advance();
 	}
 
-	while !line.eol() {
+	// Breaks with whether the class was closed.
+	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+		if line.eol() {
+			return Ok(std::ops::ControlFlow::Break(false));
+		}
 		let ch = line.current();
 
 		if ch == ']' {
 			result.push(']');
 			line.advance();
-			return Ok(result);
+			return Ok(std::ops::ControlFlow::Break(true));
 		}
 
 		if ch == '[' {
 			line.advance();
 			if line.eol() {
 				result.push('[');
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let marker = line.current();
 			// POSIX character class, collating symbol, or equivalence
@@ -4097,7 +4159,10 @@ fn parse_character_class(
 
 				let mut terminated = false;
 
-				while !line.eol() {
+				omp_continuum::unfold(|| {
+					if !(!line.eol()) {
+						return Some(());
+					}
 					let c = line.current();
 					if c == marker {
 						line.advance();
@@ -4106,7 +4171,7 @@ fn parse_character_class(
 							result.push(marker);
 							result.push(']');
 							terminated = true;
-							break;
+							return Some(());
 						}
 						// False alarm, just part of the inner name
 						result.push(marker);
@@ -4114,25 +4179,26 @@ fn parse_character_class(
 						result.push(c);
 						line.advance();
 					}
-				}
+					None
+				});
 
 				if !terminated {
 					return compilation_error(lines, line, unterminated);
 				}
 
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			// The next character may itself be a closing bracket or the
 			// start of another bracket construct. Do not consume it here.
 			result.push('[');
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 
 		if ch == '\\' {
 			// Handle escape sequence
 			line.advance();
 			if line.eol() {
-				break;
+				return Ok(std::ops::ControlFlow::Break(false));
 			}
 			if let Some(decoded) = parse_char_escape(line) {
 				result.push(decoded);
@@ -4147,8 +4213,12 @@ fn parse_character_class(
 			result.push(ch);
 			line.advance();
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
+	if closed {
+		return Ok(result);
+	}
 	compilation_error(lines, line, unterminated)
 }
 
@@ -4192,14 +4262,18 @@ pub fn parse_regex(
 	let delimiter = scan_delimiter(lines, line, unterminated)?;
 	let mut result = String::new();
 	let mut error = None;
-	while !line.eol() {
+	// Breaks with whether the closing delimiter was reached.
+	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+		if line.eol() {
+			return Ok(std::ops::ControlFlow::Break(false));
+		}
 		match line.current() {
 			// A backslash delimiter ends the regex wherever it appears (GNU).
-			c if c == delimiter => return Ok(RegexSource { pattern: result, error }),
+			c if c == delimiter => return Ok(std::ops::ControlFlow::Break(true)),
 			'[' => {
 				let cc = parse_character_class(lines, line, unterminated)?;
 				result.push_str(&cc);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			'\\' => {
 				line.advance();
@@ -4210,7 +4284,7 @@ pub fn parse_regex(
 					// Push escaped delimiter
 					result.push(line.current());
 					line.advance();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if line.current() == '{' && matches!(regex_mode, RegexMode::Basic) {
 					match validate_quantifier_structure(line, delimiter, RegexMode::Basic)
@@ -4225,20 +4299,20 @@ pub fn parse_regex(
 							error.get_or_insert(msg);
 						},
 					}
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if line.current() == '}' {
 					result.push('\\');
 					result.push('}');
 					line.advance();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if line.current() == 'b' {
 					// In a regex `\b` is a word boundary, never a backspace; GNU sed
 					// omits the backspace escape for exactly this conflict.
 					result.push_str("\\b");
 					line.advance();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				// GNU's buffer anchors, which match only at the very start and end
 				// of the pattern space, even in multiline mode.
@@ -4249,7 +4323,7 @@ pub fn parse_regex(
 				} {
 					result.push_str(anchor);
 					line.advance();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if let Some(decoded) = parse_char_escape(line) {
 					result.push(decoded);
@@ -4259,7 +4333,7 @@ pub fn parse_regex(
 					result.push(line.current());
 					line.advance();
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			'{' if matches!(regex_mode, RegexMode::Extended) => {
 				match validate_quantifier_structure(line, delimiter, RegexMode::Extended)
@@ -4273,17 +4347,21 @@ pub fn parse_regex(
 						error.get_or_insert(msg);
 					},
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			'}' => {
 				result.push('}');
 				line.advance();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 
 			c => result.push(c),
 		}
 		line.advance();
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if closed {
+		return Ok(RegexSource { pattern: result, error });
 	}
 	compilation_error(lines, line, unterminated)
 }
@@ -4303,7 +4381,10 @@ fn validate_quantifier_structure(
 	let initial_pos = line.get_pos();
 	line.advance();
 
-	while !line.eol() && line.current() != delimiter {
+	omp_continuum::unfold(|| {
+		if !(!line.eol() && line.current() != delimiter) {
+			return Some(());
+		}
 		match regex_mode {
 			RegexMode::Extended => {
 				// In ERE mode, look for }
@@ -4313,7 +4394,7 @@ fn validate_quantifier_structure(
 						invalid_content_detected = true;
 					}
 					found_closing_brace = true;
-					break;
+					return Some(());
 				}
 				// Entering means there is no } immediately after the {
 				is_quantifier_empty = false;
@@ -4340,7 +4421,7 @@ fn validate_quantifier_structure(
 					} else {
 						invalid_content_detected = true;
 					}
-					break;
+					return Some(());
 				}
 				is_quantifier_empty = false;
 				if line.current() == ',' {
@@ -4354,7 +4435,8 @@ fn validate_quantifier_structure(
 				line.advance();
 			},
 		}
-	}
+		None
+	});
 
 	if !found_closing_brace {
 		return Err("Unmatched \\{");
@@ -4387,20 +4469,28 @@ fn validate_quantifier_numbers(line: &mut ScriptCharProvider) -> Result<String, 
 	// Collect m. It may be empty for the {,n} and {,} forms, which mean {0,n}
 	// and {0,} respectively.
 	let mut m = String::new();
-	while line.current() != ',' && line.current() != '}' && line.current() != '\\' {
+	omp_continuum::unfold(|| {
+		if !(line.current() != ',' && line.current() != '}' && line.current() != '\\') {
+			return Some(());
+		}
 		m.push(line.current());
 		line.advance();
-	}
+		None
+	});
 
 	// Collect n when a comma is present.
 	let has_comma = line.current() == ',';
 	let mut n = String::new();
 	if has_comma {
 		line.advance();
-		while line.current() != '}' && line.current() != '\\' {
+		omp_continuum::unfold(|| {
+			if !(line.current() != '}' && line.current() != '\\') {
+				return Some(());
+			}
 			n.push(line.current());
 			line.advance();
-		}
+			None
+		});
 	}
 
 	// An absent m defaults to 0; both m and n are bounded by RE_DUP_MAX.
@@ -4435,10 +4525,14 @@ pub fn parse_transliteration(
 	let delimiter = scan_delimiter(lines, line, ERR_UNTERMINATED_Y)?;
 	let mut result = String::new();
 
-	while !line.eol() {
+	// Breaks with whether the closing delimiter was reached.
+	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+		if line.eol() {
+			return Ok(std::ops::ControlFlow::Break(false));
+		}
 		match line.current() {
 			// A backslash delimiter ends the string wherever it appears (GNU).
-			c if c == delimiter => return Ok(result),
+			c if c == delimiter => return Ok(std::ops::ControlFlow::Break(true)),
 			'\\' => {
 				line.advance();
 				if line.eol() {
@@ -4448,7 +4542,7 @@ pub fn parse_transliteration(
 					// Push only the escaped character
 					result.push(line.current());
 					line.advance();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if let Some(decoded) = parse_char_escape(line) {
 					result.push(decoded);
@@ -4458,11 +4552,15 @@ pub fn parse_transliteration(
 					result.push(line.current());
 					line.advance();
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 			c => result.push(c),
 		}
 		line.advance();
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if closed {
+		return Ok(result);
 	}
 	compilation_error(lines, line, ERR_UNTERMINATED_Y)
 }
@@ -5952,18 +6050,22 @@ impl OutputBuffer {
 		};
 
 		let mut buf = [0; 8 * 1024];
-		loop {
+		match omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let len = match file.read(&mut buf) {
-				Ok(0) => break,
+				Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Ok(len) => len,
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-				Err(e) => return Err(read_error(name, &e)),
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(read_error(name, &e))))),
 			};
 			self.out.write_all(&buf[..len])?;
 			if self.line_buffered && (buf[..len].contains(&self.separator) || buf[..len].contains(&b'\n')) {
 				self.flush_completed_line()?;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		Ok(())
 	}
 
@@ -7003,7 +7105,8 @@ pub fn remove_escapes(pattern: &str) -> String {
 	let mut chars = pattern.chars().peekable();
 	let mut result = String::with_capacity(pattern.len());
 
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		if c == '\\' {
 			// Look ahead and consume the next character if present
 			if let Some(&next) = chars.peek() {
@@ -7013,7 +7116,10 @@ pub fn remove_escapes(pattern: &str) -> String {
 		} else {
 			result.push(c);
 		}
+		None
 	}
+		_ => Some(()),
+	});
 
 	result
 }
@@ -7136,48 +7242,56 @@ impl Regex {
 			let mut region = Region::new();
 			let mut at = 0;
 			let mut previous_end = None;
-			while at <= text.len() && raw_search(re, text, at, Some(&mut region))? {
+			omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+				if !(at <= text.len() && raw_search(re, text, at, Some(&mut region))?) {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let (start, end) = region.pos(0).unwrap();
 				at = end + usize::from(start == end);
 				if start == end && previous_end == Some(end) {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				previous_end = Some(end);
 				if visit(Captures::Raw(Cow::Borrowed(&region), text))?.is_break() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			return Ok(());
 		}
 
 		match self {
 			Self::Literal(m) => {
-				for (start, end, text) in m.iter(chunk.as_bytes()) {
+				let _ = omp_continuum::try_each(m.iter(chunk.as_bytes()), |(start, end, text)| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Whole(Match { start, end, text }))?.is_break() {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			Self::Unicode(re, _) if !needs_groups => {
-				for m in re.find_iter(chunk.as_str().unwrap()) {
+				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.find_iter(chunk.as_str().unwrap())), |m| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Whole(m.into()))?.is_break() {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			Self::Unicode(re, _) => {
-				for caps in re.captures_iter(chunk.as_str().unwrap()) {
+				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Unicode(caps))?.is_break() {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 			Self::Fancy(re, _) => {
-				for caps in re.captures_iter(chunk.as_str().unwrap()) {
+				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Fancy(caps?))?.is_break() {
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 			},
 		}
 		Ok(())
@@ -7992,17 +8106,18 @@ impl BlockWriter {
 	/// once.
 	fn write_buffer(&mut self) -> io::Result<()> {
 		let mut written = 0;
-		let result = loop {
+		let result = omp_continuum::unfold(|| {
 			if written == self.buffer.len() {
-				break Ok(());
+				return Some(Ok(()));
 			}
 			match self.file.write(&self.buffer[written..]) {
-				Ok(0) => break Err(io::ErrorKind::WriteZero.into()),
+				Ok(0) => return Some(Err(io::ErrorKind::WriteZero.into())),
 				Ok(n) => written += n,
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				Err(e) => break Err(e),
+				Err(e) => return Some(Err(e)),
 			}
-		};
+			None
+		});
 		self.buffer.drain(..written);
 		result
 	}
@@ -8221,12 +8336,14 @@ fn write_record_to(
 // iterated) so open files do not outlive the invocation on a reused thread.
 pub fn flush_all() -> SedResult<()> {
 	FLUSH_LIST.with(|cell| {
-		let mut result = Ok(());
-		for handle in cell.borrow_mut().drain(..).rev() {
-			let closed = handle.borrow_mut().close();
-			result = result.and(closed);
-		}
-		result
+		cell
+			.borrow_mut()
+			.drain(..)
+			.rev()
+			.fold(Ok(()), |result: SedResult<()>, handle| {
+				let closed = handle.borrow_mut().close();
+				result.and(closed)
+			})
 	})
 }
 
@@ -8235,9 +8352,9 @@ pub fn flush_all() -> SedResult<()> {
 /// writes those bytes either.
 pub fn discard() {
 	FLUSH_LIST.with(|cell| {
-		for handle in cell.borrow_mut().drain(..) {
+		cell.borrow_mut().drain(..).for_each(|handle| {
 			handle.borrow_mut().target = Target::Closed;
-		}
+		});
 	});
 }
 
@@ -8685,8 +8802,8 @@ fn transliterate(pattern: &mut IOChunk, trans: &Transliteration) {
 	let mut result = Vec::new();
 	let mut chunk_start = 0;
 	let mut last_end = 0;
-	for chunk in bytes.utf8_chunks() {
-		for (offset, ch) in chunk.valid().char_indices() {
+	IntoIterator::into_iter(bytes.utf8_chunks()).for_each(|chunk| {
+		chunk.valid().char_indices().for_each(|(offset, ch)| {
 			let mapped = trans.lookup(ch);
 			if mapped != ch {
 				if last_end == 0 {
@@ -8697,9 +8814,9 @@ fn transliterate(pattern: &mut IOChunk, trans: &Transliteration) {
 				result.extend_from_slice(mapped.encode_utf8(&mut [0; 4]).as_bytes());
 				last_end = start + ch.len_utf8();
 			}
-		}
+		});
 		chunk_start += chunk.valid().len() + chunk.invalid().len();
-	}
+	});
 	if last_end != 0 {
 		result.extend_from_slice(&bytes[last_end..]);
 		pattern.set_bytes(result, pattern.is_terminated());
@@ -8713,7 +8830,7 @@ fn flush_appends(output: &mut OutputBuffer, context: &mut ProcessingContext) -> 
 	if !context.append_elements.is_empty() {
 		output.flush_pending_separator()?;
 	}
-	for elem in &context.append_elements {
+	IntoIterator::into_iter(&context.append_elements).try_for_each(|elem| -> SedResult<()> {
 		match elem {
 			AppendElement::Text(text) => {
 				output.write_raw(text.as_bytes())?;
@@ -8725,7 +8842,8 @@ fn flush_appends(output: &mut OutputBuffer, context: &mut ProcessingContext) -> 
 				output.write_raw(line)?;
 			},
 		}
-	}
+		Ok(())
+	})?;
 	if context.unbuffered && !context.append_elements.is_empty() {
 		output.flush()?;
 	}
@@ -8746,7 +8864,7 @@ fn list(output: &mut OutputBuffer, line: &IOChunk, max_width: usize) -> SedResul
 
 	let mut buffer = String::new();
 	let mut escape = String::new();
-	for &byte in line.as_bytes() {
+	IntoIterator::into_iter(line.as_bytes()).try_for_each(|&byte| -> SedResult<()> {
 		escape.clear();
 		match byte {
 			b'\x07' => escape.push_str(r"\a"),
@@ -8767,7 +8885,8 @@ fn list(output: &mut OutputBuffer, line: &IOChunk, max_width: usize) -> SedResul
 			buffer.clear();
 		}
 		buffer.push_str(&escape);
-	}
+		Ok(())
+	})?;
 	buffer.push('$');
 	output.write_owned_content(buffer.as_bytes(), true)?;
 	Ok(())
@@ -8783,7 +8902,10 @@ fn process_address_0(
 	// before any input line is read.
 	{
 		let mut current = commands;
-		while let Some(cmd_rc) = current {
+		omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+			let Some(cmd_rc) = current.take() else {
+				return Ok(std::ops::ControlFlow::Break(()));
+			};
 			let next = {
 				let cmd = cmd_rc.borrow();
 
@@ -8796,9 +8918,22 @@ fn process_address_0(
 				cmd.next.clone()
 			};
 			current = next;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 	Ok(())
+}
+
+/// How a cycle of [`process_file`] leaves the script.
+enum Cycle {
+	/// Run the end-of-cycle output.
+	End,
+	/// `n`: reuse the pattern buffer and read the next line.
+	Recycle,
+	/// `N`: the pattern moved into the pending action.
+	Discard,
+	/// `Q`: return at once.
+	Quit,
 }
 
 #[allow(clippy::cognitive_complexity)]
@@ -8814,12 +8949,15 @@ fn process_file(
 	let separator = context.separator();
 
 	// Loop over the input lines as pattern space.
-	'lines: while let Some(mut pattern) = reader.get_line().map_err(|e| read_error(&context.input_name, &e))? {
+	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+		let Some(mut pattern) = reader.get_line().map_err(|e| read_error(&context.input_name, &e))? else {
+			return Ok(std::ops::ControlFlow::Break(()));
+		};
 		// snapshot-backed input never
 		// touches the (cancel-aware) stdin reader, so poll the host cancel
 		// flag here to keep long file runs abortable.
 		if host.is_cancelled() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		context.line_number += 1;
 		context.substitution_made = false;
@@ -8839,13 +8977,16 @@ fn process_file(
 			};
 
 		// Loop over script commands.
-		while let Some(command_rc) = current.take() {
+		let cycle = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<Cycle>> {
+			let Some(command_rc) = current.take() else {
+				return Ok(std::ops::ControlFlow::Break(Cycle::End));
+			};
 			let mut command = command_rc.borrow_mut();
 
 			if !applies(&mut command, reader, &pattern, context)? {
 				// Advance to next command
 				current.clone_from(&command.next);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 
 			match command.code {
@@ -8853,7 +8994,7 @@ fn process_file(
 					// Block begin; start processing the enclosed ones.
 					let body = extract_variant!(command, BranchTarget);
 					current.clone_from(body);
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				'}' => {
 					// Block end: continue with the block's patched next.
@@ -8871,10 +9012,10 @@ fn process_file(
 					if target.is_some() {
 						// New command to execute
 						current.clone_from(target);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					// Branch to the end of the script.
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'c' => {
 					// At range end replace pattern space with text and
@@ -8889,12 +9030,12 @@ fn process_file(
 						let text = extract_variant!(command, Text);
 						output.write_script_text(text)?;
 					}
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'd' => {
 					// Delete the pattern space and start the next cycle.
 					pattern.clear();
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'e' => {
 					let shell_cmd = extract_variant!(command, Text);
@@ -8915,11 +9056,11 @@ fn process_file(
 						let (s, _) = pattern.fields_mut();
 						s.drain(..=pos);
 						current.clone_from(&commands);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					// Same as d
 					pattern.clear();
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'F' => {
 					// Output the input file name, `-` for standard input.
@@ -8969,7 +9110,7 @@ fn process_file(
 					// pattern space again.
 					if is_last_line(reader, context)? {
 						pattern.clear();
-						break;
+						return Ok(std::ops::ControlFlow::Break(Cycle::End));
 					}
 					// Go on with the next command once the next line is read in
 					// its place, as for `N`; the queued text comes before it.
@@ -8979,8 +9120,7 @@ fn process_file(
 						terminated:   pattern.is_terminated(),
 						prepend:      None,
 					});
-					reader.recycle(pattern);
-					continue 'lines;
+					return Ok(std::ops::ControlFlow::Break(Cycle::Recycle));
 				},
 				'N' => {
 					// Like `$`, this looks past the following operands, reading
@@ -8991,7 +9131,7 @@ fn process_file(
 					// With no next line GNU sed ends the script: the pattern
 					// space is printed as it is, then the text `a` or `r` queued.
 					if last_line && (context.last_file || context.separate) {
-						break;
+						return Ok(std::ops::ControlFlow::Break(Cycle::End));
 					}
 					flush_appends(output, context)?;
 					// Append a separator and the next record.
@@ -9005,7 +9145,7 @@ fn process_file(
 						terminated:   pattern.is_terminated(),
 						prepend:      Some(std::mem::take(pattern.fields_mut().0)),
 					});
-					continue 'lines;
+					return Ok(std::ops::ControlFlow::Break(Cycle::Discard));
 				},
 				'p' => {
 					write_chunk(output, context, &pattern)?;
@@ -9022,13 +9162,13 @@ fn process_file(
 					// Quit after printing the pattern space.
 					host.fail(*extract_variant!(command, Number) as i32);
 					context.stop_processing = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'Q' => {
 					// Quit without printing the pattern space or queued appends.
 					host.fail(*extract_variant!(command, Number) as i32);
 					context.stop_processing = true;
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Cycle::Quit));
 				},
 				'r' => {
 					// Copy the file to standard output at a later point.
@@ -9056,10 +9196,10 @@ fn process_file(
 					if target.is_some() {
 						// New command to execute
 						current.clone_from(target);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					// Branch to the end of the script.
-					break;
+					return Ok(std::ops::ControlFlow::Break(Cycle::End));
 				},
 				'w' => {
 					// Append the pattern space to the specified file.
@@ -9102,6 +9242,16 @@ fn process_file(
 			} // match
 			// Advance to next command.
 			current.clone_from(&command.next);
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		match cycle {
+			Cycle::End => {},
+			Cycle::Recycle => {
+				reader.recycle(pattern);
+				return Ok(std::ops::ControlFlow::Continue(()));
+			},
+			Cycle::Discard => return Ok(std::ops::ControlFlow::Continue(())),
+			Cycle::Quit => return Ok(std::ops::ControlFlow::Break(())),
 		}
 
 		if !context.quiet {
@@ -9114,11 +9264,10 @@ fn process_file(
 		if context.stop_processing {
 			// `q` ends the last line written, as GNU sed does.
 			output.flush_pending_separator()?;
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
-
-	Ok(())
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// Finish a pending `N` when there is no next record; `n` printed its pattern
@@ -9136,7 +9285,7 @@ fn finish_pending_input(output: &mut OutputBuffer, context: &mut ProcessingConte
 
 /// Mark all address ranges non-active (and 0-starting ones as active).
 fn reset_latched_address_ranges(range_commands: &mut [Rc<RefCell<Command>>]) {
-	for cmd_rc in range_commands.iter() {
+	range_commands.iter().for_each(|cmd_rc| {
 		let mut cmd = cmd_rc.borrow_mut();
 
 		cmd.start_line =
@@ -9146,7 +9295,7 @@ fn reset_latched_address_ranges(range_commands: &mut [Rc<RefCell<Command>>]) {
             } else {
                 None
             };
-	}
+	});
 }
 
 /// Open the next readable input file, returning the directory operands met
@@ -9158,14 +9307,15 @@ fn open_next_input<'p>(
 	context: &ProcessingContext,
 ) -> (Vec<(&'p PathBuf, io::Error)>, Option<(&'p PathBuf, LineReader<'static>)>) {
 	let mut directories = Vec::new();
-	for path in paths.by_ref() {
+	let opened = paths.by_ref().find_map(|path| {
 		match LineReader::open_with_host(path, host, context.separator(), context.unbuffered) {
-			Ok(reader) => return (directories, Some((path, reader))),
+			Ok(reader) => return Some((path, reader)),
 			Err(e) if e.kind() == io::ErrorKind::IsADirectory => directories.push((path, e)),
 			Err(e) => host.error(format_args!("can't read {}: {}", path.display(), strip_errno(&e)), 2),
 		}
-	}
-	(directories, None)
+		None
+	});
+	(directories, opened)
 }
 
 /// Fail on directory operands reached as input, as GNU does, unless its `$` or
@@ -9204,10 +9354,10 @@ pub fn process_all_files(
 	let (mut directories, mut next) = open_next_input(&mut paths, host, context);
 	let mut first = true;
 
-	loop {
-		check_directories(directories, lookahead, context)?;
+	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+		check_directories(std::mem::take(&mut directories), lookahead, context)?;
 		let Some((path, mut reader)) = next.take() else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		if lookahead {
 			(directories, next) = open_next_input(&mut paths, host, context);
@@ -9252,12 +9402,13 @@ pub fn process_all_files(
 		in_place.end()?;
 
 		if context.stop_processing {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if !lookahead {
 			(directories, next) = open_next_input(&mut paths, host, context);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	// Flush all output files
 	named_writer::flush_all()?;
@@ -9330,26 +9481,38 @@ impl ScriptCharProvider {
 
 	/// Advances the position past any whitespace characters.
 	pub fn eat_spaces(&mut self) {
-		while self.pos < self.line.len() && self.line[self.pos].is_whitespace() {
+		omp_continuum::unfold(|| {
+			if !(self.pos < self.line.len() && self.line[self.pos].is_whitespace()) {
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 	}
 
 	/// Advances the position past any blanks: spaces and tabs, the only
 	/// characters GNU sed skips inside a command (`p #c`, `s/a/b/ g`, `b
 	/// label`).
 	pub fn eat_blanks(&mut self) {
-		while self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t') {
+		omp_continuum::unfold(|| {
+			if !(self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t')) {
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 	}
 
 	/// Advances past ASCII whitespace, which GNU sed skips between commands;
 	/// it reads any other character, such as a no-break space, as a command.
 	pub fn eat_ascii_spaces(&mut self) {
-		while self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t' | '\x0b' | '\x0c' | '\r') {
+		omp_continuum::unfold(|| {
+			if !(self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t' | '\x0b' | '\x0c' | '\r')) {
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 	}
 
 	/// Return current position
@@ -9599,19 +9762,20 @@ impl ScriptLineProvider {
 
 	/// Return the next script line to process across all scripts.
 	pub fn next_line(&mut self) -> SedResult<Option<String>> {
-		loop {
+		return omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 			let next_index = match self.state {
 				State::NotStarted => 0,
 				State::Active { index, .. } => {
 					if let Some(line) = self.next_line_in_source()? {
-						return Ok(Some(line));
+						return Ok(std::ops::ControlFlow::Break(Ok(Some(line))));
 					}
 					index + 1
 				},
-				State::Done => return Ok(None),
+				State::Done => return Ok(std::ops::ControlFlow::Break(Ok(None))),
 			};
 			self.advance_source(next_index)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	/// Return the next line of the current script source, or `None` at its end.
@@ -9883,7 +10047,8 @@ fn normalize_args(argv: Vec<OsString>) -> Vec<OsString> {
 		out.push(first);
 	}
 	let mut past_separator = false;
-	while let Some(arg) = iter.next() {
+	omp_continuum::unfold(|| match iter.next() {
+		Some(arg) => {
 		if !past_separator {
 			if arg == "--" {
 				past_separator = true;
@@ -9892,18 +10057,21 @@ fn normalize_args(argv: Vec<OsString>) -> Vec<OsString> {
 				// bare `-i`; the empty token would otherwise become SCRIPT.
 				out.push(arg);
 				iter.next();
-				continue;
+				return None;
 			} else if let Some(s) = arg.to_str()
 				&& let Some(suffix) = s.strip_prefix("-i")
 				&& !suffix.is_empty()
 				&& !suffix.starts_with('=')
 			{
 				out.push(format!("-i={suffix}").into());
-				continue;
+				return None;
 			}
 		}
 		out.push(arg);
+		None
 	}
+		_ => Some(()),
+	});
 	out
 }
 
@@ -10021,20 +10189,20 @@ fn get_scripts_files(matches: &ArgMatches) -> SedResult<(Vec<ScriptValue>, Vec<P
 
 	// Capture -e occurrences (STRING)
 	if let Some(indices) = matches.indices_of("expression") {
-		for (idx, val) in indices.zip(matches.get_many::<String>("expression").unwrap_or_default()) {
+		IntoIterator::into_iter(indices.zip(matches.get_many::<String>("expression").unwrap_or_default())).for_each(|(idx, val)| {
 			indexed_scripts.push((idx, ScriptValue::StringVal(val.to_owned())));
-		}
+		});
 	}
 
 	// Capture -f occurrences (FILE)
 	if let Some(indices) = matches.indices_of("script-file") {
-		for (idx, val) in indices.zip(
+		IntoIterator::into_iter(indices.zip(
 			matches
 				.get_many::<PathBuf>("script-file")
 				.unwrap_or_default(),
-		) {
+		)).for_each(|(idx, val)| {
 			indexed_scripts.push((idx, ScriptValue::PathVal(val.to_owned())));
-		}
+		});
 	}
 
 	// Sort by index to preserve argument order.

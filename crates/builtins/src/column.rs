@@ -234,13 +234,14 @@ impl Column {
 	) -> Result<(), String> {
 		let mut table = Table::new(self);
 		let split = Splitter { separators: self.separator.as_deref(), limit };
-		for line in lines {
+		IntoIterator::into_iter(lines).try_for_each(|line| -> Result<(), String> {
 			match line {
 				Some(text) => table.add_line(split.cells(text))?,
 				None if self.keep_empty_lines => table.rows.push(Row::default()),
 				None => {},
 			}
-		}
+			Ok(())
+		})?;
 		if table.rows.is_empty() {
 			return Ok(());
 		}
@@ -319,7 +320,7 @@ fn read_lines(host: &mut Host, files: &[OsString]) -> Result<Vec<Option<String>>
 		host.stdin.read_to_end(&mut buf).map_err(read_failed)?;
 		split_lines(&buf, &mut lines);
 	}
-	for name in files {
+	IntoIterator::into_iter(files).try_for_each(|name| -> Result<(), String> {
 		match host.fs().open(host.resolve(name)) {
 			Ok(mut file) => {
 				buf.clear();
@@ -328,12 +329,13 @@ fn read_lines(host: &mut Host, files: &[OsString]) -> Result<Vec<Option<String>>
 			},
 			Err(err) => host.error(format!("{}: {}", name.display(), strip_errno(&err)), 1),
 		}
-	}
+		Ok(())
+	})?;
 	Ok(lines)
 }
 
 fn split_lines(buf: &[u8], lines: &mut Vec<Option<String>>) {
-	for line in buf.split_inclusive(|&byte| byte == b'\n') {
+	buf.split_inclusive(|&byte| byte == b'\n').for_each(|line| {
 		let line = line.strip_suffix(b"\n").unwrap_or(line);
 		let line = line
 			.iter()
@@ -341,18 +343,18 @@ fn split_lines(buf: &[u8], lines: &mut Vec<Option<String>>) {
 			.map_or(line, |nul| &line[..nul]);
 		let blank = line.iter().all(|byte| b" \t\n\x0b\x0c\r".contains(byte));
 		lines.push((!blank).then(|| decode(line)));
-	}
+	});
 }
 
 /// `bytes` as text, each byte of an invalid UTF-8 sequence spelled `\xHH`.
 fn decode(bytes: &[u8]) -> String {
 	let mut text = String::with_capacity(bytes.len());
-	for chunk in bytes.utf8_chunks() {
+	IntoIterator::into_iter(bytes.utf8_chunks()).for_each(|chunk| {
 		text.push_str(chunk.valid());
-		for byte in chunk.invalid() {
+		IntoIterator::into_iter(chunk.invalid()).for_each(|byte| {
 			let _ = write!(text, "\\x{byte:02x}");
-		}
-	}
+		});
+	});
 	text
 }
 
@@ -365,17 +367,21 @@ fn text_width(text: &str) -> usize {
 /// escape sequences take no cells and stay whole.
 fn truncate(text: &str, max: usize) -> (&str, usize) {
 	let (mut end, mut used) = (0, 0);
-	while end < text.len() {
+	omp_continuum::unfold(|| {
+		if !(end < text.len()) {
+			return Some(());
+		}
 		let rest = &text[end..];
 		let plain = rest.find('\x1b').unwrap_or(rest.len());
 		let (run, run_width) = xutf::truncate_measured_str(&rest[..plain], max - used);
 		end += run.len();
 		used += run_width;
 		if run.len() < plain || plain == rest.len() {
-			break;
+			return Some(());
 		}
 		end += escape_len(&rest[plain..]);
-	}
+		None
+	});
 	(&text[..end], used)
 }
 
@@ -430,10 +436,10 @@ fn fill(
 	let widths: Vec<usize> = entries.iter().map(|entry| text_width(entry)).collect();
 	let widest = widths.iter().copied().max().unwrap_or(0);
 	let Some(width) = width.filter(|&width| widest < width) else {
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			out.extend_from_slice(entry.as_bytes());
 			out.push(b'\n');
-		}
+		});
 		return;
 	};
 	// Cells per column: the widest entry and its gap, or the next tab stop.
@@ -450,23 +456,24 @@ fn fill(
 			out.extend(iter::repeat_n(b' ', end.saturating_sub(*used)));
 			*used = (*used).max(end);
 		},
-		None => loop {
+		None => omp_continuum::unfold(|| {
 			let stop = (*used + TAB) & !(TAB - 1);
 			if stop > end {
-				break;
+				return Some(());
 			}
 			out.push(b'\t');
 			*used = stop;
-		},
+			None
+		}),
 	};
 
 	if order == Fill::Rows {
 		let (mut column, mut used, mut end) = (0, 0, slot);
-		for (at, entry) in entries.iter().enumerate() {
+		let _ = entries.iter().enumerate().try_for_each(|(at, entry)| {
 			out.extend_from_slice(entry.as_bytes());
 			used += widths[at];
 			if at + 1 == entries.len() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			column += 1;
 			if column == columns {
@@ -476,27 +483,29 @@ fn fill(
 				pad(out, &mut used, end);
 				end += slot;
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if used > 0 {
 			out.push(b'\n');
 		}
 	} else {
 		let rows = entries.len().div_ceil(columns);
-		for row in 0..rows {
+		(0..rows).for_each(|row| {
 			let (mut used, mut end) = (0, slot);
 			let mut at = row;
-			loop {
+			omp_continuum::unfold(|| {
 				out.extend_from_slice(entries[at].as_bytes());
 				used += widths[at];
 				at += rows;
 				if at >= entries.len() {
-					break;
+					return Some(());
 				}
 				pad(out, &mut used, end);
 				end += slot;
-			}
+				None
+			});
 			out.push(b'\n');
-		}
+		});
 	}
 }
 
@@ -521,15 +530,19 @@ impl Splitter<'_> {
 		let blank = |c: char| c == ' ' || c == '\t';
 		let mut cells = Vec::new();
 		let mut rest = line.trim_start_matches(blank);
-		while !rest.is_empty() {
+		omp_continuum::unfold(|| {
+			if !(!rest.is_empty()) {
+				return Some(());
+			}
 			if self.limit == Some(cells.len() + 1) {
 				cells.push(rest);
-				break;
+				return Some(());
 			}
 			let end = rest.find(blank).unwrap_or(rest.len());
 			cells.push(&rest[..end]);
 			rest = rest[end..].trim_start_matches(blank);
-		}
+			None
+		});
 		cells
 	}
 }
@@ -612,7 +625,8 @@ impl Col {
 	fn apply_properties(&mut self, list: &str) {
 		let mut flags = Self::default();
 		let mut rest = list;
-		while let Some((name, value)) = next_property(&mut rest) {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next_property(&mut rest) {
+			Some((name, value)) => {
 			let is = |keyword: &str| keyword.starts_with(name);
 			if is("trunc") {
 				flags.trunc = true;
@@ -650,7 +664,7 @@ impl Col {
 			{
 				match leading_float(value) {
 					Some(hint) => self.hint = hint,
-					None => return,
+					None => return Some(std::ops::ControlFlow::Break(())),
 				}
 			} else if value.is_some() && is("color") {
 				// `column` never colors its output.
@@ -659,6 +673,11 @@ impl Col {
 			{
 				self.name = Some(value.to_owned());
 			}
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		self.trunc |= flags.trunc;
 		self.tree |= flags.tree;
@@ -682,21 +701,22 @@ fn next_property<'a>(rest: &mut &'a str) -> Option<(&'a str, Option<&'a str>)> {
 	}
 	let bytes = list.as_bytes();
 	let (mut quoted, mut equals, mut end) = (false, None, None);
-	for (at, &byte) in bytes.iter().enumerate() {
+	let _ = bytes.iter().enumerate().try_for_each(|(at, &byte)| {
 		if byte == b'"' {
 			quoted = !quoted;
 		}
 		if quoted {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if equals.is_none() && at > 0 && byte == b'=' {
 			equals = Some(at);
 		}
 		if byte == b',' && bytes[at - 1] != b'\\' {
 			end = Some(at);
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if end.is_none() && quoted {
 		return None;
 	}
@@ -902,11 +922,11 @@ impl Table {
 					self.cols.len() + 1
 				));
 			}
-			for cell in self.cols.len()..cells.len() {
+			(self.cols.len()..cells.len()).for_each(|cell| {
 				let mut col = Col::new(cell, None);
 				col.hidden = self.unnamed == Unnamed::Hidden;
 				self.cols.push(col);
-			}
+			});
 		}
 		self
 			.rows
@@ -924,11 +944,12 @@ impl Table {
 			(&opts.table_noextreme, Flag::NoExtremes),
 			(&opts.table_wrap, Flag::Wrap),
 		];
-		for (list, flag) in lists {
+		IntoIterator::into_iter(lists).try_for_each(|(list, flag)| -> Result<(), String> {
 			if let Some(list) = list {
 				self.flag_list(list, flag)?;
 			}
-		}
+			Ok(())
+		})?;
 		if opts.table_noextreme.is_none()
 			&& let Some(last) = self.last_visible(0)
 		{
@@ -952,14 +973,14 @@ impl Table {
 			return Ok(());
 		}
 		let mut unnamed = false;
-		for item in list_items(list) {
+		IntoIterator::into_iter(list_items(list)).try_for_each(|item| -> Result<(), String> {
 			if item == "-" {
 				unnamed = true;
 			} else if item.contains('-')
 				&& let Some((lower, upper)) = parse_range(item)
 			{
 				let count = self.cols.len() as i64;
-				for position in lower.max(-count)..=upper.min(count) {
+				(lower.max(-count)..=upper.min(count)).for_each(|position| {
 					let target = match position {
 						..0 => self.last_visible(position.unsigned_abs() as usize - 1),
 						0 => None,
@@ -968,12 +989,13 @@ impl Table {
 					if let Some(target) = target {
 						self.cols[target].set(flag);
 					}
-				}
+				});
 			} else {
 				let target = self.lookup(item)?;
 				self.cols[target].set(flag);
 			}
-		}
+			Ok(())
+		})?;
 		if unnamed {
 			self
 				.cols
@@ -1037,26 +1059,26 @@ impl Table {
 		self.cols[tree].tree = true;
 
 		let mut by_parent: HashMap<String, Vec<usize>> = HashMap::new();
-		for (row, line) in self.rows.iter().enumerate() {
+		self.rows.iter().enumerate().for_each(|(row, line)| {
 			if let Some(parent) = line.cell(parent) {
 				by_parent.entry(parent.to_owned()).or_default().push(row);
 			}
-		}
-		for row in 0..self.rows.len() {
+		});
+		(0..self.rows.len()).for_each(|row| {
 			let Some(children) = self.rows[row].cell(id).and_then(|id| by_parent.get(id)) else {
-				continue;
+				return;
 			};
-			for &child in children {
+			IntoIterator::into_iter(children).for_each(|&child| {
 				if self.is_ancestor(child, row) {
-					continue;
+					return;
 				}
 				if let Some(old) = self.rows[child].parent {
 					self.rows[old].children.retain(|&sibling| sibling != child);
 				}
 				self.rows[row].children.push(child);
 				self.rows[child].parent = Some(row);
-			}
-		}
+			});
+		});
 		Ok(())
 	}
 
@@ -1071,9 +1093,9 @@ impl Table {
 			.map(|name| self.lookup(name).map(|at| self.cols[at].cell))
 			.collect::<Result<Vec<_>, _>>()?;
 		let mut previous = None;
-		for cell in wanted {
+		IntoIterator::into_iter(wanted).for_each(|cell| {
 			if previous == Some(cell) {
-				continue;
+				return;
 			}
 			let from = self
 				.cols
@@ -1091,7 +1113,7 @@ impl Table {
 			});
 			self.cols.insert(to, col);
 			previous = Some(cell);
-		}
+		});
 		Ok(())
 	}
 
@@ -1142,13 +1164,17 @@ impl Table {
 		}
 		let mut order = Vec::with_capacity(self.rows.len());
 		let mut stack = Vec::new();
-		for root in (0..self.rows.len()).filter(|&row| self.rows[row].parent.is_none()) {
+		(0..self.rows.len()).filter(|&row| self.rows[row].parent.is_none()).for_each(|root| {
 			stack.push(root);
-			while let Some(row) = stack.pop() {
+			omp_continuum::unfold(|| match stack.pop() {
+				Some(row) => {
 				order.push(row);
 				stack.extend(self.rows[row].children.iter().rev());
+				None
 			}
-		}
+				_ => Some(()),
+			});
+		});
 		order
 	}
 
@@ -1157,7 +1183,7 @@ impl Table {
 	/// shrink limit.
 	fn measure(&mut self, arts: &[String], width: Option<usize>) {
 		let last = self.last_visible(0);
-		for at in self.visible().collect::<Vec<_>>() {
+		IntoIterator::into_iter(self.visible().collect::<Vec<_>>()).for_each(|at| {
 			let col = &self.cols[at];
 			let mut min = 0;
 			if self.maxout
@@ -1200,7 +1226,7 @@ impl Table {
 			let col = &mut self.cols[at];
 			col.width = width;
 			col.min = min;
-		}
+		});
 	}
 
 	/// Narrows the shrinkable columns — widest first, rightmost among equals
@@ -1213,24 +1239,28 @@ impl Table {
 		if self.maxout {
 			// Headers wider than the whole output lose a cell each.
 			let mut floor = gaps + visible.iter().map(|&at| self.cols[at].min).sum::<usize>();
-			for &at in &visible {
+			let _ = IntoIterator::into_iter(&visible).try_for_each(|&at| {
 				if floor <= width {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				if self.cols[at].min > 0 {
 					self.cols[at].min -= 1;
 					floor -= 1;
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
-		while total > width {
+		omp_continuum::unfold(|| {
+			if !(total > width) {
+				return Some(());
+			}
 			let Some(widest) = visible
 				.iter()
 				.copied()
 				.filter(|&at| self.cols[at].shrinks())
 				.max_by_key(|&at| self.cols[at].width)
 			else {
-				break;
+				return Some(());
 			};
 			let next = visible
 				.iter()
@@ -1247,16 +1277,17 @@ impl Table {
 			};
 			col.width -= step;
 			total -= step;
-		}
+			None
+		});
 		if self.maxout && total < width && !visible.is_empty() {
 			// Even shares; the cells left over go to the widest columns.
 			let extra = width - total;
 			let (share, left) = (extra / visible.len(), extra % visible.len());
 			let mut widest = visible;
 			widest.sort_by_key(|&at| Reverse((self.cols[at].width, at)));
-			for (rank, at) in widest.into_iter().enumerate() {
+			widest.into_iter().enumerate().for_each(|(rank, at)| {
 				self.cols[at].width += share + usize::from(rank < left);
-			}
+			});
 		}
 	}
 
@@ -1267,19 +1298,20 @@ impl Table {
 		json.open(None, Node::Object);
 		json.open(Some(name), Node::Array);
 		let last_root = (0..self.rows.len()).rfind(|&row| self.rows[row].parent.is_none());
-		for row in self.order() {
+		IntoIterator::into_iter(self.order()).for_each(|row| {
 			json.open(None, Node::Object);
-			for at in self.visible() {
+			IntoIterator::into_iter(self.visible()).for_each(|at| {
 				let col = &self.cols[at];
 				json_value(&mut json, col, self.rows[row].cell(col.cell).unwrap_or_default());
-			}
+			});
 			if !self.rows[row].children.is_empty() {
 				json.open(Some("children"), Node::Array);
-				continue;
+				return;
 			}
 			// Close this row and every ancestor it is the last row of.
 			let mut node = Some(row);
-			while let Some(row) = node {
+			omp_continuum::unfold(|| match node {
+				Some(row) => {
 				let parent = self.rows[row].parent;
 				let last = match parent {
 					Some(_) => self.is_last_child(row),
@@ -1290,8 +1322,11 @@ impl Table {
 					json.close(Node::Array);
 				}
 				node = parent.filter(|_| last);
+				None
 			}
-		}
+				_ => Some(()),
+			});
+		});
 		json.close(Node::Array);
 		json.close(Node::Object);
 	}
@@ -1348,9 +1383,9 @@ struct Json<'o> {
 
 impl Json<'_> {
 	fn indent(&mut self) {
-		for _ in 0..self.indent {
+		(0..self.indent).for_each(|_| {
 			self.out.extend_from_slice(b"   ");
-		}
+		});
 	}
 
 	fn name(&mut self, name: Option<&str>) {
@@ -1426,7 +1461,7 @@ impl Json<'_> {
 	/// `text` as a JSON string; `lower` lowercases ASCII (keys).
 	fn quote(&mut self, text: &str, lower: bool) {
 		self.out.push(b'"');
-		for &byte in text.as_bytes() {
+		IntoIterator::into_iter(text.as_bytes()).for_each(|&byte| {
 			match byte {
 				b'"' | b'\\' => self.out.extend_from_slice(&[b'\\', byte]),
 				0x08 => self.out.extend_from_slice(b"\\b"),
@@ -1440,7 +1475,7 @@ impl Json<'_> {
 				_ if lower => self.out.push(byte.to_ascii_lowercase()),
 				_ => self.out.push(byte),
 			}
-		}
+		});
 		self.out.push(b'"');
 	}
 }
@@ -1467,17 +1502,18 @@ impl<'a> Printer<'a> {
 			self.header();
 			next_header = page.map(|page| self.lines + page);
 		}
-		for (at, &row) in order.iter().enumerate() {
+		let _ = order.iter().enumerate().try_for_each(|(at, &row)| {
 			self.row(row);
 			if at + 1 == order.len() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			self.newline();
 			if next_header.is_some_and(|next| self.lines >= next) {
 				self.header();
 				next_header = page.map(|page| self.lines + page);
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		self.out.push(b'\n');
 	}
 
@@ -1496,11 +1532,11 @@ impl<'a> Printer<'a> {
 
 	fn header(&mut self) {
 		let table = self.table;
-		for slot in 0..self.visible.len() {
+		(0..self.visible.len()).for_each(|slot| {
 			let at = self.visible[slot];
 			// A header that does not fit is cut, never continued.
 			let _ = self.cell(at, None, table.cols[at].name.as_deref().unwrap_or_default());
-		}
+		});
 		self.newline();
 	}
 
@@ -1509,20 +1545,24 @@ impl<'a> Printer<'a> {
 	fn row(&mut self, row: usize) {
 		let texts: Vec<Cow<'a, str>> = self.visible.iter().map(|&at| self.text(row, at)).collect();
 		let mut pending: Vec<Option<&str>> = Vec::with_capacity(texts.len());
-		for (slot, text) in texts.iter().enumerate() {
+		texts.iter().enumerate().for_each(|(slot, text)| {
 			let rest = self.cell(self.visible[slot], Some(row), text);
 			pending.push(rest);
-		}
-		while pending.iter().any(Option::is_some) {
+		});
+		omp_continuum::unfold(|| {
+			if !(pending.iter().any(Option::is_some)) {
+				return Some(());
+			}
 			self.newline();
-			for slot in 0..pending.len() {
+			(0..pending.len()).for_each(|slot| {
 				let at = self.visible[slot];
 				match pending[slot].take() {
 					Some(text) => pending[slot] = self.continuation(at, row, text),
 					None => self.empty(at, Some(row)),
 				}
-			}
-		}
+			});
+			None
+		});
 	}
 
 	/// The text of `row` in column `at`: its cell, behind the tree art in a
@@ -1642,13 +1682,14 @@ impl<'a> Printer<'a> {
 	/// one out to where the following column starts.
 	fn break_line(&mut self, at: usize, row: Option<usize>) {
 		self.newline();
-		for slot in 0..self.visible.len() {
+		let _ = (0..self.visible.len()).try_for_each(|slot| {
 			let column = self.visible[slot];
 			self.empty(column, row);
 			if column == at {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 }
 

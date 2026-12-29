@@ -641,59 +641,83 @@ async fn search(cli: FdCli, base_dir: PathBuf, host: &mut Host) -> io::Result<Se
 
 	let mut out = host.stdout_writer();
 	let mut state = SearchState { matches: 0, had_error: false, commands_failed: false };
-	for search_path in &search_paths {
-		if ended(&state, &exec) {
-			break;
-		}
-		let root = &search_path.resolved;
-		let layer = omp_xfs::Fs::new(&config.fs, root);
-		let decide = Arc::clone(&filter);
-		let walked = walk::ordered(&layer, root, &opts, move |worker, entry| decide.decide(worker, entry));
-		let mut walk = match walked.await {
-			Ok(walk) => walk,
-			Err(WalkError::Root { path, error }) => {
-				return Err(io::Error::other(format!("{}: {error}", path.display())));
-			},
-		};
-		let mut pace = host.output_pace();
-		let mut complete = true;
-		let mut unflushed = false;
-		loop {
-			if ended(&state, &exec) {
-				complete = false;
-				break;
-			}
-			// Printed matches wait for the next one no longer than this.
-			if unflushed && tokio::time::timeout(OUTPUT_HOLD, walk.wait()).await.is_err() {
-				let _ = host.flush_output().await;
-				unflushed = false;
-			}
-			let Some(entry) = walk.next().await else {
-				break;
+	{
+		let (config, filter, opts, ended) = (&config, &filter, &opts, &ended);
+		let searching = (search_paths.iter(), &mut state, &mut exec, &mut out, &mut *host);
+		omp_continuum::drive(searching, |(mut pending, state, exec, out, host)| async move {
+			let Some(search_path) = pending.next() else {
+				return std::ops::ControlFlow::Break(Ok(()));
 			};
-			let path = layer.join(root, entry.path);
-			if !passes_lookups(&config, &path).await {
-				continue;
+			if ended(state, exec) {
+				return std::ops::ControlFlow::Break(Ok(()));
 			}
-			state.matches = state.matches.saturating_add(1);
-			if config.quiet {
-				continue;
+			let step = async {
+				let root = &search_path.resolved;
+				let layer = omp_xfs::Fs::new(&config.fs, root);
+				let decide = Arc::clone(filter);
+				let walked = walk::ordered(&layer, root, opts, move |worker, entry| decide.decide(worker, entry));
+				let mut walk = match walked.await {
+					Ok(walk) => walk,
+					Err(WalkError::Root { path, error }) => {
+						return Err(io::Error::other(format!("{}: {error}", path.display())));
+					},
+				};
+				let mut pace = host.output_pace();
+				let walking = (&mut walk, &mut pace, false, &mut *state, &mut *exec, &mut *out, &mut *host);
+				let layer = &layer;
+				let complete = omp_continuum::drive(walking, |(walk, pace, mut unflushed, state, exec, out, host)| async move {
+					if ended(state, exec) {
+						return std::ops::ControlFlow::Break(Ok(false));
+					}
+					// Printed matches wait for the next one no longer than this.
+					if unflushed && tokio::time::timeout(OUTPUT_HOLD, walk.wait()).await.is_err() {
+						let _ = host.flush_output().await;
+						unflushed = false;
+					}
+					let Some(entry) = walk.next().await else {
+						return std::ops::ControlFlow::Break(Ok(true));
+					};
+					let step = async {
+						let path = layer.join(root, entry.path);
+						if !passes_lookups(config, &path).await {
+							return Ok(());
+						}
+						state.matches = state.matches.saturating_add(1);
+						if config.quiet {
+							return Ok(());
+						}
+						let path = layer.join(&search_path.display, entry.path);
+						if let Some(exec) = exec {
+							exec.push(shown_path(config, &path), host, out).await?;
+						} else {
+							print_match(config, &path, entry.file_type, out)?;
+							let _ = host.pace_output(pace).await;
+							unflushed = true;
+						}
+						Ok::<(), io::Error>(())
+					}
+					.await;
+					match step {
+						Ok(()) => std::ops::ControlFlow::Continue((walk, pace, unflushed, state, exec, out, host)),
+						Err(err) => std::ops::ControlFlow::Break(Err(err)),
+					}
+				})
+				.await?;
+				if complete && config.show_errors {
+					IntoIterator::into_iter(walk.into_errors().await).for_each(|error| {
+						state.had_error = true;
+						let _ = writeln!(host.stderr, "fd: {}: {}", error.path.display(), error.error);
+					});
+				}
+				Ok::<(), io::Error>(())
 			}
-			let path = layer.join(&search_path.display, entry.path);
-			if let Some(exec) = &mut exec {
-				exec.push(shown_path(&config, &path), host, &mut out).await?;
-			} else {
-				print_match(&config, &path, entry.file_type, &mut out)?;
-				let _ = host.pace_output(&mut pace).await;
-				unflushed = true;
+			.await;
+			match step {
+				Ok(()) => std::ops::ControlFlow::Continue((pending, state, exec, out, host)),
+				Err(err) => std::ops::ControlFlow::Break(Err::<(), io::Error>(err)),
 			}
-		}
-		if complete && config.show_errors {
-			for error in walk.into_errors().await {
-				state.had_error = true;
-				let _ = writeln!(host.stderr, "fd: {}: {}", error.path.display(), error.error);
-			}
-		}
+		})
+		.await?;
 	}
 	if let Some(exec) = &mut exec {
 		exec.finish(host).await?;
@@ -717,16 +741,24 @@ async fn read_ignore_files(
 	if no_ignore(cli) {
 		return Ok(Vec::new());
 	}
-	let mut files = Vec::new();
-	for path in &cli.ignore_files {
-		let rules = Rules::read(fs, path)
-			.await
-			.map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
+	let reading = (cli.ignore_files.iter(), Vec::new());
+	omp_continuum::drive(reading, |(mut paths, mut files)| async move {
+		let Some(path) = paths.next() else {
+			return std::ops::ControlFlow::Break(Ok(files));
+		};
+		let rules = match Rules::read(fs, path).await {
+			Ok(rules) => rules,
+			Err(err) => {
+				let err = io::Error::other(format!("{}: {err}", path.display()));
+				return std::ops::ControlFlow::Break(Err(err));
+			},
+		};
 		if !rules.is_empty() {
 			files.push(IgnoreFile { base: base_dir.to_path_buf(), rules });
 		}
-	}
-	Ok(files)
+		std::ops::ControlFlow::Continue((paths, files))
+	})
+	.await
 }
 
 fn fd_walk_options(cli: &FdCli, filter: &Filter) -> walk::Options {
@@ -971,14 +1003,15 @@ fn build_matcher(cli: &FdCli) -> io::Result<SearchMatcher> {
 
 	if cli.glob {
 		let mut matchers = Vec::with_capacity(patterns.len());
-		for pattern in patterns {
+		IntoIterator::into_iter(patterns).try_for_each(|pattern| -> io::Result<()> {
 			let glob = GlobBuilder::new(&pattern)
 				.literal_separator(true)
 				.case_insensitive(case_insensitive)
 				.build()
 				.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
 			matchers.push(glob.compile_matcher());
-		}
+			Ok(())
+		})?;
 		return Ok(SearchMatcher::Glob(matchers));
 	}
 	if cli.fixed_strings || cli.exact {
@@ -993,13 +1026,14 @@ fn build_matcher(cli: &FdCli) -> io::Result<SearchMatcher> {
 		return Ok(SearchMatcher::Fixed { patterns, case_insensitive, whole: cli.exact });
 	}
 	let mut regexes = Vec::with_capacity(patterns.len());
-	for pattern in patterns {
+	IntoIterator::into_iter(patterns).try_for_each(|pattern| -> io::Result<()> {
 		let regex = RegexBuilder::new(&pattern)
 			.case_insensitive(case_insensitive)
 			.build()
 			.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
 		regexes.push(regex);
-	}
+		Ok(())
+	})?;
 	Ok(SearchMatcher::Regex(regexes))
 }
 
@@ -1008,19 +1042,20 @@ fn build_excludes(patterns: &[String]) -> io::Result<Excludes> {
 		return Ok(Excludes::empty());
 	}
 	let mut matchers = Vec::with_capacity(patterns.len());
-	for pattern in patterns {
+	IntoIterator::into_iter(patterns).try_for_each(|pattern| -> io::Result<()> {
 		let glob = GlobBuilder::new(pattern)
 			.literal_separator(true)
 			.build()
 			.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
 		matchers.push(glob.compile_matcher());
-	}
+		Ok(())
+	})?;
 	Ok(Excludes(Arc::new(matchers)))
 }
 
 fn build_type_filter(types: &[String]) -> io::Result<TypeFilter> {
 	let mut filter = TypeFilter::default();
-	for value in types {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(types).try_for_each(|value| {
 		match value.as_str() {
 			"f" | "file" => filter.regular = true,
 			"d" | "dir" | "directory" => filter.directory = true,
@@ -1032,12 +1067,15 @@ fn build_type_filter(types: &[String]) -> io::Result<TypeFilter> {
 			"x" | "executable" => filter.executable = true,
 			"e" | "empty" => filter.empty = true,
 			_ => {
-				return Err(io::Error::new(
+				return std::ops::ControlFlow::Break(Err(io::Error::new(
 					io::ErrorKind::InvalidInput,
 					format!("unknown file type: {value}"),
-				));
+				)));
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(filter)
 }
@@ -1323,14 +1361,15 @@ impl Template {
 		let mut pieces = Vec::new();
 		let mut text = String::new();
 		let mut rest = source;
-		while let Some((start, end, placeholder)) = next_token(rest) {
+		omp_continuum::unfold(|| match next_token(rest) {
+			Some((start, end, placeholder)) => {
 			match placeholder {
 				// An escape keeps its first brace.
 				None => text.push_str(&rest[..=start]),
 				Some(_) if rest[end..].starts_with('}') => {
 					text.push_str(&rest[..end]);
 					rest = &rest[end + 1..];
-					continue;
+					return None;
 				},
 				Some(placeholder) => {
 					text.push_str(&rest[..start]);
@@ -1341,7 +1380,10 @@ impl Template {
 				},
 			}
 			rest = &rest[end..];
+			None
 		}
+			_ => Some(()),
+		});
 		text.push_str(rest);
 		if !text.is_empty() {
 			pieces.push(Piece::Text(text));
@@ -1362,7 +1404,7 @@ impl Template {
 	/// printed with `separator`.
 	fn render(&self, path: &Path, separator: &str) -> OsString {
 		let mut out = OsString::new();
-		for piece in &self.0 {
+		IntoIterator::into_iter(&self.0).for_each(|piece| {
 			match piece {
 				Piece::Text(text) => out.push(text),
 				Piece::Placeholder(placeholder) => {
@@ -1379,7 +1421,7 @@ impl Template {
 					push_path(&mut out, &filled, separator);
 				},
 			}
-		}
+		});
 		out
 	}
 }

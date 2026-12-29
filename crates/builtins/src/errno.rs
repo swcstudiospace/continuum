@@ -129,11 +129,11 @@ impl Utility for Errno {
 		}
 
 		let mut failed = false;
-		for arg in &args {
+		IntoIterator::into_iter(&args).for_each(|arg| {
 			if !lookup(host, arg) {
 				failed = true;
 			}
-		}
+		});
 		i32::from(failed)
 	}
 }
@@ -220,9 +220,9 @@ fn lookup(host: &mut Host, arg: &str) -> bool {
 fn list_all(host: &mut Host) -> i32 {
 	let mut entries: Vec<(&str, i32)> = ERRNOS.to_vec();
 	entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
-	for (name, number) in entries {
+	IntoIterator::into_iter(entries).for_each(|(name, number)| {
 		print_entry(host, name, number);
-	}
+	});
 	0
 }
 
@@ -231,12 +231,12 @@ fn search(host: &mut Host, words: &[String]) -> i32 {
 	let lowered: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
 	let mut entries: Vec<(&str, i32)> = ERRNOS.to_vec();
 	entries.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
-	for (name, number) in entries {
+	IntoIterator::into_iter(entries).for_each(|(name, number)| {
 		let text = description(number).to_lowercase();
 		if lowered.iter().all(|word| text.contains(word.as_str())) {
 			print_entry(host, name, number);
 		}
-	}
+	});
 	0
 }
 

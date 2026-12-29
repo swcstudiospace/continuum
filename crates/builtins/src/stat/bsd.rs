@@ -73,30 +73,39 @@ const DEVICE_PIECE_CAP: usize = 19;
 pub(super) fn is_bsd_invocation(argv: &[OsString]) -> bool {
 	let mut args = argv.iter().skip(1).map(|arg| arg.as_encoded_bytes());
 	let mut bsd = false;
-	while let Some(arg) = args.next() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.next() {
+		Some(arg) => {
 		let Some(cluster) = arg.strip_prefix(b"-") else {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		if cluster.is_empty() || cluster == b"-" {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if cluster.starts_with(b"-") {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
-		for (k, &letter) in cluster.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(Some(value)) = cluster.iter().enumerate().try_for_each(|(k, &letter)| {
 			match letter {
 				b'F' | b'l' | b'n' | b'q' | b'r' | b's' | b'x' => bsd = true,
-				b'c' => return false,
+				b'c' => return std::ops::ControlFlow::Break(Some(false)),
 				b'f' | b't' => {
 					let value = if k + 1 < cluster.len() { Some(&cluster[k + 1..]) } else { args.next() };
 					if value.is_some_and(|value| !value.starts_with(b"-") && value.contains(&b'%')) {
 						bsd = true;
 					}
-					break;
+					return std::ops::ControlFlow::Break(None);
 				},
 				_ => {},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	bsd
 }
@@ -124,16 +133,20 @@ fn parse(args: &[OsString]) -> Result<Invocation, Vec<u8>> {
 	let mut time_format: Option<Vec<u8>> = None;
 
 	let mut index = 0;
-	'args: while let Some(arg) = args.get(index) {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
+		let Some(arg) = args.get(index) else {
+			return Ok(std::ops::ControlFlow::Break(()));
+		};
 		let arg = arg.as_encoded_bytes();
 		let Some(cluster) = arg.strip_prefix(b"-").filter(|cluster| !cluster.is_empty()) else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		index += 1;
 		if cluster == b"-" {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-		for (k, &letter) in cluster.iter().enumerate() {
+		// `Break` here ends this cluster: the rest of it was an option's value.
+		let _ = omp_continuum::try_each(cluster.iter().enumerate(), |(k, &letter)| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
 			match letter {
 				b'F' => ls_f = true,
 				b'L' => follow = true,
@@ -157,7 +170,7 @@ fn parse(args: &[OsString]) -> Result<Invocation, Vec<u8>> {
 						format = Some(value);
 						select_style(&mut style, letter)?;
 					}
-					continue 'args;
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 				b'l' | b'r' | b's' | b'x' => select_style(&mut style, letter)?,
 				_ => {
@@ -167,8 +180,10 @@ fn parse(args: &[OsString]) -> Result<Invocation, Vec<u8>> {
 					return Err(message);
 				},
 			}
-		}
-	}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	let style = style.unwrap_or(if ls_f { b'l' } else { b'f' });
 	if ls_f && style != b'l' {
@@ -226,7 +241,7 @@ pub(super) fn run(args: &[OsString], host: &mut Host) -> i32 {
 		invocation.files.iter().map(Some).collect()
 	};
 	let mut status = 0;
-	for (index, operand) in operands.into_iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = operands.into_iter().enumerate().try_for_each(|(index, operand)| {
 		let (name, path, result) = match operand {
 			Some(file) => {
 				let path = host.resolve(file);
@@ -260,7 +275,7 @@ pub(super) fn run(args: &[OsString], host: &mut Host) -> i32 {
 					message.extend_from_slice(format!(": stat: {}\n", strip_errno(&error)).as_bytes());
 					let _ = host.stderr.write_all(&message);
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 		};
 		let subject = Subject {
@@ -284,8 +299,11 @@ pub(super) fn run(args: &[OsString], host: &mut Host) -> i32 {
 			message.extend_from_slice(directive);
 			message.extend_from_slice(b": bad format\n");
 			let _ = host.stderr.write_all(&message);
-			return 1;
+			return std::ops::ControlFlow::Break(1);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	status
 }
@@ -368,11 +386,12 @@ struct Spec {
 /// what preceded it.
 fn render<'f>(format: &'f [u8], subject: &Subject, number: usize, out: &mut Vec<u8>) -> Result<(), &'f [u8]> {
 	let mut i = 0;
-	while let Some(&c) = format.get(i) {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, &'f [u8]> { match format.get(i) {
+		Some(&c) => {
 		if c != b'%' {
 			out.push(c);
 			i += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let start = i;
 		i += 1;
@@ -386,11 +405,14 @@ fn render<'f>(format: &'f [u8], subject: &Subject, number: usize, out: &mut Vec<
 				i = end;
 				let field = format1(subject, &spec).ok_or(&format[start..end])?;
 				out.extend_from_slice(&field[..field.len().min(FIELD_CAP)]);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		}
 		i += 1;
+		Ok(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Ok(std::ops::ControlFlow::Break(())),
+	} })?;
 	Ok(())
 }
 
@@ -400,26 +422,34 @@ fn render<'f>(format: &'f [u8], subject: &Subject, number: usize, out: &mut Vec<
 fn parse_directive(format: &[u8], start: usize, mut i: usize) -> Result<(Spec, usize), &[u8]> {
 	let bad = |i: usize| directive_through(format, start, i);
 	let mut flags = Flags::default();
-	while let Some(&c) = format.get(i) {
+	omp_continuum::unfold(|| match format.get(i) {
+		Some(&c) => {
 		match c {
 			b'#' => flags.pound = true,
 			b' ' => flags.space = true,
 			b'+' => flags.plus = true,
 			b'0' => flags.zero = true,
 			b'-' => flags.minus = true,
-			_ => break,
+			_ => return Some(()),
 		}
 		i += 1;
+		None
 	}
+		_ => Some(()),
+	});
 	let number = |i: &mut usize| -> Result<usize, ()> {
 		let mut value: i32 = 0;
-		while let Some(&digit) = format.get(*i).filter(|c| c.is_ascii_digit()) {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ()> { match format.get(*i).filter(|c| c.is_ascii_digit()) {
+			Some(&digit) => {
 			*i += 1;
 			value = value
 				.checked_mul(10)
 				.and_then(|value| value.checked_add(i32::from(digit - b'0')))
 				.ok_or(())?;
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(value as usize)
 	};
 	let size = if format.get(i).is_some_and(u8::is_ascii_digit) {
@@ -924,12 +954,13 @@ fn realpath(fs: &BlockingFs, path: &Path) -> (PathBuf, bool) {
 		return (canonical, true);
 	}
 	let mut problem = path.to_path_buf();
-	for _ in 0..32 {
+	let _ = (0..32).try_for_each(|_| {
 		let Ok(target) = fs.read_link(&problem) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		problem = problem.parent().map_or_else(|| target.clone(), |parent| parent.join(&target));
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if let (Some(parent), Some(name)) = (problem.parent(), problem.file_name())
 		&& let Ok(parent) = fs.canonicalize(parent)
 	{
@@ -1039,15 +1070,19 @@ fn strftime(format: &[u8], seconds: i64, time_zone: &TimeZone) -> Vec<u8> {
 /// twice or left dangling, prints its own character.
 fn strftime_into(format: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 	let mut i = 0;
-	'format: while i < format.len() {
+	omp_continuum::unfold(|| {
+		if i >= format.len() {
+			return Some(());
+		}
 		if format[i] == b'%' {
 			let mut alternative = false;
 			let mut pad = Pad::Default;
-			loop {
+			// `true` when a conversion was appended.
+			let converted = omp_continuum::unfold(|| {
 				i += 1;
 				let Some(&conversion) = format.get(i) else {
 					i -= 1;
-					break;
+					return Some(false);
 				};
 				match conversion {
 					b'E' | b'O' if !alternative => alternative = true,
@@ -1060,15 +1095,20 @@ fn strftime_into(format: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 					},
 					_ if convert(conversion, pad, tm, out) => {
 						i += 1;
-						continue 'format;
+						return Some(true);
 					},
-					_ => break,
+					_ => return Some(false),
 				}
+				None
+			});
+			if converted {
+				return None;
 			}
 		}
 		out.push(format[i]);
 		i += 1;
-	}
+		None
+	})
 }
 
 /// Appends one `strftime` conversion; `false` when it is not one.

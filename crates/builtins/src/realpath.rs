@@ -116,7 +116,7 @@ fn realpath_main(matches: &ArgMatches, host: &mut Host) -> i32 {
 			},
 		};
 
-	for path in &paths {
+	IntoIterator::into_iter(&paths).for_each(|path| {
 		if let Err(err) = resolve_path(
 			path,
 			line_ending,
@@ -132,7 +132,7 @@ fn realpath_main(matches: &ArgMatches, host: &mut Host) -> i32 {
 				host.fail(1);
 			}
 		}
-	}
+	});
 
 	host.exit_code()
 }

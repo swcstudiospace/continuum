@@ -188,10 +188,10 @@ impl Elf<'_> {
 		}
 		let mut interp: Vec<u8> = Vec::new();
 		let (mut pie, mut dynamic, mut need) = (false, false, 0usize);
-		for _ in 0..num {
+		if let std::ops::ControlFlow::Break(value) = (0..num).try_for_each(|_| {
 			let Some(ph) = self.pread_exact(off, entry_size) else {
 				let _ = write!(self.out, ", can't read elf program headers at {off}");
-				return true;
+				return std::ops::ControlFlow::Break(true);
 			};
 			off += size as u64;
 			let kind = self.u32(&ph, 0);
@@ -203,7 +203,7 @@ impl Elf<'_> {
 				PT_NOTE => {
 					// Already handled through the section headers.
 					if shnum != 0 {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
 					align = self.word(&ph, 28, 48);
 					if align & 0x8000_0000 != 0 || align < 4 {
@@ -211,12 +211,12 @@ impl Elf<'_> {
 						align = 4;
 					}
 				},
-				_ => continue,
+				_ => return std::ops::ControlFlow::Continue(()),
 			}
 			let len = usize::try_from(filesz).map_or(self.segment, |filesz| filesz.min(self.segment));
 			let Some(mut buf) = self.pread(offset, len) else {
 				let _ = write!(self.out, ", can't read section at {offset}");
-				return true;
+				return std::ops::ControlFlow::Break(true);
 			};
 			match kind {
 				PT_DYNAMIC => {
@@ -224,7 +224,7 @@ impl Elf<'_> {
 					// DF_1_PIE decides whether this is a PIE.
 					self.mode &= !0o111;
 					let entry = if self.is64 { 16 } else { 8 };
-					for item in buf.chunks_exact(entry) {
+					buf.chunks_exact(entry).for_each(|item| {
 						let (tag, value) = if self.is64 {
 							(self.u64(item, 0), self.u64(item, 8))
 						} else {
@@ -242,12 +242,12 @@ impl Elf<'_> {
 							DT_NEEDED => need += 1,
 							_ => {},
 						}
-					}
+					});
 				},
 				PT_INTERP => {
 					need += 1;
 					if self.mime {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
 					if buf.first().is_some_and(|&c| c != 0) {
 						buf.pop();
@@ -260,11 +260,14 @@ impl Elf<'_> {
 				},
 				_ => {
 					if self.mime {
-						return false;
+						return std::ops::ControlFlow::Break(false);
 					}
 					self.notes(&buf, align as usize);
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if self.mime {
 			return false;
@@ -286,24 +289,28 @@ impl Elf<'_> {
 
 	/// `file_printable`: text from the file, non-printable bytes as `\ooo`.
 	fn push_printable(&mut self, text: &[u8]) {
-		for &c in text {
+		IntoIterator::into_iter(text).for_each(|&c| {
 			if self.raw || (0x20..0x7f).contains(&c) {
 				self.out.push(c as char);
 			} else {
 				let _ = write!(self.out, "\\{c:03o}");
 			}
-		}
+		});
 	}
 
 	/// Runs `donote` over a note segment or section.
 	fn notes(&mut self, buf: &[u8], align: usize) {
 		let mut offset = 0;
-		while offset < buf.len() {
+		omp_continuum::unfold(|| {
+			if !(offset < buf.len()) {
+				return Some(());
+			}
 			offset = self.note(buf, offset, align);
 			if offset == 0 {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	/// `donote`: decodes the note at `offset`, returning where the next one
@@ -363,7 +370,7 @@ impl Elf<'_> {
 				self.out.push_str(", PaX: ");
 			}
 			let mut first = true;
-			for (bit, label) in PAX.iter().enumerate() {
+			PAX.iter().enumerate().for_each(|(bit, label)| {
 				if bits & (1 << bit) != 0 {
 					if !first {
 						self.out.push(',');
@@ -371,7 +378,7 @@ impl Elf<'_> {
 					first = false;
 					self.out.push_str(label);
 				}
-			}
+			});
 			return next;
 		}
 		if namesz == 7 && name == b"NetBSD" {
@@ -435,10 +442,14 @@ impl Elf<'_> {
 					if release == 0 && patch != 0 {
 						let _ = write!(self.out, ".{patch}");
 					} else if release != 0 {
-						while release > 26 {
+						omp_continuum::unfold(|| {
+							if !(release > 26) {
+								return Some(());
+							}
 							self.out.push('Z');
 							release -= 26;
-						}
+							None
+						});
 						self.out.push((b'A' + release as u8 - 1) as char);
 					}
 				}
@@ -505,9 +516,9 @@ impl Elf<'_> {
 				_ => "unknown",
 			};
 			let _ = write!(self.out, ", BuildID[{hash}]=");
-			for byte in desc {
+			IntoIterator::into_iter(desc).for_each(|byte| {
 				let _ = write!(self.out, "{byte:02x}");
-			}
+			});
 			return true;
 		}
 		if namesz == 4 && name == b"Go" && kind == 4 && desc.len() < 128 {
@@ -544,13 +555,13 @@ impl Elf<'_> {
 			return;
 		}
 		let (mut stripped, mut debug_info) = (true, false);
-		for _ in 0..num {
+		if let std::ops::ControlFlow::Break(value) = (0..num).try_for_each(|_| {
 			// The name read here belongs to the header read on the previous
 			// pass, as in libmagic.
 			let name_at = name_off + u64::from(self.u32(&sh, 0));
 			let Some(name) = self.pread(name_at, 49) else {
 				let _ = write!(self.out, ", can't read name of elf section at {name_at}");
-				return;
+				return std::ops::ControlFlow::Break(());
 			};
 			if name.starts_with(b".debug_info\0") {
 				debug_info = true;
@@ -558,7 +569,7 @@ impl Elf<'_> {
 			}
 			let Some(next) = self.pread_exact(off, entry_size) else {
 				let _ = write!(self.out, ", can't read elf section at {off}");
-				return;
+				return std::ops::ControlFlow::Break(());
 			};
 			sh = next;
 			off += size as u64;
@@ -568,7 +579,7 @@ impl Elf<'_> {
 			if kind == SHT_SYMTAB {
 				stripped = false;
 			} else if self.fsize.is_some_and(|fsize| sh_offset > fsize) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if kind == SHT_NOTE {
 				let fsize = self.fsize.unwrap_or(u64::MAX);
@@ -577,14 +588,17 @@ impl Elf<'_> {
 						self.out,
 						", note offset/size {sh_offset:#x}+{sh_size:#x} exceeds file size {fsize:#x}"
 					);
-					return;
+					return std::ops::ControlFlow::Break(());
 				}
 				let Some(notes) = usize::try_from(sh_size).ok().and_then(|len| self.pread_exact(sh_offset, len)) else {
 					let _ = write!(self.out, ", can't read elf note at {sh_offset}");
-					return;
+					return std::ops::ControlFlow::Break(());
 				};
 				self.notes(&notes, 4);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if debug_info {
 			self.out.push_str(", with debug_info");

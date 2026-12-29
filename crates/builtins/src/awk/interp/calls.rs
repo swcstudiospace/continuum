@@ -35,7 +35,7 @@ impl<'a> Calls<'a> {
 	pub(super) fn new(prog: &'a Program) -> Self {
 		let mut calls =
 			Self { ops: Vec::new(), entries: Vec::with_capacity(prog.functions.len()) };
-		for function in &prog.functions {
+		IntoIterator::into_iter(&prog.functions).for_each(|function| {
 			let scalars = function
 				.kinds
 				.iter()
@@ -52,7 +52,7 @@ impl<'a> Calls<'a> {
 			calls
 				.entries
 				.push(Entry { pc, scalars, arrays: function.kinds.len() - scalars, inline });
-		}
+		});
 		calls
 	}
 
@@ -61,7 +61,7 @@ impl<'a> Calls<'a> {
 	}
 
 	fn block(&mut self, stmts: &'a [Stmt], depth: u8) {
-		for stmt in stmts {
+		IntoIterator::into_iter(stmts).for_each(|stmt| {
 			match stmt {
 				Stmt::Return(value) => {
 					if let Some(expr) = value {
@@ -80,7 +80,7 @@ impl<'a> Calls<'a> {
 				},
 				_ => self.ops.push(Op::Stmt(stmt)),
 			}
-		}
+		});
 	}
 
 	fn expr(&mut self, expr: &'a Expr, depth: u8) {
@@ -97,12 +97,12 @@ impl<'a> Calls<'a> {
 			Expr::UserCall { func, args, .. } => {
 				self.ops.push(Op::CheckCall(*func));
 				let mut scalars = 0;
-				for arg in args {
+				IntoIterator::into_iter(args).for_each(|arg| {
 					if !matches!(arg, Expr::ArrayArg(_)) {
 						self.expr(arg, d);
 						scalars += 1;
 					}
-				}
+				});
 				self.ops.push(Op::Call { index: *func, args, scalars });
 			},
 			Expr::Cond(cond, yes, no) => {
@@ -174,7 +174,7 @@ impl<'a> Interp<'a> {
 		let mark = self.mark(base);
 		if entry.arrays != 0 {
 			let function = &self.prog.functions[index];
-			for (i, kind) in function.kinds.iter().enumerate() {
+			function.kinds.iter().enumerate().try_for_each(|(i, kind)| -> R<()> {
 				if let Param::Array(_) = kind {
 					let binding = match args.get(i) {
 						Some(Expr::ArrayArg(array)) => self.array_index(array.slot)?,
@@ -183,15 +183,13 @@ impl<'a> Interp<'a> {
 							self.arrays.len() - 1
 						},
 						Some(_) => {
-							return error(format!(
-								"can't pass scalar as array param of {:?}",
-								function.name
-							));
+							return error(format!("can't pass scalar as array param of {:?}", function.name));
 						},
 					};
 					self.bindings.push(binding);
 				}
-			}
+				Ok(())
+			})?;
 		}
 		self.locals.resize(base + entry.scalars, Value::Null);
 		self.frames.push(Frame { mark, resume });
@@ -227,12 +225,11 @@ impl<'a> Interp<'a> {
 		let mark = self.mark(self.locals.len());
 		let depth = self.frames.len();
 		let result = (|| {
-			for arg in args {
-				if !matches!(arg, Expr::ArrayArg(_)) {
-					let value = self.eval_fast_ok(arg)?;
-					self.locals.push(value);
-				}
-			}
+			args.iter().filter(|arg| !matches!(arg, Expr::ArrayArg(_))).try_for_each(|arg| -> R<()> {
+				let value = self.eval_fast_ok(arg)?;
+				self.locals.push(value);
+				Ok(())
+			})?;
 			let pc = self.enter(index, args, mark.scalars, ROOT)?;
 			match self.drive(pc)? {
 				Pause::Value(result) => Ok(result),
@@ -247,7 +244,7 @@ impl<'a> Interp<'a> {
 	}
 
 	async fn run_calls(&mut self, index: usize, args: &[Expr], base: usize) -> R<Value> {
-		for arg in args {
+		omp_continuum::each_async(args, async |arg| -> R<std::ops::ControlFlow<std::convert::Infallible>> {
 			if !matches!(arg, Expr::ArrayArg(_)) {
 				let value = match self.eval_fast(arg) {
 					Some(value) => value?,
@@ -255,11 +252,13 @@ impl<'a> Interp<'a> {
 				};
 				self.locals.push(value);
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 		let mut pc = self.enter(index, args, base, ROOT)?;
-		loop {
+		omp_continuum::unfold_async(async || -> R<std::ops::ControlFlow<Value>> {
 			match self.drive(pc)? {
-				Pause::Value(value) => return Ok(value),
+				Pause::Value(value) => return Ok(std::ops::ControlFlow::Break(value)),
 				Pause::Expr(expr, resume) => {
 					let value = self.eval_boxed(expr).await?;
 					self.locals.push(value);
@@ -269,19 +268,21 @@ impl<'a> Interp<'a> {
 					let value = match boxed_flow(self.exec(stmt)).await? {
 						Flow::Normal => {
 							pc = resume;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						Flow::Return(v) => v,
 						Flow::Break | Flow::Continue => Value::Null,
 					};
 					pc = self.leave();
 					if pc == ROOT {
-						return Ok(value);
+						return Ok(std::ops::ControlFlow::Break(value));
 					}
 					self.locals.push(value);
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await
 	}
 
 	fn leave(&mut self) -> usize {
@@ -291,45 +292,45 @@ impl<'a> Interp<'a> {
 	}
 
 	fn drive(&mut self, mut pc: usize) -> R<Pause<'a>> {
-		loop {
+		omp_continuum::try_unfold(|| -> R<std::ops::ControlFlow<Pause<'a>>> {
 			let op = self.calls.ops[pc];
 			pc += 1;
 			let result = match op {
 				Op::Immediate(expr) => {
 					let v = self.eval_fast_ok(expr)?;
 					self.locals.push(v);
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
-				Op::Expr(expr) => return Ok(Pause::Expr(expr, pc)),
-				Op::Stmt(stmt) => return Ok(Pause::Stmt(stmt, pc)),
+				Op::Expr(expr) => return Ok(std::ops::ControlFlow::Break(Pause::Expr(expr, pc))),
+				Op::Stmt(stmt) => return Ok(std::ops::ControlFlow::Break(Pause::Stmt(stmt, pc))),
 				Op::Binary(op) => {
 					let right = self.locals.pop().unwrap();
 					let left = self.locals.last().unwrap();
 					let value = self.binary(op, left, &right)?;
 					*self.locals.last_mut().unwrap() = value;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::Branch(target) => {
 					if !self.locals.pop().unwrap().truthy() {
 						pc = target;
 					}
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::Jump(target) => {
 					pc = target;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::Discard => {
 					self.locals.pop();
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::CheckCall(index) => {
 					self.check_call(index)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::Call { index, args, scalars } => {
 					pc = self.enter(index, args, self.locals.len() - scalars, pc)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				Op::Return(value) => {
 					if value {
@@ -341,9 +342,10 @@ impl<'a> Interp<'a> {
 			};
 			pc = self.leave();
 			if pc == ROOT {
-				return Ok(Pause::Value(result));
+				return Ok(std::ops::ControlFlow::Break(Pause::Value(result)));
 			}
 			self.locals.push(result);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 }

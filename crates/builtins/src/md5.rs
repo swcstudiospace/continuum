@@ -141,9 +141,9 @@ impl Options {
 			let hash = cksum::finish_hex(&mut *digest);
 			report.line(host, &hash, string_style, &os_bytes_lossy(string));
 		} else if !self.files.is_empty() && !self.passthrough {
-			for file in &self.files {
+			let _ = IntoIterator::into_iter(&self.files).try_for_each(|file| {
 				if host.is_cancelled() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				match digest_input(host, file, false) {
 					Ok(hash) => report.line(host, &hash, style, &os_bytes_lossy(file)),
@@ -152,7 +152,8 @@ impl Options {
 						report.failed = true;
 					},
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		} else if self.check.is_none() {
 			match digest_input(host, OsStr::new("-"), self.passthrough) {
 				Ok(hash) => report.line(host, &hash, Style::Bare, b"-"),

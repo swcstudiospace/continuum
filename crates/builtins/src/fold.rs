@@ -98,9 +98,9 @@ impl Utility for Fold {
 		};
 		let mut out = host.stdout_writer();
 		let mut failed = false;
-		for name in files {
+		let flow = omp_continuum::try_each(files, |name| -> std::ops::ControlFlow<Option<i32>> {
 			if host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			}
 			let cancelled = host_cancel(host);
 			let result = if name == "-" {
@@ -113,12 +113,16 @@ impl Utility for Fold {
 			};
 			match result {
 				Ok(()) => {},
-				Err(FoldError::Write(error)) => return write_failure(host, &error),
+				Err(FoldError::Write(error)) => return std::ops::ControlFlow::Break(Some(write_failure(host, &error))),
 				Err(FoldError::Read(error)) => {
 					let _ = writeln!(host.stderr, "fold: {}: {}", name.maybe_quote(), strip_errno(&error));
 					failed = true;
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(Some(status)) = flow {
+			return status;
 		}
 		if let Err(error) = out.flush() {
 			return write_failure(host, &error);
@@ -261,13 +265,13 @@ impl Folder {
 		let mut eof = false;
 		let mut column = 0usize;
 		self.line.clear();
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, FoldError> {
 			if end - start < 4 && !eof {
 				buf.copy_within(start..end, 0);
 				end -= start;
 				start = 0;
 				if cancelled() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
 				match input.read(&mut buf[end..]) {
 					Ok(0) => eof = true,
@@ -275,13 +279,13 @@ impl Folder {
 					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
 					Err(error) => {
 						self.flush_line(out, false)?;
-						return Err(FoldError::Read(error));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(FoldError::Read(error)))));
 					},
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if start == end {
-				break;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
 			let g = scan(&buf[start..end], self.utf8);
 			let bytes = start..start + g.len;
@@ -289,12 +293,12 @@ impl Folder {
 			if g.ch == Some('\n') {
 				self.flush_line(out, true)?;
 				column = 0;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, FoldError> {
 				column = self.adjust(column, g);
 				if column <= self.width {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if self.spaces && let Some(split) = self.last_sep_end() {
 					out.write_all(&self.line[..split]).map_err(FoldError::Write)?;
@@ -302,24 +306,33 @@ impl Folder {
 					self.line.drain(..split);
 					column = 0;
 					let mut at = 0;
-					while at < self.line.len() {
+					omp_continuum::unfold(|| {
+						if !(at < self.line.len()) {
+							return Some(());
+						}
 						let g2 = scan(&self.line[at..], self.utf8);
 						column = self.adjust(column, g2);
 						at += g2.len;
-					}
-					continue;
+						None
+					});
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if self.line.is_empty() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				self.flush_line(out, true)?;
 				column = 0;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if !self.line.is_empty() && LINE_CAPACITY <= self.line.len() + g.len {
 				self.flush_line(out, false)?;
 			}
 			self.line.extend_from_slice(&buf[bytes]);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		self.flush_line(out, false)
 	}
 
@@ -327,13 +340,17 @@ impl Folder {
 	fn last_sep_end(&self) -> Option<usize> {
 		let mut at = 0;
 		let mut found = None;
-		while at < self.line.len() {
+		omp_continuum::unfold(|| {
+			if !(at < self.line.len()) {
+				return Some(());
+			}
 			let g = scan(&self.line[at..], self.utf8);
 			at += g.len;
 			if g.ch.is_some_and(is_sep) {
 				found = Some(at);
 			}
-		}
+			None
+		});
 		found
 	}
 

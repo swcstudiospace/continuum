@@ -214,10 +214,10 @@ fn extract_negative_modes(argv: Vec<OsString>) -> Vec<OsString> {
 	if let Some(name) = args.next() {
 		out.push(name.clone());
 	}
-	for arg in args.by_ref() {
+	let _ = IntoIterator::into_iter(args.by_ref()).try_for_each(|arg| {
 		if arg == "--" {
 			out.push(arg.clone());
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		match arg.to_str() {
 			Some(text)
@@ -232,7 +232,8 @@ fn extract_negative_modes(argv: Vec<OsString>) -> Vec<OsString> {
 			},
 			_ => out.push(arg.clone()),
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	out.extend(args.cloned());
 	if !modes.is_empty() {
 		out.insert(1, OsString::from(format!("--{MODE_OPTION}={}", modes.join(","))));
@@ -410,14 +411,15 @@ fn run(matches: &ArgMatches, host: &mut Host) -> i32 {
 	};
 
 	let mut ok = true;
-	for file in files {
+	let _ = IntoIterator::into_iter(files).try_for_each(|file| {
 		if host.is_cancelled() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let fs_path = host.resolve(file);
 		let mut ancestors = Vec::new();
 		ok &= visit(host, &config, file, &fs_path, 0, &mut ancestors);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	i32::from(!ok)
 }
 
@@ -508,10 +510,10 @@ fn visit(
 	if let Some(id) = id {
 		ancestors.push(id);
 	}
-	for entry in entries {
+	let _ = IntoIterator::into_iter(entries).try_for_each(|entry| {
 		if host.is_cancelled() {
 			ok = false;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		match entry {
 			Ok(entry) => {
@@ -526,7 +528,8 @@ fn visit(
 				ok = false;
 			},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if id.is_some() {
 		ancestors.pop();
 	}

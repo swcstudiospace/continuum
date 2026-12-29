@@ -67,7 +67,7 @@ impl Shell {
 		let mut out = String::new();
 		match self {
 			Self::Bash | Self::Zsh => {
-				for &(key, value) in changes {
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					match value {
 						Some(value) => {
 							let _ = write!(out, "export {}={};", bash_escape(key), bash_escape(value));
@@ -76,17 +76,17 @@ impl Shell {
 							let _ = write!(out, "unset {};", bash_escape(key));
 						},
 					}
-				}
+				});
 			},
 			Self::Fish => {
-				for &(key, value) in changes {
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					match value {
 						Some(value) if key == "PATH" => {
 							out.push_str("set -x -g PATH");
-							for dir in value.split(':') {
+							value.split(':').for_each(|dir| {
 								out.push(' ');
 								fish_escape(&mut out, dir);
-							}
+							});
 							out.push(';');
 						},
 						Some(value) => {
@@ -102,17 +102,17 @@ impl Shell {
 							out.push(';');
 						},
 					}
-				}
+				});
 			},
 			Self::Tcsh => {
-				for &(key, value) in changes {
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					match value {
 						Some(value) if key == "PATH" => {
 							out.push_str("set path = (");
-							for dir in value.split(':') {
+							value.split(':').for_each(|dir| {
 								out.push(' ');
 								tcsh_escape(&mut out, dir);
-							}
+							});
 							out.push_str(" );");
 						},
 						Some(value) => {
@@ -128,10 +128,10 @@ impl Shell {
 							out.push_str(" ;");
 						},
 					}
-				}
+				});
 			},
 			Self::Vim => {
-				for &(key, value) in changes {
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					out.push_str("call setenv(");
 					vim_escape(&mut out, key);
 					out.push(',');
@@ -140,40 +140,43 @@ impl Shell {
 						None => out.push_str("v:null"),
 					}
 					out.push_str(")\n");
-				}
+				});
 			},
 			Self::Pwsh => {
 				// Removals first, and never a variable with no name.
-				for &(key, _) in changes.iter().filter(|(key, value)| !key.is_empty() && value.is_none()) {
+				changes.iter().filter(|(key, value)| !key.is_empty() && value.is_none()).for_each(|&(key, _)| {
 					let _ = write!(out, "Remove-Item -LiteralPath 'env:/{}';", key.replace('\'', "''"));
-				}
-				for &(key, value) in changes {
+				});
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					if let Some(value) = value.filter(|_| !key.is_empty()) {
 						let _ = write!(out, "${{env:{}}}='{}';", pwsh_key(key), value.replace('\'', "''"));
 					}
-				}
+				});
 			},
 			Self::Systemd => {
-				for &(key, value) in changes {
+				IntoIterator::into_iter(changes).for_each(|&(key, value)| {
 					if let Some(value) = value {
 						let _ = writeln!(out, "{key}={}", systemd_value(value));
 					}
-				}
+				});
 			},
 			Self::Gha => {
-				for &(key, value) in changes {
+				if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(changes).try_for_each(|&(key, value)| {
 					// `>> $GITHUB_ENV` cannot remove a variable.
 					let (Some(value), true) = (value, gha_key(key)) else {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					};
 					let mut delimiter = gha_delimiter();
 					if key.contains(&delimiter) || value.contains(&delimiter) {
 						delimiter = gha_delimiter();
 						if key.contains(&delimiter) || value.contains(&delimiter) {
-							return Err(format!("delimiter collision after regeneration for key {key}"));
+							return std::ops::ControlFlow::Break(Err(format!("delimiter collision after regeneration for key {key}")));
 						}
 					}
 					let _ = write!(out, "{key}<<{delimiter}\n{value}\n{delimiter}\n");
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 			},
 			Self::Json => json_map(&mut out, changes, true),
@@ -227,7 +230,7 @@ pub(super) fn bash_escape(str: &str) -> String {
 	}
 	let mut out = String::with_capacity(str.len() + 4);
 	let mut quoted = false;
-	for byte in str.bytes() {
+	str.bytes().for_each(|byte| {
 		match byte {
 			b'\t' => out.push_str("\\t"),
 			b'\n' => out.push_str("\\n"),
@@ -238,7 +241,7 @@ pub(super) fn bash_escape(str: &str) -> String {
 			},
 			b',' | b'-' | b'.' | b'/' | b'0'..=b'9' | b'@' | b'A'..=b'Z' | b'_' => {
 				out.push(char::from(byte));
-				continue;
+				return;
 			},
 			b' '..=b'~' => out.push(char::from(byte)),
 			_ => {
@@ -246,7 +249,7 @@ pub(super) fn bash_escape(str: &str) -> String {
 			},
 		}
 		quoted = true;
-	}
+	});
 	if quoted {
 		out.insert_str(0, "$'");
 		out.push('\'');
@@ -258,7 +261,7 @@ pub(super) fn bash_escape(str: &str) -> String {
 /// spliced in as unquoted escapes.
 fn fish_escape(out: &mut String, str: &str) {
 	out.push('\'');
-	for byte in str.bytes() {
+	str.bytes().for_each(|byte| {
 		match byte {
 			b'\t' => out.push_str("'\\t'"),
 			b'\n' => out.push_str("'\\n'"),
@@ -272,7 +275,7 @@ fn fish_escape(out: &mut String, str: &str) {
 				let _ = write!(out, "'\\X{byte:02x}'");
 			},
 		}
-	}
+	});
 	out.push('\'');
 }
 
@@ -282,7 +285,7 @@ fn tcsh_escape(out: &mut String, str: &str) {
 		out.push_str("''");
 		return;
 	}
-	for byte in str.bytes() {
+	str.bytes().for_each(|byte| {
 		match byte {
 			b'\t' => out.push_str("\\t"),
 			b'\n' => out.push_str("\\n"),
@@ -303,19 +306,19 @@ fn tcsh_escape(out: &mut String, str: &str) {
 				let _ = write!(out, "\\x{byte:02x}");
 			},
 		}
-	}
+	});
 }
 
 /// `str` as a vim string literal.
 fn vim_escape(out: &mut String, str: &str) {
 	out.push('\'');
-	for c in str.chars() {
+	str.chars().for_each(|c| {
 		match c {
 			'\n' => out.push_str("\\n"),
 			'\'' => out.push_str("''"),
 			c => out.push(c),
 		}
-	}
+	});
 	out.push('\'');
 }
 
@@ -323,7 +326,7 @@ fn vim_escape(out: &mut String, str: &str) {
 /// separator characters.
 fn pwsh_key(key: &str) -> String {
 	let mut out = String::with_capacity(key.len());
-	for c in key.chars() {
+	key.chars().for_each(|c| {
 		match c {
 			'*' | ':' | '=' | '?' | '[' | ']' => {
 				let _ = write!(out, "\\x{:02x}", u32::from(c));
@@ -334,7 +337,7 @@ fn pwsh_key(key: &str) -> String {
 			},
 			c => out.push(c),
 		}
-	}
+	});
 	out
 }
 
@@ -373,7 +376,7 @@ pub(super) fn json_map(out: &mut String, changes: &[Change<'_>], indent: bool) {
 		return;
 	}
 	out.push('{');
-	for (index, &(key, value)) in changes.iter().enumerate() {
+	changes.iter().enumerate().for_each(|(index, &(key, value))| {
 		if index > 0 {
 			out.push(',');
 		}
@@ -386,7 +389,7 @@ pub(super) fn json_map(out: &mut String, changes: &[Change<'_>], indent: bool) {
 			Some(value) => json_string(out, value),
 			None => out.push_str("null"),
 		}
-	}
+	});
 	if indent {
 		out.push('\n');
 	}
@@ -397,7 +400,7 @@ pub(super) fn json_map(out: &mut String, changes: &[Change<'_>], indent: bool) {
 /// characters and the line separators leave as `\uXXXX`.
 pub(super) fn json_string(out: &mut String, str: &str) {
 	out.push('"');
-	for c in str.chars() {
+	str.chars().for_each(|c| {
 		match c {
 			'"' => out.push_str("\\\""),
 			'\\' => out.push_str("\\\\"),
@@ -411,7 +414,7 @@ pub(super) fn json_string(out: &mut String, str: &str) {
 			},
 			c => out.push(c),
 		}
-	}
+	});
 	out.push('"');
 }
 
@@ -420,21 +423,21 @@ pub(super) fn json_string(out: &mut String, str: &str) {
 pub(super) fn json_value(out: &mut String, value: &Value, depth: usize) {
 	let newline = |out: &mut String, depth: usize| {
 		out.push('\n');
-		for _ in 0..depth {
+		(0..depth).for_each(|_| {
 			out.push_str("  ");
-		}
+		});
 	};
 	match value {
 		Value::String(str) => json_string(out, str),
 		Value::Array(items) if !items.is_empty() => {
 			out.push('[');
-			for (index, item) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(index, item)| {
 				if index > 0 {
 					out.push(',');
 				}
 				newline(out, depth + 1);
 				json_value(out, item, depth + 1);
-			}
+			});
 			newline(out, depth);
 			out.push(']');
 		},
@@ -442,7 +445,7 @@ pub(super) fn json_value(out: &mut String, value: &Value, depth: usize) {
 			let mut entries: Vec<(&String, &Value)> = map.iter().collect();
 			entries.sort_unstable_by_key(|&(key, _)| key);
 			out.push('{');
-			for (index, (key, item)) in entries.into_iter().enumerate() {
+			entries.into_iter().enumerate().for_each(|(index, (key, item))| {
 				if index > 0 {
 					out.push(',');
 				}
@@ -450,7 +453,7 @@ pub(super) fn json_value(out: &mut String, value: &Value, depth: usize) {
 				json_string(out, key);
 				out.push_str(": ");
 				json_value(out, item, depth + 1);
-			}
+			});
 			newline(out, depth);
 			out.push('}');
 		},

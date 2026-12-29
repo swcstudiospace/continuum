@@ -463,21 +463,24 @@ fn parse_ps_args(argv: &[String], paths: &ShellPaths) -> std::result::Result<Par
 	let mut options = PsOptions::default();
 	let mut index = 0;
 	let mut options_done = false;
-	while index < argv.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+		if !(index < argv.len()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let arg = &argv[index];
 		if !options_done && arg == "--" {
 			options_done = true;
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if options_done {
 			parse_i32_list(arg, &mut options.pids)?;
 			index += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		match arg.as_str() {
-			"--help" => return Ok(ParsePsResult::Help),
-			"--version" => return Ok(ParsePsResult::Version),
+			"--help" => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ParsePsResult::Help)))),
+			"--version" => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(ParsePsResult::Version)))),
 			"--all" | "--everyone" => options.all = true,
 			"--no-headers" => options.no_headers = true,
 			"--headers" => options.no_headers = false,
@@ -520,11 +523,11 @@ fn parse_ps_args(argv: &[String], paths: &ShellPaths) -> std::result::Result<Par
 			},
 			_ if let Some(long) = arg.strip_prefix("--") => {
 				let name = long.split_once('=').map_or(long, |(name, _)| name);
-				return Err(unsupported_option(&format!("unrecognized option '--{name}'")));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(unsupported_option(&format!("unrecognized option '--{name}'"))))));
 			},
 			_ if let Some(group) = arg.strip_prefix('-') => {
 				if group.is_empty() {
-					return Err((1, "invalid option '-'".to_string()));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((1, "invalid option '-'".to_string())))));
 				}
 				parse_ps_flag_group(group, FlagForm::Dashed, argv, &mut index, &mut options, paths)?;
 			},
@@ -537,9 +540,12 @@ fn parse_ps_args(argv: &[String], paths: &ShellPaths) -> std::result::Result<Par
 			_ if arg.chars().all(|character| character.is_ascii_alphabetic()) => {
 				parse_ps_flag_group(arg, FlagForm::Bare, argv, &mut index, &mut options, paths)?;
 			},
-			_ => return Err((1, format!("unsupported operand '{arg}'"))),
+			_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err((1, format!("unsupported operand '{arg}'")))))),
 		}
 		index += 1;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(ParsePsResult::Options(Box::new(options)))
 }
@@ -576,7 +582,7 @@ fn parse_ps_flag_group(
 	if bsd {
 		options.bsd_syntax = true;
 	}
-	for (start, option) in group.char_indices() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(group.char_indices(), |(start, option)| -> std::result::Result<std::ops::ControlFlow<_>, (u8, String)> {
 		let remainder = &group[start + option.len_utf8()..];
 		match option {
 			'A' => options.all = true,
@@ -616,7 +622,7 @@ fn parse_ps_flag_group(
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-o")?;
 				parse_ps_format(&value, &mut options.columns)?;
 				options.custom_format = true;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'p' | 'q' => {
 				let value = take_ps_value(
@@ -626,52 +632,55 @@ fn parse_ps_flag_group(
 					if option == 'p' { "-p" } else { "-q" },
 				)?;
 				parse_i32_list(&value, &mut options.pids)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'P' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-P")?;
 				parse_i32_list(&value, &mut options.parents)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'g' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-g")?;
 				parse_i32_list(&value, &mut options.groups)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			's' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-s")?;
 				parse_i32_list(&value, &mut options.sessions)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			't' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-t")?;
 				parse_terminal_list(&value, &mut options.terminals, paths)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'u' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-u")?;
 				parse_user_list(&value, &mut options.effective_users)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'U' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-U")?;
 				parse_user_list(&value, &mut options.real_users)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
 			'G' => {
 				let value =
 					take_ps_value(argv, index, (!remainder.is_empty()).then_some(remainder), "-G")?;
 				parse_group_list(&value, &mut options.real_groups)?;
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			},
-			_ => return Err(unsupported_option(&format!("unsupported option '-{option}'"))),
+			_ => return Ok(std::ops::ControlFlow::Break(Err(unsupported_option(&format!("unsupported option '-{option}'"))))),
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }
@@ -691,7 +700,7 @@ fn parse_ps_format(
 	columns: &mut Vec<PsColumn>,
 ) -> std::result::Result<(), (u8, String)> {
 	let start_len = columns.len();
-	for spec in value.split(',').flat_map(str::split_ascii_whitespace) {
+	if let std::ops::ControlFlow::Break(value) = value.split(',').flat_map(str::split_ascii_whitespace).try_for_each(|spec| {
 		let (field_spec, header) = spec
 			.split_once('=')
 			.map_or((spec, None), |(field, header)| (field, Some(header)));
@@ -738,7 +747,7 @@ fn parse_ps_format(
 			"nlwp" | "thcount" => PsField::Threads,
 			"comm" | "ucomm" | "fname" => PsField::Command,
 			"args" | "command" | "cmd" => PsField::Args,
-			_ => return Err((1, format!("unknown output format specifier '{name}'"))),
+			_ => return std::ops::ControlFlow::Break(Err((1, format!("unknown output format specifier '{name}'")))),
 		};
 		let mut column = PsColumn::new(field);
 		if let Some(header) = header {
@@ -746,6 +755,9 @@ fn parse_ps_format(
 		}
 		column.min_width = min_width;
 		columns.push(column);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if columns.len() == start_len {
 		return Err((1, "output format must name at least one column".to_string()));
@@ -754,7 +766,7 @@ fn parse_ps_format(
 }
 
 fn parse_ps_sort(value: &str, sort: &mut Vec<PsSort>) -> std::result::Result<(), (u8, String)> {
-	for spec in value.split(',').flat_map(str::split_ascii_whitespace) {
+	if let std::ops::ControlFlow::Break(value) = value.split(',').flat_map(str::split_ascii_whitespace).try_for_each(|spec| {
 		let (descending, name) = if let Some(name) = spec.strip_prefix('-') {
 			(true, name)
 		} else {
@@ -768,9 +780,12 @@ fn parse_ps_sort(value: &str, sort: &mut Vec<PsSort>) -> std::result::Result<(),
 			"time" | "cputime" => PsSortField::Time,
 			"start" | "lstart" => PsSortField::Start,
 			"comm" | "command" | "cmd" => PsSortField::Command,
-			_ => return Err((1, format!("unknown sort specifier '{name}'"))),
+			_ => return std::ops::ControlFlow::Break(Err((1, format!("unknown sort specifier '{name}'")))),
 		};
 		sort.push(PsSort { field, descending });
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if sort.is_empty() {
 		return Err((1, "sort must name at least one column".to_string()));
@@ -935,7 +950,7 @@ fn ps_columns(options: &PsOptions) -> Vec<PsColumn> {
 
 fn sort_ps_rows(rows: &mut [PsProcessRow], sort: &[PsSort]) {
 	rows.sort_by(|left, right| {
-		for key in sort {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(sort).try_for_each(|key| {
 			let ordering = match key.field {
 				PsSortField::Pid => left.pid.cmp(&right.pid),
 				PsSortField::Ppid => left.ppid.cmp(&right.ppid),
@@ -954,8 +969,11 @@ fn sort_ps_rows(rows: &mut [PsProcessRow], sort: &[PsSort]) {
 				ordering
 			};
 			if ordering != std::cmp::Ordering::Equal {
-				return ordering;
+				return std::ops::ControlFlow::Break(ordering);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		left.pid.cmp(&right.pid)
 	});
@@ -976,14 +994,14 @@ fn render_ps_table(rows: &[PsProcessRow], columns: &[PsColumn], no_headers: bool
 	let mut user_names = HashMap::new();
 	if has_field(PsField::User) || has_field(PsField::Ruser) {
 		let uids = rows.iter().flat_map(|row| [row.user, row.ruid]).flatten();
-		for uid in uids {
+		IntoIterator::into_iter(uids).for_each(|uid| {
 			user_names.entry(uid).or_insert_with(|| process_user_name(uid));
-		}
+		});
 	}
 	let mut group_names = HashMap::new();
 	if has_field(PsField::Rgroup) || has_field(PsField::Egroup) {
 		let gids = rows.iter().flat_map(|row| [row.rgid, row.egid]).flatten();
-		for gid in gids {
+		IntoIterator::into_iter(gids).for_each(|gid| {
 			group_names.entry(gid).or_insert_with(|| {
 				#[cfg(unix)]
 				let name = uucore::entries::gid2grp(gid).ok();
@@ -991,7 +1009,7 @@ fn render_ps_table(rows: &[PsProcessRow], columns: &[PsColumn], no_headers: bool
 				let name: Option<String> = None;
 				name.unwrap_or_else(|| gid.to_string())
 			});
-		}
+		});
 	}
 	let values: Vec<Vec<String>> = rows
 		.iter()
@@ -1032,9 +1050,9 @@ fn render_ps_table(rows: &[PsProcessRow], columns: &[PsColumn], no_headers: bool
 			&widths,
 		);
 	}
-	for row in &values {
+	IntoIterator::into_iter(&values).for_each(|row| {
 		write_ps_line(&mut output, row.iter().map(String::as_str), columns, &widths);
-	}
+	});
 	output
 }
 
@@ -1044,7 +1062,7 @@ fn write_ps_line<'a>(
 	columns: &[PsColumn],
 	widths: &[usize],
 ) {
-	for (index, value) in values.enumerate() {
+	IntoIterator::into_iter(values.enumerate()).for_each(|(index, value)| {
 		if index > 0 {
 			output.push(' ');
 		}
@@ -1056,7 +1074,7 @@ fn write_ps_line<'a>(
 		} else {
 			let _ = write!(output, "{value:<width$}");
 		}
-	}
+	});
 	output.push('\n');
 }
 
@@ -1339,18 +1357,18 @@ fn ps_terminal_names(rows: &[PsProcessRow]) -> HashMap<u64, String> {
 	use std::os::unix::fs::MetadataExt;
 	let wanted: HashSet<u64> = rows.iter().filter_map(|row| row.terminal).collect();
 	let mut names = HashMap::new();
-	for directory in [Path::new("/dev"), Path::new("/dev/pts")] {
+	IntoIterator::into_iter([Path::new("/dev"), Path::new("/dev/pts")]).for_each(|directory| {
 		let Ok(entries) = fs::read_dir(directory) else {
-			continue;
+			return;
 		};
-		for entry in entries.flatten() {
+		IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
 			let path = entry.path();
 			let Ok(metadata) = fs::metadata(&path) else {
-				continue;
+				return;
 			};
 			let id = metadata.rdev();
 			if !wanted.contains(&id) || names.contains_key(&id) {
-				continue;
+				return;
 			}
 			let name = path
 				.strip_prefix("/dev")
@@ -1359,8 +1377,8 @@ fn ps_terminal_names(rows: &[PsProcessRow]) -> HashMap<u64, String> {
 			if let Some(name) = name.filter(|name| !name.is_empty()) {
 				names.insert(id, name);
 			}
-		}
-	}
+		});
+	});
 	names
 }
 

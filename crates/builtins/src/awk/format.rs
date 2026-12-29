@@ -33,13 +33,16 @@ pub(super) fn char_count(s: &[u8]) -> usize {
 /// Byte length of the first `chars` characters of `s`.
 pub(super) fn char_prefix(s: &[u8], chars: usize) -> usize {
 	let mut seen = 0;
-	for (index, &b) in s.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = s.iter().enumerate().try_for_each(|(index, &b)| {
 		if b & 0xC0 != 0x80 {
 			if seen == chars {
-				return index;
+				return std::ops::ControlFlow::Break(index);
 			}
 			seen += 1;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	s.len()
 }
@@ -189,9 +192,13 @@ fn push_int(out: &mut Vec<u8>, n: f64, conv: u8, prec: Option<usize>, flags: Fla
 		if prec == 0 && magnitude == 0 {
 			digits.clear();
 		}
-		while digits.len() < prec {
+		omp_continuum::unfold(|| {
+			if !(digits.len() < prec) {
+				return Some(());
+			}
 			digits.insert(0, '0');
-		}
+			None
+		});
 	}
 	let mut prefix = "";
 	if flags.hash {
@@ -225,35 +232,42 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 	let missing = || format!("format error: not enough args for format {:?}", String::from_utf8_lossy(format));
 	let mut i = 0;
 	let mut scratch = Vec::new();
-	while i < format.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+		if !(i < format.len()) {
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+		}
 		let c = format[i];
 		if c != b'%' {
 			let next = format[i..].iter().position(|&b| b == b'%').map_or(format.len(), |p| i + p);
 			out.extend_from_slice(&format[i..next]);
 			i = next;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		i += 1;
 		if i >= format.len() {
-			return Err("format error: expected type specifier after %".to_owned());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("format error: expected type specifier after %".to_owned()))));
 		}
 		if format[i] == b'%' {
 			out.push(b'%');
 			i += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let mut flags = Flags::default();
-		while i < format.len() {
+		omp_continuum::unfold(|| {
+			if !(i < format.len()) {
+				return Some(());
+			}
 			match format[i] {
 				b'-' => flags.minus = true,
 				b'+' => flags.plus = true,
 				b' ' => flags.space = true,
 				b'#' => flags.hash = true,
 				b'0' => flags.zero = true,
-				_ => break,
+				_ => return Some(()),
 			}
 			i += 1;
-		}
+			None
+		});
 		if format.get(i) == Some(&b'*') {
 			let width = args.next().ok_or_else(missing)?.num();
 			let width = if width.is_finite() { width as i64 } else { 0 };
@@ -263,10 +277,14 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 			flags.width = width.unsigned_abs().min(1 << 20) as usize;
 			i += 1;
 		} else {
-			while let Some(d) = format.get(i).filter(|d| d.is_ascii_digit()) {
+			omp_continuum::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
+				Some(d) => {
 				flags.width = (flags.width * 10 + usize::from(d - b'0')).min(1 << 20);
 				i += 1;
+				None
 			}
+				_ => Some(()),
+			});
 		}
 		let mut prec = None;
 		if format.get(i) == Some(&b'.') {
@@ -277,18 +295,26 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 				i += 1;
 			} else {
 				let mut p = 0usize;
-				while let Some(d) = format.get(i).filter(|d| d.is_ascii_digit()) {
+				omp_continuum::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
+					Some(d) => {
 					p = (p * 10 + usize::from(d - b'0')).min(1 << 20);
 					i += 1;
+					None
 				}
+					_ => Some(()),
+				});
 				prec = Some(p);
 			}
 		}
-		while matches!(format.get(i), Some(b'h' | b'l' | b'L' | b'q' | b'j' | b'z' | b't')) {
+		omp_continuum::unfold(|| {
+			if !(matches!(format.get(i), Some(b'h' | b'l' | b'L' | b'q' | b'j' | b'z' | b't'))) {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		let Some(&conv) = format.get(i) else {
-			return Err("format error: expected type specifier after %".to_owned());
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err("format error: expected type specifier after %".to_owned()))));
 		};
 		i += 1;
 		match conv {
@@ -330,9 +356,12 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 				pad(out, "", "", &scratch, flags, flags.zero && !flags.minus);
 			},
 			other => {
-				return Err(format!("format error: invalid format type {:?}", char::from(other)));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("format error: invalid format type {:?}", char::from(other))))));
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }

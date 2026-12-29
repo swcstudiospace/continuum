@@ -337,12 +337,13 @@ fn long_option(name: &[u8]) -> Option<(&'static str, bool)> {
 fn scan_options(argv: &[OsString]) -> Option<Found> {
 	let mut debug = false;
 	let mut index = 1;
-	while let Some(word) = argv.get(index) {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Found>> {
+		let word = argv.get(index)?;
 		let bytes = os_bytes_lossy(word);
 		if bytes.as_ref() == b"--" || bytes.len() < 2 || bytes[0] != b'-' {
 			return None;
 		}
-		let next = argv
+		let mut next = argv
 			.get(index + 1)
 			.map(|word| os_bytes_lossy(word).into_owned());
 		if let Some(long) = bytes.strip_prefix(b"--") {
@@ -357,42 +358,46 @@ fn scan_options(argv: &[OsString]) -> Option<Found> {
 						None => (next?, 2),
 					};
 					let found = SplitString { index, words, prefix: None, string, debug };
-					return Some(Found::SplitString(found));
+					return Some(std::ops::ControlFlow::Break(Found::SplitString(found)));
 				},
 				Some((options::DEBUG, _)) => debug = true,
 				Some((_, true)) if value.is_none() => index += 1,
 				_ => {},
 			}
 			index += 1;
-			continue;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
-		for (at, &c) in bytes.iter().enumerate().skip(1) {
-			let rest = &bytes[at + 1..];
-			match c {
-				b'S' => {
-					let (string, words) = if rest.is_empty() {
-						(next?, 2)
-					} else {
-						(rest.to_vec(), 1)
-					};
-					let prefix = (at > 1).then(|| os_string(&bytes[..at]));
-					let found = SplitString { index, words, prefix, string, debug };
-					return Some(Found::SplitString(found));
-				},
-				b'a' | b'C' | b'u' => {
-					if rest.is_empty() {
-						index += 1;
-					}
-					break;
-				},
-				b'v' => debug = true,
-				c if C_ISSPACE_CHARS.contains(&c) => return Some(Found::Space(c)),
-				_ => {},
-			}
+		let flow = omp_continuum::try_each(bytes.iter().enumerate().skip(1), |(at, &c)| -> Option<std::ops::ControlFlow<Option<Found>>> {
+		let rest = &bytes[at + 1..];
+		match c {
+			b'S' => {
+				let (string, words) = if rest.is_empty() {
+					(next.take()?, 2)
+				} else {
+					(rest.to_vec(), 1)
+				};
+				let prefix = (at > 1).then(|| os_string(&bytes[..at]));
+				let found = SplitString { index, words, prefix, string, debug };
+				return Some(std::ops::ControlFlow::Break(Some(Found::SplitString(found))));
+			},
+			b'a' | b'C' | b'u' => {
+				if rest.is_empty() {
+					index += 1;
+				}
+				return Some(std::ops::ControlFlow::Break(None));
+			},
+			b'v' => debug = true,
+			c if C_ISSPACE_CHARS.contains(&c) => return Some(std::ops::ControlFlow::Break(Some(Found::Space(c)))),
+			_ => {},
+		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(Some(found)) = flow {
+			return Some(std::ops::ControlFlow::Break(found));
 		}
 		index += 1;
-	}
-	None
+		Some(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// The exit status `env` stops with; the diagnostic is already written.
@@ -471,20 +476,27 @@ impl Run<'_> {
 			}
 		}
 		if !ignore_environment || env0_from.is_some() {
-			for name in &unset {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&unset).try_for_each(|name| {
 				self.debug_quoted("unsetting: ", name);
 				if name.is_empty() || name.contains(&b'=') {
 					let message = format!("cannot unset {}: Invalid argument", quote(name));
-					return Err(self.die(&message));
+					return std::ops::ControlFlow::Break(Err(self.die(&message)));
 				}
 				env.retain(|entry| entry_name(entry) != Some(name.as_slice()));
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
-		while let Some(assignment) = argv.get(optind).filter(|arg| arg.contains(&b'=')) {
+		omp_continuum::unfold(|| match argv.get(optind).filter(|arg| arg.contains(&b'=')) {
+			Some(assignment) => {
 			self.debug_quoted("setting:   ", assignment);
 			set_entry(&mut env, assignment.clone());
 			optind += 1;
+			None
 		}
+			_ => Some(()),
+		});
 
 		let program_specified = optind < argv.len();
 		if null && program_specified {
@@ -524,9 +536,9 @@ impl Run<'_> {
 		}
 		if self.debug {
 			self.debug_quoted("executing: ", &program);
-			for (index, arg) in command_args.iter().enumerate() {
+			command_args.iter().enumerate().for_each(|(index, arg)| {
 				self.vmsg(&format!("   arg[{index}]= {}\n", quote(arg)));
-			}
+			});
 		}
 
 		command = environment_changes(command, &initial, &env, ignore_environment);
@@ -561,15 +573,15 @@ impl Run<'_> {
 	/// Replaces every `-S` among the options with its split, as GNU's
 	/// `getopt` rescan does, then parses the result.
 	fn expand_split_strings(&mut self, mut argv: Vec<OsString>) -> Result<ArgMatches, Exit> {
-		loop {
+		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
 			if self.host.is_cancelled() {
-				return Err(EXIT_INTERRUPTED);
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(EXIT_INTERRUPTED))));
 			}
 			let split = match scan_options(&argv) {
-				None => break,
+				None => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Some(Found::Space(c)) => {
 					self.error(&shebang_error(c));
-					return Err(EXIT_CANCELED);
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(EXIT_CANCELED))));
 				},
 				Some(Found::SplitString(split)) => split,
 			};
@@ -578,16 +590,20 @@ impl Run<'_> {
 			if self.debug && !words.is_empty() {
 				self.debug_quoted("split -S:  ", &split.string);
 				self.debug_quoted(" into:     ", &words[0]);
-				for word in &words[1..] {
+				IntoIterator::into_iter(&words[1..]).for_each(|word| {
 					self.debug_quoted("     &     ", word);
-				}
+				});
 			}
 			let rest = argv.split_off(split.index + split.words);
 			argv.truncate(split.index);
 			argv.extend(split.prefix);
 			argv.extend(words.iter().map(|word| os_string(word)));
 			argv.extend(rest);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		app().try_get_matches_from(argv).map_err(|error| {
 			// As the shared adapter renders parse results.
 			let rendered = error.to_string();
@@ -646,7 +662,7 @@ impl Run<'_> {
 			|text: &[u8]| os_bytes_lossy(&escape_name(&os_string(text), style, encoding)).into_owned();
 		let mut out = self.host.stdout_writer();
 		let mut written = Ok(());
-		for entry in env {
+		let _ = IntoIterator::into_iter(env).try_for_each(|entry| {
 			let mut line = Vec::with_capacity(entry.len() + 3);
 			if matches!(style, QuotingStyle::Literal { .. }) {
 				line.extend(entry);
@@ -667,9 +683,10 @@ impl Run<'_> {
 			line.push(terminator);
 			written = out.write_all(&line);
 			if written.is_err() || self.host.is_cancelled() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if let Err(error) = written.and_then(|()| out.flush()) {
 			return Err(self.die(&format!("write error: {}", strip_errno(&error))));
 		}
@@ -693,30 +710,37 @@ impl Run<'_> {
 		let mut args: Vec<Vec<u8>> = Vec::new();
 		let (mut dq, mut sq, mut sep) = (false, false, true);
 		let mut i = 0;
-		while i < string.len() {
+		let commented = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Exit> {
+			if i >= string.len() {
+				return Ok(std::ops::ControlFlow::Break(false));
+			}
 			let mut newc = string[i];
 			match newc {
 				b'\'' if !dq => {
 					sq = !sq;
 					start_arg(&mut args, &mut sep);
 					i += 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				b'"' if !sq => {
 					dq = !dq;
 					start_arg(&mut args, &mut sep);
 					i += 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				c if C_ISSPACE_CHARS.contains(&c) && !(sq || dq) => {
 					sep = true;
-					while string.get(i).is_some_and(|c| C_ISSPACE_CHARS.contains(c)) {
+					omp_continuum::unfold(|| {
+						if !(string.get(i).is_some_and(|c| C_ISSPACE_CHARS.contains(c))) {
+							return Some(());
+						}
 						i += 1;
-					}
-					continue;
+						None
+					});
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				// '#' starting an argument comments out the rest.
-				b'#' if sep => return Ok(args),
+				b'#' if sep => return Ok(std::ops::ControlFlow::Break(true)),
 				b'\\' if !(sq && !matches!(string.get(i + 1), Some(b'\\' | b'\''))) => {
 					i += 1;
 					let Some(&escaped) = string.get(i) else {
@@ -727,13 +751,13 @@ impl Run<'_> {
 						b'_' if !dq => {
 							i += 1;
 							sep = true;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						b'_' => b' ',
 						b'c' if dq => {
 							return Err(self.die("'\\c' must not appear in double-quoted -S string"));
 						},
-						b'c' => return Ok(args),
+						b'c' => return Ok(std::ops::ControlFlow::Break(true)),
 						b'f' => b'\x0c',
 						b'n' => b'\n',
 						b'r' => b'\r',
@@ -765,12 +789,16 @@ impl Run<'_> {
 					}
 					// Past "${", the name, and "}".
 					i += name.len() + 3;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				},
 				_ => {},
 			}
 			start_arg(&mut args, &mut sep).push(newc);
 			i += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if commented {
+			return Ok(args);
 		}
 		if dq || sq {
 			return Err(self.die("no terminating quote in -S string"));
@@ -812,7 +840,7 @@ impl Run<'_> {
 	/// Merges `--env0-from` entries into `env`: an assignment replaces the
 	/// first entry of its name, anything else is appended.
 	fn merge_env_file(&mut self, env: &mut Vec<Vec<u8>>, file: &[u8]) -> Result<(), Exit> {
-		for entry in self.read_env_file(file)? {
+		IntoIterator::into_iter(self.read_env_file(file)?).for_each(|entry| {
 			if entry.contains(&b'=') {
 				self.debug_quoted("setting:   ", &entry);
 				set_entry(env, entry);
@@ -820,7 +848,7 @@ impl Run<'_> {
 				self.debug_quoted("adding:    ", &entry);
 				env.push(entry);
 			}
-		}
+		});
 		Ok(())
 	}
 
@@ -855,25 +883,25 @@ impl Run<'_> {
 	/// overrides an earlier one for the same signal.
 	fn parse_signal_options(&mut self, matches: &ArgMatches) -> Result<Signals, Exit> {
 		let mut occurrences: Vec<(usize, SignalOption, Option<Vec<u8>>)> = Vec::new();
-		for (id, option) in [
+		IntoIterator::into_iter([
 			(options::DEFAULT_SIGNAL, SignalOption::Default),
 			(options::IGNORE_SIGNAL, SignalOption::Ignore),
 			(options::BLOCK_SIGNAL, SignalOption::Block),
-		] {
+		]).for_each(|(id, option)| {
 			let (Some(indices), Some(values)) =
 				(matches.indices_of(id), matches.get_many::<OsString>(id))
 			else {
-				continue;
+				return;
 			};
-			for (index, value) in indices.zip(values) {
+			IntoIterator::into_iter(indices.zip(values)).for_each(|(index, value)| {
 				let value = (value != ALL_SIGNALS).then(|| os_bytes_lossy(value).into_owned());
 				occurrences.push((index, option, value));
-			}
-		}
+			});
+		});
 		occurrences.sort_by_key(|&(index, ..)| index);
 
 		let mut signals = Signals::new();
-		for (_, option, value) in occurrences {
+		IntoIterator::into_iter(occurrences).try_for_each(|(_, option, value)| -> Result<(), Exit> {
 			let value = value.as_deref();
 			match option {
 				SignalOption::Default => {
@@ -883,7 +911,8 @@ impl Run<'_> {
 				SignalOption::Ignore => self.parse_signal_action(&mut signals, value, false)?,
 				SignalOption::Block => self.parse_block_signal(&mut signals, value, true)?,
 			}
-		}
+			Ok(())
+		})?;
 		Ok(signals)
 	}
 
@@ -903,17 +932,17 @@ impl Run<'_> {
 			signals.modes[1..].fill(mode);
 			return Ok(());
 		};
-		for operand in arg
+		arg
 			.split(|&byte| byte == b',')
-			.filter(|operand| !operand.is_empty())
-		{
+			.filter(|operand| !operand.is_empty()).try_for_each(|operand| -> Result<(), Exit> {
 			let signum = self.operand2sig(operand)?;
 			signals.modes[signum] = if set_default {
 				Mode::Default
 			} else {
 				Mode::Ignore
 			};
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -930,9 +959,9 @@ impl Run<'_> {
 				} else {
 					(&mut signals.unblock, &mut signals.block)
 				};
-				for (signum, member) in filled.iter_mut().enumerate() {
+				filled.iter_mut().enumerate().for_each(|(signum, member)| {
 					*member = signum != 0 && !sig::is_internal(signum);
-				}
+				});
 				emptied.fill(false);
 			},
 			Some(_) if !signals.mask_changed => {
@@ -945,17 +974,16 @@ impl Run<'_> {
 		let Some(arg) = arg else {
 			return Ok(());
 		};
-		for operand in arg
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(arg
 			.split(|&byte| byte == b',')
-			.filter(|operand| !operand.is_empty())
-		{
+			.filter(|operand| !operand.is_empty()), |operand| -> Result<std::ops::ControlFlow<_>, Exit> {
 			let signum = self.operand2sig(operand)?;
 			if sig::is_internal(signum) {
 				// `sigaddset` refuses the C library's own signals.
 				if block {
-					return Err(self.die(&format!("failed to block signal {signum}: Invalid argument")));
+					return Ok(std::ops::ControlFlow::Break(Err(self.die(&format!("failed to block signal {signum}: Invalid argument")))));
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let (added, removed) = if block {
 				(&mut signals.block, &mut signals.unblock)
@@ -964,6 +992,9 @@ impl Run<'_> {
 			};
 			added[signum] = true;
 			removed[signum] = false;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Ok(())
 	}
@@ -979,10 +1010,10 @@ impl Run<'_> {
 	/// Applies `--default-signal`/`--ignore-signal` to what the command will
 	/// inherit; see the module documentation.
 	fn reset_signal_handlers(&mut self, signals: &mut Signals) -> Result<(), Exit> {
-		for signum in 1..signals.modes.len() {
+		if let std::ops::ControlFlow::Break(value) = (1..signals.modes.len()).try_for_each(|signum| {
 			let mode = signals.modes[signum];
 			if mode == Mode::Unchanged {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let ignore_errors = matches!(mode, Mode::DefaultNoErr | Mode::IgnoreNoErr);
 			let to_default = matches!(mode, Mode::Default | Mode::DefaultNoErr);
@@ -1000,7 +1031,7 @@ impl Run<'_> {
 				&& !ignore_errors
 			{
 				let message = format!("failed to {step} signal action for signal {signum}: {error}");
-				return Err(self.die(&message));
+				return std::ops::ControlFlow::Break(Err(self.die(&message)));
 			}
 			if self.debug {
 				let message = format!(
@@ -1015,6 +1046,9 @@ impl Run<'_> {
 				);
 				self.vmsg(&message);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -1023,20 +1057,20 @@ impl Run<'_> {
 	/// mask, which starts empty and cannot gain a blockable signal.
 	fn set_signal_mask(&mut self, signals: &Signals) -> Result<(), Exit> {
 		let mut blocks = false;
-		for signum in 1..signals.block.len() {
+		(1..signals.block.len()).for_each(|signum| {
 			let action = if signals.block[signum] {
 				blocks |= !sig::is_unblockable(signum);
 				"BLOCK"
 			} else if signals.unblock[signum] {
 				"UNBLOCK"
 			} else {
-				continue;
+				return;
 			};
 			if self.debug {
 				let message = format!("signal {} ({signum}) mask set to {action}\n", sig::name(signum));
 				self.vmsg(&message);
 			}
-		}
+		});
 		if blocks {
 			return Err(self.die("failed to set signal process mask: Operation not supported"));
 		}
@@ -1046,15 +1080,15 @@ impl Run<'_> {
 	/// Lists, on stderr, the signals the command will have ignored (it has
 	/// none blocked).
 	fn list_signal_handling(&mut self, signals: &Signals) {
-		for signum in 1..signals.ignored.len() {
+		(1..signals.ignored.len()).for_each(|signum| {
 			let Ok(inherited) = sig::inherited_ignore(signum) else {
-				continue;
+				return;
 			};
 			if signals.ignored[signum].unwrap_or(inherited) {
 				let line = format!("{:<10} ({signum:>2}): IGNORE\n", sig::name(signum));
 				let _ = self.host.stderr.write_all(line.as_bytes());
 			}
-		}
+		});
 	}
 
 	// Diagnostics.
@@ -1101,53 +1135,48 @@ fn environment_changes(
 	cleared: bool,
 ) -> ShellCommand {
 	let mut wanted: Vec<(&[u8], &[u8])> = Vec::with_capacity(env.len());
-	for entry in env {
+	env.iter().for_each(|entry| {
 		let Some(name) = entry_name(entry) else {
-			continue;
+			return;
 		};
 		if wanted.iter().all(|&(seen, _)| seen != name) {
 			wanted.push((name, &entry[name.len() + 1..]));
 		}
-	}
+	});
 	if cleared {
 		command = command.env_clear();
-		for (name, value) in wanted {
-			command = command.env(os_string(name), os_string(value));
-		}
+		command = wanted
+			.into_iter()
+			.fold(command, |command, (name, value)| command.env(os_string(name), os_string(value)));
 		return command;
 	}
 	let kept: HashSet<&[u8]> = wanted.iter().map(|&(name, _)| name).collect();
-	for (name, _) in initial {
-		if !kept.contains(name.as_bytes()) {
-			command = command.env_remove(name.as_str());
-		}
-	}
+	command = initial
+		.iter()
+		.filter(|(name, _)| !kept.contains(name.as_bytes()))
+		.fold(command, |command, (name, _)| command.env_remove(name.as_str()));
 	let initial: HashMap<&[u8], &[u8]> = initial
 		.iter()
 		.map(|(name, value)| (name.as_bytes(), value.as_bytes()))
 		.collect();
-	for (name, value) in wanted {
-		if initial.get(name) != Some(&value) {
-			command = command.env(os_string(name), os_string(value));
-		}
-	}
+	command = wanted
+		.into_iter()
+		.filter(|&(name, value)| initial.get(name) != Some(&value))
+		.fold(command, |command, (name, value)| command.env(os_string(name), os_string(value)));
 	command
 }
 
 /// Pins `PWD` and `OLDPWD` to their values in `env` (or their absence).
-fn keep_directory_variables(mut command: ShellCommand, env: &[Vec<u8>]) -> ShellCommand {
-	for name in ["PWD", "OLDPWD"] {
+fn keep_directory_variables(command: ShellCommand, env: &[Vec<u8>]) -> ShellCommand {
+	["PWD", "OLDPWD"].into_iter().fold(command, |command, name| {
 		match env
 			.iter()
 			.find(|entry| entry_name(entry) == Some(name.as_bytes()))
 		{
-			Some(entry) => {
-				command = command.env(name, os_string(&entry[name.len() + 1..]));
-			},
-			None => command = command.env_remove(name),
+			Some(entry) => command.env(name, os_string(&entry[name.len() + 1..])),
+			None => command.env_remove(name),
 		}
-	}
-	command
+	})
 }
 
 /// `NAME=VALUE` as an environment entry.

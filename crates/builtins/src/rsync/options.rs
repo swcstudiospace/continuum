@@ -947,15 +947,18 @@ impl<'e> Parser<'e> {
 				self.o.iconv_opt = Some(v.into());
 			}
 		}
-		loop {
+		match omp_continuum::unfold(|| {
 			match self.scan(argv, table::LONG_OPTIONS, false) {
-				Ok(()) => break,
-				Err(Stop::Restart) => continue,
-				Err(Stop::Err(e)) => return Err(e),
-				Err(Stop::Done(p)) => return Ok(p),
-				Err(Stop::Daemon) => return self.daemon_mode(argv),
+				Ok(()) => Some(std::ops::ControlFlow::Continue(())),
+				Err(Stop::Restart) => None,
+				Err(Stop::Err(e)) => Some(std::ops::ControlFlow::Break(Err(e))),
+				Err(Stop::Done(p)) => Some(std::ops::ControlFlow::Break(Ok(p))),
+				Err(Stop::Daemon) => Some(std::ops::ControlFlow::Break(self.daemon_mode(argv))),
 			}
-		}
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
 		match self.finish(argv.len(), orig_protect_args) {
 			Ok(()) => Ok(Parsed::Run(Box::new(std::mem::take(&mut self.o)))),
 			Err(Stop::Err(e)) => Err(e),
@@ -995,7 +998,10 @@ impl<'e> Parser<'e> {
 		let posix = self.getenv("POSIXLY_CORRECT").is_some() || self.getenv("POSIX_ME_HARDER").is_some();
 		let mut rest = false;
 		let mut i = 0;
-		while i < argv.len() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
+			if i >= argv.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let elem = &argv[i];
 			let arg_bytes = os_bytes_lossy(elem);
 			let arg: &[u8] = &arg_bytes;
@@ -1003,11 +1009,11 @@ impl<'e> Parser<'e> {
 			if rest || arg.first() != Some(&b'-') || arg == b"-" {
 				self.operands.push(elem.clone());
 				rest |= posix;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if arg == b"--" {
 				rest = true;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if let Some(body) = arg.strip_prefix(b"--") {
 				let (name, inline) = match body.iter().position(|&c| c == b'=') {
@@ -1033,11 +1039,14 @@ impl<'e> Parser<'e> {
 					}
 				};
 				(spec.act)(self, val)?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			// A bundle of short options.
 			let mut j = 1;
-			while j < arg.len() {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
+				if j >= arg.len() {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let c = arg[j];
 				j += 1;
 				let Some(spec) = table.iter().find(|s| s.short != 0 && s.short == c) else {
@@ -1048,7 +1057,7 @@ impl<'e> Parser<'e> {
 						return Err(self.popt_error(arg, "option does not take an argument", daemon));
 					}
 					(spec.act)(self, Val::None)?;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let val = if j < arg.len() {
 					let start = if arg[j] == b'=' { j + 1 } else { j };
@@ -1062,10 +1071,10 @@ impl<'e> Parser<'e> {
 					self.value(spec.kind, &next, &next, daemon)?
 				};
 				(spec.act)(self, val)?;
-				break;
-			}
-		}
-		Ok(())
+				Ok(std::ops::ControlFlow::Break(()))
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	fn value(&self, kind: Kind, v: &[u8], bad: &[u8], daemon: bool) -> Result<Val, Stop> {
@@ -1592,9 +1601,13 @@ impl<'e> Parser<'e> {
 			self.o.make_backups = true;
 			let dir_bytes = os_bytes_lossy(&dir).into_owned();
 			let mut bytes: &[u8] = &dir_bytes;
-			while bytes.starts_with(b"./") {
+			omp_continuum::unfold(|| {
+				if !(bytes.starts_with(b"./")) {
+					return Some(());
+				}
 				bytes = &bytes[2..];
-			}
+				None
+			});
 			if bytes == b"." {
 				bytes = b"";
 			}
@@ -1720,9 +1733,13 @@ fn popt_int(v: &[u8]) -> Result<i32, &'static str> {
 	const BAD: &str = "invalid numeric value";
 	const RANGE: &str = "number too large or too small";
 	let mut i = 0;
-	while i < v.len() && matches!(v[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+	omp_continuum::unfold(|| {
+		if !(i < v.len() && matches!(v[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = match v.get(i) {
 		Some(b'-') => {
 			i += 1;
@@ -1753,11 +1770,14 @@ fn popt_int(v: &[u8]) -> Result<i32, &'static str> {
 		return Err(BAD);
 	}
 	let mut acc: i128 = 0;
-	for &c in &v[start..] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&v[start..]).try_for_each(|&c| {
 		acc = acc * i128::from(radix) + i128::from(char::from(c).to_digit(radix).unwrap_or(0));
 		if acc > i128::from(i64::MAX) + 1 {
-			return Err(RANGE);
+			return std::ops::ControlFlow::Break(Err(RANGE));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let n = if neg { -acc } else { acc };
 	i32::try_from(n).map_err(|_| RANGE)
@@ -1771,15 +1791,23 @@ fn c_strtod(v: &[u8]) -> f64 {
 		i += 1;
 	}
 	let int_start = i;
-	while v.get(i).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(v.get(i).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let mut end = i;
 	if v.get(i) == Some(&b'.') {
 		let mut k = i + 1;
-		while v.get(k).is_some_and(u8::is_ascii_digit) {
+		omp_continuum::unfold(|| {
+			if !(v.get(k).is_some_and(u8::is_ascii_digit)) {
+				return Some(());
+			}
 			k += 1;
-		}
+			None
+		});
 		if k > i + 1 || i > int_start {
 			end = k;
 		}
@@ -1793,9 +1821,13 @@ fn c_strtod(v: &[u8]) -> f64 {
 			k += 1;
 		}
 		let exp_digits = k;
-		while v.get(k).is_some_and(u8::is_ascii_digit) {
+		omp_continuum::unfold(|| {
+			if !(v.get(k).is_some_and(u8::is_ascii_digit)) {
+				return Some(());
+			}
 			k += 1;
-		}
+			None
+		});
 		if k > exp_digits {
 			end = k;
 		}
@@ -1823,14 +1855,22 @@ fn parse_size_arg(arg: &[u8], def_suf: u8, opt: &str, min: i64, max: i64, unlimi
 	let too_large = || fail("too large", Some(("max", max)));
 
 	let mut p = 0;
-	while arg.get(p).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(arg.get(p).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		p += 1;
-	}
+		None
+	});
 	if arg.get(p) == Some(&b'.') {
 		p += 1;
-		while arg.get(p).is_some_and(u8::is_ascii_digit) {
+		omp_continuum::unfold(|| {
+			if !(arg.get(p).is_some_and(u8::is_ascii_digit)) {
+				return Some(());
+			}
 			p += 1;
-		}
+			None
+		});
 	}
 	let suffix = match arg.get(p) {
 		Some(&c) if c != b'+' && c != b'-' => {
@@ -1861,11 +1901,14 @@ fn parse_size_arg(arg: &[u8], def_suf: u8, opt: &str, min: i64, max: i64, unlimi
 		Some(_) => return Err(fail("invalid", None)),
 	};
 	let mut unit: i64 = 1;
-	for _ in 0..reps {
+	if let std::ops::ControlFlow::Break(()) = (0..reps).try_for_each(|_| {
 		if unit > size_max / mult {
-			return Err(too_large());
+			return std::ops::ControlFlow::Break(());
 		}
 		unit *= mult;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return Err(too_large());
 	}
 	let dsize = c_strtod(arg);
 	if !dsize.is_finite() || dsize < 0.0 || dsize > size_max as f64 / unit as f64 || (max < 0 && dsize >= size_max as f64 / unit as f64) {
@@ -1953,59 +1996,67 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 		}
 		_ => 1,
 	};
-	loop {
+	match omp_continuum::unfold(|| {
 		if !arg.get(p).is_some_and(u8::is_ascii_digit) {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		let mut n: i64 = 0;
-		while let Some(d) = arg.get(p).filter(|c| c.is_ascii_digit()) {
+		omp_continuum::unfold(|| match arg.get(p).filter(|c| c.is_ascii_digit()) {
+			Some(d) => {
 			n = n.saturating_mul(10).saturating_add(i64::from(d - b'0'));
 			p += 1;
+			None
 		}
+			_ => Some(()),
+		});
 		let next = arg.get(p).copied();
 		if next == Some(b':') {
 			in_date = 0;
 		}
 		if in_date > 0 {
 			if year != -1 {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			year = mon;
 			mon = mday;
 			mday = n;
 			match next {
-				None => break,
+				None => return Some(std::ops::ControlFlow::Continue(())),
 				Some(b'T' | b't') => {
 					if p + 1 == arg.len() {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					in_date = -1;
 				}
 				Some(b'-' | b'/') => {}
-				Some(_) => return None,
+				Some(_) => return Some(std::ops::ControlFlow::Break(None)),
 			}
 			p += 1;
-			continue;
+			return None;
 		}
 		if hour != -1 {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		hour = min;
 		min = n;
 		match next {
 			None => {
 				if in_date < 0 {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			Some(b':') => {
 				in_date = 0;
 				p += 1;
 			}
-			Some(_) => return None,
+			Some(_) => return Some(std::ops::ControlFlow::Break(None)),
 		}
-	}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 
 	let mut in_date = 0;
 	let today_year = i64::from(today.year);
@@ -2013,9 +2064,13 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 		year = today_year;
 		in_date = 1;
 	} else if year < 100 {
-		while year < today_year {
+		omp_continuum::unfold(|| {
+			if !(year < today_year) {
+				return Some(());
+			}
 			year += 100;
-		}
+			None
+		});
 	} else {
 		year -= 1900;
 	}
@@ -2048,10 +2103,13 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 	let mut old_mday = t.mday;
 	let mut val = mktime(&mut t, tz)?;
 	let mut guard = 0;
-	while in_date != 0 && (val <= now || t.mday < old_mday) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(in_date != 0 && (val <= now || t.mday < old_mday)) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		guard += 1;
 		if guard > 10_000 {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		match in_date {
 			3 => {
@@ -2072,7 +2130,7 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 			_ => {
 				if t.mday < old_mday {
 					if t.mon != 2 || old_mday != 29 {
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
 					t.mon = 1;
 					t.mday = 29;
@@ -2084,18 +2142,25 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 			Some(v) => val = v,
 			None => {
 				if in_date != 3 || t.mday <= 28 {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 				t.mday = 1;
 				old_mday = 1;
 				in_date = 2;
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	if step != 0 {
-		while val <= now {
+		omp_continuum::unfold(|| {
+			if !(val <= now) {
+				return Some(());
+			}
 			val += step;
-		}
+			None
+		});
 	}
 	Some(val)
 }
@@ -2107,30 +2172,48 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 	const LOG_FMT_SIZE: usize = 32;
 	let mut p = 0;
-	while let Some(off) = format[p..].iter().position(|&c| c == b'%') {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match format[p..].iter().position(|&c| c == b'%') {
+		Some(off) => {
 		p += off + 1;
-		while format.get(p) == Some(&b'\'') {
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			p += 1;
-		}
+			None
+		});
 		let mut width = 1;
 		if format.get(p) == Some(&b'-') {
 			p += 1;
 			width += 1;
 		}
-		while format.get(p).is_some_and(u8::is_ascii_digit) && width < LOG_FMT_SIZE - 8 {
+		omp_continuum::unfold(|| {
+			if !(format.get(p).is_some_and(u8::is_ascii_digit) && width < LOG_FMT_SIZE - 8) {
+				return Some(());
+			}
 			p += 1;
 			width += 1;
-		}
-		while format.get(p) == Some(&b'\'') {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(format.get(p) == Some(&b'\'')) {
+				return Some(());
+			}
 			p += 1;
-		}
-		let Some(&c) = format.get(p) else { break };
+			None
+		});
+		let Some(&c) = format.get(p) else { return Some(std::ops::ControlFlow::Continue(())) };
 		if c == esc {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		if c == b'%' {
 			p += 1;
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -2167,11 +2250,11 @@ fn check_for_hostspec(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 	let mut host_start = 0;
 	let mut host_len: Option<usize> = None;
 	let mut i = 0;
-	loop {
+	return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let c = *s.get(i)?;
 		if c == b':' || c == b'/' {
 			if c == b'/' {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			let len = host_len.unwrap_or(i - host_start);
 			let mut path = &s[i + 1..];
@@ -2180,30 +2263,35 @@ fn check_for_hostspec(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 			}
 			let mut host = s[..user_len].to_vec();
 			host.extend_from_slice(&s[host_start..host_start + len]);
-			return Some((host, path));
+			return Some(std::ops::ControlFlow::Break(Some((host, path))));
 		}
 		if c == b'@' {
 			user_len = i + 1;
 			host_start = i + 1;
 		} else if c == b'[' {
 			if i != host_start {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			host_start += 1;
 			let mut k = i;
-			while k < s.len() && s[k] != b']' && s[k] != b'/' {
+			omp_continuum::unfold(|| {
+				if !(k < s.len() && s[k] != b']' && s[k] != b'/') {
+					return Some(());
+				}
 				k += 1;
-			}
+				None
+			});
 			let len = k - host_start;
 			let next = s.get(k + 1).copied();
 			if s.get(k) != Some(&b']') || next.is_some_and(|n| n != b'/' && n != b':') || len == 0 {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			host_len = Some(len);
 			i = k;
 		}
 		i += 1;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 // ---------------------------------------------------------------------------
@@ -2270,9 +2358,9 @@ pub(crate) fn server_args_split(opts: &Options, remote_is_sender: bool) -> (Vec<
 	if o.protect_args > 0 {
 		s.push(b's');
 	}
-	for _ in 0..o.verbose.min(9) {
+	(0..o.verbose.min(9)).for_each(|_| {
 		s.push(b'v');
-	}
+	});
 	if o.quiet != 0 && o.msgs2stderr != 0 {
 		s.push(b'q');
 	}
@@ -2598,10 +2686,10 @@ pub(crate) fn server_args_split(opts: &Options, remote_is_sender: bool) -> (Vec<
 		if o.do_fsync {
 			args.push(b"--fsync".to_vec());
 		}
-		for dir in &o.basis_dirs {
+		IntoIterator::into_iter(&o.basis_dirs).for_each(|dir| {
 			args.push(alt_dest_opt(o.alt_dest_type).as_bytes().to_vec());
 			args.push(safe("", &os_bytes_lossy(dir)));
-		}
+		});
 	}
 	if let Some(info) = o.levels.server_info_arg(o.am_server, am_sender) {
 		args.push(info.into_bytes());
@@ -2657,9 +2745,9 @@ pub(crate) fn server_args_split(opts: &Options, remote_is_sender: bool) -> (Vec<
 	if o.mkpath_dest_arg && am_sender {
 		args.push(b"--mkpath".to_vec());
 	}
-	for opt in &o.remote_options {
+	IntoIterator::into_iter(&o.remote_options).for_each(|opt| {
 		args.push(safe_arg(o, am_sender, SafeOpt::SplitWhenOld, &os_bytes_lossy(opt)));
-	}
+	});
 	(args.into_iter().map(vec_os_lossy).collect(), cut)
 }
 

@@ -169,22 +169,22 @@ fn open_socket_out(
 
 	let mut failures: Vec<(usize, io::Error)> = Vec::new();
 	let mut connected = None;
-	for (index, addr) in addrs.iter().enumerate() {
-		let Ok(socket) = sock::Socket::new(addr) else { continue };
+	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(addrs.iter().enumerate(), |(index, addr)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		let Ok(socket) = sock::Socket::new(addr) else { return Ok(std::ops::ControlFlow::Continue(())) };
 		if let Some(bind) = cfg.bind_address
 			&& !bind_local(&socket, addr, bind, logger)
 		{
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let deadline = cfg.connect_timeout.map(|t| Instant::now() + t);
 		set_socket_options(&socket, cfg.sockopts, logger);
 		match connect_polled(&socket, addr, deadline, cancel) {
 			Ok(()) => {}
-			Err(Abort::Timeout) => return Err(RsyncError::bare(RERR_CONTIMEOUT).at("socket.c", 437)),
-			Err(Abort::Cancelled) => return Err(RsyncError::cancelled()),
+			Err(Abort::Timeout) => return Ok(std::ops::ControlFlow::Break(Some(Err(RsyncError::bare(RERR_CONTIMEOUT).at("socket.c", 437))))),
+			Err(Abort::Cancelled) => return Ok(std::ops::ControlFlow::Break(Some(Err(RsyncError::cancelled())))),
 			Err(Abort::Failed(err)) => {
 				failures.push((index, err));
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		let stream = socket.into_stream().map_err(|_| socket_failure())?;
@@ -195,8 +195,8 @@ fn open_socket_out(
 		if let Some(proxy) = &proxy {
 			match establish_proxy(&mut *reader, &mut *writer, cfg.host, cfg.port, proxy, logger) {
 				Ok(true) => {}
-				Ok(false) => continue,
-				Err(err) => return Err(err),
+				Ok(false) => return Ok(std::ops::ControlFlow::Continue(())),
+				Err(err) => return Ok(std::ops::ControlFlow::Break(Some(Err(err)))),
 			}
 		}
 		if debug >= 2 {
@@ -204,14 +204,16 @@ fn open_socket_out(
 			logger.rprintf(LogCode::Info, line.as_bytes());
 		}
 		connected = Some(Connection { reader, writer, probe: Some(probe), child: None, ctl });
-		break;
+		return Ok(std::ops::ControlFlow::Break(None));
+	})? {
+		return value;
 	}
 
 	if connected.is_none() || debug >= 2 {
-		for (index, err) in &failures {
+		IntoIterator::into_iter(&failures).for_each(|(index, err)| {
 			let text = format!("failed to connect to {host} ({})", sock::numeric_host(&addrs[*index]));
 			logger.rsyserr(LogCode::Error, err, text.as_bytes());
-		}
+		});
 	}
 	connected.ok_or_else(socket_failure)
 }
@@ -244,29 +246,30 @@ fn connect_polled(
 		Ok(false) => {}
 		Err(err) => return Err(Abort::Failed(err)),
 	}
-	loop {
+	return omp_continuum::unfold(|| {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(Abort::Cancelled);
+			return Some(Err(Abort::Cancelled));
 		}
 		let mut wait = Duration::from_millis(100);
 		if let Some(at) = deadline {
 			let now = Instant::now();
 			if now >= at {
-				return Err(Abort::Timeout);
+				return Some(Err(Abort::Timeout));
 			}
 			wait = wait.min(at - now);
 		}
 		match socket.wait_writable(wait) {
 			Ok(false) => {}
 			Ok(true) => {
-				return match socket.take_error() {
+				return Some(match socket.take_error() {
 					Ok(None) => Ok(()),
 					Ok(Some(err)) | Err(err) => Err(Abort::Failed(err)),
-				};
+				});
 			}
-			Err(err) => return Err(Abort::Failed(err)),
+			Err(err) => return Some(Err(Abort::Failed(err))),
 		}
-	}
+		None
+	});
 }
 
 /// How a `--sockopts` name is applied.
@@ -323,11 +326,11 @@ fn parse_sockopts(spec: &str) -> Vec<SockOpt<'_>> {
 /// Applies `--sockopts`; problems are reported and skipped, as upstream does.
 fn set_socket_options(socket: &sock::Socket, spec: Option<&str>, logger: &Logger) {
 	let Some(spec) = spec else { return };
-	for opt in parse_sockopts(spec) {
+	IntoIterator::into_iter(parse_sockopts(spec)).for_each(|opt| {
 		let Some((level, name, kind)) = socket_option(opt.name) else {
 			let line = format!("Unknown socket option {}\n", opt.name);
 			logger.rprintf(LogCode::Error, line.as_bytes());
-			continue;
+			return;
 		};
 		let value = match kind {
 			OptKind::Value => opt.value,
@@ -343,7 +346,7 @@ fn set_socket_options(socket: &sock::Socket, spec: Option<&str>, logger: &Logger
 			let text = format!("failed to set socket option {}", opt.name);
 			logger.rsyserr(LogCode::Error, &err, text.as_bytes());
 		}
-	}
+	});
 }
 
 /// C `atoi`: optional leading whitespace and sign, then digits; anything
@@ -356,9 +359,9 @@ fn c_atoi(s: &str) -> i32 {
 		_ => (false, s),
 	};
 	let mut value: i64 = 0;
-	for b in digits.bytes().take_while(u8::is_ascii_digit) {
+	IntoIterator::into_iter(digits.bytes().take_while(u8::is_ascii_digit)).for_each(|b| {
 		value = value.saturating_mul(10).saturating_add(i64::from(b - b'0'));
-	}
+	});
 	(if negative { value.saturating_neg() } else { value }) as i32
 }
 
@@ -404,21 +407,21 @@ enum ProxyLine {
 /// consumed.
 fn read_proxy_line(reader: &mut dyn Read) -> Result<ProxyLine, RsyncError> {
 	let mut line = Vec::new();
-	while line.len() < PROXY_BUF_SIZE - 1 {
+	omp_continuum::unfold(|| {
+		if line.len() >= PROXY_BUF_SIZE - 1 {
+			return Some(Ok(ProxyLine::TooLong));
+		}
 		let mut byte = [0u8; 1];
 		match reader.read(&mut byte) {
 			Ok(1) => {
 				line.push(byte[0]);
-				if byte[0] == b'\n' {
-					return Ok(ProxyLine::Line(line));
-				}
+				(byte[0] == b'\n').then(|| Ok(ProxyLine::Line(std::mem::take(&mut line))))
 			}
-			Ok(_) => return Ok(ProxyLine::Failed(io::Error::from_raw_os_error(0))),
-			Err(err) if is_cancel(&err) => return Err(RsyncError::cancelled()),
-			Err(err) => return Ok(ProxyLine::Failed(err)),
+			Ok(_) => Some(Ok(ProxyLine::Failed(io::Error::from_raw_os_error(0)))),
+			Err(err) if is_cancel(&err) => Some(Err(RsyncError::cancelled())),
+			Err(err) => Some(Ok(ProxyLine::Failed(err))),
 		}
-	}
-	Ok(ProxyLine::TooLong)
+	})
 }
 
 fn is_cancel(err: &io::Error) -> bool {
@@ -467,20 +470,21 @@ fn establish_proxy(
 	if !proxy_status_ok(status) {
 		return error(format!("bad response from proxy -- {}", String::from_utf8_lossy(status)));
 	}
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		match read_proxy_line(reader)? {
 			ProxyLine::Line(line) => {
 				if line == b"\n" || line == b"\r\n" {
-					return Ok(true);
+					return Ok(std::ops::ControlFlow::Break(Ok(true)));
 				}
 			}
-			ProxyLine::TooLong => return error("proxy response header line too long".to_owned()),
+			ProxyLine::TooLong => return Ok(std::ops::ControlFlow::Break(error("proxy response header line too long".to_owned()))),
 			ProxyLine::Failed(err) => {
 				logger.rsyserr(LogCode::Error, &err, b"failed to read from proxy");
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(Ok(false)));
 			}
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 /// `HTTP/<version> 2…`.
@@ -514,7 +518,8 @@ fn posix_quote(s: &str) -> String {
 fn expand_connect_prog(prog: &str, host: &str) -> String {
 	let mut out = String::with_capacity(prog.len() + host.len());
 	let mut chars = prog.chars().peekable();
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		if c == '%'
 			&& let Some(expansion) = chars.next_if_map(|next| match next {
 				'%' => Ok("%"),
@@ -523,10 +528,13 @@ fn expand_connect_prog(prog: &str, host: &str) -> String {
 			})
 		{
 			out.push_str(expansion);
-			continue;
+			return None;
 		}
 		out.push(c);
+		None
 	}
+		_ => Some(()),
+	});
 	out
 }
 
@@ -620,20 +628,24 @@ fn socketpair_tcp(
 	let connector = TcpStream::connect(target)?;
 	listener.set_nonblocking(true)?;
 	let deadline = Instant::now() + SOCKETPAIR_ACCEPT_TIMEOUT;
-	let accepted = loop {
+	let accepted = match omp_continuum::unfold(|| {
 		match listener.accept() {
-			Ok((stream, _)) => break stream,
+			Ok((stream, _)) => return Some(std::ops::ControlFlow::Continue(stream)),
 			Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {
 				if cancel.load(Ordering::Relaxed) {
-					return Err(RsyncError::cancelled_io());
+					return Some(std::ops::ControlFlow::Break(Err(RsyncError::cancelled_io())));
 				}
 				if Instant::now() >= deadline {
-					return Err(io::Error::from(io::ErrorKind::TimedOut));
+					return Some(std::ops::ControlFlow::Break(Err(io::Error::from(io::ErrorKind::TimedOut))));
 				}
 				std::thread::sleep(Duration::from_millis(10));
 			}
-			Err(err) => return Err(err),
+			Err(err) => return Some(std::ops::ControlFlow::Break(Err(err))),
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	};
 	accepted.set_nonblocking(false)?;
 	let peer = accepted.peer_addr()?;

@@ -188,16 +188,18 @@ fn operate(
 			let lines2 = read_lines(&mut input2, file2, cancel)?;
 			let set1: HashSet<&[u8]> = lines1.iter().map(|line| key(line)).collect();
 			let set2: HashSet<&[u8]> = lines2.iter().map(|line| key(line)).collect();
-			for line in &lines1 {
+			IntoIterator::into_iter(&lines1).try_for_each(|line| -> Result<(), Error> {
 				if !set2.contains(key(line)) {
 					write_line(out, line)?;
 				}
-			}
-			for line in &lines2 {
+				Ok(())
+			})?;
+			IntoIterator::into_iter(&lines2).try_for_each(|line| -> Result<(), Error> {
 				if !set1.contains(key(line)) {
 					write_line(out, line)?;
 				}
-			}
+				Ok(())
+			})?;
 		},
 	}
 	out.flush().map_err(|err| Error::Msg(err.to_string()))?;
@@ -222,19 +224,20 @@ fn each_line(
 	mut f: impl FnMut(&[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
 	let mut line = Vec::new();
-	loop {
+	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Error> {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(Error::Cancelled);
+			return Ok(std::ops::ControlFlow::Break(Err(Error::Cancelled)));
 		}
 		line.clear();
 		let n = reader
 			.read_until(b'\n', &mut line)
 			.map_err(|err| input_failure(name, &err))?;
 		if n == 0 {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		f(&line)?;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 fn read_lines(

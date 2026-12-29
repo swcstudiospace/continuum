@@ -39,11 +39,14 @@ impl Utility for Printenv {
 				.map(|(name, value)| (name.to_owned(), value.to_owned()))
 				.collect::<Vec<_>>();
 			environment.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-			for (name, value) in environment {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(environment).try_for_each(|(name, value)| {
 				if let Err(error) = write!(host.stdout, "{name}={value}{separator}") {
 					host.error(error, 1);
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			if let Err(error) = host.stdout.flush() {
 				host.error(error, 1);
@@ -53,25 +56,28 @@ impl Utility for Printenv {
 		}
 
 		let mut error_found = false;
-		for env_var in variables {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(variables).try_for_each(|env_var| {
 			// We silently ignore a=b as a variable, but still report failure in
 			// the exit status.
 			if env_var.contains('=') {
 				error_found = true;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if let Some(value) = host.var(env_var).map(str::to_owned) {
 				if let Err(error) = write!(host.stdout, "{value}{separator}") {
 					host.error(error, 1);
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				}
 				if let Err(error) = host.stdout.flush() {
 					host.error(error, 1);
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				}
 			} else {
 				error_found = true;
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		i32::from(error_found)

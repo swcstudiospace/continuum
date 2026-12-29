@@ -280,9 +280,13 @@ fn c_str(s: &[u8]) -> &[u8] {
 }
 
 fn eat_tab(s: &[u8], mut i: usize) -> usize {
-	while i < s.len() && is_space(s[i]) {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && is_space(s[i])) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	i
 }
 
@@ -305,10 +309,14 @@ fn strtoull(s: &[u8]) -> (u64, usize) {
 	}
 	let start = i;
 	let mut value = 0u64;
-	while let Some(digit) = (at(s, i) as char).to_digit(base as u32) {
+	omp_continuum::unfold(|| match (at(s, i) as char).to_digit(base as u32) {
+		Some(digit) => {
 		value = value.wrapping_mul(base).wrapping_add(u64::from(digit));
 		i += 1;
+		None
 	}
+		_ => Some(()),
+	});
 	if i == start {
 		return (0, 0);
 	}
@@ -324,9 +332,13 @@ fn strtod(s: &[u8]) -> (f64, usize) {
 	}
 	let digits = |i: &mut usize| {
 		let from = *i;
-		while at(s, *i).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(at(s, *i).is_ascii_digit()) {
+				return Some(());
+			}
 			*i += 1;
-		}
+			None
+		});
 		*i > from
 	};
 	let mut any = digits(&mut i);
@@ -370,17 +382,20 @@ fn getstr(s: &[u8]) -> (Cow<'_, [u8]>, usize) {
 	}
 	let mut out = Vec::with_capacity(end);
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if !(i < s.len()) {
+			return Some(());
+		}
 		let c = s[i];
 		if is_space(c) {
-			break;
+			return Some(());
 		}
 		i += 1;
 		if c != b'\\' {
 			out.push(c);
-			continue;
+			return None;
 		}
-		let Some(&escaped) = s.get(i) else { break };
+		let Some(&escaped) = s.get(i) else { return Some(()) };
 		i += 1;
 		match escaped {
 			b'a' => out.push(0x07),
@@ -392,15 +407,16 @@ fn getstr(s: &[u8]) -> (Cow<'_, [u8]>, usize) {
 			b'v' => out.push(0x0b),
 			b'0'..=b'7' => {
 				let mut value = u32::from(escaped - b'0');
-				for _ in 0..2 {
+				let _ = (0..2).try_for_each(|_| {
 					match at(s, i) {
 						digit @ b'0'..=b'7' => {
 							value = (value << 3) | u32::from(digit - b'0');
 							i += 1;
 						},
-						_ => break,
+						_ => return std::ops::ControlFlow::Break(()),
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				out.push(value as u8);
 			},
 			b'x' => {
@@ -417,7 +433,8 @@ fn getstr(s: &[u8]) -> (Cow<'_, [u8]>, usize) {
 			},
 			other => out.push(other),
 		}
-	}
+		None
+	});
 	(Cow::Owned(out), i)
 }
 
@@ -504,9 +521,13 @@ fn parse_guid(s: &[u8]) -> Option<[u8; 16]> {
 fn parse_line(line: &[u8]) -> Option<Magic<'_>> {
 	let l = line;
 	let mut i = 0;
-	while at(l, i) == b'>' {
+	omp_continuum::unfold(|| {
+		if !(at(l, i) == b'>') {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let cont_level = u16::try_from(i).ok()?;
 	let mut flag = 0u8;
 	if at(l, i) == b'&' {
@@ -665,14 +686,18 @@ fn parse_line(line: &[u8]) -> Option<Magic<'_>> {
 				return None;
 			}
 			if kind == Kind::Indirect {
-				loop {
+				match omp_continuum::unfold(|| {
 					i += 1;
 					match at(l, i) {
-						c if is_space(c) => break,
+						c if is_space(c) => return Some(std::ops::ControlFlow::Continue(())),
 						b'r' => str_flags |= INDIRECT_RELATIVE,
-						_ => return None,
+						_ => return Some(std::ops::ControlFlow::Break(None)),
 					}
-				}
+					None
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(value) => return value,
+				};
 			} else {
 				i = parse_string_modifier(l, i, kind, &mut str_range, &mut str_flags)?;
 			}
@@ -778,11 +803,11 @@ fn parse_string_modifier(l: &[u8], mut i: usize, kind: Kind, range: &mut u32, fl
 		*flags = (*flags & !PSTRING_LEN) | length;
 		Some(())
 	};
-	loop {
+	return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		i += 1;
 		let c = at(l, i);
 		if is_space(c) {
-			return Some(i);
+			return Some(std::ops::ControlFlow::Break(Some(i)));
 		}
 		match c {
 			b'0'..=b'9' => {
@@ -805,23 +830,24 @@ fn parse_string_modifier(l: &[u8], mut i: usize, kind: Kind, range: &mut u32, fl
 			b'L' => set_length(flags, PSTRING_4_BE)?,
 			b'l' => {
 				if !matches!(kind, Kind::PStr | Kind::Regex) {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 				*flags = (*flags & !PSTRING_LEN) | PSTRING_4_LE;
 			},
 			b'J' => {
 				if kind != Kind::PStr {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 				*flags |= PSTRING_LENGTH_INCLUDES_ITSELF;
 			},
-			_ => return None,
+			_ => return Some(std::ops::ControlFlow::Break(None)),
 		}
 		// Several `/` may separate modifiers.
 		if at(l, i + 1) == b'/' && !is_space(at(l, i + 2)) {
 			i += 1;
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 }
 
 const fn pstring_length_size(flags: u32) -> Option<usize> {
@@ -837,7 +863,10 @@ const fn pstring_length_size(flags: u32) -> Option<usize> {
 fn nonmagic(pattern: &[u8]) -> usize {
 	let mut count = 0;
 	let mut i = 0;
-	while i < pattern.len() {
+	omp_continuum::unfold(|| {
+		if !(i < pattern.len()) {
+			return Some(());
+		}
 		match pattern[i] {
 			b'\\' => {
 				if i + 1 < pattern.len() {
@@ -847,23 +876,32 @@ fn nonmagic(pattern: &[u8]) -> usize {
 			},
 			b'?' | b'*' | b'.' | b'+' | b'^' | b'$' => {},
 			b'[' => {
-				while i < pattern.len() && pattern[i] != b']' {
+				omp_continuum::unfold(|| {
+					if !(i < pattern.len() && pattern[i] != b']') {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				// The closing bracket is the expression's one character.
 				if i < pattern.len() {
 					count += 1;
 				}
 			},
 			b'{' => {
-				while i < pattern.len() && pattern[i] != b'}' {
+				omp_continuum::unfold(|| {
+					if !(i < pattern.len() && pattern[i] != b'}') {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 			},
 			_ => count += 1,
 		}
 		i += 1;
-	}
+		None
+	});
 	count.max(1)
 }
 
@@ -995,14 +1033,14 @@ impl<'a> Db<'a> {
 				entries.push(Entry { strength: strength(top), range, rank });
 			}
 		};
-		for (index, source) in sources.iter().enumerate() {
+		sources.iter().enumerate().for_each(|(index, source)| {
 			let mut ordinal = 0;
-			for line in source.split(|&c| c == b'\n') {
+			source.split(|&c| c == b'\n').for_each(|line| {
 				if line.is_empty() || line[0] == b'#' {
-					continue;
+					return;
 				}
 				if let Some(bang) = line.strip_prefix(b"!:") {
-					let Some((start, _)) = current else { continue };
+					let Some((start, _)) = current else { return };
 					let last = magics.len() - 1;
 					if let Some(rest) = bang.strip_prefix(b"mime") {
 						if magics[last].mime.is_empty() && !magics[last].desc.is_empty() {
@@ -1029,14 +1067,14 @@ impl<'a> Db<'a> {
 							}
 						}
 					}
-					continue;
+					return;
 				}
 				let top_level = line[0] != b'>';
 				if top_level && let Some(open) = current.take() {
 					close(&mut magics, &mut entries, &mut names, open);
 				}
 				if !top_level && current.is_none() {
-					continue;
+					return;
 				}
 				let parsed = parse_line(line);
 				if top_level {
@@ -1053,11 +1091,11 @@ impl<'a> Db<'a> {
 					None if top_level => current = None,
 					None => {},
 				}
-			}
+			});
 			if let Some(open) = current.take() {
 				close(&mut magics, &mut entries, &mut names, open);
 			}
-		}
+		});
 		// The sort is stable: equally ranked ties keep source order.
 		entries.sort_by(|a, b| b.strength.cmp(&a.strength).then(a.rank.cmp(&b.rank)));
 		Self { magics, order: entries.into_iter().map(|entry| entry.range).collect(), names }
@@ -1074,7 +1112,7 @@ fn sections(text: &'static [u8]) -> Vec<(&'static [u8], &'static [u8])> {
 	let mut found = Vec::new();
 	let mut open: Option<(&'static [u8], usize)> = None;
 	let mut position = 0;
-	for line in text.split_inclusive(|&c| c == b'\n') {
+	text.split_inclusive(|&c| c == b'\n').for_each(|line| {
 		if let Some(name) = line.strip_prefix(MARK) {
 			if let Some((name, start)) = open.take() {
 				found.push((name, &text[start..position]));
@@ -1082,7 +1120,7 @@ fn sections(text: &'static [u8]) -> Vec<(&'static [u8], &'static [u8])> {
 			open = Some((name.trim_ascii_end(), position + line.len()));
 		}
 		position += line.len();
-	}
+	});
 	if let Some((name, start)) = open {
 		found.push((name, &text[start..]));
 	}
@@ -1300,23 +1338,27 @@ fn strncmp(a: &[u8], b: &[u8], len: usize, maxlen: usize, flags: u32) -> u64 {
 	let diff = |b: u8, a: u8| (i64::from(b) - i64::from(a)) as u64;
 	let mut v = 0u64;
 	if flags == 0 {
-		for i in 0..len {
+		let _ = (0..len).try_for_each(|i| {
 			v = diff(at(b, i), at(a, i));
 			if v != 0 {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		return v;
 	}
 	let whitespace = flags & (STRING_COMPACT_WHITESPACE | STRING_COMPACT_OPTIONAL_WHITESPACE) != 0;
 	let end = if whitespace { maxlen } else { len };
 	let (mut ai, mut bi) = (0usize, 0usize);
 	let mut left = len;
-	while left > 0 {
+	omp_continuum::unfold(|| {
+		if !(left > 0) {
+			return Some(());
+		}
 		left -= 1;
 		if bi >= end {
 			v = 1;
-			break;
+			return Some(());
 		}
 		let (ca, cb) = (at(a, ai), at(b, bi));
 		if flags & STRING_IGNORE_LOWERCASE != 0 && ca.is_ascii_lowercase() {
@@ -1324,42 +1366,51 @@ fn strncmp(a: &[u8], b: &[u8], len: usize, maxlen: usize, flags: u32) -> u64 {
 			ai += 1;
 			bi += 1;
 			if v != 0 {
-				break;
+				return Some(());
 			}
 		} else if flags & STRING_IGNORE_UPPERCASE != 0 && ca.is_ascii_uppercase() {
 			v = diff(cb.to_ascii_uppercase(), ca);
 			ai += 1;
 			bi += 1;
 			if v != 0 {
-				break;
+				return Some(());
 			}
 		} else if flags & STRING_COMPACT_WHITESPACE != 0 && is_space(ca) {
 			ai += 1;
 			if is_space(cb) {
 				bi += 1;
 				if !is_space(at(a, ai)) {
-					while bi < end && is_space(at(b, bi)) {
+					omp_continuum::unfold(|| {
+						if !(bi < end && is_space(at(b, bi))) {
+							return Some(());
+						}
 						bi += 1;
-					}
+						None
+					});
 				}
 			} else {
 				v = 1;
-				break;
+				return Some(());
 			}
 		} else if flags & STRING_COMPACT_OPTIONAL_WHITESPACE != 0 && is_space(ca) {
 			ai += 1;
-			while bi < end && is_space(at(b, bi)) {
+			omp_continuum::unfold(|| {
+				if !(bi < end && is_space(at(b, bi))) {
+					return Some(());
+				}
 				bi += 1;
-			}
+				None
+			});
 		} else {
 			v = diff(cb, ca);
 			ai += 1;
 			bi += 1;
 			if v != 0 {
-				break;
+				return Some(());
 			}
 		}
-	}
+		None
+	});
 	if left == 0 && v == 0 && flags & STRING_FULL_WORD != 0 {
 		let next = at(b, bi);
 		if next != 0 && !is_space(next) {
@@ -1384,14 +1435,17 @@ fn translate_ere(pattern: &[u8]) -> String {
 	// Whether a repetition operator has something to repeat.
 	let mut atom = false;
 	let mut i = 0;
-	while i < p.len() {
+	omp_continuum::unfold(|| {
+		if !(i < p.len()) {
+			return Some(());
+		}
 		let c = p[i];
 		i += 1;
 		match c {
 			b'\\' => {
 				let Some(&escaped) = p.get(i) else {
 					out.push_str("\\\\");
-					break;
+					return Some(());
 				};
 				i += 1;
 				match escaped {
@@ -1411,7 +1465,10 @@ fn translate_ere(pattern: &[u8]) -> String {
 					i += 1;
 				}
 				let first = i;
-				while i < p.len() && (p[i] != b']' || i == first) {
+				omp_continuum::unfold(|| {
+					if !(i < p.len() && (p[i] != b']' || i == first)) {
+						return Some(());
+					}
 					if p[i] == b'[' && matches!(at(p, i + 1), b':' | b'.' | b'=') {
 						let kind = p[i + 1];
 						let close = (i + 2..p.len().saturating_sub(1)).find(|&j| p[j] == kind && p[j + 1] == b']');
@@ -1419,12 +1476,12 @@ fn translate_ere(pattern: &[u8]) -> String {
 							if kind == b':' {
 								out.push_str(&String::from_utf8_lossy(&p[i..close + 2]));
 							} else {
-								for &member in &p[i + 2..close] {
+								IntoIterator::into_iter(&p[i + 2..close]).for_each(|&member| {
 									push_literal(&mut out, member);
-								}
+								});
 							}
 							i = close + 2;
-							continue;
+							return None;
 						}
 					}
 					// A `-` between two members is a range; elsewhere it is
@@ -1435,7 +1492,8 @@ fn translate_ere(pattern: &[u8]) -> String {
 						push_literal(&mut out, p[i]);
 					}
 					i += 1;
-				}
+					None
+				});
 				if negated {
 					out.push_str("\\n");
 				}
@@ -1445,15 +1503,23 @@ fn translate_ere(pattern: &[u8]) -> String {
 			},
 			b'{' => {
 				let mut j = i;
-				while at(p, j).is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(at(p, j).is_ascii_digit()) {
+						return Some(());
+					}
 					j += 1;
-				}
+					None
+				});
 				let has_min = j > i;
 				if at(p, j) == b',' {
 					j += 1;
-					while at(p, j).is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(at(p, j).is_ascii_digit()) {
+							return Some(());
+						}
 						j += 1;
-					}
+						None
+					});
 				}
 				if atom && has_min && at(p, j) == b'}' {
 					out.push_str(&String::from_utf8_lossy(&p[i - 1..=j]));
@@ -1484,7 +1550,8 @@ fn translate_ere(pattern: &[u8]) -> String {
 				atom = true;
 			},
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -1531,28 +1598,37 @@ struct Spec {
 fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 	let mut spec = Spec::default();
 	let mut i = 0;
-	loop {
+	omp_continuum::unfold(|| {
 		match at(f, i) {
 			b'-' => spec.left = true,
 			b'+' => spec.plus = true,
 			b' ' => spec.space = true,
 			b'#' => spec.alt = true,
 			b'0' => spec.zero = true,
-			_ => break,
+			_ => return Some(()),
 		}
 		i += 1;
-	}
-	while at(f, i).is_ascii_digit() {
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(at(f, i).is_ascii_digit()) {
+			return Some(());
+		}
 		spec.width = spec.width * 10 + usize::from(f[i] - b'0');
 		i += 1;
-	}
+		None
+	});
 	if at(f, i) == b'.' {
 		i += 1;
 		let mut precision = 0;
-		while at(f, i).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(at(f, i).is_ascii_digit()) {
+				return Some(());
+			}
 			precision = precision * 10 + usize::from(f[i] - b'0');
 			i += 1;
-		}
+			None
+		});
 		spec.precision = Some(precision);
 	}
 	match at(f, i) {
@@ -1587,13 +1663,14 @@ fn parse_spec(f: &[u8]) -> Option<(Spec, usize)> {
 fn format_fits(desc: &[u8], arg: &Arg) -> bool {
 	let mut conversions = 0;
 	let mut i = 0;
-	while let Some(found) = memchr::memchr(b'%', &desc[i..]) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
+		Some(found) => {
 		i += found + 1;
 		if at(desc, i) == b'%' {
 			i += 1;
-			continue;
+			return None;
 		}
-		let Some((spec, len)) = parse_spec(&desc[i..]) else { return false };
+		let Some((spec, len)) = parse_spec(&desc[i..]) else { return Some(std::ops::ControlFlow::Break(false)) };
 		i += len;
 		conversions += 1;
 		let fits = match (arg, spec.conv) {
@@ -1604,8 +1681,13 @@ fn format_fits(desc: &[u8], arg: &Arg) -> bool {
 			_ => false,
 		};
 		if !fits || conversions > 1 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -1734,24 +1816,27 @@ fn printf(out: &mut Vec<u8>, desc: &[u8], arg: &Arg) {
 	};
 	let desc = if format_fits(desc, arg) { desc } else { default };
 	let mut i = 0;
-	while i < desc.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < desc.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let Some(found) = memchr::memchr(b'%', &desc[i..]) else {
 			out.extend_from_slice(&desc[i..]);
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		};
 		out.extend_from_slice(&desc[i..i + found]);
 		i += found + 1;
 		if at(desc, i) == b'%' {
 			out.push(b'%');
 			i += 1;
-			continue;
+			return None;
 		}
-		let Some((spec, len)) = parse_spec(&desc[i..]) else { break };
+		let Some((spec, len)) = parse_spec(&desc[i..]) else { return Some(std::ops::ControlFlow::Continue(())) };
 		i += len;
 		match (arg, spec.conv) {
 			(Arg::Int { value, .. }, b'c') => {
 				if *value as u8 == 0 {
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				pad(out, &spec, &[*value as u8], false, 0);
 			},
@@ -1775,21 +1860,34 @@ fn printf(out: &mut Vec<u8>, desc: &[u8], arg: &Arg) {
 				pad(out, &spec, text.as_bytes(), true, sign_len);
 			},
 		}
+		None
+	}) {
+		return value;
 	}
 }
 
 /// `check_fmt`: whether `desc` holds a `%…s` conversion.
 fn has_string_conversion(desc: &[u8]) -> bool {
 	let mut i = 0;
-	while let Some(found) = memchr::memchr(b'%', &desc[i..]) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &desc[i..]) {
+		Some(found) => {
 		i += found + 1;
 		let mut j = i;
-		while matches!(at(desc, j), b'-' | b'.' | b'0'..=b'9') {
+		omp_continuum::unfold(|| {
+			if !(matches!(at(desc, j), b'-' | b'.' | b'0'..=b'9')) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 		if at(desc, j) == b's' {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -1801,7 +1899,8 @@ fn varexpand(text: &[u8], mode: u32) -> Cow<'_, [u8]> {
 	}
 	let mut out = Vec::with_capacity(text.len());
 	let mut rest = text;
-	while let Some(found) = memchr::memmem::find(rest, b"${") {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memmem::find(rest, b"${") {
+		Some(found) => {
 		out.extend_from_slice(&rest[..found]);
 		let body = &rest[found + 2..];
 		let expanded = (|| {
@@ -1815,10 +1914,15 @@ fn varexpand(text: &[u8], mode: u32) -> Cow<'_, [u8]> {
 		})();
 		let Some((chosen, used)) = expanded else {
 			// A malformed expansion leaves the description as written.
-			return Cow::Borrowed(text);
+			return Some(std::ops::ControlFlow::Break(Cow::Borrowed(text)));
 		};
 		out.extend_from_slice(chosen);
 		rest = &body[used..];
+		None
+	}
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	out.extend_from_slice(rest);
 	Cow::Owned(out)
@@ -1852,13 +1956,13 @@ fn printable(text: &[u8], raw: bool) -> Cow<'_, [u8]> {
 		return Cow::Borrowed(text);
 	}
 	let mut out = Vec::with_capacity(text.len() + 8);
-	for &c in text {
+	IntoIterator::into_iter(text).for_each(|&c| {
 		if (0x20..0x7f).contains(&c) {
 			out.push(c);
 		} else {
 			out.extend_from_slice(&[b'\\', b'0' + (c >> 6), b'0' + ((c >> 3) & 7), b'0' + (c & 7)]);
 		}
-	}
+	});
 	Cow::Owned(out)
 }
 
@@ -1926,25 +2030,25 @@ impl<'m, 'a> Matcher<'m, 'a> {
 			List::All => &db.order,
 			List::One(range) => std::slice::from_ref(*range),
 		};
-		'entries: for range in ranges {
+		let flow = omp_continuum::try_each(ranges, |range| -> std::ops::ControlFlow<i32> {
 			let entry = db.entry(range);
-			let mut m = &entry[0];
+			let m = &entry[0];
 			if m.kind != Kind::Name {
 				const FILTER: u32 = STRING_BINTEST | STRING_TEXTTEST;
 				let wrong_text = m.kind.is_string()
 					&& ((text && m.str_flags & FILTER == STRING_BINTEST)
 						|| (!text && m.str_flags & FILTER == STRING_TEXTTEST));
 				if wrong_text || m.flag & mode != mode {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			}
 			let mut cont_level = 0usize;
 			let mut bb: &'d [u8] = &[];
 			if !self.set_offset(m, &mut bb, b, o, cont_level) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let flush = match self.get(m, b, bb, o, cont_level, mode, text, flip, shared, returnval, found_match) {
-				-1 => return -1,
+				-1 => return std::ops::ControlFlow::Break(-1),
 				0 => m.reln != b'!',
 				_ => {
 					if m.kind == Kind::Indirect {
@@ -1955,14 +2059,14 @@ impl<'m, 'a> Matcher<'m, 'a> {
 				},
 			};
 			if flush {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if self.annotate(m, firstline) {
 				*found_match = true;
 				shared.need_separator = true;
 				shared.printed_something = true;
 				*returnval = 1;
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			}
 			if !m.desc.is_empty() {
 				*found_match = true;
@@ -1974,35 +2078,35 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					self.print(m, bb);
 				}
 			}
-			let Some(off) = self.offset_after(m, bb.len()) else { continue };
+			let Some(off) = self.offset_after(m, bb.len()) else { return std::ops::ControlFlow::Continue(()) };
 			self.levels[cont_level].off = off;
 			cont_level += 1;
 			self.check_mem(cont_level);
 
-			for next in &entry[1..] {
-				m = next;
+			let continuations = omp_continuum::try_each(&entry[1..], |next| -> std::ops::ControlFlow<Option<i32>> {
+				let m = next;
 				let level = usize::from(m.cont_level);
 				if cont_level < level {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				if cont_level > level {
 					// The end of the deeper level's continuations.
 					cont_level = level;
 				}
 				if !self.set_offset(m, &mut bb, b, o, cont_level) {
-					continue 'entries;
+					return std::ops::ControlFlow::Break(None);
 				}
 				if m.flag & OFFADD != 0 {
 					if cont_level == 0 {
-						return 0;
+						return std::ops::ControlFlow::Break(Some(0));
 					}
 					self.offset = self.offset.wrapping_add(self.levels[cont_level - 1].off);
 				}
 				let matched = match self.get(m, b, bb, o, cont_level, mode, text, flip, shared, returnval, found_match) {
-					-1 => return -1,
+					-1 => return std::ops::ControlFlow::Break(Some(-1)),
 					0 => {
 						if m.reln != b'!' {
-							continue;
+							return std::ops::ControlFlow::Continue(());
 						}
 						true
 					},
@@ -2015,13 +2119,13 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					},
 				};
 				if !matched {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				if m.kind == Kind::Clear {
 					self.levels[cont_level].got_match = false;
 				} else if self.levels[cont_level].got_match {
 					if m.kind == Kind::Default {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
 				} else {
 					self.levels[cont_level].got_match = true;
@@ -2031,7 +2135,7 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					shared.need_separator = true;
 					shared.printed_something = true;
 					*returnval = 1;
-					return 1;
+					return std::ops::ControlFlow::Break(Some(1));
 				}
 				if !m.desc.is_empty() {
 					*found_match = true;
@@ -2055,18 +2159,28 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					cont_level += 1;
 				}
 				self.check_mem(cont_level);
+				std::ops::ControlFlow::Continue(())
+			});
+			match continuations {
+				std::ops::ControlFlow::Break(Some(status)) => return std::ops::ControlFlow::Break(status),
+				std::ops::ControlFlow::Break(None) => return std::ops::ControlFlow::Continue(()),
+				std::ops::ControlFlow::Continue(()) => {},
 			}
 			if shared.printed_something {
 				firstline = false;
 			}
 			if *found_match {
 				if !self.limits.keep_going {
-					return *returnval;
+					return std::ops::ControlFlow::Break(*returnval);
 				}
 				// So the next match prints a separator.
 				shared.printed_something = false;
 				firstline = false;
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(status) = flow {
+			return status;
 		}
 		*returnval
 	}
@@ -2132,10 +2246,13 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					let mut last = end;
 					let mut lines = line_count;
 					let mut at_byte = offset;
-					while lines > 0 && at_byte < end {
+					omp_continuum::unfold(|| {
+						if !(lines > 0 && at_byte < end) {
+							return Some(());
+						}
 						let found = memchr::memchr(b'\n', &s[at_byte..end])
 							.or_else(|| memchr::memchr(b'\r', &s[at_byte..end]));
-						let Some(found) = found else { break };
+						let Some(found) = found else { return Some(()) };
 						let mut line_end = at_byte + found;
 						if line_end + 1 < end && s[line_end] == b'\r' && s[line_end + 1] == b'\n' {
 							line_end += 1;
@@ -2146,7 +2263,8 @@ impl<'m, 'a> Matcher<'m, 'a> {
 						last = line_end;
 						lines -= 1;
 						at_byte = line_end + 1;
-					}
+						None
+					});
 					if lines > 0 {
 						last = end;
 					}
@@ -2158,7 +2276,10 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					let big = m.endian == Endian::Big;
 					let mut src = offset + usize::from(big);
 					let mut dst = 0;
-					while src < nbytes && dst < MAX_STRING - 1 {
+					omp_continuum::unfold(|| {
+						if !(src < nbytes && dst < MAX_STRING - 1) {
+							return Some(());
+						}
 						let mut c = s[src];
 						if c == 0 {
 							let other = if big { s[src - 1] != 0 } else { src + 1 < nbytes && s[src + 1] != 0 };
@@ -2169,7 +2290,8 @@ impl<'m, 'a> Matcher<'m, 'a> {
 						self.val[dst] = c;
 						src += 2;
 						dst += 1;
-					}
+						None
+					});
 					return;
 				},
 				_ => {},
@@ -2486,19 +2608,23 @@ impl<'m, 'a> Matcher<'m, 'a> {
 					}
 				} else {
 					let mut index = 0usize;
-					while m.str_range == 0 || index < m.str_range as usize {
+					omp_continuum::unfold(|| {
+						if !(m.str_range == 0 || index < m.str_range as usize) {
+							return Some(());
+						}
 						if slen + index > region.len() {
 							mismatch = 1;
-							break;
+							return Some(());
 						}
 						mismatch = strncmp(pattern, &region[index..], slen, region.len() - index, m.str_flags);
 						if mismatch == 0 {
 							self.search.offset += index;
 							self.search.rm_len = region.len() - index;
-							break;
+							return Some(());
 						}
 						index += 1;
-					}
+						None
+					});
 				}
 				v = mismatch;
 			},

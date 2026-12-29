@@ -253,13 +253,16 @@ impl<'a> Walk<'a> {
 	/// Walks `parts` as directories. A non-directory before the last part
 	/// reports `ELOOP`, like upstream's resolver.
 	fn walk(&mut self, parts: &[&[u8]]) -> io::Result<()> {
-		for (i, part) in parts.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = parts.iter().enumerate().try_for_each(|(i, part)| {
 			if let Err(error) = self.descend(part) {
 				if i + 1 < parts.len() && error.kind() == io::ErrorKind::NotADirectory {
-					return Err(err::looped());
+					return std::ops::ControlFlow::Break(Err(err::looped()));
 				}
-				return Err(error);
+				return std::ops::ControlFlow::Break(Err(error));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -301,9 +304,10 @@ impl<'a> Walk<'a> {
 			return Err(err::looped());
 		}
 		self.hops -= 1;
-		for el in target.split(|&b| b == b'/').filter(|el| !el.is_empty()) {
+		target.split(|&b| b == b'/').filter(|el| !el.is_empty()).try_for_each(|el| -> io::Result<()> {
 			self.descend(el)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -448,9 +452,10 @@ impl Tree {
 
 	fn build_path<B: AsRef<[u8]>>(&self, resolved: &[B]) -> io::Result<PathBuf> {
 		let mut path = self.inner.root.clone();
-		for el in resolved {
+		IntoIterator::into_iter(resolved).try_for_each(|el| -> io::Result<()> {
 			path = omp_vfs::join_path(&path, Path::new(paths::bytes_os(el.as_ref())?));
-		}
+			Ok(())
+		})?;
 		Ok(path)
 	}
 
@@ -481,13 +486,16 @@ impl Tree {
 	fn path_walk(&self, parts: &[&[u8]]) -> io::Result<Vec<Vec<u8>>> {
 		let mut resolved = Vec::new();
 		let mut hops = MAX_SYMLINKS;
-		for (i, part) in parts.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = parts.iter().enumerate().try_for_each(|(i, part)| {
 			if let Err(error) = self.path_descend(part, &mut resolved, &mut hops) {
 				if i + 1 < parts.len() && error.kind() == io::ErrorKind::NotADirectory {
-					return Err(err::looped());
+					return std::ops::ControlFlow::Break(Err(err::looped()));
 				}
-				return Err(error);
+				return std::ops::ControlFlow::Break(Err(error));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(resolved)
 	}
@@ -525,9 +533,10 @@ impl Tree {
 			return Err(err::looped());
 		}
 		*hops -= 1;
-		for el in elements(target) {
+		IntoIterator::into_iter(elements(target)).try_for_each(|el| -> io::Result<()> {
 			self.path_descend(el, resolved, hops)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -666,7 +675,7 @@ impl Tree {
 		#[cfg(unix)]
 		if let Some(root) = self.native_root() {
 			let parent = self.native_dir(root, dir)?;
-			for _ in 0..TEMP_TRIES {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
 				random_suffix(&mut template[suffix_at..]);
 				let name = sys::cstr(&template)?;
 				let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
@@ -674,17 +683,20 @@ impl Tree {
 					Ok(fd) => {
 						let _ = sys::fchmod(fd.as_fd(), perms);
 						let file = omp_vfs::File::from(std::fs::File::from(fd));
-						return Ok((dir.join(paths::bytes_os(&template)?), file));
+						return Ok(std::ops::ControlFlow::Break(Ok((dir.join(paths::bytes_os(&template)?), file))));
 					},
 					Err(error) if error.raw_os_error() == Some(libc::EEXIST) => {},
-					Err(error) => return Err(error),
+					Err(error) => return Ok(std::ops::ControlFlow::Break(Err(error))),
 				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				return value;
 			}
 			return Err(err::exists());
 		}
 
 		let parent = self.dir_path_of(dir)?;
-		for _ in 0..TEMP_TRIES {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..TEMP_TRIES, |_| -> io::Result<std::ops::ControlFlow<_>> {
 			random_suffix(&mut template[suffix_at..]);
 			let leaf = paths::bytes_os(&template)?;
 			let mut options = OpenOptions::new();
@@ -692,11 +704,14 @@ impl Tree {
 			match self.inner.fs.open_with(omp_vfs::join_path(&parent, Path::new(leaf)), &options) {
 				Ok(file) => {
 					let _ = file.set_permissions(Permissions::from_mode(perms));
-					return Ok((dir.join(leaf), file));
+					return Ok(std::ops::ControlFlow::Break(Ok((dir.join(leaf), file))));
 				},
 				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
-				Err(error) => return Err(error),
+				Err(error) => return Ok(std::ops::ControlFlow::Break(Err(error))),
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Err(err::exists())
 	}
@@ -723,15 +738,18 @@ impl Tree {
 		let dir_len = if dir_bytes.is_empty() { 0 } else { dir_bytes.len() + 1 };
 		let template = temp_template(paths::os_bytes(name)?, dir_len, dotted)?;
 		let base = &template[..template.len() - TMPNAME_SUFFIX.len()];
-		for counter in limit - MAX_UNIQUE_LOOP..limit {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(limit - MAX_UNIQUE_LOOP..limit, |counter| -> io::Result<std::ops::ControlFlow<_>> {
 			let mut suffix = format!(".{counter}").into_bytes();
 			suffix.truncate(TMPNAME_SUFFIX.len());
 			let mut candidate = base.to_vec();
 			candidate.extend_from_slice(&suffix);
 			let rel = dir.join(paths::bytes_os(&candidate)?);
 			if self.stat(&rel).is_err() {
-				return Ok(rel);
+				return Ok(std::ops::ControlFlow::Break(Ok(rel)));
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			return value;
 		}
 		Err(err::exists())
 	}
@@ -757,12 +775,20 @@ impl Tree {
 	/// non-directory at the deepest level fails with `EEXIST`, as upstream.
 	pub(crate) fn make_path_count(&self, rel: &Path, mode: u32, drop_name: bool) -> io::Result<usize> {
 		let mut bytes = paths::os_bytes(rel.as_os_str())?;
-		while bytes.first().is_some_and(|&b| is_separator(b)) {
+		omp_continuum::unfold(|| {
+			if !(bytes.first().is_some_and(|&b| is_separator(b))) {
+				return Some(());
+			}
 			bytes = &bytes[1..];
-		}
-		while bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1]) {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1])) {
+				return Some(());
+			}
 			bytes = &bytes[2..];
-		}
+			None
+		});
 		if drop_name {
 			match bytes.iter().rposition(|&b| is_separator(b)) {
 				None | Some(0) => return Ok(0),
@@ -780,33 +806,38 @@ impl Tree {
 
 		let mut created = 0;
 		let mut existing = ends.len();
-		loop {
+		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let path = prefix(existing - 1)?;
 			match self.mkdir(&path, mode) {
 				Ok(()) => {
 					created = 1;
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				},
 				Err(error) if error.kind() == io::ErrorKind::NotFound => {
 					existing -= 1;
 					if existing == 0 {
-						break;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
 				},
 				Err(error) => {
 					if error.kind() != io::ErrorKind::AlreadyExists
 						|| self.stat(&path).is_ok_and(|meta| !meta.is_dir())
 					{
-						return Err(error);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(error))));
 					}
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				},
 			}
-		}
-		for k in existing..ends.len() {
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
+		};
+		(existing..ends.len()).try_for_each(|k| -> io::Result<()> {
 			self.mkdir(&prefix(k)?, mode)?;
 			created += 1;
-		}
+			Ok(())
+		})?;
 		Ok(created)
 	}
 
@@ -1319,9 +1350,13 @@ pub(crate) fn temp_template(name: &[u8], dir_len: usize, dotted: bool) -> io::Re
 		out.extend_from_slice(&f[..added]);
 		let mut end = out.len();
 		if f.get(added).is_some_and(|&b| b & 0x80 != 0) {
-			while end > 0 && out[end - 1] & 0x80 != 0 {
+			omp_continuum::unfold(|| {
+				if !(end > 0 && out[end - 1] & 0x80 != 0) {
+					return Some(());
+				}
 				end -= 1;
-			}
+				None
+			});
 		}
 		if end > 0 && out[end - 1] == b'.' {
 			end -= 1;
@@ -1344,10 +1379,10 @@ fn random_suffix(buf: &mut [u8]) {
 	hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
 	hasher.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
 	let mut value = hasher.finish();
-	for slot in buf {
+	IntoIterator::into_iter(buf).for_each(|slot| {
 		*slot = LETTERS[(value % LETTERS.len() as u64) as usize];
 		value /= LETTERS.len() as u64;
-	}
+	});
 }
 
 #[cfg(test)]

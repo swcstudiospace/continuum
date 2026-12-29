@@ -501,9 +501,13 @@ impl Filters {
 	/// `curr_dir`). Anchored per-directory rules and `/`-modifier rules match against it.
 	pub(crate) fn set_curr_dir(&mut self, dir: &[u8]) {
 		let mut d = dir.to_vec();
-		while d.len() > 1 && d.last() == Some(&b'/') {
+		omp_continuum::unfold(|| {
+			if !(d.len() > 1 && d.last() == Some(&b'/')) {
+				return Some(());
+			}
 			d.pop();
-		}
+			None
+		});
 		if d.first() != Some(&b'/') {
 			d.insert(0, b'/');
 		}
@@ -579,11 +583,15 @@ impl Filters {
 		read: &dyn Fn(&[u8]) -> io::Result<Option<Vec<u8>>>,
 	) -> Result<(), RsyncError> {
 		let keep = if dir.is_some() { depth } else { 0 };
-		while self.depth_marks.len() > keep {
+		omp_continuum::unfold(|| {
+			if !(self.depth_marks.len() > keep) {
+				return Some(());
+			}
 			if let Some(Some(mark)) = self.depth_marks.pop() {
 				self.pop_local(mark);
 			}
-		}
+			None
+		});
 		let Some(dir) = dir else {
 			return Ok(());
 		};
@@ -637,34 +645,35 @@ impl Filters {
 		type RuleIter<'r> = Box<dyn Iterator<Item = &'r Rule> + 'r>;
 		let first: (RuleIter<'_>, &[u8]) = (Box::new(self.global.visible()), b"");
 		let mut stack = vec![first];
-		loop {
+		return omp_continuum::unfold(|| {
 			let (next, list_type) = match stack.last_mut() {
 				Some((iter, list_type)) => (iter.next(), *list_type),
-				None => return None,
+				None => return Some(None),
 			};
 			let Some(rule) = next else {
 				stack.pop();
-				continue;
+				return None;
 			};
 			if ignore_perishable && rule.rflags & FILTRULE_PERISHABLE != 0 {
-				continue;
+				return None;
 			}
 			if rule.rflags & FILTRULE_PERDIR_MERGE != 0 {
 				if let Some(Some(slot)) = rule.slot.map(|j| self.slots.get(j).and_then(Option::as_ref)) {
 					let iter: RuleIter<'_> = Box::new(slot.list.visible());
 					stack.push((iter, slot.debug_type.as_slice()));
 				}
-				continue;
+				return None;
 			}
 			if rule.rflags & FILTRULE_CVS_IGNORE != 0 {
 				let iter: RuleIter<'_> = Box::new(self.cvs.visible());
 				stack.push((iter, GLOBAL_CVS_TYPE));
-				continue;
+				return None;
 			}
 			if rule_matches(rule, name, kind, &self.curr_dir, skip) {
-				return Some(describe_match(rule, list_type));
+				return Some(Some(describe_match(rule, list_type)));
 			}
-		}
+			None
+		});
 	}
 
 	/// Exchange with the peer (send_filter_list / recv_filter_list) per protocol + roles.
@@ -732,10 +741,10 @@ impl Filters {
 		let local = self.cfg.local_server;
 		let am_sender = self.cfg.am_sender;
 		if !local && (am_sender || self.receiver_wants_list()) {
-			loop {
+			match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				let len = r.read_int().map_err(RsyncError::from_stream)?;
 				if len == 0 {
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
 				let len = len as u32 as usize;
 				if len >= BIGPATHBUFLEN {
@@ -743,12 +752,16 @@ impl Filters {
 						"[{}] buffer overflow: recv_rules (file=exclude.c, line=1982)",
 						self.cfg.role.name()
 					);
-					return Err(RsyncError::new(RERR_MALLOC, msg).at("util2.c", 129));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_MALLOC, msg).at("util2.c", 129)))));
 				}
 				let mut line = vec![0u8; len];
 				r.read_exact(&mut line).map_err(RsyncError::from_stream)?;
 				self.parse_str(ListRef::Global, &line, 0, xflags, &rd)?;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
+			};
 		}
 		if self.cfg.cvs_exclude {
 			if local || am_sender || proto.version < 29 {
@@ -874,13 +887,14 @@ impl Filters {
 	) -> Result<(), RsyncError> {
 		let text = until_nul(text);
 		let mut pos = 0;
-		while let Some(tok) = self.parse_rule_tok(text, &mut pos, template, xflags)? {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match self.parse_rule_tok(text, &mut pos, template, xflags)? {
+			Some(tok) => {
 			let mut rflags = tok.rflags;
 			let mut pat = text[tok.start..tok.end].to_vec();
 			if pat.len() >= MAXPATHLEN {
 				let shown = self.rule_text(0, &pat);
 				self.error_msg(&[&b"discarding over-long filter: "[..], &shown, b"\n"].concat());
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if rflags & FILTRULE_CLEAR_LIST != 0 {
 				if self.debug_level() >= 2 {
@@ -895,7 +909,7 @@ impl Filters {
 					self.info(&msg);
 				}
 				self.clear_list(list);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if rflags & FILTRULE_MERGE_FILE != 0 {
 				if pat.is_empty() {
@@ -911,20 +925,23 @@ impl Filters {
 						if let Some(name) = self.parse_merge_name(rflags, &pat, 0) {
 							self.add_rule(list, name, rflags, 0);
 						}
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 				} else {
 					if let Some(name) = self.parse_merge_name(rflags, &pat, 0) {
 						self.parse_file(list, &name, rflags, XFLG_FATAL_ERRORS, rd)?;
 					}
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			self.add_rule(list, pat, rflags, xflags);
 			if rflags & FILTRULE_CVS_IGNORE != 0 && rflags & FILTRULE_MERGE_FILE == 0 {
 				self.load_cvs_excludes(rflags, rd)?;
 			}
+			Ok(std::ops::ControlFlow::Continue(()))
 		}
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		} })?;
 		Ok(())
 	}
 
@@ -937,9 +954,13 @@ impl Filters {
 		xflags: u32,
 	) -> Result<Option<Tok>, RsyncError> {
 		if template & FILTRULE_WORD_SPLIT != 0 {
-			while *pos < s.len() && is_c_space(s[*pos]) {
+			omp_continuum::unfold(|| {
+				if !(*pos < s.len() && is_c_space(s[*pos])) {
+					return Some(());
+				}
 				*pos += 1;
-			}
+				None
+			});
 		}
 		let start = *pos;
 		if start >= s.len() {
@@ -1027,15 +1048,15 @@ impl Filters {
 				_ => return Err(self.syntax_err("Unknown filter rule", rulestr)),
 			}
 			if ch != b'!' {
-				loop {
+				match omp_continuum::unfold(|| {
 					i += 1;
 					let m = at(i);
 					if m == 0 || m == b' ' || m == b'_' {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					if template & FILTRULE_WORD_SPLIT != 0 && is_c_space(m) {
 						i -= 1;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					let merge = rflags & FILTRULE_MERGE_FILE != 0;
 					let valid = match m {
@@ -1112,9 +1133,13 @@ impl Filters {
 						]
 						.concat();
 						let msg = String::from_utf8_lossy_owned(msg);
-						return Err(RsyncError::new(RERR_SYNTAX, msg).at("exclude.c", 1379));
+						return Some(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_SYNTAX, msg).at("exclude.c", 1379))));
 					}
-				}
+					None
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(value) => return value,
+				};
 			}
 			if i < s.len() {
 				i += 1;
@@ -1268,13 +1293,14 @@ impl Filters {
 	/// Releases rules, deactivating the merge files dir-merge rules among them own.
 	fn free_rules(&mut self, rules: Vec<Rule>) {
 		let mut work = rules;
-		while let Some(rule) = work.pop() {
+		omp_continuum::unfold(|| match work.pop() {
+			Some(rule) => {
 			if rule.rflags & FILTRULE_PERDIR_MERGE == 0 {
-				continue;
+				return None;
 			}
-			let Some(index) = rule.slot else { continue };
+			let Some(index) = rule.slot else { return None };
 			let Some(slot) = self.slots.get_mut(index).and_then(Option::take) else {
-				continue;
+				return None;
 			};
 			if self.debug_level() >= 2 {
 				let msg = [
@@ -1288,11 +1314,18 @@ impl Filters {
 				.concat();
 				self.info(&msg);
 			}
-			while matches!(self.slots.last(), Some(None)) {
+			omp_continuum::unfold(|| {
+				if !(matches!(self.slots.last(), Some(None))) {
+					return Some(());
+				}
 				self.slots.pop();
-			}
+				None
+			});
 			work.extend(slot.list.layers.into_iter().flatten());
+			None
 		}
+			_ => Some(()),
+		});
 	}
 
 	/// Resolves a merge-file name: names with a slash (and every name while scanning
@@ -1406,21 +1439,21 @@ impl Filters {
 		let words = template & FILTRULE_WORD_SPLIT != 0;
 		let from0 = self.cfg.from0;
 		let mut pos = 0;
-		loop {
+		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if self.src.line >= 0 {
 				self.src.line += 1;
 			}
 			let mut line = Vec::new();
 			let mut overflow = false;
 			let mut at_eof = false;
-			loop {
+			omp_continuum::unfold(|| {
 				let Some(&ch) = data.get(pos) else {
 					at_eof = true;
-					break;
+					return Some(());
 				};
 				pos += 1;
 				if words && is_c_space(ch) {
-					break;
+					return Some(());
 				}
 				let eol = if from0 { ch == 0 } else { ch == b'\n' || ch == b'\r' };
 				if eol {
@@ -1431,14 +1464,15 @@ impl Filters {
 							Some(_) => {}
 						}
 					}
-					break;
+					return Some(());
 				}
 				if line.len() < BIGPATHBUFLEN - 1 {
 					line.push(ch);
 				} else {
 					overflow = true;
 				}
-			}
+				None
+			});
 			if overflow {
 				let shown = self.rule_text(0, b"");
 				self.error_msg(&[&b"discarding over-long filter: "[..], &shown, b"\n"].concat());
@@ -1450,9 +1484,10 @@ impl Filters {
 				self.parse_str(list, line, template, xflags, rd)?;
 			}
 			if at_eof {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 
 	fn read_via(&self, rd: &Reader<'_>, path: &[u8]) -> io::Result<Vec<u8>> {
@@ -1514,9 +1549,13 @@ impl Filters {
 		if d.len() > 1 && d.ends_with(b"/.") {
 			d.truncate(d.len() - 2);
 		}
-		while d.len() > 1 && d.last() == Some(&b'/') {
+		omp_continuum::unfold(|| {
+			if !(d.len() > 1 && d.last() == Some(&b'/')) {
+				return Some(());
+			}
 			d.pop();
-		}
+			None
+		});
 		if d.len() != 1 {
 			d.push(b'/');
 		}
@@ -1544,10 +1583,13 @@ impl Filters {
 			self.slots.iter().map(|s| s.as_ref().map(|s| s.list.state())).collect();
 		// Merge files read below may activate more slots; those are entered too.
 		let mut i = 0;
-		while i < self.slots.len() {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if !(i < self.slots.len()) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let Some(slot) = self.slots[i].as_mut() else {
 				i += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			slot.list.inherit();
 			if slot.rflags & FILTRULE_NO_INHERIT != 0 {
@@ -1572,7 +1614,7 @@ impl Filters {
 			}
 			let Some(slot) = self.slots.get(i).and_then(Option::as_ref) else {
 				i += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
 			let rflags = slot.rflags;
 			let path = [&self.dirbuf[..], &slot.pattern].concat();
@@ -1589,7 +1631,8 @@ impl Filters {
 				.concat());
 			}
 			i += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(DirMark { saved: Some(saved) })
 	}
 
@@ -1637,12 +1680,15 @@ impl Filters {
 		let mut y = if common < parent.len() { dirbuf.len() } else { common };
 		self.parent_dirscan = true;
 		let mut result = Ok(());
-		while y < dirbuf.len() {
+		omp_continuum::unfold(|| {
+			if !(y < dirbuf.len()) {
+				return Some(());
+			}
 			self.dirbuf = dirbuf[..y].to_vec();
 			let fname = [&dirbuf[..y], &name].concat();
 			result = self.parse_file(ListRef::Slot(index), &fname, rflags, XFLG_ANCHORED2ABS, rd);
 			if result.is_err() {
-				break;
+				return Some(());
 			}
 			let freed = match self.slots.get_mut(index).and_then(Option::as_mut) {
 				Some(slot) => {
@@ -1663,7 +1709,8 @@ impl Filters {
 				Some(p) => y + p + 1,
 				None => dirbuf.len(),
 			};
-		}
+			None
+		});
 		self.parent_dirscan = false;
 		self.dirbuf = dirbuf;
 		result?;
@@ -1689,9 +1736,9 @@ impl Filters {
 			self.info(&msg);
 		}
 		let old_count = mark.saved.as_ref().map_or(0, Vec::len);
-		for i in (0..self.slots.len()).rev() {
+		(0..self.slots.len()).rev().for_each(|i| {
 			let Some(slot) = self.slots.get_mut(i).and_then(Option::as_mut) else {
-				continue;
+				return;
 			};
 			let freed = slot.list.take_local();
 			let leftover = i >= old_count && slot.list.has_visible();
@@ -1721,16 +1768,16 @@ impl Filters {
 				}
 			}
 			self.free_rules(freed);
-		}
+		});
 		let Some(saved) = mark.saved else { return };
-		for (i, state) in saved.into_iter().enumerate() {
-			let Some(state) = state else { continue };
+		saved.into_iter().enumerate().for_each(|(i, state)| {
+			let Some(state) = state else { return };
 			let freed = match self.slots.get_mut(i).and_then(Option::as_mut) {
 				Some(slot) => slot.list.restore(state),
-				None => continue,
+				None => return,
 			};
 			self.free_rules(freed);
-		}
+		});
 	}
 
 	/// Every global rule as `PREFIX PATTERN` text (diagnostic/test view).
@@ -1758,7 +1805,7 @@ fn send_rules(
 	ctx: XferCtx,
 	mut out: Option<&mut Vec<u8>>,
 ) -> Result<(), RsyncError> {
-	for rule in list.visible_mut() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(list.visible_mut()), |rule| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let mut elide = 0;
 		if rule.rflags & FILTRULE_SENDER_SIDE != 0 {
 			elide = if ctx.am_sender { LOCAL_RULE } else { REMOTE_RULE };
@@ -1780,7 +1827,7 @@ fn send_rules(
 		}
 		rule.elide = elide;
 		if elide == LOCAL_RULE {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if rule.rflags & FILTRULE_CVS_IGNORE != 0 && rule.rflags & FILTRULE_MERGE_FILE == 0 {
 			// A sender (or an old peer) gets the CVS list itself; a newer server
@@ -1791,18 +1838,18 @@ fn send_rules(
 				send_rules(cvs, None, ctx, sink)?;
 			}
 			if expand_here {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		let Some(prefix) = rule_prefix(rule.rflags, &rule.pattern, Some(ctx)) else {
 			let msg = "filter rules are too modern for remote rsync.";
-			return Err(RsyncError::new(RERR_PROTOCOL, msg).at("exclude.c", 1926));
+			return Ok(std::ops::ControlFlow::Break(Err(RsyncError::new(RERR_PROTOCOL, msg).at("exclude.c", 1926))));
 		};
-		let Some(w) = out.as_mut() else { continue };
+		let Some(w) = out.as_mut() else { return Ok(std::ops::ControlFlow::Continue(())) };
 		let dir_slash = usize::from(rule.rflags & FILTRULE_DIRECTORY != 0);
 		let total = prefix.len() + rule.pattern.len() + dir_slash;
 		if total == 0 {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// Bounded by MAXPATHLEN-limited patterns plus a short prefix.
 		w.extend_from_slice(&(total as i32).to_le_bytes());
@@ -1811,6 +1858,9 @@ fn send_rules(
 		if dir_slash == 1 {
 			w.push(b'/');
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		return value;
 	}
 	Ok(())
 }
@@ -2042,7 +2092,10 @@ impl ImpliedFilters {
 			let mut p = vec![b'/'];
 			slash_cnt = 1;
 			let mut i = 0;
-			while i < arg.len() {
+			omp_continuum::unfold(|| {
+				if !(i < arg.len()) {
+					return Some(());
+				}
 				let c = arg[i];
 				let next = arg.get(i + 1).copied();
 				match c {
@@ -2103,7 +2156,8 @@ impl ImpliedFilters {
 						i += 1;
 					}
 				}
-			}
+				None
+			});
 			if !p.is_empty() {
 				let wild = if saw_wild { FILTRULE_WILD } else { 0 };
 				let rule = Rule::new(FILTRULE_INCLUDE | wild, p.clone(), slash_cnt.max(0) as u32);
@@ -2114,13 +2168,14 @@ impl ImpliedFilters {
 				if self.relative_paths && slash_cnt > 0 {
 					let mut sub = slash_cnt;
 					let mut parent = p.clone();
-					while let Some(cut) = parent.iter().rposition(|&b| b == b'/') {
+					omp_continuum::unfold(|| match parent.iter().rposition(|&b| b == b'/') {
+						Some(cut) => {
 						if cut == 0 {
-							break;
+							return Some(());
 						}
 						parent.truncate(cut);
 						if self.rules.iter().any(|r| r.pattern == parent) {
-							break;
+							return Some(());
 						}
 						sub -= 1;
 						let wild = saw_wild
@@ -2132,7 +2187,10 @@ impl ImpliedFilters {
 						if live_bracket {
 							self.add_literal_brackets(&dir_rule);
 						}
+						None
 					}
+						_ => Some(()),
+					});
 				}
 				cleaned = p;
 			}
@@ -2140,12 +2198,12 @@ impl ImpliedFilters {
 		if self.recurse || self.xfer_dirs {
 			let mut pat = Vec::with_capacity(cleaned.len() + backslash_cnt + 3);
 			if !saw_wild && backslash_cnt > 0 {
-				for &b in &cleaned {
+				IntoIterator::into_iter(&cleaned).for_each(|&b| {
 					if b == b'\\' {
 						pat.push(b'\\');
 					}
 					pat.push(b);
-				}
+				});
 			} else {
 				pat.extend_from_slice(&cleaned);
 			}
@@ -2169,33 +2227,41 @@ impl ImpliedFilters {
 		let pat = &based_on.pattern;
 		let mut live = 0;
 		let mut i = 0;
-		while i < pat.len() {
+		omp_continuum::unfold(|| {
+			if !(i < pat.len()) {
+				return Some(());
+			}
 			if pat[i] == b'\\' && i + 1 < pat.len() {
 				i += 2;
-				continue;
+				return None;
 			}
 			if pat[i] == b'[' {
 				live += 1;
 			}
 			i += 1;
-		}
+			None
+		});
 		if live == 0 {
 			return;
 		}
 		let mut escaped = Vec::with_capacity(pat.len() + live);
 		let mut i = 0;
-		while i < pat.len() {
+		omp_continuum::unfold(|| {
+			if !(i < pat.len()) {
+				return Some(());
+			}
 			if pat[i] == b'\\' && i + 1 < pat.len() {
 				escaped.extend_from_slice(&pat[i..i + 2]);
 				i += 2;
-				continue;
+				return None;
 			}
 			if pat[i] == b'[' {
 				escaped.push(b'\\');
 			}
 			escaped.push(pat[i]);
 			i += 1;
-		}
+			None
+		});
 		let suffix: &[u8] = if based_on.rflags & FILTRULE_DIRECTORY != 0 { b"/" } else { b"" };
 		self.push(Rule::new(based_on.rflags, escaped, based_on.slash_cnt), suffix);
 	}
@@ -2223,7 +2289,7 @@ impl ImpliedFilters {
 	/// Whether `name` is something that was asked for (`Include`) or not (`NoMatch`).
 	pub(crate) fn check(&self, name: &[u8], is_dir: bool) -> Verdict {
 		let kind = if is_dir { NameKind::Dir } else { NameKind::File };
-		for rule in self.rules.iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = self.rules.iter().rev().try_for_each(|rule| {
 			if rule_matches(rule, name, kind, b"/", REMOTE_RULE) {
 				let m = describe_match(rule, IMPLIED_TYPE);
 				if let Some((logger, role)) = &self.logger {
@@ -2232,8 +2298,11 @@ impl ImpliedFilters {
 						logger.rprintf(LogCode::Info, &m.message(*role, name, kind));
 					}
 				}
-				return m.verdict;
+				return std::ops::ControlFlow::Break(m.verdict);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Verdict::NoMatch
 	}
@@ -2250,17 +2319,19 @@ impl ImpliedFilters {
 			});
 		}
 		let mut parent_match = false;
-		for rule in self.rules.iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = self.rules.iter().rev().try_for_each(|rule| {
 			if !rule_matches(rule, name, NameKind::Dir, b"/", REMOTE_RULE)
 				|| rule.rflags & FILTRULE_INCLUDE == 0
 			{
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if rule.rflags & FILTRULE_DIRECTORY != 0 {
 				parent_match = true;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
-			return false;
+			return std::ops::ControlFlow::Break(false);
+		}) {
+			return value;
 		}
 		parent_match
 	}

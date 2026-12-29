@@ -38,17 +38,17 @@ fn associations(file: &Path, mime: &str) -> Option<Associations> {
 	let text = fs::read_to_string(file).ok()?;
 	let mut found = Associations::default();
 	let mut group = "";
-	for line in text.lines() {
+	text.lines().for_each(|line| {
 		let line = line.trim();
 		if let Some(name) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
 			group = name;
-			continue;
+			return;
 		}
 		let Some((key, value)) = line.split_once('=') else {
-			continue;
+			return;
 		};
 		if key.trim_end() != mime {
-			continue;
+			return;
 		}
 		let ids = value
 			.split(';')
@@ -61,7 +61,7 @@ fn associations(file: &Path, mime: &str) -> Option<Associations> {
 			"Removed Associations" => found.removed.extend(ids),
 			_ => {},
 		}
-	}
+	});
 	Some(found)
 }
 
@@ -107,12 +107,12 @@ impl Dirs {
 			.cloned()
 			.chain(self.data.iter().map(|dir| dir.join("applications")));
 		let mut files = Vec::new();
-		for directory in directories {
-			for desktop in &self.desktops {
+		IntoIterator::into_iter(directories).for_each(|directory| {
+			IntoIterator::into_iter(&self.desktops).for_each(|desktop| {
 				files.push(directory.join(format!("{desktop}-mimeapps.list")));
-			}
+			});
 			files.push(directory.join("mimeapps.list"));
-		}
+		});
 		files.extend(self.data.iter().map(|dir| dir.join("applications/defaults.list")));
 		files
 	}
@@ -125,18 +125,24 @@ impl Dirs {
 		if id.contains('/') {
 			return None;
 		}
-		for dir in &self.data {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.data).try_for_each(|dir| {
 			let applications = dir.join("applications");
 			let flat = applications.join(&id);
 			if flat.is_file() {
-				return Some(flat);
+				return std::ops::ControlFlow::Break(Some(flat));
 			}
-			for (dash, _) in id.match_indices('-') {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(id.match_indices('-')).try_for_each(|(dash, _)| {
 				let nested = applications.join(&id[..dash]).join(&id[dash + 1..]);
 				if nested.is_file() {
-					return Some(nested);
+					return std::ops::ControlFlow::Break(Some(nested));
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		None
 	}
@@ -159,11 +165,14 @@ impl Dirs {
 			return Some(found);
 		}
 		let mut removed: Vec<&str> = Vec::new();
-		for list in &lists {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&lists).try_for_each(|list| {
 			if let Some(found) = installed(&list.added, &removed) {
-				return Some(found);
+				return std::ops::ControlFlow::Break(Some(found));
 			}
 			removed.extend(list.removed.iter().map(String::as_str));
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		self.data.iter().find_map(|dir| {
 			let cache = associations(&dir.join("applications/mimeinfo.cache"), mime)?;
@@ -176,10 +185,10 @@ impl Dirs {
 	/// other text type.
 	fn parents(&self, mime: &str) -> Vec<String> {
 		let mut parents = Vec::new();
-		for dir in &self.data {
-			for table in ["mime/aliases", "mime/subclasses"] {
+		IntoIterator::into_iter(&self.data).for_each(|dir| {
+			IntoIterator::into_iter(["mime/aliases", "mime/subclasses"]).for_each(|table| {
 				let Ok(text) = fs::read_to_string(dir.join(table)) else {
-					continue;
+					return;
 				};
 				parents.extend(
 					text
@@ -188,8 +197,8 @@ impl Dirs {
 						.filter(|(child, _)| *child == mime)
 						.map(|(_, parent)| parent.trim().to_owned()),
 				);
-			}
-		}
+			});
+		});
 		if mime.starts_with("text/") && mime != "text/plain" {
 			parents.push("text/plain".to_owned());
 		}
@@ -201,16 +210,22 @@ impl Dirs {
 	pub(super) fn handler(&self, mime: &str) -> Option<PathBuf> {
 		let mut types = vec![mime.to_owned()];
 		let mut next = 0;
-		while let Some(mime) = types.get(next).cloned() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match types.get(next).cloned() {
+			Some(mime) => {
 			if let Some(found) = self.default_application(&mime) {
-				return Some(found);
+				return Some(std::ops::ControlFlow::Break(Some(found)));
 			}
-			for parent in self.parents(&mime) {
+			IntoIterator::into_iter(self.parents(&mime)).for_each(|parent| {
 				if !types.contains(&parent) {
 					types.push(parent);
 				}
-			}
+			});
 			next += 1;
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		None
 	}
@@ -241,18 +256,18 @@ impl Dirs {
 				.as_ref()
 				.is_none_or(|(heaviest, longest, _)| (weight, glob.len()) > (*heaviest, *longest))
 		};
-		for dir in &self.data {
+		IntoIterator::into_iter(&self.data).for_each(|dir| {
 			let Ok(text) = fs::read_to_string(dir.join("mime/globs2")) else {
-				continue;
+				return;
 			};
-			for line in text.lines() {
+			text.lines().for_each(|line| {
 				let mut fields = line.splitn(4, ':');
 				let (Some(weight), Some(mime), Some(glob)) = (fields.next(), fields.next(), fields.next())
 				else {
-					continue;
+					return;
 				};
 				let Ok(weight) = weight.parse::<u32>() else {
-					continue;
+					return;
 				};
 				let case_sensitive = fields.next().is_some_and(|flags| flags.split(',').any(|flag| flag == "cs"));
 				if better(&exact, weight, glob) && glob_matches(glob.as_bytes(), name.as_bytes()) {
@@ -264,8 +279,8 @@ impl Dirs {
 				{
 					loose = Some((weight, glob.len(), mime.to_owned()));
 				}
-			}
-		}
+			});
+		});
 		exact.or(loose).map(|(_, _, mime)| mime)
 	}
 
@@ -279,11 +294,11 @@ impl Dirs {
 		}
 		let wanted = name.strip_suffix(".desktop").unwrap_or(name).to_lowercase();
 		let mut files = Vec::new();
-		for dir in &self.data {
+		IntoIterator::into_iter(&self.data).for_each(|dir| {
 			let first = files.len();
 			desktop_files(&dir.join("applications"), 2, &mut files);
 			files[first..].sort_unstable();
-		}
+		});
 		let by_id = |file: &&PathBuf| {
 			file.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| {
 				let stem = stem.to_lowercase();
@@ -305,7 +320,7 @@ fn desktop_files(directory: &Path, depth: u32, files: &mut Vec<PathBuf>) {
 	let Ok(entries) = fs::read_dir(directory) else {
 		return;
 	};
-	for entry in entries.flatten() {
+	IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
 		let path = entry.path();
 		// Not following directory symlinks: they can form cycles.
 		if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -315,7 +330,7 @@ fn desktop_files(directory: &Path, depth: u32, files: &mut Vec<PathBuf>) {
 		} else if path.extension().is_some_and(|extension| extension == "desktop") {
 			files.push(path);
 		}
-	}
+	});
 }
 
 /// Whether the shell glob `pattern` (`*`, `?`, `[…]`) matches all of `name`.
@@ -349,7 +364,8 @@ fn class_contains(class: &[u8], byte: u8) -> bool {
 		_ => (false, class),
 	};
 	let mut found = false;
-	while let Some((&first, rest)) = class.split_first() {
+	omp_continuum::unfold(|| match class.split_first() {
+		Some((&first, rest)) => {
 		if let [b'-', last, rest @ ..] = rest {
 			found |= (first..=*last).contains(&byte);
 			class = rest;
@@ -357,7 +373,10 @@ fn class_contains(class: &[u8], byte: u8) -> bool {
 			found |= first == byte;
 			class = rest;
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	found != negated
 }
 
@@ -375,12 +394,16 @@ fn sniffed(path: &Path) -> &'static str {
 	let mut head = [0u8; 4096];
 	let mut filled = 0;
 	if let Ok(mut file) = fs::File::open(path) {
-		while filled < head.len() {
+		omp_continuum::unfold(|| {
+			if !(filled < head.len()) {
+				return Some(());
+			}
 			match file.read(&mut head[filled..]) {
-				Ok(0) | Err(_) => break,
+				Ok(0) | Err(_) => return Some(()),
 				Ok(read) => filled += read,
 			}
-		}
+			None
+		});
 	}
 	let head = &head[..filled];
 	if let Some((_, mime)) = SIGNATURES.iter().find(|(signature, _)| head.starts_with(signature)) {
@@ -425,10 +448,11 @@ pub(super) struct Entry {
 fn unescaped(value: &str) -> String {
 	let mut decoded = String::with_capacity(value.len());
 	let mut chars = value.chars();
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		if c != '\\' {
 			decoded.push(c);
-			continue;
+			return None;
 		}
 		match chars.next() {
 			Some('s') => decoded.push(' '),
@@ -438,7 +462,10 @@ fn unescaped(value: &str) -> String {
 			Some(other) => decoded.push(other),
 			None => decoded.push('\\'),
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	decoded
 }
 
@@ -460,17 +487,17 @@ impl Entry {
 			working_dir:      None,
 		};
 		let mut in_entry = false;
-		for line in text.lines() {
+		text.lines().for_each(|line| {
 			let line = line.trim();
 			if line.starts_with('[') {
 				in_entry = line == "[Desktop Entry]";
-				continue;
+				return;
 			}
 			if !in_entry {
-				continue;
+				return;
 			}
 			let Some((key, value)) = line.split_once('=') else {
-				continue;
+				return;
 			};
 			let value = value.trim_start();
 			match key.trim_end() {
@@ -482,7 +509,7 @@ impl Entry {
 				"DBusActivatable" => entry.dbus_activatable = value == "true",
 				_ => {},
 			}
-		}
+		});
 		Ok(entry)
 	}
 
@@ -540,7 +567,7 @@ impl Entry {
 		};
 		let mut argv = Vec::with_capacity(words.len() + targets.len() + extra.len());
 		let mut placed = false;
-		for word in words {
+		IntoIterator::into_iter(words).for_each(|word| {
 			match word.as_str() {
 				"%F" => {
 					argv.extend(targets.iter().map(plain));
@@ -560,10 +587,11 @@ impl Entry {
 					let mut expanded = String::with_capacity(word.len());
 					let mut dropped = false;
 					let mut chars = word.chars();
-					while let Some(c) = chars.next() {
+					omp_continuum::unfold(|| match chars.next() {
+						Some(c) => {
 						if c != '%' {
 							expanded.push(c);
-							continue;
+							return None;
 						}
 						match chars.next() {
 							Some('%') => expanded.push('%'),
@@ -586,13 +614,16 @@ impl Entry {
 							// Deprecated codes, and any unknown one, stand for nothing.
 							_ => dropped = true,
 						}
+						None
 					}
+						_ => Some(()),
+					});
 					if !(dropped && expanded.is_empty()) {
 						argv.push(expanded);
 					}
 				},
 			}
-		}
+		});
 		if !placed {
 			argv.extend(targets.iter().map(plain));
 		}
@@ -610,7 +641,8 @@ fn exec_words(exec: &str) -> Option<Vec<String>> {
 	let mut started = false;
 	let mut quoted = false;
 	let mut chars = exec.chars();
-	while let Some(c) = chars.next() {
+	omp_continuum::unfold(|| match chars.next() {
+		Some(c) => {
 		match c {
 			'"' => {
 				quoted = !quoted;
@@ -628,7 +660,10 @@ fn exec_words(exec: &str) -> Option<Vec<String>> {
 				started = true;
 			},
 		}
+		None
 	}
+		_ => Some(()),
+	});
 	if quoted {
 		return None;
 	}
@@ -643,7 +678,7 @@ pub(super) fn file_url(path: &Path) -> String {
 	let bytes = path.as_os_str().as_encoded_bytes();
 	let mut url = String::with_capacity(bytes.len() + 7);
 	url.push_str("file://");
-	for &byte in bytes {
+	IntoIterator::into_iter(bytes).for_each(|&byte| {
 		if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~') {
 			url.push(char::from(byte));
 		} else {
@@ -651,7 +686,7 @@ pub(super) fn file_url(path: &Path) -> String {
 			url.push(char::from(b"0123456789ABCDEF"[usize::from(byte >> 4)]));
 			url.push(char::from(b"0123456789ABCDEF"[usize::from(byte & 0xf)]));
 		}
-	}
+	});
 	url
 }
 
@@ -676,15 +711,19 @@ pub(super) fn file_url_path(url: &str) -> Option<PathBuf> {
 	}
 	let mut decoded = Vec::with_capacity(path.len());
 	let mut bytes = path.bytes();
-	while let Some(byte) = bytes.next() {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match bytes.next() {
+		Some(byte) => {
 		if byte != b'%' {
 			decoded.push(byte);
-			continue;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let hex = [bytes.next()?, bytes.next()?];
 		let hex = std::str::from_utf8(&hex).ok()?;
 		decoded.push(u8::from_str_radix(hex, 16).ok()?);
+		Some(std::ops::ControlFlow::Continue(()))
 	}
+		_ => Some(std::ops::ControlFlow::Break(())),
+	} })?;
 	String::from_utf8(decoded).ok().map(PathBuf::from)
 }
 
@@ -701,10 +740,11 @@ pub(super) fn browser_commands(browser: &str, url: &str) -> Vec<Vec<String>> {
 				.map(|word| {
 					let mut expanded = String::with_capacity(word.len());
 					let mut chars = word.chars();
-					while let Some(c) = chars.next() {
+					omp_continuum::unfold(|| match chars.next() {
+						Some(c) => {
 						if c != '%' {
 							expanded.push(c);
-							continue;
+							return None;
 						}
 						match chars.next() {
 							Some('s') => {
@@ -718,7 +758,10 @@ pub(super) fn browser_commands(browser: &str, url: &str) -> Vec<Vec<String>> {
 								expanded.push(other);
 							},
 						}
+						None
 					}
+						_ => Some(()),
+					});
 					expanded
 				})
 				.collect();

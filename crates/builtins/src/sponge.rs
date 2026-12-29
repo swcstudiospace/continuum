@@ -107,18 +107,21 @@ enum SoakError {
 fn soak_stdin(host: &mut Host) -> Result<Vec<u8>, SoakError> {
 	let mut buffer = Vec::new();
 	let mut chunk = vec![0u8; CHUNK_SIZE].into_boxed_slice();
-	loop {
+	omp_continuum::unfold(|| {
 		if host.is_cancelled() {
-			return Err(SoakError::Cancelled);
+			return Some(Err(SoakError::Cancelled));
 		}
 		match host.stdin.read(&mut chunk) {
-			Ok(0) if host.is_cancelled() => return Err(SoakError::Cancelled),
-			Ok(0) => return Ok(buffer),
-			Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(err) => return Err(SoakError::Io(err)),
+			Ok(0) if host.is_cancelled() => Some(Err(SoakError::Cancelled)),
+			Ok(0) => Some(Ok(std::mem::take(&mut buffer))),
+			Ok(n) => {
+				buffer.extend_from_slice(&chunk[..n]);
+				None
+			},
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => None,
+			Err(err) => Some(Err(SoakError::Io(err))),
 		}
-	}
+	})
 }
 
 fn append_to(fs: &BlockingFs, target: &Path, buffer: &[u8]) -> io::Result<()> {

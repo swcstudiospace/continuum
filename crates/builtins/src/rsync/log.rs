@@ -489,9 +489,9 @@ impl Logger {
 		let levels = self.levels().clone();
 		if levels.info(Info::Stats) >= 2 {
 			self.rprintf(LogCode::Client, b"\n");
-			for line in stats.stats_lines(human, proto, &levels) {
+			IntoIterator::into_iter(stats.stats_lines(human, proto, &levels)).for_each(|line| {
 				self.rprintf(LogCode::Info, line.as_bytes());
-			}
+			});
 		}
 		if levels.info(Info::Stats) >= 1 {
 			let suffix = if batch_only {
@@ -502,9 +502,9 @@ impl Logger {
 				""
 			};
 			self.rprintf(LogCode::Client, b"\n");
-			for line in stats.summary_lines(human, elapsed, suffix) {
+			IntoIterator::into_iter(stats.summary_lines(human, elapsed, suffix)).for_each(|line| {
 				self.rprintf(LogCode::Info, line.as_bytes());
-			}
+			});
 		}
 		self.flush();
 	}
@@ -755,12 +755,12 @@ impl Logger {
 			_ => body,
 		};
 		if validate_utf8 {
-			for chunk in body.utf8_chunks() {
+			IntoIterator::into_iter(body.utf8_chunks()).for_each(|chunk| {
 				filter_into(&mut line, chunk.valid().as_bytes(), false, false);
-				for &byte in chunk.invalid() {
+				IntoIterator::into_iter(chunk.invalid()).for_each(|&byte| {
 					push_octal(&mut line, byte);
-				}
-			}
+				});
+			});
 		} else {
 			filter_into(&mut line, body, escape_8bit, false);
 		}
@@ -785,7 +785,7 @@ fn push_octal(out: &mut Vec<u8>, byte: u8) {
 /// filtered_fwrite: escapes control characters (not tab), optionally non-ASCII-printable
 /// bytes or C1 controls, and any literal `\#ddd` so it cannot be mistaken for an escape.
 fn filter_into(out: &mut Vec<u8>, data: &[u8], escape_unprintable: bool, escape_c1: bool) {
-	for (index, &byte) in data.iter().enumerate() {
+	data.iter().enumerate().for_each(|(index, &byte)| {
 		let looks_escaped = byte == b'\\'
 			&& data.len() - index > 4
 			&& data[index + 1] == b'#'
@@ -799,7 +799,7 @@ fn filter_into(out: &mut Vec<u8>, data: &[u8], escape_unprintable: bool, escape_
 		} else {
 			out.push(byte);
 		}
-	}
+	});
 }
 
 /// logit: one log-file line `YYYY/MM/DD hh:mm:ss [pid] message` (or a syslog record).

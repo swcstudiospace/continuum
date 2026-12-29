@@ -265,12 +265,12 @@ fn group_digits(text: &str, separator: u8) -> String {
 	let digits = text.bytes().take_while(u8::is_ascii_digit).count();
 	let separator = char::from(separator);
 	let mut out = String::with_capacity(text.len() + digits / 3);
-	for (i, digit) in text[..digits].chars().enumerate() {
+	text[..digits].chars().enumerate().for_each(|(i, digit)| {
 		if i != 0 && (digits - i).is_multiple_of(3) {
 			out.push(separator);
 		}
 		out.push(digit);
-	}
+	});
 	out.push_str(&text[digits..]);
 	out
 }
@@ -282,10 +282,14 @@ fn unit_suffix(bytes: u64, unit: Unit) -> String {
 	let base: u128 = if unit.base_1024 { 1024 } else { 1000 };
 	let mut exponent = 0;
 	let mut power: u128 = 1;
-	while power < u128::from(bytes) && exponent < LETTERS.len() {
+	omp_continuum::unfold(|| {
+		if !(power < u128::from(bytes) && exponent < LETTERS.len()) {
+			return Some(());
+		}
 		exponent += 1;
 		power *= base;
-	}
+		None
+	});
 	let mut suffix = String::new();
 	if exponent == 1 && !unit.base_1024 {
 		suffix.push('k');

@@ -75,13 +75,13 @@ fn mount_statx(path: &Path) -> Option<Statx> {
 /// a point as `\NNN` octal, so `path` is written the same way to compare.
 fn is_mountinfo_point(table: &[u8], path: &Path) -> bool {
 	let mut point = Vec::with_capacity(path.as_os_str().len());
-	for &byte in path.as_os_str().as_bytes() {
+	IntoIterator::into_iter(path.as_os_str().as_bytes()).for_each(|&byte| {
 		if matches!(byte, b' ' | b'\t' | b'\n' | b'\\') {
 			point.extend([b'\\', b'0' + (byte >> 6), b'0' + ((byte >> 3) & 7), b'0' + (byte & 7)]);
 		} else {
 			point.push(byte);
 		}
-	}
+	});
 	table
 		.split(|&byte| byte == b'\n')
 		.any(|line| line.split(|&byte| byte == b' ').nth(4) == Some(point.as_slice()))
@@ -150,7 +150,7 @@ impl Scanner {
 		let mut denied = false;
 		let mut exe = None;
 		if !sockets_only {
-			for (fd, link) in [(Fd::Cwd, "cwd"), (Fd::Rtd, "root"), (Fd::Txt, "exe")] {
+			IntoIterator::into_iter([(Fd::Cwd, "cwd"), (Fd::Rtd, "root"), (Fd::Txt, "exe")]).for_each(|(fd, link)| {
 				let path = format!("{base}/{link}");
 				match fs::read_link(&path) {
 					Ok(target) => {
@@ -168,7 +168,7 @@ impl Scanner {
 					},
 					Err(_) => {},
 				}
-			}
+			});
 			if !denied {
 				self.mapped_files(pid, exe, &mut entries);
 			}
@@ -198,31 +198,31 @@ impl Scanner {
 			return;
 		};
 		let mut seen = HashSet::new();
-		for line in maps.lines() {
+		maps.lines().for_each(|line| {
 			let mut rest = line;
 			let mut fields = [""; 5];
-			for field in &mut fields {
+			IntoIterator::into_iter(&mut fields).for_each(|field| {
 				rest = rest.trim_start();
 				let end = rest.find(' ').unwrap_or(rest.len());
 				*field = &rest[..end];
 				rest = &rest[end..];
-			}
+			});
 			let path = rest.trim_start();
 			let Ok(inode) = fields[4].parse::<u64>() else {
-				continue;
+				return;
 			};
 			let Some((major, minor)) = fields[3].split_once(':') else {
-				continue;
+				return;
 			};
 			let (Ok(major), Ok(minor)) = (u32::from_str_radix(major, 16), u32::from_str_radix(minor, 16)) else {
-				continue;
+				return;
 			};
 			if inode == 0 || !path.starts_with('/') {
-				continue;
+				return;
 			}
 			let raw = makedev(major, minor);
 			if exe == Some((raw, inode)) || !seen.insert((raw, inode)) {
-				continue;
+				return;
 			}
 			let (fd, name) = match path.strip_suffix(" (deleted)") {
 				Some(name) => (Fd::Del, name),
@@ -241,7 +241,7 @@ impl Scanner {
 				entry.nlink = Some(metadata.nlink());
 			}
 			entries.push(entry);
-		}
+		});
 	}
 
 	fn fd_entry(&self, pid: i32, fd: i32, sockets_only: bool) -> Option<Entry> {
@@ -372,7 +372,7 @@ fn fd_info(pid: i32, fd: i32) -> (u64, Option<u32>, Option<u64>) {
 	let mut position = 0;
 	let mut flags = None;
 	let mut mount = None;
-	for line in text.lines() {
+	text.lines().for_each(|line| {
 		if let Some(value) = line.strip_prefix("pos:") {
 			position = value.trim().parse().unwrap_or(0);
 		} else if let Some(value) = line.strip_prefix("flags:") {
@@ -380,7 +380,7 @@ fn fd_info(pid: i32, fd: i32) -> (u64, Option<u32>, Option<u64>) {
 		} else if let Some(value) = line.strip_prefix("mnt_id:") {
 			mount = value.trim().parse().ok();
 		}
-	}
+	});
 	(position, flags, mount)
 }
 
@@ -393,10 +393,11 @@ fn parse_address(text: &str, v6: bool) -> Option<(IpAddr, u16)> {
 			return None;
 		}
 		let mut bytes = [0u8; 16];
-		for (index, chunk) in bytes.chunks_exact_mut(4).enumerate() {
+		bytes.chunks_exact_mut(4).enumerate().try_for_each(|(index, chunk)| -> Option<()> {
 			let word = u32::from_str_radix(address.get(index * 8..index * 8 + 8)?, 16).ok()?;
 			chunk.copy_from_slice(&word.to_ne_bytes());
-		}
+			Some(())
+		})?;
 		IpAddr::V6(Ipv6Addr::from(bytes))
 	} else {
 		IpAddr::V4(Ipv4Addr::from(u32::from_str_radix(address, 16).ok()?.to_ne_bytes()))
@@ -408,19 +409,19 @@ fn read_inet(sockets: &mut HashMap<u64, Socket>, path: &str, proto: Proto, v6: b
 	let Ok(text) = fs::read_to_string(path) else {
 		return;
 	};
-	for line in text.lines().skip(1) {
+	text.lines().skip(1).for_each(|line| {
 		let fields: Vec<&str> = line.split_whitespace().collect();
 		if fields.len() < 10 {
-			continue;
+			return;
 		}
 		let (Some(local), Some(remote)) = (parse_address(fields[1], v6), parse_address(fields[2], v6)) else {
-			continue;
+			return;
 		};
 		let Ok(inode) = fields[9].parse::<u64>() else {
-			continue;
+			return;
 		};
 		if inode == 0 {
-			continue;
+			return;
 		}
 		let mut inet = Inet::new(proto, local, remote);
 		inet.state = u8::from_str_radix(fields[3], 16)
@@ -431,17 +432,17 @@ fn read_inet(sockets: &mut HashMap<u64, Socket>, path: &str, proto: Proto, v6: b
 			Some((u64::from_str_radix(receive, 16).ok()?, u64::from_str_radix(send, 16).ok()?))
 		});
 		sockets.insert(inode, Socket::Inet { v6, inet });
-	}
+	});
 }
 
 fn read_unix(sockets: &mut HashMap<u64, Socket>) {
 	let Ok(text) = fs::read_to_string("/proc/net/unix") else {
 		return;
 	};
-	for line in text.lines().skip(1) {
+	text.lines().skip(1).for_each(|line| {
 		let mut fields = line.split_whitespace();
 		let Some(address) = fields.next().map(|address| address.trim_end_matches(':').to_owned()) else {
-			continue;
+			return;
 		};
 		let mut fields = fields.skip(3);
 		let kind = match fields.next() {
@@ -453,11 +454,11 @@ fn read_unix(sockets: &mut HashMap<u64, Socket>) {
 			_ => "UNKNOWN",
 		};
 		let Some(Ok(inode)) = fields.nth(1).map(str::parse::<u64>) else {
-			continue;
+			return;
 		};
 		let path = fields.collect::<Vec<_>>().join(" ");
 		sockets.insert(inode, Socket::Unix { address, kind, path: (!path.is_empty()).then_some(path) });
-	}
+	});
 }
 
 fn netlink_protocol(number: u32) -> String {
@@ -493,16 +494,16 @@ fn read_netlink(sockets: &mut HashMap<u64, Socket>) {
 	let Ok(text) = fs::read_to_string("/proc/net/netlink") else {
 		return;
 	};
-	for line in text.lines().skip(1) {
+	text.lines().skip(1).for_each(|line| {
 		let fields: Vec<&str> = line.split_whitespace().collect();
 		let (Some(protocol), Some(inode)) = (fields.get(1), fields.get(9)) else {
-			continue;
+			return;
 		};
 		let (Ok(protocol), Ok(inode)) = (protocol.parse::<u32>(), inode.parse::<u64>()) else {
-			continue;
+			return;
 		};
 		sockets.insert(inode, Socket::Netlink(netlink_protocol(protocol)));
-	}
+	});
 }
 
 /// lsof's lock characters from `/proc/locks`: `R`/`W` for a whole-file read or
@@ -512,10 +513,10 @@ fn read_locks() -> HashMap<(i32, u32, u32, u64), char> {
 	let Ok(text) = fs::read_to_string("/proc/locks") else {
 		return locks;
 	};
-	for line in text.lines() {
+	text.lines().for_each(|line| {
 		let fields: Vec<&str> = line.split_whitespace().collect();
 		if fields.len() < 8 || fields[1] == "->" {
-			continue;
+			return;
 		}
 		let whole = fields[6] == "0" && fields[7] == "EOF";
 		let lock = match (fields[3], whole) {
@@ -523,22 +524,22 @@ fn read_locks() -> HashMap<(i32, u32, u32, u64), char> {
 			("READ", false) => 'r',
 			("WRITE", true) => 'W',
 			("WRITE", false) => 'w',
-			_ => continue,
+			_ => return,
 		};
 		let Ok(pid) = fields[4].parse::<i32>() else {
-			continue;
+			return;
 		};
 		let mut id = fields[5].split(':');
 		let (Some(major), Some(minor), Some(inode)) = (id.next(), id.next(), id.next()) else {
-			continue;
+			return;
 		};
 		let (Ok(major), Ok(minor), Ok(inode)) =
 			(u32::from_str_radix(major, 16), u32::from_str_radix(minor, 16), inode.parse::<u64>())
 		else {
-			continue;
+			return;
 		};
 		locks.insert((pid, major, minor, inode), lock);
-	}
+	});
 	locks
 }
 

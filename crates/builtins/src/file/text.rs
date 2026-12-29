@@ -65,11 +65,14 @@ pub(super) fn looks_utf8(buf: &[u8], out: Option<&mut Vec<u32>>) -> i32 {
 /// Whether every byte of `buf` passes `accept`, widening them into `out`.
 fn looks(buf: &[u8], out: &mut Vec<u32>, accept: impl Fn(Class) -> bool) -> bool {
 	out.clear();
-	for &c in buf {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(buf).try_for_each(|&c| {
 		if !accept(class(c)) {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
 		out.push(u32::from(c));
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	true
 }
@@ -82,12 +85,15 @@ fn looks_ucs16(buf: &[u8], out: &mut Vec<u32>) -> u8 {
 		_ => return 0,
 	};
 	out.clear();
-	for pair in buf[2..].chunks_exact(2) {
+	if let std::ops::ControlFlow::Break(value) = buf[2..].chunks_exact(2).try_for_each(|pair| {
 		let unit = if big { u16::from_be_bytes([pair[0], pair[1]]) } else { u16::from_le_bytes([pair[0], pair[1]]) };
 		if unit == 0xfffe || (unit < 128 && class(unit as u8) != Class::T) {
-			return 0;
+			return std::ops::ControlFlow::Break(0);
 		}
 		out.push(u32::from(unit));
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	1 + u8::from(big)
 }
@@ -100,13 +106,16 @@ fn looks_ucs32(buf: &[u8], out: &mut Vec<u32>) -> u8 {
 		_ => return 0,
 	};
 	out.clear();
-	for quad in buf[4..].chunks_exact(4) {
+	if let std::ops::ControlFlow::Break(value) = buf[4..].chunks_exact(4).try_for_each(|quad| {
 		let raw = [quad[0], quad[1], quad[2], quad[3]];
 		let unit = if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) };
 		if unit == 0xfffe || (unit < 128 && class(unit as u8) != Class::T) {
-			return 0;
+			return std::ops::ControlFlow::Break(0);
 		}
 		out.push(unit);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	1 + u8::from(big)
 }
@@ -185,11 +194,11 @@ pub(super) fn detect(buf: &[u8], max: usize) -> Encoding {
 /// six-byte scheme for values past the Unicode range.
 pub(super) fn encode_utf8(chars: &[u32]) -> Option<Vec<u8>> {
 	let mut out = Vec::with_capacity(chars.len() + chars.len() / 8);
-	for &c in chars {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chars).try_for_each(|&c| {
 		let extra = match c {
 			0..=0x7f => {
 				out.push(c as u8);
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			},
 			0x80..=0x7ff => {
 				out.push((c >> 6) as u8 + 0xc0);
@@ -211,11 +220,14 @@ pub(super) fn encode_utf8(chars: &[u32]) -> Option<Vec<u8>> {
 				out.push((c >> 30) as u8 + 0xfc);
 				5
 			},
-			_ => return None,
+			_ => return std::ops::ControlFlow::Break(None),
 		};
-		for shift in (0..extra).rev() {
+		(0..extra).rev().for_each(|shift| {
 			out.push(((c >> (6 * shift)) & 0x3f) as u8 + 0x80);
-		}
+		});
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(out)
 }
@@ -242,7 +254,7 @@ pub(super) fn scan_lines(chars: &[u32], truncated: bool) -> Lines {
 	let mut seen_cr = false;
 	// `(size_t)-1` until a line ends; the arithmetic below wraps like C's.
 	let mut last_line_end = usize::MAX;
-	for (i, &c) in chars.iter().enumerate() {
+	chars.iter().enumerate().for_each(|(i, &c)| {
 		if c == u32::from(b'\n') {
 			if seen_cr {
 				lines.crlf += 1;
@@ -266,7 +278,7 @@ pub(super) fn scan_lines(chars: &[u32], truncated: bool) -> Lines {
 		}
 		lines.escapes |= c == 0x1b;
 		lines.backspace |= c == 0x08;
-	}
+	});
 	if seen_cr && !truncated {
 		lines.cr += 1;
 	}
@@ -280,17 +292,25 @@ const fn is_c_space(c: u8) -> bool {
 /// `from_oct`: a tar header's octal field, -1 when invalid.
 fn from_octal(field: &[u8]) -> i32 {
 	let mut i = 0;
-	while i < field.len() && is_c_space(field[i]) {
+	omp_continuum::unfold(|| {
+		if !(i < field.len() && is_c_space(field[i])) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	if i == field.len() {
 		return -1;
 	}
 	let mut value = 0i32;
-	while i < field.len() && (b'0'..=b'7').contains(&field[i]) {
+	omp_continuum::unfold(|| {
+		if !(i < field.len() && (b'0'..=b'7').contains(&field[i])) {
+			return Some(());
+		}
 		value = (value << 3) | i32::from(field[i] - b'0');
 		i += 1;
-	}
+		None
+	});
 	if i < field.len() && field[i] != 0 && !is_c_space(field[i]) {
 		return -1;
 	}
@@ -325,44 +345,51 @@ pub(super) fn is_csv(buf: &[u8]) -> bool {
 	const LINES: usize = 10;
 	let (mut fields, mut expected, mut lines) = (0usize, 0usize, 0usize);
 	let mut i = 0;
-	while i < buf.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < buf.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = buf[i];
 		i += 1;
 		match c {
 			b'"' => {
 				// To the closing quote; a doubled quote is an escaped one.
 				let mut quote = false;
-				loop {
-					let Some(&c) = buf.get(i) else { break };
+				omp_continuum::unfold(|| {
+					let Some(&c) = buf.get(i) else { return Some(()) };
 					if c != b'"' {
 						if quote {
-							break;
+							return Some(());
 						}
 						i += 1;
-						continue;
+						return None;
 					}
 					i += 1;
 					quote = !quote;
-				}
+					None
+				});
 			},
 			b',' => fields += 1,
 			b'\n' => {
 				lines += 1;
 				if lines == LINES {
-					return expected != 0 && expected == fields;
+					return Some(std::ops::ControlFlow::Break(expected != 0 && expected == fields));
 				}
 				if expected == 0 {
 					if fields == 0 {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					expected = fields;
 				} else if expected != fields {
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				}
 				fields = 0;
 			},
 			_ => {},
 		}
+		None
+	}) {
+		return value;
 	}
 	expected != 0 && lines > 2
 }
@@ -382,92 +409,116 @@ impl Json<'_> {
 	}
 
 	fn skip_space(&mut self) {
-		while matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+		omp_continuum::unfold(|| {
+			if !(matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t'))) {
+				return Some(());
+			}
 			self.at += 1;
-		}
+			None
+		});
 	}
 
 	fn string(&mut self) -> bool {
-		while let Some(c) = self.peek() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+			Some(c) => {
 			self.at += 1;
 			match c {
-				0 => return false,
+				0 => return Some(std::ops::ControlFlow::Break(false)),
 				b'\\' => {
-					let Some(escaped) = self.peek() else { return false };
+					let Some(escaped) = self.peek() else { return Some(std::ops::ControlFlow::Break(false)) };
 					self.at += 1;
 					match escaped {
 						b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {},
 						b'u' => {
 							if self.buf.len() - self.at < 4 {
 								self.at = self.buf.len();
-								return false;
+								return Some(std::ops::ControlFlow::Break(false));
 							}
-							for _ in 0..4 {
+							if let std::ops::ControlFlow::Break(value) = (0..4).try_for_each(|_| {
 								let digit = self.buf[self.at];
 								self.at += 1;
 								if !digit.is_ascii_hexdigit() {
-									return false;
+									return std::ops::ControlFlow::Break(false);
 								}
+								std::ops::ControlFlow::Continue(())
+							}) {
+								return Some(std::ops::ControlFlow::Break(value));
 							}
 						},
-						_ => return false,
+						_ => return Some(std::ops::ControlFlow::Break(false)),
 					}
 				},
-				b'"' => return true,
+				b'"' => return Some(std::ops::ControlFlow::Break(true)),
 				_ => {},
 			}
+			None
+		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		false
 	}
 
 	fn array(&mut self, level: usize) -> bool {
-		while self.at < self.buf.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.at < self.buf.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.buf[self.at] != b']' {
 				if !self.value(level + 1) {
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				}
 				match self.peek() {
 					Some(b',') => {
 						self.at += 1;
-						continue;
+						return None;
 					},
 					Some(b']') => {},
-					_ => return false,
+					_ => return Some(std::ops::ControlFlow::Break(false)),
 				}
 			}
 			self.compound += 1;
 			self.at += 1;
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
+		}) {
+			return value;
 		}
 		false
 	}
 
 	fn object(&mut self, level: usize) -> bool {
-		while self.at < self.buf.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.at < self.buf.len()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			self.skip_space();
-			let Some(c) = self.peek() else { return false };
+			let Some(c) = self.peek() else { return Some(std::ops::ControlFlow::Break(false)) };
 			if c == b'}' {
 				self.at += 1;
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			self.at += 1;
 			if c != b'"' || !self.string() {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			self.skip_space();
-			let Some(c) = self.peek() else { return false };
+			let Some(c) = self.peek() else { return Some(std::ops::ControlFlow::Break(false)) };
 			self.at += 1;
 			if c != b':' || !self.value(level + 1) {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			match self.peek() {
 				Some(b',') => self.at += 1,
 				Some(b'}') => {
 					self.at += 1;
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				},
-				_ => return false,
+				_ => return Some(std::ops::ControlFlow::Break(false)),
 			}
+			None
+		}) {
+			return value;
 		}
 		false
 	}
@@ -481,10 +532,14 @@ impl Json<'_> {
 			self.at += 1;
 		}
 		let digits = |json: &mut Self, got: &mut bool| {
-			while json.peek().is_some_and(|c| c.is_ascii_digit()) {
+			omp_continuum::unfold(|| {
+				if !(json.peek().is_some_and(|c| c.is_ascii_digit())) {
+					return Some(());
+				}
 				json.at += 1;
 				*got = true;
-			}
+				None
+			});
 		};
 		digits(self, &mut got);
 		if self.peek().is_none() {

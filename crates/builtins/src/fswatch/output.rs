@@ -204,25 +204,31 @@ impl PathFilters {
 		if self.mode == FilterMode::Conjunctive {
 			let mut has_includes = false;
 			let mut included = false;
-			for (regex, include) in &self.filters {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.filters).try_for_each(|(regex, include)| {
 				let matches = regex.is_match(path);
 				if *include {
 					has_includes = true;
 					included |= matches;
 				} else if matches {
-					return false;
+					return std::ops::ControlFlow::Break(false);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			return !has_includes || included;
 		}
 		let mut excluded = false;
-		for (regex, include) in &self.filters {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.filters).try_for_each(|(regex, include)| {
 			if regex.is_match(path) {
 				if *include {
-					return true;
+					return std::ops::ControlFlow::Break(true);
 				}
 				excluded = true;
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		!excluded
 	}
@@ -276,23 +282,24 @@ fn pieces(format: &str) -> Vec<Piece> {
 	let mut pieces = Vec::new();
 	let mut text = Vec::new();
 	let mut bytes = format.bytes();
-	while let Some(byte) = bytes.next() {
+	omp_continuum::unfold(|| match bytes.next() {
+		Some(byte) => {
 		if byte != b'%' {
 			text.push(byte);
-			continue;
+			return None;
 		}
 		let piece = match bytes.next() {
 			Some(b'%') => {
 				text.push(b'%');
-				continue;
+				return None;
 			},
 			Some(b'0') => {
 				text.push(0);
-				continue;
+				return None;
 			},
 			Some(b'n') => {
 				text.push(b'\n');
-				continue;
+				return None;
 			},
 			Some(b'p') => Piece::Path,
 			Some(b'f') => Piece::Flags,
@@ -300,13 +307,16 @@ fn pieces(format: &str) -> Vec<Piece> {
 			Some(b'c') => Piece::Correlation,
 			// `%K` and `%P`: the process behind the event, which no monitor
 			// here knows; fswatch prints nothing for them then.
-			_ => continue,
+			_ => return None,
 		};
 		if !text.is_empty() {
 			pieces.push(Piece::Text(std::mem::take(&mut text)));
 		}
 		pieces.push(piece);
+		None
 	}
+		_ => Some(()),
+	});
 	if !text.is_empty() {
 		pieces.push(Piece::Text(text));
 	}
@@ -399,24 +409,27 @@ impl Printer {
 	) -> Result<bool, Overflowed> {
 		let start = out.len();
 		let mut pass = Pass::new(self, out, batch.time());
-		for event in batch.iter() {
+		if let std::ops::ControlFlow::Break(value) = batch.iter().try_for_each(|event| {
 			let path = event.path.as_os_str().as_encoded_bytes();
 			if event.flags.contains(Flags::OVERFLOW) {
 				if self.allow_overflow {
 					pass.record(path, 0, SmallVec::from_slice(&[OVERFLOW]));
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				// fswatch's FSEvents monitor reports a dropped event like any
 				// other; the rest end on one.
 				if backend != Backend::FsEvents {
 					pass.out.truncate(start);
-					return Err(Overflowed);
+					return std::ops::ControlFlow::Break(Err(Overflowed));
 				}
 			}
 			if backend == Backend::FsEvents && event.native & FSEVENTS_ROOT_CHANGED != 0 {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			pass.record(path, event.id, decode(backend, event.flags, event.native));
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(pass.finish())
 	}
@@ -492,7 +505,7 @@ impl<'p, 'b> Pass<'p, 'b> {
 		if printer.count_only {
 			return;
 		}
-		for piece in &printer.pieces {
+		IntoIterator::into_iter(&printer.pieces).for_each(|piece| {
 			match piece {
 				Piece::Text(text) => self.out.extend_from_slice(text),
 				Piece::Path => self.out.extend_from_slice(path),
@@ -508,15 +521,15 @@ impl<'p, 'b> Pass<'p, 'b> {
 					let _ = write!(self.out, "{mask}");
 				},
 				Piece::Flags => {
-					for (index, &flag) in flags.iter().enumerate() {
+					flags.iter().enumerate().for_each(|(index, &flag)| {
 						if index > 0 {
 							self.out.extend_from_slice(&printer.flag_separator);
 						}
 						self.out.extend_from_slice(name(flag).as_bytes());
-					}
+					});
 				},
 			}
-		}
+		});
 		self.out.push(printer.terminator);
 	}
 
@@ -528,16 +541,24 @@ impl<'p, 'b> Pass<'p, 'b> {
 		// in key order; a batch has one time.
 		held.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
 		let mut at = 0;
-		while at < held.len() {
+		omp_continuum::unfold(|| {
+			if !(at < held.len()) {
+				return Some(());
+			}
 			let (path, id, mut bits) = held[at];
 			at += 1;
-			while at < held.len() && (held[at].0, held[at].1) == (path, id) {
+			omp_continuum::unfold(|| {
+				if !(at < held.len() && (held[at].0, held[at].1) == (path, id)) {
+					return Some(());
+				}
 				bits |= held[at].2;
 				at += 1;
-			}
+				None
+			});
 			let flags = if bits == 0 { SmallVec::from_slice(&[NO_OP]) } else { ascending(bits) };
 			self.print(path, id, &flags);
-		}
+			None
+		});
 		if self.shown == 0 {
 			return false;
 		}

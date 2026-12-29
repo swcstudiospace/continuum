@@ -181,11 +181,11 @@ pub(super) fn encode(
 		_ => (audio.samples.as_slice(), audio.sample_rate),
 	};
 	let mut data = Vec::with_capacity(samples.len() * layout.bytes() * usize::from(channels));
-	for &sample in samples {
-		for _ in 0..channels {
+	IntoIterator::into_iter(samples).for_each(|&sample| {
+		(0..channels).for_each(|_| {
 			layout.put(&mut data, sample);
-		}
-	}
+		});
+	});
 	let frames = u32::try_from(samples.len()).ok()?;
 	Some(match container {
 		Container::Aiff | Container::Aifc => aiff(container == Container::Aifc, layout, channels, sample_rate, frames, &data),
@@ -217,9 +217,9 @@ fn iff_chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[&[u8]]) {
 	let size: usize = body.iter().map(|part| part.len()).sum();
 	out.extend_from_slice(id);
 	out.extend_from_slice(&(size as u32).to_be_bytes());
-	for part in body {
+	IntoIterator::into_iter(body).for_each(|part| {
 		out.extend_from_slice(part);
-	}
+	});
 	if size % 2 == 1 {
 		out.push(0);
 	}
@@ -298,9 +298,9 @@ fn caf(layout: Layout, channels: u16, sample_rate: u32, data: &[u8]) -> Vec<u8> 
 	file.extend_from_slice(&32i64.to_be_bytes());
 	file.extend_from_slice(&f64::from(sample_rate).to_be_bytes());
 	file.extend_from_slice(b"lpcm");
-	for field in [flags, frame, 1, u32::from(channels), u32::from(layout.bits)] {
+	IntoIterator::into_iter([flags, frame, 1, u32::from(channels), u32::from(layout.bits)]).for_each(|field| {
 		file.extend_from_slice(&field.to_be_bytes());
-	}
+	});
 	file.extend_from_slice(b"data");
 	file.extend_from_slice(&(data.len() as i64 + 4).to_be_bytes());
 	// Edit count.
@@ -332,7 +332,8 @@ pub(super) fn decode_wave(file: &[u8]) -> io::Result<SpeechAudio> {
 	}
 	let mut format = None;
 	let mut at = 12;
-	while let (Some(id), Some(size)) = (file.get(at..at + 4), le_u32(file, at + 4)) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match (file.get(at..at + 4), le_u32(file, at + 4)) {
+		(Some(id), Some(size)) => {
 		let body = at + 8;
 		// A streamed file may declare more data than it holds.
 		let end = body.saturating_add(size as usize).min(file.len());
@@ -352,7 +353,7 @@ pub(super) fn decode_wave(file: &[u8]) -> io::Result<SpeechAudio> {
 				let width = usize::from(bits / 8);
 				let frame = width * usize::from(channels);
 				if frame == 0 || !matches!((tag, bits), (1, 8 | 16 | 24 | 32) | (3, 32 | 64)) {
-					return Err(malformed("unsupported sample format"));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(malformed("unsupported sample format")))));
 				}
 				let samples = file[body..end]
 					.chunks_exact(frame)
@@ -361,11 +362,16 @@ pub(super) fn decode_wave(file: &[u8]) -> io::Result<SpeechAudio> {
 						(sum / f64::from(channels)) as f32
 					})
 					.collect();
-				return Ok(SpeechAudio { samples, sample_rate });
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(SpeechAudio { samples, sample_rate }))));
 			},
 			_ => {},
 		}
 		at = end + (size as usize % 2);
+		Ok(std::ops::ControlFlow::Continue(()))
+	}
+		_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+	} })? {
+		return value;
 	}
 	Err(malformed("no data chunk"))
 }

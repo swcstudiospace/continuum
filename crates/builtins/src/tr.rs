@@ -99,12 +99,12 @@ where
 	let mut buf = [0; BUFFER_SIZE];
 	let mut output_buf = Vec::with_capacity(BUFFER_SIZE);
 
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		let length = match input.read(&mut buf[..]) {
-			Ok(0) => break,
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(len) => len,
-			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-			Err(e) => return Err(format!("read error: {e}")),
+			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("read error: {e}"))))),
 		};
 
 		output_buf.clear();
@@ -113,7 +113,11 @@ where
 		if !output_buf.is_empty() {
 			write_output(output, &output_buf)?;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 
 	Ok(())
 }
@@ -357,7 +361,7 @@ impl Sequence {
 		// For every upper/lower in set2, there must be an upper/lower in set1 at the
 		// same position. The position is calculated by expanding everything before the
 		// upper/lower in both sets
-		for (set2_pos, set2_item) in set2.iter().enumerate() {
+		if let std::ops::ControlFlow::Break(value) = set2.iter().enumerate().try_for_each(|(set2_pos, set2_item)| {
 			if matches!(set2_item, Self::Class(_)) {
 				let mut set2_part_solved_len = 0;
 				if set2_pos >= 1 {
@@ -365,7 +369,7 @@ impl Sequence {
 				}
 
 				let mut class_matches = false;
-				for (set1_pos, set1_item) in set1.iter().enumerate() {
+				let _ = set1.iter().enumerate().try_for_each(|(set1_pos, set1_item)| {
 					if matches!(set1_item, Self::Class(_)) {
 						let mut set1_part_solved_len = 0;
 						if set1_pos >= 1 {
@@ -375,15 +379,19 @@ impl Sequence {
 
 						if set1_part_solved_len == set2_part_solved_len {
 							class_matches = true;
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 
 				if !class_matches {
-					return Err(BadSequence::ClassInSet2NotMatchedBySet1);
+					return std::ops::ControlFlow::Break(Err(BadSequence::ClassInSet2NotMatchedBySet1));
 				}
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 
 		let set2_solved: Vec<_> = set2.iter().flat_map(Self::flatten).collect();
@@ -663,9 +671,9 @@ impl<A: SymbolTranslator, B: SymbolTranslator> SymbolTranslator for ChainedSymbo
 /// Convert a set of bytes to a 256-element bitmap for O(1) lookup
 fn set_to_bitmap(set: &[u8]) -> [bool; 256] {
 	let mut bitmap = [false; 256];
-	for &byte in set {
+	IntoIterator::into_iter(set).for_each(|&byte| {
 		bitmap[byte as usize] = true;
-	}
+	});
 	bitmap
 }
 
@@ -720,12 +728,11 @@ impl TranslateOperation {
 
 		if let Some(fallback) = set2.last().copied() {
 			// Apply translations from set1 to set2
-			for (from, to) in set1
+			set1
 				.into_iter()
-				.zip(set2.into_iter().chain(std::iter::repeat(fallback)))
-			{
+				.zip(set2.into_iter().chain(std::iter::repeat(fallback))).for_each(|(from, to)| {
 				translation_table[from as usize] = to;
-			}
+			});
 
 			Ok(Self { translation_table })
 		} else if set1.is_empty() && set2.is_empty() {
@@ -801,26 +808,30 @@ where
 	let mut buf = [0; BUFFER_SIZE];
 	let mut output_buf = Vec::with_capacity(BUFFER_SIZE);
 
-	loop {
+	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		let length = match input.read(&mut buf[..]) {
-			Ok(0) => break, // EOF reached
+			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))), // EOF reached
 			Ok(len) => len,
-			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-			Err(e) => return Err(format!("read error: {e}")),
+			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+			Err(e) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(format!("read error: {e}"))))),
 		};
 
 		// Process the buffer and collect translated chars to output
 		output_buf.clear();
-		for &byte in &buf[..length] {
+		IntoIterator::into_iter(&buf[..length]).for_each(|&byte| {
 			if let Some(translated) = translator.translate(byte) {
 				output_buf.push(translated);
 			}
-		}
+		});
 
 		if !output_buf.is_empty() {
 			super::simd::write_output(output, &output_buf)?;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})? {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
+	};
 
 	Ok(())
 }

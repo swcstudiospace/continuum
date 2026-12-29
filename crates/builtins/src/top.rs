@@ -7,10 +7,12 @@ use std::{
 	fmt::Write as _,
 	future::Future,
 	io::{self, Write},
+	ops::ControlFlow,
 	time::Duration,
 };
 
 use clap::Parser;
+use omp_continuum::drive;
 use tokio::time;
 
 use crate::{
@@ -248,16 +250,24 @@ impl Process for TopCommand {
 
 			let delay = Duration::from_secs_f64(delay);
 			let pid_filter: HashSet<i32> = pids.into_iter().collect();
-			let mut previous = HashMap::<i32, (u64, Duration)>::new();
-			let mut previous_sample = std::time::Instant::now();
-			let mut sample = 0_u64;
-			let mut user_names = HashMap::new();
+			let previous = HashMap::<i32, (u64, Duration)>::new();
+			let previous_sample = std::time::Instant::now();
+			let sample = 0_u64;
+			let user_names = HashMap::new();
 			#[cfg(target_os = "macos")]
-			let mut previous_cpu = macos_cpu_ticks();
+			let previous_cpu = macos_cpu_ticks();
+			#[cfg(not(target_os = "macos"))]
+			let previous_cpu = std::marker::PhantomData::<()>;
 
-			loop {
+			let pid_filter = &pid_filter;
+			let stats = &stats;
+			let sampling = (previous, previous_sample, sample, user_names, previous_cpu);
+			drive(sampling, move |sampling| async move {
+				let (previous, previous_sample, mut sample, mut user_names, previous_cpu) = sampling;
+				#[cfg(target_os = "macos")]
+				let mut previous_cpu = previous_cpu;
 				if context.is_cancelled() {
-					return Ok(INTERRUPTED_EXIT_CODE);
+					return ControlFlow::Break(Ok(INTERRUPTED_EXIT_CODE));
 				}
 
 				let now = std::time::Instant::now();
@@ -265,9 +275,9 @@ impl Process for TopCommand {
 				let mut next_previous = HashMap::new();
 				let mut rows = Vec::new();
 
-				for process in ProcInfo::all() {
+				IntoIterator::into_iter(ProcInfo::all()).for_each(|process| {
 					if !pid_filter.is_empty() && !pid_filter.contains(&process.pid()) {
-						continue;
+						return;
 					}
 					let real_user = process.real_user_id();
 					let effective_user = process.effective_user_id();
@@ -275,7 +285,7 @@ impl Process for TopCommand {
 						&& real_user != Some(wanted)
 						&& effective_user != Some(wanted)
 					{
-						continue;
+						return;
 					}
 
 					let start_time = process.start_time();
@@ -320,7 +330,7 @@ impl Process for TopCommand {
 						nice: process.nice(),
 						command,
 					});
-				}
+				});
 
 				sort_top_rows(&mut rows, sort);
 				let output = render_top_snapshot(
@@ -339,17 +349,15 @@ impl Process for TopCommand {
 				};
 				if let Err(err) = written {
 					if err.kind() == io::ErrorKind::BrokenPipe {
-						return Ok(crate::host::SIGPIPE_EXIT_CODE);
+						return ControlFlow::Break(Ok(crate::host::SIGPIPE_EXIT_CODE));
 					}
-					return Err(err);
+					return ControlFlow::Break(Err(err));
 				}
 
 				sample += 1;
 				if iterations.is_some_and(|count| sample >= count) {
-					return Ok(0);
+					return ControlFlow::Break(Ok(0));
 				}
-				previous = next_previous;
-				previous_sample = now;
 
 				let sleep = time::sleep(delay);
 				tokio::pin!(sleep);
@@ -357,13 +365,15 @@ impl Process for TopCommand {
 					tokio::select! {
 						() = &mut sleep => {},
 						() = cancel_token.cancelled() => {
-							return Ok(INTERRUPTED_EXIT_CODE);
+							return ControlFlow::Break(Ok(INTERRUPTED_EXIT_CODE));
 						},
 					}
 				} else {
 					sleep.await;
 				}
-			}
+				ControlFlow::Continue((next_previous, now, sample, user_names, previous_cpu))
+			})
+			.await
 		}
 	}
 }
@@ -511,7 +521,7 @@ fn render_top_snapshot(
 	let mut virtual_size = 0_u64;
 	#[cfg(not(target_os = "macos"))]
 	let mut cpu = 0.0;
-	for row in rows {
+	IntoIterator::into_iter(rows).for_each(|row| {
 		match row.state {
 			'R' => running += 1,
 			'S' | 'I' | 'D' => sleeping += 1,
@@ -525,7 +535,7 @@ fn render_top_snapshot(
 		{
 			cpu += row.cpu_percent;
 		}
-	}
+	});
 
 	let mut output = String::new();
 	let _ = writeln!(output, "top - snapshot {sample}");
@@ -560,24 +570,24 @@ fn render_top_snapshot(
 		format_top_bytes(virtual_size)
 	);
 	let mut line = String::new();
-	for (index, stat) in stats.iter().enumerate() {
+	stats.iter().enumerate().for_each(|(index, stat)| {
 		if index > 0 {
 			line.push(' ');
 		}
 		let _ = write!(line, "{:>width$}", stat.header(), width = stat.width());
-	}
+	});
 	let _ = writeln!(output, "{line}");
 
-	for row in rows.iter().take(row_limit.unwrap_or(usize::MAX)) {
+	rows.iter().take(row_limit.unwrap_or(usize::MAX)).for_each(|row| {
 		line.clear();
-		for (index, stat) in stats.iter().enumerate() {
+		stats.iter().enumerate().for_each(|(index, stat)| {
 			if index > 0 {
 				line.push(' ');
 			}
 			let _ = write!(line, "{:>width$}", top_cell(row, *stat, user_names), width = stat.width());
-		}
+		});
 		let _ = writeln!(output, "{line}");
-	}
+	});
 	output.push('\n');
 	output
 }

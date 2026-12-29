@@ -157,9 +157,13 @@ fn find_last_contiguous_block_of_xs(s: &str) -> Option<(usize, usize)> {
 	let bytes = s.as_bytes();
 	let end = bytes.iter().rposition(|&b| b == b'X')?;
 	let mut start = end;
-	while start > 0 && bytes[start - 1] == b'X' {
+	omp_continuum::unfold(|| {
+		if !(start > 0 && bytes[start - 1] == b'X') {
+			return Some(());
+		}
 		start -= 1;
-	}
+		None
+	});
 	(end + 1 - start >= 3).then_some((start, end + 1))
 }
 
@@ -449,14 +453,14 @@ fn dry_exec(tmpdir: &Path, prefix: &str, rand: usize, suffix: &str) -> PathBuf {
 	SmallRng::try_from_rng(&mut rngs::SysRng)
 		.unwrap_or_else(|_| SmallRng::seed_from_u64(bytes.as_ptr().addr() as u64))
 		.fill(bytes);
-	for byte in bytes {
+	IntoIterator::into_iter(bytes).for_each(|byte| {
 		*byte = match *byte % 62 {
 			v @ 0..=9 => v + b'0',
 			v @ 10..=35 => v - 10 + b'a',
 			v @ 36..=61 => v - 36 + b'A',
 			_ => unreachable!(),
 		};
-	}
+	});
 	// Every byte was mapped into the ASCII alphanumeric range.
 	let buf = String::from_utf8(buf).unwrap();
 	display_join(tmpdir, &buf)
