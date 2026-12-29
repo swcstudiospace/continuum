@@ -76,18 +76,22 @@ export class RelayConnection {
 	flush(): void {
 		const socket = this.#socket;
 		if (!socket) return;
-		const blocked = this.#pending.findIndex((chunk, index) => {
-			const written = socket.write(chunk);
-			if (written >= chunk.byteLength) return false;
-			this.#pending[index] = chunk.subarray(Math.max(written, 0));
-			return true;
-		});
-		if (blocked !== -1) {
-			this.#pending.splice(0, blocked);
-			return;
+		let sent = 0;
+		try {
+			this.#pending.every((chunk, index) => {
+				const written = socket.write(chunk);
+				if (written < chunk.byteLength) {
+					this.#pending[index] = chunk.subarray(Math.max(written, 0));
+					return false;
+				}
+				sent = index + 1;
+				return true;
+			});
+		} finally {
+			// Also on a throwing write: a chunk already written must never be sent again.
+			this.#pending.splice(0, sent);
 		}
-		this.#pending.length = 0;
-		if (this.#ending) socket.end();
+		if (this.#pending.length === 0 && this.#ending) socket.end();
 	}
 }
 

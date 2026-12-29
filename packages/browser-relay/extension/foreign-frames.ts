@@ -192,7 +192,8 @@ async function neutralizeForeignFrames(tabId: number): Promise<number> {
 				const repeat = (step: () => boolean): void => {
 					const next = (): IteratorResult<number> =>
 						step() ? { done: false, value: 0 } : { done: true, value: 0 };
-					Array.from({ [Symbol.iterator]: () => ({ next }) });
+					// A `Set` drains the iterator while holding only the one repeated value.
+					new Set({ [Symbol.iterator]: () => ({ next }) });
 				};
 				const visit = (root: PageRoot) => {
 					// `NodeFilter.SHOW_ELEMENT`; the function is serialized, so it can't close over a module constant.
