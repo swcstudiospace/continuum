@@ -68,9 +68,12 @@ fn rewritten_fixture_behaves_like_the_original() {
 	assert!(output.contains("// keep this comment"));
 	assert!(output.contains("for _ in 0..1 {}"), "cfg(test) modules are left alone");
 
-	let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/continuum");
+	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+	let kernel = root.join("crates/continuum");
 	let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("equivalence");
 	fs::create_dir_all(dir.join("src")).unwrap();
+	// The workspace lockfile: an offline resolve without one cannot pick a locked version that was yanked since.
+	fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
 	let manifest = format!(
 		"[package]\nname = \"equivalence\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nomp-continuum = {{ path = {kernel:?} }}\n"
 	);
