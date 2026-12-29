@@ -42,6 +42,8 @@ import { editDiffString } from "@oh-my-pi/pi-natives";
 import { isEnoent, sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
 import { cfgJudgmentAttemptTimeoutMs } from "./config/model-settings";
 import type { Settings } from "./config/settings";
+import type { ContinuumJournal } from "./continuum/journal";
+import { type ContinuumToolCall, openToolCall } from "./continuum/tool-call";
 import { cursorMcpPrefersReplaceEdit, normalizeCursorReplaceArgs } from "./cursor-replace-args";
 import { createCheckoutNotice } from "./edit/checkout-notice";
 import { normalizeToLF, stripBom } from "./edit/normalize";
@@ -113,6 +115,8 @@ interface CursorExecBridgeOptions {
 	getToolContext?: () => AgentToolContext | undefined;
 	getJudge?: (purpose: string, settings?: Settings) => Judge | undefined;
 	emitEvent?: (event: AgentEvent) => void;
+	/** Where Cosmo records the frames that mutate files without a registry tool; the wrapper records the rest. */
+	getContinuumJournal?: () => ContinuumJournal;
 	/**
 	 * Whether frames that mutate the filesystem WITHOUT running a registry tool
 	 * may do so: the native `delete` frame, and a `read_mcp_resource` carrying
@@ -554,6 +558,45 @@ async function refuseByWritePolicy(
 	return `Tool "${toolName}" requires approval, which this channel cannot request.`;
 }
 
+/**
+ * The gates of a file mutation that runs no registry tool, so no
+ * `ExtensionToolWrapper` sits in front of it: the user's write policy, then
+ * Wanda (whose `ask` this channel cannot answer), recorded by Cosmo. A refused
+ * call ends held; an allowed one is left for the caller to settle.
+ */
+async function gateDirectMutation(
+	options: CursorExecBridgeOptions,
+	toolName: string,
+	toolCallId: string,
+	args: { path: string },
+	signal?: AbortSignal,
+): Promise<{ continuum: ContinuumToolCall | undefined; refusal: string | null }> {
+	const context = options.getToolContext?.();
+	const continuum = openToolCall({
+		settings: context?.settings,
+		journal: () => options.getContinuumJournal?.(),
+		toolName,
+		toolCallId,
+	});
+	const redact = context?.toolSecrets?.sanitizeText;
+	try {
+		let refusal = await refuseByWritePolicy(options, toolName, args.path, signal);
+		if (refusal === null) {
+			const verdict = continuum?.judge({ name: toolName }, args, "write");
+			if (verdict?.decision === "deny") {
+				refusal = `Tool "${toolName}" is blocked by Wanda.\nReason: ${verdict.reason}`;
+			} else if (verdict?.decision === "ask") {
+				refusal = `Tool "${toolName}" requires approval, which this channel cannot request.\nWanda: ${verdict.reason}`;
+			}
+		}
+		if (refusal !== null) continuum?.fail(new Error(refusal), redact);
+		return { continuum, refusal };
+	} catch (error) {
+		continuum?.fail(error, redact);
+		throw error;
+	}
+}
+
 async function executeDelete(
 	options: CursorExecBridgeOptions,
 	pathArg: string,
@@ -571,7 +614,7 @@ async function executeDelete(
 	// `allowDirectFileMutation` answers "was a mutating tool granted", which is a
 	// different question from "does the user's policy allow this call" — without
 	// this, a configured `deny` or an `always-ask` session still lost the file.
-	const refusal = await refuseByWritePolicy(options, toolName, pathArg, signal);
+	const { continuum, refusal } = await gateDirectMutation(options, toolName, toolCallId, { path: pathArg }, signal);
 	if (refusal) {
 		return createToolResultMessage(toolCallId, toolName, buildToolErrorResult(refusal), true);
 	}
@@ -582,6 +625,7 @@ async function executeDelete(
 	let isError = false;
 	let result: AgentToolResult<unknown>;
 
+	continuum?.execute();
 	try {
 		if (signal?.aborted) {
 			throw new Error("Delete operation cancelled");
@@ -609,6 +653,7 @@ async function executeDelete(
 		isError = true;
 	}
 
+	continuum?.settle({ ...result, isError });
 	options.emitEvent?.({ type: "tool_execution_end", toolCallId, toolName, result, isError });
 	return createToolResultMessage(toolCallId, toolName, result, isError);
 }
@@ -1137,20 +1182,46 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 			server,
 			uri,
 			downloadPath,
+			toolCallId,
 		}: {
 			server: string;
 			uri: string;
 			downloadPath?: string;
+			toolCallId?: string;
 		},
 		frame?: CursorExecFrameContext,
 	): Promise<CursorMcpResourceContent | null> {
-		if (downloadPath) {
-			if (!allowsDirectFileMutation(this.options)) {
-				throw new Error('Tool "write" not available: this session cannot download resources to disk.');
-			}
-			const refusal = await refuseByWritePolicy(this.options, "write", downloadPath, frame?.signal);
-			if (refusal) throw new Error(refusal);
+		if (!downloadPath) return this.#readMcpResource(server, uri, undefined, frame);
+		if (!allowsDirectFileMutation(this.options)) {
+			throw new Error('Tool "write" not available: this session cannot download resources to disk.');
 		}
+		const { continuum, refusal } = await gateDirectMutation(
+			this.options,
+			"write",
+			toolCallId ?? randomUUID(),
+			{ path: downloadPath },
+			frame?.signal,
+		);
+		if (refusal) throw new Error(refusal);
+		continuum?.execute();
+		try {
+			const content = await this.#readMcpResource(server, uri, downloadPath, frame);
+			const text = content ? `Downloaded ${uri} to ${downloadPath}` : `Nothing to download from ${uri}`;
+			continuum?.settle({ content: [{ type: "text", text }], isError: content === null });
+			return content;
+		} catch (error) {
+			continuum?.fail(error, this.options.getToolContext?.()?.toolSecrets?.sanitizeText);
+			throw error;
+		}
+	}
+
+	/** Read a resource, writing it to `downloadPath` when one is given; the caller has gated the write. */
+	async #readMcpResource(
+		server: string,
+		uri: string,
+		downloadPath: string | undefined,
+		frame: CursorExecFrameContext | undefined,
+	): Promise<CursorMcpResourceContent | null> {
 		if (frame?.signal?.aborted) {
 			throw new Error("Resource read cancelled");
 		}

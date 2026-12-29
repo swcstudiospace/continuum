@@ -1629,6 +1629,7 @@ export class SessionAdvisors {
 					// `always-ask`.
 					getToolContext: () => getAdvisorScopedToolContext(),
 					getJudge: (purpose, s) => this.#host.getJudge?.(purpose, s),
+					getContinuumJournal: () => this.#host.sessionManager,
 					allowDirectFileMutation: advisorCanMutateFiles,
 					// Gated on the advisor's own grant: the factory builds a fresh
 					// tool, so handing it over unconditionally would give a roster

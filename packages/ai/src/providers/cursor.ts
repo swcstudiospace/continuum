@@ -2782,6 +2782,7 @@ async function runExecServerMessage(
 						server: args.server,
 						uri: args.uri,
 						downloadPath: args.downloadPath,
+						toolCallId,
 					},
 					signal ? { signal } : undefined,
 				);

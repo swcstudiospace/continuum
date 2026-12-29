@@ -5,6 +5,7 @@ import { digest } from "@oh-my-pi/pi-continuum/wanda/index";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { BUILTIN_CONTINUUM_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/continuum/command";
+import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
 import { CONTINUUM_TRANSITION_CUSTOM_TYPE, transitionRecords } from "@oh-my-pi/pi-coding-agent/continuum/journal";
 import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
@@ -88,6 +89,51 @@ describe("Wanda and Cosmo at the tool gate", () => {
 			["ACTIVATE", "active"],
 			["BLOCK", "held"],
 		]);
+	});
+
+	it("gates and records the Cursor frames that write files without a registry tool", async () => {
+		const session = SessionManager.inMemory(temp.path());
+		const context = (plan: boolean) =>
+			({
+				settings: Settings.isolated({
+					"tools.approvalMode": "yolo",
+					"continuum.record": true,
+					"continuum.plan": plan,
+				}),
+			}) as unknown as AgentToolContext;
+		let plan = true;
+		const handlers = new CursorExecHandlers({
+			cwd: temp.path(),
+			tools: new Map(),
+			getToolContext: () => context(plan),
+			getContinuumJournal: () => session,
+			mcpResources: {
+				serverNames: () => ["files"],
+				getServerResources: async () => undefined,
+				readServerResource: async (_name: string, uri: string) => ({ contents: [{ uri, text: "payload" }] }),
+			},
+		});
+		const kept = path.join(temp.path(), "kept.txt");
+		await Bun.write(kept, "keep");
+
+		const deleted = await handlers.delete({ path: "kept.txt", toolCallId: "del-1" });
+		expect(deleted.isError).toBe(true);
+		await expect(
+			handlers.readMcpResource({ server: "files", uri: "files://x", downloadPath: "kept.txt" }),
+		).rejects.toThrow("plan mode only allows reading");
+		expect(await Bun.file(kept).text()).toBe("keep");
+
+		plan = false;
+		await handlers.readMcpResource({
+			server: "files",
+			uri: "files://x",
+			downloadPath: "got.txt",
+			toolCallId: "dl-1",
+		});
+		expect(await Bun.file(path.join(temp.path(), "got.txt")).text()).toBe("payload");
+		const phases = transitionRecords(session.getEntries()).map(record => [record.node, record.to]);
+		expect(phases.filter(([node]) => node === "call:del-1").map(([, to]) => to)).toEqual(["active", "held"]);
+		expect(phases.filter(([node]) => node === "call:dl-1").map(([, to]) => to)).toEqual(["active", "landed"]);
 	});
 
 	it("blocks a write tool in plan mode and runs a read tool", async () => {
