@@ -25,7 +25,7 @@ export class ContinuumToolCall {
 	}
 
 	/** Wanda's verdict on the arguments that are about to run. */
-	judge(tool: AgentTool, args: unknown, tier: ToolTier): Verdict {
+	judge(tool: Pick<AgentTool, "name" | "effect">, args: unknown, tier: ToolTier): Verdict {
 		const verdict = wandaVerdict(this.#policy, tool, tier);
 		if (this.#node) {
 			this.#judged = { decision: verdict.decision, effect: verdict.effect, argumentsSha256: digest(args) };
@@ -84,7 +84,8 @@ export class ContinuumToolCall {
  */
 export function openToolCall(call: {
 	settings: Settings | undefined;
-	journal: () => ContinuumJournal;
+	/** Where transitions are recorded; `undefined` leaves the call judged but unrecorded. */
+	journal: () => ContinuumJournal | undefined;
 	toolName: string;
 	toolCallId: string;
 	parentToolCallId?: string;
@@ -94,7 +95,8 @@ export function openToolCall(call: {
 	const policy = wandaPolicy(settings);
 	const record = cfgContinuumRecord.get(settings);
 	if (!policy && !record) return undefined;
-	const node = record ? sessionCosmo(call.journal()).open(`call:${call.toolCallId}`) : undefined;
+	const journal = record ? call.journal() : undefined;
+	const node = journal ? sessionCosmo(journal).open(`call:${call.toolCallId}`) : undefined;
 	node?.advance("ACTIVATE", {
 		tool: call.toolName,
 		...(call.parentToolCallId !== undefined && { parent: `call:${call.parentToolCallId}` }),

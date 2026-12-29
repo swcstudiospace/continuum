@@ -2321,6 +2321,8 @@ export interface CursorExecHandlers {
 			 * `downloadPath` instead of content.
 			 */
 			downloadPath?: string;
+			/** The id of the tool-call block the provider shows for this read. */
+			toolCallId?: string;
 		},
 		frame?: CursorExecFrameContext,
 	) => Promise<CursorMcpResourceContent | null>;
