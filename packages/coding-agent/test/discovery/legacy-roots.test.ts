@@ -76,7 +76,12 @@ describe("legacy folder roots", () => {
 
 	test("reads no legacy user folder for a load with its own agent dir", async () => {
 		seedSkill(path.join(dirs.home, ".omp", "agent"), "user-omp", "omp");
-		const ctx = { cwd: dirs.project, home: dirs.home, repoRoot: dirs.project, agentDir: path.join(dirs.root, "isolated") };
+		const ctx = {
+			cwd: dirs.project,
+			home: dirs.home,
+			repoRoot: dirs.project,
+			agentDir: path.join(dirs.root, "isolated"),
+		};
 
 		expect(await loadProvider(skillCapability.id, "omp-dir", ctx)).toEqual([]);
 		expect(await loadProvider(skillCapability.id, "omp-dir", { ...ctx, agentDir: undefined })).toHaveLength(1);
