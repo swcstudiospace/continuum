@@ -89,7 +89,7 @@ pub fn write_dump(progs: &[DumpProg<'_>], map: Map) -> Vec<u8> {
 		Map::Auto => tlen >= FD_MINMAP,
 	};
 	let mut out = Vec::with_capacity(tlen * 2);
-	for other in [false, true] {
+	IntoIterator::into_iter([false, true]).for_each(|other| {
 		let word = |w: u32| -> [u8; 4] {
 			if other {
 				w.swap_bytes().to_ne_bytes()
@@ -111,7 +111,7 @@ pub fn write_dump(progs: &[DumpProg<'_>], map: Map) -> Vec<u8> {
 		pre[8..8 + ZSH_VERSION.len()].copy_from_slice(ZSH_VERSION);
 		out.extend_from_slice(&pre);
 		let mut hlen = hlen0;
-		for p in progs {
+		IntoIterator::into_iter(progs).for_each(|p| {
 			let start = hlen as u32;
 			hlen += prog_words(p.prog);
 			let tail = p.name.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
@@ -124,9 +124,9 @@ pub fn write_dump(progs: &[DumpProg<'_>], map: Map) -> Vec<u8> {
 				p.flags | ((tail as u32) << 2),
 			];
 			let mut bytes = [0u8; FDHEAD_WORDS * 4];
-			for (i, w) in head.iter().enumerate() {
+			head.iter().enumerate().for_each(|(i, w)| {
 				bytes[i * 4..i * 4 + 4].copy_from_slice(&word(*w));
-			}
+			});
 			out.extend_from_slice(&bytes);
 			out.extend_from_slice(p.name);
 			out.push(0);
@@ -135,16 +135,16 @@ pub fn write_dump(progs: &[DumpProg<'_>], map: Map) -> Vec<u8> {
 			if used != 0 {
 				out.extend_from_slice(&bytes[..4 - used]);
 			}
-		}
-		for p in progs {
-			for &w in &p.prog.prog {
+		});
+		IntoIterator::into_iter(progs).for_each(|p| {
+			IntoIterator::into_iter(&p.prog.prog).for_each(|&w| {
 				out.extend_from_slice(&word(w));
-			}
+			});
 			out.extend_from_slice(&p.prog.strs);
 			let pad = prog_words(p.prog) * 4 - p.prog.byte_len();
 			out.resize(out.len() + pad, 0);
-		}
-	}
+		});
+	});
 	out
 }
 
@@ -244,18 +244,18 @@ impl DumpHeader {
 	pub fn loadable(&self, data: &[u8]) -> std::collections::HashSet<BString> {
 		let mut seen = std::collections::HashSet::new();
 		let mut out = std::collections::HashSet::new();
-		for f in self.funcs() {
+		IntoIterator::into_iter(self.funcs()).for_each(|f| {
 			let Some(name) = f.name.get(f.tail..) else {
-				continue;
+				return;
 			};
 			if !seen.insert(name) {
-				continue;
+				return;
 			}
 			let base = self.off + f.start * 4;
 			if f.strs <= f.len && data.get(base..base + f.len).is_some() {
 				out.insert(BString::from(name));
 			}
-		}
+		});
 		out
 	}
 
@@ -280,7 +280,10 @@ impl DumpHeader {
 		let mut out = Vec::new();
 		let end = (self.word(FD_PRELEN) as usize).min(self.bytes.len() / 4);
 		let mut at = FD_PRELEN;
-		while at + FDHEAD_WORDS <= end {
+		omp_continuum::unfold(|| {
+			if at + FDHEAD_WORDS > end {
+				return Some(());
+			}
 			let hlen = self.word(at + 4) as usize;
 			let flags = self.word(at + 5);
 			let name = self
@@ -297,10 +300,11 @@ impl DumpHeader {
 				strs: self.word(at + 3) as usize,
 			});
 			if hlen == 0 {
-				break;
+				return Some(());
 			}
 			at += hlen;
-		}
+			None
+		});
 		out
 	}
 

@@ -477,16 +477,17 @@ const fn key_var(s: &mut State, i: i32) -> Option<&mut Option<BString>> {
 /// zsh `get_compqstack`: the quoting stack as the quote characters.
 fn get_compqstack(c: &Comp) -> BString {
 	let mut out = BString::default();
-	for &q in c
-		.complete
-		.compqstack
-		.as_deref()
-		.map_or(&[][..], |s| s.as_slice())
-	{
+	IntoIterator::into_iter(
+		c.complete
+			.compqstack
+			.as_deref()
+			.map_or(&[][..], |s| s.as_slice()),
+	)
+	.for_each(|&q| {
 		if let Some(&ch) = super::compcore::comp_quoting_string(q).first() {
 			out.push(ch);
 		}
-	}
+	});
 	out
 }
 
@@ -536,18 +537,18 @@ fn key_value(ex: &mut Expander<'_, '_>, c: &mut Comp, i: i32) -> BString {
 fn get_compstate(ex: &mut Expander<'_, '_>, c: &mut Comp) -> Vec<(BString, BString)> {
 	let mut h = ZHash::with_buckets(31);
 	if !c.complete.kgone {
-		for (i, &(name, ..)) in KEYS.iter().enumerate() {
+		KEYS.iter().enumerate().for_each(|(i, &(name, ..))| {
 			let i = i as i32;
 			if c.complete.kunset & (1 << i) != 0 {
-				continue;
+				return;
 			}
 			let v = key_value(ex, c, i);
 			h.insert(BString::from(name), BString::from(unmetafy(&v)));
-		}
+		});
 	}
-	for (k, v) in &c.complete.extra {
+	IntoIterator::into_iter(&c.complete.extra).for_each(|(k, v)| {
 		h.insert(k.clone(), v.clone());
-	}
+	});
 	h.iter().cloned().collect()
 }
 
@@ -562,56 +563,69 @@ fn set_compstate(ex: &mut Expander<'_, '_>, c: &mut Comp, new: Vec<(BString, BSt
 	}
 	let mut seen = 0i32;
 	let mut extra = Vec::new();
-	for (k, v) in new {
-		let Some(i) = KEYS
-			.iter()
-			.position(|&(n, ..)| n.as_bytes() == k.as_slice())
-		else {
-			extra.push((k, v));
-			continue;
-		};
-		let (_, kt, ro) = KEYS[i];
-		let i = i as i32;
-		seen |= 1 << i;
-		let shown = c.complete.kunset & (1 << i) == 0;
-		if ro {
-			if !shown || unmetafy(&key_value(ex, c, i)) != v {
-				return Err(Stop::Fail(Diag::Readonly { name: k }));
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(new).try_for_each(|(k, v)| {
+			let Some(i) = KEYS
+				.iter()
+				.position(|&(n, ..)| n.as_bytes() == k.as_slice())
+			else {
+				extra.push((k, v));
+				return std::ops::ControlFlow::Continue(());
+			};
+			let (_, kt, ro) = KEYS[i];
+			let i = i as i32;
+			seen |= 1 << i;
+			let shown = c.complete.kunset & (1 << i) == 0;
+			if ro {
+				if !shown || unmetafy(&key_value(ex, c, i)) != v {
+					return std::ops::ControlFlow::Break(Err(Stop::Fail(Diag::Readonly { name: k })));
+				}
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		let mv = BString::from(metafy(&v));
-		match (i, kt) {
-			(kpn::LIST, _) => super::compresult::comp_list(c, Some(&mv)),
-			(kpn::LISTMAX, _) => c.complete.complistmax = parse_int(&v),
-			(_, Kt::Str) => {
-				if i == kpn::PATMATCH {
-					c.complete.comppatmatch_gen = c.complete.comppatmatch_gen.wrapping_add(1);
-				}
-				if let Some(var) = key_var(&mut c.complete, i) {
-					*var = Some(mv);
-				}
-			},
-			(_, Kt::Int) => {},
-		}
-		c.complete.kunset &= !(1 << i);
+			let mv = BString::from(metafy(&v));
+			match (i, kt) {
+				(kpn::LIST, _) => super::compresult::comp_list(c, Some(&mv)),
+				(kpn::LISTMAX, _) => c.complete.complistmax = parse_int(&v),
+				(_, Kt::Str) => {
+					if i == kpn::PATMATCH {
+						c.complete.comppatmatch_gen = c.complete.comppatmatch_gen.wrapping_add(1);
+					}
+					if let Some(var) = key_var(&mut c.complete, i) {
+						*var = Some(mv);
+					}
+				},
+				(_, Kt::Int) => {},
+			}
+			c.complete.kunset &= !(1 << i);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
-	for (i, &(name, kt, ro)) in KEYS.iter().enumerate() {
-		let i = i as i32;
-		if seen & (1 << i) != 0 || c.complete.kunset & (1 << i) != 0 {
-			continue;
-		}
-		if ro {
-			return Err(Stop::Fail(Diag::Readonly { name: BString::from(name) }));
-		}
-		if kt == Kt::Str
-			&& let Some(var) = key_var(&mut c.complete, i)
-		{
-			*var = Some(BString::default());
-			if i == kpn::PATMATCH {
-				c.complete.comppatmatch_gen = c.complete.comppatmatch_gen.wrapping_add(1);
-			}
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		KEYS
+			.iter()
+			.enumerate()
+			.try_for_each(|(i, &(name, kt, ro))| {
+				let i = i as i32;
+				if seen & (1 << i) != 0 || c.complete.kunset & (1 << i) != 0 {
+					return std::ops::ControlFlow::Continue(());
+				}
+				if ro {
+					return std::ops::ControlFlow::Break(Err(Stop::Fail(Diag::Readonly {
+						name: BString::from(name),
+					})));
+				}
+				if kt == Kt::Str
+					&& let Some(var) = key_var(&mut c.complete, i)
+				{
+					*var = Some(BString::default());
+					if i == kpn::PATMATCH {
+						c.complete.comppatmatch_gen = c.complete.comppatmatch_gen.wrapping_add(1);
+					}
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	c.complete.extra = extra;
 	Ok(())
@@ -918,21 +932,28 @@ fn metacharlen(s: &[u8], i: usize, multibyte: bool) -> usize {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut p = i;
-	while p < s.len() {
+	if omp_continuum::unfold(|| {
+		if p >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = if s[p] == META {
 			p += 1;
 			s.get(p).map_or(0, |&c| c ^ 32)
 		} else if is_tok(s[p]) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			s[p]
 		};
 		p += 1;
 		match decoder.push(c) {
-			Utf8Step::Char(_) => return p - i,
+			Utf8Step::Char(_) => return Some(std::ops::ControlFlow::Break(())),
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return p - i;
 	}
 	1 + usize::from(b == META)
 }
@@ -942,10 +963,14 @@ fn metacharlen(s: &[u8], i: usize, multibyte: bool) -> usize {
 fn backwardmetafiedchar(s: &[u8], end: usize, multibyte: bool) -> usize {
 	let mut i = 0;
 	let mut last = 0;
-	while i < end {
+	omp_continuum::unfold(|| {
+		if i >= end {
+			return Some(());
+		}
 		last = i;
 		i += metacharlen(s, i, multibyte);
-	}
+		None
+	});
 	last
 }
 
@@ -1000,33 +1025,41 @@ pub fn do_comp_vars(
 			let pp = zpattern::try_compile(ex, &sa, PatFlags::NONE)?;
 			let (mut t, mut b, mut e) = (false, 0i64, l - 1);
 			i -= 1;
-			while i >= 0 {
+			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+				if i < 0 {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				let w = c.complete.compwords[i as usize].clone();
 				if let Some(p) = &pp
 					&& pattry(ex, p, &w)?
 				{
 					b = i + 1;
 					t = true;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				i -= 1;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if t && let Some(sb) = sb {
 				let mut tt = false;
 				let sb = singsub(ex, sb.to_vec())?;
 				let pp = zpattern::try_compile(ex, &sb, PatFlags::NONE)?;
 				i += 1;
-				while i < l {
+				omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+					if i >= l {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 					let w = c.complete.compwords[i as usize].clone();
 					if let Some(p) = &pp
 						&& pattry(ex, p, &w)?
 					{
 						e = i - 1;
 						tt = true;
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 					i += 1;
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?;
 				if tt && i < c.complete.compcurrent {
 					t = false;
 				}
@@ -1049,12 +1082,16 @@ pub fn do_comp_vars(
 					if test == Cvt::PreNum {
 						let pre = c.complete.compprefix.clone().unwrap_or_default();
 						let (mut p, mut sum) = (0usize, 0usize);
-						while p < pre.len() && na > 0 {
+						omp_continuum::unfold(|| {
+							if !(p < pre.len() && na > 0) {
+								return Some(());
+							}
 							let len = metacharlen(&pre, p, true);
 							p += len;
 							sum += len;
 							na -= 1;
-						}
+							None
+						});
 						if na != 0 {
 							return Ok(false);
 						}
@@ -1063,14 +1100,15 @@ pub fn do_comp_vars(
 						let suf = c.complete.compsuffix.clone().unwrap_or_default();
 						let end = suf.len();
 						let mut ptr = end;
-						loop {
+						omp_continuum::unfold(|| {
 							let more = na > 0;
 							na -= 1;
 							if !more || ptr == 0 {
-								break;
+								return Some(());
 							}
 							ptr = backwardmetafiedchar(&suf, ptr, true);
-						}
+							None
+						});
 						if na >= 0 {
 							return Ok(false);
 						}
@@ -1119,27 +1157,30 @@ pub fn do_comp_vars(
 					p = (1 + usize::from(pre[0] == META)).min(l);
 					add = 1;
 				}
-				loop {
+				if !omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
 					if pattry(ex, &pp, &pre[..p])? {
 						na -= 1;
 						if na == 0 {
-							break;
+							return Ok(std::ops::ControlFlow::Break(true));
 						}
 					}
 					if add > 0 {
 						if p == l {
-							return Ok(false);
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
 						p = (p + 1 + usize::from(pre[p] == META)).min(l);
 					} else {
 						if p == 0 {
-							return Ok(false);
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
 						p -= 1;
 						if p > 0 && pre[p - 1] == META {
 							p -= 1;
 						}
 					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					return Ok(false);
 				}
 				if md {
 					ignore_prefix(c, p);
@@ -1163,28 +1204,31 @@ pub fn do_comp_vars(
 					}
 					add = -1;
 				}
-				loop {
+				if !omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<bool>> {
 					if pattry(ex, &pp, &suf[p..])? {
 						na -= 1;
 						if na == 0 {
-							break;
+							return Ok(std::ops::ControlFlow::Break(true));
 						}
 					}
 					if add > 0 {
 						if p == l {
-							return Ok(false);
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
 						p += if suf[p] == META { 2 } else { 1 };
 						p = p.min(l);
 					} else {
 						if p == 0 {
-							return Ok(false);
+							return Ok(std::ops::ControlFlow::Break(false));
 						}
 						p -= 1;
 						if p > 0 && suf[p - 1] == META {
 							p -= 1;
 						}
 					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+					return Ok(false);
 				}
 				if md {
 					ignore_suffix(c, l - p);
@@ -1198,12 +1242,16 @@ pub fn do_comp_vars(
 /// C `atoi`: leading blanks, a sign, digits; 0 when there are none.
 fn atoi(s: &[u8]) -> i64 {
 	let mut i = 0;
-	while s
-		.get(i)
-		.is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-	{
+	omp_continuum::unfold(|| {
+		if !(s
+			.get(i)
+			.is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)))
+		{
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = match s.get(i) {
 		Some(b'-') => {
 			i += 1;
@@ -1216,10 +1264,14 @@ fn atoi(s: &[u8]) -> i64 {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	while let Some(&d) = s.get(i).filter(|d| d.is_ascii_digit()) {
-		n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|d| d.is_ascii_digit()) {
+		Some(&d) => {
+			n = n.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	i64::from((if neg { n.wrapping_neg() } else { n }) as i32)
 }
 
@@ -1357,25 +1409,25 @@ const ORDEROPTS: [(&str, usize, u32); 4] = [
 /// is no ordering (then `flags`, if given, becomes `CAF_MATSORT`), else
 /// the orderings are or-ed into `flags`.
 fn parse_ordering(arg: &[u8], flags: Option<&mut u32>) -> Result<(), ()> {
-	let mut fl = 0;
-	for opt in arg.split(|&c| c == b',') {
-		let found = ORDEROPTS
+	let parsed = arg.split(|&c| c == b',').try_fold(0, |fl, opt| {
+		ORDEROPTS
 			.iter()
 			.rev()
-			.find(|&&(name, abbrev, _)| opt.len() >= abbrev && name.as_bytes().starts_with(opt));
-		if let Some(&(_, _, f)) = found {
-			fl |= f;
-		} else {
-			if let Some(flags) = flags {
-				*flags = caf::MATSORT;
-			}
-			return Err(());
+			.find(|&&(name, abbrev, _)| opt.len() >= abbrev && name.as_bytes().starts_with(opt))
+			.map(|&(_, _, f)| fl | f)
+			.ok_or(())
+	});
+	if let Ok(fl) = parsed {
+		if let Some(flags) = flags {
+			*flags |= fl;
 		}
+		Ok(())
+	} else {
+		if let Some(flags) = flags {
+			*flags = caf::MATSORT;
+		}
+		Err(())
 	}
-	if let Some(flags) = flags {
-		*flags |= fl;
-	}
-	Ok(())
 }
 
 /// Where a `compadd` option's argument goes (zsh's `sp`).
@@ -1417,122 +1469,135 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut mstr: Option<Vec<u8>> = None;
 	let mut oarg: Option<Vec<u8>> = None;
 	let mut i = 0;
-	'opts: while let Some(a) = argv.get(i).filter(|a| a.first() == Some(&b'-')) {
+	if let Some(out) = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<R>> {
+		let Some(a) = argv.get(i).filter(|a| a.first() == Some(&b'-')) else {
+			return std::ops::ControlFlow::Break(None);
+		};
 		if a.len() == 1 {
 			i += 1;
-			break;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let mut p = 1;
-		while p < a.len() {
-			let ch = a[p];
-			let mut m: Option<Vec<u8>> = None;
-			let mut order = 0i32;
-			let mut sp: Option<Sp> = None;
-			let mut e: &str = "string expected after -";
-			match ch {
-				b'q' => dat.flags |= cmf::REMOVE,
-				b'Q' => dat.aflags |= caf::QUOTE,
-				b'C' => dat.aflags |= caf::ALL,
-				b'f' => dat.flags |= cmf::FILE,
-				b'e' => dat.flags |= cmf::ISPAR,
-				b'a' => dat.aflags |= caf::ARRAYS,
-				b'k' => dat.aflags |= caf::ARRAYS | caf::KEYS,
-				b'F' => sp = Some(Sp::Ign),
-				b'n' => dat.flags |= cmf::NOLIST,
-				b'U' => dat.aflags &= !caf::MATCH,
-				b'P' => sp = Some(Sp::Pre),
-				b'S' => sp = Some(Sp::Suf),
-				b'J' => {
-					sp = Some(Sp::Group);
-					e = "group name expected after -";
-				},
-				b'V' => {
-					if dat.group.is_none() {
-						dat.aflags |= caf::NOSORT;
-					}
-					sp = Some(Sp::Group);
-					e = "group name expected after -";
-				},
-				b'1' => {
-					if dat.aflags & caf::UNIQCON == 0 {
-						dat.aflags |= caf::UNIQALL;
-					}
-				},
-				b'2' => {
-					if dat.aflags & caf::UNIQALL == 0 {
-						dat.aflags |= caf::UNIQCON;
-					}
-				},
-				b'i' => sp = Some(Sp::Ipre),
-				b'I' => sp = Some(Sp::Isuf),
-				b'p' => sp = Some(Sp::Ppre),
-				b's' => sp = Some(Sp::Psuf),
-				b'W' => sp = Some(Sp::Prpre),
-				b'M' => {
-					sp = Some(Sp::M);
-					e = "matching specification expected after -";
-				},
-				b'X' => sp = Some(Sp::Exp),
-				b'x' => sp = Some(Sp::Mesg),
-				b'r' => {
-					dat.flags |= cmf::REMOVE;
-					sp = Some(Sp::Rems);
-				},
-				b'R' => {
-					dat.flags |= cmf::REMOVE;
-					sp = Some(Sp::Remf);
-					e = "function name expected after -";
-				},
-				b'A' => {
-					sp = Some(Sp::Apar);
-					e = "parameter name expected after -";
-				},
-				b'O' => {
-					sp = Some(Sp::Opar);
-					e = "parameter name expected after -";
-				},
-				b'D' => {
-					dat.dpar.push(BString::default());
-					sp = Some(Sp::Dpar);
-					e = "parameter name expected after -";
-				},
-				b'd' => {
-					sp = Some(Sp::Disp);
-					e = "parameter name expected after -";
-				},
-				b'l' => dat.flags |= cmf::DISPLINE,
-				b'o' => {
-					order = if oarg.is_some() { -1 } else { 1 };
-					sp = Some(Sp::Oarg);
-				},
-				b'E' => {
-					if p + 1 < a.len() {
-						dat.dummies = atoi(&a[p + 1..]) as i32;
-						p = a.len() - 1;
-					} else if let Some(n) = argv.get(i + 1) {
+		if let std::ops::ControlFlow::Break(out) =
+			omp_continuum::try_unfold(|| -> std::ops::ControlFlow<std::ops::ControlFlow<Option<R>>> {
+				if p >= a.len() {
+					return std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()));
+				}
+				let ch = a[p];
+				let mut m: Option<Vec<u8>> = None;
+				let mut order = 0i32;
+				let mut sp: Option<Sp> = None;
+				let mut e: &str = "string expected after -";
+				match ch {
+					b'q' => dat.flags |= cmf::REMOVE,
+					b'Q' => dat.aflags |= caf::QUOTE,
+					b'C' => dat.aflags |= caf::ALL,
+					b'f' => dat.flags |= cmf::FILE,
+					b'e' => dat.flags |= cmf::ISPAR,
+					b'a' => dat.aflags |= caf::ARRAYS,
+					b'k' => dat.aflags |= caf::ARRAYS | caf::KEYS,
+					b'F' => sp = Some(Sp::Ign),
+					b'n' => dat.flags |= cmf::NOLIST,
+					b'U' => dat.aflags &= !caf::MATCH,
+					b'P' => sp = Some(Sp::Pre),
+					b'S' => sp = Some(Sp::Suf),
+					b'J' => {
+						sp = Some(Sp::Group);
+						e = "group name expected after -";
+					},
+					b'V' => {
+						if dat.group.is_none() {
+							dat.aflags |= caf::NOSORT;
+						}
+						sp = Some(Sp::Group);
+						e = "group name expected after -";
+					},
+					b'1' => {
+						if dat.aflags & caf::UNIQCON == 0 {
+							dat.aflags |= caf::UNIQALL;
+						}
+					},
+					b'2' => {
+						if dat.aflags & caf::UNIQALL == 0 {
+							dat.aflags |= caf::UNIQCON;
+						}
+					},
+					b'i' => sp = Some(Sp::Ipre),
+					b'I' => sp = Some(Sp::Isuf),
+					b'p' => sp = Some(Sp::Ppre),
+					b's' => sp = Some(Sp::Psuf),
+					b'W' => sp = Some(Sp::Prpre),
+					b'M' => {
+						sp = Some(Sp::M);
+						e = "matching specification expected after -";
+					},
+					b'X' => sp = Some(Sp::Exp),
+					b'x' => sp = Some(Sp::Mesg),
+					b'r' => {
+						dat.flags |= cmf::REMOVE;
+						sp = Some(Sp::Rems);
+					},
+					b'R' => {
+						dat.flags |= cmf::REMOVE;
+						sp = Some(Sp::Remf);
+						e = "function name expected after -";
+					},
+					b'A' => {
+						sp = Some(Sp::Apar);
+						e = "parameter name expected after -";
+					},
+					b'O' => {
+						sp = Some(Sp::Opar);
+						e = "parameter name expected after -";
+					},
+					b'D' => {
+						dat.dpar.push(BString::default());
+						sp = Some(Sp::Dpar);
+						e = "parameter name expected after -";
+					},
+					b'd' => {
+						sp = Some(Sp::Disp);
+						e = "parameter name expected after -";
+					},
+					b'l' => dat.flags |= cmf::DISPLINE,
+					b'o' => {
+						order = if oarg.is_some() { -1 } else { 1 };
+						sp = Some(Sp::Oarg);
+					},
+					b'E' => {
+						if p + 1 < a.len() {
+							dat.dummies = atoi(&a[p + 1..]) as i32;
+							p = a.len() - 1;
+						} else if let Some(n) = argv.get(i + 1) {
+							i += 1;
+							dat.dummies = atoi(n) as i32;
+						} else {
+							ctx.usage(format!("number expected after -{}", char::from(ch)));
+							return std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+								done(1),
+							)));
+						}
+						if dat.dummies < 0 {
+							ctx.usage(format!("invalid number: {}", dat.dummies));
+							return std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+								done(1),
+							)));
+						}
+					},
+					b'-' => {
 						i += 1;
-						dat.dummies = atoi(n) as i32;
-					} else {
-						ctx.usage(format!("number expected after -{}", char::from(ch)));
-						return done(1);
-					}
-					if dat.dummies < 0 {
-						ctx.usage(format!("invalid number: {}", dat.dummies));
-						return done(1);
-					}
-				},
-				b'-' => {
-					i += 1;
-					break 'opts;
-				},
-				_ => {
-					ctx.usage(format!("bad option: -{}", char::from(ch)));
-					return done(1);
-				},
-			}
-			if let Some(sp) = sp {
-				let set_first =
-					|v: &[u8], dat: &mut Cadata, oarg: &mut Option<Vec<u8>>, m: &mut Option<Vec<u8>>| {
+						return std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None));
+					},
+					_ => {
+						ctx.usage(format!("bad option: -{}", char::from(ch)));
+						return std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(done(1))));
+					},
+				}
+				if let Some(sp) = sp {
+					let set_first = |v: &[u8],
+					                 dat: &mut Cadata,
+					                 oarg: &mut Option<Vec<u8>>,
+					                 m: &mut Option<Vec<u8>>| {
 						let v = BString::from(metafy(v));
 						let first = |o: &mut Option<BString>| {
 							if o.is_none() {
@@ -1569,43 +1634,49 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 							},
 						}
 					};
-				if p + 1 < a.len() {
-					// Pasted argument: -Xfoo.
-					set_first(&a[p + 1..], &mut dat, &mut oarg, &mut m);
-					let parsed = order == 0 || {
-						let o = oarg.clone().unwrap_or_default();
-						parse_ordering(&o, (order == 1).then_some(&mut dat.aflags)).is_ok()
-					};
-					if parsed {
-						p = a.len() - 1;
+					if p + 1 < a.len() {
+						// Pasted argument: -Xfoo.
+						set_first(&a[p + 1..], &mut dat, &mut oarg, &mut m);
+						let parsed = order == 0 || {
+							let o = oarg.clone().unwrap_or_default();
+							parse_ordering(&o, (order == 1).then_some(&mut dat.aflags)).is_ok()
+						};
+						if parsed {
+							p = a.len() - 1;
+						}
+					} else if let Some(next) = argv.get(i + 1) {
+						// Argument in a separate word: -X foo.
+						i += 1;
+						set_first(next, &mut dat, &mut oarg, &mut m);
+						if order != 0 {
+							let o = oarg.clone().unwrap_or_default();
+							if parse_ordering(&o, (order == 1).then_some(&mut dat.aflags)).is_err() {
+								i -= 1;
+							}
+						}
+					} else if order == 0 {
+						ctx.usage(format!("{e}{}", char::from(ch)));
+						return std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(done(1))));
 					}
-				} else if let Some(next) = argv.get(i + 1) {
-					// Argument in a separate word: -X foo.
-					i += 1;
-					set_first(next, &mut dat, &mut oarg, &mut m);
-					if order != 0 {
-						let o = oarg.clone().unwrap_or_default();
-						if parse_ordering(&o, (order == 1).then_some(&mut dat.aflags)).is_err() {
-							i -= 1;
+					if let Some(m) = m {
+						match &mut mstr {
+							Some(s) => {
+								s.push(b' ');
+								s.extend_from_slice(&m);
+							},
+							None => mstr = Some(m),
 						}
 					}
-				} else if order == 0 {
-					ctx.usage(format!("{e}{}", char::from(ch)));
-					return done(1);
 				}
-				if let Some(m) = m {
-					match &mut mstr {
-						Some(s) => {
-							s.push(b' ');
-							s.extend_from_slice(&m);
-						},
-						None => mstr = Some(m),
-					}
-				}
-			}
-			p += 1;
+				p += 1;
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return std::ops::ControlFlow::Break(out);
 		}
 		i += 1;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return out;
 	}
 	let args: Vec<BString> = argv
 		.get(i..)
@@ -1618,9 +1689,9 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 		let r = super::compmatch::parse_cmatcher(Some(ctx.name.as_bytes()), ms, &mut |w: &[u8]| {
 			warns.push(w.to_vec());
 		});
-		for w in warns {
+		IntoIterator::into_iter(warns).for_each(|w| {
 			ctx.usage(String::from_utf8_lossy(&w).into_owned());
-		}
+		});
 		match r {
 			Ok(m) => dat.matcher = m,
 			Err(()) => return done(1),
@@ -1644,11 +1715,12 @@ pub fn compadd(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 			Err(d) => return zerr(ctx, d),
 		};
 		let mut cache = std::collections::HashMap::with_capacity(paths.len());
-		for pb in paths {
+		paths.into_iter().try_for_each(|pb| -> Result<(), Need> {
 			let l = ztat(ctx, &pb, true)?;
 			let s = ztat(ctx, &pb, false)?;
 			cache.insert(pb, (l, s));
-		}
+			Ok(())
+		})?;
 		if let Some(c) = super::comp_mut(ctx.vp) {
 			c.core.ztat_cache = cache;
 		}
@@ -1678,13 +1750,17 @@ fn ztat(ctx: &mut Ctx<'_, '_>, nam: &[u8], ls: bool) -> Result<Option<u32>, Need
 	}
 	let mut stripped = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	while q < raw.len() {
+	omp_continuum::unfold(|| {
+		if q >= raw.len() {
+			return Some(());
+		}
 		if raw[q] == b'\\' && q + 1 < raw.len() {
 			q += 1;
 		}
 		stripped.push(raw[q]);
 		q += 1;
-	}
+		None
+	});
 	stat(ctx, stripped)
 }
 

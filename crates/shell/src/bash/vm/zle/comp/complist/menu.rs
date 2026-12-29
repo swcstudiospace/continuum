@@ -121,9 +121,9 @@ fn unmeta_call(
 /// zsh `ungetkeycmd()`: the keys of the last command are read again.
 fn ungetkeycmd(zw: &mut Zw<'_, '_>) {
 	let keys = zw.ed.keybuf.clone();
-	for &b in keys.iter().rev() {
+	keys.iter().rev().for_each(|&b| {
 		zw.ed.unget.push_front(b);
-	}
+	});
 }
 
 /// zsh `zsetterm()`.
@@ -150,9 +150,9 @@ fn atoi(s: &[u8]) -> i64 {
 		_ => (false, s),
 	};
 	let mut v: i64 = 0;
-	for &c in s.iter().take_while(|c| c.is_ascii_digit()) {
+	IntoIterator::into_iter(s.iter().take_while(|c| c.is_ascii_digit())).for_each(|&c| {
 		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-	}
+	});
 	if neg { -v } else { v }
 }
 
@@ -420,10 +420,14 @@ fn cl_rest(zw: &mut Zw<'_, '_>, pe: Box<Penv>, oamatches: Option<GId>, k: K<i32>
 		let l = &mut c.list;
 		if l.mlbeg >= 0 {
 			l.mlend = l.mlbeg + lines - nlnct - l.mhasstat;
-			while l.mline >= l.mlend {
+			omp_continuum::unfold(|| {
+				if l.mline < l.mlend {
+					return Some(());
+				}
 				l.mlbeg += 1;
 				l.mlend += 1;
-			}
+				None
+			});
 		} else {
 			l.mlend = 9_999_999;
 		}
@@ -489,13 +493,21 @@ fn adjust_mcol(l: &mut State, wish: i32, p: &mut isize, pg: Option<&mut isize>) 
 	let base = *p - l.mcol as isize;
 	let at = |i: i32| mt(l, base + i as isize);
 	let mut pp = wish;
-	while pp >= 0 && (!at(pp).is_set() || at(pp).mark) {
+	omp_continuum::unfold(|| {
+		if !(pp >= 0 && (!at(pp).is_set() || at(pp).mark)) {
+			return Some(());
+		}
 		pp -= 1;
-	}
+		None
+	});
 	let mut n = wish;
-	while n < l.mcols && (!at(n).is_set() || at(n).mark) {
+	omp_continuum::unfold(|| {
+		if !(n < l.mcols && (!at(n).is_set() || at(n).mark)) {
+			return Some(());
+		}
 		n += 1;
-	}
+		None
+	});
 	if n == l.mcols {
 		n = -1;
 	}
@@ -748,7 +760,7 @@ fn msearch(
 	let mut p = l.mline as isize * mcols + l.mcol as isize;
 	let mut last = if rep { mt(l, p) } else { Mt::default() };
 	let mut rep = rep;
-	loop {
+	match omp_continuum::unfold(|| {
 		let e = mt(l, p);
 		if !rep && e.m.is_some() && e != last {
 			last = e;
@@ -758,7 +770,7 @@ fn msearch(
 				if needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle) {
 					l.mcol = x;
 					l.mline = y;
-					return Some(p);
+					return Some(std::ops::ControlFlow::Break(Some(p)));
 				}
 			}
 		}
@@ -792,12 +804,16 @@ fn msearch(
 			ey = l.mline;
 			if wrap || (x == ex && y == ey) {
 				l.msearchstate = MS_FAILED | owrap;
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			l.msearchstate |= MS_WRAPPED;
 			wrap = true;
 			*wrapp = true;
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	None
 }
@@ -961,72 +977,87 @@ fn ms_top(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		if l.mline < 0 || l.mtab_been_reallocated != 0 {
 			let mcols = l.mcols.max(0) as usize;
 			let rows = l.mtab.len().checked_div(mcols).unwrap_or(0);
-			let mut found = None;
-			'scan: for y in 0..(l.mlines.max(0) as usize).min(rows) {
-				for x in 0..mcols {
-					let e = l.mtab[y * mcols + x];
-					if e.is_set()
-						&& !e.mark
-						&& let Some(m) = e.m.and_then(|r| c.groups.try_mat(r))
-						&& m.gnum == l.mselect
-					{
-						found = Some((y, x));
-						break 'scan;
-					}
-				}
-			}
+			let found = (0..(l.mlines.max(0) as usize).min(rows)).find_map(|y| {
+				(0..mcols)
+					.find(|&x| {
+						let e = l.mtab[y * mcols + x];
+						e.is_set()
+							&& !e.mark
+							&& e
+								.m
+								.and_then(|r| c.groups.try_mat(r))
+								.is_some_and(|m| m.gnum == l.mselect)
+					})
+					.map(|x| (y, x))
+			});
 			if let Some((y, x)) = found {
 				l.mcol = x as i32;
 				l.mline = y as i32;
 			}
 		}
 		l.mtab_been_reallocated = 0;
-		while l.mline < l.mlbeg {
+		omp_continuum::unfold(|| {
+			if l.mline >= l.mlbeg {
+				return Some(());
+			}
 			l.mlbeg -= ms.step;
 			if l.mlbeg < 0 {
 				l.mlbeg = 0;
 				if l.mline < 0 {
-					break;
+					return Some(());
 				}
 			}
-		}
+			None
+		});
 		let cols = columns as isize;
 		if l.mlbeg != 0 && ms.lbeg != l.mlbeg {
 			let mut p = (l.mlbeg as isize - 1) * cols;
-			while l.mlbeg != 0 {
+			omp_continuum::unfold(|| {
+				if l.mlbeg == 0 {
+					return Some(());
+				}
 				if (0..cols).any(|q| {
 					let e = mt(l, p + q);
 					e.is_set() && !e.mark
 				}) {
-					break;
+					return Some(());
 				}
 				p -= cols;
 				l.mlbeg -= 1;
-			}
+				None
+			});
 		}
 		let space = lines - ms.pl - l.mhasstat;
 		if space > 0 {
-			while l.mline >= l.mlbeg + space {
+			omp_continuum::unfold(|| {
+				if l.mline < l.mlbeg + space {
+					return Some(());
+				}
 				let before = l.mlbeg;
 				l.mlbeg += ms.step;
 				if l.mlbeg + space > l.mlines {
 					l.mlbeg = l.mlines - space;
 				}
 				if l.mlbeg <= before {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 		if ms.lbeg != l.mlbeg {
 			let mut p = l.mlbeg as isize * cols;
 			// Past the end of the table every slot is empty.
-			while l.mlbeg < l.mlines && p < l.mtab.len() as isize {
+			omp_continuum::unfold(|| {
+				if !(l.mlbeg < l.mlines && p < l.mtab.len() as isize) {
+					return Some(());
+				}
 				if (0..cols).any(|q| mt(l, p + q).is_set()) {
-					break;
+					return Some(());
 				}
 				p += cols;
 				l.mlbeg += 1;
-			}
+				None
+			});
 		}
 		ms.lbeg = l.mlbeg;
 		c.core.onlyexpl = 0;
@@ -1118,17 +1149,25 @@ fn ms_after(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 	if ms.setwish {
 		ms.wishcol = l.mcol;
 	} else if l.mcol > ms.wishcol {
-		while l.mcol > 0 && mt(l, p - 1) == cm {
+		omp_continuum::unfold(|| {
+			if !(l.mcol > 0 && mt(l, p - 1) == cm) {
+				return Some(());
+			}
 			l.mcol -= 1;
 			p -= 1;
 			pg -= 1;
-		}
+			None
+		});
 	} else if l.mcol < ms.wishcol {
-		while l.mcol < l.mcols - 1 && mt(l, p + 1) == cm {
+		omp_continuum::unfold(|| {
+			if !(l.mcol < l.mcols - 1 && mt(l, p + 1) == cm) {
+				return Some(());
+			}
 			l.mcol += 1;
 			p += 1;
 			pg += 1;
-		}
+			None
+		});
 	}
 	ms.p = Some(p);
 	ms.pg = Some(pg);
@@ -1182,159 +1221,169 @@ fn nav(l: &mut State, p: &mut isize, wishcol: &mut i32, wrap: &mut i32, mut lab:
 		let e = mt(l, p);
 		e.is_set() && !e.mark
 	};
-	loop {
-		match lab {
-			Lab::Down => {
-				let (omline, op) = (l.mline, *p);
-				loop {
-					if l.mline == l.mlines - 1 {
-						if *wrap & 2 != 0 {
-							l.mline = omline;
-							*p = op;
-							break;
-						}
-						*p -= (l.mline * l.mcols) as isize;
-						l.mline = 0;
-						*wrap |= 1;
-					} else {
-						l.mline += 1;
-						*p += l.mcols as isize;
+	omp_continuum::unfold(|| match lab {
+		Lab::Down => {
+			let (omline, op) = (l.mline, *p);
+			omp_continuum::unfold(|| {
+				if l.mline == l.mlines - 1 {
+					if *wrap & 2 != 0 {
+						l.mline = omline;
+						*p = op;
+						return Some(());
 					}
-					let _ = adjust_mcol(l, *wishcol, p, None);
-					if sel(l, *p) {
-						break;
-					}
-				}
-				if *wrap == 1 {
-					lab = Lab::Right;
-					continue;
-				}
-				return;
-			},
-			Lab::Up => {
-				let (omline, op) = (l.mline, *p);
-				loop {
-					if l.mline == 0 {
-						if *wrap & 2 != 0 {
-							l.mline = omline;
-							*p = op;
-							break;
-						}
-						l.mline = l.mlines - 1;
-						*p += (l.mline * l.mcols) as isize;
-						*wrap |= 1;
-					} else {
-						l.mline -= 1;
-						*p -= l.mcols as isize;
-					}
-					let _ = adjust_mcol(l, *wishcol, p, None);
-					if sel(l, *p) {
-						break;
-					}
-				}
-				if *wrap == 1 {
-					if l.mcol == *wishcol {
-						lab = Lab::Left;
-						continue;
-					}
-					*wishcol = l.mcol;
-				}
-				return;
-			},
-			Lab::Right => {
-				let (omcol, op) = (l.mcol, *p);
-				loop {
-					if l.mcol == l.mcols - 1 {
-						if *wrap & 1 != 0 {
-							*p = op;
-							l.mcol = omcol;
-							break;
-						}
-						*p -= l.mcol as isize;
-						l.mcol = 0;
-						*wrap |= 2;
-					} else {
-						l.mcol += 1;
-						*p += 1;
-					}
-					if sel(l, *p) && !(l.mcol != omcol && mt(l, *p) == mt(l, op)) {
-						break;
-					}
-				}
-				*wishcol = l.mcol;
-				if *wrap == 2 {
-					lab = Lab::Down;
-					continue;
-				}
-				return;
-			},
-			Lab::Left => {
-				let (omcol, op) = (l.mcol, *p);
-				loop {
-					if l.mcol == 0 {
-						if *wrap & 1 != 0 {
-							*p = op;
-							l.mcol = omcol;
-							break;
-						}
-						l.mcol = l.mcols - 1;
-						*p += l.mcol as isize;
-						*wrap |= 2;
-					} else {
-						l.mcol -= 1;
-						*p -= 1;
-					}
-					if sel(l, *p) && !(l.mcol != omcol && mt(l, *p) == mt(l, op)) {
-						break;
-					}
-				}
-				*wishcol = l.mcol;
-				if *wrap == 2 {
-					*p += (l.mcols - 1 - l.mcol) as isize;
-					l.mcol = l.mcols - 1;
-					*wishcol = l.mcol;
-					let _ = adjust_mcol(l, *wishcol, p, None);
-					lab = Lab::Up;
-					continue;
-				}
-				return;
-			},
-			Lab::Top => {
-				let (mut ll, mut lp) = (l.mline, *p);
-				while l.mline != 0 {
-					l.mline -= 1;
-					*p -= l.mcols as isize;
-					if adjust_mcol(l, *wishcol, p, None) {
-						continue;
-					}
-					if sel(l, *p) {
-						lp = *p;
-						ll = l.mline;
-					}
-				}
-				l.mline = ll;
-				*p = lp;
-				return;
-			},
-			Lab::Bottom => {
-				let (mut ll, mut lp) = (l.mline, *p);
-				while l.mline < l.mlines - 1 {
+					*p -= (l.mline * l.mcols) as isize;
+					l.mline = 0;
+					*wrap |= 1;
+				} else {
 					l.mline += 1;
 					*p += l.mcols as isize;
-					if adjust_mcol(l, *wishcol, p, None) {
-						continue;
-					}
-					if sel(l, *p) {
-						lp = *p;
-						ll = l.mline;
-					}
 				}
-				l.mline = ll;
-				*p = lp;
-				return;
-			},
-		}
-	}
+				let _ = adjust_mcol(l, *wishcol, p, None);
+				if sel(l, *p) {
+					return Some(());
+				}
+				None
+			});
+			if *wrap == 1 {
+				lab = Lab::Right;
+				return None;
+			}
+			Some(())
+		},
+		Lab::Up => {
+			let (omline, op) = (l.mline, *p);
+			omp_continuum::unfold(|| {
+				if l.mline == 0 {
+					if *wrap & 2 != 0 {
+						l.mline = omline;
+						*p = op;
+						return Some(());
+					}
+					l.mline = l.mlines - 1;
+					*p += (l.mline * l.mcols) as isize;
+					*wrap |= 1;
+				} else {
+					l.mline -= 1;
+					*p -= l.mcols as isize;
+				}
+				let _ = adjust_mcol(l, *wishcol, p, None);
+				if sel(l, *p) {
+					return Some(());
+				}
+				None
+			});
+			if *wrap == 1 {
+				if l.mcol == *wishcol {
+					lab = Lab::Left;
+					return None;
+				}
+				*wishcol = l.mcol;
+			}
+			Some(())
+		},
+		Lab::Right => {
+			let (omcol, op) = (l.mcol, *p);
+			omp_continuum::unfold(|| {
+				if l.mcol == l.mcols - 1 {
+					if *wrap & 1 != 0 {
+						*p = op;
+						l.mcol = omcol;
+						return Some(());
+					}
+					*p -= l.mcol as isize;
+					l.mcol = 0;
+					*wrap |= 2;
+				} else {
+					l.mcol += 1;
+					*p += 1;
+				}
+				if sel(l, *p) && !(l.mcol != omcol && mt(l, *p) == mt(l, op)) {
+					return Some(());
+				}
+				None
+			});
+			*wishcol = l.mcol;
+			if *wrap == 2 {
+				lab = Lab::Down;
+				return None;
+			}
+			Some(())
+		},
+		Lab::Left => {
+			let (omcol, op) = (l.mcol, *p);
+			omp_continuum::unfold(|| {
+				if l.mcol == 0 {
+					if *wrap & 1 != 0 {
+						*p = op;
+						l.mcol = omcol;
+						return Some(());
+					}
+					l.mcol = l.mcols - 1;
+					*p += l.mcol as isize;
+					*wrap |= 2;
+				} else {
+					l.mcol -= 1;
+					*p -= 1;
+				}
+				if sel(l, *p) && !(l.mcol != omcol && mt(l, *p) == mt(l, op)) {
+					return Some(());
+				}
+				None
+			});
+			*wishcol = l.mcol;
+			if *wrap == 2 {
+				*p += (l.mcols - 1 - l.mcol) as isize;
+				l.mcol = l.mcols - 1;
+				*wishcol = l.mcol;
+				let _ = adjust_mcol(l, *wishcol, p, None);
+				lab = Lab::Up;
+				return None;
+			}
+			Some(())
+		},
+		Lab::Top => {
+			let (mut ll, mut lp) = (l.mline, *p);
+			omp_continuum::unfold(|| {
+				if l.mline == 0 {
+					return Some(());
+				}
+				l.mline -= 1;
+				*p -= l.mcols as isize;
+				if adjust_mcol(l, *wishcol, p, None) {
+					return None;
+				}
+				if sel(l, *p) {
+					lp = *p;
+					ll = l.mline;
+				}
+				None
+			});
+			l.mline = ll;
+			*p = lp;
+			Some(())
+		},
+		Lab::Bottom => {
+			let (mut ll, mut lp) = (l.mline, *p);
+			omp_continuum::unfold(|| {
+				if l.mline >= l.mlines - 1 {
+					return Some(());
+				}
+				l.mline += 1;
+				*p += l.mcols as isize;
+				if adjust_mcol(l, *wishcol, p, None) {
+					return None;
+				}
+				if sel(l, *p) {
+					lp = *p;
+					ll = l.mline;
+				}
+				None
+			});
+			l.mline = ll;
+			*p = lp;
+			Some(())
+		},
+	});
 }
 
 /// Whether `cmd` is one of `names`.
@@ -1456,18 +1505,21 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut ll = 0;
 		let mut lp = None;
 		let mut top = l.mline == l.mlines - 1;
-		while !top && i > 0 {
+		omp_continuum::unfold(|| {
+			if top || i <= 0 {
+				return Some(());
+			}
 			if l.mline == l.mlines - 1 {
 				if i != oi && lp.is_some() {
-					break;
+					return Some(());
 				}
 				top = true;
-				break;
+				return Some(());
 			}
 			l.mline += 1;
 			p += l.mcols as isize;
 			if adjust_mcol(l, wishcol, &mut p, None) {
-				continue;
+				return None;
 			}
 			let e = mt(l, p);
 			if e.is_set() && !e.mark {
@@ -1475,7 +1527,8 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 				lp = Some(p);
 				ll = l.mline;
 			}
-		}
+			None
+		});
 		if top {
 			nav(l, &mut p, &mut wishcol, &mut wrap, Lab::Top);
 		} else {
@@ -1495,24 +1548,28 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut ll = 0;
 		let mut lp = None;
 		let mut bottom = l.mline == 0;
-		while !bottom && i > 0 {
+		omp_continuum::unfold(|| {
+			if bottom || i <= 0 {
+				return Some(());
+			}
 			if l.mline == 0 {
 				if i != oi && lp.is_some() {
-					break;
+					return Some(());
 				}
 				bottom = true;
-				break;
+				return Some(());
 			}
 			l.mline -= 1;
 			p -= l.mcols as isize;
 			if adjust_mcol(l, wishcol, &mut p, None) {
-				continue;
+				return None;
 			}
 			// zsh tests `*p || !mmarked(*p)`, true for every slot.
 			i -= 1;
 			lp = Some(p);
 			ll = l.mline;
-		}
+			None
+		});
 		if bottom {
 			nav(l, &mut p, &mut wishcol, &mut wrap, Lab::Bottom);
 		} else {
@@ -1534,10 +1591,14 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let l = &mut zw.zle.comp.list;
 		p -= l.mcol as isize;
 		l.mcol = 0;
-		while (!mt(l, p).is_set() || mt(l, p).mark) && l.mcol < l.mcols {
+		omp_continuum::unfold(|| {
+			if !((!mt(l, p).is_set() || mt(l, p).mark) && l.mcol < l.mcols) {
+				return Some(());
+			}
 			l.mcol += 1;
 			p += 1;
-		}
+			None
+		});
 		ms.wishcol = 0;
 		ms.p = Some(p);
 		return ms_bottom(zw, ms);
@@ -1547,10 +1608,14 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let l = &mut zw.zle.comp.list;
 		p += (l.mcols - l.mcol - 1) as isize;
 		l.mcol = l.mcols - 1;
-		while (!mt(l, p).is_set() || mt(l, p).mark) && l.mcol > 0 {
+		omp_continuum::unfold(|| {
+			if !((!mt(l, p).is_set() || mt(l, p).mark) && l.mcol > 0) {
+				return Some(());
+			}
 			l.mcol -= 1;
 			p -= 1;
-		}
+			None
+		});
 		ms.wishcol = l.mcols - 1;
 		ms.p = Some(p);
 		return ms_bottom(zw, ms);
@@ -1562,7 +1627,7 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 		let mut pg = ms.pg.unwrap_or(p);
 		let g = mg(l, pg);
 		let ol = l.mline;
-		loop {
+		omp_continuum::unfold(|| {
 			let span = (l.mline * l.mcols) as isize;
 			if fwd {
 				if l.mline == l.mlines - 1 {
@@ -1587,9 +1652,10 @@ fn ms_dispatch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 			let _ = adjust_mcol(l, wishcol, &mut p, Some(&mut pg));
 			let e = mg(l, pg);
 			if ol == l.mline || (e != g && e.g.is_some() && !e.mark) {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		ms.p = Some(p);
 		ms.pg = Some(pg);
 		return ms_bottom(zw, ms);
@@ -1711,10 +1777,14 @@ fn read_paste(p: Paste, done: comp::K<Vec<u8>>) -> WResult {
 		let Got::Char(Some(c)) = got else {
 			return done(zw, p.finish());
 		};
-		for b in utils::zlecharasstring(c) {
+		if IntoIterator::into_iter(utils::zlecharasstring(c)).try_for_each(|b| {
 			if p.push(b) {
-				return done(zw, p.finish());
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return done(zw, p.finish());
 		}
 		read_paste(p, done)
 	})
@@ -1729,7 +1799,7 @@ fn ms_isearch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>, mut p: isize, ins: Option<Ve
 	let is_ins = ins.is_some();
 	let back = cmd.as_slice() == b"history-incremental-search-backward";
 	let fsearch = cmd.as_slice() == b"history-incremental-search-forward";
-	loop {
+	omp_continuum::unfold(|| {
 		let c = &mut *zw.zle.comp;
 		if was {
 			p += (ms.wishcol - c.list.mcol) as isize;
@@ -1767,9 +1837,10 @@ fn ms_isearch(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>, mut p: isize, ins: Option<Ve
 		let _ = adjust_mcol(&mut c.list, wc, &mut p, None);
 		let same = mt(&c.list, p).m == mt(&c.list, op).m;
 		if !((back || fsearch) && np.is_some() && !wrap && was && same) {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	ms.p = Some(p);
 	ms_bottom(zw, ms)
 }
@@ -1930,17 +2001,21 @@ fn ms_hold2(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 					p -= l.mcol as isize;
 					l.mcol = 0;
 					let ol = l.mline;
-					loop {
+					omp_continuum::unfold(|| {
 						l.mcol = 0;
-						while l.mcol < l.mcols {
+						omp_continuum::unfold(|| {
+							if l.mcol >= l.mcols {
+								return Some(());
+							}
 							if mt(l, p) == cm {
-								break;
+								return Some(());
 							}
 							l.mcol += 1;
 							p += 1;
-						}
+							None
+						});
 						if l.mcol != l.mcols {
-							break;
+							return Some(());
 						}
 						l.mline += 1;
 						if l.mline == l.mlines {
@@ -1948,9 +2023,10 @@ fn ms_hold2(zw: &mut Zw<'_, '_>, mut ms: Box<Ms>) -> WResult {
 							p -= (l.mlines * l.mcols) as isize;
 						}
 						if l.mline == ol {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					ms.p = Some(p);
 					if mt(l, p) != cm {
 						l.noselect = 1;
@@ -2050,11 +2126,11 @@ fn ms_bottom(zw: &mut Zw<'_, '_>, ms: Box<Ms>) -> WResult {
 fn ms_exit(zw: &mut Zw<'_, '_>, ms: Box<Ms>) -> WResult {
 	{
 		let c = &mut *zw.zle.comp;
-		for s in ms.u.iter().rev() {
+		ms.u.iter().rev().for_each(|s| {
 			if s.lastmatches != c.core.lastmatches {
 				compcore::freematches(c, s.lastmatches, false);
 			}
-		}
+		});
 		let l = &mut c.list;
 		l.mselect = -1;
 		l.mlastcols = -1;

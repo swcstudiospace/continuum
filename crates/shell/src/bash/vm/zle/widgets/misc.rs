@@ -108,11 +108,14 @@ pub fn delete_char(ed: &mut Editor) -> i32 {
 		return negated(ed, backward_delete_char);
 	}
 	let mult = ed.zmod.mult;
-	for _ in 0..mult {
+	if let std::ops::ControlFlow::Break(value) = (0..mult).try_for_each(|_| {
 		if ed.cs == ed.line.len() {
-			return 1;
+			return std::ops::ControlFlow::Break(1);
 		}
 		utils::inccs(ed);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	utils::backdel(ed, count(mult), 0);
 	0
@@ -146,18 +149,26 @@ pub fn kill_whole_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 	if n < 0 {
 		return 1;
 	}
-	for _ in 0..n {
+	(0..n).for_each(|_| {
 		let fg = ed.cs != 0 && ed.cs == ed.line.len();
 		if fg {
 			ed.cs -= 1;
 		}
-		while ed.cs != 0 && ed.line[ed.cs - 1] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
+				return Some(());
+			}
 			ed.cs -= 1;
-		}
+			None
+		});
 		let mut i = ed.cs;
-		while i != ed.line.len() && ed.line[i] != '\n' {
+		omp_continuum::unfold(|| {
+			if !(i != ed.line.len() && ed.line[i] != '\n') {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		let ct = i - ed.cs + usize::from(i != ed.line.len());
 		let flags = if fg {
 			cutflags::FRONT | cutflags::RAW
@@ -165,7 +176,7 @@ pub fn kill_whole_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			cutflags::RAW
 		};
 		utils::forekill(zle, ed, ct, flags);
-	}
+	});
 	ed.clearlist = true;
 	0
 }
@@ -200,17 +211,21 @@ pub fn backward_kill_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return r;
 	}
 	let mut i = 0;
-	for _ in 0..n {
+	(0..n).for_each(|_| {
 		if ed.cs != 0 && ed.line[ed.cs - 1] == '\n' {
 			ed.cs -= 1;
 			i += 1;
 		} else {
-			while ed.cs != 0 && ed.line[ed.cs - 1] != '\n' {
+			omp_continuum::unfold(|| {
+				if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
+					return Some(());
+				}
 				ed.cs -= 1;
 				i += 1;
-			}
+				None
+			});
 		}
-	}
+	});
 	utils::forekill(zle, ed, i, cutflags::FRONT | cutflags::RAW);
 	ed.clearlist = true;
 	0
@@ -227,17 +242,21 @@ pub fn kill_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return r;
 	}
 	let mut i = 0;
-	for _ in 0..n {
+	(0..n).for_each(|_| {
 		if ed.line.get(ed.cs) == Some(&'\n') {
 			ed.cs += 1;
 			i += 1;
 		} else {
-			while ed.cs != ed.line.len() && ed.line[ed.cs] != '\n' {
+			omp_continuum::unfold(|| {
+				if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
+					return Some(());
+				}
 				ed.cs += 1;
 				i += 1;
-			}
+				None
+			});
 		}
-	}
+	});
 	utils::backkill(zle, ed, i, cutflags::RAW);
 	ed.clearlist = true;
 	0
@@ -269,12 +288,15 @@ pub fn transpose_chars(ed: &mut Editor) -> i32 {
 	if neg {
 		n = -n;
 	}
-	while n > 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if n <= 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		n -= 1;
 		let mut ct = ed.cs;
 		if ct == 0 || ed.line[ed.cs - 1] == '\n' {
 			if ed.line.len() == ed.cs || ed.line[ed.cs] == '\n' {
-				return 1;
+				return Some(std::ops::ControlFlow::Break(1));
 			}
 			if !neg {
 				utils::inccs(ed);
@@ -295,7 +317,7 @@ pub fn transpose_chars(ed: &mut Editor) -> i32 {
 			utils::decpos(ed, &mut ct);
 		}
 		if ct < 1 || ed.line[ct - 1] == '\n' {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		let mut start = ct;
 		let mut end = ct;
@@ -303,6 +325,9 @@ pub fn transpose_chars(ed: &mut Editor) -> i32 {
 		utils::incpos(ed, &mut end);
 		let end = end.min(ed.line.len());
 		transpose_swap(ed, start, ct, end);
+		None
+	}) {
+		return value;
 	}
 	0
 }
@@ -418,12 +443,16 @@ pub const fn fixmagicspace(ed: &mut Editor) {
 /// went in.
 pub fn magicspace_expands(line: &[char], bang: char, cs: usize) -> bool {
 	let mut q = 0;
-	while q < line.len() {
+	omp_continuum::unfold(|| {
+		if q >= line.len() {
+			return Some(());
+		}
 		if line[q] == bang && line.get(q + 1) == Some(&'"') && (q == 0 || line[q - 1] == '\\') {
-			break;
+			return Some(());
 		}
 		q += 1;
-	}
+		None
+	});
 	q + 2 > cs
 }
 

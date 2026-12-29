@@ -51,15 +51,22 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 		// Back to the first character of the class at the cursor (within
 		// the line), then forward over it.
 		ed.mark = ed.cs;
-		while ed.mark > 0 {
+		omp_continuum::unfold(|| {
+			if ed.mark == 0 {
+				return Some(());
+			}
 			let mut pos = ed.mark;
 			utils::decpos(ed, &mut pos);
 			if ed.line[pos] == '\n' || viclass(ed.line[pos]) != sclass {
-				break;
+				return Some(());
 			}
 			ed.mark = pos;
-		}
-		while ed.cs < len {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if ed.cs >= len {
+				return Some(());
+			}
 			utils::inccs(ed);
 			let mut pos = ed.cs;
 			// A single newline within blanks belongs to them.
@@ -68,20 +75,25 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 			}
 			let c = at(&ed.line, pos);
 			if c == '\n' || viclass(c) != sclass {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		if all {
 			let nclass = viclass(at(&ed.line, ed.cs));
 			// Blanks at either end: the next run of one class too.
 			if nclass == 0 || sclass == 0 {
-				while ed.cs < len {
+				omp_continuum::unfold(|| {
+					if ed.cs >= len {
+						return Some(());
+					}
 					utils::inccs(ed);
 					let c = at(&ed.line, ed.cs);
 					if c == '\n' || viclass(c) != nclass {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				if n < 2 {
 					doblanks = false;
 				}
@@ -99,21 +111,28 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 		}
 		if ed.cs < ed.mark {
 			// The cursor before the mark: extend backwards.
-			while n > 0 {
+			omp_continuum::unfold(|| {
+				if n <= 0 {
+					return Some(());
+				}
 				n -= 1;
 				let mut pos = ed.cs;
 				if all && (viclass(at(&ed.line, pos)) == 0 || at(&ed.line, pos) == '\n') {
 					all = false;
-					while pos > 0 {
+					omp_continuum::unfold(|| {
+						if pos == 0 {
+							return Some(());
+						}
 						utils::decpos(ed, &mut pos);
 						if ed.line[pos] == '\n' {
-							break;
+							return Some(());
 						}
 						ed.cs = pos;
 						if viclass(ed.line[pos]) != 0 {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 				} else if ed.cs > 0 && at(&ed.line, ed.cs) == '\n' {
 					// `in` widgets pass over one newline.
 					utils::decpos(ed, &mut pos);
@@ -124,29 +143,38 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 				pos = ed.cs;
 				sclass = viclass(at(&ed.line, ed.cs));
 				// Back over the run of one class.
-				while at(&ed.line, pos) != '\n' && viclass(at(&ed.line, pos)) == sclass {
+				omp_continuum::unfold(|| {
+					if !(at(&ed.line, pos) != '\n' && viclass(at(&ed.line, pos)) == sclass) {
+						return Some(());
+					}
 					ed.cs = pos;
 					if pos == 0 {
 						ed.cs = 0;
-						break;
+						return Some(());
 					}
 					utils::decpos(ed, &mut pos);
-				}
+					None
+				});
 				// Blanks again, only when there were none first.
 				if all && ed.cs > 0 {
 					pos = ed.cs;
 					utils::decpos(ed, &mut pos);
 					if viclass(ed.line[pos]) == 0 {
-						while pos > 0 {
+						omp_continuum::unfold(|| {
+							if pos == 0 {
+								return Some(());
+							}
 							utils::decpos(ed, &mut pos);
 							if ed.line[pos] == '\n' || viclass(ed.line[pos]) != 0 {
-								break;
+								return Some(());
 							}
 							ed.cs = pos;
-						}
+							None
+						});
 					}
 				}
-			}
+				None
+			});
 			return 0;
 		}
 		n += 1;
@@ -156,22 +184,26 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 	ed.region_active = u8::from(ed.region_active != 0);
 
 	// Each further count takes another run of one class.
-	loop {
+	omp_continuum::unfold(|| {
 		n -= 1;
 		if n <= 0 {
-			break;
+			return Some(());
 		}
 		if ed.cs < len && ed.line[ed.cs] == '\n' {
 			utils::inccs(ed);
 		}
 		sclass = viclass(at(&ed.line, ed.cs));
-		while ed.cs < len {
+		omp_continuum::unfold(|| {
+			if ed.cs >= len {
+				return Some(());
+			}
 			utils::inccs(ed);
 			let c = at(&ed.line, ed.cs);
 			if c == '\n' || viclass(c) != sclass {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		// `a` widgets take the blanks on either side too.
 		if all {
 			if ed.cs < len && ed.line[ed.cs] == '\n' {
@@ -182,32 +214,41 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 				if n == 1 && sclass == 0 {
 					doblanks = false;
 				}
-				while ed.cs < len {
+				omp_continuum::unfold(|| {
+					if ed.cs >= len {
+						return Some(());
+					}
 					utils::inccs(ed);
 					let c = at(&ed.line, ed.cs);
 					if c == '\n' || viclass(c) != sclass {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 			}
 		}
-	}
+		None
+	});
 
 	// Without blanks at either end, take those before the word (not a
 	// line's indentation).
 	if doblanks {
 		let mut pos = ed.mark;
-		while pos > 0 {
+		omp_continuum::unfold(|| {
+			if pos == 0 {
+				return Some(());
+			}
 			utils::decpos(ed, &mut pos);
 			if ed.line[pos] == '\n' {
-				break;
+				return Some(());
 			}
 			if !iblank(ed.line[pos]) {
 				utils::incpos(ed, &mut pos);
 				ed.mark = pos;
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 	// An operator's range ends before the cursor; vi visual mode includes
 	// it; in insert or emacs mode the region is made.
@@ -234,10 +275,10 @@ pub fn selectword(zw: &mut Zw<'_, '_>) -> WResult {
 fn meta_offsets(s: &[u8]) -> Vec<usize> {
 	let mut out = Vec::with_capacity(s.len() + 1);
 	let mut m = 0;
-	for &b in s {
+	IntoIterator::into_iter(s).for_each(|&b| {
 		out.push(m);
 		m += 1 + usize::from(is_meta(b));
-	}
+	});
 	out.push(m);
 	out
 }
@@ -246,12 +287,15 @@ fn meta_offsets(s: &[u8]) -> Vec<usize> {
 /// `stringaszleline`'s conversion of an offset).
 fn meta_to_char(line: &[char], off: i64) -> usize {
 	let mut m = 0i64;
-	for (i, &c) in line.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = line.iter().enumerate().try_for_each(|(i, &c)| {
 		if m >= off {
-			return i;
+			return std::ops::ControlFlow::Break(i);
 		}
 		let bytes = utils::zlecharasstring(c);
 		m += i64::try_from(meta_offsets(&bytes)[bytes.len()]).unwrap_or(i64::MAX);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	line.len()
 }
@@ -297,27 +341,32 @@ pub fn select_argument(ed: &mut Editor, inner: bool, interactive_comments: bool)
 	let mut wcur = 0;
 	let mut wend = 0i64;
 	let mut ends = ends.into_iter();
-	loop {
+	omp_continuum::unfold(|| {
 		wstarts[wcur] = wend;
 		wcur = (wcur + 1) % n;
 		let Some(e) = ends.next() else {
-			break;
+			return Some(());
 		};
 		wend = linelen - (total - i64::try_from(moff[e.min(text.len())]).unwrap_or(i64::MAX));
 		if wend > metacs {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	ed.cs = meta_to_char(&ed.line, wend);
 	ed.mark = meta_to_char(&ed.line, wstarts[wcur]);
 
 	if inner {
 		let end = ed.cs;
-		while ed.mark < ed.cs && iblank(at(&ed.line, ed.mark)) {
+		omp_continuum::unfold(|| {
+			if !(ed.mark < ed.cs && iblank(at(&ed.line, ed.mark))) {
+				return Some(());
+			}
 			let mut m = ed.mark;
 			utils::incpos(ed, &mut m);
 			ed.mark = m;
-		}
+			None
+		});
 		let mut start = ed.mark;
 		let (opens, closes): (&[char], &[char]) = if at(&ed.line, start) == '$' {
 			utils::incpos(ed, &mut start);

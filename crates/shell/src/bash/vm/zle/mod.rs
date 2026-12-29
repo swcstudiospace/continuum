@@ -76,10 +76,10 @@ pub const fn invalid_byte(c: char) -> Option<u8> {
 /// [`invalid_char`]s.
 pub fn to_line(s: &[u8]) -> Vec<char> {
 	let mut out = Vec::with_capacity(s.len());
-	for chunk in s.utf8_chunks() {
+	IntoIterator::into_iter(s.utf8_chunks()).for_each(|chunk| {
 		out.extend(chunk.valid().chars());
 		out.extend(chunk.invalid().iter().map(|&b| invalid_char(b)));
-	}
+	});
 	out
 }
 
@@ -87,12 +87,10 @@ pub fn to_line(s: &[u8]) -> Vec<char> {
 pub fn from_line(s: &[char]) -> BString {
 	let mut out = Vec::with_capacity(s.len());
 	let mut buf = [0u8; 4];
-	for &c in s {
-		match invalid_byte(c) {
-			Some(b) => out.push(b),
-			None => out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes()),
-		}
-	}
+	IntoIterator::into_iter(s).for_each(|&c| match invalid_byte(c) {
+		Some(b) => out.push(b),
+		None => out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes()),
+	});
 	BString::from(out)
 }
 

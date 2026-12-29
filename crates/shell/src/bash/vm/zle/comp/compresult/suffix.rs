@@ -130,7 +130,10 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 		let mut z = false;
 		let mut pre = Vec::with_capacity(s.len());
 		let mut i = 0;
-		while i < s.len() {
+		omp_continuum::unfold(|| {
+			if i >= s.len() {
+				return Some(());
+			}
 			if s[i] == b'\\' && i + 1 < s.len() {
 				if s[i + 1] == b'-' {
 					z = true;
@@ -142,7 +145,8 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 				pre.push(s[i]);
 				i += 1;
 			}
-		}
+			None
+		});
 		let ks = getkeystring(&pre, getkey::OCTAL_ESC | getkey::EMACS | getkey::CTRL);
 		let ws = to_line(&ks.text);
 		let c = &mut zw.zle.comp;
@@ -158,7 +162,10 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 		let mut lasts = 0;
 		let mut w = 0;
 		let mut left = ws.len();
-		while left > 0 {
+		omp_continuum::unfold(|| {
+			if left == 0 {
+				return Some(());
+			}
 			if left >= 3 && ws[w + 1] == '-' {
 				if w > lasts {
 					addsuffix(c, strt, 0, &ws[lasts..w], n);
@@ -171,7 +178,8 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 				w += 1;
 				left -= 1;
 			}
-		}
+			None
+		});
 		if w > lasts {
 			addsuffix(c, strt, 0, &ws[lasts..w], n);
 		}
@@ -243,7 +251,7 @@ pub fn iremovesuffix(zw: &mut Zw<'_, '_>, ch: Option<char>, keep: bool, k: K<()>
 			// zero); past a negative list without a match, its length.
 			let mut negsuflen = 0;
 			let mut found = false;
-			for ss in &s.suffixlist {
+			let _ = IntoIterator::into_iter(&s.suffixlist).try_for_each(|ss| {
 				match ss.tp {
 					Suftyp::PosStr => {
 						if ss.chars.contains(&ch) {
@@ -276,9 +284,10 @@ pub fn iremovesuffix(zw: &mut Zw<'_, '_>, ch: Option<char>, keep: bool, k: K<()>
 				}
 				if found {
 					flags = ss.flags;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if !found {
 				sl = negsuflen;
 			}

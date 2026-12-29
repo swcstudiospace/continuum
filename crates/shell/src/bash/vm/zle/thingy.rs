@@ -75,7 +75,7 @@ impl Default for Widgets {
 	/// under its name and its immortal dotted name.
 	fn default() -> Self {
 		let mut w = Self { names: BTreeMap::new(), defs: Vec::new() };
-		for (i, b) in widgets::BUILTINS.iter().enumerate() {
+		widgets::BUILTINS.iter().enumerate().for_each(|(i, b)| {
 			let id = w.alloc(Widget {
 				flags: super::wflags::INT | b.flags,
 				kind:  Kind::Builtin(u16::try_from(i).unwrap_or(u16::MAX)),
@@ -86,7 +86,7 @@ impl Default for Widgets {
 				.insert(dotted, Thingy { widget: id, immortal: true });
 			w.names
 				.insert(BString::from(b.name), Thingy { widget: id, immortal: false });
-		}
+		});
 		w
 	}
 }

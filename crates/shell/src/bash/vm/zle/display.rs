@@ -368,7 +368,7 @@ pub fn show_msg(zw: &mut Zw<'_, '_>) {
 	}
 	let mut up: i64 = 0;
 	let mut cc: i64 = 0;
-	for line in msg.split(|&c| c == b'\n').enumerate() {
+	msg.split(|&c| c == b'\n').enumerate().for_each(|line| {
 		if line.0 > 0 {
 			out.push(b'\n');
 			up += 1 + cc / columns;
@@ -380,7 +380,7 @@ pub fn show_msg(zw: &mut Zw<'_, '_>) {
 			.chars()
 			.map(|c| i64::from(crate::bash::vm::zsh::wcwidth::wcwidth(c).max(0)))
 			.sum::<i64>();
-	}
+	});
 	up += cc / columns;
 	if clearflag {
 		out.push(b'\r');
@@ -409,9 +409,9 @@ pub(super) fn tcmultout(caps: &TermCaps, out: &mut Vec<u8>, cap: Cap, multcap: C
 			out.extend_from_slice(&terminfo_db::tputs(&terminfo_db::tgoto(s, arg, arg)));
 		}
 	} else if caps.tccan(cap) {
-		for _ in 0..n {
+		(0..n).for_each(|_| {
 			out.extend_from_slice(&caps.tputs(cap));
-		}
+		});
 	}
 }
 

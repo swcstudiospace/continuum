@@ -58,9 +58,9 @@ pub fn multiquote(ex: &mut Expander<'_, '_>, c: &Comp, s: &[u8], ign: bool) -> B
 	let mut s = s.to_vec();
 	if !stack.is_empty() && (!ign || stack.len() > 1) {
 		let o = quote_opts(ex);
-		for &q in &stack[usize::from(ign)..] {
+		IntoIterator::into_iter(&stack[usize::from(ign)..]).for_each(|&q| {
 			s = super::super::quotestring(&s, q, o);
-		}
+		});
 	}
 	BString::from(s)
 }
@@ -99,7 +99,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	let isdollar = |ch: u8| ch == STRING || ch == QSTRING;
 	// Step back from the cursor to a `$` in the word.
 	let mut p = offs;
-	loop {
+	omp_continuum::unfold(|| {
 		let ch = at(s, p);
 		if isdollar(ch)
 			&& p < offs
@@ -108,21 +108,30 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 		{
 			found = true;
 			qstring = ch == QSTRING;
-			break;
+			return Some(());
 		}
 		if p == 0 {
-			break;
+			return Some(());
 		}
 		p -= 1;
-	}
+		None
+	});
 	if found {
 		// `$$`s.
-		while p > 0 && isdollar(at(s, p - 1)) {
+		omp_continuum::unfold(|| {
+			if !(p > 0 && isdollar(at(s, p - 1))) {
+				return Some(());
+			}
 			p -= 1;
-		}
-		while isdollar(at(s, p + 1)) && isdollar(at(s, p + 2)) {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(isdollar(at(s, p + 1)) && isdollar(at(s, p + 2))) {
+				return Some(());
+			}
 			p += 2;
-		}
+			None
+		});
 	}
 	if !(found && at(s, p + 1) != INPAR && at(s, p + 1) != INBRACK && at(s, p + 1) != SNULL) {
 		return None;
@@ -152,26 +161,38 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 		}
 		let mut tb = isize::try_from(p).unwrap_or(0) - 1;
 		let ch = |i: isize| usize::try_from(i).map_or(0, |i| at(s, i));
-		while tb > 0 && ch(tb) != OUTBRACE && ch(tb) != INBRACE {
+		omp_continuum::unfold(|| {
+			if !(tb > 0 && ch(tb) != OUTBRACE && ch(tb) != INBRACE) {
+				return Some(());
+			}
 			tb -= 1;
-		}
+			None
+		});
 		if tb > 0 && ch(tb) == INBRACE && (ch(tb - 1) == STRING || ch(tb) == QSTRING) {
 			nest = true;
 		}
 	}
 	// Skip what comes before the name.
-	while matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE) {
+	omp_continuum::unfold(|| {
+		if !(matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
+			return Some(());
+		}
 		b += 1;
-	}
+		None
+	});
 	if matches!(at(s, b), b'#' | POUND | b'+') {
 		b += 1;
 	}
 	let mut e = b;
 	let q = if test { DNULL } else { b'"' };
-	while at(s, e) == q {
+	omp_continuum::unfold(|| {
+		if at(s, e) != q {
+			return Some(());
+		}
 		e += 1;
 		c.core.parq += 1;
-	}
+		None
+	});
 	if !test {
 		b = e;
 	}
@@ -185,13 +206,17 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	if matches!(ce, QUEST | STAR | STRING | QSTRING | b'?' | b'*' | b'$' | b'-' | b'!' | b'@') {
 		e += 1;
 	} else if ce.is_ascii_digit() {
-		while at(s, e).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(at(s, e).is_ascii_digit()) {
+				return Some(());
+			}
 			e += 1;
-		}
+			None
+		});
 	} else {
 		let mut ie = ident_end(s, e, false);
 		if ie != e {
-			loop {
+			omp_continuum::unfold(|| {
 				e = ie;
 				ie = if patmatch && (at(s, e) == STAR || at(s, e) == QUEST) {
 					e + 1
@@ -199,19 +224,24 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 					ident_end(s, e, false)
 				};
 				if ie == e {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 	}
 	// Is the cursor inside the name?
 	if offs <= e && offs >= b {
 		let mut p = e;
-		while at(s, p) == q {
+		omp_continuum::unfold(|| {
+			if at(s, p) != q {
+				return Some(());
+			}
 			p += 1;
 			c.core.parq -= 1;
 			c.core.eparq += 1;
-		}
+			None
+		});
 		if test {
 			return Some(b);
 		}
@@ -265,7 +295,10 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 pub fn rembslash(s: &[u8]) -> BString {
 	let mut r = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == b'\\' {
 			i += 1;
 			if i < s.len() {
@@ -276,7 +309,8 @@ pub fn rembslash(s: &[u8]) -> BString {
 			r.push(s[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	BString::from(r)
 }
 
@@ -287,7 +321,10 @@ fn remsquote_with(rcquotes: bool, s: &mut Vec<u8>) -> i32 {
 	let mut ret = 0;
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let hit = if qa == 1 {
 			at(s, i) == b'\'' && at(s, i + 1) == b'\''
 		} else {
@@ -304,7 +341,8 @@ fn remsquote_with(rcquotes: bool, s: &mut Vec<u8>) -> i32 {
 			out.push(s[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	*s = out;
 	ret
 }
@@ -314,7 +352,7 @@ fn remsquote_with(rcquotes: bool, s: &mut Vec<u8>) -> i32 {
 pub fn ctokenize(p: &mut [u8]) {
 	tokenize(p);
 	let mut bslash = false;
-	for i in 0..p.len() {
+	(0..p.len()).for_each(|i| {
 		if p[i] == b'\\' {
 			bslash = true;
 		} else {
@@ -331,7 +369,7 @@ pub fn ctokenize(p: &mut [u8]) {
 			}
 			bslash = false;
 		}
-	}
+	});
 }
 
 /// zsh `comp_str`: `$IPREFIX$PREFIX$SUFFIX` (prefix and suffix
@@ -416,7 +454,10 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 		},
 		qt::DOUBLE => {
 			let (mut p, mut j) = (0usize, 0i32);
-			while p < tmp.len() {
+			omp_continuum::unfold(|| {
+				if p >= tmp.len() {
+					return Some(());
+				}
 				if tmp[p] == b'\\' && (at(&tmp, p + 1) == b'\\' || at(&tmp, p + 1) == b'"') {
 					dq += 1;
 					tmp.remove(p);
@@ -427,12 +468,13 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 						css += 1;
 					}
 					if p >= tmp.len() {
-						break;
+						return Some(());
 					}
 				}
 				p += 1;
 				j += 1;
-			}
+				None
+			});
 		},
 		qt::DOLLARS => {
 			let j = zcs;
@@ -468,11 +510,11 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 		inwhat:    0,
 	};
 	let mut lx = ZleLex::new(&src, feat, NO_ALIASES, true, z);
-	loop {
+	omp_continuum::unfold(|| {
 		lx.ctxtlex();
 		if lx.tok() == LexTok::Lexerr {
 			let Some(ts) = lx.tokstr().map(<[u8]>::to_vec) else {
-				break;
+				return Some(());
 			};
 			// An unterminated string? An odd number of active quotes.
 			let j = ts.iter().filter(|&&ch| ch == SNULL || ch == DNULL).count();
@@ -486,13 +528,16 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 			}
 		}
 		if lx.tok() == LexTok::Endinput {
-			break;
+			return Some(());
 		}
 		let has = match lx.tokstr() {
 			Some(ts) if !ts.is_empty() => {
 				let ts = ts.to_vec();
 				let mut p = 0;
-				while dq != 0 && p < ts.len() {
+				omp_continuum::unfold(|| {
+					if !(dq != 0 && p < ts.len()) {
+						return Some(());
+					}
 					if ts[p] == BNULL {
 						dq -= 1;
 						if at(&ts, p + 1) == b'\\' {
@@ -500,10 +545,11 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 						}
 					}
 					p += 1;
-				}
+					None
+				});
 				lsq = 0;
 				if qttype == qt::SINGLE {
-					for &ch in &ts {
+					IntoIterator::into_iter(&ts).for_each(|&ch| {
 						if sq != 0 && ch == SNULL {
 							sq -= qa;
 						}
@@ -511,7 +557,7 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 							sq -= qa;
 							lsq += qa;
 						}
-					}
+					});
 				}
 				wordlist.push(ts);
 				true
@@ -540,9 +586,10 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 		}
 		i += 1;
 		if matches!(lx.tok(), LexTok::Endinput | LexTok::Lexerr) {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	drop(lx);
 	c.tricky.wb = owb;
 	c.tricky.we = owe;
@@ -553,13 +600,13 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 	let ooffs = c.tricky.offs;
 	c.tricky.offs = soffs;
 	if check_param(c, &mut ns.clone(), false, true).is_some() {
-		for ch in &mut ns {
+		IntoIterator::into_iter(&mut ns).for_each(|ch| {
 			if *ch == DNULL {
 				*ch = b'"';
 			} else if *ch == SNULL {
 				*ch = b'\'';
 			}
-		}
+		});
 	}
 	c.tricky.offs = ooffs;
 	let mut ts = ns.clone();
@@ -598,7 +645,10 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 	{
 		let mut p = 0usize;
 		let mut i = swb;
-		while p < ns.len() {
+		omp_continuum::unfold(|| {
+			if p >= ns.len() {
+				return Some(());
+			}
 			if is_null(ns[p]) {
 				if i < scs && ns[p] == BNULL {
 					if at(&ns, p + 1) != 0 && remq {
@@ -631,7 +681,8 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 				p += 1;
 			}
 			i += 1;
-		}
+			None
+		});
 	}
 	let mut ns = ts;
 	let stack = c.complete.compqstack.clone().unwrap_or_default();
@@ -761,10 +812,10 @@ pub fn get_user_var(ex: &mut Expander<'_, '_>, nam: Option<&[u8]>) -> X<Option<V
 		let mut notempty = false;
 		let mut brk = false;
 		let mut i = 0usize;
-		loop {
+		omp_continuum::unfold(|| {
 			i += 1;
 			if i >= ptr.len() {
-				break;
+				return Some(());
 			}
 			let ch = ptr[i];
 			if ch == b'\\' && i + 1 < ptr.len() {
@@ -790,9 +841,10 @@ pub fn get_user_var(ex: &mut Expander<'_, '_>, nam: Option<&[u8]>) -> X<Option<V
 				}
 			}
 			if brk {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		if !brk || out.is_empty() {
 			return Ok(None);
 		}

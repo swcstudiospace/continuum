@@ -25,9 +25,9 @@ pub fn push_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return 1;
 	}
 	zle.bufstack.push(from_line(&ed.line));
-	for _ in 1..n {
+	(1..n).for_each(|_| {
 		zle.bufstack.push(BString::default());
-	}
+	});
 	if utils::invicmdmode(ed) {
 		utils::inccs(ed);
 	}

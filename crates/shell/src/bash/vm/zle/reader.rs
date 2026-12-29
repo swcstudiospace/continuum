@@ -340,12 +340,12 @@ fn hook_batch(
 			.flatten()
 			.unwrap_or_default()
 	};
-	for f in listed {
+	IntoIterator::into_iter(listed).for_each(|f| {
 		if exec::function_exists(cx, vp, &f) {
 			r.queue.push_back((f, args.to_vec()));
 			r.hooked = true;
 		}
-	}
+	});
 }
 
 /// The value of scalar parameter `name` (zsh `getsparam`).
@@ -474,7 +474,7 @@ impl Reader {
 		cont: bool,
 		cmdstack: Vec<&'static str>,
 	) -> Option<WaitKey> {
-		loop {
+		omp_continuum::unfold(|| {
 			match self.phase {
 				Phase::Idle => {
 					// zsh history: the event begins (`hbegin`, so `%h` is the
@@ -486,7 +486,7 @@ impl Reader {
 							vp,
 							&mut self.hsc,
 						) {
-							Err(key) => return Some(key),
+							Err(key) => return Some(Some(key)),
 							Ok(Some(out)) => {
 								let failed = out.failed;
 								let mut run = true;
@@ -510,10 +510,10 @@ impl Reader {
 					self.added = None;
 					if cont {
 						self.phase = Phase::Prompt;
-						continue;
+						return None;
 					}
 					if let Some(key) = self.preprompt(k, cx, vp) {
-						return Some(key);
+						return Some(Some(key));
 					}
 					if vp.mode.dialect() == Dialect::Zsh {
 						hook_batch(self, k, cx, vp, b"precmd", &[]);
@@ -523,12 +523,12 @@ impl Reader {
 					self.phase = Phase::Precmd;
 					if self.running.is_some() {
 						// `PROMPT_COMMAND` runs first.
-						return None;
+						return Some(None);
 					}
 				},
 				Phase::Precmd => {
 					if self.run_queue(k, cx, vp) {
-						return None;
+						return Some(None);
 					}
 					self.phase = Phase::Periodic;
 					if vp.mode.dialect() == Dialect::Zsh {
@@ -544,13 +544,13 @@ impl Reader {
 				},
 				Phase::Periodic => {
 					if self.run_queue(k, cx, vp) {
-						return None;
+						return Some(None);
 					}
 					self.phase = Phase::Mail;
 				},
 				Phase::Mail => {
 					if let Some(key) = self.mailcheck(k, cx, vp) {
-						return Some(key);
+						return Some(Some(key));
 					}
 					self.phase = Phase::Sched;
 					if vp.mode.dialect() == Dialect::Zsh {
@@ -589,7 +589,7 @@ impl Reader {
 							let status = vp.status;
 							crate::bash::vm::exec::push_script(vp, &ev.cmd, 1, ScriptKind::Eval);
 							self.running = Some((depth, status));
-							return None;
+							return Some(None);
 						},
 						None => self.phase = Phase::Prompt,
 					}
@@ -597,8 +597,8 @@ impl Reader {
 				Phase::Prompt => {
 					match self.prompts(k, cx, vp) {
 						Ok(()) => {},
-						Err(Pause::Park(key)) => return Some(key),
-						Err(Pause::Frame) => return None,
+						Err(Pause::Park(key)) => return Some(Some(key)),
+						Err(Pause::Frame) => return Some(None),
 					}
 					if self.start_zle(k, cx, vp) {
 						self.phase = Phase::Edit;
@@ -607,40 +607,41 @@ impl Reader {
 						self.print_plain_prompt(vp);
 						// The prompt is out before the line is waited for.
 						if let Some(fd) = crate::bash::vm::exec::flush_out(k, vp) {
-							return Some(WaitKey::Write { fd });
+							return Some(Some(WaitKey::Write { fd }));
 						}
 					}
 				},
 				Phase::Edit => {
 					let line = match self.drive_zle(k, cx, vp) {
 						Ok(line) => line,
-						Err(Pause::Park(key)) => return self.park_tmout(k, cx, vp, key),
-						Err(Pause::Frame) => return None,
+						Err(Pause::Park(key)) => return Some(self.park_tmout(k, cx, vp, key)),
+						Err(Pause::Frame) => return Some(None),
 					};
-					return self.got_line(k, cx, vp, line);
+					return Some(self.got_line(k, cx, vp, line));
 				},
 				Phase::Plain => {
 					let line = match self.read_plain(k, cx, vp) {
 						Ok(line) => line,
-						Err(key) => return self.park_tmout(k, cx, vp, key),
+						Err(key) => return Some(self.park_tmout(k, cx, vp, key)),
 					};
-					return self.got_line(k, cx, vp, line);
+					return Some(self.got_line(k, cx, vp, line));
 				},
 				Phase::Preexec(_) | Phase::AddHist(_) => {
 					// A `preexec` batch interrupted by an abandoned command:
 					// start over.
 					self.phase = Phase::Idle;
 				},
-				Phase::Logout(i) => return self.logout(k, cx, vp, i),
+				Phase::Logout(i) => return Some(self.logout(k, cx, vp, i)),
 				Phase::Expand => {
 					let Some((text, eof)) = self.pending.take() else {
 						self.phase = Phase::Idle;
-						continue;
+						return None;
 					};
-					return self.expand_line(k, cx, vp, text, eof);
+					return Some(self.expand_line(k, cx, vp, text, eof));
 				},
 			}
-		}
+			None
+		})
 	}
 
 	/// zsh `preprompt`'s display part: `SIGWINCH` handling, `PROMPT_SP`,
@@ -717,10 +718,10 @@ impl Reader {
 			.flatten()
 			.map_or_default(state::Var::values);
 		let mut src = Vec::new();
-		for c in cmds.into_iter().filter(|c| !c.is_empty()) {
+		cmds.into_iter().filter(|c| !c.is_empty()).for_each(|c| {
 			src.extend_from_slice(&c);
 			src.push(b'\n');
-		}
+		});
 		if !src.is_empty() {
 			let depth = vp.frames.len();
 			crate::bash::vm::exec::push_script(vp, &src, 1, ScriptKind::Hook);
@@ -756,50 +757,54 @@ impl Reader {
 			}
 		};
 		let mut out = Vec::new();
-		for entry in &paths {
-			let (file, msg) = match entry.find_byte(b'?') {
-				Some(i) => (&entry[..i], Some(&entry[i + 1..])),
-				None => (&entry[..], None),
-			};
-			if file.is_empty() {
-				let mut m = BString::from("empty MAILPATH component: ");
-				m.extend_from_slice(entry);
-				k.diag(cx, vp, 0, crate::bash::diag::Diag::Usage { msg: m.to_string().into() });
-				continue;
-			}
-			let probe = Probe::Stat { path: BString::from(file), follow: true };
-			let st = match probe::perform(k, cx, vp, &mut self.sc, &probe) {
-				Ok(ProbeResult::Stat(st)) => st,
-				Ok(_) => None,
-				Err(key) => return Some(key),
-			};
-			self.sc.recycle();
-			let Some(st) = st else {
-				continue;
-			};
-			let mtime = st.mtime_ns.div_euclid(1_000_000_000);
-			let atime = st.atime_ns.div_euclid(1_000_000_000);
-			if st.size > 0 && atime <= mtime && mtime >= self.lastmailcheck {
-				match msg {
-					None => out.extend_from_slice(b"You have new mail.\n"),
-					Some(m) => {
-						let mut ex = Expander::new(k, cx, vp, &mut log, false, 0);
-						let text = crate::bash::vm::builtins::zsh_print::prompt_subst(&mut ex, m)
-							.unwrap_or_else(|_| m.to_vec());
-						out.extend_from_slice(&text);
-						out.push(b'\n');
-					},
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(&paths).try_for_each(|entry| {
+				let (file, msg) = match entry.find_byte(b'?') {
+					Some(i) => (&entry[..i], Some(&entry[i + 1..])),
+					None => (&entry[..], None),
+				};
+				if file.is_empty() {
+					let mut m = BString::from("empty MAILPATH component: ");
+					m.extend_from_slice(entry);
+					k.diag(cx, vp, 0, crate::bash::diag::Diag::Usage { msg: m.to_string().into() });
+					return std::ops::ControlFlow::Continue(());
 				}
-			}
-			if isset(k, cx, vp, ZshOpt::Mailwarning)
-				&& atime > mtime
-				&& atime > self.lastmailcheck
-				&& st.size > 0
-			{
-				out.extend_from_slice(b"The mail in ");
-				out.extend_from_slice(file);
-				out.extend_from_slice(b" has been read.\n");
-			}
+				let probe = Probe::Stat { path: BString::from(file), follow: true };
+				let st = match probe::perform(k, cx, vp, &mut self.sc, &probe) {
+					Ok(ProbeResult::Stat(st)) => st,
+					Ok(_) => None,
+					Err(key) => return std::ops::ControlFlow::Break(Some(key)),
+				};
+				self.sc.recycle();
+				let Some(st) = st else {
+					return std::ops::ControlFlow::Continue(());
+				};
+				let mtime = st.mtime_ns.div_euclid(1_000_000_000);
+				let atime = st.atime_ns.div_euclid(1_000_000_000);
+				if st.size > 0 && atime <= mtime && mtime >= self.lastmailcheck {
+					match msg {
+						None => out.extend_from_slice(b"You have new mail.\n"),
+						Some(m) => {
+							let mut ex = Expander::new(k, cx, vp, &mut log, false, 0);
+							let text = crate::bash::vm::builtins::zsh_print::prompt_subst(&mut ex, m)
+								.unwrap_or_else(|_| m.to_vec());
+							out.extend_from_slice(&text);
+							out.push(b'\n');
+						},
+					}
+				}
+				if isset(k, cx, vp, ZshOpt::Mailwarning)
+					&& atime > mtime
+					&& atime > self.lastmailcheck
+					&& st.size > 0
+				{
+					out.extend_from_slice(b"The mail in ");
+					out.extend_from_slice(file);
+					out.extend_from_slice(b" has been read.\n");
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		self.lastmailcheck = now;
 		put_tty(k, vp, &out);
@@ -1398,11 +1403,14 @@ pub fn logout_on_exit(
 		files.push(BString::from("/etc/zlogout"));
 	}
 	let mut texts = Vec::new();
-	for path in files {
-		if let ProbeResult::Bytes(Ok(text)) = ctx.probe(Probe::Read { path })? {
-			texts.push(text);
-		}
-	}
+	IntoIterator::into_iter(files).try_for_each(
+		|path| -> Result<(), crate::bash::vm::builtins::Need> {
+			if let ProbeResult::Bytes(Ok(text)) = ctx.probe(Probe::Read { path })? {
+				texts.push(text);
+			}
+			Ok(())
+		},
+	)?;
 	if let Some(r) = ctx
 		.vp
 		.zle
@@ -1422,9 +1430,9 @@ pub fn logout_on_exit(
 		line,
 		ScriptKind::Eval,
 	);
-	for text in texts.iter().rev() {
+	texts.iter().rev().for_each(|text| {
 		crate::bash::vm::exec::push_script(ctx.vp, text, 1, ScriptKind::Source);
-	}
+	});
 	Ok(Some(Outcome { status, control: Control::Frame }))
 }
 
@@ -1467,13 +1475,11 @@ fn put_tty(k: &Kernel, vp: &mut Vproc, bytes: &[u8]) {
 /// marked prompt buffer for the display.
 fn bash_marked(p: &[u8]) -> zsh_prompt_expansion::Expansion {
 	let mut text = Vec::with_capacity(p.len() + 4);
-	for &c in p {
-		match c {
-			1 => text.push(tok::INPAR),
-			2 => text.push(tok::OUTPAR),
-			c => text.extend_from_slice(&tok::metafy(&[c])),
-		}
-	}
+	IntoIterator::into_iter(p).for_each(|&c| match c {
+		1 => text.push(tok::INPAR),
+		2 => text.push(tok::OUTPAR),
+		c => text.extend_from_slice(&tok::metafy(&[c])),
+	});
 	zsh_prompt_expansion::Expansion { text, txtattr: 0 }
 }
 

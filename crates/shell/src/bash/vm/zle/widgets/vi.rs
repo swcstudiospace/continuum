@@ -448,11 +448,15 @@ fn dovilinerange(ed: &mut Editor, r: &mut Range) -> bool {
 	let mut cs = i64::try_from(ed.cs).unwrap_or(i64::MAX);
 	let pos_of = |line: &[char], cs: i64| usize::try_from(cs).unwrap_or(0).min(line.len());
 	if n > 0 {
-		while n > 0 && cs <= len {
+		omp_continuum::unfold(|| {
+			if !(n > 0 && cs <= len) {
+				return Some(());
+			}
 			n -= 1;
 			cs = i64::try_from(utils::findeol_at(&ed.line, pos_of(&ed.line, cs))).unwrap_or(i64::MAX)
 				+ 1;
-		}
+			None
+		});
 		if n != 0 {
 			ed.cs = pos;
 			return true;
@@ -465,10 +469,14 @@ fn dovilinerange(ed: &mut Editor, r: &mut Range) -> bool {
 			utils::deccs(ed);
 		}
 	} else {
-		while n < 0 && cs >= 0 {
+		omp_continuum::unfold(|| {
+			if !(n < 0 && cs >= 0) {
+				return Some(());
+			}
 			n += 1;
 			cs = i64::try_from(utils::findbol_at(&ed.line, pos_of(&ed.line, cs))).unwrap_or(0) - 1;
-		}
+			None
+		});
 		if n != 0 {
 			ed.cs = pos;
 			return true;
@@ -647,12 +655,16 @@ fn case_operator(zw: &mut Zw<'_, '_>, f: fn(char) -> char) -> WResult {
 		};
 		let ed = &mut *zw.ed;
 		let oldcs = ed.cs;
-		while ed.cs < c2 {
+		omp_continuum::unfold(|| {
+			if ed.cs >= c2 {
+				return Some(());
+			}
 			if let Some(c) = ed.line.get_mut(ed.cs) {
 				*c = f(*c);
 			}
 			utils::inccs(ed);
-		}
+			None
+		});
 		ed.cs = oldcs;
 		WResult::Done(0)
 	})
@@ -720,7 +732,10 @@ pub fn viindent(zw: &mut Zw<'_, '_>) -> WResult {
 			return WResult::Done(1);
 		}
 		let oldcs = ed.cs;
-		while ed.cs <= c2 + 1 {
+		omp_continuum::unfold(|| {
+			if ed.cs > c2 + 1 {
+				return Some(());
+			}
 			if at(&ed.line, ed.cs) == '\n' {
 				ed.cs += 1;
 			} else {
@@ -728,7 +743,8 @@ pub fn viindent(zw: &mut Zw<'_, '_>) -> WResult {
 				ed.line[ed.cs] = '\t';
 				ed.cs = utils::findeol(ed) + 1;
 			}
-		}
+			None
+		});
 		ed.cs = oldcs;
 		utils::vifirstnonblank(ed);
 		WResult::Done(0)
@@ -753,12 +769,16 @@ pub fn viunindent(zw: &mut Zw<'_, '_>) -> WResult {
 			return WResult::Done(1);
 		}
 		let oldcs = ed.cs;
-		while ed.cs < c2 {
+		omp_continuum::unfold(|| {
+			if ed.cs >= c2 {
+				return Some(());
+			}
 			if at(&ed.line, ed.cs) == '\t' {
 				utils::foredel(ed, 1, 0);
 			}
 			ed.cs = utils::findeol(ed) + 1;
-		}
+			None
+		});
 		ed.cs = oldcs.min(ed.line.len());
 		utils::vifirstnonblank(ed);
 		WResult::Done(0)
@@ -789,9 +809,9 @@ pub fn virepeatchange(zw: &mut Zw<'_, '_>) -> WResult {
 		last.zmod.vibuf += 1;
 	}
 	vi.viinrepeat = 3;
-	for &b in last.buf.iter().rev() {
+	last.buf.iter().rev().for_each(|&b| {
 		ed.unget.push_front(b);
-	}
+	});
 	WResult::Done(0)
 }
 

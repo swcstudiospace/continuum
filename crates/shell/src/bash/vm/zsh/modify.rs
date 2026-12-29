@@ -33,13 +33,21 @@ pub struct HistSubst {
 fn remtpath(s: &mut Vec<u8>, count: usize) {
 	let is_sep = |c: u8| c == b'/';
 	let mut end = s.len();
-	while end > 0 && is_sep(s[end - 1]) {
-		end -= 1;
-	}
-	if count == 0 {
-		while end > 0 && !is_sep(s[end - 1]) {
-			end -= 1;
+	omp_continuum::unfold(|| {
+		if !(end > 0 && is_sep(s[end - 1])) {
+			return Some(());
 		}
+		end -= 1;
+		None
+	});
+	if count == 0 {
+		omp_continuum::unfold(|| {
+			if end == 0 || is_sep(s[end - 1]) {
+				return Some(());
+			}
+			end -= 1;
+			None
+		});
 	}
 	if end == 0 {
 		*s = if s.first() == Some(&b'/') {
@@ -52,27 +60,41 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 	if count > 0 {
 		let mut left = count;
 		let mut p = 0;
-		while p + 1 < end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if p + 1 >= end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if is_sep(s[p]) {
 				left -= 1;
 				if left == 0 {
 					let cut = if p == 0 { 1 } else { p };
 					s.truncate(cut);
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
-				while p + 1 < s.len() && is_sep(s[p + 1]) {
+				omp_continuum::unfold(|| {
+					if !(p + 1 < s.len() && is_sep(s[p + 1])) {
+						return Some(());
+					}
 					p += 1;
-				}
+					None
+				});
 			}
 			p += 1;
+			None
+		}) {
+			return value;
 		}
 		return;
 	}
 	// `end` is just after the last separator before the file name.
 	let mut cut = end - 1;
-	while cut > 0 && is_sep(s[cut - 1]) {
+	omp_continuum::unfold(|| {
+		if !(cut > 0 && is_sep(s[cut - 1])) {
+			return Some(());
+		}
 		cut -= 1;
-	}
+		None
+	});
 	if cut == 0 {
 		cut = 1;
 		if s.get(1) == Some(&b'/') && s.get(2) != Some(&b'/') {
@@ -84,29 +106,33 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 
 /// zsh `remtext` (`:r`).
 fn remtext(s: &mut Vec<u8>) {
-	for i in (0..s.len()).rev() {
+	let _ = (0..s.len()).rev().try_for_each(|i| {
 		match s[i] {
-			b'/' => return,
+			b'/' => return std::ops::ControlFlow::Break(()),
 			b'.' => {
 				s.truncate(i);
-				return;
+				return std::ops::ControlFlow::Break(());
 			},
 			_ => {},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 /// zsh `rembutext` (`:e`).
 fn rembutext(s: &mut Vec<u8>) {
-	for i in (0..s.len()).rev() {
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..s.len()).rev().try_for_each(|i| {
 		match s[i] {
-			b'/' => break,
+			b'/' => return std::ops::ControlFlow::Break(None),
 			b'.' => {
 				*s = tail(s, i + 1).to_vec();
-				return;
+				return std::ops::ControlFlow::Break(Some(()));
 			},
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	s.clear();
 }
@@ -115,56 +141,72 @@ fn rembutext(s: &mut Vec<u8>) {
 fn remlpaths(s: &mut Vec<u8>, count: usize) {
 	let mut end = s.len();
 	if end > 0 && s[end - 1] == b'/' {
-		while end > 0 && s[end - 1] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(end > 0 && s[end - 1] == b'/') {
+				return Some(());
+			}
 			end -= 1;
-		}
+			None
+		});
 		s.truncate(end);
 	}
 	let mut count = count.max(1);
 	let mut i = s.len();
-	loop {
-		while i > 0 {
+	omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i == 0 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			i -= 1;
 			if s[i] == b'/' {
 				count -= 1;
 				if count > 0 {
 					if i > 0 {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				*s = tail(s, i + 1).to_vec();
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
+			None
+		}) {
+			return Some(value);
 		}
-		while i > 0 && s[i - 1] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(i > 0 && s[i - 1] == b'/') {
+				return Some(());
+			}
 			i -= 1;
-		}
+			None
+		});
 		if i <= 1 {
-			return;
+			return Some(());
 		}
-	}
+		None
+	});
 }
 
 /// zsh `chrealpath` of the absolute raw path `s` (`:A`, `:P`): the
 /// longest prefix ending at a `/` that `realpath` resolves, resolved, with
 /// the rest appended; `s` itself when no proper prefix resolves.
-fn chrealpath(ex: &mut Expander<'_, '_>, s: Vec<u8>) -> X<Vec<u8>> {
+fn chrealpath(ex: &mut Expander<'_, '_>, mut s: Vec<u8>) -> X<Vec<u8>> {
 	if s.first() != Some(&b'/') {
 		return Ok(s);
 	}
 	let mut cut = s.len();
-	loop {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<Vec<u8>>> {
 		if let Some(real) = realpath(ex, head(&s, cut))? {
 			let mut out = real;
 			out.extend_from_slice(tail(&s, cut));
-			return Ok(out);
+			return Ok(std::ops::ControlFlow::Break(out));
 		}
 		if cut == 0 {
-			return Ok(s);
+			return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut s)));
 		}
 		cut = head(&s, cut).iter().rposition(|&c| c == b'/').unwrap_or(0);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// The canonical physical path of the absolute raw path `path`, through
@@ -198,20 +240,18 @@ pub(crate) fn chabspath(s: &[u8], cwd: &[u8]) -> Vec<u8> {
 		path.push(b'/');
 	}
 	let mut out: Vec<&[u8]> = Vec::new();
-	for comp in path.split(|&c| c == b'/') {
-		match comp {
-			b"" | b"." => {},
-			b".." => {
-				out.pop();
-			},
-			c => out.push(c),
-		}
-	}
+	path.split(|&c| c == b'/').for_each(|comp| match comp {
+		b"" | b"." => {},
+		b".." => {
+			out.pop();
+		},
+		c => out.push(c),
+	});
 	let mut r = Vec::with_capacity(path.len());
-	for c in out {
+	IntoIterator::into_iter(out).for_each(|c| {
 		r.push(b'/');
 		r.extend_from_slice(c);
-	}
+	});
 	if r.is_empty() {
 		r.push(b'/');
 	}
@@ -222,7 +262,10 @@ pub(crate) fn chabspath(s: &[u8], cwd: &[u8]) -> Vec<u8> {
 pub(crate) fn convamps(out: &[u8], inp: &[u8]) -> Vec<u8> {
 	let mut r = Vec::with_capacity(out.len());
 	let mut i = 0;
-	while i < out.len() {
+	omp_continuum::unfold(|| {
+		if i >= out.len() {
+			return Some(());
+		}
 		match out[i] {
 			b'\\' if i + 1 < out.len() => {
 				r.push(out[i + 1]);
@@ -237,7 +280,8 @@ pub(crate) fn convamps(out: &[u8], inp: &[u8]) -> Vec<u8> {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 	r
 }
 
@@ -298,19 +342,23 @@ fn hist_subst(
 	let mut res = Vec::with_capacity(s.len());
 	let mut i = 0;
 	let mut at = Some(first);
-	while let Some(a) = at {
-		res.extend_from_slice(span(s, i, a));
-		res.extend_from_slice(&sptr);
-		i = a + inp.len();
-		at = if gbal && !inp.is_empty() {
-			tail(s, i)
-				.windows(inp.len())
-				.position(|w| w == inp.as_slice())
-				.map(|p| p + i)
-		} else {
+	omp_continuum::unfold(|| match at {
+		Some(a) => {
+			res.extend_from_slice(span(s, i, a));
+			res.extend_from_slice(&sptr);
+			i = a + inp.len();
+			at = if gbal && !inp.is_empty() {
+				tail(s, i)
+					.windows(inp.len())
+					.position(|w| w == inp.as_slice())
+					.map(|p| p + i)
+			} else {
+				None
+			};
 			None
-		};
-	}
+		},
+		_ => Some(()),
+	});
 	res.extend_from_slice(tail(s, i));
 	*s = res;
 	Ok(true)
@@ -324,21 +372,24 @@ fn hist_subst(
 fn s_part(ptr: &[u8], start: usize, del: u32, mb: bool) -> (Vec<u8>, usize, usize) {
 	let mut out = Vec::new();
 	let mut i = start;
-	while i < ptr.len() {
+	omp_continuum::unfold(|| {
+		if i >= ptr.len() {
+			return Some((std::mem::take(&mut out), i, 0));
+		}
 		if matches!(ptr[i], BNULL | b'\\') && i + 1 < ptr.len() {
 			out.push(BNULL);
 			out.push(ptr[i + 1]);
 			i += 2;
-			continue;
+			return None;
 		}
 		let (n, d) = text::delim_at(ptr, i, mb);
 		if d == del {
-			return (out, i, n);
+			return Some((std::mem::take(&mut out), i, n));
 		}
 		out.extend_from_slice(span(ptr, i, i + n));
 		i += n;
-	}
-	(out, i, 0)
+		None
+	})
 }
 
 /// zsh `modify`: apply the colon modifiers at `ptr[*pos..]` (starting at
@@ -358,134 +409,171 @@ pub fn modify(
 	inbrace: bool,
 	hist: &mut HistSubst,
 ) -> X<()> {
-	while ptr.get(*pos) == Some(&b':') {
-		let lptr = *pos;
-		*pos += 1;
-		let mut count = 0usize;
-		let (mut wall, mut gbal) = (false, false);
-		let mut rec: i64 = 1;
-		let mut c = 0u8;
-		let mut sep: Option<Vec<u8>> = None;
-		while c == 0 && *pos < ptr.len() {
-			match ptr[*pos] {
-				m @ (b'a' | b'A' | b'c' | b'r' | b'e' | b'l' | b'u' | b'q' | b'Q' | b'P') => c = m,
-				m @ (b'h' | b't') => {
-					c = m;
-					if inbrace {
-						while ptr.get(*pos + 1).is_some_and(u8::is_ascii_digit) {
-							count = 10 * count + usize::from(ptr[*pos + 1] - b'0');
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if ptr.get(*pos) != Some(&b':') {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			let lptr = *pos;
+			*pos += 1;
+			let mut count = 0usize;
+			let (mut wall, mut gbal) = (false, false);
+			let mut rec: i64 = 1;
+			let mut c = 0u8;
+			let mut sep: Option<Vec<u8>> = None;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					if !(c == 0 && *pos < ptr.len()) {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					match ptr[*pos] {
+						m @ (b'a' | b'A' | b'c' | b'r' | b'e' | b'l' | b'u' | b'q' | b'Q' | b'P') => {
+							c = m;
+						},
+						m @ (b'h' | b't') => {
+							c = m;
+							if inbrace {
+								omp_continuum::unfold(|| {
+									if !(ptr.get(*pos + 1).is_some_and(u8::is_ascii_digit)) {
+										return Some(());
+									}
+									count = 10 * count + usize::from(ptr[*pos + 1] - b'0');
+									*pos += 1;
+									None
+								});
+							}
+						},
+						b's' => {
+							c = b's';
 							*pos += 1;
-						}
+							if *pos >= ptr.len() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(Stop::Fail(Diag::BadSubst { text: Default::default() })),
+								)));
+							}
+							let mb = params::mb(ex)?;
+							let (dl, del) = text::delim_at(ptr, *pos, mb);
+							let (l, p1, l1) = s_part(ptr, *pos + dl, del, mb);
+							if p1 >= ptr.len() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(Stop::Fail(Diag::BadSubst { text: Default::default() })),
+								)));
+							}
+							let (r, p3, l3) = s_part(ptr, p1 + l1, del, mb);
+							if !l.is_empty() {
+								let mut l: Vec<u8> = l
+									.into_iter()
+									.filter(|&b| !(is_null(b) && b != BNULLKEEP))
+									.collect();
+								if !params::opt(ex, ZshOpt::Histsubstpattern)? {
+									untokenize(&mut l);
+								}
+								hist.l = Some(l);
+							}
+							if hist.l.is_none() {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(Stop::Fail(Diag::ZshSubst {
+										msg: "no previous substitution".into(),
+									})),
+								)));
+							}
+							let mut rr = Vec::with_capacity(r.len());
+							r.iter().enumerate().for_each(|(k, &b)| {
+								if !is_null(b) || b == BNULLKEEP {
+									rr.push(b);
+								} else if b == BNULL && matches!(r.get(k + 1), Some(&(b'&' | b'\\'))) {
+									// `\&` and `\\` stay escaped for the substitution.
+									rr.push(b'\\');
+								}
+							});
+							hist.r = Some(rr);
+							// zsh leaves the pointer on the last byte of the
+							// closing delimiter (optional at the end).
+							*pos = p3 + l3 - 1;
+						},
+						b'&' => c = b's',
+						b'g' => {
+							*pos += 1;
+							gbal = true;
+						},
+						b'w' => {
+							wall = true;
+							*pos += 1;
+						},
+						b'W' => {
+							wall = true;
+							*pos += 1;
+							let mb = params::mb(ex)?;
+							let (t, dl) = subscript::get_strarg(ptr, *pos, mb);
+							let start = (*pos + text::charlen(ptr, *pos, mb)).min(t);
+							sep = Some(span(ptr, start, t).to_vec());
+							*pos = t + dl;
+							c = 0;
+						},
+						b'f' => {
+							rec = -1;
+							*pos += 1;
+						},
+						b'F' => {
+							*pos += 1;
+							rec = subst::get_intarg(ex, ptr, pos)?.0;
+						},
+						_ => {
+							*pos = lptr;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
+						},
 					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				b's' => {
-					c = b's';
-					*pos += 1;
-					if *pos >= ptr.len() {
-						return Err(Stop::Fail(Diag::BadSubst { text: Default::default() }));
-					}
-					let mb = params::mb(ex)?;
-					let (dl, del) = text::delim_at(ptr, *pos, mb);
-					let (l, p1, l1) = s_part(ptr, *pos + dl, del, mb);
-					if p1 >= ptr.len() {
-						return Err(Stop::Fail(Diag::BadSubst { text: Default::default() }));
-					}
-					let (r, p3, l3) = s_part(ptr, p1 + l1, del, mb);
-					if !l.is_empty() {
-						let mut l: Vec<u8> = l
-							.into_iter()
-							.filter(|&b| !(is_null(b) && b != BNULLKEEP))
-							.collect();
-						if !params::opt(ex, ZshOpt::Histsubstpattern)? {
-							untokenize(&mut l);
-						}
-						hist.l = Some(l);
-					}
-					if hist.l.is_none() {
-						return Err(Stop::Fail(Diag::ZshSubst {
-							msg: "no previous substitution".into(),
-						}));
-					}
-					let mut rr = Vec::with_capacity(r.len());
-					for (k, &b) in r.iter().enumerate() {
-						if !is_null(b) || b == BNULLKEEP {
-							rr.push(b);
-						} else if b == BNULL && matches!(r.get(k + 1), Some(&(b'&' | b'\\'))) {
-							// `\&` and `\\` stay escaped for the substitution.
-							rr.push(b'\\');
-						}
-					}
-					hist.r = Some(rr);
-					// zsh leaves the pointer on the last byte of the
-					// closing delimiter (optional at the end).
-					*pos = p3 + l3 - 1;
-				},
-				b'&' => c = b's',
-				b'g' => {
-					*pos += 1;
-					gbal = true;
-				},
-				b'w' => {
-					wall = true;
-					*pos += 1;
-				},
-				b'W' => {
-					wall = true;
-					*pos += 1;
-					let mb = params::mb(ex)?;
-					let (t, dl) = subscript::get_strarg(ptr, *pos, mb);
-					let start = (*pos + text::charlen(ptr, *pos, mb)).min(t);
-					sep = Some(span(ptr, start, t).to_vec());
-					*pos = t + dl;
-					c = 0;
-				},
-				b'f' => {
-					rec = -1;
-					*pos += 1;
-				},
-				b'F' => {
-					*pos += 1;
-					rec = subst::get_intarg(ex, ptr, pos)?.0;
-				},
-				_ => {
-					*pos = lptr;
-					return Ok(());
-				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 			}
-		}
-		*pos += 1;
-		if c == 0 {
-			*pos = lptr;
-			return Ok(());
-		}
-		let mut test = if rec < 0 { Some(s.clone()) } else { None };
-		while rec != 0 {
-			rec -= 1;
-			if wall {
-				let seps = params::seps(ex)?;
-				let mut all: Vec<u8> = Vec::new();
-				let mut t = 0;
-				let mut e = 0;
-				while let Some(tt) = text::findword(&seps, s, &mut e, sep.as_deref()) {
-					let word = span(s, tt, e).to_vec();
-					let copy = apply(ex, c, word, count, gbal, hist)?;
-					all.extend_from_slice(span(s, t, tt));
-					all.extend_from_slice(&copy);
-					t = e;
+			*pos += 1;
+			if c == 0 {
+				*pos = lptr;
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
+			}
+			let mut test = if rec < 0 { Some(s.clone()) } else { None };
+			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+				if rec == 0 {
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-				*s = all;
-			} else {
-				let cur = std::mem::take(s);
-				*s = apply(ex, c, cur, count, gbal, hist)?;
-			}
-			if let Some(prev) = &test {
-				if prev == s {
-					rec = 0;
+				rec -= 1;
+				if wall {
+					let seps = params::seps(ex)?;
+					let mut all: Vec<u8> = Vec::new();
+					let mut t = 0;
+					let mut e = 0;
+					omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+						match text::findword(&seps, s, &mut e, sep.as_deref()) {
+							Some(tt) => {
+								let word = span(s, tt, e).to_vec();
+								let copy = apply(ex, c, word, count, gbal, hist)?;
+								all.extend_from_slice(span(s, t, tt));
+								all.extend_from_slice(&copy);
+								t = e;
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+							_ => Ok(std::ops::ControlFlow::Break(())),
+						}
+					})?;
+					*s = all;
 				} else {
-					test = Some(s.clone());
+					let cur = std::mem::take(s);
+					*s = apply(ex, c, cur, count, gbal, hist)?;
 				}
-			}
-		}
+				if let Some(prev) = &test {
+					if prev == s {
+						rec = 0;
+					} else {
+						test = Some(s.clone());
+					}
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	Ok(())
 }

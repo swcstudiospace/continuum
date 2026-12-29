@@ -92,10 +92,10 @@ impl NamedDirs {
 		}
 		let mut w = Vec::with_capacity(1 + 2 * self.table.len());
 		w.push(BString::from(self.table.grown().to_string()));
-		for (k, v) in self.table.iter() {
+		self.table.iter().for_each(|(k, v)| {
 			w.push(k.clone());
 			w.push(v.clone());
-		}
+		});
 		Some(Record::Words(w))
 	}
 
@@ -196,9 +196,13 @@ pub fn adduserdir(ex: &mut Expander<'_, '_>, s: &[u8], t: &[u8], flags: u8, alwa
 		return Ok(());
 	}
 	let mut end = t.len();
-	while end > 0 && t[end - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(end > 0 && t[end - 1] == b'/') {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	// Leading slashes alone stay as they are (`//` may mean something).
 	let dir = if end == 0 { t } else { &t[..end] };
 	let flags = if s == b"PWD" || s == b"OLDPWD" {
@@ -291,9 +295,10 @@ pub fn fill(ex: &mut Expander<'_, '_>) -> X<()> {
 		let me = ex.cx.host.user();
 		vec![(me.name, me.home)]
 	};
-	for (name, dir) in users {
+	IntoIterator::into_iter(users).try_for_each(|(name, dir)| -> X<()> {
 		adduserdir(ex, &name, &dir, ND_USERNAME, true)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -326,13 +331,13 @@ pub fn finddir(ex: &mut Expander<'_, '_>, s: &[u8]) -> X<Option<Found>> {
 		(0, None)
 	};
 	let tab = load(ex)?;
-	for e in tab.entries() {
+	IntoIterator::into_iter(tab.entries()).for_each(|e| {
 		let diff = e.dir.len().saturating_sub(e.name.len());
 		if diff > best && e.flags & ND_NOABBREV == 0 && dircmp(e.dir, s) {
 			best = diff;
 			found = Some(Found { name: BString::from(e.name), dir_len: e.dir.len() });
 		}
-	}
+	});
 	if let Some(ares) = dirname_hook(ex, b"d", s)?
 		&& ares.len() >= 2
 	{
@@ -382,13 +387,13 @@ fn defined(ex: &mut Expander<'_, '_>, f: &[u8]) -> X<bool> {
 fn squote(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() + 2);
 	out.push(b'\'');
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	out
 }
@@ -413,12 +418,20 @@ pub fn dirname_hook(
 	{
 		return Ok(Some(reply));
 	}
-	for f in params::getaparam(ex, b"zsh_directory_name_functions")?.unwrap_or_default() {
-		if defined(ex, &f)?
-			&& let Some(reply) = dirname_call(ex, &f, arg1, orig)?
-		{
-			return Ok(Some(reply));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(
+			params::getaparam(ex, b"zsh_directory_name_functions")?.unwrap_or_default(),
+		),
+		|f| -> X<std::ops::ControlFlow<_>> {
+			if defined(ex, &f)?
+				&& let Some(reply) = dirname_call(ex, &f, arg1, orig)?
+			{
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(reply))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(None)
 }
@@ -432,10 +445,10 @@ fn dirname_call(
 	orig: &[u8],
 ) -> X<Option<Vec<BString>>> {
 	let mut call = squote(f);
-	for a in [arg1, orig] {
+	IntoIterator::into_iter([arg1, orig]).for_each(|a| {
 		call.push(b' ');
 		call.extend_from_slice(&squote(a));
-	}
+	});
 	call.push(b'\n');
 	if super::subst::call_here(ex, &metafy(&call))? != 0 {
 		return Ok(None);

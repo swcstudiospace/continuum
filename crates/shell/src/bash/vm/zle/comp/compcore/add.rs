@@ -249,14 +249,21 @@ fn next_array(
 	ni: &mut usize,
 	keys: bool,
 ) -> X<Vec<BString>> {
-	while *ni < names.len() {
-		let a = get_data_arr(ex, &names[*ni], keys)?;
-		*ni += 1;
-		if let Some(a) = a
-			&& !a.is_empty()
-		{
-			return Ok(a);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if *ni >= names.len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			let a = get_data_arr(ex, &names[*ni], keys)?;
+			*ni += 1;
+			if let Some(a) = a
+				&& !a.is_empty()
+			{
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(a))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	*ni += 1;
 	Ok(Vec::new())
@@ -290,11 +297,12 @@ pub fn ztat_paths(
 	};
 	let mut strs = Vec::new();
 	if dat.aflags & caf::ARRAYS != 0 {
-		for n in argv {
+		IntoIterator::into_iter(argv).try_for_each(|n| -> X<()> {
 			if let Some(a) = get_data_arr(ex, n, dat.aflags & caf::KEYS != 0)? {
 				strs.extend(a);
 			}
-		}
+			Ok(())
+		})?;
 	} else {
 		strs.extend_from_slice(argv);
 	}
@@ -415,12 +423,12 @@ fn addmatches_body(
 		return Ok(true);
 	}
 	let quote = dat.aflags & caf::QUOTE != 0;
-	for bp in &mut c.tricky.brbeg {
+	IntoIterator::into_iter(&mut c.tricky.brbeg).for_each(|bp| {
 		bp.curpos = if quote { bp.pos } else { bp.qpos };
-	}
-	for bp in &mut c.tricky.brend {
+	});
+	IntoIterator::into_iter(&mut c.tricky.brend).for_each(|bp| {
 		bp.curpos = if quote { bp.pos } else { bp.qpos };
-	}
+	});
 	if dat.flags & cmf::ISPAR != 0 {
 		dat.flags |= u32::try_from(c.core.parflags).unwrap_or(0);
 	}
@@ -472,7 +480,10 @@ fn addmatches_body(
 	if !dat.dpar.is_empty() {
 		let mut darr = 0;
 		let mut dparlen = dat.dpar.len();
-		while darr < dparlen {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if darr >= dparlen {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let raw = unmetafy(&dat.dpar[darr]);
 			match crate::bash::vm::zsh::params::getaparam(ex, &raw)? {
 				Some(a) if !a.is_empty() => {
@@ -487,18 +498,19 @@ fn addmatches_body(
 					dat.dpar.truncate(dparlen);
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 	let dpar_on = !dat.dpar.is_empty() || !dparl.is_empty();
 	let dpar_next = |dparr: &mut Vec<Option<(Vec<BString>, usize)>>| {
-		for d in dparr.iter_mut() {
+		dparr.iter_mut().for_each(|d| {
 			if let Some((a, i)) = d {
 				*i += 1;
 				if *i >= a.len() {
 					*d = None;
 				}
 			}
-		}
+		});
 	};
 	// Our matcher on the stack of matchers.
 	if let Some(m) = dat.matcher.clone() {
@@ -520,7 +532,7 @@ fn addmatches_body(
 	{
 		let opts = zpattern::opts(ex)?;
 		let (mut sfx, mut pats) = (Vec::new(), Vec::new());
-		for t in a {
+		IntoIterator::into_iter(a).for_each(|t| {
 			let mut tmp = t.to_vec();
 			tokenize(&mut tmp);
 			remnulargs(&mut tmp);
@@ -533,7 +545,7 @@ fn addmatches_body(
 			} else if let Ok(p) = Pattern::compile(&tmp, PatFlags::NONE, &opts) {
 				pats.push(p);
 			}
-		}
+		});
 		((!sfx.is_empty()).then_some(sfx), (!pats.is_empty()).then_some(pats))
 	} else {
 		(None, None)
@@ -755,7 +767,10 @@ fn addmatches_body(
 	// Read them lazily: ignored candidates and literal matches need no
 	// character-class environment.
 	let mut pattern_env: Option<zpattern::CharEnvBuf> = None;
-	while li < list.len() {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		if li >= list.len() {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let s = &list[li];
 		'one: {
 			let mut bpl = obpl;
@@ -832,12 +847,12 @@ fn addmatches_body(
 				ms
 			};
 			if doadd {
-				for bp in c.tricky.brbeg.iter_mut().skip(obpl) {
+				c.tricky.brbeg.iter_mut().skip(obpl).for_each(|bp| {
 					bp.curpos += bpadd;
-				}
-				for bp in c.tricky.brend.iter_mut().skip(obsl) {
+				});
+				c.tricky.brend.iter_mut().skip(obsl).for_each(|bp| {
 					bp.curpos += bsadd;
-				}
+				});
 				if let Some(a) = add_match_data(
 					c,
 					false,
@@ -868,12 +883,12 @@ fn addmatches_body(
 				}
 			} else {
 				if dat.apar.is_some() {
-					aparl.push(ms.clone());
+					aparl.push(ms);
 				}
 				if dat.opar.is_some() {
 					oparl.push(s.clone());
 				}
-				for (d, l) in dparr.iter_mut().zip(dparl.iter_mut()) {
+				dparr.iter_mut().zip(dparl.iter_mut()).for_each(|(d, l)| {
 					if let Some((a, i)) = d {
 						l.push(a[*i].clone());
 						*i += 1;
@@ -881,7 +896,7 @@ fn addmatches_body(
 							*d = None;
 						}
 					}
-				}
+				});
 				free_cline(c, lc);
 			}
 		}
@@ -892,7 +907,8 @@ fn addmatches_body(
 		} else {
 			li += 1;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if let Some(a) = dat.apar.clone() {
 		set_list_array(ex, &a, aparl)?;
 	}
@@ -900,9 +916,14 @@ fn addmatches_body(
 		set_list_array(ex, &o, oparl)?;
 	}
 	if dpar_on {
-		for (name, l) in dat.dpar.clone().iter().zip(dparl) {
-			set_list_array(ex, name, l)?;
-		}
+		dat.dpar
+			.clone()
+			.iter()
+			.zip(dparl)
+			.try_for_each(|(name, l)| -> X<()> {
+				set_list_array(ex, name, l)?;
+				Ok(())
+			})?;
 	}
 	if dat.exp.is_some() {
 		addexpl(c, false);
@@ -911,10 +932,14 @@ fn addmatches_body(
 		addmatch(c, b"<all>", dat.flags | cmf::ALL, &mut disp, true);
 		c.core.hasallmatch = 1;
 	}
-	while dat.dummies > 0 {
+	omp_continuum::unfold(|| {
+		if dat.dummies <= 0 {
+			return Some(());
+		}
 		dat.dummies -= 1;
 		addmatch(c, b"", dat.flags | cmf::DUMMY, &mut disp, false);
-	}
+		None
+	});
 	dat.dummies -= 1;
 	Ok(false)
 }
@@ -951,7 +976,10 @@ fn quote_invalid(str: &[u8]) -> Option<Vec<u8>> {
 	}
 	let mut out = Vec::with_capacity(raw.len() * 2);
 	metafy_into(valid.as_bytes(), &mut out);
-	while !bytes.is_empty() {
+	omp_continuum::unfold(|| {
+		if bytes.is_empty() {
+			return Some(());
+		}
 		let (valid, bad, rest) = match xutf::decode(bytes) {
 			Ok(text) => (text, &[][..], &[][..]),
 			Err(DecodeError::Invalid { valid_prefix, invalid_sequence, remaining_input }) => {
@@ -962,7 +990,7 @@ fn quote_invalid(str: &[u8]) -> Option<Vec<u8>> {
 			},
 		};
 		metafy_into(valid.as_bytes(), &mut out);
-		for &b in bad {
+		IntoIterator::into_iter(bad).for_each(|&b| {
 			out.extend_from_slice(b"$'\\");
 			out.extend_from_slice(&[
 				b'0' + ((b >> 6) & 7),
@@ -970,17 +998,22 @@ fn quote_invalid(str: &[u8]) -> Option<Vec<u8>> {
 				b'0' + (b & 7),
 				b'\'',
 			]);
-		}
+		});
 		bytes = rest;
-	}
+		None
+	});
 	Some(out)
 }
 
 /// The last node of the cline list at `l`.
 fn last(c: &Comp, mut l: Cl) -> Cl {
-	while let Some(n) = c.clines.get(l).next {
-		l = n;
-	}
+	omp_continuum::unfold(|| match c.clines.get(l).next {
+		Some(n) => {
+			l = n;
+			None
+		},
+		_ => Some(()),
+	});
 	l
 }
 
@@ -1041,10 +1074,14 @@ pub fn add_match_data(
 	if salen > 0 {
 		let mut pp: Option<Cl> = None;
 		let mut p = line;
-		while let Some(n) = c.clines.get(p).next {
-			pp = Some(p);
-			p = n;
-		}
+		omp_continuum::unfold(|| match c.clines.get(p).next {
+			Some(n) => {
+				pp = Some(p);
+				p = n;
+				None
+			},
+			_ => Some(()),
+		});
 		let mut sl: Option<Cl> = None;
 		if psl > 0 {
 			let mut s =
@@ -1133,9 +1170,13 @@ pub fn add_match_data(
 			free_cline(c, Some(lp));
 			if p != lp {
 				let mut q = p;
-				while c.clines.get(q).next != Some(lp) {
+				omp_continuum::unfold(|| {
+					if !(c.clines.get(q).next != Some(lp)) {
+						return Some(());
+					}
 					q = c.clines.get(q).next.expect("lp is on the list");
-				}
+					None
+				});
 				c.clines.get_mut(q).next = Some(*line);
 				*line = p;
 			}
@@ -1159,13 +1200,13 @@ pub fn add_match_data(
 			};
 			prepend(c, &mut line, p, lp, true);
 		}
-		for s in [pre, ipre, qipre.as_deref().map(|s| s.as_slice())] {
+		IntoIterator::into_iter([pre, ipre, qipre.as_deref().map(|s| s.as_slice())]).for_each(|s| {
 			if let Some(s) = s.filter(|s| !s.is_empty()) {
 				let (p, lp) = parts(c, s);
 				c.clines.get_mut(lp).next = Some(line);
 				line = p;
 			}
-		}
+		});
 	} else if palen > 0 || pline.is_some() {
 		let (p, lp) = if palen > 0 {
 			let mut apre = Vec::with_capacity(palen);

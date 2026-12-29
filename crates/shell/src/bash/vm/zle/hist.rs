@@ -54,11 +54,17 @@ pub(crate) fn zlinecmp(hist: &[char], input: &[char]) -> i32 {
 		return if same == hist.len() { 0 } else { -1 };
 	}
 	let mut k = 0;
-	while k < hist.len() && k < input.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(k < hist.len() && k < input.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if lower(hist[k]) != input[k] {
-			return 3;
+			return Some(std::ops::ControlFlow::Break(3));
 		}
 		k += 1;
+		None
+	}) {
+		return value;
 	}
 	if k == input.len() {
 		if k == hist.len() { 1 } else { 2 }
@@ -162,14 +168,18 @@ pub fn zle_goto_hist(zw: &mut Zw<'_, '_>, ev: i64, n: i64, skipdups: bool) -> bo
 	};
 	if skipdups && n != 0 {
 		let step = n.signum();
-		loop {
+		match omp_continuum::unfold(|| {
 			if zlinecmp(&to_line(&zle_text(zw.ed, &h, i)), &zw.ed.line) != 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			match h.movehistent(i, step, flags) {
 				Some(j) => i = j,
-				None => return false,
+				None => return Some(std::ops::ControlFlow::Break(false)),
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 	}
 	setline_at(zw.ed, &h, i);

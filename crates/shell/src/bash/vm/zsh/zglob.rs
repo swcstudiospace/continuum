@@ -211,9 +211,9 @@ fn checkglobqual(s: &[u8], nobareglob: bool, o: &Opts) -> Option<(usize, u8)> {
 	let mut nobare = nobareglob;
 	let mut paren = 0i32;
 	let mut i = s.len() - 1;
-	loop {
+	omp_continuum::unfold(|| {
 		if i == 0 {
-			break;
+			return Some(());
 		}
 		i -= 1;
 		match s[i] {
@@ -225,13 +225,14 @@ fn checkglobqual(s: &[u8], nobareglob: bool, o: &Opts) -> Option<(usize, u8)> {
 			TILDE if o.extended_glob => nobare = true,
 			INPAR => {
 				if paren == 0 {
-					break;
+					return Some(());
 				}
 				paren -= 1;
 			},
 			_ => {},
 		}
-	}
+		None
+	});
 	if at(s, i) != INPAR {
 		return None;
 	}
@@ -267,10 +268,14 @@ fn qgetnum(s: &[u8], i: &mut usize) -> X<i64> {
 		return Err(gerr("number expected"));
 	}
 	let mut v: i64 = 0;
-	while let Some(&c) = s.get(*i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-		*i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(*i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
+			*i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	Ok(v)
 }
 
@@ -297,13 +302,12 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 				c => c,
 			}
 		};
-	let mut c;
-	loop {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<()>> {
 		let mut mask = 0;
-		loop {
-			c = s.get(p).copied().unwrap_or(0);
+		let mut c = omp_continuum::unfold(|| {
+			let c = s.get(p).copied().unwrap_or(0);
 			if end == 0 || !matches!(c, b'u' | b'g' | b'o' | b'a') {
-				break;
+				return Some(c);
 			}
 			mask |= match c {
 				b'o' => 0o1007,
@@ -312,18 +316,19 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 				_ => 0o7777,
 			};
 			p += 1;
-		}
+			None
+		});
 		let how = if matches!(c, b'+' | b'-') { c } else { b'=' };
 		if matches!(c, b'+' | b'-' | b'=' | EQUALS) {
 			p += 1;
 		}
 		let mut val: i64 = 0;
 		if mask != 0 {
-			loop {
-				c = s.get(p).copied().unwrap_or(0);
+			c = omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<u8>> {
+				let c = s.get(p).copied().unwrap_or(0);
 				p += 1;
 				if c == b',' || c == end {
-					break;
+					return Ok(std::ops::ControlFlow::Break(c));
 				}
 				match c {
 					b'x' => val |= 0o111,
@@ -337,7 +342,8 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 					},
 					_ => return Err(bad()),
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			if how == b'=' || how == b'+' {
 				yes |= val & mask;
 				val = !val;
@@ -347,8 +353,8 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 			}
 		} else if !(end != 0 && c == end) && c != b',' && c != 0 {
 			let mut t: i64 = 0o7777;
-			loop {
-				c = s.get(p).copied().unwrap_or(0);
+			c = omp_continuum::unfold(|| {
+				let c = s.get(p).copied().unwrap_or(0);
 				if c == b'?' || c == QUEST {
 					t = (t << 3) | 7;
 					val <<= 3;
@@ -356,10 +362,11 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 					t <<= 3;
 					val = (val << 3) | i64::from(c - b'0');
 				} else {
-					break;
+					return Some(c);
 				}
 				p += 1;
-			}
+				None
+			});
 			if end != 0 && c != end && c != b',' {
 				return Err(bad());
 			}
@@ -378,9 +385,10 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 			return Err(bad());
 		}
 		if end == 0 || c == end {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	*i = p;
 	Ok((yes & 0o7777) | ((no & 0o7777) << 12))
 }
@@ -435,322 +443,360 @@ fn parse_spec(ex: &mut Expander<'_, '_>, word: &[u8], o: &Opts) -> X<Spec> {
 	};
 	let mut nobareglob = !opt(ex, ZshOpt::Bareglobqual)?;
 	let mut sorted_keys: Vec<(SortKey, bool)> = Vec::new();
-	while !nobareglob || o.extended_glob {
-		let Some((open, kind)) = checkglobqual(&spec.pattern, nobareglob, o) else {
-			break;
-		};
-		nobareglob = true;
-		let body_end = spec.pattern.len() - 1;
-		let mut q: Vec<u8> =
-			span(&spec.pattern, open + 1 + if kind == 2 { 2 } else { 0 }, body_end).to_vec();
-		spec.pattern.truncate(open);
-		for c in &mut q {
-			if *c == DASH {
-				*c = b'-';
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if nobareglob && !o.extended_glob {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-		}
-		let mut alts: Vec<Vec<Qual>> = vec![Vec::new()];
-		let mut sense: u8 = 0;
-		let mut i = 0;
-		let mut range = 0i32;
-		let mut amc = 0i32;
-		let mut units = 0i32;
-		let mut newcolon = false;
-		while i < q.len() && !newcolon {
-			let c = q[i];
-			if c == b',' {
-				i += 1;
-				sense = 0;
-				if !alts.last().is_some_and(Vec::is_empty) {
-					alts.push(Vec::new());
+			let Some((open, kind)) = checkglobqual(&spec.pattern, nobareglob, o) else {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			};
+			nobareglob = true;
+			let body_end = spec.pattern.len() - 1;
+			let mut q: Vec<u8> =
+				span(&spec.pattern, open + 1 + if kind == 2 { 2 } else { 0 }, body_end).to_vec();
+			spec.pattern.truncate(open);
+			IntoIterator::into_iter(&mut q).for_each(|c| {
+				if *c == DASH {
+					*c = b'-';
 				}
-				continue;
-			}
-			i += 1;
-			let mut func: Option<QFunc> = None;
-			let mut data: i64 = 0;
-			match c {
-				b':' => {
-					let mut m = tail(&q, i - 1).to_vec();
-					untokenize(&mut m);
-					spec.colonmod = Some(match spec.colonmod.take() {
-						Some(prev) => {
-							let mut x = m;
-							x.extend_from_slice(&prev);
-							x
-						},
-						None => m,
-					});
-					newcolon = true;
-				},
-				HAT | b'^' => sense ^= 1,
-				b'-' => sense ^= 2,
-				b'@' => func = Some(QFunc::Islnk),
-				EQUALS | b'=' => func = Some(QFunc::Issock),
-				b'p' => func = Some(QFunc::Isfifo),
-				b'/' => func = Some(QFunc::Isdir),
-				b'.' => func = Some(QFunc::Isreg),
-				b'%' => {
-					func = Some(match q.get(i) {
-						Some(b'b') => {
-							i += 1;
-							QFunc::Isblk
-						},
-						Some(b'c') => {
-							i += 1;
-							QFunc::Ischr
-						},
-						_ => QFunc::Isdev,
-					});
-				},
-				STAR => func = Some(QFunc::Iscom),
-				b'R' | b'W' | b'X' | b'A' | b'I' | b'E' | b'r' | b'w' | b'x' | b's' | b'S' | b't' => {
-					func = Some(QFunc::Flags);
-					data = match c {
-						b'R' => 0o4,
-						b'W' => 0o2,
-						b'X' => 0o1,
-						b'A' => 0o40,
-						b'I' => 0o20,
-						b'E' => 0o10,
-						b'r' => 0o400,
-						b'w' => 0o200,
-						b'x' => 0o100,
-						b's' => 0o4000,
-						b'S' => 0o2000,
-						_ => 0o1000,
-					};
-				},
-				b'd' => {
-					func = Some(QFunc::Dev);
-					data = qgetnum(&q, &mut i)?;
-				},
-				b'U' => {
-					func = Some(QFunc::Uid);
-					data = i64::from(ex.cx.host.user().euid);
-				},
-				b'G' => {
-					func = Some(QFunc::Gid);
-					data = i64::from(ex.cx.host.user().gid);
-				},
-				b'u' | b'g' => {
-					func = Some(if c == b'u' { QFunc::Uid } else { QFunc::Gid });
-					if q.get(i).is_some_and(u8::is_ascii_digit) {
-						data = qgetnum(&q, &mut i)?;
-					} else {
-						let (t, arglen) = subscript::get_strarg(&q, i, params::mb(ex)?);
-						if t >= q.len() {
-							return Err(gerr(format!(
-								"missing delimiter for '{}' glob qualifier",
-								char::from(c)
-							)));
-						}
-						let name = span(&q, i + arglen, t).to_vec();
-						let me = ex.cx.host.user();
-						if c == b'u' && unmetafy(&name) == me.name.as_slice() {
-							data = i64::from(me.uid);
-						} else if c == b'u' {
-							return Err(gerr(format!("unknown username '{}'", bstr::BStr::new(&name))));
-						} else {
-							return Err(gerr("unknown group"));
-						}
-						i = t + arglen;
+			});
+			let mut alts: Vec<Vec<Qual>> = vec![Vec::new()];
+			let mut sense: u8 = 0;
+			let mut i = 0;
+			let mut range = 0i32;
+			let mut amc = 0i32;
+			let mut units = 0i32;
+			let mut newcolon = false;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					if i >= q.len() || newcolon {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
-				},
-				b'f' => {
-					func = Some(QFunc::Modeflags);
-					data = qgetmodespec(&q, &mut i)?;
-				},
-				b'F' => func = Some(QFunc::Nonemptydir),
-				b'M' => {
-					spec.markdirs = sense & 1 == 0;
-					if spec.markdirs {
-						spec.follow = sense & 2 != 0;
-					}
-				},
-				b'T' => {
-					spec.listtypes = sense & 1 == 0;
-					if spec.listtypes {
-						spec.follow = sense & 2 != 0;
-					}
-				},
-				b'N' => spec.nullglob = sense & 1 == 0,
-				b'D' => spec.noglobdots = sense & 1 != 0,
-				b'n' => spec.numsort = sense & 1 == 0,
-				b'Y' => {
-					if sense & 1 == 0 {
-						spec.shortcircuit = usize::try_from(qgetnum(&q, &mut i)?).unwrap_or(0);
-					} else {
-						spec.shortcircuit = 0;
-					}
-				},
-				b'a' | b'm' | b'c' | b'L' | b'l' => {
-					if c == b'l' {
-						func = Some(QFunc::Nlink);
-						amc = -1;
-					} else if c == b'L' {
-						func = Some(QFunc::Size);
-						amc = -1;
-						units = 0;
-						match q.get(i) {
-							Some(b'p' | b'P') => {
-								units = 1;
-								i += 1;
-							},
-							Some(b'k' | b'K') => {
-								units = 2;
-								i += 1;
-							},
-							Some(b'm' | b'M') => {
-								units = 3;
-								i += 1;
-							},
-							Some(b'g' | b'G') => {
-								units = 4;
-								i += 1;
-							},
-							Some(b't' | b'T') => {
-								units = 5;
-								i += 1;
-							},
-							_ => {},
-						}
-					} else {
-						func = Some(QFunc::Time);
-						amc = match c {
-							b'a' => 0,
-							b'm' => 1,
-							_ => 2,
-						};
-					}
-					if amc >= 0 {
-						units = 0;
-						match q.get(i) {
-							Some(b'h') => {
-								units = 1;
-								i += 1;
-							},
-							Some(b'm') => {
-								units = 2;
-								i += 1;
-							},
-							Some(b'w') => {
-								units = 3;
-								i += 1;
-							},
-							Some(b'M') => {
-								units = 4;
-								i += 1;
-							},
-							Some(b's') => {
-								units = 5;
-								i += 1;
-							},
-							Some(b'd') => i += 1,
-							_ => {},
-						}
-					}
-					range = match q.get(i) {
-						Some(b'+') => 1,
-						Some(&c) if c == b'-' || c == DASH => -1,
-						_ => 0,
-					};
-					if range != 0 {
+					let c = q[i];
+					if c == b',' {
 						i += 1;
+						sense = 0;
+						if !alts.last().is_some_and(Vec::is_empty) {
+							alts.push(Vec::new());
+						}
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
-					data = qgetnum(&q, &mut i)?;
-				},
-				b'o' | b'O' => {
-					let key = match q.get(i).copied().unwrap_or(0) {
-						b'n' => SortKey::Name,
-						b'L' => SortKey::Size,
-						b'l' => SortKey::Links,
-						b'a' => SortKey::Atime,
-						b'm' => SortKey::Mtime,
-						b'c' => SortKey::Ctime,
-						b'd' => SortKey::Depth,
-						b'N' => SortKey::None,
-						b'e' | b'+' => {
-							return Err(Stop::Fail(Diag::Unsupported {
-								what: "zsh glob sort by shell code (oe, o+)".into(),
-							}));
-						},
-						_ => return Err(gerr("unknown sort specifier")),
-					};
 					i += 1;
-					let follow = sense & 2 != 0
-						&& matches!(
-							key,
-							SortKey::Size
-								| SortKey::Atime
-								| SortKey::Mtime
-								| SortKey::Ctime
-								| SortKey::Links
-						);
-					if sorted_keys.contains(&(key, follow)) {
-						return Err(gerr("doubled sort specifier"));
+					let mut func: Option<QFunc> = None;
+					let mut data: i64 = 0;
+					match c {
+						b':' => {
+							let mut m = tail(&q, i - 1).to_vec();
+							untokenize(&mut m);
+							spec.colonmod = Some(match spec.colonmod.take() {
+								Some(prev) => {
+									let mut x = m;
+									x.extend_from_slice(&prev);
+									x
+								},
+								None => m,
+							});
+							newcolon = true;
+						},
+						HAT | b'^' => sense ^= 1,
+						b'-' => sense ^= 2,
+						b'@' => func = Some(QFunc::Islnk),
+						EQUALS | b'=' => func = Some(QFunc::Issock),
+						b'p' => func = Some(QFunc::Isfifo),
+						b'/' => func = Some(QFunc::Isdir),
+						b'.' => func = Some(QFunc::Isreg),
+						b'%' => {
+							func = Some(match q.get(i) {
+								Some(b'b') => {
+									i += 1;
+									QFunc::Isblk
+								},
+								Some(b'c') => {
+									i += 1;
+									QFunc::Ischr
+								},
+								_ => QFunc::Isdev,
+							});
+						},
+						STAR => func = Some(QFunc::Iscom),
+						b'R' | b'W' | b'X' | b'A' | b'I' | b'E' | b'r' | b'w' | b'x' | b's' | b'S'
+						| b't' => {
+							func = Some(QFunc::Flags);
+							data = match c {
+								b'R' => 0o4,
+								b'W' => 0o2,
+								b'X' => 0o1,
+								b'A' => 0o40,
+								b'I' => 0o20,
+								b'E' => 0o10,
+								b'r' => 0o400,
+								b'w' => 0o200,
+								b'x' => 0o100,
+								b's' => 0o4000,
+								b'S' => 0o2000,
+								_ => 0o1000,
+							};
+						},
+						b'd' => {
+							func = Some(QFunc::Dev);
+							data = qgetnum(&q, &mut i)?;
+						},
+						b'U' => {
+							func = Some(QFunc::Uid);
+							data = i64::from(ex.cx.host.user().euid);
+						},
+						b'G' => {
+							func = Some(QFunc::Gid);
+							data = i64::from(ex.cx.host.user().gid);
+						},
+						b'u' | b'g' => {
+							func = Some(if c == b'u' { QFunc::Uid } else { QFunc::Gid });
+							if q.get(i).is_some_and(u8::is_ascii_digit) {
+								data = qgetnum(&q, &mut i)?;
+							} else {
+								let (t, arglen) = subscript::get_strarg(&q, i, params::mb(ex)?);
+								if t >= q.len() {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(gerr(format!(
+											"missing delimiter for '{}' glob qualifier",
+											char::from(c)
+										))),
+									)));
+								}
+								let name = span(&q, i + arglen, t).to_vec();
+								let me = ex.cx.host.user();
+								if c == b'u' && unmetafy(&name) == me.name.as_slice() {
+									data = i64::from(me.uid);
+								} else if c == b'u' {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(gerr(format!("unknown username '{}'", bstr::BStr::new(&name)))),
+									)));
+								} else {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(gerr("unknown group")),
+									)));
+								}
+								i = t + arglen;
+							}
+						},
+						b'f' => {
+							func = Some(QFunc::Modeflags);
+							data = qgetmodespec(&q, &mut i)?;
+						},
+						b'F' => func = Some(QFunc::Nonemptydir),
+						b'M' => {
+							spec.markdirs = sense & 1 == 0;
+							if spec.markdirs {
+								spec.follow = sense & 2 != 0;
+							}
+						},
+						b'T' => {
+							spec.listtypes = sense & 1 == 0;
+							if spec.listtypes {
+								spec.follow = sense & 2 != 0;
+							}
+						},
+						b'N' => spec.nullglob = sense & 1 == 0,
+						b'D' => spec.noglobdots = sense & 1 != 0,
+						b'n' => spec.numsort = sense & 1 == 0,
+						b'Y' => {
+							if sense & 1 == 0 {
+								spec.shortcircuit = usize::try_from(qgetnum(&q, &mut i)?).unwrap_or(0);
+							} else {
+								spec.shortcircuit = 0;
+							}
+						},
+						b'a' | b'm' | b'c' | b'L' | b'l' => {
+							if c == b'l' {
+								func = Some(QFunc::Nlink);
+								amc = -1;
+							} else if c == b'L' {
+								func = Some(QFunc::Size);
+								amc = -1;
+								units = 0;
+								match q.get(i) {
+									Some(b'p' | b'P') => {
+										units = 1;
+										i += 1;
+									},
+									Some(b'k' | b'K') => {
+										units = 2;
+										i += 1;
+									},
+									Some(b'm' | b'M') => {
+										units = 3;
+										i += 1;
+									},
+									Some(b'g' | b'G') => {
+										units = 4;
+										i += 1;
+									},
+									Some(b't' | b'T') => {
+										units = 5;
+										i += 1;
+									},
+									_ => {},
+								}
+							} else {
+								func = Some(QFunc::Time);
+								amc = match c {
+									b'a' => 0,
+									b'm' => 1,
+									_ => 2,
+								};
+							}
+							if amc >= 0 {
+								units = 0;
+								match q.get(i) {
+									Some(b'h') => {
+										units = 1;
+										i += 1;
+									},
+									Some(b'm') => {
+										units = 2;
+										i += 1;
+									},
+									Some(b'w') => {
+										units = 3;
+										i += 1;
+									},
+									Some(b'M') => {
+										units = 4;
+										i += 1;
+									},
+									Some(b's') => {
+										units = 5;
+										i += 1;
+									},
+									Some(b'd') => i += 1,
+									_ => {},
+								}
+							}
+							range = match q.get(i) {
+								Some(b'+') => 1,
+								Some(&c) if c == b'-' || c == DASH => -1,
+								_ => 0,
+							};
+							if range != 0 {
+								i += 1;
+							}
+							data = qgetnum(&q, &mut i)?;
+						},
+						b'o' | b'O' => {
+							let key = match q.get(i).copied().unwrap_or(0) {
+								b'n' => SortKey::Name,
+								b'L' => SortKey::Size,
+								b'l' => SortKey::Links,
+								b'a' => SortKey::Atime,
+								b'm' => SortKey::Mtime,
+								b'c' => SortKey::Ctime,
+								b'd' => SortKey::Depth,
+								b'N' => SortKey::None,
+								b'e' | b'+' => {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(Stop::Fail(Diag::Unsupported {
+											what: "zsh glob sort by shell code (oe, o+)".into(),
+										})),
+									)));
+								},
+								_ => {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Err(gerr("unknown sort specifier")),
+									)));
+								},
+							};
+							i += 1;
+							let follow = sense & 2 != 0
+								&& matches!(
+									key,
+									SortKey::Size
+										| SortKey::Atime
+										| SortKey::Mtime
+										| SortKey::Ctime
+										| SortKey::Links
+								);
+							if sorted_keys.contains(&(key, follow)) {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(gerr("doubled sort specifier")),
+								)));
+							}
+							sorted_keys.push((key, follow));
+							if spec.sorts.len() == 12 {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(gerr("too many glob sort specifiers")),
+								)));
+							}
+							spec
+								.sorts
+								.push(Sort { key, follow, desc: (sense & 1 != 0) ^ (c == b'O') });
+						},
+						b'+' | b'e' => {
+							let code =
+								glob_exec_string(&q, &mut i, params::mb(ex)?, params::wide_idents(ex)?)?;
+							func = Some(QFunc::Eval);
+							data = i64::try_from(spec.evals.len()).unwrap_or(i64::MAX);
+							spec.evals.push(code);
+						},
+						b'[' | INBRACK => {
+							i -= 1;
+							let mut v = Value::temp_array(&[]);
+							v.isarr = SCANPM_WANTVALS;
+							let os = i;
+							let r = subscript::getindex(ex, &q, &mut i, &mut v, 0);
+							if r.is_err() || i == os {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(params::bad_subscript("invalid subscript")),
+								)));
+							}
+							spec.first = v.start;
+							spec.end = v.end;
+						},
+						b'P' => {
+							let w =
+								glob_exec_string(&q, &mut i, params::mb(ex)?, params::wide_idents(ex)?)?;
+							if sense & 1 != 0 {
+								spec.post_words.push(w);
+							} else {
+								spec.pre_words.push(w);
+							}
+						},
+						_ => {
+							let mut t = vec![c];
+							untokenize(&mut t);
+							let shown = char::from(t.first().copied().unwrap_or(c));
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								gerr(format!("unknown file attribute: {shown}")),
+							))));
+						},
 					}
-					sorted_keys.push((key, follow));
-					if spec.sorts.len() == 12 {
-						return Err(gerr("too many glob sort specifiers"));
+					if let (Some(func), Some(last)) = (func, alts.last_mut()) {
+						last.push(Qual { func, sense, data, range, amc, units });
 					}
-					spec
-						.sorts
-						.push(Sort { key, follow, desc: (sense & 1 != 0) ^ (c == b'O') });
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				b'+' | b'e' => {
-					let code = glob_exec_string(&q, &mut i, params::mb(ex)?, params::wide_idents(ex)?)?;
-					func = Some(QFunc::Eval);
-					data = i64::try_from(spec.evals.len()).unwrap_or(i64::MAX);
-					spec.evals.push(code);
-				},
-				b'[' | INBRACK => {
-					i -= 1;
-					let mut v = Value::temp_array(&[]);
-					v.isarr = SCANPM_WANTVALS;
-					let os = i;
-					let r = subscript::getindex(ex, &q, &mut i, &mut v, 0);
-					if r.is_err() || i == os {
-						return Err(params::bad_subscript("invalid subscript"));
-					}
-					spec.first = v.start;
-					spec.end = v.end;
-				},
-				b'P' => {
-					let w = glob_exec_string(&q, &mut i, params::mb(ex)?, params::wide_idents(ex)?)?;
-					if sense & 1 != 0 {
-						spec.post_words.push(w);
-					} else {
-						spec.pre_words.push(w);
-					}
-				},
-				_ => {
-					let mut t = vec![c];
-					untokenize(&mut t);
-					let shown = char::from(t.first().copied().unwrap_or(c));
-					return Err(gerr(format!("unknown file attribute: {shown}")));
-				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 			}
-			if let (Some(func), Some(last)) = (func, alts.last_mut()) {
-				last.push(Qual { func, sense, data, range, amc, units });
-			}
-		}
-		alts.retain(|a| !a.is_empty());
-		if !alts.is_empty() {
-			if spec.quals.is_empty() {
-				spec.quals = alts;
-			} else {
-				let mut merged = Vec::new();
-				for n in &alts {
-					for old in &spec.quals {
-						let mut a = n.clone();
-						a.extend_from_slice(old);
-						merged.push(a);
-					}
+			alts.retain(|a| !a.is_empty());
+			if !alts.is_empty() {
+				if spec.quals.is_empty() {
+					spec.quals = alts;
+				} else {
+					let mut merged = Vec::new();
+					IntoIterator::into_iter(&alts).for_each(|n| {
+						IntoIterator::into_iter(&spec.quals).for_each(|old| {
+							let mut a = n.clone();
+							a.extend_from_slice(old);
+							merged.push(a);
+						});
+					});
+					spec.quals = merged;
 				}
-				spec.quals = merged;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	if spec.sorts.is_empty() {
 		spec.sorts.push(Sort {
@@ -781,7 +827,7 @@ fn parsecomplist(
 	};
 	let mut out = Vec::new();
 	let mut s = s;
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Vec<Comp>>> {
 		if s.first() == Some(&STAR) && s.get(1) == Some(&STAR) {
 			let three = s.get(2) == Some(&STAR) && s.get(3) == Some(&b'/');
 			if s.get(2) == Some(&b'/') || three || star_short {
@@ -794,7 +840,7 @@ fn parsecomplist(
 				let (pat, _) = Pattern::compile_segment(&[], compflags | PatFlags::ANY, o, st).ok()?;
 				out.push(Comp { pat, closure: 1, follow });
 				s = s.get(skip..).unwrap_or_default();
-				continue;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		if s.first() == Some(&INPAR) {
@@ -823,7 +869,7 @@ fn parsecomplist(
 					};
 					out.push(Comp { pat, closure, follow: false });
 					s = tail(s, k);
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				return None;
 			}
@@ -831,13 +877,14 @@ fn parsecomplist(
 		let (pat, end) = Pattern::compile_segment(s, compflags | PatFlags::FILET, o, st).ok()?;
 		out.push(Comp { pat, closure: 0, follow: false });
 		match s.get(end) {
-			None => return Some(out),
+			None => return Some(std::ops::ControlFlow::Break(std::mem::take(&mut out))),
 			// A trailing `/` leaves an empty last component: the
 			// directories themselves (`*/`).
 			Some(&b'/') => s = tail(s, end + 1),
 			Some(_) => return None,
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// A file-system answer during a scanner run ([`Run::stat`],
@@ -967,42 +1014,51 @@ impl Run<'_> {
 		};
 		let errssofar = self.approx.errsfound;
 		let mut subdirs: Vec<(Vec<u8>, i32)> = Vec::new();
-		for n in names {
-			let fname = metafy(&n);
-			self.approx.errsfound = errssofar;
-			if !q.pat.try_file(&fname, pathbuf, &self.env, &mut self.approx) {
-				continue;
-			}
-			if more {
-				if self.approx.errsfound > errssofar {
-					self.approx.forceerrs = self.approx.errsfound - 1;
-					while self.approx.forceerrs >= errssofar {
-						self.approx.errsfound = errssofar;
-						if !q.pat.try_file(&fname, pathbuf, &self.env, &mut self.approx) {
-							break;
-						}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(names).try_for_each(|n| {
+				let fname = metafy(&n);
+				self.approx.errsfound = errssofar;
+				if !q.pat.try_file(&fname, pathbuf, &self.env, &mut self.approx) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				if more {
+					if self.approx.errsfound > errssofar {
 						self.approx.forceerrs = self.approx.errsfound - 1;
+						omp_continuum::unfold(|| {
+							if self.approx.forceerrs < errssofar {
+								return Some(());
+							}
+							self.approx.errsfound = errssofar;
+							if !q.pat.try_file(&fname, pathbuf, &self.env, &mut self.approx) {
+								return Some(());
+							}
+							self.approx.forceerrs = self.approx.errsfound - 1;
+							None
+						});
+						self.approx.errsfound = self.approx.forceerrs + 1;
+						self.approx.forceerrs = -1;
 					}
-					self.approx.errsfound = self.approx.forceerrs + 1;
-					self.approx.forceerrs = -1;
-				}
-				if closure != 0 {
-					let mut full = pathbuf.clone();
-					full.extend_from_slice(&fname);
-					if !matches!(self.stat(&full, q.follow), Got::Ok(st) if st.kind == StatKind::Dir) {
-						continue;
+					if closure != 0 {
+						let mut full = pathbuf.clone();
+						full.extend_from_slice(&fname);
+						if !matches!(self.stat(&full, q.follow), Got::Ok(st) if st.kind == StatKind::Dir)
+						{
+							return std::ops::ControlFlow::Continue(());
+						}
+					}
+					subdirs.push((fname, self.approx.errsfound));
+				} else {
+					self.insert(pathbuf, &fname, true);
+					if self.done() {
+						return std::ops::ControlFlow::Break(());
 					}
 				}
-				subdirs.push((fname, self.approx.errsfound));
-			} else {
-				self.insert(pathbuf, &fname, true);
-				if self.done() {
-					return;
-				}
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let oppos = pathbuf.len();
-		for (d, errs) in subdirs {
+		let _ = IntoIterator::into_iter(subdirs).try_for_each(|(d, errs)| {
 			pathbuf.extend_from_slice(&d);
 			pathbuf.push(b'/');
 			self.approx.errsfound = errs;
@@ -1012,10 +1068,11 @@ impl Run<'_> {
 				self.scanner(comps, idx + 1, false, pathbuf);
 			}
 			if self.done() {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			pathbuf.truncate(oppos);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	/// zsh `insert`: add `pathbuf + s` if it exists and passes the
@@ -1068,16 +1125,17 @@ impl Run<'_> {
 				}
 			}
 			let lst = st.unwrap_or_else(unreachable_stat);
-			let mut ok_any = false;
-			'alts: for alt in &spec.quals {
-				for q in alt {
+			// `Break(true)`: every test of one alternative passed.
+			// `Break(false)`: an answer is missing.
+			let matched = spec.quals.iter().try_for_each(|alt| {
+				let tests = alt.iter().try_for_each(|q| -> std::ops::ControlFlow<bool> {
 					let bp = if q.sense & 2 != 0 {
 						if st2.is_none() {
 							st2 = Some(if lst.kind == StatKind::Symlink {
 								match self.stat(&full, true) {
 									Got::Ok(f) => f,
 									Got::Failed => lst,
-									Got::Pending => return,
+									Got::Pending => return std::ops::ControlFlow::Break(true),
 								}
 							} else {
 								lst
@@ -1088,16 +1146,20 @@ impl Run<'_> {
 						lst
 					};
 					let Some(r) = self.qualtest(q, &full, &name, &bp) else {
-						return;
+						return std::ops::ControlFlow::Break(true);
 					};
 					if r == (q.sense & 1 != 0) {
-						continue 'alts;
+						return std::ops::ControlFlow::Break(false);
 					}
+					std::ops::ControlFlow::Continue(())
+				});
+				match tests {
+					std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Break(true),
+					std::ops::ControlFlow::Break(false) => std::ops::ControlFlow::Continue(()),
+					std::ops::ControlFlow::Break(true) => std::ops::ControlFlow::Break(false),
 				}
-				ok_any = true;
-				break;
-			}
-			if !ok_any {
+			});
+			if matched != std::ops::ControlFlow::Break(true) {
 				return;
 			}
 		} else if dirself {
@@ -1134,11 +1196,11 @@ impl Run<'_> {
 		}
 		match self.inserts.take() {
 			Some(words) => {
-				for w in words {
+				IntoIterator::into_iter(words).for_each(|w| {
 					self
 						.matches
 						.push(Gmatch { name: w, st, st2, ckey: Vec::new(), plain: Vec::new() });
-				}
+				});
 			},
 			None => self
 				.matches
@@ -1284,7 +1346,7 @@ pub const fn file_type(st: &Stat) -> u8 {
 /// zsh `gmatchcmp` in ascending output order.
 fn gmatchcmp(a: &Gmatch, b: &Gmatch, sorts: &[Sort], numsort: bool) -> std::cmp::Ordering {
 	use std::cmp::Ordering;
-	for s in sorts {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(sorts).try_for_each(|s| {
 		let pick = |m: &Gmatch| if s.follow { m.st2.or(m.st) } else { m.st };
 		let r: Ordering = match s.key {
 			SortKey::Name => {
@@ -1319,8 +1381,11 @@ fn gmatchcmp(a: &Gmatch, b: &Gmatch, sorts: &[Sort], numsort: bool) -> std::cmp:
 			SortKey::None => Ordering::Equal,
 		};
 		if r != Ordering::Equal {
-			return if s.desc { r.reverse() } else { r };
+			return std::ops::ControlFlow::Break(if s.desc { r.reverse() } else { r });
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ordering::Equal
 }
@@ -1402,22 +1467,23 @@ fn zglob_one(
 	// sort sees the modified names (`**/(:h)`).
 	if let Some(cm) = &spec.colonmod {
 		let mut hist = HistSubst::default();
-		for m in &mut matches {
+		IntoIterator::into_iter(&mut matches).try_for_each(|m| -> X<()> {
 			let mut pos = 0;
 			modify::modify(ex, &mut m.name, cm, &mut pos, true, &mut hist)?;
-		}
+			Ok(())
+		})?;
 	}
 	let unsorted = spec.sorts.first().is_some_and(|s| s.key == SortKey::None);
 	if !unsorted {
 		// zsh compares names with `strcoll`: their collation keys, once.
 		if spec.sorts.iter().any(|s| s.key == SortKey::Name) {
 			let coll = params::collator(ex);
-			for m in &mut matches {
+			IntoIterator::into_iter(&mut matches).for_each(|m| {
 				m.plain = unmetafy(&m.name);
 				if let Some(coll) = &coll {
 					m.ckey = coll.key(&m.plain);
 				}
-			}
+			});
 		}
 		// Matched paths are distinct, so sorted by name alone they have no
 		// ties (colon modifiers can make two equal): any sort gives the
@@ -1454,11 +1520,11 @@ fn zglob_one(
 	};
 	let per = 1 + spec.pre_words.len() + spec.post_words.len();
 	let mut out = Vec::with_capacity(picked.len() * per);
-	for m in matches.drain(picked) {
+	matches.drain(picked).for_each(|m| {
 		out.extend(spec.pre_words.iter().cloned());
 		out.push(m.name);
 		out.extend(spec.post_words.iter().cloned());
-	}
+	});
 	Ok(Some(Globbed::Words(out)))
 }
 
@@ -1481,12 +1547,12 @@ pub fn expand_globs(
 		return Ok(());
 	}
 	let words = glob_words(k, vp, cx, globs, line)?;
-	for ((i, _), ws) in globs.iter().zip(words).rev() {
+	globs.iter().zip(words).rev().for_each(|((i, _), ws)| {
 		let i = *i as usize;
 		if i < items.len() {
 			items.splice(i..=i, ws);
 		}
-	}
+	});
 	Ok(())
 }
 
@@ -1504,16 +1570,16 @@ pub fn expand_compound_globs(
 		return Ok(());
 	}
 	let words = glob_words(k, vp, cx, globs, line)?;
-	for ((i, _), ws) in globs.iter().zip(words).rev() {
+	globs.iter().zip(words).rev().for_each(|((i, _), ws)| {
 		let i = *i as usize;
 		let Some(e) = elems.get(i).cloned() else {
-			continue;
+			return;
 		};
 		let new = ws
 			.into_iter()
 			.map(|value| crate::bash::vm::expand::CompoundElem { key: None, append: e.append, value });
 		elems.splice(i..=i, new);
-	}
+	});
 	Ok(())
 }
 
@@ -1530,10 +1596,16 @@ fn eval_inserts(ex: &mut Expander<'_, '_>) -> X<Option<Vec<Vec<u8>>>> {
 			params::PValue::Scalar(_) => {},
 		}
 	}
-	for name in [&b"reply"[..], b"REPLY"] {
-		if let Some(s) = params::getsparam(ex, name)? {
-			return Ok(Some(vec![metafy(&s)]));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter([&b"reply"[..], b"REPLY"]),
+		|name| -> X<std::ops::ControlFlow<_>> {
+			if let Some(s) = params::getsparam(ex, name)? {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(vec![metafy(&s)]))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(None)
 }
@@ -1583,29 +1655,33 @@ fn glob_words(
 			},
 		}
 	}
-	let result = loop {
+	/// How the walk's rounds ended.
+	enum Exit<K, R> {
+		Done(R),
+		/// Wait for the file system.
+		Block(K),
+		/// Run the code of a `(e:…:)` qualifier.
+		Hook(BString),
+	}
+	let exit = omp_continuum::unfold(|| {
 		// Ask every open question first.
 		let mut tcx = Context::from_waker(&k.waker);
-		let mut pending = None;
-		while let Some(ask) = walk.asking.front() {
+		let pending = omp_continuum::unfold(|| {
+			let Some(ask) = walk.asking.front() else {
+				return Some(None);
+			};
 			match answer(ask, &mut walk.names, &mut tcx, cx, &mut sc, &vp.cwd) {
 				Ok(fact) => {
 					if let Some(ask) = walk.asking.pop_front() {
 						walk.facts.insert(ask, fact);
 					}
+					None
 				},
-				Err(key) => {
-					pending = Some(key);
-					break;
-				},
+				Err(key) => Some(Some(key)),
 			}
-		}
+		});
 		if let Some(key) = pending {
-			sc.io().zsh().zglob = Some(walk);
-			if let Some(f) = vp.frames.last_mut() {
-				f.scratch = Some(sc);
-			}
-			return Err(Flow::Block(key));
+			return Some(Exit::Block(key));
 		}
 		let mut log = walk.probes.clone();
 		let mut missing = Vec::new();
@@ -1613,8 +1689,7 @@ fn glob_words(
 		let mut words: Vec<Globbed> = Vec::with_capacity(globs.len());
 		let r: X<()> = {
 			let mut ex = Expander::new(k, cx, vp, &mut log, false, line);
-			let mut r = Ok(());
-			for (_, pattern) in globs {
+			globs.iter().try_for_each(|(_, pattern)| {
 				match zglob_one(
 					&mut ex,
 					pattern,
@@ -1625,13 +1700,10 @@ fn glob_words(
 				) {
 					Ok(Some(g)) => words.push(g),
 					Ok(None) => words.push(Globbed::CshFail),
-					Err(e) => {
-						r = Err(e);
-						break;
-					},
+					Err(e) => return Err(e),
 				}
-			}
-			r
+				Ok(())
+			})
 		};
 		match r {
 			// A colon modifier needs a file-system answer: log it and run
@@ -1643,41 +1715,34 @@ fn glob_words(
 				};
 				match got {
 					Ok(got) => walk.probes.push(exec::probe_atom(got)),
-					Err(key) => {
-						sc.io().zsh().zglob = Some(walk);
-						if let Some(f) = vp.frames.last_mut() {
-							f.scratch = Some(sc);
-						}
-						return Err(Flow::Block(key));
-					},
+					Err(key) => return Some(Exit::Block(key)),
 				}
-				continue;
+				return None;
 			},
-			Err(stop) => break Err(stop),
+			Err(stop) => return Some(Exit::Done(Err(stop))),
 			Ok(()) => {},
 		}
 		if missing.is_empty() && eval_missing.is_empty() {
-			break Ok(words);
+			return Some(Exit::Done(Ok(words)));
 		}
-		for m in missing {
+		missing.into_iter().for_each(|m| {
 			if !walk.facts.contains_key(&m) && !walk.asking.contains(&m) {
 				walk.asking.push_back(m);
 			}
-		}
+		});
 		// File-system questions first: the code runs once the walk has
 		// reached its file, in the walk's order.
 		if !walk.asking.is_empty() {
-			continue;
+			return None;
 		}
 		walk.eval_asking.clear();
-		for m in eval_missing {
+		eval_missing.into_iter().for_each(|m| {
 			if !walk.evals.contains_key(&m) && !walk.eval_asking.contains(&m) {
 				walk.eval_asking.push_back(m);
 			}
-		}
-		let Some(ask) = walk.eval_asking.pop_front() else {
-			continue;
-		};
+		});
+		// Nothing left to run: another round.
+		let ask = walk.eval_asking.pop_front()?;
 		// zsh `qualsheval`: `reply` unset, `REPLY` the file, the code run
 		// in the current shell.
 		let set: X<()> = {
@@ -1687,18 +1752,31 @@ fn glob_words(
 				.and_then(|()| params::assignsparam(&mut ex, b"REPLY", &unmetafy(&ask.1), 0))
 		};
 		if let Err(stop) = set {
-			break Err(stop);
+			return Some(Exit::Done(Err(stop)));
 		}
 		let code = BString::from(unmetafy(&ask.0));
 		walk.eval_running = Some((ask, vp.status));
-		sc.io().zsh().zglob = Some(walk);
-		if let Some(f) = vp.frames.last_mut() {
-			f.scratch = Some(sc);
-		}
-		// The run loop pushes the code's frame once the op has put its
-		// own state back.
-		vp.zsh.get_or_insert_with(Box::default).glob_hook = Some((code, line));
-		return Err(Flow::Call);
+		Some(Exit::Hook(code))
+	});
+	let result = match exit {
+		Exit::Done(result) => result,
+		Exit::Block(key) => {
+			sc.io().zsh().zglob = Some(walk);
+			if let Some(f) = vp.frames.last_mut() {
+				f.scratch = Some(sc);
+			}
+			return Err(Flow::Block(key));
+		},
+		Exit::Hook(code) => {
+			sc.io().zsh().zglob = Some(walk);
+			if let Some(f) = vp.frames.last_mut() {
+				f.scratch = Some(sc);
+			}
+			// The run loop pushes the code's frame once the op has put its
+			// own state back.
+			vp.zsh.get_or_insert_with(Box::default).glob_hook = Some((code, line));
+			return Err(Flow::Call);
+		},
 	};
 	if let Some(f) = vp.frames.last_mut() {
 		f.scratch = Some(sc);

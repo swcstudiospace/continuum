@@ -135,7 +135,7 @@ pub fn reset(vp: &mut Vproc) {
 /// end (the base frame popped, the leaving status set). `Some(key)` parks
 /// the vproc on a probe in flight.
 pub fn advance(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
-	loop {
+	omp_continuum::unfold(|| {
 		let z = vp
 			.zsh
 			.as_deref_mut()
@@ -155,12 +155,12 @@ pub fn advance(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKe
 					.and_then(|z| z.zexit.as_mut())
 					.expect("zexit under way");
 				z.step = Step::Calls(list);
-				continue;
+				return None;
 			},
 			Step::Calls(list) if !list.is_empty() => Some(list.remove(0)),
 			Step::Calls(_) => {
 				z.step = Step::Modules;
-				continue;
+				return None;
 			},
 			Step::Modules | Step::Done => None,
 		};
@@ -180,12 +180,13 @@ pub fn advance(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKe
 					quote(&name, &mut src);
 					src.push(b'\n');
 					push_script(vp, &src, 1, ScriptKind::Hook);
-					return None;
+					return Some(None);
 				}
 			},
-			None => return modules(k, cx, vp),
+			None => return Some(modules(k, cx, vp)),
 		}
-	}
+		None
+	})
 }
 
 /// Whether only the first hook function runs ([`ZExit::once`]).
@@ -209,7 +210,7 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 			.expect("zexit under way");
 		(z.depth as usize, z.resumed)
 	};
-	loop {
+	match omp_continuum::unfold(|| {
 		let mut sc = vp.frames[base].scratch.take().unwrap_or_default();
 		let log = std::mem::take(&mut sc.logs[Slot::Builtin as usize]);
 		let (res, chunks, log) = {
@@ -225,7 +226,7 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 			Ok(false) => {
 				keep(vp, sc);
 				report(k, cx, vp, chunks);
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			},
 			Ok(true) => {
 				keep(vp, sc);
@@ -236,32 +237,36 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 					.and_then(|z| z.zexit.as_mut())
 					.expect("zexit under way");
 				z.resumed += 1;
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			},
 			Err(Need::Probe(p)) => match probe::perform_mut(k, cx, vp, &mut sc, &p) {
 				Ok(_) => keep(vp, sc),
 				Err(key) => {
 					keep(vp, sc);
-					return Some(key);
+					return Some(std::ops::ControlFlow::Break(Some(key)));
 				},
 			},
 			Err(Need::Park(key)) => {
 				keep(vp, sc);
-				return Some(key);
+				return Some(std::ops::ControlFlow::Break(Some(key)));
 			},
 			Err(Need::Store(err)) => {
 				keep(vp, sc);
 				k.fail(err);
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			},
 			Err(Need::Sub(_)) => {
 				keep(vp, sc);
 				let d =
 					Diag::Unsupported { what: "a command substitution in a module exit hook".into() };
 				k.diag(cx, vp, 0, d);
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let z = vp
 		.zsh
@@ -270,9 +275,13 @@ fn modules(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> Option<WaitKey> {
 		.expect("zexit under way");
 	z.step = Step::Done;
 	let (exit, depth) = (z.exit, z.depth as usize);
-	while vp.frames.len() > depth {
+	omp_continuum::unfold(|| {
+		if vp.frames.len() <= depth {
+			return Some(());
+		}
 		pop_frame(&mut k.root, cx.store, vp);
-	}
+		None
+	});
 	vp.status = exit;
 	None
 }
@@ -315,25 +324,23 @@ fn function_exists(cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> bool {
 /// `word` single-quoted for shell code.
 fn quote(word: &[u8], out: &mut Vec<u8>) {
 	out.push(b'\'');
-	for &c in word {
+	IntoIterator::into_iter(word).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
 /// Print what the module hooks queued.
 fn report(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, chunks: Vec<Chunk>) {
-	for chunk in chunks {
-		match chunk {
-			Chunk::Diag(d) => k.diag(cx, vp, 0, d),
-			Chunk::Out(fd, bytes) => {
-				vp.out
-					.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
-			},
-		}
-	}
+	IntoIterator::into_iter(chunks).for_each(|chunk| match chunk {
+		Chunk::Diag(d) => k.diag(cx, vp, 0, d),
+		Chunk::Out(fd, bytes) => {
+			vp.out
+				.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
+		},
+	});
 }

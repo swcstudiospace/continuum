@@ -42,14 +42,18 @@ pub fn zle(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		(b'T', 0, Some(2)),
 	];
 	let mut sel = None;
-	for (i, &(o, ..)) in OPNS.iter().enumerate() {
-		if ops.isset(o) {
-			if sel.is_some() {
-				ctx.usage("incompatible operation selection options");
-				return done(1);
+	if let std::ops::ControlFlow::Break(value) =
+		OPNS.iter().enumerate().try_for_each(|(i, &(o, ..))| {
+			if ops.isset(o) {
+				if sel.is_some() {
+					ctx.usage("incompatible operation selection options");
+					return std::ops::ControlFlow::Break(done(1));
+				}
+				sel = Some(i);
 			}
-			sel = Some(i);
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let Some(i) = sel else {
 		return call(ctx, args);
@@ -153,14 +157,14 @@ fn list(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	};
 	if args.is_empty() {
 		let mode = if all { -1 } else { i32::from(as_cmd) };
-		for (name, w) in widgets.iter() {
+		widgets.iter().for_each(|(name, w)| {
 			show(&mut out, name, w, mode);
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
 	let mut ret = 0;
-	for a in args {
+	let _ = IntoIterator::into_iter(args).try_for_each(|a| {
 		match widgets.get(a) {
 			Some(w) if all || w.flags & wflags::INT == 0 => {
 				if as_cmd {
@@ -169,10 +173,11 @@ fn list(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 			},
 			_ => {
 				ret = 1;
-				break;
+				return std::ops::ControlFlow::Break(());
 			},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	ctx.out(&out);
 	done(ret)
 }
@@ -180,7 +185,7 @@ fn list(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 /// zsh `bin_zle_del`.
 fn delete(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut ret = 0;
-	for a in args {
+	args.iter().try_for_each(|a| -> Result<(), Need> {
 		let r = Arc::make_mut(&mut zle_mut(ctx.k, ctx.cx, ctx.vp).widgets).delete(a);
 		match r {
 			Ok(()) => {},
@@ -195,7 +200,8 @@ fn delete(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				ret = 1;
 			},
 		}
-	}
+		Ok(())
+	})?;
 	done(ret)
 }
 
@@ -339,9 +345,9 @@ fn unget(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		ctx.usage("can only be called from widget function");
 		return done(1);
 	};
-	for &b in args[0].iter().rev() {
+	args[0].iter().rev().for_each(|&b| {
 		ed.unget.push_front(b);
-	}
+	});
 	done(0)
 }
 
@@ -370,9 +376,9 @@ pub fn read_bytes(
 	enough: impl Fn(&[u8]) -> bool,
 ) -> Result<ReadBytes, Need> {
 	let owner = ctx.vp.frames.len();
-	loop {
+	omp_continuum::unfold(|| {
 		let Some(ed) = super::editor_mut(ctx.vp) else {
-			return Ok(ReadBytes::Got(Vec::new(), true));
+			return Some(Ok(ReadBytes::Got(Vec::new(), true)));
 		};
 		let base = if let Some(b) = exec::resume_base(ed, owner) {
 			b
@@ -380,7 +386,7 @@ pub fn read_bytes(
 			let acc = ed.read_acc.get_or_insert_with(Vec::new);
 			if enough(acc) {
 				let acc = ed.read_acc.take().unwrap_or_default();
-				return Ok(ReadBytes::Got(acc, false));
+				return Some(Ok(ReadBytes::Got(acc, false)));
 			}
 			exec::push_root(ed, Task::Key(exec::KeyTask::new(exec::KeyMode::Byte(timeout_cs))), owner)
 		};
@@ -394,14 +400,15 @@ pub fn read_bytes(
 				let acc = super::editor_mut(ctx.vp)
 					.and_then(|ed| ed.read_acc.take())
 					.unwrap_or_default();
-				return Ok(ReadBytes::Got(acc, true));
+				return Some(Ok(ReadBytes::Got(acc, true)));
 			},
-			Drive::Park(key) => return Err(Need::Park(key)),
+			Drive::Park(key) => return Some(Err(Need::Park(key))),
 			Drive::Frame => {
-				return Ok(ReadBytes::Outcome(Outcome { status: 0, control: Control::Resume }));
+				return Some(Ok(ReadBytes::Outcome(Outcome { status: 0, control: Control::Resume })));
 			},
 		}
-	}
+		None
+	})
 }
 
 /// Whether a `read` builtin of `vp` is part way through taking bytes from
@@ -482,7 +489,7 @@ fn flags(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let Some(bindk) = bindk else {
 		return done(0);
 	};
-	for f in args {
+	let _ = omp_continuum::try_each(args, |f| -> Result<std::ops::ControlFlow<()>, Need> {
 		let add = match f.as_slice() {
 			b"yank" => Some(wflags::YANKAFTER),
 			b"yankbefore" => Some(wflags::YANKBEFORE),
@@ -492,11 +499,11 @@ fn flags(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				let n = nice(ctx, f)?;
 				ctx.usage(format!("invalid flag `{n}' given to zle -f"));
 				ret = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		};
 		let Some(z) = ctx.vp.zle.as_deref_mut() else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		};
 		match add {
 			Some(bit) => {
@@ -515,7 +522,8 @@ fn flags(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				}
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	done(ret)
 }
 
@@ -544,9 +552,9 @@ fn fd(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		let zle = zle_mut(ctx.k, ctx.cx, ctx.vp);
 		let mut out = Vec::new();
 		let mut found = false;
-		for w in &zle.watches {
+		IntoIterator::into_iter(&zle.watches).for_each(|w| {
 			if !args.is_empty() && w.fd != fd {
-				continue;
+				return;
 			}
 			found = true;
 			out.extend_from_slice(b"zle -F ");
@@ -557,7 +565,7 @@ fn fd(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 			out.push(b' ');
 			out.extend_from_slice(&w.func);
 			out.push(b'\n');
-		}
+		});
 		ctx.out(&out);
 		return done(i32::from(!args.is_empty() && !found));
 	}
@@ -649,64 +657,78 @@ fn call(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut setlbindk = false;
 	let mut mult: Option<Option<i64>> = None;
 	let mut keymap: Option<BString> = None;
-	while let Some(a) = rest.first() {
-		if a.first() != Some(&b'-') {
-			break;
-		}
-		if a.len() == 1 || a[1] == b'-' {
-			rest = &rest[1..];
-			break;
-		}
-		let mut j = 1;
-		let mut consumed_next = false;
-		while j < a.len() {
-			let c = a[j];
-			let tail = &a[j + 1..];
-			let take = |consumed: &mut bool| -> Option<BString> {
-				if tail.is_empty() {
-					*consumed = true;
-					rest.get(1).cloned()
-				} else {
-					Some(BString::from(tail))
-				}
+	if let Some(out) =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+			let Some(a) = rest.first() else {
+				return Ok(std::ops::ControlFlow::Break(None));
 			};
-			match c {
-				b'f' => {
-					let flag = take(&mut consumed_next);
-					if flag.as_deref().map(|f| &f[..]) != Some(b"nolast") {
-						ctx.usage("'nolast' expected after -f");
-						return done(1);
-					}
-					setlbindk = true;
-					break;
-				},
-				b'n' => {
-					let Some(num) = take(&mut consumed_next) else {
-						ctx.usage("number expected after -n");
-						return done(1);
-					};
-					mult = Some(Some(atoi(&num)));
-					break;
-				},
-				b'N' => mult = Some(None),
-				b'K' => {
-					let Some(km) = take(&mut consumed_next) else {
-						ctx.usage("keymap expected after -K");
-						return done(1);
-					};
-					keymap = Some(km);
-					break;
-				},
-				b'w' => setbindk = true,
-				_ => {
-					let n = nice(ctx, a)?;
-					ctx.usage(format!("unknown option: {n}"));
-					return done(1);
-				},
+			if a.first() != Some(&b'-') {
+				return Ok(std::ops::ControlFlow::Break(None));
 			}
-			j += 1;
-		}
-		rest = &rest[if consumed_next { 2.min(rest.len()) } else { 1 }..];
+			if a.len() == 1 || a[1] == b'-' {
+				rest = &rest[1..];
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			let mut j = 1;
+			let mut consumed_next = false;
+			if let Some(out) =
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+					if j >= a.len() {
+						return Ok(std::ops::ControlFlow::Break(None));
+					}
+					let c = a[j];
+					let tail = &a[j + 1..];
+					let take = |consumed: &mut bool| -> Option<BString> {
+						if tail.is_empty() {
+							*consumed = true;
+							rest.get(1).cloned()
+						} else {
+							Some(BString::from(tail))
+						}
+					};
+					match c {
+						b'f' => {
+							let flag = take(&mut consumed_next);
+							if flag.as_deref().map(|f| &f[..]) != Some(b"nolast") {
+								ctx.usage("'nolast' expected after -f");
+								return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+							}
+							setlbindk = true;
+							return Ok(std::ops::ControlFlow::Break(None));
+						},
+						b'n' => {
+							let Some(num) = take(&mut consumed_next) else {
+								ctx.usage("number expected after -n");
+								return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+							};
+							mult = Some(Some(atoi(&num)));
+							return Ok(std::ops::ControlFlow::Break(None));
+						},
+						b'N' => mult = Some(None),
+						b'K' => {
+							let Some(km) = take(&mut consumed_next) else {
+								ctx.usage("keymap expected after -K");
+								return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+							};
+							keymap = Some(km);
+							return Ok(std::ops::ControlFlow::Break(None));
+						},
+						b'w' => setbindk = true,
+						_ => {
+							let n = nice(ctx, a)?;
+							ctx.usage(format!("unknown option: {n}"));
+							return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+						},
+					}
+					j += 1;
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+				return Ok(std::ops::ControlFlow::Break(Some(out)));
+			}
+			rest = &rest[if consumed_next { 2.min(rest.len()) } else { 1 }..];
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	let wname = wname.clone();
 	let rest = rest.to_vec();
@@ -754,8 +776,8 @@ fn atoi(s: &[u8]) -> i64 {
 		_ => (false, s),
 	};
 	let mut n: i64 = 0;
-	for &c in digits.iter().take_while(|c| c.is_ascii_digit()) {
+	IntoIterator::into_iter(digits.iter().take_while(|c| c.is_ascii_digit())).for_each(|&c| {
 		n = n.saturating_mul(10).saturating_add(i64::from(c - b'0'));
-	}
+	});
 	if neg { -n } else { n }
 }

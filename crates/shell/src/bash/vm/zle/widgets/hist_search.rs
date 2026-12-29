@@ -170,10 +170,13 @@ fn history_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
 	let mut n = n;
-	while let Some(j) = h.movehistent(i, dir, flags) {
+	let found = omp_continuum::unfold(|| {
+		let Some(j) = h.movehistent(i, dir, flags) else {
+			return Some(false);
+		};
 		i = j;
 		if skip_dup(nodups, &h, i) {
-			continue;
+			return None;
 		}
 		let zt = zt_at(zw.ed, &h, i);
 		let limit = if dir < 0 {
@@ -184,18 +187,22 @@ fn history_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 		if zlinecmp(&zt, &needle) < limit && (has_arg || zt != zw.ed.line) {
 			n -= 1;
 			if n <= 0 {
-				return setline_then(
-					zw,
-					&h,
-					i,
-					after(|zw| {
-						zw.zle.hsearch.srch_hl = zw.ed.histline;
-						zw.zle.hsearch.srch_cs = Some(zw.ed.cs);
-						WResult::Done(0)
-					}),
-				);
+				return Some(true);
 			}
 		}
+		None
+	});
+	if found {
+		return setline_then(
+			zw,
+			&h,
+			i,
+			after(|zw| {
+				zw.zle.hsearch.srch_hl = zw.ed.histline;
+				zw.zle.hsearch.srch_cs = Some(zw.ed.cs);
+				WResult::Done(0)
+			}),
+		);
 	}
 	WResult::Done(1)
 }
@@ -232,10 +239,13 @@ fn history_beginning_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
 	let mut n = n;
-	while let Some(j) = h.movehistent(i, dir, flags) {
+	let found = omp_continuum::unfold(|| {
+		let Some(j) = h.movehistent(i, dir, flags) else {
+			return Some(false);
+		};
 		i = j;
 		if skip_dup(nodups, &h, i) {
-			continue;
+			return None;
 		}
 		let zt = zt_at(zw.ed, &h, i);
 		let prefix = &zw.ed.line[..cpos.min(zw.ed.line.len())];
@@ -247,18 +257,22 @@ fn history_beginning_search(zw: &mut Zw<'_, '_>, dir: i64) -> WResult {
 		if zlinecmp(&zt, prefix) < limit && zlinecmp(&zt, &zw.ed.line) != 0 {
 			n -= 1;
 			if n <= 0 {
-				return setline_then(
-					zw,
-					&h,
-					i,
-					after(move |zw| {
-						zw.ed.cs = cpos;
-						utils::ccright(zw.ed);
-						WResult::Done(0)
-					}),
-				);
+				return Some(true);
 			}
 		}
+		None
+	});
+	if found {
+		return setline_then(
+			zw,
+			&h,
+			i,
+			after(move |zw| {
+				zw.ed.cs = cpos;
+				utils::ccright(zw.ed);
+				WResult::Done(0)
+			}),
+		);
 	}
 	WResult::Done(1)
 }
@@ -310,11 +324,17 @@ pub fn downlineorsearch(zw: &mut Zw<'_, '_>) -> WResult {
 /// before ring position `i`, that is the same as the buffer.
 fn infernexthist(ed: &Editor, h: &Hist, i: usize) -> Option<usize> {
 	let mut j = h.movehistent(i, -2, HIST_FOREIGN);
-	while let Some(k) = j {
-		if zlinecmp(&zt_at(ed, h, k), &ed.line) == 0 {
-			return h.movehistent(k, 1, HIST_FOREIGN);
-		}
-		j = h.movehistent(k, -1, HIST_FOREIGN);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match j {
+		Some(k) => {
+			if zlinecmp(&zt_at(ed, h, k), &ed.line) == 0 {
+				return Some(std::ops::ControlFlow::Break(h.movehistent(k, 1, HIST_FOREIGN)));
+			}
+			j = h.movehistent(k, -1, HIST_FOREIGN);
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -377,10 +397,14 @@ fn strtol10(s: &[u8]) -> i64 {
 		i += 1;
 	}
 	let mut v: i64 = 0;
-	while let Some(d) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(d) => {
+			v = v.wrapping_mul(10).wrapping_add(i64::from(d - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if neg { v.wrapping_neg() } else { v }
 }
 
@@ -455,16 +479,14 @@ pub fn insertlastword(zw: &mut Zw<'_, '_>) -> WResult {
 		(Some(line_words(ed, &h)), None)
 	} else {
 		let mut he = h.index_of(evhist);
-		while let Some(i) = he
-			&& histstep == -1
-			&& !more_args
-		{
-			if !h.words_at(i).is_empty() {
-				break;
-			}
-			evhist = h.addhistnum(evhist, histstep, HIST_FOREIGN);
-			he = h.index_of(evhist);
-		}
+		omp_continuum::unfold(|| match he {
+			Some(i) if histstep == -1 && !more_args && h.words_at(i).is_empty() => {
+				evhist = h.addhistnum(evhist, histstep, HIST_FOREIGN);
+				he = h.index_of(evhist);
+				None
+			},
+			_ => Some(()),
+		});
 		match he {
 			Some(i) if h.words_at(i).len() >= 2 => (None, Some(i)),
 			_ => return WResult::Done(1),
@@ -623,18 +645,30 @@ fn visrch_cmd(zw: &mut Zw<'_, '_>, mut r: ViRead, got: Got) -> WResult {
 			r.sbuf.pop();
 		},
 		b"backward-kill-word" | b"vi-backward-kill-word" => {
-			while r.sbuf.last().is_some_and(|&c| iblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(r.sbuf.last().is_some_and(|&c| iblank(c))) {
+					return Some(());
+				}
 				r.sbuf.pop();
-			}
+				None
+			});
 			if let Some(&c) = r.sbuf.last() {
 				if iident(c) {
-					while r.sbuf.last().is_some_and(|&c| iident(c)) {
+					omp_continuum::unfold(|| {
+						if !(r.sbuf.last().is_some_and(|&c| iident(c))) {
+							return Some(());
+						}
 						r.sbuf.pop();
-					}
+						None
+					});
 				} else {
-					while r.sbuf.last().is_some_and(|&c| !iident(c) && !iblank(c)) {
+					omp_continuum::unfold(|| {
+						if !(r.sbuf.last().is_some_and(|&c| !iident(c) && !iblank(c))) {
+							return Some(());
+						}
 						r.sbuf.pop();
-					}
+						None
+					});
 				}
 			}
 		},
@@ -697,23 +731,30 @@ fn vi_repeat(zw: &mut Zw<'_, '_>) -> i32 {
 	};
 	let nodups = zw.isset(ZshOpt::Histfindnodups);
 	let flags = hist::skip_flags(zw.ed);
-	while let Some(j) = h.movehistent(i, sense, flags) {
-		i = j;
-		if skip_dup(nodups, &h, i) {
-			continue;
-		}
-		let zt = zt_at(zw.ed, &h, i);
-		let found = match pat.split_first() {
-			Some(('^', rest)) => zt.starts_with(rest),
-			_ => zlinefind(&zt, 0, &pat, 1, 1).is_some(),
-		};
-		if zlinecmp(&zt, &zw.ed.line) != 0 && found {
-			n -= 1;
-			if n <= 0 {
-				hist::setline_at(zw.ed, &h, i);
-				return 0;
-			}
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match h.movehistent(i, sense, flags) {
+			Some(j) => {
+				i = j;
+				if skip_dup(nodups, &h, i) {
+					return None;
+				}
+				let zt = zt_at(zw.ed, &h, i);
+				let found = match pat.split_first() {
+					Some(('^', rest)) => zt.starts_with(rest),
+					_ => zlinefind(&zt, 0, &pat, 1, 1).is_some(),
+				};
+				if zlinecmp(&zt, &zw.ed.line) != 0 && found {
+					n -= 1;
+					if n <= 0 {
+						hist::setline_at(zw.ed, &h, i);
+						return Some(std::ops::ControlFlow::Break(0));
+					}
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	1
 }

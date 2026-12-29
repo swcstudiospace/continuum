@@ -299,18 +299,21 @@ impl MetaLine {
 		ed.cs = char_len(&s, self.cs);
 		ed.mark = char_len(&s, self.mark);
 		let rhs = std::mem::take(&mut self.rh);
-		for (rh, &(start, end, sub)) in ed.region_highlights.iter_mut().zip(&rhs) {
-			let conv = |x: i64| {
-				let at = x - sub;
-				if x < 0 || at < 0 {
-					x
-				} else {
-					i64::try_from(char_len(&s, at as usize)).unwrap_or(i64::MAX) + sub
-				}
-			};
-			rh.start = i32::try_from(conv(start)).unwrap_or(i32::MAX);
-			rh.end = i32::try_from(conv(end)).unwrap_or(i32::MAX);
-		}
+		ed.region_highlights
+			.iter_mut()
+			.zip(&rhs)
+			.for_each(|(rh, &(start, end, sub))| {
+				let conv = |x: i64| {
+					let at = x - sub;
+					if x < 0 || at < 0 {
+						x
+					} else {
+						i64::try_from(char_len(&s, at as usize)).unwrap_or(i64::MAX) + sub
+					}
+				};
+				rh.start = i32::try_from(conv(start)).unwrap_or(i32::MAX);
+				rh.end = i32::try_from(conv(end)).unwrap_or(i32::MAX);
+			});
 		ed.line = to_line(&tok::unmetafy(&s));
 		ed.cs = ed.cs.min(ed.line.len());
 		ed.mark = ed.mark.min(ed.line.len());
@@ -326,14 +329,14 @@ impl MetaLine {
 			self.mark += ct;
 		}
 		let (cs, ct) = (cs as i64, ct as i64);
-		for (start, end, sub) in &mut self.rh {
+		IntoIterator::into_iter(&mut self.rh).for_each(|(start, end, sub)| {
 			if *start - *sub >= cs {
 				*start += ct;
 			}
 			if *end - *sub >= cs {
 				*end += ct;
 			}
-		}
+		});
 	}
 
 	/// zsh `shiftchars(to, cnt)` (metafied): cut `cnt` bytes at `to`.
@@ -344,13 +347,13 @@ impl MetaLine {
 			self.mark = to;
 		}
 		let (t, c) = (to as i64, cnt as i64);
-		for (start, end, sub) in &mut self.rh {
-			for x in [start, end] {
+		IntoIterator::into_iter(&mut self.rh).for_each(|(start, end, sub)| {
+			IntoIterator::into_iter([start, end]).for_each(|x| {
 				if *x - *sub > t {
 					*x = if *x - *sub > t + c { *x - c } else { t };
 				}
-			}
-		}
+			});
+		});
 		let s = self.s.get_or_insert_with(Vec::new);
 		let end = (to + cnt).min(s.len());
 		s.drain(to.min(end)..end);

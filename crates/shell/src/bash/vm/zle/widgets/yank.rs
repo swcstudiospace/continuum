@@ -49,10 +49,10 @@ pub fn do_yank(zle: &mut Zle, ed: &mut Editor) -> i32 {
 	let Some(buf) = utils::kctbuf_get(zle, k) else {
 		return 1;
 	};
-	for _ in 0..n {
+	(0..n).for_each(|_| {
 		utils::insert_at_cs(ed, &buf.buf);
 		ed.yank.1 = ed.cs;
-	}
+	});
 	0
 }
 
@@ -80,7 +80,7 @@ pub fn yank_pop(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return 1;
 	};
 	let size = zle.kring_size.max(zle.kring.len());
-	loop {
+	match omp_continuum::unfold(|| {
 		zle.kct = match zle.kct {
 			None => Some(0),
 			Some(i) if i + 1 >= size => None,
@@ -91,11 +91,15 @@ pub fn yank_pop(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			Some(i) => zle.kring.get(i),
 		};
 		if zle.kct == kctstart {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		if !skipped(buf) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	ed.cs = ed.yank.0;
 	let n = ed.yank.1.saturating_sub(ed.yank.0);
@@ -246,10 +250,14 @@ fn read_paste(p: Paste, done: fn(&mut Zw<'_, '_>, Vec<u8>) -> WResult) -> WResul
 		let Got::Char(Some(c)) = got else {
 			return done(zw, p.finish());
 		};
-		for b in utils::zlecharasstring(c) {
+		if IntoIterator::into_iter(utils::zlecharasstring(c)).try_for_each(|b| {
 			if p.push(b) {
-				return done(zw, p.finish());
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return done(zw, p.finish());
 		}
 		read_paste(p, done)
 	})

@@ -264,23 +264,23 @@ pub(super) fn lossy(s: &[u8]) -> String {
 /// zsh `rembslashcolon`: drop the backslash of each `\:`.
 fn rembslashcolon(s: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(s.len());
-	for (i, &c) in s.iter().enumerate() {
+	s.iter().enumerate().for_each(|(i, &c)| {
 		if c != b'\\' || s.get(i + 1) != Some(&b':') {
 			out.push(c);
 		}
-	}
+	});
 	out.into()
 }
 
 /// zsh `bslashcolon`: a backslash before each colon.
 fn bslashcolon(s: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(s.len() * 2);
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b':' {
 			out.push(b'\\');
 		}
 		out.push(c);
-	}
+	});
 	out.into()
 }
 
@@ -339,24 +339,36 @@ fn single_opt(d: &Cadef, pre: u8, c: u8) -> Option<usize> {
 /// `(a b c)`: zsh's exclusion list at the start of `p` (at `(`); the
 /// index after `)`, `None` when unterminated.
 pub(super) fn xor_list(p: &[u8], mut k: usize, list: &mut Vec<BString>) -> Option<usize> {
-	while k < p.len() && p[k] != b')' {
-		k += 1;
-		while inblank(at(p, k)) {
-			k += 1;
+	omp_continuum::unfold(|| {
+		if !(k < p.len() && p[k] != b')') {
+			return Some(());
 		}
+		k += 1;
+		omp_continuum::unfold(|| {
+			if !(inblank(at(p, k))) {
+				return Some(());
+			}
+			k += 1;
+			None
+		});
 		if at(p, k) == b')' {
-			break;
+			return Some(());
 		}
 		let q = k;
 		k += 1;
-		while k < p.len() && p[k] != b')' && !inblank(p[k]) {
+		omp_continuum::unfold(|| {
+			if !(k < p.len() && p[k] != b')' && !inblank(p[k])) {
+				return Some(());
+			}
 			k += 1;
-		}
+			None
+		});
 		if k >= p.len() {
-			break;
+			return Some(());
 		}
 		list.push(p[q..k].into());
-	}
+		None
+	});
 	(at(p, k) == b')').then_some(k + 1)
 }
 
@@ -378,23 +390,31 @@ pub(super) fn parse_caarg(
 	set: Option<&BString>,
 ) -> Caarg {
 	let d = *k;
-	while *k < p.len() && p[*k] != b':' {
+	omp_continuum::unfold(|| {
+		if !(*k < p.len() && p[*k] != b':') {
+			return Some(());
+		}
 		if p[*k] == b'\\' && *k + 1 < p.len() {
 			*k += 1;
 		}
 		*k += 1;
-	}
+		None
+	});
 	let descr = rembslashcolon(&p[d..*k]);
 	let action = if *k < p.len() {
 		if mult {
 			*k += 1;
 			let d = *k;
-			while *k < p.len() && p[*k] != b':' {
+			omp_continuum::unfold(|| {
+				if !(*k < p.len() && p[*k] != b':') {
+					return Some(());
+				}
 				if p[*k] == b'\\' && *k + 1 < p.len() {
 					*k += 1;
 				}
 				*k += 1;
-			}
+				None
+			});
 			rembslashcolon(&p[d..*k])
 		} else {
 			let a = rembslashcolon(&p[*k + 1..]);
@@ -423,14 +443,14 @@ pub(super) fn parse_caarg(
 /// numbered explicitly.
 fn set_cadef_opts(d: &mut Cadef) {
 	let mut xnum = 0;
-	for a in &mut d.args {
+	IntoIterator::into_iter(&mut d.args).for_each(|a| {
 		if !a.direct {
 			a.min = a.num - xnum;
 		}
 		if a.typ == CAA_OPT {
 			xnum += 1;
 		}
-	}
+	});
 }
 
 /// `( … )` around a set or group name: the name and whether it was
@@ -458,56 +478,66 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 	let (mut single, mut flags) = (false, 0u8);
 	let mut nonarg: Option<BString> = None;
 	let mut matcher: BString = "r:|[_-]=* r:|=*".into();
-	while let Some(p) = args.get(i)
-		&& p.len() >= 2
-		&& p[0] == b'-'
-	{
-		let p = &p[1..];
-		let mut ok = true;
-		for &c in p {
-			if c == b'M' || c == b'A' {
-				break;
-			} else if c != b's' && c != b'S' {
-				ok = false;
-				break;
+	omp_continuum::unfold(|| {
+		if let Some(p) = args.get(i)
+			&& p.len() >= 2
+			&& p[0] == b'-'
+		{
+			let p = &p[1..];
+			let mut ok = true;
+			let _ = IntoIterator::into_iter(p).try_for_each(|&c| {
+				if c == b'M' || c == b'A' {
+					return std::ops::ControlFlow::Break(());
+				} else if c != b's' && c != b'S' {
+					ok = false;
+					return std::ops::ControlFlow::Break(());
+				}
+				std::ops::ControlFlow::Continue(())
+			});
+			if !ok {
+				return Some(());
 			}
-		}
-		if !ok {
-			break;
-		}
-		let mut j = 0;
-		let mut stop = false;
-		while j < p.len() {
-			match p[j] {
-				b's' => single = true,
-				b'S' => flags |= CDF_SEP,
-				c @ (b'A' | b'M') => {
-					let v: BString = if j + 1 < p.len() {
-						let v = p[j + 1..].into();
-						j = p.len() - 1;
-						v
-					} else if i + 1 < args.len() {
-						i += 1;
-						args[i].clone()
-					} else {
-						stop = true;
-						break;
-					};
-					if c == b'A' {
-						nonarg = Some(v);
-					} else {
-						matcher = v;
-					}
-				},
-				_ => {},
+			let mut j = 0;
+			let mut stop = false;
+			omp_continuum::unfold(|| {
+				if j >= p.len() {
+					return Some(());
+				}
+				match p[j] {
+					b's' => single = true,
+					b'S' => flags |= CDF_SEP,
+					c @ (b'A' | b'M') => {
+						let v: BString = if j + 1 < p.len() {
+							let v = p[j + 1..].into();
+							j = p.len() - 1;
+							v
+						} else if i + 1 < args.len() {
+							i += 1;
+							args[i].clone()
+						} else {
+							stop = true;
+							return Some(());
+						};
+						if c == b'A' {
+							nonarg = Some(v);
+						} else {
+							matcher = v;
+						}
+					},
+					_ => {},
+				}
+				j += 1;
+				None
+			});
+			if stop {
+				return Some(());
 			}
-			j += 1;
+			i += 1;
+			None
+		} else {
+			Some(())
 		}
-		if stop {
-			break;
-		}
-		i += 1;
-	}
+	});
 	if args.get(i).is_some_and(|a| a == ":") {
 		i += 1;
 	}
@@ -524,10 +554,10 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 	let mut pendset: Option<usize> = None;
 	let mut curset: Option<usize> = None;
 	let mut foreignset = false;
-	loop {
+	match omp_continuum::unfold(|| {
 		if i >= args.len() {
 			if pendset.is_none() {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			// Start the next set: the common definitions again.
 			i = sargs;
@@ -553,7 +583,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				let (name, paren) = set_name(&args[i]);
 				axor = paren.then(|| name.clone());
 				if name.is_empty() {
-					return Err(Some("empty set name".into()));
+					return Some(std::ops::ControlFlow::Break(Err(Some("empty set name".into()))));
 				}
 				let mut n = name;
 				n.push(b'-');
@@ -561,23 +591,23 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				curset = Some(i);
 			}
 			i += 1;
-			continue;
+			return None;
 		} else if spec == "+" && i + 1 < args.len() {
 			foreignset = false;
 			i += 1;
 			let (name, paren) = set_name(&args[i]);
 			axor = paren.then(|| name.clone());
 			if name.is_empty() {
-				return Err(Some("empty group name".into()));
+				return Some(std::ops::ControlFlow::Break(Err(Some("empty group name".into()))));
 			}
 			let mut n = name;
 			n.push(b'-');
 			doset = Some(n);
 			i += 1;
-			continue;
+			return None;
 		} else if foreignset {
 			i += 1;
-			continue;
+			return None;
 		}
 		let invalid = |what: &str| Err(Some(format!("{what}: {}", lossy(spec))));
 		let p: &[u8] = spec;
@@ -592,7 +622,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 		if at(p, k) == b'(' {
 			let mut list = Vec::new();
 			let Some(e) = xor_list(p, k, &mut list) else {
-				return invalid("invalid argument");
+				return Some(std::ops::ControlFlow::Break(invalid("invalid argument")));
 			};
 			k = e;
 			if let Some(ax) = gaxor {
@@ -612,7 +642,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 			// An option; `-+x` and `+-x` define both `+x` and `-x`.
 			let mut again = 0;
 			let mut w: Vec<u8> = p[k..].to_vec();
-			loop {
+			match omp_continuum::unfold(|| {
 				let mut k = 0;
 				let mut againp = None;
 				let multi = at(&w, 0) == b'*';
@@ -636,11 +666,11 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 					}
 				}
 				if at(&w, k + 1) == 0 {
-					return invalid("invalid argument");
+					return Some(std::ops::ControlFlow::Break(invalid("invalid argument")));
 				}
 				// The name.
 				k += 1;
-				loop {
+				omp_continuum::unfold(|| {
 					let c = at(&w, k);
 					let n = at(&w, k + 1);
 					if c == 0
@@ -649,13 +679,14 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 						|| ((c == b'-' || c == b'+') && (n == b':' || n == b'['))
 						|| (c == b'=' && (n == b':' || n == b'[' || n == b'-'))
 					{
-						break;
+						return Some(());
 					}
 					if c == b'\\' && n != 0 {
 						k += 1;
 					}
 					k += 1;
-				}
+					None
+				});
 				let name_end = k;
 				// Its type.
 				let mut otype = CAO_NEXT;
@@ -683,21 +714,25 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				if c == b'[' {
 					k += 1;
 					let d = k;
-					while k < w.len() && w[k] != b']' {
+					omp_continuum::unfold(|| {
+						if !(k < w.len() && w[k] != b']') {
+							return Some(());
+						}
 						if w[k] == b'\\' && k + 1 < w.len() {
 							k += 1;
 						}
 						k += 1;
-					}
+						None
+					});
 					if k >= w.len() {
-						return invalid("invalid option definition");
+						return Some(std::ops::ControlFlow::Break(invalid("invalid option definition")));
 					}
 					descr = Some(w[d..k].into());
 					k += 1;
 					c = at(&w, k);
 				}
 				if c != 0 && c != b':' {
-					return invalid("invalid option definition");
+					return Some(std::ops::ControlFlow::Break(invalid("invalid option definition")));
 				}
 				let name = &w[name_start..name_end];
 				if !multi {
@@ -709,7 +744,10 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				let mut oargs: Vec<Caarg> = Vec::new();
 				if c == b':' {
 					let (mut oanum, mut onum) = (1, 0);
-					while c == b':' {
+					if omp_continuum::unfold(|| {
+						if c != b':' {
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
 						let mut rest = false;
 						let mut end = None;
 						k += 1;
@@ -722,16 +760,20 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 							if at(&w, k) != b':' && at(&w, k) != 0 {
 								let e = k;
 								k += 1;
-								while k < w.len() && w[k] != b':' {
+								omp_continuum::unfold(|| {
+									if !(k < w.len() && w[k] != b':') {
+										return Some(());
+									}
 									if w[k] == b'\\' && k + 1 < w.len() {
 										k += 1;
 									}
 									k += 1;
-								}
+									None
+								});
 								end = Some(pat_text(&w[e..k]));
 							}
 							if at(&w, k) != b':' {
-								return invalid("invalid option definition");
+								return Some(std::ops::ControlFlow::Break(()));
 							}
 							k += 1;
 							if at(&w, k) == b':' {
@@ -758,9 +800,13 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 						a.end = end;
 						oargs.push(a);
 						if rest {
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 						c = at(&w, k);
+						None
+					}) == std::ops::ControlFlow::Break(())
+					{
+						return Some(std::ops::ControlFlow::Break(invalid("invalid option definition")));
 					}
 				}
 				let descr = descr.or_else(|| {
@@ -789,21 +835,27 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				sets[set].opts.push(opt);
 				match againp {
 					Some(a) if again == 1 => w = a,
-					_ => break,
+					_ => return Some(std::ops::ControlFlow::Continue(())),
 				}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => {
+					return Some(std::ops::ControlFlow::Break(value));
+				},
 			}
 		} else if c0 == b'*' {
 			// The rest arguments.
 			if not {
 				i += 1;
-				continue;
+				return None;
 			}
 			k += 1;
 			if at(p, k) != b':' {
-				return invalid("invalid rest argument definition");
+				return Some(std::ops::ControlFlow::Break(invalid("invalid rest argument definition")));
 			}
 			if sets[set].rest.is_some() {
-				return invalid("doubled rest argument definition");
+				return Some(std::ops::ControlFlow::Break(invalid("doubled rest argument definition")));
 			}
 			k += 1;
 			let mut typ = CAA_REST;
@@ -823,21 +875,25 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 			// A normal argument.
 			if not {
 				i += 1;
-				continue;
+				return None;
 			}
 			let direct = at(p, k).is_ascii_digit();
 			if direct {
 				let mut num: i64 = 0;
-				while at(p, k).is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(at(p, k).is_ascii_digit()) {
+						return Some(());
+					}
 					num = num.wrapping_mul(10).wrapping_add(i64::from(p[k] - b'0'));
 					k += 1;
-				}
+					None
+				});
 				anum = num + 1;
 			} else {
 				anum += 1;
 			}
 			if at(p, k) != b':' {
-				return invalid("invalid argument");
+				return Some(std::ops::ControlFlow::Break(invalid("invalid argument")));
 			}
 			k += 1;
 			let mut typ = CAA_NORMAL;
@@ -854,11 +910,15 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				.position(|t| t.num >= anum - 1)
 				.unwrap_or(list.len());
 			if list.get(pos).is_some_and(|t| t.num == anum - 1) {
-				return invalid("doubled argument definition");
+				return Some(std::ops::ControlFlow::Break(invalid("doubled argument definition")));
 			}
 			list.insert(pos, a);
 		}
 		i += 1;
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let last = sets.len() - 1;
 	set_cadef_opts(&mut sets[last]);
@@ -874,26 +934,31 @@ fn ca_get_opt(d: &Cadef, line: &[u8], full: bool) -> Option<(usize, usize)> {
 	if let Some(i) = d.opts.iter().position(|p| p.active && p.name == line) {
 		return Some((i, line.len()));
 	}
-	if !full {
-		for (i, p) in d.opts.iter().enumerate() {
-			if !p.active {
-				continue;
-			}
-			let hit = if p.args.is_empty() || p.typ == CAO_NEXT {
-				p.name == line
-			} else {
-				line.starts_with(&p.name)
-			};
-			if !hit {
-				continue;
-			}
-			let l = p.name.len();
-			let eq = matches!(p.typ, CAO_OEQUAL | CAO_EQUAL);
-			if eq && l < line.len() && line[l] != b'=' {
-				continue;
-			}
-			return Some((i, if eq && at(line, l) == b'=' { l + 1 } else { l }));
-		}
+	if !full
+		&& let std::ops::ControlFlow::Break(value) =
+			d.opts.iter().enumerate().try_for_each(|(i, p)| {
+				if !p.active {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let hit = if p.args.is_empty() || p.typ == CAO_NEXT {
+					p.name == line
+				} else {
+					line.starts_with(&p.name)
+				};
+				if !hit {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let l = p.name.len();
+				let eq = matches!(p.typ, CAO_OEQUAL | CAO_EQUAL);
+				if eq && l < line.len() && line[l] != b'=' {
+					return std::ops::ControlFlow::Continue(());
+				}
+				std::ops::ControlFlow::Break(Some((
+					i,
+					if eq && at(line, l) == b'=' { l + 1 } else { l },
+				)))
+			}) {
+		return value;
 	}
 	None
 }
@@ -906,7 +971,10 @@ fn ca_get_sopt(d: &Cadef, line: &[u8]) -> (Option<usize>, Option<usize>, Vec<usi
 	let mut list = Vec::new();
 	let mut pp = None;
 	let mut i = 1;
-	while i < line.len() {
+	omp_continuum::unfold(|| {
+		if i >= line.len() {
+			return Some((pp, pp.map(|_| i), std::mem::take(&mut list)));
+		}
 		let p = single_opt(d, pre, line[i]);
 		match p {
 			Some(o) if d.opts[o].active && !d.opts[o].args.is_empty() => {
@@ -917,16 +985,16 @@ fn ca_get_sopt(d: &Cadef, line: &[u8]) -> (Option<usize>, Option<usize>, Vec<usi
 					if matches!(d.opts[o].typ, CAO_OEQUAL | CAO_EQUAL) && at(line, i) == b'=' {
 						i += 1;
 					}
-					return (Some(o), Some(i), list);
+					return Some((Some(o), Some(i), std::mem::take(&mut list)));
 				}
 			},
 			Some(o) if d.opts[o].active => {},
-			_ => return (None, None, list),
+			_ => return Some((None, None, std::mem::take(&mut list))),
 		}
 		pp = p.filter(|&o| d.opts[o].name[0] == pre);
 		i += 1;
-	}
-	(pp, pp.map(|_| i), list)
+		None
+	})
 }
 
 /// zsh `ca_foreign_opt`: whether a set other than `cur` has an option
@@ -945,14 +1013,19 @@ fn ca_get_arg(sets: &[Cadef], set: usize, mut n: i64) -> Option<ArgRef> {
 		return None;
 	}
 	let mut i = 0;
-	while let Some(a) = d.args.get(i)
-		&& (!a.active || n < a.min || n > a.num)
-	{
-		if !a.active {
-			n += 1;
+	omp_continuum::unfold(|| {
+		if let Some(a) = d.args.get(i)
+			&& (!a.active || n < a.min || n > a.num)
+		{
+			if !a.active {
+				n += 1;
+			}
+			i += 1;
+			None
+		} else {
+			Some(())
 		}
-		i += 1;
-	}
+	});
 	if let Some(a) = d.args.get(i)
 		&& a.min <= n
 		&& a.num >= n
@@ -983,22 +1056,22 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 	let single = !opts && cur == compcurrent;
 	let list = xor.unwrap_or_default();
 	let mut n = 0;
-	loop {
+	omp_continuum::unfold(|| {
 		let x: &[u8] = if opts {
 			b"-"
 		} else {
 			match list.get(n) {
 				Some(x) => x,
-				None => break,
+				None => return Some(()),
 			}
 		};
 		n += 1;
 		let mut excludeall = false;
 		let mut sep = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let c = at(x, sep);
 			if matches!(c, b'+' | b'-' | b':' | b'*') || c.is_ascii_digit() {
-				break;
+				return Some(());
 			}
 			match x[sep..].iter().position(|&b| b == b'-') {
 				Some(k) if sep + k + 1 < x.len() => sep += k + 1,
@@ -1006,10 +1079,11 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 					// Just the name of a set or group.
 					excludeall = true;
 					sep = x.len();
-					break;
+					return Some(());
 				},
 			}
-		}
+			None
+		});
 		let grp = (sep > 0).then(|| &x[..sep]);
 		let x = &x[sep..];
 		let extra = usize::from(excludeall);
@@ -1017,11 +1091,11 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 
 		if excludeall || x == b":" {
 			if let Some(g) = grp {
-				for a in &mut d.args {
+				IntoIterator::into_iter(&mut d.args).for_each(|a| {
 					if gs_is(a.gsname.as_ref(), g, extra, true) {
 						a.active = false;
 					}
-				}
+				});
 				if let Some(r) = &mut d.rest
 					&& gs_is(r.gsname.as_ref(), g, extra, true)
 				{
@@ -1032,11 +1106,11 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 			}
 		}
 		if excludeall || x == b"-" {
-			for p in &mut d.opts {
+			IntoIterator::into_iter(&mut d.opts).for_each(|p| {
 				if in_grp(p.gsname.as_ref()) && !(single && p.name.len() >= 3) {
 					p.active = false;
 				}
-			}
+			});
 		}
 		if (excludeall || x == b"*")
 			&& let Some(r) = &mut d.rest
@@ -1060,10 +1134,11 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 				d.opts[o].active = false;
 			}
 			if opts {
-				break;
+				return Some(());
 			}
 		}
-	}
+		None
+	});
 }
 
 /// zsh `ca_opt_arg`: the argument in `line` after the option name
@@ -1071,7 +1146,7 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 fn ca_opt_arg(opt: &Caopt, line: &[u8]) -> BString {
 	let o: &[u8] = &opt.name;
 	let (mut io, mut il) = (0, 0);
-	loop {
+	omp_continuum::unfold(|| {
 		if at(o, io) == b'\\' {
 			io += 1;
 		}
@@ -1079,11 +1154,12 @@ fn ca_opt_arg(opt: &Caopt, line: &[u8]) -> BString {
 			il += 1;
 		}
 		if at(o, io) == 0 || at(o, io) != at(line, il) {
-			break;
+			return Some(());
 		}
 		io += 1;
 		il += 1;
-	}
+		None
+	});
 	if at(line, il) != 0 && matches!(opt.typ, CAO_EQUAL | CAO_OEQUAL) {
 		if at(line, il) == b'\\' {
 			il += 1;
@@ -1165,16 +1241,16 @@ impl LineParser<'_> {
 		let cc = self.cc;
 		{
 			let ds = &mut self.sets[d];
-			for o in &mut ds.opts {
+			IntoIterator::into_iter(&mut ds.opts).for_each(|o| {
 				o.active = true;
-			}
+			});
 			ds.argsactive = true;
 			if let Some(r) = &mut ds.rest {
 				r.active = true;
 			}
-			for a in &mut ds.args {
+			IntoIterator::into_iter(&mut ds.args).for_each(|a| {
 				a.active = true;
-			}
+			});
 		}
 		let argend = words.len() as i64 - 1;
 		let mut state = Scal {
@@ -1211,12 +1287,15 @@ impl LineParser<'_> {
 			let mut argxor: Option<ArgRef> = None;
 			let mut sopts: Vec<usize> = Vec::new();
 			let mut wasopt: Option<usize> = None;
-			// zsh's `pe` (reset for each word that is looked at).
-			let mut pe: Option<usize>;
 			let mut doff: i64 = 0;
 			let mut cur: i64 = 2;
-			'words: while let Some(line) = words.get((cur - 1) as usize) {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Need> {
+				let Some(line) = words.get((cur - 1) as usize) else {
+					return Ok(std::ops::ControlFlow::Break(false));
+				};
 				let line: &[u8] = line;
+				// zsh's `pe` (reset for each word that is looked at).
+				let mut pe: Option<usize> = None;
 				let pm = matches!(line.first(), Some(b'-' | b'+'));
 				'word: {
 					let mut ddef = None;
@@ -1300,7 +1379,6 @@ impl LineParser<'_> {
 								_ => 2,
 							};
 						}
-						pe = None;
 						wasopt = None;
 
 						// What is it? (zsh's `if`/`else if` chain, with the
@@ -1409,12 +1487,12 @@ impl LineParser<'_> {
 								state.inopt = cur;
 								state.argend = argend;
 								state.singles = i64::from(pe.is_none_or(|e| e >= line.len()));
-								for j in 1..pe.unwrap_or(0) {
+								(1..pe.unwrap_or(0)).for_each(|j| {
 									if let Some(t) = single_opt(&self.sets[d], line[0], line[j]) {
 										oargs[t].get_or_insert_with(Vec::new);
 										self.inactive_opt_xor(d, t, cur);
 									}
-								}
+								});
 								if let Some(def) = state.def
 									&& own_word_arg(typ, line, pe.unwrap_or(0))
 								{
@@ -1430,7 +1508,7 @@ impl LineParser<'_> {
 									state.curopt = None;
 								}
 							},
-							Word::Foreign => break 'parse true,
+							Word::Foreign => return Ok(std::ops::ControlFlow::Break(true)),
 							Word::Arg => {
 								// The `-A` pattern: a match is an unknown option.
 								if let Some(np) = &napat
@@ -1453,9 +1531,9 @@ impl LineParser<'_> {
 								let ds = &self.sets[d];
 								if ds.args.is_empty() && ds.rest.is_none() && !line.is_empty() && !pm {
 									if !multi && cur > cc {
-										break 'words;
+										return Ok(std::ops::ControlFlow::Break(false));
 									}
-									break 'parse true;
+									return Ok(std::ops::ControlFlow::Break(true));
 								}
 								adef = ca_get_arg(&self.sets, d, state.nth);
 								state.def = adef;
@@ -1465,7 +1543,7 @@ impl LineParser<'_> {
 									// The rest arguments: what follows is theirs,
 									// unless the current word was described already.
 									if last.def.is_some() {
-										break 'words;
+										return Ok(std::ops::ControlFlow::Break(false));
 									}
 									state.opt = i64::from(
 										cur == state.nargbeg + 1 && (!multi || line.is_empty() || pm),
@@ -1477,7 +1555,7 @@ impl LineParser<'_> {
 									last = state;
 									last.ddef = None;
 									last.dopt = None;
-									break 'words;
+									return Ok(std::ops::ControlFlow::Break(false));
 								}
 								args.push(line.into());
 								if let Some(a) = adef {
@@ -1520,7 +1598,7 @@ impl LineParser<'_> {
 									.extend(words[(cur - 1) as usize..].iter().cloned());
 								last.ddef = None;
 								last.dopt = None;
-								break 'words;
+								return Ok(std::ops::ControlFlow::Break(false));
 							}
 						} else if let Some(def) = state.def
 							&& let Some(end) = &def.get(&self.sets).end
@@ -1567,8 +1645,8 @@ impl LineParser<'_> {
 					}
 				}
 				cur += 1;
-			}
-			false
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?
 		};
 		if !skip {
 			last.actopts = self.sets[d].opts.iter().filter(|o| o.active).count() as i64;
@@ -1621,110 +1699,116 @@ fn ca_set_data(
 	let mut miss = false;
 	let mut oopt: i64 = 1;
 	let mut lopt = false;
-	loop {
+	omp_continuum::unfold(|| {
 		let addopt = if opt { 0 } else { head.oopt };
-		while let Some(ar) = arg {
-			let a = ar.get(sets);
-			if !(opt || a.num < 0 || (a.min <= head.nth + addopt && a.num >= head.nth)) {
-				break;
-			}
-			lopt = a.typ == CAA_OPT;
-			if !opt && !lopt && oopt > 0 {
-				oopt = 0;
-			}
-			let known = data
-				.descr
-				.iter()
-				.zip(&data.act)
-				.any(|(d, ac)| *d == a.descr && *ac == a.action);
-			// With an ignored prefix, no normal arguments are completed.
-			if single && a.opt.is_none() {
-				return;
-			}
-			if !known {
-				data.descr.push(a.descr.clone());
-				data.act.push(a.action.clone());
-				if !restr {
-					if a.typ == CAA_RARGS {
-						restr = true;
-						restrict_range(ctx, head.optbeg, head.argend);
-					} else if a.typ == CAA_RREST {
-						restr = true;
-						restrict_range(ctx, head.argbeg, head.argend);
-					}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match arg {
+			Some(ar) => {
+				let a = ar.get(sets);
+				if !(opt || a.num < 0 || (a.min <= head.nth + addopt && a.num >= head.nth)) {
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
-				let mut buf = a.gsname.clone().unwrap_or_default();
-				if let Some(o) = &a.opt {
-					buf.extend_from_slice(b"option");
-					buf.extend_from_slice(o);
-					if a.num > 0 && a.typ < CAA_REST {
-						buf.extend_from_slice(format!("-{}", a.num).as_bytes());
+				lopt = a.typ == CAA_OPT;
+				if !opt && !lopt && oopt > 0 {
+					oopt = 0;
+				}
+				let known = data
+					.descr
+					.iter()
+					.zip(&data.act)
+					.any(|(d, ac)| *d == a.descr && *ac == a.action);
+				// With an ignored prefix, no normal arguments are completed.
+				if single && a.opt.is_none() {
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				if !known {
+					data.descr.push(a.descr.clone());
+					data.act.push(a.action.clone());
+					if !restr {
+						if a.typ == CAA_RARGS {
+							restr = true;
+							restrict_range(ctx, head.optbeg, head.argend);
+						} else if a.typ == CAA_RREST {
+							restr = true;
+							restrict_range(ctx, head.argbeg, head.argend);
+						}
+					}
+					let mut buf = a.gsname.clone().unwrap_or_default();
+					if let Some(o) = &a.opt {
+						buf.extend_from_slice(b"option");
+						buf.extend_from_slice(o);
+						if a.num > 0 && a.typ < CAA_REST {
+							buf.extend_from_slice(format!("-{}", a.num).as_bytes());
+						} else {
+							buf.extend_from_slice(b"-rest");
+						}
+					} else if a.num > 0 {
+						buf.extend_from_slice(format!("argument-{}", a.num).as_bytes());
 					} else {
-						buf.extend_from_slice(b"-rest");
+						buf.extend_from_slice(b"argument-rest");
 					}
-				} else if a.num > 0 {
-					buf.extend_from_slice(format!("argument-{}", a.num).as_bytes());
-				} else {
-					buf.extend_from_slice(b"argument-rest");
+					data.subc.push(buf);
 				}
-				data.subc.push(buf);
-			}
-			// An argument the option requires in the next word is all that
-			// may come here: no normal arguments.
-			if a.typ == CAA_NORMAL
-				&& opt
-				&& optdef.is_some_and(|(s, o)| {
-					matches!(sets[s].opts[o].typ, CAO_NEXT | CAO_ODIRECT | CAO_OEQUAL)
-				}) {
-				return;
-			}
-			if single {
-				break;
-			}
-			if opt {
-				if !lopt {
-					break;
+				// An argument the option requires in the next word is all that
+				// may come here: no normal arguments.
+				if a.typ == CAA_NORMAL
+					&& opt
+					&& optdef.is_some_and(|(s, o)| {
+						matches!(sets[s].opts[o].typ, CAO_NEXT | CAO_ODIRECT | CAO_OEQUAL)
+					}) {
+					return Some(std::ops::ControlFlow::Break(()));
 				}
-				arg = ar.next(sets);
-			} else if a.num >= 0 && ar.next(sets).is_none() && miss {
-				arg = head_rest();
-			} else {
-				let onum = a.num;
-				let rest = onum != a.min && onum == head.nth;
-				arg = ar.next(sets);
-				if let Some(n) = arg {
-					if n.get(sets).num != onum + 1 {
-						miss = true;
+				if single {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				if opt {
+					if !lopt {
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-				} else if rest || (oopt > 0 && !opt) {
+					arg = ar.next(sets);
+				} else if a.num >= 0 && ar.next(sets).is_none() && miss {
 					arg = head_rest();
-					oopt = -1;
+				} else {
+					let onum = a.num;
+					let rest = onum != a.min && onum == head.nth;
+					arg = ar.next(sets);
+					if let Some(n) = arg {
+						if n.get(sets).num != onum + 1 {
+							miss = true;
+						}
+					} else if rest || (oopt > 0 && !opt) {
+						arg = head_rest();
+						oopt = -1;
+					}
 				}
-			}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return Some(value);
 		}
 		if !single && opt && (lopt || head.oopt != 0) {
 			opt = false;
 			arg = ca_get_arg(sets, head.d, head.nth);
-			continue;
+			return None;
 		}
 		if !opt && oopt > 0 {
 			oopt = -1;
 			arg = head_rest();
-			continue;
+			return None;
 		}
-		return;
-	}
+		Some(())
+	});
 }
 
 /// zsh `ca_nullist`: the arguments joined with NULs.
 fn ca_nullist(l: &[BString]) -> BString {
 	let mut out = BString::default();
-	for (i, s) in l.iter().enumerate() {
+	l.iter().enumerate().for_each(|(i, s)| {
 		if i > 0 {
 			out.push(0);
 		}
 		out.extend_from_slice(s);
-	}
+	});
 	out
 }
 
@@ -1732,17 +1816,17 @@ fn ca_nullist(l: &[BString]) -> BString {
 /// backslashes in them escaped.
 fn ca_colonlist(l: &[BString]) -> BString {
 	let mut out = BString::default();
-	for (i, s) in l.iter().enumerate() {
+	l.iter().enumerate().for_each(|(i, s)| {
 		if i > 0 {
 			out.push(b':');
 		}
-		for &c in s.iter() {
+		s.iter().for_each(|&c| {
 			if c == b':' || c == b'\\' {
 				out.push(b'\\');
 			}
 			out.push(c);
-		}
-	}
+		});
+	});
 	out
 }
 
@@ -1798,7 +1882,7 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			ignore_prefix(ctx, &mut failed, usize::try_from(doff).unwrap_or(0))?;
 			let mut data = Data::default();
 			let mut ret = 1;
-			for st in states {
+			IntoIterator::into_iter(states).for_each(|st| {
 				if let Some(def) = st.s.def {
 					ret = 0;
 					let opt = def.get(&rec.sets).opt.is_some();
@@ -1812,7 +1896,7 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						doff > 0,
 					);
 				}
-			}
+			});
 			if ret == 0 {
 				setaparam(ctx, &mut failed, &args[1], data.descr)?;
 				setaparam(ctx, &mut failed, &args[2], data.act)?;
@@ -1824,7 +1908,7 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let cc = compcurrent(ctx, &mut failed)?;
 			let mut lists: [Vec<BString>; 4] = Default::default();
 			let mut ret = 1;
-			for st in states {
+			IntoIterator::into_iter(states).for_each(|st| {
 				let s = &st.s;
 				let def = s.def.map(|r| r.get(&rec.sets));
 				let want = s.actopts != 0
@@ -1842,12 +1926,12 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 							}
 					});
 				if !want {
-					continue;
+					return;
 				}
 				ret = 0;
-				for p in &rec.sets[s.d].opts {
+				IntoIterator::into_iter(&rec.sets[s.d].opts).for_each(|p| {
 					if !p.active || p.not {
-						continue;
+						return;
 					}
 					let l = &mut lists[match p.typ {
 						CAO_NEXT => 0,
@@ -1863,8 +1947,8 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 					if !l.contains(&str) {
 						l.push(str);
 					}
-				}
-			}
+				});
+			});
 			if ret == 0 {
 				let [next, direct, odirect, equal] = lists;
 				setaparam(ctx, &mut failed, &args[1], next)?;
@@ -1881,7 +1965,7 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		b'L' => {
 			let mut data = Data::default();
 			let mut ret = 1;
-			for st in states {
+			IntoIterator::into_iter(states).for_each(|st| {
 				let d = st.s.d;
 				if let Some((o, _)) = ca_get_opt(&rec.sets[d], &args[1], true)
 					&& let Some(a) = first_oarg(&rec.sets, d, o)
@@ -1889,7 +1973,7 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 					ret = 0;
 					ca_set_data(ctx, &rec, &mut data, true, Some(a), Some((d, o)), true);
 				}
-			}
+			});
 			if ret == 0 {
 				setaparam(ctx, &mut failed, &args[2], data.descr)?;
 				setaparam(ctx, &mut failed, &args[3], data.act)?;
@@ -1933,16 +2017,20 @@ pub fn comparguments(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let line: Vec<BString> = states.iter().flat_map(|s| s.args.iter().cloned()).collect();
 			setaparam(ctx, &mut failed, &args[1], line)?;
 			let mut kv = Vec::new();
-			for st in states {
-				for (o, a) in rec.sets[st.s.d].opts.iter().zip(&st.oargs) {
-					if let Some(a) = a {
-						let mut k = o.gsname.clone().unwrap_or_default();
-						k.extend_from_slice(&o.name);
-						kv.push(k);
-						kv.push(if nul { ca_nullist(a) } else { ca_colonlist(a) });
-					}
-				}
-			}
+			IntoIterator::into_iter(states).for_each(|st| {
+				rec.sets[st.s.d]
+					.opts
+					.iter()
+					.zip(&st.oargs)
+					.for_each(|(o, a)| {
+						if let Some(a) = a {
+							let mut k = o.gsname.clone().unwrap_or_default();
+							k.extend_from_slice(&o.name);
+							kv.push(k);
+							kv.push(if nul { ca_nullist(a) } else { ca_colonlist(a) });
+						}
+					});
+			});
 			sethparam(ctx, &mut failed, &args[2], &kv)?;
 			0
 		},
@@ -1987,7 +2075,7 @@ fn init(ctx: &mut Ctx<'_, '_>, rec: Option<Record>, args: &[BString]) -> R {
 	let mut p = LineParser { sets, doff: 0, words: &words, cc, last: Castate::default() };
 	let mut stack: Vec<Castate> = Vec::new();
 	let mut ret = 0;
-	for d in 0..n {
+	(0..n).try_for_each(|d| -> Result<(), Need> {
 		let used = !p.parse_line(ctx, &mut failed, d, multi)?;
 		let more = d + 1 < n;
 		if used && more {
@@ -1998,7 +2086,8 @@ fn init(ctx: &mut Ctx<'_, '_>, rec: Option<Record>, args: &[BString]) -> R {
 				None => ret = 1,
 			}
 		}
-	}
+		Ok(())
+	})?;
 	let mut states = Vec::with_capacity(stack.len() + 1);
 	states.push(p.last);
 	states.extend(stack.into_iter().rev());

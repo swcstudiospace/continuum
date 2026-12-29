@@ -187,22 +187,23 @@ pub fn alignmultiwordleft(ed: &Editor, pos: &mut usize, setpos: bool) -> bool {
 		return false;
 	}
 	loccs -= 1;
-	loop {
+	omp_continuum::unfold(|| {
 		let c = ed.line[loccs];
 		if is_basechar(c) {
 			if setpos {
 				*pos = loccs;
 			}
-			return true;
+			return Some(true);
 		}
 		if !is_combining(c) {
-			return false;
+			return Some(false);
 		}
 		if loccs == 0 {
-			return false;
+			return Some(false);
 		}
 		loccs -= 1;
-	}
+		None
+	})
 }
 
 /// zsh `alignmultiwordright`: when `*pos` is on a combining character
@@ -214,14 +215,20 @@ pub fn alignmultiwordright(ed: &Editor, pos: &mut usize, setpos: bool) -> bool {
 		return false;
 	}
 	let mut loccs = *pos + 1;
-	while loccs < ed.line.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if loccs >= ed.line.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if !is_combining(ed.line[loccs]) {
 			if setpos {
 				*pos = loccs;
 			}
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		loccs += 1;
+		None
+	}) {
+		return value;
 	}
 	if setpos {
 		*pos = loccs;
@@ -303,7 +310,7 @@ pub fn spaceinline(ed: &mut Editor, ct: usize) {
 	}
 	let at = hl_pos(ed.cs);
 	let d = hl_pos(ct);
-	for i in 0..ed.region_highlights.len() {
+	(0..ed.region_highlights.len()).for_each(|i| {
 		let sub = hl_sub(ed, ed.region_highlights[i].flags);
 		let rh = &mut ed.region_highlights[i];
 		if i64::from(rh.start) - sub >= at {
@@ -312,7 +319,7 @@ pub fn spaceinline(ed: &mut Editor, ct: usize) {
 		if i64::from(rh.end) - sub >= at {
 			rh.end = hl_store(i64::from(rh.end) + d);
 		}
-	}
+	});
 	ed.region_active = 0;
 }
 
@@ -336,7 +343,7 @@ pub fn shiftchars(ed: &mut Editor, to: usize, cnt: usize) {
 	}
 	let at = hl_pos(to);
 	let end = hl_pos(to + cnt);
-	for i in 0..ed.region_highlights.len() {
+	(0..ed.region_highlights.len()).for_each(|i| {
 		let sub = hl_sub(ed, ed.region_highlights[i].flags);
 		let rh = &mut ed.region_highlights[i];
 		if i64::from(rh.start) - sub > at {
@@ -353,7 +360,7 @@ pub fn shiftchars(ed: &mut Editor, to: usize, cnt: usize) {
 				hl_store(at)
 			};
 		}
-	}
+	});
 	let len = ed.line.len();
 	ed.line.drain(to.min(len)..(to + cnt).min(len));
 	ed.region_active = 0;
@@ -443,9 +450,9 @@ pub fn backkill(zle: &mut Zle, ed: &mut Editor, ct: usize, flags: u32) {
 		ct
 	} else {
 		let origcs = ed.cs;
-		for _ in 0..ct {
+		(0..ct).for_each(|_| {
 			deccs(ed);
-		}
+		});
 		origcs - ed.cs
 	};
 	cut(zle, ed, ed.cs, ct, flags);
@@ -457,9 +464,9 @@ pub fn backkill(zle: &mut Zle, ed: &mut Editor, ct: usize, flags: u32) {
 pub fn forekill(zle: &mut Zle, ed: &mut Editor, ct: usize, flags: u32) {
 	let i = ed.cs;
 	let ct = if flags & cutflags::RAW == 0 {
-		for _ in 0..ct {
+		(0..ct).for_each(|_| {
 			inccs(ed);
-		}
+		});
 		let n = ed.cs - i;
 		ed.cs = i;
 		n
@@ -479,9 +486,9 @@ pub fn backdel(ed: &mut Editor, ct: usize, flags: u32) {
 		shiftchars(ed, ed.cs, ct);
 	} else {
 		let origcs = ed.cs;
-		for _ in 0..ct {
+		(0..ct).for_each(|_| {
 			deccs(ed);
-		}
+		});
 		shiftchars(ed, ed.cs, origcs - ed.cs);
 	}
 	ccright(ed);
@@ -494,9 +501,9 @@ pub fn foredel(ed: &mut Editor, ct: usize, flags: u32) {
 		shiftchars(ed, ed.cs, ct);
 	} else {
 		let origcs = ed.cs;
-		for _ in 0..ct {
+		(0..ct).for_each(|_| {
 			inccs(ed);
-		}
+		});
 		let n = ed.cs - origcs;
 		ed.cs = origcs;
 		shiftchars(ed, ed.cs, n);
@@ -537,18 +544,26 @@ pub fn findeol(ed: &Editor) -> usize {
 /// [`findbol`] from position `x`.
 pub fn findbol_at(line: &[char], x: usize) -> usize {
 	let mut x = x.min(line.len());
-	while x > 0 && line[x - 1] != '\n' {
+	omp_continuum::unfold(|| {
+		if !(x > 0 && line[x - 1] != '\n') {
+			return Some(());
+		}
 		x -= 1;
-	}
+		None
+	});
 	x
 }
 
 /// [`findeol`] from position `x`.
 pub fn findeol_at(line: &[char], x: usize) -> usize {
 	let mut x = x.min(line.len());
-	while x != line.len() && line[x] != '\n' {
+	omp_continuum::unfold(|| {
+		if !(x != line.len() && line[x] != '\n') {
+			return Some(());
+		}
 		x += 1;
-	}
+		None
+	});
 	x
 }
 
@@ -594,18 +609,18 @@ fn wcs_nicechar(c: char, print_eight: bool, out: &mut Vec<u8>) {
 /// `nicechar`), newlines kept as line breaks.
 pub fn format_msg(msg: &[u8], print_eight: bool) -> BString {
 	let mut out = Vec::with_capacity(msg.len());
-	for chunk in msg.utf8_chunks() {
-		for c in chunk.valid().chars() {
+	IntoIterator::into_iter(msg.utf8_chunks()).for_each(|chunk| {
+		chunk.valid().chars().for_each(|c| {
 			if c == '\n' {
 				out.push(b'\n');
 			} else {
 				wcs_nicechar(c, print_eight, &mut out);
 			}
-		}
-		for &b in chunk.invalid() {
+		});
+		IntoIterator::into_iter(chunk.invalid()).for_each(|&b| {
 			nicechar_sel(b, false, print_eight, &mut out);
-		}
-	}
+		});
+	});
 	BString::from(out)
 }
 
@@ -645,7 +660,7 @@ pub const fn handlefeep(ed: &mut Editor) -> i32 {
 /// (`cshjunkiequotes`: the `CSH_JUNKIE_QUOTES` form).
 pub fn bindztrdup(s: &[u8], cshjunkiequotes: bool) -> Vec<u8> {
 	let mut buf = Vec::with_capacity(s.len() * 2);
-	for &b in s {
+	IntoIterator::into_iter(s).for_each(|&b| {
 		let mut c = b;
 		if c & 0x80 != 0 {
 			buf.extend_from_slice(b"\\M-");
@@ -659,7 +674,7 @@ pub fn bindztrdup(s: &[u8], cshjunkiequotes: bool) -> Vec<u8> {
 			buf.push(b'\\');
 		}
 		buf.push(c);
-	}
+	});
 	dquotedztrdup(&buf, cshjunkiequotes)
 }
 
@@ -668,57 +683,53 @@ fn dquotedztrdup(s: &[u8], cshjunkiequotes: bool) -> Vec<u8> {
 	let mut p = Vec::with_capacity(s.len() * 4 + 2);
 	if cshjunkiequotes {
 		let mut inquote = false;
-		for &c in s {
-			match c {
-				b'"' | b'$' | b'`' => {
-					if inquote {
-						p.push(b'"');
-						inquote = false;
-					}
+		IntoIterator::into_iter(s).for_each(|&c| match c {
+			b'"' | b'$' | b'`' => {
+				if inquote {
+					p.push(b'"');
+					inquote = false;
+				}
+				p.push(b'\\');
+				p.push(c);
+			},
+			_ => {
+				if !inquote {
+					p.push(b'"');
+					inquote = true;
+				}
+				if c == b'\n' {
 					p.push(b'\\');
-					p.push(c);
-				},
-				_ => {
-					if !inquote {
-						p.push(b'"');
-						inquote = true;
-					}
-					if c == b'\n' {
-						p.push(b'\\');
-					}
-					p.push(c);
-				},
-			}
-		}
+				}
+				p.push(c);
+			},
+		});
 		if inquote {
 			p.push(b'"');
 		}
 	} else {
 		let mut pending = false;
 		p.push(b'"');
-		for &c in s {
-			match c {
-				b'\\' => {
-					if pending {
-						p.push(b'\\');
-					}
+		IntoIterator::into_iter(s).for_each(|&c| match c {
+			b'\\' => {
+				if pending {
 					p.push(b'\\');
-					pending = true;
-				},
-				b'"' | b'$' | b'`' => {
-					if pending {
-						p.push(b'\\');
-					}
+				}
+				p.push(b'\\');
+				pending = true;
+			},
+			b'"' | b'$' | b'`' => {
+				if pending {
 					p.push(b'\\');
-					p.push(c);
-					pending = false;
-				},
-				_ => {
-					p.push(c);
-					pending = false;
-				},
-			}
-		}
+				}
+				p.push(b'\\');
+				p.push(c);
+				pending = false;
+			},
+			_ => {
+				p.push(c);
+				pending = false;
+			},
+		});
 		if pending {
 			p.push(b'\\');
 		}
@@ -790,14 +801,18 @@ pub fn upline_by(ed: &mut Editor, n: i64) -> i64 {
 		ed.ls.lastcol = hl_pos(ed.cs - findbol(ed));
 	}
 	ed.cs = findbol(ed);
-	while n != 0 {
+	omp_continuum::unfold(|| {
+		if n == 0 {
+			return Some(());
+		}
 		if ed.cs == 0 {
-			break;
+			return Some(());
 		}
 		ed.cs -= 1;
 		ed.cs = findbol(ed);
 		n -= 1;
-	}
+		None
+	});
 	if n == 0 {
 		line_col(ed);
 	}
@@ -814,14 +829,18 @@ pub fn downline_by(ed: &mut Editor, n: i64) -> i64 {
 	if ed.ls.lastcol == -1 {
 		ed.ls.lastcol = hl_pos(ed.cs - findbol(ed));
 	}
-	while n != 0 {
+	omp_continuum::unfold(|| {
+		if n == 0 {
+			return Some(());
+		}
 		let x = findeol(ed);
 		if x == ed.line.len() {
-			break;
+			return Some(());
 		}
 		ed.cs = x + 1;
 		n -= 1;
-	}
+		None
+	});
 	if n == 0 {
 		line_col(ed);
 	}
@@ -847,9 +866,13 @@ fn line_col(ed: &mut Editor) {
 /// zsh `vifirstnonblank`: the cursor to the first non-blank of its line.
 pub fn vifirstnonblank(ed: &mut Editor) {
 	ed.cs = findbol(ed);
-	while ed.cs != ed.line.len() && iblank(ed.line[ed.cs]) {
+	omp_continuum::unfold(|| {
+		if !(ed.cs != ed.line.len() && iblank(ed.line[ed.cs])) {
+			return Some(());
+		}
 		inccs(ed);
-	}
+		None
+	});
 }
 
 /// The buffer [`KctBuf`] names, if set.
@@ -905,9 +928,9 @@ pub fn pastebuf(ed: &mut Editor, buf: &CutBuffer, mult: i64, position: u8) {
 			inccs(ed);
 		}
 		ed.yank.0 = ed.cs;
-		for _ in 0..mult.max(0) {
+		(0..mult.max(0)).for_each(|_| {
 			insert_at_cs(ed, &buf.buf);
-		}
+		});
 		ed.yank.1 = ed.cs;
 		if ed.cs != 0 && invicmdmode(ed) {
 			deccs(ed);
@@ -937,14 +960,14 @@ pub fn doinsert(ed: &mut Editor, zstr: &[char]) {
 	} else {
 		overwrite_room(ed, zstr, m, total);
 	}
-	for _ in 0..m {
-		for &c in zstr {
+	(0..m).for_each(|_| {
+		IntoIterator::into_iter(zstr).for_each(|&c| {
 			if let Some(slot) = ed.line.get_mut(ed.cs) {
 				*slot = c;
 			}
 			ed.cs += 1;
-		}
-	}
+		});
+	});
 	if neg {
 		ed.cs = ed.cs.saturating_sub(total);
 	}
@@ -962,10 +985,14 @@ fn overwrite_room(ed: &mut Editor, zstr: &[char], m: usize, total: usize) {
 		.saturating_mul(m);
 	let mut pos = ed.cs;
 	let mut i = count;
-	while pos < ed.line.len() && ed.line[pos] != '\n' && i > 0 {
+	omp_continuum::unfold(|| {
+		if !(pos < ed.line.len() && ed.line[pos] != '\n' && i > 0) {
+			return Some(());
+		}
 		i -= 1;
 		incpos(ed, &mut pos);
-	}
+		None
+	});
 	let span = pos - ed.cs;
 	if span < total {
 		spaceinline(ed, total - span);
@@ -980,9 +1007,13 @@ fn overwrite_room(ed: &mut Editor, zstr: &[char], m: usize, total: usize) {
 /// base. Digits that would overflow are ignored (zsh truncates there).
 pub fn zstrtol0(s: &[u8]) -> i64 {
 	let mut i = 0;
-	while s.get(i).is_some_and(|&c| c == b' ' || c == b'\t') {
+	omp_continuum::unfold(|| {
+		if !(s.get(i).is_some_and(|&c| c == b' ' || c == b'\t')) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = s.get(i) == Some(&b'-');
 	if neg || s.get(i) == Some(&b'+') {
 		i += 1;
@@ -1005,22 +1036,28 @@ pub fn zstrtol0(s: &[u8]) -> i64 {
 	};
 	let mut calc: u64 = 0;
 	let mut trunc = false;
-	while let Some(d) = s
-		.get(i)
-		.and_then(|&c| char::from(c).to_digit(36))
-		.filter(|&d| u64::from(d) < base)
-	{
-		if !trunc {
-			match calc
-				.checked_mul(base)
-				.and_then(|v| v.checked_add(u64::from(d)))
-			{
-				Some(v) => calc = v,
-				None => trunc = true,
-			}
+	omp_continuum::unfold(|| {
+		match s
+			.get(i)
+			.and_then(|&c| char::from(c).to_digit(36))
+			.filter(|&d| u64::from(d) < base)
+		{
+			Some(d) => {
+				if !trunc {
+					match calc
+						.checked_mul(base)
+						.and_then(|v| v.checked_add(u64::from(d)))
+					{
+						Some(v) => calc = v,
+						None => trunc = true,
+					}
+				}
+				i += 1;
+				None
+			},
+			_ => Some(()),
 		}
-		i += 1;
-	}
+	});
 	// zsh stores the unsigned accumulation in a signed zlong.
 	#[allow(clippy::cast_possible_wrap, reason = "zsh's zulong to zlong conversion")]
 	let v = calc as i64;
@@ -1030,9 +1067,9 @@ pub fn zstrtol0(s: &[u8]) -> i64 {
 /// Give character `c` back to the input (zsh `ungetbyte` of its bytes):
 /// the next read sees it first.
 pub fn ungetchar(ed: &mut Editor, c: char) {
-	for &b in zlecharasstring(c).iter().rev() {
+	zlecharasstring(c).iter().rev().for_each(|&b| {
 		ed.unget.push_front(b);
-	}
+	});
 }
 
 #[cfg(test)]

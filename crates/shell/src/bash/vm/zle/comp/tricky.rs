@@ -286,18 +286,21 @@ pub fn get_comp_string(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 
 /// zsh `pfxlen`: the length of the common prefix of the metafied `s` and
 /// `t`, whole (UTF-8) characters only.
-pub const fn pfxlen(s: &[u8], t: &[u8]) -> usize {
+pub fn pfxlen(s: &[u8], t: &[u8]) -> usize {
 	let (mut i, mut lasti, mut pending) = (0usize, 0usize, 0u8);
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let inc = if s[i] == crate::bash::syntax::zsh::tok::META {
 			if at(t, i) != s[i] || at(t, i + 1) != at(s, i + 1) {
-				break;
+				return Some(());
 			}
 			i += 2;
 			at(s, i - 1) ^ 32
 		} else {
 			if at(t, i) != s[i] {
-				break;
+				return Some(());
 			}
 			i += 1;
 			s[i - 1]
@@ -308,17 +311,18 @@ pub const fn pfxlen(s: &[u8], t: &[u8]) -> usize {
 				0xc2..=0xdf => 1,
 				0xe0..=0xef => 2,
 				0xf0..=0xf4 => 3,
-				_ => break,
+				_ => return Some(()),
 			};
 		} else if inc & 0xc0 == 0x80 {
 			pending -= 1;
 		} else {
-			break;
+			return Some(());
 		}
 		if pending == 0 {
 			lasti = i;
 		}
-	}
+		None
+	});
 	lasti
 }
 
@@ -341,7 +345,10 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 	{
 		i = i + 2 + p + 1;
 	}
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = s[i];
 		if c == STRING || c == QSTRING {
 			i += 1;
@@ -350,9 +357,13 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 			} else if at(s, i) == STRING || at(s, i) == QSTRING {
 				i += 1;
 			} else {
-				while i < s.len() && matches!(s[i], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE) {
+				omp_continuum::unfold(|| {
+					if !(i < s.len() && matches!(s[i], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				if matches!(at(s, i), b'#' | POUND) {
 					i += 1;
 				}
@@ -362,7 +373,7 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 			}
 		} else {
 			if ((c == POUND || c == HAT) && extendedglob) || c == STAR || c == BAR || c == QUEST {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			if skipparens(INBRACK, OUTBRACK, s, &mut i) == 0
 				|| skipparens(INANG, OUTANG, s, &mut i) == 0
@@ -371,12 +382,15 @@ pub fn cmphaswilds(s: &[u8], extendedglob: bool, ignorebraces: bool) -> bool {
 					&& at(s, i + 1) == b':'
 					&& skipparens(INPAR, OUTPAR, s, &mut i) == 0)
 			{
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			if i < s.len() {
 				i += 1;
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -387,9 +401,9 @@ fn checkparams(zw: &mut Zw<'_, '_>, p: &[u8]) -> bool {
 	let names = zw.params(params::scan_names).unwrap_or_default();
 	let l = p.len();
 	let (mut n, mut e) = (0, false);
-	for nam in &names {
+	let _ = IntoIterator::into_iter(&names).try_for_each(|nam| {
 		if n >= 2 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if pfxlen(p, nam) == l {
 			n += 1;
@@ -397,7 +411,8 @@ fn checkparams(zw: &mut Zw<'_, '_>, p: &[u8]) -> bool {
 				e = true;
 			}
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if n == 1 {
 		return zw.getsparam(p).is_some();
 	}
@@ -449,13 +464,17 @@ fn usetab(zw: &mut Zw<'_, '_>) -> bool {
 		return false;
 	}
 	let cs = zw.ed.cs.min(zw.ed.line.len());
-	for &ch in zw.ed.line[..cs].iter().rev() {
-		if ch == '\n' {
-			break;
-		}
-		if ch != '\t' && ch != ' ' {
-			return false;
-		}
+	if let std::ops::ControlFlow::Break(Some(value)) =
+		zw.ed.line[..cs].iter().rev().try_for_each(|&ch| {
+			if ch == '\n' {
+				return std::ops::ControlFlow::Break(None);
+			}
+			if ch != '\t' && ch != ' ' {
+				return std::ops::ControlFlow::Break(Some(false));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if zw.zle.comp.tricky.compfunc.is_some() {
 		zw.zle.comp.tricky.wouldinstab = 1;
@@ -778,12 +797,12 @@ fn getcurcmd_pos(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 		inwhat:    IN_NOTHING,
 	});
 	let mut s = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let curlincmd = lx.incmdpos();
 		lx.ctxtlex();
 		let tok = lx.tok();
 		if tok == LexTok::Endinput || tok == LexTok::Lexerr {
-			break;
+			return Some(());
 		}
 		if tok == LexTok::String && curlincmd {
 			s = lx.tokstr().map(<[u8]>::to_vec);
@@ -792,9 +811,10 @@ fn getcurcmd_pos(zw: &mut Zw<'_, '_>) -> Option<Vec<u8>> {
 			t.cmdwe = ll + 1 - lx.inbufct();
 		}
 		if lx.lexflags() == 0 {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	s
 }
 
@@ -993,10 +1013,14 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 		// Parameter expressions: expansion when the cursor ends one.
 		if lst == COMP_EXPAND_COMPLETE {
 			// zsh's do-while over the word.
-			loop {
-				while q < s.len() && s[q] != STRING {
+			omp_continuum::unfold(|| {
+				omp_continuum::unfold(|| {
+					if !(q < s.len() && s[q] != STRING) {
+						return Some(());
+					}
 					q += 1;
-				}
+					None
+				});
 				if at(&s, q) == STRING && !matches!(at(&s, q + 1), INPAR | INPARMATH | INBRACK) {
 					q += 1;
 					if at(&s, q) == INBRACE {
@@ -1004,9 +1028,14 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 							lst = COMP_EXPAND;
 						}
 					} else {
-						while q < s.len() && matches!(s[q], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE) {
+						omp_continuum::unfold(|| {
+							if !(q < s.len() && matches!(s[q], b'^' | HAT | b'=' | EQUALS | b'~' | TILDE))
+							{
+								return Some(());
+							}
 							q += 1;
-						}
+							None
+						});
 						if matches!(at(&s, q), b'#' | POUND | b'+') && at(&s, q + 1) != STRING {
 							q += 1;
 						}
@@ -1018,9 +1047,13 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 						} else if matches!(sav2, b'?' | b'*' | b'$' | b'-' | b'!' | b'@') {
 							q += 1;
 						} else if sav2.is_ascii_digit() {
-							while at(&s, q).is_ascii_digit() {
+							omp_continuum::unfold(|| {
+								if !(at(&s, q).is_ascii_digit()) {
+									return Some(());
+								}
 								q += 1;
-							}
+								None
+							});
 						} else {
 							q = crate::bash::syntax::zsh::ident_end(&s, q, false);
 						}
@@ -1036,12 +1069,10 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 						lst = COMP_COMPLETE;
 					}
 				} else {
-					break;
+					return Some(());
 				}
-				if q as i64 >= at_cs {
-					break;
-				}
-			}
+				(q as i64 >= at_cs).then_some(())
+			});
 		}
 		if lst == COMP_EXPAND_COMPLETE {
 			// A `$` or a backtick left: expansion.
@@ -1064,11 +1095,11 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 	let lincmd = t.lincmd;
 	if lst == COMP_SPELL {
 		let mut w = t.origword.clone().map_or_default(Vec::from);
-		for b in &mut w {
+		IntoIterator::into_iter(&mut w).for_each(|b| {
 			if is_null(*b) {
 				*b = crate::bash::syntax::zsh::tok::NULARG;
 			}
-		}
+		});
 		let c = &mut *zw.zle.comp;
 		let (wb, we) = (c.tricky.wb, c.tricky.we);
 		c.line.cs = usize::try_from(wb).unwrap_or(0);
@@ -1113,18 +1144,22 @@ fn decide(zw: &mut Zw<'_, '_>, mut s: Vec<u8>, mut lst: i32, olst: i32, k: K<i32
 					let mut s = s;
 					if !compfunc {
 						let mut p = usize::from(matches!(s.first(), Some(&(TILDE | EQUALS))));
-						while p < s.len() {
+						omp_continuum::unfold(|| {
+							if p >= s.len() {
+								return Some(());
+							}
 							if is_tok(s[p]) {
 								if s[p] != STRING && s[p] != QSTRING {
 									s[p] = tok_char(s[p]).unwrap_or(s[p]);
 								} else if at(&s, p + 1) == INBRACE {
 									p += 1;
 									skipparens(INBRACE, OUTBRACE, &s, &mut p);
-									continue;
+									return None;
 								}
 							}
 							p += 1;
-						}
+							None
+						});
 					}
 					return docompletion(
 						zw,

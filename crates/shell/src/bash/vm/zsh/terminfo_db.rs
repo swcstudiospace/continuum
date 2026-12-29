@@ -167,11 +167,14 @@ fn same_tc(id: &[u8], cap: &[u8]) -> bool {
 /// of the table with those two bytes.
 fn tc_index(table: &'static str, id: &[u8]) -> Option<usize> {
 	let mut found = None;
-	for (i, c) in table.split_ascii_whitespace().enumerate() {
-		if same_tc(id, c.as_bytes()) {
-			found = Some(i);
-		}
-	}
+	table
+		.split_ascii_whitespace()
+		.enumerate()
+		.for_each(|(i, c)| {
+			if same_tc(id, c.as_bytes()) {
+				found = Some(i);
+			}
+		});
 	found
 }
 
@@ -372,12 +375,12 @@ impl TermInfo {
 	/// What `setupterm` does to a freshly read entry: `_nc_get_screensize`
 	/// with neither tty nor environment (the entry's size, else 24x80).
 	fn setupterm(&mut self) {
-		for (name, dflt) in [("lines", 24), ("cols", 80)] {
+		IntoIterator::into_iter([("lines", 24), ("cols", 80)]).for_each(|(name, dflt)| {
 			let i = idx(NUM_NAMES, name);
 			if self.nums[i] <= 0 {
 				self.nums[i] = dflt;
 			}
-		}
+		});
 	}
 
 	/// What `tgetent` does to the entry `setupterm` set up: `OTbs`/`OTbc`
@@ -447,18 +450,26 @@ impl TermInfo {
 /// C `atoi`: optional blanks and sign, then digits.
 fn atoi(s: &[u8]) -> i32 {
 	let mut i = 0;
-	while matches!(at(s, i), b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r') {
+	omp_continuum::unfold(|| {
+		if !(matches!(at(s, i), b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = at(s, i) == b'-';
 	if matches!(at(s, i), b'-' | b'+') {
 		i += 1;
 	}
 	let mut n: i32 = 0;
-	while at(s, i).is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(at(s, i).is_ascii_digit()) {
+			return Some(());
+		}
 		n = n.wrapping_mul(10).wrapping_add(i32::from(at(s, i) - b'0'));
 		i += 1;
-	}
+		None
+	});
 	if neg { n.wrapping_neg() } else { n }
 }
 
@@ -578,22 +589,22 @@ fn parse(buf: &[u8]) -> Option<TermInfo> {
 		ext_strs:  Vec::new(),
 		fix_sgr0:  None,
 	};
-	for (slot, &b) in info.bools.iter_mut().zip(bools_raw) {
+	info.bools.iter_mut().zip(bools_raw).for_each(|(slot, &b)| {
 		*slot = b == 1;
-	}
-	for (slot, &n) in info.nums.iter_mut().zip(&nums_raw) {
+	});
+	info.nums.iter_mut().zip(&nums_raw).for_each(|(slot, &n)| {
 		*slot = n;
-	}
+	});
 	if str_count > 0 {
 		let offsets = r.shorts(str_count)?;
 		let table = r.take(str_size)?;
-		for (slot, s) in info
+		info
 			.strs
 			.iter_mut()
 			.zip(convert_strings(&offsets, table, str_size))
-		{
-			*slot = s;
-		}
+			.for_each(|(slot, s)| {
+				*slot = s;
+			});
 	}
 	// The extended section, after the string table on an even boundary.
 	r.even(str_size);
@@ -680,31 +691,31 @@ fn search_dirs(env: &TermEnv<'_>) -> Vec<PathBuf> {
 	let mut seen: Vec<Vec<u8>> = Vec::new();
 	#[cfg(unix)]
 	let mut ids: Vec<(u64, u64)> = Vec::new();
-	for mut d in list {
+	IntoIterator::into_iter(list).for_each(|mut d| {
 		if d.is_empty() {
 			d = SYSTEM_TERMINFO.as_bytes().to_vec();
 		}
 		if seen.contains(&d) {
-			continue;
+			return;
 		}
 		seen.push(d.clone());
 		let path = bytes_path(&d);
 		let Ok(meta) = std::fs::metadata(&path) else {
-			continue;
+			return;
 		};
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::MetadataExt;
 			let id = (meta.dev(), meta.ino());
 			if ids.contains(&id) {
-				continue;
+				return;
 			}
 			ids.push(id);
 		}
 		#[cfg(not(unix))]
 		let _ = meta;
 		out.push(path);
-	}
+	});
 	out
 }
 
@@ -733,13 +744,17 @@ fn read_from(dir: &std::path::Path, term: &[u8]) -> Option<TermInfo> {
 	} else {
 		[letter, hex]
 	};
-	for leaf in leaves {
-		let path = dir.join(bytes_path(&leaf)).join(bytes_path(term));
-		if let Ok(data) = std::fs::read(&path)
-			&& let Some(info) = parse(&data)
-		{
-			return Some(info);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(leaves).try_for_each(|leaf| {
+			let path = dir.join(bytes_path(&leaf)).join(bytes_path(term));
+			if let Ok(data) = std::fs::read(&path)
+				&& let Some(info) = parse(&data)
+			{
+				return std::ops::ControlFlow::Break(Some(info));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -881,9 +896,13 @@ fn skip_zero(s: &[u8], i: usize) -> usize {
 fn skip_delay(s: &[u8], mut i: usize) -> usize {
 	if at(s, i) == b'$' && at(s, i + 1) == b'<' {
 		i += 2;
-		while at(s, i).is_ascii_digit() || at(s, i) == b'/' {
+		omp_continuum::unfold(|| {
+			if !(at(s, i).is_ascii_digit() || at(s, i) == b'/') {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		if at(s, i) == b'>' {
 			i += 1;
 		}
@@ -934,10 +953,13 @@ fn compare_part(part: &[u8], full: &[u8]) -> usize {
 	let (mut p, mut f) = (0, 0);
 	let mut used_full = 0;
 	let mut used_delay = 0;
-	while at(part, p) != 0 {
+	omp_continuum::unfold(|| {
+		if at(part, p) == 0 {
+			return Some(());
+		}
 		if at(part, p) != at(full, f) {
 			used_full = 0;
-			break;
+			return Some(());
 		}
 		if used_delay != 0 {
 			used_full += used_delay;
@@ -950,13 +972,14 @@ fn compare_part(part: &[u8], full: &[u8]) -> usize {
 				used_delay += nf - f;
 				f = nf;
 				p = np;
-				continue;
+				return None;
 			}
 		}
 		used_full += 1;
 		p += 1;
 		f += 1;
-	}
+		None
+	});
 	used_full
 }
 
@@ -988,14 +1011,15 @@ fn trim_sgr0(
 	if let Some(rmacs) = rmacs {
 		let (j, k) = (result.len(), rmacs.len());
 		if j > k {
-			for i in 0..=(j - k) {
+			let _ = (0..=(j - k)).try_for_each(|i| {
 				let k2 = compare_part(rmacs, &result[i..]);
 				if k2 != 0 {
 					found = true;
 					chop_out(&mut result, i, i + k2);
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 	}
 	// SGR 10 would reset to the normal font.
@@ -1114,7 +1138,10 @@ fn parse_format(s: &[u8], mut cp: usize) -> (usize, Vec<u8>) {
 	let mut f = vec![b'%'];
 	let (mut done, mut allowminus, mut dot, mut err) = (false, false, false, false);
 	let mut value: i32 = 0;
-	while at(s, cp) != 0 && !done {
+	omp_continuum::unfold(|| {
+		if at(s, cp) == 0 || done {
+			return Some(());
+		}
 		let c = at(s, cp);
 		match c {
 			b'c' | b'd' | b'o' | b'x' | b'X' | b's' => {
@@ -1153,7 +1180,8 @@ fn parse_format(s: &[u8], mut cp: usize) -> (usize, Vec<u8>) {
 			},
 			_ => done = true,
 		}
-	}
+		None
+	});
 	if err {
 		f.truncate(1);
 		if at(s, cp) != 0 {
@@ -1180,28 +1208,37 @@ struct Spec {
 fn spec(fmt: &[u8]) -> Spec {
 	let mut sp = Spec::default();
 	let mut i = 1;
-	loop {
+	omp_continuum::unfold(|| {
 		match at(fmt, i) {
 			b'-' => sp.minus = true,
 			b'+' => sp.plus = true,
 			b' ' => sp.space = true,
 			b'#' => sp.hash = true,
 			b'0' => sp.zero = true,
-			_ => break,
+			_ => return Some(()),
 		}
 		i += 1;
-	}
-	while at(fmt, i).is_ascii_digit() {
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(at(fmt, i).is_ascii_digit()) {
+			return Some(());
+		}
 		sp.width = sp.width * 10 + usize::from(at(fmt, i) - b'0');
 		i += 1;
-	}
+		None
+	});
 	if at(fmt, i) == b'.' {
 		i += 1;
 		let mut p = 0;
-		while at(fmt, i).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(at(fmt, i).is_ascii_digit()) {
+				return Some(());
+			}
 			p = p * 10 + usize::from(at(fmt, i) - b'0');
 			i += 1;
-		}
+			None
+		});
 		sp.prec = Some(p);
 	}
 	sp.conv = at(fmt, i);
@@ -1285,7 +1322,10 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 	let mut number = 0;
 	let mut lastpop: i32 = -1;
 	let mut cp = 0;
-	while cp < s.len() {
+	omp_continuum::unfold(|| {
+		if cp >= s.len() {
+			return Some(());
+		}
 		if s[cp] == b'%' {
 			cp = parse_format(s, cp + 1).0;
 			match at(s, cp) {
@@ -1320,9 +1360,13 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 				},
 				b'{' => {
 					cp += 1;
-					while at(s, cp).is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(at(s, cp).is_ascii_digit()) {
+							return Some(());
+						}
 						cp += 1;
-					}
+						None
+					});
 				},
 				b'+' | b'-' | b'*' | b'/' | b'm' | b'A' | b'O' | b'&' | b'|' | b'^' | b'=' | b'<'
 				| b'>' => {
@@ -1339,7 +1383,8 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 		if at(s, cp) != 0 {
 			cp += 1;
 		}
-	}
+		None
+	});
 	(number.min(NUM_PARM), popcount.min(NUM_PARM), p_is_s)
 }
 
@@ -1348,7 +1393,10 @@ fn analyze(s: &[u8]) -> (usize, usize, [bool; NUM_PARM]) {
 fn skip_branch(s: &[u8], mut cp: usize, stop_at_else: bool) -> usize {
 	cp += 1;
 	let mut level = 0;
-	while at(s, cp) != 0 {
+	omp_continuum::unfold(|| {
+		if at(s, cp) == 0 {
+			return Some(());
+		}
 		if s[cp] == b'%' {
 			cp += 1;
 			match at(s, cp) {
@@ -1357,17 +1405,18 @@ fn skip_branch(s: &[u8], mut cp: usize, stop_at_else: bool) -> usize {
 					if level > 0 {
 						level -= 1;
 					} else {
-						break;
+						return Some(());
 					}
 				},
-				b'e' if stop_at_else && level == 0 => break,
+				b'e' if stop_at_else && level == 0 => return Some(()),
 				_ => {},
 			}
 		}
 		if at(s, cp) != 0 {
 			cp += 1;
 		}
-	}
+		None
+	});
 	cp
 }
 
@@ -1379,7 +1428,7 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 	let num_args = popcount.max(number);
 	let mut param = [0i32; NUM_PARM];
 	let mut sparam: [Option<&[u8]>; NUM_PARM] = [None; NUM_PARM];
-	for i in 0..num_args {
+	(0..num_args).for_each(|i| {
 		if p_is_s[i] {
 			sparam[i] = match params.get(i) {
 				Some(TParm::Str(x)) => Some(cstr(x)),
@@ -1391,25 +1440,26 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 				_ => 0,
 			};
 		}
-	}
+	});
 	let mut st = Stack { items: [Item::default(); STACKSIZE], ptr: 0 };
 	// The termcap hack: no `%pN`, so the parameters are pushed for
 	// successive pops.
 	let termcap_hack = popcount == 0;
 	if termcap_hack {
-		for i in (0..number).rev() {
-			match sparam[i] {
-				Some(x) => st.spush(Some(x)),
-				None => st.npush(param[i]),
-			}
-		}
+		(0..number).rev().for_each(|i| match sparam[i] {
+			Some(x) => st.spush(Some(x)),
+			None => st.npush(param[i]),
+		});
 	}
 	let mut vars = VARS.lock().unwrap_or_else(PoisonError::into_inner);
 	let mut out = Vec::with_capacity(s.len() + 16);
 	let save_char = |out: &mut Vec<u8>, c: i32| out.push(if c == 0 { 0o200 } else { c as u8 });
 	let mut incremented_two = false;
 	let mut cp = 0;
-	while cp < s.len() {
+	omp_continuum::unfold(|| {
+		if cp >= s.len() {
+			return Some(());
+		}
 		if s[cp] == b'%' {
 			let (ncp, fmt) = parse_format(s, cp + 1);
 			cp = ncp;
@@ -1468,10 +1518,14 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 				b'{' => {
 					let mut n: i32 = 0;
 					cp += 1;
-					while at(s, cp).is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(at(s, cp).is_ascii_digit()) {
+							return Some(());
+						}
 						n = n.wrapping_mul(10).wrapping_add(i32::from(at(s, cp) - b'0'));
 						cp += 1;
-					}
+						None
+					});
 					st.npush(n);
 				},
 				b'+' => {
@@ -1547,14 +1601,14 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 					// the termcap hack, to the bottom of the stack).
 					if !incremented_two {
 						incremented_two = true;
-						for k in 0..2 {
+						(0..2).for_each(|k| {
 							if sparam[k].is_none() {
 								param[k] = param[k].wrapping_add(1);
 								if termcap_hack {
 									st.items[k].num = param[k];
 								}
 							}
-						}
+						});
 					}
 				},
 				b't' => {
@@ -1569,10 +1623,11 @@ pub fn tparm(cap: &[u8], params: &[TParm<'_>]) -> Vec<u8> {
 			out.push(s[cp]);
 		}
 		if at(s, cp) == 0 {
-			break;
+			return Some(());
 		}
 		cp += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -1586,18 +1641,24 @@ fn is_termcap(s: &[u8]) -> bool {
 		return false;
 	}
 	let mut i = 0;
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if s[i] == b'%' {
 			i += 1;
 			match at(s, i) {
-				b'p' => return false,
+				b'p' => return Some(std::ops::ControlFlow::Break(false)),
 				0 => i -= 1,
 				_ => {},
 			}
 		} else if s[i] == b'$' && at(s, i + 1) == b'<' {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	true
 }
@@ -1623,7 +1684,10 @@ pub fn tgoto_bc(cap: &[u8], col: i32, row: i32, bc: Option<&[u8]>) -> Vec<u8> {
 	let mut need_bc = false;
 	let mut out = Vec::with_capacity(s.len() + 10);
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == b'%' {
 			i += 1;
 			let mut fmt: Option<usize> = None;
@@ -1693,7 +1757,8 @@ pub fn tgoto_bc(cap: &[u8], col: i32, row: i32, bc: Option<&[u8]>) -> Vec<u8> {
 			out.push(s[i]);
 		}
 		i += 1;
-	}
+		None
+	});
 	if need_bc && let Some(bc) = bc {
 		out.extend_from_slice(cstr(bc));
 	}
@@ -1707,7 +1772,10 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 	let s = cstr(cap);
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == b'$' {
 			i += 1;
 			if at(s, i) == b'<' {
@@ -1716,20 +1784,32 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 				if (!c.is_ascii_digit() && c != b'.') || !s[i..].contains(&b'>') {
 					out.push(b'$');
 					out.push(b'<');
-					continue;
+					return None;
 				}
-				while at(s, i).is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(at(s, i).is_ascii_digit()) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				if at(s, i) == b'.' {
 					i += 1;
-					while at(s, i).is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(at(s, i).is_ascii_digit()) {
+							return Some(());
+						}
 						i += 1;
+						None
+					});
+				}
+				omp_continuum::unfold(|| {
+					if !(matches!(at(s, i), b'*' | b'/')) {
+						return Some(());
 					}
-				}
-				while matches!(at(s, i), b'*' | b'/') {
 					i += 1;
-				}
+					None
+				});
 			} else {
 				out.push(b'$');
 				if at(s, i) != 0 {
@@ -1740,10 +1820,11 @@ pub fn tputs(cap: &[u8]) -> Vec<u8> {
 			out.push(s[i]);
 		}
 		if at(s, i) == 0 {
-			break;
+			return Some(());
 		}
 		i += 1;
-	}
+		None
+	});
 	out
 }
 

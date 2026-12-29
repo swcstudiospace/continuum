@@ -73,12 +73,19 @@ fn pattern_match_restrict(
 			None => false,
 		}
 	};
-	while k < p.len() && wk < wp.len() && wsclen != 0 {
-		let Some(prs) = pr(pri) else { break };
-		let Some(wc) = get(wsc, ws) else { return false };
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(k < p.len() && wk < wp.len() && wsclen != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
+		let Some(prs) = pr(pri) else {
+			return Some(std::ops::ControlFlow::Continue(()));
+		};
+		let Some(wc) = get(wsc, ws) else {
+			return Some(std::ops::ControlFlow::Break(false));
+		};
 		let wind = pattern_match1_ind(&wp[wk], wc, &mut wmt);
 		if wind == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		let c = if let Gp::Char(ch) = prs {
 			ch
@@ -88,75 +95,94 @@ fn pattern_match_restrict(
 				eq @ Cpattern::Equiv(_) => {
 					let c = pattern_match_equivalence_ind(eq, wind, wmt, wc);
 					if c == CHR_INVALID {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					c
 				},
 				_ => wc,
 			};
 			if gp_match1(prs, c, &mut mt) == 0 {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			c
 		};
 		if !matches!(p[k], Cpattern::Any) || !matches!(wp[wk], Cpattern::Any) {
 			let ind = pattern_match1_ind(&p[k], c, &mut mt);
 			if ind == 0 || ind != wind {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			if mt != wmt {
 				if (mt == PP_LOWER || mt == PP_UPPER) && (wmt == PP_LOWER || wmt == PP_UPPER) {
 					if zc_tolower(c) != zc_tolower(wc) {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 				} else {
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				}
 			}
 		}
 		if !put(&mut nl, c) {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		pri += 1;
 		ws += 1;
 		wsclen -= 1;
 		k += 1;
 		wk += 1;
+		None
+	}) {
+		return value;
 	}
-	while k < p.len() {
-		let Some(prs) = pr(pri) else { break };
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if k >= p.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
+		let Some(prs) = pr(pri) else {
+			return Some(std::ops::ControlFlow::Continue(()));
+		};
 		let c = if let Gp::Char(ch) = prs {
 			ch
 		} else {
 			let Cpattern::Char(ch) = p[k] else {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			};
 			let c = ch as u32;
 			if gp_match1(prs, c, &mut mt) == 0 {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			c
 		};
 		if pattern_match1_ind(&p[k], c, &mut mt) == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		k += 1;
 		if !put(&mut nl, c) {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		pri += 1;
+		None
+	}) {
+		return value;
 	}
 	if pr(pri).is_some() {
 		return false;
 	}
-	while wk < wp.len() && wsclen != 0 {
-		let Some(wc) = get(wsc, ws) else { return false };
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(wk < wp.len() && wsclen != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
+		let Some(wc) = get(wsc, ws) else {
+			return Some(std::ops::ControlFlow::Break(false));
+		};
 		if pattern_match1_ind(&wp[wk], wc, &mut wmt) == 0 {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		}
 		wk += 1;
 		ws += 1;
 		wsclen -= 1;
+		None
+	}) {
+		return value;
 	}
 	true
 }
@@ -177,7 +203,7 @@ fn bld_line(
 ) -> i32 {
 	let mut wordchars = Vec::with_capacity(usize::try_from(wlen).unwrap_or(0));
 	let mut wp = 0isize;
-	for _ in 0..wlen.max(0) {
+	(0..wlen.max(0)).for_each(|_| {
 		let (n, mut ch) = mb_metacharlenconv(tail(word, wp));
 		if ch == CHR_INVALID {
 			let b = if at(word, wp) == META {
@@ -189,31 +215,35 @@ fn bld_line(
 		}
 		wordchars.push(ch);
 		wp += n.max(1) as isize;
-	}
+	});
 	let mut gp: Vec<Gp<'_>> = Vec::with_capacity(mp.line.len());
 	let mut wpi = 0usize;
 	let mut mw = 0isize;
-	for lpat in &mp.line {
-		let (mut wind, mut wchr, mut wmtp) = (0u32, 0u32, 0i32);
-		if matches!(lpat, Cpattern::Equiv(_)) && wpi < mp.word.len() && at(mword, mw) != 0 {
-			let (n, ch) = mb_metacharlenconv(tail(mword, mw));
-			wchr = ch;
-			wind = pattern_match1_ind(&mp.word[wpi], wchr, &mut wmtp);
-			wpi += 1;
-			mw += n as isize;
-		}
-		if wind != 0 {
-			let lchr = pattern_match_equivalence_ind(lpat, wind, wmtp, wchr);
-			if lchr == CHR_INVALID {
-				return 0;
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&mp.line).try_for_each(|lpat| {
+			let (mut wind, mut wchr, mut wmtp) = (0u32, 0u32, 0i32);
+			if matches!(lpat, Cpattern::Equiv(_)) && wpi < mp.word.len() && at(mword, mw) != 0 {
+				let (n, ch) = mb_metacharlenconv(tail(mword, mw));
+				wchr = ch;
+				wind = pattern_match1_ind(&mp.word[wpi], wchr, &mut wmtp);
+				wpi += 1;
+				mw += n as isize;
 			}
-			gp.push(Gp::Char(lchr));
-		} else {
-			gp.push(match lpat {
-				Cpattern::Char(c) => Gp::Char(*c as u32),
-				p => Gp::P(p),
-			});
-		}
+			if wind != 0 {
+				let lchr = pattern_match_equivalence_ind(lpat, wind, wmtp, wchr);
+				if lchr == CHR_INVALID {
+					return std::ops::ControlFlow::Break(0);
+				}
+				gp.push(Gp::Char(lchr));
+			} else {
+				gp.push(match lpat {
+					Cpattern::Char(c) => Gp::Char(*c as u32),
+					p => Gp::P(p),
+				});
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let mut llen = mp.llen;
 	let mut rl = 0;
@@ -223,7 +253,10 @@ fn bld_line(
 		(0, 0, 0)
 	};
 	let gpat = |i: isize| usize::try_from(i).ok().and_then(|i| gp.get(i).copied());
-	while llen != 0 && wlen != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(llen != 0 && wlen != 0) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (wpx, tg) = if sfx {
 			(wordcp - 1, curgen - 1)
 		} else {
@@ -262,50 +295,55 @@ fn bld_line(
 		} else {
 			let mut matched = false;
 			let mut ms = bm;
-			while let Some(m) = ms {
-				ms = m.next.as_deref();
-				let Some(mp2) = m.matcher.as_deref() else {
-					continue;
-				};
-				if mp2.flags == 0 && mp2.wlen <= wlen && mp2.llen <= llen {
-					let (mut lp, mut wq, mut tg2) = (linep, wordcp, curgen);
-					if sfx {
-						lp -= mp2.llen as isize;
-						wq -= mp2.wlen as isize;
-						tg2 -= mp2.llen as isize;
-					}
-					if pattern_match_restrict(
-						&mp2.line,
-						&mp2.word,
-						&wordchars,
-						wq,
-						wlen - wq as i32,
-						&gp,
-						tg2,
-						line,
-						lp,
-					) {
+			omp_continuum::unfold(|| match ms {
+				Some(m) => {
+					ms = m.next.as_deref();
+					let mp2 = m.matcher.as_deref()?;
+					if mp2.flags == 0 && mp2.wlen <= wlen && mp2.llen <= llen {
+						let (mut lp, mut wq, mut tg2) = (linep, wordcp, curgen);
 						if sfx {
-							linep = lp;
-							wordcp = wq;
-							curgen = tg2;
-						} else {
-							linep += mp2.llen as isize;
-							wordcp += mp2.wlen as isize;
-							curgen += mp2.llen as isize;
+							lp -= mp2.llen as isize;
+							wq -= mp2.wlen as isize;
+							tg2 -= mp2.llen as isize;
 						}
-						llen -= mp2.llen;
-						wlen -= mp2.wlen;
-						rl += mp2.wlen;
-						matched = true;
-						break;
+						if pattern_match_restrict(
+							&mp2.line,
+							&mp2.word,
+							&wordchars,
+							wq,
+							wlen - wq as i32,
+							&gp,
+							tg2,
+							line,
+							lp,
+						) {
+							if sfx {
+								linep = lp;
+								wordcp = wq;
+								curgen = tg2;
+							} else {
+								linep += mp2.llen as isize;
+								wordcp += mp2.wlen as isize;
+								curgen += mp2.llen as isize;
+							}
+							llen -= mp2.llen;
+							wlen -= mp2.wlen;
+							rl += mp2.wlen;
+							matched = true;
+							return Some(());
+						}
 					}
-				}
-			}
+					None
+				},
+				_ => Some(()),
+			});
 			if !matched {
-				return 0;
+				return Some(std::ops::ControlFlow::Break(0));
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	if llen == 0 { rl } else { 0 }
 }
@@ -321,7 +359,10 @@ fn join_strs(
 ) -> Option<Vec<u8>> {
 	let (mut ia, mut ib) = (0isize, 0isize);
 	let mut rs = Vec::new();
-	while la != 0 && lb != 0 {
+	omp_continuum::unfold(|| {
+		if !(la != 0 && lb != 0) {
+			return Some(());
+		}
 		if at(sa, ia) == at(sb, ib) {
 			rs.push(at(sa, ia));
 			ia += 1;
@@ -331,45 +372,49 @@ fn join_strs(
 		} else {
 			let mut t = false;
 			let mut ms = bm;
-			while let Some(m) = ms
-				&& !t
-			{
-				ms = m.next.as_deref();
-				let Some(mp) = m.matcher.as_deref() else {
-					continue;
-				};
-				if mp.flags == 0 && mp.wlen > 0 && mp.llen > 0 && mp.wlen <= la && mp.wlen <= lb {
-					let ta = pattern_match(&mp.word, tail(sa, ia));
-					if ta || pattern_match(&mp.word, tail(sb, ib)) {
-						let mut line = vec![0u32; mp.llen as usize];
-						let bl = if ta {
-							bld_line(bm, mp, &mut line, tail(sa, ia), tail(sb, ib), lb, false)
-						} else {
-							bld_line(bm, mp, &mut line, tail(sb, ib), tail(sa, ia), la, false)
-						};
-						if bl != 0 {
-							rs.extend_from_slice(&zlelineasstring(&line));
-							if ta {
-								ia += mp.wlen as isize;
-								la -= mp.wlen;
-								ib += bl as isize;
-								lb -= bl;
+			omp_continuum::unfold(|| {
+				if let Some(m) = ms
+					&& !t
+				{
+					ms = m.next.as_deref();
+					let mp = m.matcher.as_deref()?;
+					if mp.flags == 0 && mp.wlen > 0 && mp.llen > 0 && mp.wlen <= la && mp.wlen <= lb {
+						let ta = pattern_match(&mp.word, tail(sa, ia));
+						if ta || pattern_match(&mp.word, tail(sb, ib)) {
+							let mut line = vec![0u32; mp.llen as usize];
+							let bl = if ta {
+								bld_line(bm, mp, &mut line, tail(sa, ia), tail(sb, ib), lb, false)
 							} else {
-								ib += mp.wlen as isize;
-								lb -= mp.wlen;
-								ia += bl as isize;
-								la -= bl;
+								bld_line(bm, mp, &mut line, tail(sb, ib), tail(sa, ia), la, false)
+							};
+							if bl != 0 {
+								rs.extend_from_slice(&zlelineasstring(&line));
+								if ta {
+									ia += mp.wlen as isize;
+									la -= mp.wlen;
+									ib += bl as isize;
+									lb -= bl;
+								} else {
+									ib += mp.wlen as isize;
+									lb -= mp.wlen;
+									ia += bl as isize;
+									la -= bl;
+								}
+								t = true;
 							}
-							t = true;
 						}
 					}
+					None
+				} else {
+					Some(())
 				}
-			}
+			});
 			if !t {
-				break;
+				return Some(());
 			}
 		}
-	}
+		None
+	});
 	if la != 0 || lb != 0 { None } else { Some(rs) }
 }
 
@@ -522,13 +567,13 @@ fn join_sub(
 	let bm = c.core.bmatchers.clone();
 	let mut t = false;
 	let mut ms = bm.as_deref();
-	while let Some(m) = ms
-		&& !t
-	{
-		ms = m.next.as_deref();
-		let Some(mp) = m.matcher.as_deref() else {
-			continue;
+	omp_continuum::unfold(|| {
+		let Some(m) = ms.filter(|_| !t) else {
+			return Some(None);
 		};
+		ms = m.next.as_deref();
+		// No matcher: the next one.
+		let mp = m.matcher.as_deref()?;
 		if mp.flags == 0 && mp.wlen > 0 && mp.llen > 0 {
 			let (lo, wo) = if sfx {
 				(mp.llen as isize, mp.wlen as isize)
@@ -546,7 +591,7 @@ fn join_sub(
 				}
 				md.len -= mp.wlen;
 				*mlen = mp.llen;
-				return Some(get_cline(c, None, 0, Some(tail(s, ow - lo)), mp.llen, None, 0, 0));
+				return Some(Some(get_cline(c, None, 0, Some(tail(s, ow - lo)), mp.llen, None, 0, 0)));
 			}
 			if join && mp.wlen <= ol && mp.wlen <= nl && {
 				t = pattern_match(&mp.word, tail(s, ow - wo));
@@ -568,12 +613,12 @@ fn join_sub(
 					md.len -= nl2;
 					*mlen = ol2;
 					let w = zlelineasstring(&line);
-					return Some(get_cline(c, None, 0, Some(&w), mp.llen, None, 0, clf::JOIN));
+					return Some(Some(get_cline(c, None, 0, Some(&w), mp.llen, None, 0, clf::JOIN)));
 				}
 			}
 		}
-	}
-	None
+		None
+	})
 }
 
 /// zsh `sub_match`: the length of the common prefix (suffix) of the `len`
@@ -584,17 +629,24 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 	let fulllen = len as isize;
 	let (ind, add): (isize, isize) = if sfx { (-1, -1) } else { (0, 1) };
 	let mut str: isize = if sfx { len as isize } else { 0 };
-	while len != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if len == 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if check_cmdata(c, md, sfx) {
-			return ret;
+			return Some(std::ops::ControlFlow::Break(ret));
 		}
 		let mut l = 0i32;
 		let (mut p, mut q) = (str, 0isize);
-		while l < len && l < md.len && at(s, p + ind) == md.at(q + ind) {
+		omp_continuum::unfold(|| {
+			if !(l < len && l < md.len && at(s, p + ind) == md.at(q + ind)) {
+				return Some(());
+			}
 			l += 1;
 			p += add;
 			q += add;
-		}
+			None
+		});
 		if add == 1 {
 			if l != 0 && at(s, p - 1) == META {
 				l -= 1;
@@ -612,11 +664,17 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 		};
 		if qm != 0 {
 			let mut p = 0isize;
-			while p < fulllen {
+			omp_continuum::unfold(|| {
+				if p >= fulllen {
+					return Some(());
+				}
 				let mut decoder = Utf8Decoder::new();
 				let mut valid = false;
 				let mut p2 = p;
-				while p2 < fulllen {
+				omp_continuum::unfold(|| {
+					if p2 >= fulllen {
+						return Some(());
+					}
 					let cur = if at(s, p2) == META {
 						p2 += 1;
 						at(s, p2) ^ 32
@@ -627,28 +685,30 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 						Utf8Step::Pending => p2 += 1,
 						Utf8Step::Char(_) => {
 							valid = true;
-							break;
+							return Some(());
 						},
-						Utf8Step::Reject => break,
+						Utf8Step::Reject => return Some(()),
 					}
-				}
+					None
+				});
 				if !valid {
-					break;
+					return Some(());
 				}
 				p2 += 1;
 				let diff = p2 - qm;
 				if diff == 0 {
-					break;
+					return Some(());
 				} else if diff > 0 {
 					if sfx {
 						l -= diff as i32;
 					} else {
 						l -= (qm - p) as i32;
 					}
-					break;
+					return Some(());
 				}
 				p = p2;
-			}
+				None
+			});
 		}
 		if l != 0 {
 			md.len -= l;
@@ -662,13 +722,16 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 			}
 			ret += l;
 		} else if md.line || md.len != md.olen || md.astr.is_none() {
-			return ret;
+			return Some(std::ops::ControlFlow::Break(ret));
 		} else {
 			md.line = true;
 			md.len = md.alen;
-			md.str = md.astr.clone();
+			md.str.clone_from(&md.astr);
 			md.sp = md.ap;
 		}
+		None
+	}) {
+		return value;
 	}
 	ret
 }
@@ -750,109 +813,115 @@ fn join_psfx(
 	}
 	let mut md = Cmdata { cl: n, len: 0, ..Cmdata::default() };
 	let mut p: Option<Cl> = None;
-	while let Some(oc) = o {
-		let mut join = false;
-		let omd = md.clone();
-		let mut sf = F::Line;
-		let len;
-		let flags = c.clines.get(oc).flags;
-		if flags & clf::LINE != 0 {
-			let (s, sl) = field(c, oc, F::Line);
-			len = sub_match(c, &mut md, &s, sl, sfx);
-			if len != sl {
-				join = true;
-				sf = F::Line;
-			}
-		} else {
-			let (s, sl) = field(c, oc, F::Word);
-			len = sub_match(c, &mut md, &s, sl, sfx);
-			if len != sl {
-				if c.clines.get(oc).line.is_some() {
-					md = omd;
-					c.clines.get_mut(oc).flags |= clf::LINE | clf::DIFF;
-					continue;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match o {
+		Some(oc) => {
+			let mut join = false;
+			let omd = md.clone();
+			let mut sf = F::Line;
+			let len;
+			let flags = c.clines.get(oc).flags;
+			if flags & clf::LINE != 0 {
+				let (s, sl) = field(c, oc, F::Line);
+				len = sub_match(c, &mut md, &s, sl, sfx);
+				if len != sl {
+					join = true;
+					sf = F::Line;
 				}
-				let v = c.clines.get(oc).llen - c.clines.get(ot).slen;
-				set_llen(c, oc, v);
-				join = true;
-				sf = F::Word;
-			}
-		}
-		let mut o_now = oc;
-		if join {
-			let (sstr, slen) = field(c, oc, sf);
-			let mut jlen = 0;
-			let nojoin = c.clines.get(oc).flags & clf::JOIN == 0;
-			if let Some(joinl) =
-				join_sub(c, &mut md, tail(&sstr, len as isize), slen - len, &mut jlen, sfx, nojoin)
-			{
-				c.clines.get_mut(joinl).flags |= clf::DIFF;
-				let onext = c.clines.get(oc).next;
-				if len + jlen == slen {
-					c.clines.get_mut(joinl).next = onext;
-				} else {
-					let off = if sfx { 0 } else { (len + jlen) as isize };
-					let rest =
-						get_cline(c, None, 0, Some(tail(&sstr, off)), slen - len - jlen, None, 0, 0);
-					c.clines.get_mut(rest).next = onext;
-					c.clines.get_mut(joinl).next = Some(rest);
+			} else {
+				let (s, sl) = field(c, oc, F::Word);
+				len = sub_match(c, &mut md, &s, sl, sfx);
+				if len != sl {
+					if c.clines.get(oc).line.is_some() {
+						md = omd;
+						c.clines.get_mut(oc).flags |= clf::LINE | clf::DIFF;
+						return None;
+					}
+					let v = c.clines.get(oc).llen - c.clines.get(ot).slen;
+					set_llen(c, oc, v);
+					join = true;
+					sf = F::Word;
 				}
+			}
+			let mut o_now = oc;
+			if join {
+				let (sstr, slen) = field(c, oc, sf);
+				let mut jlen = 0;
+				let nojoin = c.clines.get(oc).flags & clf::JOIN == 0;
+				if let Some(joinl) =
+					join_sub(c, &mut md, tail(&sstr, len as isize), slen - len, &mut jlen, sfx, nojoin)
+				{
+					c.clines.get_mut(joinl).flags |= clf::DIFF;
+					let onext = c.clines.get(oc).next;
+					if len + jlen == slen {
+						c.clines.get_mut(joinl).next = onext;
+					} else {
+						let off = if sfx { 0 } else { (len + jlen) as isize };
+						let rest =
+							get_cline(c, None, 0, Some(tail(&sstr, off)), slen - len - jlen, None, 0, 0);
+						c.clines.get_mut(rest).next = onext;
+						c.clines.get_mut(joinl).next = Some(rest);
+					}
+					if len != 0 {
+						set_field(c, oc, sf, if sfx { slen - len } else { 0 }, len);
+						c.clines.get_mut(oc).next = Some(joinl);
+					} else {
+						c.clines.get_mut(oc).next = None;
+						free_cline(c, Some(oc));
+						match p {
+							Some(p) => c.clines.get_mut(p).next = Some(joinl),
+							None => set_sub(c, ot, sfx, Some(joinl)),
+						}
+					}
+					o_now = joinl;
+					join = false;
+				}
+			}
+			if join {
+				let (sstr, slen) = field(c, oc, sf);
 				if len != 0 {
-					set_field(c, oc, sf, if sfx { slen - len } else { 0 }, len);
-					c.clines.get_mut(oc).next = Some(joinl);
-				} else {
+					if let Some(r) = orest.as_deref_mut() {
+						let fl = c.clines.get(oc).flags;
+						let rs = tail(&sstr, len as isize);
+						let x = if sf == F::Line {
+							get_cline(c, Some(rs), slen - len, None, 0, None, 0, fl)
+						} else {
+							get_cline(c, None, 0, Some(rs), slen - len, None, 0, fl)
+						};
+						let onext = c.clines.get(oc).next;
+						c.clines.get_mut(x).next = onext;
+						*r = Some(x);
+						set_field(c, oc, sf, 0, len);
+					} else {
+						set_field(c, oc, sf, if sfx { slen - len } else { 0 }, len);
+						let onext = c.clines.get(oc).next;
+						free_cline(c, onext);
+					}
 					c.clines.get_mut(oc).next = None;
-					free_cline(c, Some(oc));
+				} else {
 					match p {
-						Some(p) => c.clines.get_mut(p).next = Some(joinl),
-						None => set_sub(c, ot, sfx, Some(joinl)),
+						Some(p) => c.clines.get_mut(p).next = None,
+						None => set_sub(c, ot, sfx, None),
+					}
+					match orest.as_deref_mut() {
+						Some(r) => *r = Some(oc),
+						None => free_cline(c, Some(oc)),
 					}
 				}
-				o_now = joinl;
-				join = false;
-			}
-		}
-		if join {
-			let (sstr, slen) = field(c, oc, sf);
-			if len != 0 {
-				if let Some(r) = orest.as_deref_mut() {
-					let fl = c.clines.get(oc).flags;
-					let rs = tail(&sstr, len as isize);
-					let x = if sf == F::Line {
-						get_cline(c, Some(rs), slen - len, None, 0, None, 0, fl)
-					} else {
-						get_cline(c, None, 0, Some(rs), slen - len, None, 0, fl)
-					};
-					let onext = c.clines.get(oc).next;
-					c.clines.get_mut(x).next = onext;
-					*r = Some(x);
-					set_field(c, oc, sf, 0, len);
-				} else {
-					set_field(c, oc, sf, if sfx { slen - len } else { 0 }, len);
-					let onext = c.clines.get(oc).next;
-					free_cline(c, onext);
+				if orest.is_none() || nrest.is_none() {
+					c.clines.get_mut(ot).flags |= clf::MISS;
 				}
-				c.clines.get_mut(oc).next = None;
-			} else {
-				match p {
-					Some(p) => c.clines.get_mut(p).next = None,
-					None => set_sub(c, ot, sfx, None),
+				if let Some(r) = nrest.as_deref_mut() {
+					*r = undo_cmdata(c, &md, sfx);
 				}
-				match orest.as_deref_mut() {
-					Some(r) => *r = Some(oc),
-					None => free_cline(c, Some(oc)),
-				}
+				return Some(std::ops::ControlFlow::Break(()));
 			}
-			if orest.is_none() || nrest.is_none() {
-				c.clines.get_mut(ot).flags |= clf::MISS;
-			}
-			if let Some(r) = nrest.as_deref_mut() {
-				*r = undo_cmdata(c, &md, sfx);
-			}
-			return;
-		}
-		p = Some(o_now);
-		o = c.clines.get(o_now).next;
+			p = Some(o_now);
+			o = c.clines.get(o_now).next;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if md.len != 0 || md.cl.is_some() {
 		c.clines.get_mut(ot).flags |= clf::MISS;
@@ -904,55 +973,71 @@ fn sub_join(c: &mut Comp, a: Cl, b: Cl, e: Cl, anew: bool) -> i32 {
 		None => *head = x,
 	};
 	let mut b = Some(b);
-	while let Some(bb) = b
-		&& bb != e
-	{
-		let bp = c.clines.get(bb).prefix;
-		link(c, &mut head, last, bp);
-		if let Some(mut t) = bp {
-			while let Some(nx) = c.clines.get(t).next {
-				t = nx;
+	omp_continuum::unfold(|| {
+		if let Some(bb) = b
+			&& bb != e
+		{
+			let bp = c.clines.get(bb).prefix;
+			link(c, &mut head, last, bp);
+			if let Some(mut t) = bp {
+				omp_continuum::unfold(|| match c.clines.get(t).next {
+					Some(nx) => {
+						t = nx;
+						None
+					},
+					_ => Some(()),
+				});
+				last = Some(t);
 			}
-			last = Some(t);
+			let y = c.clines.get_mut(bb);
+			y.suffix = None;
+			y.prefix = None;
+			y.flags &= !clf::SUF;
+			min += y.min;
+			max += y.max;
+			let next = y.next;
+			link(c, &mut head, last, Some(bb));
+			last = Some(bb);
+			b = next;
+			None
+		} else {
+			Some(())
 		}
-		let y = c.clines.get_mut(bb);
-		y.suffix = None;
-		y.prefix = None;
-		y.flags &= !clf::SUF;
-		min += y.min;
-		max += y.max;
-		let next = y.next;
-		link(c, &mut head, last, Some(bb));
-		last = Some(bb);
-		b = next;
-	}
+	});
 	link(c, &mut head, last, op);
 	let ca = c.clines.get(a).prefix;
 	let mut n = head;
-	while let Some(nn) = n {
-		let ep = cp_cline(c, Some(nn), true);
-		c.clines.get_mut(e).prefix = ep;
-		let ap = cp_cline(c, ca, true);
-		c.clines.get_mut(a).prefix = ap;
-		let f = c.clines.get(e).flags;
-		if anew {
-			join_psfx(c, e, a, None, None, false);
-			c.clines.get_mut(e).flags = f;
-			if c.clines.get(e).prefix.is_some() {
-				return max - min;
+	if omp_continuum::unfold(|| match n {
+		Some(nn) => {
+			let ep = cp_cline(c, Some(nn), true);
+			c.clines.get_mut(e).prefix = ep;
+			let ap = cp_cline(c, ca, true);
+			c.clines.get_mut(a).prefix = ap;
+			let f = c.clines.get(e).flags;
+			if anew {
+				join_psfx(c, e, a, None, None, false);
+				c.clines.get_mut(e).flags = f;
+				if c.clines.get(e).prefix.is_some() {
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+			} else {
+				join_psfx(c, a, e, None, None, false);
+				c.clines.get_mut(e).flags = f;
+				if c.clines.get(a).prefix.is_some() {
+					return Some(std::ops::ControlFlow::Break(()));
+				}
 			}
-		} else {
-			join_psfx(c, a, e, None, None, false);
-			c.clines.get_mut(e).flags = f;
-			if c.clines.get(a).prefix.is_some() {
-				return max - min;
+			min -= c.clines.get(nn).min;
+			if Some(nn) == op {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		min -= c.clines.get(nn).min;
-		if Some(nn) == op {
-			break;
-		}
-		n = c.clines.get(nn).next;
+			n = c.clines.get(nn).next;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return max - min;
 	}
 	max - min
 }
@@ -960,13 +1045,16 @@ fn sub_join(c: &mut Comp, a: Cl, b: Cl, e: Cl, anew: bool) -> i32 {
 /// `for (t = from; (tn = t->next) && cond(tn); t = tn);`: `(t, tn)`.
 fn scan(c: &mut Comp, from: Cl, mut cond: impl FnMut(&mut Comp, Cl) -> bool) -> (Cl, Option<Cl>) {
 	let mut t = from;
-	loop {
+	omp_continuum::unfold(|| {
 		let next = c.clines.get(t).next;
 		match next {
-			Some(tn) if cond(c, tn) => t = tn,
-			tn => return (t, tn),
+			Some(tn) if cond(c, tn) => {
+				t = tn;
+				None
+			},
+			tn => Some((t, tn)),
 		}
-	}
+	})
 }
 
 fn fl(c: &Comp, x: Cl) -> u32 {
@@ -998,223 +1086,253 @@ pub fn join_clines(c: &mut Comp, o: Option<Cl>, n: Option<Cl>) -> Option<Cl> {
 	let (mut o, mut n) = (Some(o0), n);
 	let (mut po, mut pn): (Option<Cl>, Option<Cl>) = (None, None);
 	let sm = clf::SUF | clf::MID;
-	while let (Some(oc), Some(ncl)) = (o, n) {
-		if fl(c, oc) & clf::NEW != 0 && fl(c, ncl) & clf::NEW == 0 {
-			let (t, tn) =
-				scan(c, oc, |c, tn| fl(c, tn) & clf::NEW != 0 || cmp_anchors(c, tn, ncl, false) == 0);
-			if let Some(tn) = tn {
-				let diff = sub_join(c, ncl, oc, tn, true);
-				match po {
-					Some(p) => c.clines.get_mut(p).next = Some(tn),
-					None => oo = Some(tn),
-				}
-				c.clines.get_mut(t).next = None;
-				free_cline(c, Some(oc));
-				let x = oc;
-				o = Some(tn);
-				miss(c, po, tn, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
-				continue;
-			}
-		}
-		if fl(c, oc) & clf::NEW == 0 && fl(c, ncl) & clf::NEW != 0 {
-			let (_, tn) =
-				scan(c, ncl, |c, tn| fl(c, tn) & clf::NEW != 0 || cmp_anchors(c, oc, tn, false) == 0);
-			if let Some(tn) = tn {
-				let of = fl(c, oc) & clf::MISS;
-				let diff = sub_join(c, oc, ncl, tn, false);
-				let y = c.clines.get_mut(oc);
-				y.flags = (y.flags & !clf::MISS) | of;
-				let pnv = pn;
-				miss(c, po, oc, diff, |c, _| pnv.is_some_and(|pn| cmp_anchors(c, ncl, pn, false) != 0));
-				n = Some(tn);
-				continue;
-			}
-		}
-		if fl(c, oc) & sm != fl(c, ncl) & sm {
-			let of = fl(c, oc) & sm;
-			let (_, tn) = scan(c, ncl, |c, tn| fl(c, tn) & sm != of);
-			if let Some(tn) = tn
-				&& cmp_anchors(c, oc, tn, true) != 0
-			{
-				sub_join(c, oc, ncl, tn, false);
-				n = Some(tn);
-				continue;
-			}
-			let nf = fl(c, ncl) & sm;
-			let (t, tn) = scan(c, oc, |c, tn| fl(c, tn) & sm != nf);
-			if let Some(tn) = tn
-				&& cmp_anchors(c, tn, ncl, true) != 0
-			{
-				sub_join(c, ncl, oc, tn, true);
-				match po {
-					Some(p) => c.clines.get_mut(p).next = Some(tn),
-					None => oo = Some(tn),
-				}
-				c.clines.get_mut(t).next = None;
-				free_cline(c, Some(oc));
-				o = Some(tn);
-				continue;
-			}
-			if fl(c, oc) & clf::MID != 0 {
-				let nsuf = fl(c, ncl) & clf::SUF;
-				let y = c.clines.get_mut(oc);
-				y.flags = (y.flags & !clf::MID) | nsuf;
-				if nsuf != 0 {
-					let p = y.prefix.take();
-					free_cline(c, p);
-				} else {
-					let s = y.suffix.take();
-					free_cline(c, s);
-				}
-			}
-			break;
-		}
-		if fl(c, oc) & clf::MID == 0 && cmp_anchors(c, oc, ncl, true) == 0 {
-			// Find a common skipped anchor in both lists.
-			let mut to: Option<Cl> = None;
-			let mut tnf: Option<Cl> = None;
-			let mut t = ncl;
-			while let Some(tn) = c.clines.get(t).next {
-				if fl(c, tn) & clf::NEW == 0 && fl(c, tn) & clf::SKIP != 0 {
-					let mut tt = oc;
-					to = None;
-					while let Some(x) = c.clines.get(tt).next {
-						if fl(c, x) & clf::NEW == 0
-							&& fl(c, x) & clf::SKIP != 0
-							&& cmp_anchors(c, tn, x, true) != 0
-						{
-							to = Some(x);
-							break;
-						}
-						tt = x;
+	omp_continuum::unfold(|| match (o, n) {
+		(Some(oc), Some(ncl)) => {
+			if fl(c, oc) & clf::NEW != 0 && fl(c, ncl) & clf::NEW == 0 {
+				let (t, tn) = scan(c, oc, |c, tn| {
+					fl(c, tn) & clf::NEW != 0 || cmp_anchors(c, tn, ncl, false) == 0
+				});
+				if let Some(tn) = tn {
+					let diff = sub_join(c, ncl, oc, tn, true);
+					match po {
+						Some(p) => c.clines.get_mut(p).next = Some(tn),
+						None => oo = Some(tn),
 					}
-					if to.is_some() {
-						tnf = Some(tn);
-						break;
-					}
+					c.clines.get_mut(t).next = None;
+					free_cline(c, Some(oc));
+					let x = oc;
+					o = Some(tn);
+					miss(c, po, tn, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
+					return None;
 				}
-				t = tn;
 			}
-			if let Some(tn) = tnf {
-				let to = to.unwrap_or(tn);
-				match po {
-					Some(p) => c.clines.get_mut(p).next = Some(to),
-					None => oo = Some(to),
-				}
-				let diff = sub_join(c, to, ncl, tn, false);
-				let y = c.clines.get_mut(to);
-				y.flags |= clf::MISS;
-				y.max += diff;
-				po = Some(to);
-				o = c.clines.get(to).next;
-				pn = Some(tn);
-				n = c.clines.get(tn).next;
-				continue;
-			}
-			let (_, to1) =
-				scan(c, oc, |c, x| !(fl(c, x) & clf::SKIP != 0 && cmp_anchors(c, ncl, x, true) != 0));
-			if let Some(to) = to1 {
-				let diff = sub_join(c, ncl, oc, to, true);
-				match po {
-					Some(p) => c.clines.get_mut(p).next = Some(to),
-					None => oo = Some(to),
-				}
-				let x = oc;
-				o = Some(to);
-				miss(c, po, to, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
-				continue;
-			}
-			// C leaves `to` from the inner loop of its last outer pass.
-			let mut to2: Option<Cl> = None;
-			let mut t = ncl;
-			while let Some(tn) = c.clines.get(t).next {
-				if fl(c, tn) & clf::SKIP != 0 {
-					let mut tt = oc;
-					to2 = None;
-					while let Some(x) = c.clines.get(tt).next {
-						if fl(c, x) & clf::SKIP != 0 && cmp_anchors(c, tn, x, true) != 0 {
-							to2 = Some(x);
-							break;
-						}
-						tt = x;
-					}
-				}
-				if to2.is_some() {
-					break;
-				}
-				t = tn;
-			}
-			if let Some(to) = to2 {
-				let diff = sub_join(c, ncl, oc, to, true);
-				match po {
-					Some(p) => c.clines.get_mut(p).next = Some(to),
-					None => oo = Some(to),
-				}
-				let x = oc;
-				o = Some(to);
-				miss(c, po, to, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
-				continue;
-			}
-			let mut tn = Some(ncl);
-			while let Some(x) = tn {
-				if fl(c, x) & clf::NEW == fl(c, oc) & clf::NEW && cmp_anchors(c, x, oc, true) != 0 {
-					break;
-				}
-				tn = c.clines.get(x).next;
-			}
-			if let Some(tn) = tn {
-				let of = fl(c, oc) & clf::MISS;
-				let diff = sub_join(c, oc, ncl, tn, false);
-				if diff != 0 {
+			if fl(c, oc) & clf::NEW == 0 && fl(c, ncl) & clf::NEW != 0 {
+				let (_, tn) = scan(c, ncl, |c, tn| {
+					fl(c, tn) & clf::NEW != 0 || cmp_anchors(c, oc, tn, false) == 0
+				});
+				if let Some(tn) = tn {
+					let of = fl(c, oc) & clf::MISS;
+					let diff = sub_join(c, oc, ncl, tn, false);
 					let y = c.clines.get_mut(oc);
 					y.flags = (y.flags & !clf::MISS) | of;
-					miss(c, po, oc, diff, |_, _| true);
+					let pnv = pn;
+					miss(c, po, oc, diff, |c, _| {
+						pnv.is_some_and(|pn| cmp_anchors(c, ncl, pn, false) != 0)
+					});
+					n = Some(tn);
+					return None;
 				}
-				po = Some(oc);
-				o = c.clines.get(oc).next;
-				pn = Some(tn);
-				n = c.clines.get(tn).next;
-				continue;
 			}
-			if fl(c, oc) & clf::SUF != 0 {
-				break;
+			if fl(c, oc) & sm != fl(c, ncl) & sm {
+				let of = fl(c, oc) & sm;
+				let (_, tn) = scan(c, ncl, |c, tn| fl(c, tn) & sm != of);
+				if let Some(tn) = tn
+					&& cmp_anchors(c, oc, tn, true) != 0
+				{
+					sub_join(c, oc, ncl, tn, false);
+					n = Some(tn);
+					return None;
+				}
+				let nf = fl(c, ncl) & sm;
+				let (t, tn) = scan(c, oc, |c, tn| fl(c, tn) & sm != nf);
+				if let Some(tn) = tn
+					&& cmp_anchors(c, tn, ncl, true) != 0
+				{
+					sub_join(c, ncl, oc, tn, true);
+					match po {
+						Some(p) => c.clines.get_mut(p).next = Some(tn),
+						None => oo = Some(tn),
+					}
+					c.clines.get_mut(t).next = None;
+					free_cline(c, Some(oc));
+					o = Some(tn);
+					return None;
+				}
+				if fl(c, oc) & clf::MID != 0 {
+					let nsuf = fl(c, ncl) & clf::SUF;
+					let y = c.clines.get_mut(oc);
+					y.flags = (y.flags & !clf::MID) | nsuf;
+					if nsuf != 0 {
+						let p = y.prefix.take();
+						free_cline(c, p);
+					} else {
+						let s = y.suffix.take();
+						free_cline(c, s);
+					}
+				}
+				return Some(());
 			}
+			if fl(c, oc) & clf::MID == 0 && cmp_anchors(c, oc, ncl, true) == 0 {
+				// Find a common skipped anchor in both lists.
+				let mut to: Option<Cl> = None;
+				let mut tnf: Option<Cl> = None;
+				let mut t = ncl;
+				omp_continuum::unfold(|| match c.clines.get(t).next {
+					Some(tn) => {
+						if fl(c, tn) & clf::NEW == 0 && fl(c, tn) & clf::SKIP != 0 {
+							let mut tt = oc;
+							to = None;
+							omp_continuum::unfold(|| match c.clines.get(tt).next {
+								Some(x) => {
+									if fl(c, x) & clf::NEW == 0
+										&& fl(c, x) & clf::SKIP != 0
+										&& cmp_anchors(c, tn, x, true) != 0
+									{
+										to = Some(x);
+										return Some(());
+									}
+									tt = x;
+									None
+								},
+								_ => Some(()),
+							});
+							if to.is_some() {
+								tnf = Some(tn);
+								return Some(());
+							}
+						}
+						t = tn;
+						None
+					},
+					_ => Some(()),
+				});
+				if let Some(tn) = tnf {
+					let to = to.unwrap_or(tn);
+					match po {
+						Some(p) => c.clines.get_mut(p).next = Some(to),
+						None => oo = Some(to),
+					}
+					let diff = sub_join(c, to, ncl, tn, false);
+					let y = c.clines.get_mut(to);
+					y.flags |= clf::MISS;
+					y.max += diff;
+					po = Some(to);
+					o = c.clines.get(to).next;
+					pn = Some(tn);
+					n = c.clines.get(tn).next;
+					return None;
+				}
+				let (_, to1) = scan(c, oc, |c, x| {
+					!(fl(c, x) & clf::SKIP != 0 && cmp_anchors(c, ncl, x, true) != 0)
+				});
+				if let Some(to) = to1 {
+					let diff = sub_join(c, ncl, oc, to, true);
+					match po {
+						Some(p) => c.clines.get_mut(p).next = Some(to),
+						None => oo = Some(to),
+					}
+					let x = oc;
+					o = Some(to);
+					miss(c, po, to, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
+					return None;
+				}
+				// C leaves `to` from the inner loop of its last outer pass.
+				let mut to2: Option<Cl> = None;
+				let mut t = ncl;
+				omp_continuum::unfold(|| match c.clines.get(t).next {
+					Some(tn) => {
+						if fl(c, tn) & clf::SKIP != 0 {
+							let mut tt = oc;
+							to2 = None;
+							omp_continuum::unfold(|| match c.clines.get(tt).next {
+								Some(x) => {
+									if fl(c, x) & clf::SKIP != 0 && cmp_anchors(c, tn, x, true) != 0 {
+										to2 = Some(x);
+										return Some(());
+									}
+									tt = x;
+									None
+								},
+								_ => Some(()),
+							});
+						}
+						if to2.is_some() {
+							return Some(());
+						}
+						t = tn;
+						None
+					},
+					_ => Some(()),
+				});
+				if let Some(to) = to2 {
+					let diff = sub_join(c, ncl, oc, to, true);
+					match po {
+						Some(p) => c.clines.get_mut(p).next = Some(to),
+						None => oo = Some(to),
+					}
+					let x = oc;
+					o = Some(to);
+					miss(c, po, to, diff, |c, p| cmp_anchors(c, x, p, false) != 0);
+					return None;
+				}
+				let mut tn = Some(ncl);
+				omp_continuum::unfold(|| match tn {
+					Some(x) => {
+						if fl(c, x) & clf::NEW == fl(c, oc) & clf::NEW && cmp_anchors(c, x, oc, true) != 0
+						{
+							return Some(());
+						}
+						tn = c.clines.get(x).next;
+						None
+					},
+					_ => Some(()),
+				});
+				if let Some(tn) = tn {
+					let of = fl(c, oc) & clf::MISS;
+					let diff = sub_join(c, oc, ncl, tn, false);
+					if diff != 0 {
+						let y = c.clines.get_mut(oc);
+						y.flags = (y.flags & !clf::MISS) | of;
+						miss(c, po, oc, diff, |_, _| true);
+					}
+					po = Some(oc);
+					o = c.clines.get(oc).next;
+					pn = Some(tn);
+					n = c.clines.get(tn).next;
+					return None;
+				}
+				if fl(c, oc) & clf::SUF != 0 {
+					return Some(());
+				}
+				let y = c.clines.get_mut(oc);
+				y.word = None;
+				y.line = None;
+				y.orig = None;
+				y.wlen = 0;
+				let nx = y.next.take();
+				y.flags |= clf::MISS;
+				free_cline(c, nx);
+			}
+			// Equal: copy the original string, min/max, join the sub-lists.
+			let (no, nol, nmin, nmax) = {
+				let y = c.clines.get(ncl);
+				(y.orig.clone(), y.olen, y.min, y.max)
+			};
 			let y = c.clines.get_mut(oc);
-			y.word = None;
-			y.line = None;
-			y.orig = None;
-			y.wlen = 0;
-			let nx = y.next.take();
-			y.flags |= clf::MISS;
-			free_cline(c, nx);
-		}
-		// Equal: copy the original string, min/max, join the sub-lists.
-		let (no, nol, nmin, nmax) = {
-			let y = c.clines.get(ncl);
-			(y.orig.clone(), y.olen, y.min, y.max)
-		};
-		let y = c.clines.get_mut(oc);
-		if y.orig.is_none() && y.olen == 0 {
-			y.orig = no;
-			y.olen = nol;
-		}
-		if nmin < y.min {
-			y.min = nmin;
-		}
-		if nmax > y.max {
-			y.max = nmax;
-		}
-		if y.flags & clf::MID != 0 {
-			join_mid(c, oc, ncl);
-		} else {
-			let s = y.flags & clf::SUF != 0;
-			join_psfx(c, oc, ncl, None, None, s);
-		}
-		po = Some(oc);
-		o = c.clines.get(oc).next;
-		pn = Some(ncl);
-		n = c.clines.get(ncl).next;
-	}
+			if y.orig.is_none() && y.olen == 0 {
+				y.orig = no;
+				y.olen = nol;
+			}
+			if nmin < y.min {
+				y.min = nmin;
+			}
+			if nmax > y.max {
+				y.max = nmax;
+			}
+			if y.flags & clf::MID != 0 {
+				join_mid(c, oc, ncl);
+			} else {
+				let s = y.flags & clf::SUF != 0;
+				join_psfx(c, oc, ncl, None, None, s);
+			}
+			po = Some(oc);
+			o = c.clines.get(oc).next;
+			pn = Some(ncl);
+			n = c.clines.get(ncl).next;
+			None
+		},
+		_ => Some(()),
+	});
 	if let Some(oc) = o {
 		match po {
 			Some(p) => c.clines.get_mut(p).next = None,

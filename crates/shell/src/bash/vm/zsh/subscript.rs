@@ -55,9 +55,13 @@ pub fn get_strarg(s: &[u8], i: usize, mb: bool) -> (usize, usize) {
 		_ => None,
 	};
 	if let Some(ct) = ctok {
-		while j < s.len() && s[j] != ct {
+		omp_continuum::unfold(|| {
+			if !(j < s.len() && s[j] != ct) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 		return (j, usize::from(j < s.len()));
 	}
 	let del = match char::from_u32(del) {
@@ -67,14 +71,17 @@ pub fn get_strarg(s: &[u8], i: usize, mb: bool) -> (usize, usize) {
 		Some('<') => u32::from(b'>'),
 		_ => del,
 	};
-	while j < s.len() {
+	omp_continuum::unfold(|| {
+		if j >= s.len() {
+			return Some((j, 0));
+		}
 		let (l, d) = text::delim_at(s, j, mb);
 		if d == del {
-			return (j, l);
+			return Some((j, l));
 		}
 		j += l.max(1);
-	}
-	(j, 0)
+		None
+	})
 }
 
 /// Results of [`getarg`] besides the index.
@@ -115,7 +122,10 @@ pub fn getindex(
 	// so `*` and `@` can be recognised.
 	let mut sub: Vec<u8> = Vec::with_capacity(e);
 	let mut i = 0;
-	while i < e {
+	omp_continuum::unfold(|| {
+		if i >= e {
+			return Some(());
+		}
 		let c = at(&tok, i);
 		if is_null(c) {
 			sub.push(c);
@@ -123,7 +133,7 @@ pub fn getindex(
 				sub.push(at(&tok, i + 1));
 			}
 			i += 2;
-			continue;
+			return None;
 		}
 		sub.push(if is_tok(c) {
 			tok_char(c).unwrap_or(c)
@@ -131,7 +141,8 @@ pub fn getindex(
 			c
 		});
 		i += 1;
-	}
+		None
+	});
 	*pos += 1 + e + 1;
 	// Only a plain key is answered without the whole value.
 	if v.pm.lazy && (sub == b"*" || sub == b"@" || sub.first() == Some(&b'(')) {
@@ -157,7 +168,10 @@ pub fn getindex(
 				let target = usize::try_from(start - a.arg.prevlen).unwrap_or(0);
 				let mut nstart: i64 = 0;
 				let mut p = 0;
-				while p < t.len() {
+				omp_continuum::unfold(|| {
+					if p >= t.len() {
+						return Some(());
+					}
 					p += text::charlen(&t, p, mb);
 					if p < target {
 						nstart += 1;
@@ -167,9 +181,10 @@ pub fn getindex(
 						} else {
 							p = target;
 						}
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				start = nstart + i64::try_from(target).unwrap_or(0) - i64::try_from(p).unwrap_or(0) + 1;
 			} else {
 				let startoff = start + i64::try_from(t.len()).unwrap_or(0);
@@ -178,9 +193,13 @@ pub fn getindex(
 				} else {
 					let so = usize::try_from(startoff).unwrap_or(0);
 					let mut p = 0;
-					while p < so {
+					omp_continuum::unfold(|| {
+						if p >= so {
+							return Some(());
+						}
 						p += text::charlen(&t, p, mb);
-					}
+						None
+					});
 					start =
 						-i64::try_from(text::strlen_chars(tail(&t, p.min(t.len())), mb)).unwrap_or(0);
 				}
@@ -286,7 +305,10 @@ fn getarg(
 		let mut escapes = false;
 		let mut k = s + 1;
 		let mut ok = true;
-		while k < sub.len() && !matches!(sub[k], b')' | OUTPAR) {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if k >= sub.len() || matches!(sub[k], b')' | OUTPAR) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match sub[k] {
 				b'r' => {
 					f.rev = true;
@@ -336,7 +358,7 @@ fn getarg(
 					let (t, arglen) = get_strarg(sub, k + 1, mb);
 					if t >= sub.len() || arglen == 0 {
 						ok = false;
-						break;
+						return Ok(std::ops::ControlFlow::Break(()));
 					}
 					let start = k + 1 + text::charlen(sub, k + 1, mb);
 					let body = span(sub, start.min(t), t);
@@ -362,11 +384,12 @@ fn getarg(
 				},
 				_ => {
 					ok = false;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 			}
 			k += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if ok && k < sub.len() {
 			s = k + 1;
 		} else {
@@ -401,10 +424,13 @@ fn getarg(
 	let mut inpar = 0i32;
 	let mut needtok = false;
 	let mut text: Vec<u8> = Vec::with_capacity(sub.len() - s);
-	while t < sub.len() {
+	omp_continuum::unfold(|| {
+		if t >= sub.len() {
+			return Some(());
+		}
 		let c = sub[t];
 		if depth == 0 && inpar == 0 && !ishash && c == b',' {
-			break;
+			return Some(());
 		}
 		if is_null(c) {
 			let n = sub.get(t + 1).copied().unwrap_or(0);
@@ -423,7 +449,7 @@ fn getarg(
 				text.push(c);
 			}
 			t += 1;
-			continue;
+			return None;
 		}
 		match c {
 			b'[' | INBRACK => depth += 1,
@@ -437,7 +463,8 @@ fn getarg(
 		}
 		text.push(c);
 		t += 1;
-	}
+		None
+	});
 	arg.end = t;
 	*at = t;
 	if !params::opt(ex, ZshOpt::Exec)? {
@@ -502,13 +529,17 @@ fn getarg(
 			let mut p = 0;
 			let mut d = None;
 			let mut left = r;
-			while left > 0 {
+			omp_continuum::unfold(|| {
+				if left <= 0 {
+					return Some(());
+				}
 				d = text::findword(&seps, &st, &mut p, sep);
 				if d.is_none() {
-					break;
+					return Some(());
 				}
 				left -= 1;
-			}
+				None
+			});
 			let Some(d) = d else {
 				return Ok(GetArg { start: 0, arg });
 			};
@@ -524,11 +555,15 @@ fn getarg(
 					let mut nchars = r;
 					let mut t = 0;
 					let mut lastlen = 1;
-					while nchars > 0 && t < st.len() {
+					omp_continuum::unfold(|| {
+						if !(nchars > 0 && t < st.len()) {
+							return Some(());
+						}
 						lastlen = text::charlen(&st, t, mb);
 						t += lastlen;
 						nchars -= 1;
-					}
+						None
+					});
 					r = i64::try_from(t).unwrap_or(0) + nchars;
 					if nchars == 0 {
 						arg.prevlen = i64::try_from(lastlen).unwrap_or(1);
@@ -550,13 +585,14 @@ fn getarg(
 					} else {
 						let mut t = 0;
 						let mut lastlen = 1;
-						for _ in 0..nchars {
+						let _ = (0..nchars).try_for_each(|_| {
 							if t >= st.len() {
-								break;
+								return std::ops::ControlFlow::Break(());
 							}
 							lastlen = text::charlen(&st, t, mb);
 							t += lastlen;
-						}
+							std::ops::ControlFlow::Continue(())
+						});
 						r = -i64::try_from(st.len() - t.min(st.len())).unwrap_or(0);
 						arg.prevlen = i64::try_from(lastlen).unwrap_or(1);
 						if t < st.len() {
@@ -667,32 +703,46 @@ fn getarg(
 					beg = len - 1;
 				}
 				let mut p = beg;
-				while p >= 0 {
+				if omp_continuum::unfold(|| {
+					if p < 0 {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					let t = ta
 						.get(usize::try_from(p).unwrap_or(0))
 						.map_or(&[][..], |a| &a[..]);
 					if tries(&pprog, t) {
 						left -= 1;
 						if left == 0 {
-							return Ok(GetArg { start: p + 1, arg });
+							return Some(std::ops::ControlFlow::Break(()));
 						}
 					}
 					p -= 1;
+					None
+				}) == std::ops::ControlFlow::Break(())
+				{
+					return Ok(GetArg { start: p + 1, arg });
 				}
 				return Ok(GetArg { start: 0, arg });
 			}
 			let mut p = beg;
-			while p < len {
+			if omp_continuum::unfold(|| {
+				if p >= len {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let t = ta
 					.get(usize::try_from(p).unwrap_or(0))
 					.map_or(&[][..], |a| &a[..]);
 				if tries(&pprog, t) {
 					left -= 1;
 					if left == 0 {
-						return Ok(GetArg { start: p + 1, arg });
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 				}
 				p += 1;
+				None
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return Ok(GetArg { start: p + 1, arg });
 			}
 			return Ok(GetArg { start: len + 1, arg });
 		}
@@ -723,9 +773,9 @@ fn getarg(
 				}
 				r = 1 + beg;
 				let mut p = beg;
-				loop {
+				match omp_continuum::unfold(|| {
 					if p < 0 {
-						return Ok(GetArg { start: 0, arg });
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					let t = ta
 						.get(usize::try_from(p).unwrap_or(0))
@@ -733,17 +783,21 @@ fn getarg(
 					if tries(&pprog, t) {
 						left -= 1;
 						if left == 0 {
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 					}
 					p -= 1;
 					r -= 1;
+					None
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(()) => return Ok(GetArg { start: 0, arg }),
 				}
 			} else {
 				let mut p = beg;
-				loop {
+				match omp_continuum::unfold(|| {
 					if p >= len {
-						return Ok(GetArg { start: 0, arg });
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					let t = ta
 						.get(usize::try_from(p).unwrap_or(0))
@@ -751,11 +805,15 @@ fn getarg(
 					if tries(&pprog, t) {
 						left -= 1;
 						if left == 0 {
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 					}
 					p += 1;
 					r += 1;
+					None
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(()) => return Ok(GetArg { start: 0, arg }),
 				}
 			}
 		}
@@ -764,9 +822,12 @@ fn getarg(
 		}
 		let mut pos = 0;
 		let mut i = 0usize;
-		while let Some(t) = text::findword(&seps, &d, &mut pos, sep) {
+		let found = omp_continuum::unfold(|| {
+			let Some(t) = text::findword(&seps, &d, &mut pos, sep) else {
+				return Some(None);
+			};
 			if t >= d.len() {
-				break;
+				return Some(None);
 			}
 			r -= 1;
 			if r == 0 {
@@ -774,11 +835,12 @@ fn getarg(
 				if !a2 && sub.get(arg.end) != Some(&b',') {
 					arg.w = off + i64::try_from(ta.get(i).map_or(0, Vec::len)).unwrap_or(0) - 1;
 				}
-				return Ok(GetArg { start: off, arg });
+				return Some(Some(off));
 			}
 			i += 1;
-		}
-		return Ok(GetArg { start: if a2 { -1 } else { 0 }, arg });
+			None
+		});
+		return Ok(GetArg { start: found.unwrap_or(if a2 { -1 } else { 0 }), arg });
 	}
 	// Searching characters.
 	let d = v.getstrvalue(ex)?;
@@ -793,10 +855,14 @@ fn getarg(
 	// Byte offsets of every character boundary.
 	let mut bounds = Vec::with_capacity(slen + 1);
 	let mut p = 0;
-	while p < slen {
+	omp_continuum::unfold(|| {
+		if p >= slen {
+			return Some(());
+		}
 		bounds.push(p);
 		p += text::charlen(&d, p, mb);
-	}
+		None
+	});
 	bounds.push(slen);
 	let off = |i: i64| {
 		let i = usize::try_from(i)
@@ -811,15 +877,16 @@ fn getarg(
 					beg = len;
 				}
 				let mut found: Vec<usize> = Vec::new();
-				for r in 0..=beg {
+				let _ = (0..=beg).try_for_each(|r| {
 					let t = off(r);
 					if tries(&pprog, head(&d, t)) {
 						found.push(t);
 					}
 					if t == slen {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				let n = usize::try_from(num).unwrap_or(1);
 				if found.len() >= n {
 					let last = found.get(found.len() - n).copied().unwrap_or(0);
@@ -828,18 +895,22 @@ fn getarg(
 			} else {
 				let mut left = num;
 				let mut r = beg;
-				loop {
+				let found = omp_continuum::unfold(|| {
 					let t = off(r);
 					if tries(&pprog, head(&d, t)) {
 						left -= 1;
 						if left == 0 {
-							return Ok(GetArg { start: i64::try_from(t).unwrap_or(0), arg });
+							return Some(Some(t));
 						}
 					}
 					if t == slen {
-						break;
+						return Some(None);
 					}
 					r += 1;
+					None
+				});
+				if let Some(t) = found {
+					return Ok(GetArg { start: i64::try_from(t).unwrap_or(0), arg });
 				}
 			}
 		} else if down {
@@ -847,15 +918,16 @@ fn getarg(
 				beg = len;
 			}
 			let mut found: Vec<usize> = Vec::new();
-			for r in 0..=beg {
+			let _ = (0..=beg).try_for_each(|r| {
 				let t = off(r);
 				if tries(&pprog, tail(&d, t)) {
 					found.push(t);
 				}
 				if t == slen {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			let n = usize::try_from(num).unwrap_or(1);
 			if found.len() >= n {
 				let lastpos = found.get(found.len() - n).copied().unwrap_or(0);
@@ -876,30 +948,34 @@ fn getarg(
 		} else {
 			let mut left = num;
 			let mut r = beg;
-			loop {
+			let found = omp_continuum::unfold(|| {
 				let t = off(r);
 				if tries(&pprog, tail(&d, t)) {
 					left -= 1;
 					if left == 0 {
-						let cl = if t < slen {
-							text::charlen(&d, t, mb)
-						} else {
-							1
-						};
-						let after = t + cl;
-						arg.prevlen = i64::try_from(cl).unwrap_or(1);
-						arg.nextlen = if after < slen {
-							i64::try_from(text::charlen(&d, after, mb)).unwrap_or(1)
-						} else {
-							1
-						};
-						return Ok(GetArg { start: i64::try_from(after).unwrap_or(0), arg });
+						return Some(Some(t));
 					}
 				}
 				if t == slen {
-					break;
+					return Some(None);
 				}
 				r += 1;
+				None
+			});
+			if let Some(t) = found {
+				let cl = if t < slen {
+					text::charlen(&d, t, mb)
+				} else {
+					1
+				};
+				let after = t + cl;
+				arg.prevlen = i64::try_from(cl).unwrap_or(1);
+				arg.nextlen = if after < slen {
+					i64::try_from(text::charlen(&d, after, mb)).unwrap_or(1)
+				} else {
+					1
+				};
+				return Ok(GetArg { start: i64::try_from(after).unwrap_or(0), arg });
 			}
 		}
 	}

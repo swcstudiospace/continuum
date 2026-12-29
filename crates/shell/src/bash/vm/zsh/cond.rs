@@ -591,26 +591,34 @@ pub fn cond_test(
 			// zsh `cond_str`: each operand is substituted, no more.
 			let vals = match expanding(k, vp, cx, Slot::Words, record, line, |ex| {
 				let mut vals = Vec::new();
-				for &w in words {
-					let Some(word) = unit.words.get(w as usize) else {
-						continue;
-					};
-					if let ModCond::Prefix(n) = &m {
-						// zsh/complete's conditions take their operands
-						// with `cond_str(…, raw)`: patterns keep their tokens.
-						let raw = matches!(*n, b"-prefix" | b"-suffix" | b"-after" | b"-between");
-						for p in &word.parts {
-							let one = Word { parts: vec![p.clone()], kind: word.kind, ..Word::default() };
-							vals.push(if raw {
-								ex.pattern(unit, &one)?
-							} else {
-								ex.scalar(unit, &one)?
-							});
+				words
+					.iter()
+					.try_for_each(|&w| -> crate::bash::vm::expand::X<()> {
+						let Some(word) = unit.words.get(w as usize) else {
+							return Ok(());
+						};
+						if let ModCond::Prefix(n) = &m {
+							// zsh/complete's conditions take their operands
+							// with `cond_str(…, raw)`: patterns keep their tokens.
+							let raw = matches!(*n, b"-prefix" | b"-suffix" | b"-after" | b"-between");
+							word
+								.parts
+								.iter()
+								.try_for_each(|p| -> crate::bash::vm::expand::X<()> {
+									let one =
+										Word { parts: vec![p.clone()], kind: word.kind, ..Word::default() };
+									vals.push(if raw {
+										ex.pattern(unit, &one)?
+									} else {
+										ex.scalar(unit, &one)?
+									});
+									Ok(())
+								})?;
+						} else {
+							vals.push(ex.scalar(unit, word)?);
 						}
-					} else {
-						vals.push(ex.scalar(unit, word)?);
-					}
-				}
+						Ok(())
+					})?;
 				Ok(vals)
 			}) {
 				Ok(v) => v,
@@ -628,10 +636,10 @@ pub fn cond_test(
 				ModCond::Prefix(name) => {
 					out.push(b' ');
 					out.extend_from_slice(name);
-					for &w in words {
+					IntoIterator::into_iter(words).for_each(|&w| {
 						out.push(b' ');
 						out.extend_from_slice(exec::word_source(unit, w));
-					}
+					});
 				},
 				ModCond::Infix(name) => {
 					out.push(b' ');
@@ -652,43 +660,51 @@ pub fn cond_test(
 	let (mut vals, globbed) = match expanding(k, vp, cx, Slot::Words, record, line, |ex| {
 		let mut vals = Vec::with_capacity(2);
 		let mut globbed = Vec::new();
-		for (i, &w) in words.iter().enumerate() {
-			let Some(word) = unit.words.get(w as usize) else {
-				vals.push(BString::default());
-				continue;
-			};
-			if cop != CondOp::Regex
-				&& (i == 0 || !pattern)
-				&& let [Part::Zsh(t)] = word.parts.as_slice()
-				&& zglob::cond_globqual(ex, t)?
-			{
-				let mut fields = Vec::new();
-				let mut globs = Vec::new();
-				ex.fields_glob(unit, word, &mut fields, &mut globs)?;
-				globbed.push((i, fields, globs));
-				vals.push(BString::default());
-				continue;
-			}
-			vals.push(if i == 1 && pattern {
-				ex.pattern(unit, word)?
-			} else {
-				ex.scalar(unit, word)?
-			});
-		}
+		words
+			.iter()
+			.enumerate()
+			.try_for_each(|(i, &w)| -> crate::bash::vm::expand::X<()> {
+				let Some(word) = unit.words.get(w as usize) else {
+					vals.push(BString::default());
+					return Ok(());
+				};
+				if cop != CondOp::Regex
+					&& (i == 0 || !pattern)
+					&& let [Part::Zsh(t)] = word.parts.as_slice()
+					&& zglob::cond_globqual(ex, t)?
+				{
+					let mut fields = Vec::new();
+					let mut globs = Vec::new();
+					ex.fields_glob(unit, word, &mut fields, &mut globs)?;
+					globbed.push((i, fields, globs));
+					vals.push(BString::default());
+					return Ok(());
+				}
+				vals.push(if i == 1 && pattern {
+					ex.pattern(unit, word)?
+				} else {
+					ex.scalar(unit, word)?
+				});
+				Ok(())
+			})?;
 		Ok((vals, globbed))
 	}) {
 		Ok(v) => v,
 		Err(flow) => return flow,
 	};
-	for (i, mut fields, globs) in globbed {
-		if !globs.is_empty()
-			&& let Err(flow) = zglob::expand_globs(k, vp, cx, &mut fields, &globs, line)
-		{
-			return flow;
-		}
-		if let Some(v) = vals.get_mut(i) {
-			*v = bstr::join(" ", fields).into();
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(globbed).try_for_each(|(i, mut fields, globs)| {
+			if !globs.is_empty()
+				&& let Err(flow) = zglob::expand_globs(k, vp, cx, &mut fields, &globs, line)
+			{
+				return std::ops::ControlFlow::Break(flow);
+			}
+			if let Some(v) = vals.get_mut(i) {
+				*v = bstr::join(" ", fields).into();
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let lhs: &[u8] = vals.first().map_or(b"", |v| v.as_slice());
 	let rhs: &[u8] = vals.get(1).map_or(b"", |v| v.as_slice());
@@ -793,7 +809,7 @@ fn eval_primary(
 	line: u32,
 	mut eval: impl FnMut(&mut Ctx<'_, '_>) -> Result<Res, Need>,
 ) -> Flow {
-	loop {
+	omp_continuum::unfold(|| {
 		let mut sc = vp
 			.frames
 			.last_mut()
@@ -805,7 +821,7 @@ fn eval_primary(
 			if let Some(f) = vp.frames.last_mut() {
 				f.scratch = Some(sc);
 			}
-			return flow;
+			return Some(flow);
 		}
 		let log = std::mem::take(&mut sc.logs[Slot::Builtin as usize]);
 		let (res, chunks, log) = {
@@ -827,27 +843,27 @@ fn eval_primary(
 				// zsh `execcond`: status 2 (a condition syntax error) is a
 				// shell error. `!`, `&&` and `||` all pass a 2 through
 				// unchanged, so it is final here.
-				return if s == 2 { Flow::Discard(2) } else { Flow::Next };
+				return Some(if s == 2 { Flow::Discard(2) } else { Flow::Next });
 			},
 			Ok(Res::Zerr(d)) => {
 				report(k, cx, vp, line, chunks);
 				k.diag(cx, vp, line, d);
-				return Flow::Discard(1);
+				return Some(Flow::Discard(1));
 			},
 			Err(Need::Probe(p)) => match probe::perform(k, cx, vp, &mut sc, &p) {
 				Ok(_) => park(vp, sc),
 				Err(key) => {
 					park(vp, sc);
-					return Flow::Block(key);
+					return Some(Flow::Block(key));
 				},
 			},
 			Err(Need::Store(e)) => {
 				k.fail(e);
-				return Flow::Discard(1);
+				return Some(Flow::Discard(1));
 			},
 			Err(Need::Park(key)) => {
 				park(vp, sc);
-				return Flow::Block(key);
+				return Some(Flow::Block(key));
 			},
 			// An arithmetic operand's math function: its call runs above,
 			// then the primary replays.
@@ -863,28 +879,27 @@ fn eval_primary(
 					line,
 				);
 				vp.frames[fi].scratch = Some(sc);
-				return flow;
+				return Some(flow);
 			},
 			// The operands are expanded: nothing left to substitute.
 			Err(Need::Sub(_)) => {
 				park(vp, sc);
-				return Flow::Discard(1);
+				return Some(Flow::Discard(1));
 			},
 		}
-	}
+		None
+	})
 }
 
 /// Print what a primary queued.
 fn report(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, line: u32, chunks: Vec<Chunk>) {
-	for chunk in chunks {
-		match chunk {
-			Chunk::Diag(d) => k.diag(cx, vp, line, d),
-			Chunk::Out(fd, bytes) => {
-				vp.out
-					.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
-			},
-		}
-	}
+	IntoIterator::into_iter(chunks).for_each(|chunk| match chunk {
+		Chunk::Diag(d) => k.diag(cx, vp, line, d),
+		Chunk::Out(fd, bytes) => {
+			vp.out
+				.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
+		},
+	});
 }
 
 /// A parsed `test` expression (zsh's condition wordcode).
@@ -984,20 +999,28 @@ impl TestParser<'_> {
 	/// chain costs no stack.
 	fn cond(&mut self) -> Result<Node, Perr> {
 		let mut chain = vec![self.cond_1()?];
-		while self.tok == Tok::Dbar {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
+			if !(self.tok == Tok::Dbar) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.lex();
 			chain.push(self.cond_1()?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(fold(chain, Node::Or))
 	}
 
 	/// `par_cond_1`: `cond_2 [ -a cond_1 ]`, folded like [`Self::cond`].
 	fn cond_1(&mut self) -> Result<Node, Perr> {
 		let mut chain = vec![self.cond_2()?];
-		while self.tok == Tok::Damper {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
+			if !(self.tok == Tok::Damper) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.lex();
 			chain.push(self.cond_2()?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(fold(chain, Node::And))
 	}
 
@@ -1023,18 +1046,18 @@ impl TestParser<'_> {
 	/// is its own inverse and an even run cancels.
 	fn cond_2(&mut self) -> Result<Node, Perr> {
 		let mut nots = 0usize;
-		let node = loop {
+		let node = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
 			let n_testargs = self.args.len() - self.pos + 1;
 			if self.tok == Tok::Null {
-				break double(b"-n", b"")?;
+				return Ok(std::ops::ControlFlow::Break(double(b"-n", b"")?));
 			}
 			if n_testargs == 1 {
 				let s1 = self.s();
 				self.lex();
 				if !self.posix && s1.as_slice() == b"-t" {
-					break double(&s1, b"1")?;
+					return Ok(std::ops::ControlFlow::Break(double(&s1, b"1")?));
 				}
-				break double(b"-n", &s1)?;
+				return Ok(std::ops::ControlFlow::Break(double(b"-n", &s1)?));
 			}
 			if n_testargs > 2 {
 				let next = self.args.get(self.pos).map_or(&[][..], |a| a.as_slice());
@@ -1047,7 +1070,7 @@ impl TestParser<'_> {
 					self.lex();
 					let s3 = self.s();
 					self.lex();
-					break triple(&s1, &s2, &s3)?;
+					return Ok(std::ops::ControlFlow::Break(triple(&s1, &s2, &s3)?));
 				}
 			}
 			if self.tok == Tok::Bang
@@ -1056,10 +1079,10 @@ impl TestParser<'_> {
 			{
 				self.lex();
 				nots += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			break self.cond_2_tail(n_testargs)?;
-		};
+			Ok(std::ops::ControlFlow::Break(self.cond_2_tail(n_testargs)?))
+		})?;
 		Ok(if nots % 2 == 1 {
 			Node::Not(Box::new(node))
 		} else {
@@ -1115,10 +1138,14 @@ impl TestParser<'_> {
 			self.lex();
 			if self.tok == Tok::Str {
 				let mut l = vec![s2, s3];
-				while self.tok == Tok::Str {
+				omp_continuum::unfold(|| {
+					if !(self.tok == Tok::Str) {
+						return Some(());
+					}
 					l.push(self.s());
 					self.lex();
-				}
+					None
+				});
 				return multi(s1, l);
 			}
 			return triple(s1, &s2, &s3);
@@ -1184,22 +1211,30 @@ fn evalcond(ctx: &mut Ctx<'_, '_>, n: &Node) -> Result<Res, Need> {
 			// the chain is one node, so the walk is a loop, not a frame per
 			// operator.
 			let mut last = Res::St(0);
-			for c in cs {
-				last = evalcond(ctx, c)?;
-				if !matches!(last, Res::St(0)) {
-					break;
-				}
-			}
+			let _ = omp_continuum::try_each(
+				IntoIterator::into_iter(cs),
+				|c| -> Result<std::ops::ControlFlow<_>, Need> {
+					last = evalcond(ctx, c)?;
+					if !matches!(last, Res::St(0)) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
 			last
 		},
 		Node::Or(cs) => {
 			let mut last = Res::St(1);
-			for c in cs {
-				last = evalcond(ctx, c)?;
-				if !matches!(last, Res::St(1 | 3)) {
-					break;
-				}
-			}
+			let _ = omp_continuum::try_each(
+				IntoIterator::into_iter(cs),
+				|c| -> Result<std::ops::ControlFlow<_>, Need> {
+					last = evalcond(ctx, c)?;
+					if !matches!(last, Res::St(1 | 3)) {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
 			last
 		},
 		Node::Prim { op, l, r } => primary(ctx, true, *op, l, r)?,

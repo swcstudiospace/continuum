@@ -842,48 +842,55 @@ pub fn restore_locals(ex: &mut Expander<'_, '_>) -> X<()> {
 	let Some(z) = state::scope_zsh(ex.cx.store, ex.vp, top)? else {
 		return Ok(());
 	};
-	for name in &z.specials {
-		let Some(Some(var)) = state::scope_var(ex.cx.store, ex.vp, top, name)? else {
-			continue;
-		};
-		let Some(sp) = lookup(name).filter(|_| var.attrs.contains(Attrs::ZSH_LOCAL_SPECIAL)) else {
-			continue;
-		};
-		let res = if sp == Special::Seconds {
-			let text = var.as_scalar().unwrap_or_default();
-			let (start, ty) = text.split_once_str(":").unwrap_or((text, &b"i"[..]));
-			if let Some(start) = std::str::from_utf8(start).ok().and_then(|s| s.parse().ok()) {
-				ex.k.start_ns = start;
-				ex.k
-					.root
-					.set_misc(ex.cx.store, MiscKey::StartNs, num(start));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(&z.specials),
+		|name| -> X<std::ops::ControlFlow<_>> {
+			let Some(Some(var)) = state::scope_var(ex.cx.store, ex.vp, top, name)? else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			let Some(sp) = lookup(name).filter(|_| var.attrs.contains(Attrs::ZSH_LOCAL_SPECIAL))
+			else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			let res = if sp == Special::Seconds {
+				let text = var.as_scalar().unwrap_or_default();
+				let (start, ty) = text.split_once_str(":").unwrap_or((text, &b"i"[..]));
+				if let Some(start) = std::str::from_utf8(start).ok().and_then(|s| s.parse().ok()) {
+					ex.k.start_ns = start;
+					ex.k
+						.root
+						.set_misc(ex.cx.store, MiscKey::StartNs, num(start));
+				}
+				let flags = match ty.first() {
+					Some(b'E') => PmFlags::EFLOAT,
+					Some(b'F') => PmFlags::FFLOAT,
+					_ => PmFlags::INTEGER,
+				};
+				let base = std::str::from_utf8(ty.get(1..).unwrap_or_default())
+					.ok()
+					.and_then(|s| s.parse().ok())
+					.unwrap_or(0);
+				set_seconds_type(ex, flags, base);
+				Ok(())
+			} else if var.attrs.contains(Attrs::INVISIBLE) {
+				unset(ex, sp, name)
+			} else {
+				let value = match var.value {
+					VarValue::Str(s) => PValue::Scalar(s),
+					VarValue::Indexed(items) => {
+						PValue::Array(items.iter().map(|(_, v)| v.clone()).collect())
+					},
+					VarValue::Assoc(items) => PValue::Hash(items.to_vec()),
+				};
+				set(ex, sp, name, value)
+			};
+			if let Err(Stop::Store(e)) = res {
+				return Ok(std::ops::ControlFlow::Break(Err(Stop::Store(e))));
 			}
-			let flags = match ty.first() {
-				Some(b'E') => PmFlags::EFLOAT,
-				Some(b'F') => PmFlags::FFLOAT,
-				_ => PmFlags::INTEGER,
-			};
-			let base = std::str::from_utf8(ty.get(1..).unwrap_or_default())
-				.ok()
-				.and_then(|s| s.parse().ok())
-				.unwrap_or(0);
-			set_seconds_type(ex, flags, base);
-			Ok(())
-		} else if var.attrs.contains(Attrs::INVISIBLE) {
-			unset(ex, sp, name)
-		} else {
-			let value = match var.value {
-				VarValue::Str(s) => PValue::Scalar(s),
-				VarValue::Indexed(items) => {
-					PValue::Array(items.iter().map(|(_, v)| v.clone()).collect())
-				},
-				VarValue::Assoc(items) => PValue::Hash(items.to_vec()),
-			};
-			set(ex, sp, name, value)
-		};
-		if let Err(Stop::Store(e)) = res {
-			return Err(Stop::Store(e));
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -959,13 +966,14 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 		Special::Dash => {
 			let mode = ex.vp.mode;
 			let mut s = BString::default();
-			for c in b'0'..=b'z' {
+			(b'0'..=b'z').try_for_each(|c| -> X<()> {
 				if let Some((opt, inv)) = ZshOpt::letter(c, mode)
 					&& state::zsh_option(&mut ex.k.root, ex.cx.store, ex.vp, opt)? != inv
 				{
 					s.push(c);
 				}
-			}
+				Ok(())
+			})?;
 			scalar(s)
 		},
 		Special::Zero => {
@@ -979,24 +987,30 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 			if let Some(file) = crate::bash::vm::callstack::source_argzero(ex.vp) {
 				return scalar(file.clone());
 			}
-			if let Some(top) = state::func_scope(&ex.k.root, ex.cx.store, ex.vp)? {
-				for i in (0..=top).rev() {
-					let Some(f) = state::scope_func(ex.cx.store, ex.vp, i)? else {
-						continue;
-					};
-					if f.is_empty() {
-						continue;
-					}
-					let at_entry = match state::scope_zsh(ex.cx.store, ex.vp, i)? {
-						Some(z) if !z.restore_sticky => z.opts.get(ZshOpt::Functionargzero),
-						_ => {
-							state::zsh_option(&mut ex.k.root, ex.cx.store, ex.vp, ZshOpt::Functionargzero)?
-						},
-					};
-					if at_entry {
-						return scalar(f);
-					}
-				}
+			if let Some(top) = state::func_scope(&ex.k.root, ex.cx.store, ex.vp)?
+				&& let std::ops::ControlFlow::Break(value) =
+					omp_continuum::try_each((0..=top).rev(), |i| -> X<std::ops::ControlFlow<_>> {
+						let Some(f) = state::scope_func(ex.cx.store, ex.vp, i)? else {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						};
+						if f.is_empty() {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let at_entry = match state::scope_zsh(ex.cx.store, ex.vp, i)? {
+							Some(z) if !z.restore_sticky => z.opts.get(ZshOpt::Functionargzero),
+							_ => state::zsh_option(
+								&mut ex.k.root,
+								ex.cx.store,
+								ex.vp,
+								ZshOpt::Functionargzero,
+							)?,
+						};
+						if at_entry {
+							return Ok(std::ops::ControlFlow::Break(scalar(f)));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					})? {
+				return value;
 			}
 			scalar(state::dollar0(ex.cx.store, ex.vp, &ex.k.argv0)?)
 		},
@@ -1079,13 +1093,14 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 		Special::Funcstack => {
 			let n = state::scope_count(&ex.k.root, ex.vp);
 			let mut out = Vec::new();
-			for i in (0..n).rev() {
+			(0..n).rev().try_for_each(|i| -> X<()> {
 				if let Some(f) = state::scope_func(ex.cx.store, ex.vp, i)?
 					&& !f.is_empty()
 				{
 					out.push(f);
 				}
-			}
+				Ok(())
+			})?;
 			Ok(Some(PValue::Array(out)))
 		},
 		Special::Dirstack => {
@@ -1117,11 +1132,12 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 		},
 		Special::Options => {
 			let mut out = Vec::with_capacity(ZshOpt::COUNT);
-			for o in ZshOpt::iter() {
+			IntoIterator::into_iter(ZshOpt::iter()).try_for_each(|o| -> X<()> {
 				let on = state::zsh_option(&mut ex.k.root, ex.cx.store, ex.vp, o)?;
 				let name: &'static str = o.into();
 				out.push((BString::from(name), BString::from(if on { "on" } else { "off" })));
-			}
+				Ok(())
+			})?;
 			Ok(Some(PValue::Hash(out)))
 		},
 		Special::Functions => {
@@ -1150,7 +1166,7 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 				name
 			};
 			let mut out = Vec::with_capacity(levels.len());
-			for (i, l) in levels.iter().enumerate().rev() {
+			levels.iter().enumerate().rev().for_each(|(i, l)| {
 				out.push(match sp {
 					Special::Functrace => pair(l.caller.clone(), l.line),
 					Special::Funcsourcetrace => pair(l.file.clone(), l.flineno),
@@ -1161,7 +1177,7 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 						_ => pair(l.caller.clone(), l.line),
 					},
 				});
-			}
+			});
 			Ok(Some(PValue::Array(out)))
 		},
 		// zsh/parameter `getfunctionsource`: the file it was defined in.
@@ -1228,11 +1244,12 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 		Special::Parameters => {
 			let names = super::params::scan_names(ex)?;
 			let mut out = Vec::with_capacity(names.len());
-			for n in names {
+			IntoIterator::into_iter(names).try_for_each(|n| -> X<()> {
 				if let Some(ty) = parameter_type(ex, &n)? {
 					out.push((n, ty));
 				}
-			}
+				Ok(())
+			})?;
 			Ok(Some(PValue::Hash(out)))
 		},
 		Special::Builtins => Ok(Some(PValue::Hash(
@@ -1389,20 +1406,20 @@ pub fn eval_context(vp: &crate::bash::vm::proc::Vproc) -> Vec<BString> {
 		},
 		_ => vec![BString::from("toplevel")],
 	};
-	for (i, f) in vp.frames.iter().enumerate() {
+	vp.frames.iter().enumerate().for_each(|(i, f)| {
 		let word = match &f.kind {
 			FrameKind::Function { autoload, .. } => {
 				out.push(BString::from("shfunc"));
 				if *autoload {
 					out.push(BString::from("loadautofunc"));
 				}
-				continue;
+				return;
 			},
 			FrameKind::Script { what: ScriptKind::Eval, .. } if i == 0 && vp.parent.is_some() => {
 				// A `zpty` command names its own context.
 				if let Some(word) = vp.zsh.as_deref().and_then(|z| z.first_context.as_ref()) {
 					out.push(word.clone());
-					continue;
+					return;
 				}
 				"cmdsubst"
 			},
@@ -1410,10 +1427,10 @@ pub fn eval_context(vp: &crate::bash::vm::proc::Vproc) -> Vec<BString> {
 			FrameKind::Script { what: ScriptKind::Source, .. } => "file",
 			FrameKind::Script { what: ScriptKind::Trap { .. }, .. } => "trap",
 			FrameKind::Script { what: ScriptKind::Code(c), .. } => c.context(),
-			_ => continue,
+			_ => return,
 		};
 		out.push(BString::from(word));
-	}
+	});
 	out
 }
 
@@ -1458,35 +1475,40 @@ pub fn fill_cmdnamtab(ex: &mut Expander<'_, '_>) -> X<()> {
 	// once all are answered: each answer re-runs the expansion, which
 	// otherwise rebuilt the names of every directory listed before it.
 	let mut lists: Vec<(&[u8], usize)> = Vec::new();
-	for dir in path.split(|&c| c == crate::bash::vm::probe::path_separator(platform)) {
-		// zsh `isrelative`: not absolute, or with a `.` or `..` component.
-		let absolute = dir.first() == Some(&b'/')
-			|| (windows && crate::bash::vm::probe::is_windows_absolute(dir));
-		if !absolute
-			|| dir
-				.split(|&c| c == b'/' || (windows && c == b'\\'))
-				.any(|c| c == b"." || c == b"..")
-		{
-			continue;
-		}
-		if ex.log.get(ex.cursor).is_none() {
-			let seq = u32::try_from(ex.cursor).unwrap_or(u32::MAX);
-			let req = Box::new(FsReq::ReadDir { path: BString::from(dir) });
-			return Err(Stop::Probe(Probe::Fs { seq, req }));
-		}
-		lists.push((dir, ex.cursor));
-		ex.cursor += 1;
+	if let std::ops::ControlFlow::Break(value) = path
+		.split(|&c| c == crate::bash::vm::probe::path_separator(platform))
+		.try_for_each(|dir| {
+			// zsh `isrelative`: not absolute, or with a `.` or `..` component.
+			let absolute = dir.first() == Some(&b'/')
+				|| (windows && crate::bash::vm::probe::is_windows_absolute(dir));
+			if !absolute
+				|| dir
+					.split(|&c| c == b'/' || (windows && c == b'\\'))
+					.any(|c| c == b"." || c == b"..")
+			{
+				return std::ops::ControlFlow::Continue(());
+			}
+			if ex.log.get(ex.cursor).is_none() {
+				let seq = u32::try_from(ex.cursor).unwrap_or(u32::MAX);
+				let req = Box::new(FsReq::ReadDir { path: BString::from(dir) });
+				return std::ops::ControlFlow::Break(Err(Stop::Probe(Probe::Fs { seq, req })));
+			}
+			lists.push((dir, ex.cursor));
+			ex.cursor += 1;
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let mut entries = HashMap::new();
-	for (dir, at) in lists {
+	IntoIterator::into_iter(lists).try_for_each(|(dir, at)| -> X<()> {
 		let Some(Atom::List(names)) = ex.log.get(at).cloned() else {
-			continue;
+			return Ok(());
 		};
-		for name in names {
+		IntoIterator::into_iter(names).try_for_each(|name| -> X<()> {
 			if entries.contains_key(&name)
 				|| state::record(ex.cx.store, ex.vp, Key::CmdHash(name.as_bstr()))?.is_some()
 			{
-				continue;
+				return Ok(());
 			}
 			let mut full = BString::from(dir);
 			full.push(b'/');
@@ -1496,21 +1518,23 @@ pub fn fill_cmdnamtab(ex: &mut Expander<'_, '_>) -> X<()> {
 			if exec_only {
 				let x = ask(ex, Probe::Access { path: full.clone(), mode: 4 })?;
 				if !matches!(x, Atom::Str(Some(_))) {
-					continue;
+					return Ok(());
 				}
 				let seq = u32::try_from(ex.cursor).unwrap_or(u32::MAX);
 				let req = Box::new(FsReq::ReadDir { path: full.clone() });
 				if matches!(ask(ex, Probe::Fs { seq, req })?, Atom::List(_)) {
-					continue;
+					return Ok(());
 				}
 			}
 			entries.insert(name, full);
-		}
-	}
-	for (name, full) in entries {
+			Ok(())
+		})?;
+		Ok(())
+	})?;
+	IntoIterator::into_iter(entries).for_each(|(name, full)| {
 		let rec = Record::CmdHash { path: full, hits: 0 };
 		state::store_record(&mut ex.k.root, ex.cx.store, ex.vp, KeyBuf::CmdHash(name), Some(rec));
-	}
+	});
 	let mark = Some(Record::Misc(path));
 	state::store_record(
 		&mut ex.k.root,
@@ -1562,7 +1586,7 @@ fn funcstack_levels(ex: &Expander<'_, '_>) -> Vec<FuncLevel> {
 		.iter()
 		.filter(|c| !matches!(c.kind, CallKind::Args(_)));
 	let mut out: Vec<FuncLevel> = Vec::new();
-	for c in calls {
+	IntoIterator::into_iter(calls).for_each(|c| {
 		let (caller, base) = if let Some(p) = out.last() {
 			(p.name.clone(), if p.source { 0 } else { p.flineno })
 		} else {
@@ -1605,9 +1629,9 @@ fn funcstack_levels(ex: &Expander<'_, '_>) -> Vec<FuncLevel> {
 					source: true,
 				}
 			},
-			CallKind::Args(_) => continue,
+			CallKind::Args(_) => return,
 		});
-	}
+	});
 	out
 }
 
@@ -1624,13 +1648,16 @@ fn func_body(source: &[u8]) -> BString {
 		(Some(a), Some(b)) if a < b => {
 			let inner = span(source, a + 1, b).trim_ascii();
 			let mut out = BString::default();
-			for (i, line) in inner.split(|&c| c == b'\n').enumerate() {
-				if i > 0 {
-					out.push(b'\n');
-				}
-				out.push(b'\t');
-				out.extend_from_slice(line.trim_ascii_start());
-			}
+			inner
+				.split(|&c| c == b'\n')
+				.enumerate()
+				.for_each(|(i, line)| {
+					if i > 0 {
+						out.push(b'\n');
+					}
+					out.push(b'\t');
+					out.extend_from_slice(line.trim_ascii_start());
+				});
 			out
 		},
 		_ => BString::from(source),
@@ -1753,21 +1780,22 @@ pub fn set(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], value: PValue) -
 						.collect()
 				},
 			};
-			for (k, v) in pairs {
+			IntoIterator::into_iter(pairs).try_for_each(|(k, v)| -> X<()> {
 				set_option(ex, &k, &v)?;
-			}
+				Ok(())
+			})?;
 		},
 		Special::Aliases | Special::Galiases | Special::Saliases => {
 			let PValue::Hash(h) = value else {
 				return Ok(());
 			};
-			for (k, v) in h {
+			IntoIterator::into_iter(h).for_each(|(k, v)| {
 				let key = match sp {
 					Special::Aliases => KeyBuf::Alias(k),
 					s => KeyBuf::ZshAlias { suffix: s == Special::Saliases, name: k },
 				};
 				state::store_record(&mut ex.k.root, ex.cx.store, ex.vp, key, Some(Record::Alias(v)));
-			}
+			});
 		},
 		Special::Dirstack => {
 			let entries = as_array(value);
@@ -1795,12 +1823,12 @@ pub fn set(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], value: PValue) -
 				})
 				.map(|e| BString::from(e.name))
 				.collect();
-			for n in stale {
+			IntoIterator::into_iter(stale).for_each(|n| {
 				t.remove(&n);
-			}
-			for (k, v) in pairs {
+			});
+			IntoIterator::into_iter(pairs).for_each(|(k, v)| {
 				t.add(&k, &v, 0);
-			}
+			});
 			super::nameddir::save(ex, &t);
 		},
 		Special::Zero | Special::Underscore => {},
@@ -1849,12 +1877,12 @@ fn set_functions(ex: &mut Expander<'_, '_>, value: PValue) -> X<()> {
 		ex.vp,
 		crate::bash::syntax::Features::ZSH,
 	)?;
-	for (name, body) in pairs {
+	IntoIterator::into_iter(pairs).try_for_each(|(name, body)| -> X<()> {
 		let current = state::record(ex.cx.store, ex.vp, Key::Func(bstr::BStr::new(&name)))?;
 		if let Some(Record::Func { source, .. }) = &current
 			&& ex.k.engine.function_body(source, func_body) == body
 		{
-			continue;
+			return Ok(());
 		}
 		let mut src = name.to_vec();
 		src.extend_from_slice(b" () {\n");
@@ -1864,12 +1892,13 @@ fn set_functions(ex: &mut Expander<'_, '_>, value: PValue) -> X<()> {
 			ex.k.diag(ex.cx, ex.vp, ex.line, Diag::Warning {
 				msg: "invalid function definition".into(),
 			});
-			continue;
+			return Ok(());
 		};
 		f.name = name;
 		let line = ex.line;
 		let _ = crate::bash::vm::builtins::define_function(ex.k, ex.vp, ex.cx, &f, line, false);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 

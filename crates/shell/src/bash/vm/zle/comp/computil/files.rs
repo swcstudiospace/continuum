@@ -63,13 +63,17 @@ fn ztat(ctx: &Ctx<'_, '_>, nam: &[u8], ls: bool) -> Result<Option<Stat>, Need> {
 	}
 	let mut p = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	while q < raw.len() {
+	omp_continuum::unfold(|| {
+		if q >= raw.len() {
+			return Some(());
+		}
 		if raw[q] == b'\\' && q + 1 < raw.len() {
 			q += 1;
 		}
 		p.push(raw[q]);
 		q += 1;
-	}
+		None
+	});
 	stat(ctx, &p, !ls)
 }
 
@@ -119,15 +123,19 @@ fn cfp_test_exact(
 		if accept.len() > 1 || !is(&accept[0], ["true", "yes", "on", "1"]) {
 			let mut l = Vec::new();
 			let mut any = false;
-			for p in accept {
-				if p == "*" {
-					any = true;
-					break;
-				}
-				if let Some(prog) = compile(ctx, failed, &metafy(p))? {
-					l.push(prog);
-				}
-			}
+			let _ = omp_continuum::try_each(
+				IntoIterator::into_iter(accept),
+				|p| -> Result<std::ops::ControlFlow<_>, Need> {
+					if p == "*" {
+						any = true;
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					if let Some(prog) = compile(ctx, failed, &metafy(p))? {
+						l.push(prog);
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
 			(!any).then_some(l)
 		} else {
 			None
@@ -139,28 +147,33 @@ fn cfp_test_exact(
 	let mut suf = skipped.to_vec();
 	suf.extend_from_slice(&rembslash(&[&env.prefix[..], &env.suffix[..]].concat()));
 	let mut ret = Vec::new();
-	for p in names {
+	IntoIterator::into_iter(names).try_for_each(|p| -> Result<(), Need> {
 		if p.len() + sl >= PATH_MAX2 {
-			continue;
+			return Ok(());
 		}
 		let buf = [&p[..], &suf[..]].concat();
 		if ztat(ctx, &buf, false)?.is_none() {
-			continue;
+			return Ok(());
 		}
 		if let Some(al) = &alist {
 			let mut hit = false;
-			for prog in al {
-				if pattry(ctx, failed, prog, &buf)? {
-					hit = true;
-					break;
-				}
-			}
+			let _ = omp_continuum::try_each(
+				IntoIterator::into_iter(al),
+				|prog| -> Result<std::ops::ControlFlow<_>, Need> {
+					if pattry(ctx, failed, prog, &buf)? {
+						hit = true;
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)?;
 			if !hit {
-				continue;
+				return Ok(());
 			}
 		}
 		ret.push(buf);
-	}
+		Ok(())
+	})?;
 	Ok((!ret.is_empty()).then_some(ret))
 }
 
@@ -182,12 +195,16 @@ fn metachar(s: &[u8], i: usize, utf8: bool) -> (usize, char) {
 	let mut raw = vec![b0];
 	let mut lens = vec![l0];
 	let mut j = i + l0;
-	while raw.len() < 4 && j < s.len() {
+	omp_continuum::unfold(|| {
+		if !(raw.len() < 4 && j < s.len()) {
+			return Some(());
+		}
 		let (b, l) = raw_at(j);
 		raw.push(b);
 		lens.push(l);
 		j += l;
-	}
+		None
+	});
 	let (c, n) = bstr::decode_utf8(&raw);
 	match c {
 		Some(c) => (lens[..n].iter().sum(), c),
@@ -207,7 +224,10 @@ fn cfp_matcher_range(ms: &[Option<Arc<Cmatcher>>], add: &[u8], utf8: bool) -> Ve
 	let mut out = Vec::new();
 	let mut i = 0;
 	let mut mp = 0;
-	while i < add.len() {
+	omp_continuum::unfold(|| {
+		if i >= add.len() {
+			return Some(());
+		}
 		let (addlen, addc) = metachar(add, i, utf8);
 		let here = &add[i..i + addlen];
 		match ms.get(mp).cloned().flatten() {
@@ -264,7 +284,8 @@ fn cfp_matcher_range(ms: &[Option<Arc<Cmatcher>>], add: &[u8], utf8: bool) -> Ve
 		}
 		i += addlen;
 		mp += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -281,65 +302,84 @@ fn cfp_matcher_pats(matcher: &[u8], add: &[u8], utf8: bool, warns: &mut Vec<Vec<
 	let mut ms: Vec<Option<Arc<Cmatcher>>> = vec![None; add.len()];
 	let step = |s: &[u8], i: usize| metachar(s, i, utf8).0;
 	let mut m = Some(first);
-	while let Some(cm) = m.take().filter(|_| !add.is_empty()) {
-		let mut stopp: Option<(Vec<Cpattern>, i32)> = None;
-		if cm.flags & (cmf::LEFT | cmf::RIGHT) == 0 {
-			if cm.llen == 1 && cm.wlen == 1 {
-				let (mut t, mut k) = (0, 0);
-				while t < add.len() {
-					if compmatch::pattern_match(&cm.line, &add[t..]) {
-						if ms[k].is_some() {
-							add.truncate(t);
-							break;
-						}
-						ms[k] = Some(cm.clone());
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match m.take().filter(|_| !add.is_empty()) {
+			Some(cm) => {
+				let mut stopp: Option<(Vec<Cpattern>, i32)> = None;
+				if cm.flags & (cmf::LEFT | cmf::RIGHT) == 0 {
+					if cm.llen == 1 && cm.wlen == 1 {
+						let (mut t, mut k) = (0, 0);
+						omp_continuum::unfold(|| {
+							if t >= add.len() {
+								return Some(());
+							}
+							if compmatch::pattern_match(&cm.line, &add[t..]) {
+								if ms[k].is_some() {
+									add.truncate(t);
+									return Some(());
+								}
+								ms[k] = Some(cm.clone());
+							}
+							t += step(&add, t);
+							k += 1;
+							None
+						});
+					} else {
+						stopp = Some((cm.line.clone(), cm.llen));
 					}
-					t += step(&add, t);
-					k += 1;
-				}
-			} else {
-				stopp = Some((cm.line.clone(), cm.llen));
-			}
-		} else if cm.flags & cmf::RIGHT != 0 {
-			if cm.wlen < 0 && cm.llen == 0 && cm.ralen == 1 {
-				let (mut t, mut k) = (0, 0);
-				while t < add.len() {
-					if compmatch::pattern_match(&cm.right, &add[t..]) {
-						if ms[k].is_some() || (t == 0 && add[0] == b'.') {
-							add.truncate(t);
-							break;
-						}
-						ms[k] = Some(cm.clone());
+				} else if cm.flags & cmf::RIGHT != 0 {
+					if cm.wlen < 0 && cm.llen == 0 && cm.ralen == 1 {
+						let (mut t, mut k) = (0, 0);
+						omp_continuum::unfold(|| {
+							if t >= add.len() {
+								return Some(());
+							}
+							if compmatch::pattern_match(&cm.right, &add[t..]) {
+								if ms[k].is_some() || (t == 0 && add[0] == b'.') {
+									add.truncate(t);
+									return Some(());
+								}
+								ms[k] = Some(cm.clone());
+							}
+							t += step(&add, t);
+							k += 1;
+							None
+						});
+					} else if cm.llen != 0 {
+						stopp = Some((cm.line.clone(), cm.llen));
+					} else {
+						stopp = Some((cm.right.clone(), cm.ralen));
 					}
-					t += step(&add, t);
-					k += 1;
+				} else {
+					if cm.lalen == 0 {
+						return Some(std::ops::ControlFlow::Break(Vec::new()));
+					}
+					stopp = Some((cm.left.clone(), cm.lalen));
 				}
-			} else if cm.llen != 0 {
-				stopp = Some((cm.line.clone(), cm.llen));
-			} else {
-				stopp = Some((cm.right.clone(), cm.ralen));
-			}
-		} else {
-			if cm.lalen == 0 {
-				return Vec::new();
-			}
-			stopp = Some((cm.left.clone(), cm.lalen));
-		}
-		if let Some((pat, stopl)) = stopp {
-			let stopl = usize::try_from(stopl).unwrap_or(0);
-			let mut t = 0;
-			while add.len() - t >= stopl {
-				if compmatch::pattern_match(&pat, &add[t..]) {
-					add.truncate(t);
-					break;
+				if let Some((pat, stopl)) = stopp {
+					let stopl = usize::try_from(stopl).unwrap_or(0);
+					let mut t = 0;
+					omp_continuum::unfold(|| {
+						if add.len() - t < stopl {
+							return Some(());
+						}
+						if compmatch::pattern_match(&pat, &add[t..]) {
+							add.truncate(t);
+							return Some(());
+						}
+						if t >= add.len() {
+							return Some(());
+						}
+						t += step(&add, t);
+						None
+					});
 				}
-				if t >= add.len() {
-					break;
-				}
-				t += step(&add, t);
-			}
-		}
-		m.clone_from(&cm.next);
+				m.clone_from(&cm.next);
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	if add.is_empty() {
 		add
@@ -389,7 +429,7 @@ fn cfp_opt_pats(
 		}
 	}
 	let mut add = Vec::with_capacity(pre.len() * 2);
-	for (i, &c) in pre.iter().enumerate() {
+	pre.iter().enumerate().for_each(|(i, &c)| {
 		let next = pre.get(i + 1).copied();
 		if c != b'\\' || next.is_none() || next.is_some_and(patchar) {
 			if (i == 0 || pre[i - 1] != b'\\') && patchar(c) {
@@ -397,30 +437,37 @@ fn cfp_opt_pats(
 			}
 			add.push(c);
 		}
-	}
-	for q in pats.iter() {
+	});
+	let _ = pats.iter().try_for_each(|q| {
 		if add.is_empty() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if q.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let mut q = q.clone();
 		// Cut glob qualifiers `(…)` at the end.
 		if q.last() == Some(&b')') {
 			let mut t = q.len() as isize - 2;
-			while t > 0 {
+			omp_continuum::unfold(|| {
+				if t <= 0 {
+					return Some(());
+				}
 				if matches!(q[t as usize], b')' | b'|' | b'~' | b'(') {
-					break;
+					return Some(());
 				}
 				t -= 1;
-			}
+				None
+			});
 			if t > 0 && q[t as usize] == b'(' {
 				q.truncate(t as usize);
 			}
 		}
 		let mut k = 0;
-		while k < q.len() && !add.is_empty() {
+		omp_continuum::unfold(|| {
+			if k >= q.len() || add.is_empty() {
+				return Some(());
+			}
 			match q[k] {
 				b'\\' if k + 1 < q.len() => {
 					k += 1;
@@ -437,7 +484,10 @@ fn cfp_opt_pats(
 					if matches!(q.get(x), Some(b'!' | b'^')) {
 						x += 1;
 					}
-					while x < q.len() {
+					omp_continuum::unfold(|| {
+						if x >= q.len() {
+							return Some(());
+						}
 						if q.get(x + 1) == Some(&b'-') && x + 2 < q.len() {
 							let (c1, c2) = (q[x], q[x + 2]);
 							// zsh compares the range's own first character, so
@@ -452,32 +502,35 @@ fn cfp_opt_pats(
 							cut_at(&mut add, q[x]);
 						}
 						x += 1;
-					}
+						None
+					});
 				},
 				b'?' | b'*' | b'(' | b')' | b'|' | b'~' | b'#' => {},
 				c => cut_at(&mut add, c),
 			}
 			k += 1;
-		}
-	}
+			None
+		});
+		std::ops::ControlFlow::Continue(())
+	});
 	if !add.is_empty() {
 		if !matcher.is_empty() {
 			let utf8 = zsh_print::charset(ctx)?.utf8;
 			let mut warns = Vec::new();
 			add = cfp_matcher_pats(matcher, &add, utf8, &mut warns);
-			for w in warns {
+			IntoIterator::into_iter(warns).for_each(|w| {
 				ctx.diag(crate::bash::diag::Diag::Usage {
 					msg: String::from_utf8_lossy(&w).into_owned().into(),
 				});
-			}
+			});
 		}
-		for p in pats.iter_mut() {
+		pats.iter_mut().for_each(|p| {
 			if p.first() == Some(&b'*') {
 				let mut n = add.clone();
 				n.extend_from_slice(p);
 				*p = n;
 			}
-		}
+		});
 	}
 	Ok(())
 }
@@ -486,14 +539,14 @@ fn cfp_opt_pats(
 fn cfp_bld_pats(env: &Env, names: &[Vec<u8>], skipped: &[u8], pats: &[Vec<u8>]) -> Vec<Vec<u8>> {
 	let dot = !env.globdots && env.prefix.first() == Some(&b'.');
 	let mut ret = Vec::new();
-	for o in names {
-		for p in pats {
+	IntoIterator::into_iter(names).for_each(|o| {
+		IntoIterator::into_iter(pats).for_each(|p| {
 			ret.push([&o[..], skipped, &p[..]].concat());
 			if dot && p.first() != Some(&b'.') {
 				ret.push([&o[..], skipped, b".", &p[..]].concat());
 			}
-		}
-	}
+		});
+	});
 	ret
 }
 
@@ -517,36 +570,40 @@ fn cfp_add_sdirs(
 		}
 	}
 	if add > 0 {
-		for m in orig {
+		IntoIterator::into_iter(orig).for_each(|m| {
 			fin_.push([&m[..], skipped, b".."].concat());
 			if add == 2 {
 				fin_.push([&m[..], skipped, b"."].concat());
 			}
-		}
+		});
 	}
-	for f in fake.unwrap_or_default() {
+	IntoIterator::into_iter(fake.unwrap_or_default()).try_for_each(|f| -> Result<(), Need> {
 		let f = metafy(f);
 		// The name up to the first unquoted `:`.
 		let mut name = Vec::new();
 		let mut p = 0;
-		while p < f.len() {
+		omp_continuum::unfold(|| {
+			if p >= f.len() {
+				return Some(());
+			}
 			if f[p] == b':' {
-				break;
+				return Some(());
 			} else if f[p] == b'\\' && f.get(p + 1) == Some(&b':') {
 				p += 1;
 			}
 			name.push(f[p]);
 			p += 1;
-		}
+			None
+		});
 		if p >= f.len() {
-			continue;
+			return Ok(());
 		}
 		p += 1;
 		if p >= f.len() {
-			continue;
+			return Ok(());
 		}
 		let prog = compile(ctx, failed, &name)?;
-		for m in orig {
+		IntoIterator::into_iter(orig).try_for_each(|m| -> Result<(), Need> {
 			let mut hit = match &prog {
 				Some(prog) => pattry(ctx, failed, prog, m)?,
 				None => name == *m,
@@ -560,29 +617,43 @@ fn cfp_add_sdirs(
 				hit = stat(ctx, &mraw, true)?.is_some_and(|b| a.same_file(&b));
 			}
 			if !hit {
-				continue;
+				return Ok(());
 			}
 			// zsh walks the words with one pointer: only the first
 			// matching name gets them.
-			while p < f.len() {
-				while p < f.len() && matches!(f[p], b' ' | b'\t' | b'\n') {
-					p += 1;
-				}
+			omp_continuum::unfold(|| {
 				if p >= f.len() {
-					break;
+					return Some(());
+				}
+				omp_continuum::unfold(|| {
+					if !(p < f.len() && matches!(f[p], b' ' | b'\t' | b'\n')) {
+						return Some(());
+					}
+					p += 1;
+					None
+				});
+				if p >= f.len() {
+					return Some(());
 				}
 				let mut w = Vec::new();
-				while p < f.len() && !matches!(f[p], b' ' | b'\t' | b'\n') {
+				omp_continuum::unfold(|| {
+					if p >= f.len() || matches!(f[p], b' ' | b'\t' | b'\n') {
+						return Some(());
+					}
 					if f[p] == b'\\' && p + 1 < f.len() {
 						p += 1;
 					}
 					w.push(f[p]);
 					p += 1;
-				}
+					None
+				});
 				fin_.push([&m[..], skipped, &w[..]].concat());
-			}
-		}
-	}
+				None
+			});
+			Ok(())
+		})?;
+		Ok(())
+	})?;
 	Ok(fin_)
 }
 
@@ -636,30 +707,36 @@ fn cf_ignore(
 	}
 	let path = metafy(path);
 	let pl = path.len();
-	for n in names {
+	IntoIterator::into_iter(names).try_for_each(|n| -> Result<(), Need> {
 		let n = metafy(n);
 		let Some(nst) = ztat(ctx, &n, true)? else {
-			continue;
+			return Ok(());
 		};
 		if nst.kind != StatKind::Dir {
-			continue;
+			return Ok(());
 		}
 		if let Some(e) = &est
 			&& nst.same_file(e)
 		{
 			ign.push(unmetafy(&comp::quotestring(&n, qt::BACKSLASH, env.qopts)).into());
-			continue;
+			return Ok(());
 		}
 		if tpar && n.starts_with(&path) {
 			let mut c = n.clone();
 			let mut found = false;
-			while let Some(e) = c.rfind_byte(b'/').filter(|&e| e > pl) {
-				c.truncate(e);
-				if ztat(ctx, &c, false)?.is_some_and(|st| st.same_file(&nst)) {
-					found = true;
-					break;
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+				match c.rfind_byte(b'/').filter(|&e| e > pl) {
+					Some(e) => {
+						c.truncate(e);
+						if ztat(ctx, &c, false)?.is_some_and(|st| st.same_file(&nst)) {
+							found = true;
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(())),
 				}
-			}
+			})?;
 			let more = !found
 				&& match c.rfind_byte(b'/').filter(|&e| e > pl) {
 					Some(_) => ztat(ctx, &c, true)?.is_some_and(|st| st.same_file(&nst)),
@@ -669,7 +746,8 @@ fn cf_ignore(
 				ign.push(unmetafy(&comp::quotestring(&n, qt::BACKSLASH, env.qopts)).into());
 			}
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -816,19 +894,20 @@ pub fn compgroups(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	let Some(c) = comp::comp_mut(ctx.vp) else {
 		return done(1);
 	};
-	for n in args {
+	IntoIterator::into_iter(args).for_each(|n| {
 		let n = metafy(n);
-		for flags in [
+		IntoIterator::into_iter([
 			cgf::NOSORT | cgf::UNIQCON,
 			cgf::UNIQALL,
 			cgf::NOSORT | cgf::UNIQCON,
 			cgf::UNIQALL,
 			cgf::NOSORT,
 			0,
-		] {
+		])
+		.for_each(|flags| {
 			compcore::endcmgroup(c, None);
 			compcore::begcmgroup(c, Some(n.as_slice()), flags);
-		}
-	}
+		});
+	});
 	done(0)
 }

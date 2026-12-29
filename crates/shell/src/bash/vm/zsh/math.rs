@@ -168,7 +168,7 @@ impl Options {
 	/// precedence it is parsed at: part of the [`Cache`] key.
 	fn flags(self, arg: bool) -> u8 {
 		let mut f = 0;
-		for (on, bit) in [
+		IntoIterator::into_iter([
 			(self.octal_zeroes, F_OCTAL),
 			(self.force_float, F_FORCE),
 			(self.c_precedences, F_CPREC),
@@ -176,11 +176,12 @@ impl Options {
 			(self.multibyte, F_MULTIBYTE),
 			(self.posix_identifiers, F_POSIXID),
 			(arg, F_ARG),
-		] {
+		])
+		.for_each(|(on, bit)| {
 			if on {
 				f |= bit;
 			}
-		}
+		});
 		f
 	}
 }
@@ -302,19 +303,29 @@ fn nice_ascii(f: &mut fmt::Formatter<'_>, c: u8) -> fmt::Result {
 
 impl fmt::Display for Nice {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		for chunk in self.0.utf8_chunks() {
-			for ch in chunk.valid().chars() {
-				if ch.is_ascii() {
-					nice_ascii(f, ch as u8)?;
-				} else {
-					f.write_char(ch)?;
-				}
-			}
-			for &b in chunk.invalid() {
-				f.write_str("\\M-")?;
-				nice_ascii(f, b & 0x7f)?;
-			}
-		}
+		IntoIterator::into_iter(self.0.utf8_chunks()).try_for_each(
+			|chunk| -> Result<(), std::fmt::Error> {
+				chunk
+					.valid()
+					.chars()
+					.try_for_each(|ch| -> Result<(), std::fmt::Error> {
+						if ch.is_ascii() {
+							nice_ascii(f, ch as u8)?;
+						} else {
+							f.write_char(ch)?;
+						}
+						Ok(())
+					})?;
+				IntoIterator::into_iter(chunk.invalid()).try_for_each(
+					|&b| -> Result<(), std::fmt::Error> {
+						f.write_str("\\M-")?;
+						nice_ascii(f, b & 0x7f)?;
+						Ok(())
+					},
+				)?;
+				Ok(())
+			},
+		)?;
 		Ok(())
 	}
 }
@@ -336,10 +347,14 @@ impl Snippet {
 		let rest = head(rest, rest.iter().position(|&c| c == 0).unwrap_or(rest.len()));
 		let mut i = 0;
 		let mut n = 0;
-		while i < rest.len() && n < 10 {
+		omp_continuum::unfold(|| {
+			if !(i < rest.len() && n < 10) {
+				return Some(());
+			}
 			i += if at(rest, i) == tok::META { 2 } else { 1 };
 			n += 1;
-		}
+			None
+		});
 		let i = i.min(rest.len());
 		Self { text: Nice::of(head(rest, i)), more: i < rest.len() }
 	}
@@ -957,9 +972,13 @@ fn zstrtol_underscore(
 	mut base: i32,
 	underscore: bool,
 ) -> Result<Strtol, MathError> {
-	while is_inblank(at(s, i)) {
+	omp_continuum::unfold(|| {
+		if !(is_inblank(at(s, i))) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = is_dash(at(s, i));
 	if neg || at(s, i) == b'+' {
 		i += 1;
@@ -989,7 +1008,7 @@ fn zstrtol_underscore(
 	let radix = base as u64;
 	let mut calc: u64 = 0;
 	let mut trunc: Option<usize> = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let c = at(s, i);
 		let digit = if base <= 10 {
 			(c >= b'0' && c < b'0' + base as u8).then(|| c - b'0')
@@ -1013,10 +1032,11 @@ fn zstrtol_underscore(
 			},
 			Some(_) => {},
 			None if underscore && c == b'_' => {},
-			None => break,
+			None => return Some(()),
 		}
 		i += 1;
-	}
+		None
+	});
 	// A number just too long for signed notation; the lowest negative
 	// number is representable.
 	if trunc.is_none() && (calc as i64) < 0 && (!neg || calc & !(1u64 << 63) != 0) {
@@ -1042,17 +1062,25 @@ fn zstrtol_underscore(
 fn strtod(s: &[u8]) -> (f64, usize) {
 	let mut i = 0;
 	let mut digits = false;
-	while at(s, i).is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(at(s, i).is_ascii_digit()) {
+			return Some(());
+		}
 		i += 1;
 		digits = true;
-	}
+		None
+	});
 	if at(s, i) == b'.' {
 		let mut j = i + 1;
 		let mut frac = false;
-		while at(s, j).is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(at(s, j).is_ascii_digit()) {
+				return Some(());
+			}
 			j += 1;
 			frac = true;
-		}
+			None
+		});
 		if digits || frac {
 			i = j;
 			digits = true;
@@ -1067,9 +1095,13 @@ fn strtod(s: &[u8]) -> (f64, usize) {
 			j += 1;
 		}
 		if at(s, j).is_ascii_digit() {
-			while at(s, j).is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(at(s, j).is_ascii_digit()) {
+					return Some(());
+				}
 				j += 1;
-			}
+				None
+			});
 			i = j;
 		}
 	}
@@ -1098,21 +1130,29 @@ fn mb_metacharlenconv(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut pos = i;
-	while at(s, pos) != 0 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if at(s, pos) == 0 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let inchar = if at(s, pos) == tok::META {
 			pos += 1;
 			at(s, pos) ^ 32
 		} else if tok::is_meta(at(s, pos)) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			at(s, pos)
 		};
 		pos += 1;
 		match decoder.push(inchar) {
-			Utf8Step::Char(ch) => return (pos - i, Some(u32::from(ch))),
+			Utf8Step::Char(ch) => {
+				return Some(std::ops::ControlFlow::Break((pos - i, Some(u32::from(ch)))));
+			},
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	if pos > i {
 		(1 + usize::from(c == tok::META), None)
@@ -1126,14 +1166,14 @@ fn mb_metacharlenconv(s: &[u8], i: usize, multibyte: bool) -> (usize, Option<u32
 /// non-ASCII characters.
 fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 	if wide {
-		loop {
+		omp_continuum::unfold(|| {
 			let c = at(s, i);
 			if c == 0 || tok::is_tok(c) {
-				break;
+				return Some(());
 			}
 			let (len, wc) = mb_metacharlenconv(s, i, true);
 			if len == 0 {
-				break;
+				return Some(());
 			}
 			let ok = match wc {
 				None => {
@@ -1144,19 +1184,21 @@ fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 				Some(w) => char::from_u32(w).is_some_and(char::is_alphanumeric),
 			};
 			if !ok {
-				break;
+				return Some(());
 			}
 			i += len;
-		}
+			None
+		});
 	} else {
-		loop {
+		omp_continuum::unfold(|| {
 			let c = at(s, i);
 			let chr = if c == tok::META { at(s, i + 1) ^ 32 } else { c };
 			if !is_ident_byte(chr) {
-				break;
+				return Some(());
 			}
 			i += if c == tok::META { 2 } else { 1 };
-		}
+			None
+		});
 	}
 	i
 }
@@ -1168,116 +1210,133 @@ fn ident_end(s: &[u8], mut i: usize, wide: bool) -> usize {
 fn getkeystring_math(s: &[u8], mut i: usize, multibyte: bool) -> Option<(i64, usize)> {
 	let mut meta = 0u8;
 	let mut control = false;
-	while at(s, i) != 0 {
-		let out = if at(s, i) == b'\\' && at(s, i + 1) != 0 {
-			i += 1;
-			let c = at(s, i);
-			match c {
-				b'a' => Some(0x07),
-				b'n' => Some(b'\n'),
-				b'b' => Some(0x08),
-				b't' => Some(b'\t'),
-				b'v' => Some(0x0b),
-				b'f' => Some(0x0c),
-				b'r' => Some(b'\r'),
-				b'E' | b'e' => Some(0x1b),
-				b'M' => {
-					if at(s, i + 1) == b'-' {
-						i += 1;
-					}
-					meta = 1 + u8::from(control);
-					i += 1;
-					continue;
-				},
-				b'C' => {
-					if at(s, i + 1) == b'-' {
-						i += 1;
-					}
-					control = true;
-					i += 1;
-					continue;
-				},
-				tok::META => {
-					i -= 1;
-					Some(b'\\')
-				},
-				b'u' | b'U' => {
-					let mut wval: u32 = 0;
-					for _ in 0..if c == b'u' { 4 } else { 8 } {
-						i += 1;
-						let dig = at(s, i);
-						if dig.is_ascii_digit() {
-							wval = wval.wrapping_mul(16).wrapping_add(u32::from(dig - b'0'));
-						} else if matches!(dig, b'a'..=b'f' | b'A'..=b'F') {
-							wval = wval
-								.wrapping_mul(16)
-								.wrapping_add(u32::from(dig & 0x1f) + 9);
-						} else {
-							i -= 1;
-							break;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if at(s, i) == 0 {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			let out = if at(s, i) == b'\\' && at(s, i + 1) != 0 {
+				i += 1;
+				let c = at(s, i);
+				match c {
+					b'a' => Some(0x07),
+					b'n' => Some(b'\n'),
+					b'b' => Some(0x08),
+					b't' => Some(b'\t'),
+					b'v' => Some(0x0b),
+					b'f' => Some(0x0c),
+					b'r' => Some(b'\r'),
+					b'E' | b'e' => Some(0x1b),
+					b'M' => {
+						if at(s, i + 1) == b'-' {
+							i += 1;
 						}
-					}
-					return Some((i64::from(wval as i32), i + 1));
-				},
-				_ if (c.is_ascii_digit() && c < b'8') || c == b'x' => {
-					// At most three characters, the `x` included.
-					let nul = tail(s, i)
-						.iter()
-						.position(|&ch| ch == 0)
-						.map_or(s.len(), |off| i + off);
-					let limit = (i + 3).min(nul);
-					let hex = c == b'x';
-					let num = zstrtol_underscore(
-						head(s, limit),
-						i + usize::from(hex),
-						if hex { 16 } else { 8 },
-						false,
-					)
-					.ok()?;
-					i = num.end - 1;
-					Some(num.value as u8)
-				},
-				_ => Some(c),
-			}
-		} else if at(s, i) == b'^' && !control && at(s, i + 1) != 0 {
-			control = true;
-			i += 1;
-			continue;
-		} else if multibyte && at(s, i) > 127 {
-			let (len, wc) = mb_metacharlenconv(s, i, true);
-			if let Some(code) = wc {
-				return Some((i64::from(code as i32), i + len));
-			}
-			None
-		} else if at(s, i) == tok::META {
-			i += 1;
-			Some(at(s, i) ^ 32)
-		} else {
-			let c = at(s, i);
-			Some(if tok::is_tok(c) && (meta != 0 || control) {
-				tok::tok_char(c).unwrap_or(0)
+						meta = 1 + u8::from(control);
+						i += 1;
+						return Some(std::ops::ControlFlow::Continue(()));
+					},
+					b'C' => {
+						if at(s, i + 1) == b'-' {
+							i += 1;
+						}
+						control = true;
+						i += 1;
+						return Some(std::ops::ControlFlow::Continue(()));
+					},
+					tok::META => {
+						i -= 1;
+						Some(b'\\')
+					},
+					b'u' | b'U' => {
+						let mut wval: u32 = 0;
+						let _ = (0..if c == b'u' { 4 } else { 8 }).try_for_each(|_| {
+							i += 1;
+							let dig = at(s, i);
+							if dig.is_ascii_digit() {
+								wval = wval.wrapping_mul(16).wrapping_add(u32::from(dig - b'0'));
+							} else if matches!(dig, b'a'..=b'f' | b'A'..=b'F') {
+								wval = wval
+									.wrapping_mul(16)
+									.wrapping_add(u32::from(dig & 0x1f) + 9);
+							} else {
+								i -= 1;
+								return std::ops::ControlFlow::Break(());
+							}
+							std::ops::ControlFlow::Continue(())
+						});
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some((
+							i64::from(wval as i32),
+							i + 1,
+						)))));
+					},
+					_ if (c.is_ascii_digit() && c < b'8') || c == b'x' => {
+						// At most three characters, the `x` included.
+						let nul = tail(s, i)
+							.iter()
+							.position(|&ch| ch == 0)
+							.map_or(s.len(), |off| i + off);
+						let limit = (i + 3).min(nul);
+						let hex = c == b'x';
+						let num = zstrtol_underscore(
+							head(s, limit),
+							i + usize::from(hex),
+							if hex { 16 } else { 8 },
+							false,
+						)
+						.ok()?;
+						i = num.end - 1;
+						Some(num.value as u8)
+					},
+					_ => Some(c),
+				}
+			} else if at(s, i) == b'^' && !control && at(s, i + 1) != 0 {
+				control = true;
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
+			} else if multibyte && at(s, i) > 127 {
+				let (len, wc) = mb_metacharlenconv(s, i, true);
+				if let Some(code) = wc {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some((
+						i64::from(code as i32),
+						i + len,
+					)))));
+				}
+				None
+			} else if at(s, i) == tok::META {
+				i += 1;
+				Some(at(s, i) ^ 32)
 			} else {
-				c
-			})
-		};
-		let Some(mut byte) = out else {
-			// An undecodable byte: dropped, with the modifiers.
-			meta = 0;
-			control = false;
-			i += 1;
-			continue;
-		};
-		if meta == 2 {
-			byte |= 0x80;
-			meta = 0;
-		}
-		if control {
-			byte = if byte == b'?' { 0x7f } else { byte & 0x9f };
-		}
-		if meta != 0 {
-			byte |= 0x80;
-		}
-		return Some((i64::from(byte), i + 1));
+				let c = at(s, i);
+				Some(if tok::is_tok(c) && (meta != 0 || control) {
+					tok::tok_char(c).unwrap_or(0)
+				} else {
+					c
+				})
+			};
+			let Some(mut byte) = out else {
+				// An undecodable byte: dropped, with the modifiers.
+				meta = 0;
+				control = false;
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
+			};
+			if meta == 2 {
+				byte |= 0x80;
+				meta = 0;
+			}
+			if control {
+				byte = if byte == b'?' { 0x7f } else { byte & 0x9f };
+			}
+			if meta != 0 {
+				byte |= 0x80;
+			}
+			Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some((
+				i64::from(byte),
+				i + 1,
+			)))))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -1439,9 +1498,12 @@ impl Compiler {
 			return;
 		}
 		self.checkunary(self.mtok, optr);
-		while self.prec_of(self.mtok) <= pc {
+		let _ = omp_continuum::unfold(|| {
+			if self.prec_of(self.mtok) > pc {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.failed {
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			match self.mtok {
 				Tok::Num => {
@@ -1460,7 +1522,7 @@ impl Compiler {
 					self.mathparse(self.top_prec());
 					if self.mtok != Tok::OutPar {
 						self.fail(MathError::ParenExpected);
-						return;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 				},
 				Tok::Quest => {
@@ -1468,12 +1530,12 @@ impl Compiler {
 					self.mathparse(self.prec_of(Tok::Colon) - 1);
 					if self.mtok != Tok::Colon {
 						self.fail(MathError::ColonExpected);
-						return;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					self.emit(Ins::Colon);
 					self.mathparse(self.prec_of(Tok::Quest));
 					self.emit(Ins::QuestEnd);
-					continue;
+					return None;
 				},
 				otok => {
 					// noeval is balanced inside the right operand: only the
@@ -1488,13 +1550,14 @@ impl Compiler {
 					} else {
 						Ins::Op(otok)
 					});
-					continue;
+					return None;
 				},
 			}
 			optr = self.ptr;
 			self.mtok = self.zzlex();
 			self.checkunary(self.mtok, optr);
-		}
+			None
+		});
 	}
 
 	/// zsh `checkunary`: an operand where an operator belongs or vice
@@ -1510,9 +1573,13 @@ impl Compiler {
 		if let Some(what) = what {
 			let src = shown.as_deref().unwrap_or(&self.src);
 			let mut p = mptr;
-			while is_inblank(at(src, p)) {
+			omp_continuum::unfold(|| {
+				if !(is_inblank(at(src, p))) {
+					return Some(());
+				}
 				p += 1;
-			}
+				None
+			});
 			if at(src, p) == 0 {
 				self.fail(MathError::ExpectedAtEnd { what });
 			} else {
@@ -1552,44 +1619,44 @@ impl Compiler {
 	/// zsh `zzlex`: the next token.
 	fn zzlex(&mut self) -> Tok {
 		self.yyval = Lexed::Const(Number::Int(0));
-		loop {
+		omp_continuum::unfold(|| {
 			let c = self.at(self.ptr);
 			self.ptr += 1;
 			match c {
 				b'+' => {
 					if self.at(self.ptr) == b'+' {
 						self.ptr += 1;
-						return if self.unary {
+						return Some(if self.unary {
 							Tok::PrePlus
 						} else {
 							Tok::PostPlus
-						};
+						});
 					}
 					if self.at(self.ptr) == b'=' {
 						self.ptr += 1;
-						return Tok::PlusEq;
+						return Some(Tok::PlusEq);
 					}
-					return if self.unary { Tok::UPlus } else { Tok::Plus };
+					return Some(if self.unary { Tok::UPlus } else { Tok::Plus });
 				},
 				b'-' | tok::DASH => {
 					if is_dash(self.at(self.ptr)) {
 						self.ptr += 1;
-						return if self.unary {
+						return Some(if self.unary {
 							Tok::PreMinus
 						} else {
 							Tok::PostMinus
-						};
+						});
 					}
 					if self.at(self.ptr) == b'=' {
 						self.ptr += 1;
-						return Tok::MinusEq;
+						return Some(Tok::MinusEq);
 					}
 					if !self.unary {
-						return Tok::Minus;
+						return Some(Tok::Minus);
 					}
 					let next = self.at(self.ptr);
 					if !next.is_ascii_digit() && next != b'.' {
-						return Tok::UMinus;
+						return Some(Tok::UMinus);
 					}
 					let t = self.lexconstant();
 					if t == Tok::Num
@@ -1600,54 +1667,65 @@ impl Compiler {
 							Number::Float(d) => Number::Float(-d),
 						});
 					}
-					return t;
+					return Some(t);
 				},
-				b'(' => return Tok::InPar,
-				b')' => return Tok::OutPar,
-				b'!' => return self.lex_eq(Tok::Neq, Tok::Not),
-				b'~' => return Tok::Comp,
-				b'&' => return self.lex_double(b'&', Tok::DAnd, Tok::DAndEq, Tok::AndEq, Tok::And),
-				b'|' => return self.lex_double(b'|', Tok::DOr, Tok::DOrEq, Tok::OrEq, Tok::Or),
-				b'^' => return self.lex_double(b'^', Tok::DXor, Tok::DXorEq, Tok::XorEq, Tok::Xor),
+				b'(' => return Some(Tok::InPar),
+				b')' => return Some(Tok::OutPar),
+				b'!' => return Some(self.lex_eq(Tok::Neq, Tok::Not)),
+				b'~' => return Some(Tok::Comp),
+				b'&' => {
+					return Some(self.lex_double(b'&', Tok::DAnd, Tok::DAndEq, Tok::AndEq, Tok::And));
+				},
+				b'|' => return Some(self.lex_double(b'|', Tok::DOr, Tok::DOrEq, Tok::OrEq, Tok::Or)),
+				b'^' => {
+					return Some(self.lex_double(b'^', Tok::DXor, Tok::DXorEq, Tok::XorEq, Tok::Xor));
+				},
 				b'*' => {
-					return self.lex_double(b'*', Tok::Power, Tok::PowerEq, Tok::MulEq, Tok::Mul);
+					return Some(self.lex_double(b'*', Tok::Power, Tok::PowerEq, Tok::MulEq, Tok::Mul));
 				},
-				b'/' => return self.lex_eq(Tok::DivEq, Tok::Div),
-				b'%' => return self.lex_eq(Tok::ModEq, Tok::Mod),
+				b'/' => return Some(self.lex_eq(Tok::DivEq, Tok::Div)),
+				b'%' => return Some(self.lex_eq(Tok::ModEq, Tok::Mod)),
 				b'<' => {
-					return self.lex_double(b'<', Tok::ShLeft, Tok::ShLeftEq, Tok::Leq, Tok::Les);
+					return Some(self.lex_double(b'<', Tok::ShLeft, Tok::ShLeftEq, Tok::Leq, Tok::Les));
 				},
 				b'>' => {
-					return self.lex_double(b'>', Tok::ShRight, Tok::ShRightEq, Tok::Geq, Tok::Gre);
+					return Some(self.lex_double(
+						b'>',
+						Tok::ShRight,
+						Tok::ShRightEq,
+						Tok::Geq,
+						Tok::Gre,
+					));
 				},
-				b'=' => return self.lex_eq(Tok::Deq, Tok::Eq),
+				b'=' => return Some(self.lex_eq(Tok::Deq, Tok::Eq)),
 				b'$' => {
 					self.yyval = Lexed::Pid;
-					return Tok::Num;
+					return Some(Tok::Num);
 				},
 				b'?' => {
 					if self.unary {
 						self.yyval = Lexed::Status;
-						return Tok::Num;
+						return Some(Tok::Num);
 					}
-					return Tok::Quest;
+					return Some(Tok::Quest);
 				},
-				b':' => return Tok::Colon,
-				b',' => return Tok::Comma,
+				b':' => return Some(Tok::Colon),
+				b',' => return Some(Tok::Comma),
 				0 => {
 					self.ptr -= 1;
-					return Tok::Eoi;
+					return Some(Tok::Eoi);
 				},
 				b'[' => {
 					if let Some(t) = self.lex_bracket() {
-						return t;
+						return Some(t);
 					}
 				},
 				// POSIX says ignore double quotes.
 				b' ' | b'\t' | b'\n' | b'"' | tok::DNULL => {},
-				_ => return self.lex_word(),
+				_ => return Some(self.lex_word()),
 			}
-		}
+			None
+		})
 	}
 
 	/// zsh `zzlex`'s `[`: an input base `[16]ff` (a `NUM`), or an output
@@ -1786,7 +1864,10 @@ impl Compiler {
 			func = open == b'(';
 			self.ptr += 1;
 			let mut l = 1;
-			while self.at(self.ptr) != 0 && l > 0 {
+			omp_continuum::unfold(|| {
+				if !(self.at(self.ptr) != 0 && l > 0) {
+					return Some(());
+				}
 				let ch = self.at(self.ptr);
 				if ch == open {
 					l += 1;
@@ -1798,7 +1879,8 @@ impl Compiler {
 					self.ptr += 1;
 				}
 				self.ptr += 1;
-			}
+				None
+			});
 		}
 		self.yylval = Span { start: p, end: self.ptr };
 		if func {
@@ -1834,9 +1916,13 @@ impl Compiler {
 				// A real octal constant: not a base (`08#77`, always
 				// decimal) nor a float.
 				let mut p2 = nptr;
-				while self.at(p2).is_ascii_digit() || self.at(p2) == b'_' {
+				omp_continuum::unfold(|| {
+					if !(self.at(p2).is_ascii_digit() || self.at(p2) == b'_') {
+						return Some(());
+					}
 					p2 += 1;
-				}
+					None
+				});
 				if p2 > nptr && !matches!(self.at(p2), b'.' | b'e' | b'E' | b'#') {
 					let Some(r) = self.strtol(self.ptr, 0, true) else {
 						return Tok::Eoi;
@@ -1849,24 +1935,36 @@ impl Compiler {
 				nptr = p2;
 			}
 		}
-		while self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_' {
+		omp_continuum::unfold(|| {
+			if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
+				return Some(());
+			}
 			nptr += 1;
-		}
+			None
+		});
 		if matches!(self.at(nptr), b'.' | b'e' | b'E') {
 			if self.at(nptr) == b'.' {
 				nptr += 1;
-				while self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_' {
+				omp_continuum::unfold(|| {
+					if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
+						return Some(());
+					}
 					nptr += 1;
-				}
+					None
+				});
 			}
 			if matches!(self.at(nptr), b'e' | b'E') {
 				nptr += 1;
 				if self.at(nptr) == b'+' || is_dash(self.at(nptr)) {
 					nptr += 1;
 				}
-				while self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_' {
+				omp_continuum::unfold(|| {
+					if !(self.at(nptr).is_ascii_digit() || self.at(nptr) == b'_') {
+						return Some(());
+					}
 					nptr += 1;
-				}
+					None
+				});
 			}
 			if tok::span(&self.src, self.ptr, nptr).contains(&b'_') {
 				self.chuck_underscores(nptr);
@@ -1907,7 +2005,7 @@ impl Compiler {
 		let end = end.min(self.src.len());
 		let start = self.ptr.min(end);
 		let mut w = start;
-		for r in start..end {
+		(start..end).for_each(|r| {
 			let c = at(&self.src, r);
 			if c != b'_' {
 				if let Some(d) = self.src.get_mut(w) {
@@ -1915,7 +2013,7 @@ impl Compiler {
 				}
 				w += 1;
 			}
-		}
+		});
 		self.src.drain(w..end);
 		self.removed += end - w;
 	}
@@ -1942,18 +2040,17 @@ const fn notzero(n: Number) -> Result<(), MathError> {
 
 /// Integer `**` (zsh's repeated multiplication, by squaring: the same
 /// wrapped result for any exponent).
-const fn ipow(mut base: i64, mut exp: i64) -> i64 {
-	let mut acc: i64 = 1;
-	while exp > 0 {
-		if exp & 1 == 1 {
-			acc = acc.wrapping_mul(base);
-		}
-		exp >>= 1;
-		if exp > 0 {
-			base = base.wrapping_mul(base);
-		}
+const fn ipow(base: i64, exp: i64) -> i64 {
+	if exp <= 0 {
+		return 1;
 	}
-	acc
+	// Square and multiply: one level per bit of `exp`, so at most 63.
+	let half = ipow(base.wrapping_mul(base), exp >> 1);
+	if exp & 1 == 1 {
+		base.wrapping_mul(half)
+	} else {
+		half
+	}
 }
 
 /// The arithmetic of zsh `op` for binary operator `what` (operands already
@@ -2163,9 +2260,10 @@ impl<E: Env + ?Sized> Walk<'_, E> {
 	/// `stack[0]`), read if it is a variable.
 	fn run(&mut self) -> Result<Number, E::Error> {
 		let expr = self.expr;
-		for ins in &expr.prog {
+		IntoIterator::into_iter(&expr.prog).try_for_each(|ins| -> Result<(), E::Error> {
 			self.step(ins)?;
-		}
+			Ok(())
+		})?;
 		if self.stack.is_empty() {
 			return Ok(Number::Int(0));
 		}
@@ -2417,10 +2515,17 @@ impl<E: Env + ?Sized> Walk<'_, E> {
 			strs.push(BString::from(a));
 			a = &[];
 		} else {
-			while let [b' ' | b'\t', rest @ ..] = a {
-				a = rest;
-			}
-			while at(a, 0) != 0 {
+			omp_continuum::unfold(|| match a {
+				[b' ' | b'\t', rest @ ..] => {
+					a = rest;
+					None
+				},
+				_ => Some(()),
+			});
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, E::Error> {
+				if at(a, 0) == 0 {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				argc += 1;
 				let (marg, used, last) = mathevall(&mut *self.env, a, true, self.noeval)?;
 				a = tail(a, used);
@@ -2433,9 +2538,10 @@ impl<E: Env + ?Sized> Walk<'_, E> {
 					nums.push(marg);
 				}
 				if last != Tok::Comma {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 		if at(a, 0) != 0 {
 			return Err(MathError::IllegalCharacter { c: Nice::of(head(a, 1)) }.into());
@@ -2636,17 +2742,25 @@ pub fn convfloat_underscore(dval: f64, underscore: i32) -> String {
 	let b = s.as_bytes();
 	let mut i = usize::from(b.first() == Some(&b'-'));
 	let int_start = i;
-	while i < b.len() && b[i].is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(i < b.len() && b[i].is_ascii_digit()) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let ndigits_int = i - int_start;
 	let mut ndigits_frac = 0;
 	if i < b.len() && b[i] == b'.' {
 		i += 1;
-		while i < b.len() && b[i].is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(i < b.len() && b[i].is_ascii_digit()) {
+				return Some(());
+			}
 			ndigits_frac += 1;
 			i += 1;
-		}
+			None
+		});
 	}
 	let groups = |n: usize| n.saturating_sub(1) / u;
 	if groups(ndigits_int) + groups(ndigits_frac) == 0 {
@@ -2657,27 +2771,26 @@ pub fn convfloat_underscore(dval: f64, underscore: i32) -> String {
 	let int_digits = s
 		.get(int_start..int_start + ndigits_int)
 		.unwrap_or_default();
-	for (k, ch) in int_digits.chars().enumerate() {
+	int_digits.chars().enumerate().for_each(|(k, ch)| {
 		if k > 0 && (ndigits_int - k) % u == 0 {
 			out.push('_');
 		}
 		out.push(ch);
-	}
+	});
 	let mut rest = int_start + ndigits_int;
 	if ndigits_frac > 0 {
 		out.push('.');
 		rest += 1;
-		for (k, ch) in s
-			.get(rest..rest + ndigits_frac)
+		s.get(rest..rest + ndigits_frac)
 			.unwrap_or_default()
 			.chars()
 			.enumerate()
-		{
-			if k > 0 && k % u == 0 {
-				out.push('_');
-			}
-			out.push(ch);
-		}
+			.for_each(|(k, ch)| {
+				if k > 0 && k % u == 0 {
+					out.push('_');
+				}
+				out.push(ch);
+			});
 		rest += ndigits_frac;
 	}
 	out.push_str(s.get(rest..).unwrap_or_default());
@@ -2706,7 +2819,7 @@ fn convbase_parts(v: i64, base: i32, opts: Options) -> (String, usize, usize) {
 	let mut buf = [0u8; 64];
 	let mut pos = buf.len();
 	let mut rest = v.unsigned_abs();
-	loop {
+	omp_continuum::unfold(|| {
 		let dig = (rest % radix) as u8;
 		pos -= 1;
 		if let Some(b) = buf.get_mut(pos) {
@@ -2718,9 +2831,10 @@ fn convbase_parts(v: i64, base: i32, opts: Options) -> (String, usize, usize) {
 		}
 		rest /= radix;
 		if rest == 0 {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	let start = out.len();
 	out.extend(tail(&buf, pos).iter().map(|&c| char::from(c)));
 	(out, start, buf.len() - pos)
@@ -2744,12 +2858,16 @@ pub fn convbase_underscore(v: i64, base: i32, underscore: i32, opts: Options) ->
 	let u = underscore as usize;
 	let mut out = String::with_capacity(s.len() + (ndigits - 1) / u);
 	out.push_str(s.get(..start).unwrap_or_default());
-	for (k, ch) in s.get(start..).unwrap_or_default().chars().enumerate() {
-		if k > 0 && (ndigits - k) % u == 0 {
-			out.push('_');
-		}
-		out.push(ch);
-	}
+	s.get(start..)
+		.unwrap_or_default()
+		.chars()
+		.enumerate()
+		.for_each(|(k, ch)| {
+			if k > 0 && (ndigits - k) % u == 0 {
+				out.push('_');
+			}
+			out.push(ch);
+		});
 	out
 }
 

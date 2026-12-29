@@ -47,18 +47,19 @@ where
 	T: 'static,
 	F: FnMut(&mut Expander<'_, '_>) -> X<T> + Send + 'static,
 {
-	loop {
+	/// Why the passes of one expansion ended.
+	enum Exit<K, R> {
+		Block(K),
+		Call(usize),
+		Unsupported,
+		Done(R),
+	}
+	let exit = omp_continuum::unfold(|| {
 		if let Some(flow) = settle_sub(zw.k, zw.vp, zw.cx, &mut sc, Slot::Builtin) {
-			return match flow {
-				Flow::Block(key) => then(Await::Wait(key), move |zw, _| run(zw, sc, f, k)),
-				_ => k(
-					zw,
-					sc,
-					Err(Stop::Fail(Diag::Unsupported {
-						what: "a command substitution flow in a ZLE expansion".into(),
-					})),
-				),
-			};
+			return Some(match flow {
+				Flow::Block(key) => Exit::Block(key),
+				_ => Exit::Unsupported,
+			});
 		}
 		let mut log = std::mem::take(&mut sc.logs[Slot::Builtin as usize]);
 		let r = {
@@ -67,38 +68,36 @@ where
 		};
 		sc.logs[Slot::Builtin as usize] = log;
 		match r {
-			Ok(v) => {
-				sc.recycle();
-				return k(zw, sc, Ok(v));
-			},
+			Ok(v) => Some(Exit::Done(Ok(v))),
 			Err(Stop::ZshSub { text, here }) => {
 				let depth = zw.vp.frames.len();
-				match start_zsh_sub(zw.k, zw.vp, zw.cx, &mut sc, &text, here, 0) {
-					Flow::Block(key) => return then(Await::Wait(key), move |zw, _| run(zw, sc, f, k)),
-					Flow::Call => return then(Await::Frame { depth }, move |zw, _| run(zw, sc, f, k)),
-					_ => {
-						return k(
-							zw,
-							sc,
-							Err(Stop::Fail(Diag::Unsupported {
-								what: "a command substitution flow in a ZLE expansion".into(),
-							})),
-						);
-					},
-				}
+				Some(match start_zsh_sub(zw.k, zw.vp, zw.cx, &mut sc, &text, here, 0) {
+					Flow::Block(key) => Exit::Block(key),
+					Flow::Call => Exit::Call(depth),
+					_ => Exit::Unsupported,
+				})
 			},
-			Err(Stop::Probe(p)) => {
-				match settle_probe(zw.k, zw.cx, zw.vp, &mut sc, Slot::Builtin, &p) {
-					Ok(()) => {},
-					Err(key) => return then(Await::Wait(key), move |zw, _| run(zw, sc, f, k)),
-				}
-			},
-			Err(Stop::Wait(key)) => return then(Await::Wait(key), move |zw, _| run(zw, sc, f, k)),
-			Err(stop) => {
-				sc.recycle();
-				return k(zw, sc, Err(stop));
-			},
+			Err(Stop::Probe(p)) => settle_probe(zw.k, zw.cx, zw.vp, &mut sc, Slot::Builtin, &p)
+				.err()
+				.map(Exit::Block),
+			Err(Stop::Wait(key)) => Some(Exit::Block(key)),
+			Err(stop) => Some(Exit::Done(Err(stop))),
 		}
+	});
+	match exit {
+		Exit::Block(key) => then(Await::Wait(key), move |zw, _| run(zw, sc, f, k)),
+		Exit::Call(depth) => then(Await::Frame { depth }, move |zw, _| run(zw, sc, f, k)),
+		Exit::Unsupported => k(
+			zw,
+			sc,
+			Err(Stop::Fail(Diag::Unsupported {
+				what: "a command substitution flow in a ZLE expansion".into(),
+			})),
+		),
+		Exit::Done(result) => {
+			sc.recycle();
+			k(zw, sc, result)
+		},
 	}
 }
 
@@ -128,7 +127,7 @@ fn globlist(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, nodes: Vec<Vec<u8>>, k: G
 	};
 	let mut items: Vec<BString> = Vec::with_capacity(nodes.len());
 	let mut globs: Vec<(u32, BString)> = Vec::new();
-	for (i, w) in nodes.iter().enumerate() {
+	nodes.iter().enumerate().for_each(|(i, w)| {
 		let mut probe = w.clone();
 		if globbing && haswilds(&mut probe, &popts) {
 			globs.push((u32::try_from(i).unwrap_or(u32::MAX), BString::from(probe)));
@@ -138,7 +137,7 @@ fn globlist(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, nodes: Vec<Vec<u8>>, k: G
 			// the matches by this.
 			items.push(BString::default());
 		}
-	}
+	});
 	if globs.is_empty() {
 		return k(zw, sc, Some(nodes));
 	}
@@ -181,7 +180,7 @@ fn globlist(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, nodes: Vec<Vec<u8>>, k: G
 		.enumerate()
 		.filter(|(i, _)| !globs.iter().any(|(g, _)| *g as usize == *i));
 	let mut out = Vec::with_capacity(items.len());
-	for it in items {
+	IntoIterator::into_iter(items).for_each(|it| {
 		if it.is_empty() {
 			if let Some((_, w)) = kept.next() {
 				out.push(w);
@@ -189,7 +188,7 @@ fn globlist(zw: &mut Zw<'_, '_>, mut sc: Box<Scratch>, nodes: Vec<Vec<u8>>, k: G
 		} else {
 			out.push(metafy(&it));
 		}
-	}
+	});
 	k(zw, sc, Some(out))
 }
 
@@ -206,13 +205,13 @@ pub fn doexpansion(
 	k: K<i32>,
 ) -> WResult {
 	let mut ss = s.clone();
-	for b in &mut ss {
+	IntoIterator::into_iter(&mut ss).for_each(|b| {
 		if *b == b'"' {
 			*b = DNULL;
 		} else if *b == b'\'' {
 			*b = SNULL;
 		}
-	}
+	});
 	let word = ss.clone();
 	run::<Vec<Vec<u8>>, _>(
 		zw,
@@ -357,7 +356,7 @@ fn insert_expansions(zw: &mut Zw<'_, '_>, vl: Vec<Vec<u8>>, lst: i32, k: K<i32>)
 	c.line.foredel(usize::try_from(we - wb).unwrap_or(0));
 	let n = vl.len();
 	let mut ret = 1;
-	for (i, w) in vl.into_iter().enumerate() {
+	vl.into_iter().enumerate().for_each(|(i, w)| {
 		ret = 0;
 		let mut q = quotename(&c.tricky, &w, o);
 		untokenize(&mut q);
@@ -370,7 +369,7 @@ fn insert_expansions(zw: &mut Zw<'_, '_>, vl: Vec<Vec<u8>>, lst: i32, k: K<i32>)
 			}
 			c.line.cs += 1;
 		}
-	}
+	});
 	zw.ed.region_active = 0;
 	k(zw, ret)
 }

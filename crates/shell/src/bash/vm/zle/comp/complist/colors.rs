@@ -172,7 +172,10 @@ fn filecol(col: Option<&[u8]>) -> Vec<Filecol> {
 /// index of the byte that ended it (`:`, `=` with `multi`, or the end).
 fn getcolval(s: &[u8], mut i: usize, multi: bool) -> (Vec<u8>, usize) {
 	let mut p = Vec::new();
-	while i < s.len() && s[i] != b':' && (!multi || s[i] != b'=') {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && s[i] != b':' && (!multi || s[i] != b'=')) {
+			return Some(());
+		}
 		if s[i] == b'\\' && at(s, i + 1) != 0 {
 			i += 1;
 			match s[i] {
@@ -214,7 +217,7 @@ fn getcolval(s: &[u8], mut i: usize, multi: bool) -> (Vec<u8>, usize) {
 				p.push(b'^');
 				if n == 0 {
 					i += 1;
-					break;
+					return Some(());
 				}
 				p.push(n);
 			}
@@ -223,7 +226,8 @@ fn getcolval(s: &[u8], mut i: usize, multi: bool) -> (Vec<u8>, usize) {
 			p.push(s[i]);
 		}
 		i += 1;
-	}
+		None
+	});
 	(p, i.min(s.len()))
 }
 
@@ -244,7 +248,10 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 	if at(s, i) == b'(' {
 		let mut p = i + 1;
 		let mut l = 0i32;
-		while p < s.len() && (s[p] != b')' || l != 0) {
+		omp_continuum::unfold(|| {
+			if !(p < s.len() && (s[p] != b')' || l != 0)) {
+				return Some(());
+			}
 			if s[p] == b'\\' && at(s, p + 1) != 0 {
 				p += 1;
 			} else if s[p] == b'(' {
@@ -253,7 +260,8 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 				l -= 1;
 			}
 			p += 1;
-		}
+			None
+		});
 		if at(s, p) == b')' {
 			gprog = patcompile(&s[i..=p], opts);
 			i = p + 1;
@@ -264,9 +272,13 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 			// An extension.
 			i += 1;
 			let n = i;
-			while i < s.len() && s[i] != b'=' {
+			omp_continuum::unfold(|| {
+				if !(i < s.len() && s[i] != b'=') {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			if i >= s.len() {
 				return i;
 			}
@@ -284,7 +296,10 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 			i += 1;
 			let p = i;
 			let mut nesting = 0i32;
-			while i < s.len() && (nesting != 0 || s[i] != b'=') {
+			omp_continuum::unfold(|| {
+				if !(i < s.len() && (nesting != 0 || s[i] != b'=')) {
+					return Some(());
+				}
 				let c = s[i];
 				i += 1;
 				match c {
@@ -297,26 +312,27 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 					b')' => nesting -= 1,
 					_ => {},
 				}
-			}
+				None
+			});
 			if i >= s.len() {
 				return i;
 			}
 			let pat = &s[p..i];
 			i += 1;
 			let mut cols = Vec::new();
-			let mut t;
-			loop {
+			omp_continuum::unfold(|| {
 				let (v, e) = getcolval(s, i, true);
-				t = e;
 				if cols.len() < MAX_POS {
 					cols.push(v);
 				}
-				i = t;
+				i = e;
 				if at(s, i) != b'=' {
-					break;
+					return Some(());
 				}
 				i += 1;
-			}
+				None
+			});
+			let mut t = i;
 			if let Some(prog) = patcompile(pat, opts) {
 				mc.pats.push(Patcol { prog: gprog, pat: prog, cols });
 			}
@@ -328,9 +344,13 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 		_ => {
 			// A file type.
 			let n = i;
-			while i < s.len() && s[i] != b'=' {
+			omp_continuum::unfold(|| {
+				if !(i < s.len() && s[i] != b'=') {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			if i >= s.len() {
 				return i;
 			}
@@ -364,9 +384,9 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 /// `ma=7`).
 pub fn getcols_unset(standout: Option<&[u8]>, standout_end: Option<&[u8]>) -> Listcols {
 	let mut mc = Listcols::default();
-	for f in &mut mc.files {
+	IntoIterator::into_iter(&mut mc.files).for_each(|f| {
 		*f = filecol(Some(b""));
-	}
+	});
 	match standout {
 		Some(so) if !so.is_empty() => {
 			mc.files[COL_MA] = filecol(Some(so));
@@ -384,19 +404,23 @@ pub fn getcols_from(s: &[u8], opts: &Opts) -> Listcols {
 	let s = &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())];
 	let mut mc = Listcols::default();
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == b':' {
 			i += 1;
 		} else {
 			i = getcoldef(&mut mc, s, i, opts);
 		}
-	}
+		None
+	});
 	// Defaults for those not set explicitly.
-	for (i, f) in mc.files.iter_mut().enumerate() {
+	mc.files.iter_mut().enumerate().for_each(|(i, f)| {
 		if f.first().is_none_or(|f| f.col.is_none()) {
 			*f = filecol(DEFCOLS[i].map(str::as_bytes));
 		}
-	}
+	});
 	// Orphans default to links, missing files to files.
 	if mc.col(COL_OR).is_none() {
 		let (lo, hi) = mc.files.split_at_mut(COL_OR);

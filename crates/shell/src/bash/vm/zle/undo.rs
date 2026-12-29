@@ -117,9 +117,13 @@ pub fn mkundoent(ed: &mut Editor) {
 		.take_while(|(a, b)| a == b)
 		.count();
 	let mut suf = 0;
-	while suf < sh - pre && ed.line[ll - 1 - suf] == u.lastline[lastll - 1 - suf] {
+	omp_continuum::unfold(|| {
+		if !(suf < sh - pre && ed.line[ll - 1 - suf] == u.lastline[lastll - 1 - suf]) {
+			return Some(());
+		}
 		suf += 1;
-	}
+		None
+	});
 	u.changeno += 1;
 	let flags = match u.pending.last_mut() {
 		Some(last) => {
@@ -275,18 +279,18 @@ pub fn undo(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 	let last_change = arg.map_or(-1, zstrtol0);
 	handleundo(h.ed());
 	h.ed().undo.ensure_tail();
-	loop {
+	match omp_continuum::unfold(|| {
 		let u = &h.ed().undo;
 		if u.cur == 0 {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		let prev = u.cur - 1;
 		let no = u.changes[prev].changeno;
 		if no <= last_change {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if no <= u.limitno && arg.is_none() {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		if unapplychange(h, prev) {
 			h.ed().undo.cur = prev;
@@ -296,8 +300,12 @@ pub fn undo(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 		}
 		let u = &h.ed().undo;
 		if !(last_change >= 0 || u.changes[u.cur].flags & chflags::PREV != 0) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	setlastline(h.ed());
 	0
@@ -308,20 +316,24 @@ pub fn undo(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 pub fn redo(h: &mut dyn UndoHost) -> i32 {
 	handleundo(h.ed());
 	h.ed().undo.ensure_tail();
-	loop {
+	match omp_continuum::unfold(|| {
 		let u = &h.ed().undo;
 		if u.cur + 1 >= u.changes.len() {
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		let cur = u.cur;
 		if !applychange(h, cur) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let u = &mut h.ed().undo;
 		u.cur = cur + 1;
 		if u.changes[cur].flags & chflags::NEXT == 0 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	setlastline(h.ed());
 	0
@@ -334,15 +346,16 @@ pub fn viundochange(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 	h.ed().undo.ensure_tail();
 	let u = &h.ed().undo;
 	if u.cur + 1 < u.changes.len() {
-		loop {
+		omp_continuum::unfold(|| {
 			let cur = h.ed().undo.cur;
 			applychange(h, cur);
 			let u = &mut h.ed().undo;
 			u.cur = cur + 1;
 			if u.cur + 1 >= u.changes.len() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		setlastline(h.ed());
 		0
 	} else {
@@ -356,11 +369,15 @@ pub fn mergeundo(ed: &mut Editor) {
 	let u = &mut ed.undo;
 	let mut i = u.cur;
 	// current = curchange->prev, while it and its prev exist.
-	while i >= 2 && u.changes[i - 1].changeno > u.vistartchange + 1 {
+	omp_continuum::unfold(|| {
+		if !(i >= 2 && u.changes[i - 1].changeno > u.vistartchange + 1) {
+			return Some(());
+		}
 		u.changes[i - 1].flags |= chflags::PREV;
 		u.changes[i - 2].flags |= chflags::NEXT;
 		i -= 1;
-	}
+		None
+	});
 	u.vistartchange = -1;
 }
 
