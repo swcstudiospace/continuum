@@ -2,11 +2,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { hashPath, isEnoent, logger, resolveEquivalentPath } from "@swcstudio/continuum-utils";
-import { checkoutStem, type NewReply, newCheckout, removeCheckout } from "../ovnfs/checkouts";
-import { callSocket, OvnfsError, socketFeatures } from "../ovnfs/client";
-import { runningDaemon, startDaemon } from "../ovnfs/daemon";
-import type { OvnfsCheckout, SessionWorktree, WorktreeBackend } from "./backend";
-import { type OvnfsRecord, readOvnfsRecords, writeOvnfsRecord } from "./ovnfs-records";
+import { checkoutStem } from "../ovnfs/checkouts";
+import { callSocket } from "../ovnfs/client";
+import { runningDaemon } from "../ovnfs/daemon";
+import type { WorktreeLocation } from "./backend";
+import { type OvnfsRecord, readOvnfsRecords } from "./ovnfs-records";
 import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface Checkout {
@@ -64,7 +64,7 @@ async function inventory(command: string | undefined): Promise<InventoryEntry[]>
 		if (live) available.set(resolveEquivalentPath(live.path), record);
 		return { record, state: live ? "live" : record.removed || checkouts ? "removed" : "offline" };
 	});
-	// Before provenance records, /wt used this exact name for the checked-out branch.
+	// Before provenance records, session checkouts used this exact name for the checked-out branch.
 	// Do not classify unrelated checkouts or task isolation by a hash suffix alone.
 	await eachAsync(running, async ([executable, checkouts]) => {
 		await eachAsync(checkouts, async item => {
@@ -84,116 +84,12 @@ async function inventory(command: string | undefined): Promise<InventoryEntry[]>
 	return entries.filter(({ record, state }) => state === "live" || !occupied.has(record.root));
 }
 
-function identity(wt: SessionWorktree): OvnfsCheckout {
-	if (!wt.ovnfs) throw new Error(`Not an ovnfs worktree: ${wt.path}`);
-	return wt.ovnfs;
-}
-
-async function checkoutExists(socket: string, record: OvnfsCheckout): Promise<boolean> {
-	const found = (await getCheckouts(socket)).find(item => item.name === record.checkout);
-	return found !== undefined && found.created === record.created;
-}
-
-async function removeRecorded(record: OvnfsRecord, options: { keepCommits?: boolean } = {}): Promise<void> {
-	const { socket } = await startDaemon(record.command);
-	if (await checkoutExists(socket, record)) {
-		if (options.keepCommits && !(await socketFeatures(socket)).has("rm.keep_commits")) {
-			throw new Error("Update ovnfs before clearing worktrees: the daemon cannot protect unpublished commits.");
-		}
-		await removeCheckout(record.command, record.checkout, options);
-	}
-	await writeOvnfsRecord({ ...record, removed: true });
-}
-
-/** Private Git checkout implementation; discovery also uses previously recorded executables. */
-export function ovnfsWorktree(command?: string): WorktreeBackend {
-	return {
-		async create({ repository, branch, sourceCwd, baseCommit, keptChanges, session }) {
-			if (!command) throw new Error("ovnfs is not available");
-			const source = repository.info().repoRoot;
-			const name = checkoutName(branch, repository.primaryRoot());
-			let reply: NewReply;
-			try {
-				reply = await newCheckout(command, {
-					dir: source,
-					name,
-					rev: keptChanges ? undefined : baseCommit,
-					session,
-				});
-			} catch (err) {
-				if (err instanceof OvnfsError && err.code === "exists") {
-					throw new Error(
-						`ovnfs checkout ${name} already exists; pick another branch name or remove it with \`ovnfs rm ${name}\`.`,
-					);
-				}
-				throw err;
-			}
-			try {
-				if (!reply.checkout.created) throw new Error("ovnfs did not return a checkout identity");
-				const root = await fs.realpath(reply.checkout.path);
-				await vcs.requireGit(root).checkoutNewBranch(branch);
-				const record = {
-					command,
-					checkout: name,
-					created: reply.checkout.created,
-					root,
-					source: resolveEquivalentPath(source),
-				};
-				await writeOvnfsRecord(record);
-				return { path: root, branch, sourceCwd, baseCommit, keptChanges, ovnfs: record };
-			} catch (err) {
-				await removeCheckout(command, name).catch(error =>
-					logger.warn("failed to remove incomplete ovnfs worktree", { name, error }),
-				);
-				throw err;
-			}
-		},
-		async inspect(wt) {
-			const record = identity(wt);
-			const { socket } = await startDaemon(record.command);
-			const repo = (await checkoutExists(socket, record)) ? await checkoutRepo(wt.path) : null;
-			return { checkout: repo, branchRepo: repo, missingBranchRepoMeansMoved: false };
-		},
-		async remove(wt, moved) {
-			const { command, checkout, created } = identity(wt);
-			const record = (await readOvnfsRecords()).find(
-				record => record.command === command && record.checkout === checkout && record.created === created,
-			);
-			if (!record) throw new Error(`No ovnfs worktree record for ${wt.path}`);
-			if (moved) {
-				const { socket } = await startDaemon(command);
-				if (!(await checkoutExists(socket, record)))
-					throw new Error(`Worktree ${wt.path} is no longer the original checkout.`);
-				const ref = `refs/heads/${wt.branch}`;
-				const source = vcs.requireGit(record.source);
-				// A normal push refuses to overwrite a divergent branch created in the source since /wt.
-				await vcs.requireGit(wt.path).push({ remote: source.info().repoRoot, refspec: `${ref}:${ref}` });
-			}
-			await removeRecorded(record);
-		},
-		async managed() {
-			const entries = (await inventory(command)).filter(entry => entry.state !== "removed");
-			return Promise.all(
-				entries.map(async ({ record, state }) => ({
-					path: record.root,
-					kind: "ovnfs" as const,
-					parentRepo: record.source,
-					branch:
-						state === "live"
-							? ((await (await checkoutRepo(record.root))?.currentBranch()) ?? undefined)
-							: undefined,
-					orphanReason: state === "live" && !vcs.git(record.source) ? "source repository missing" : undefined,
-					remove: () => removeRecorded(record, { keepCommits: true }),
-				})),
-			);
-		},
-		async locations() {
-			return (await inventory(command)).map(({ record, state }) => ({
-				root: record.root,
-				source: record.source,
-				offline: state === "offline",
-				removed: state === "removed",
-			}));
-		},
-	};
+/** Locations of the ovnfs checkouts sessions lived in; discovery also uses previously recorded executables. */
+export async function ovnfsLocations(command?: string): Promise<WorktreeLocation[]> {
+	return (await inventory(command)).map(({ record, state }) => ({
+		root: record.root,
+		source: record.source,
+		offline: state === "offline",
+		removed: state === "removed",
+	}));
 }

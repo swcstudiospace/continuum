@@ -126,5 +126,16 @@ export const gitlabRenderer = createForgeRenderer({
 	Salient,
 	WatchView,
 	checkout: { idKey: "mrIid", prefix: "!", label: "MR" },
-	detailKeys: ["repo", "branch", "worktreePath", "remote", "remoteBranch", "headSha", "pipelineId", "jobId", "status"],
+	detailKeys: [
+		"repo",
+		"branch",
+		"path",
+		"worktreePath",
+		"remote",
+		"remoteBranch",
+		"headSha",
+		"pipelineId",
+		"jobId",
+		"status",
+	],
 });

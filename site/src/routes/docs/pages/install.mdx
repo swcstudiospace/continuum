@@ -90,7 +90,7 @@ Remove the command, then delete your clone:
 rm "$(bun pm -g bin)/continuum"
 ```
 
-Continuum stores sessions, settings, credentials, caches, and created worktrees in `~/.continuum` (or `$HOME/$CONTINUUM_CONFIG_DIR`, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`). Removing the command and the clone keeps that state. Delete those directories too if you want to remove everything.
+Continuum stores sessions, settings, credentials, caches, and the copies isolated subagents work in under `~/.continuum` (or `$HOME/$CONTINUUM_CONFIG_DIR`, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`). Removing the command and the clone keeps that state. Delete those directories too if you want to remove everything.
 
 ## Terminal requirements
 

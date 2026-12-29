@@ -456,7 +456,7 @@ export class SessionStatusLine implements StatusLineModel {
 		const file = session.sessionFile;
 		let meter = this.#meters.get(session);
 		if (!meter || (file !== undefined && meter.file !== undefined && meter.file !== file)) {
-			// An open window outlives a file change while the run goes on (a fork or `/wt` during a background
+			// An open window outlives a file change while the run goes on (a fork or `/move` during a background
 			// wait), counted from this first read on the new file; its clock already ticks. A closed one
 			// stays closed: a run starting on the new file opens it.
 			const open = meter?.since !== undefined && session.runStartedAt !== undefined;

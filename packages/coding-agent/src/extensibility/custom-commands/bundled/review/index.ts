@@ -692,7 +692,7 @@ function buildHeadlessReviewPrompt(focus: string | undefined, repository: string
 }
 
 /**
- * `api.cwd` freezes at command-load time; after /move or /wt the live session
+ * `api.cwd` freezes at command-load time; after /move the live session
  * cwd comes from the session manager (issue #12501).
  */
 export function liveCommandCwd(api: CustomCommandAPI, ctx: HookCommandContext): string {

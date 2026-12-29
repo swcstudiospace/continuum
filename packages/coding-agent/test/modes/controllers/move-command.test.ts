@@ -3,10 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext, WorkingKind } from "@swcstudio/continuum-coding-agent/modes/types";
-import * as sessionWorktree from "@swcstudio/continuum-coding-agent/session/session-worktree";
-
-type MoveCtx = InteractiveModeContext & { working: WorkingKind | undefined };
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
 
 function createMoveContext(sourceDir: string, settingsFlush?: () => Promise<void>) {
 	const state = { cwd: sourceDir, movedTo: undefined as string | undefined, completedBtwVisible: true };
@@ -62,19 +59,9 @@ function createMoveContext(sourceDir: string, settingsFlush?: () => Promise<void
 		withBtwSessionMove,
 		updateEditorBorderColor: vi.fn(),
 		reloadTodos: vi.fn(async () => {}),
-		/** The working row's holder (`/wt` shows one while it creates the worktree). */
-		working: undefined as WorkingKind | undefined,
-		showWorking: vi.fn((kind: WorkingKind) => {
-			ctx.working = kind;
-		}),
-		clearWorking: vi.fn((kind?: WorkingKind) => {
-			if (ctx.working === undefined || (kind !== undefined && ctx.working !== kind)) return false;
-			ctx.working = undefined;
-			return true;
-		}),
 		present: vi.fn(),
 		shutdown: vi.fn(async () => {}),
-	} as unknown as MoveCtx;
+	} as unknown as InteractiveModeContext;
 	/** Nothing moved: cwd, session file and completed BTW answers untouched. */
 	const expectUnmoved = () => {
 		expect(state.cwd).toBe(sourceDir);
@@ -127,132 +114,6 @@ async function withDirs(body: (sourceDir: string, targetDir: string) => Promise<
 		await fs.rm(targetDir, { recursive: true, force: true });
 	}
 }
-
-const worktree = (target: string, sourceCwd: string) => ({
-	path: target,
-	branch: "feature",
-	sourceCwd,
-	baseCommit: "0",
-	keptChanges: true,
-});
-
-describe("CommandController /wt", () => {
-	afterEach(() => vi.restoreAllMocks());
-
-	it("does not create a checkout when the BTW gate rejects a worktree command", async () => {
-		await withDirs(async sourceDir => {
-			const { ctx, expectUnmoved } = createMoveContext(sourceDir);
-			const target = path.join(sourceDir, "checkout");
-			vi.spyOn(sessionWorktree, "createSessionWorktree").mockImplementation(async () => {
-				await fs.mkdir(target);
-				return worktree(target, sourceDir);
-			});
-			ctx.withBtwSessionMove = vi.fn(async () => false);
-			await new CommandController(ctx).handleWorktreeCommand("feature");
-			expect(await fs.readdir(sourceDir)).toEqual([]);
-			expectUnmoved();
-			expect(ctx.working).toBeUndefined();
-		});
-	});
-
-	it("holds one migration gate through worktree creation, relocation and source cleanup", async () => {
-		await withDirs(async sourceDir => {
-			const creating = Promise.withResolvers<void>();
-			const created = Promise.withResolvers<void>();
-			const relocating = Promise.withResolvers<void>();
-			const relocated = Promise.withResolvers<void>();
-			const { ctx, state, trackGate } = createMoveContext(sourceDir);
-			const gate = trackGate();
-			const target = path.join(sourceDir, "checkout");
-			vi.spyOn(sessionWorktree, "createSessionWorktree").mockImplementation(async () => {
-				expect(gate.held).toBe(true);
-				creating.resolve();
-				await created.promise;
-				await fs.mkdir(target);
-				return worktree(target, sourceDir);
-			});
-			ctx.session.moveSession = async cwd => {
-				expect(gate.held).toBe(true);
-				relocating.resolve();
-				await relocated.promise;
-				state.cwd = cwd;
-			};
-			const cleanup = vi.spyOn(sessionWorktree, "cleanSourceCheckoutIfConfigured").mockImplementation(async () => {
-				expect(gate).toMatchObject({ held: true });
-				expect(state.cwd).toBe(target);
-				return { cleaned: false };
-			});
-			const command = new CommandController(ctx).handleWorktreeCommand("feature");
-			await creating.promise;
-			expect(gate).toEqual({ held: true, commits: 0 });
-			created.resolve();
-			await relocating.promise;
-			expect(gate).toEqual({ held: true, commits: 0 });
-			expect(state.cwd).toBe(sourceDir);
-			expect(cleanup).not.toHaveBeenCalled();
-			relocated.resolve();
-			await command;
-			expect(gate).toEqual({ held: false, commits: 1 });
-			expect(state.cwd).toBe(target);
-			expect(ctx.present).toHaveBeenCalled();
-			expect(ctx.working).toBeUndefined();
-		});
-	});
-
-	it("releases the gate without relocating when worktree creation fails", async () => {
-		await withDirs(async sourceDir => {
-			const { ctx, withBtwSessionMove, expectUnmoved } = createMoveContext(sourceDir);
-			vi.spyOn(sessionWorktree, "createSessionWorktree").mockRejectedValue(new Error("Branch already exists"));
-			await new CommandController(ctx).handleWorktreeCommand("feature");
-			expect(await withBtwSessionMove.mock.results[0]?.value).toBe(false);
-			expectUnmoved();
-			expect(ctx.working).toBeUndefined();
-			expect(ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Branch already exists"));
-		});
-	});
-
-	it("interrupts a running turn before creating the worktree", async () => {
-		await withDirs(async (sourceDir, targetDir) => {
-			const { ctx, state, sendCustomMessage } = createMoveContext(sourceDir);
-			const order: string[] = [];
-			Object.defineProperty(ctx.session, "isStreaming", { value: true });
-			ctx.session.withQueueDrainPaused = vi.fn(async (teardown: () => Promise<void>) => {
-				order.push("pause");
-				await teardown();
-				order.push("resume");
-			});
-			ctx.session.abort = vi.fn(async () => {
-				order.push("abort");
-			});
-			vi.spyOn(sessionWorktree, "createSessionWorktree").mockImplementation(async () => {
-				order.push("create");
-				return worktree(targetDir, sourceDir);
-			});
-			ctx.session.moveSession = vi.fn(async (cwd: string) => {
-				order.push("move");
-				state.cwd = cwd;
-				state.movedTo = cwd;
-			});
-			vi.spyOn(sessionWorktree, "cleanSourceCheckoutIfConfigured").mockResolvedValue({ cleaned: false });
-
-			expect(await new CommandController(ctx).handleWorktreeCommand("feature")).toMatchObject({
-				path: targetDir,
-			});
-
-			// The turn stops before the checkout is rewritten, so no tool call lands in the
-			// source directory while it is being carried over and cleaned.
-			expect(order).toEqual(["pause", "abort", "resume", "create", "move"]);
-			expect(ctx.showWarning).not.toHaveBeenCalled();
-			expect(sendCustomMessage).toHaveBeenCalledWith(
-				expect.objectContaining({
-					customType: "session-move",
-					display: true,
-					details: { fromCwd: sourceDir, cwd: targetDir },
-				}),
-			);
-		});
-	});
-});
 
 describe("CommandController /move", () => {
 	afterEach(() => vi.restoreAllMocks());

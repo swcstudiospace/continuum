@@ -11,11 +11,11 @@ import * as rpcInputModule from "@swcstudio/continuum-coding-agent/modes/rpc/rpc
 import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
 import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
-import { createSessionWorktree } from "@swcstudio/continuum-coding-agent/session/session-worktree";
 import * as themeService from "../src/ui/theme/service";
 import {
 	__resetDirsFromEnvForTests,
 	getProjectDir,
+	hashPath,
 	isEnoent,
 	isInteractiveHost,
 	normalizePathForComparison,
@@ -283,14 +283,10 @@ describe.skipIf(process.platform === "win32")("a removed worktree is still moved
 		repo = path.join(root, "repo");
 		await fs.promises.mkdir(repo);
 		await $`git init -q && git commit -q --allow-empty -m init`.cwd(repo).quiet();
-		// `/wt` moves a session into a new worktree's session directory; `continuum worktree clear` removes and prunes it.
+		// Earlier releases moved sessions into worktrees named like this; the user has since removed this one.
 		const manager = await answeredManager(repo);
-		// Pin the git backend: an installed ovnfs would otherwise create a checkout `git worktree remove` cannot see.
-		const { path: worktree } = await createSessionWorktree(
-			repo,
-			Settings.isolated({ "ovnfs.path": "/nonexistent/ovnfs" }),
-			"wt/gone",
-		);
+		const worktree = path.join(root, "wt-base", `wt-gone-${hashPath(repo)}`);
+		await $`git worktree add -q -b wt/gone ${worktree}`.cwd(repo).quiet();
 		await manager.moveTo(worktree);
 		await manager.close();
 		sessionId = manager.getSessionId();

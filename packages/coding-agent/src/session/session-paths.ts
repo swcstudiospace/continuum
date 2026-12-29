@@ -332,11 +332,10 @@ export async function worktreeSessionDirs(
 const WORKTREE_NAME_PROBE = "{worktree}";
 
 /**
- * Session directories for the `prefix` folder of agent-managed worktrees of
- * the repository at `primaryRoot`, matched by directory name. Those worktrees
- * live at `<worktree base>/<slug>-<hashPath(primaryRoot)>[-<n>]` (see
- * `createSessionWorktree` and `resolveAvailableWorktreePath`), so the match
- * needs no git metadata and survives the worktree's removal.
+ * Session directories for the `prefix` folder of the worktrees earlier releases
+ * made of the repository at `primaryRoot`, matched by directory name. Those lived
+ * at `<worktree base>/<slug>-<hashPath(primaryRoot)>[-<n>]`, so the match needs no
+ * git metadata and survives the worktree's removal.
  */
 function managedWorktreeSessionDirs(primaryRoot: string, prefix: string, sessionsRoot: string): string[] {
 	// Encode against the canonical base: a live worktree's directory was named

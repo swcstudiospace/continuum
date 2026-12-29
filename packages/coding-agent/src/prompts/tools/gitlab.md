@@ -1,11 +1,11 @@
-`glab` op wrapper: projects/files, MRs, discussions, search, worktree checkout/push, CI pipelines/jobs. Read MR: `mr://` (list), `mr://<iid>` (`?comments=0&unresolved=1`), `mr://<iid>/diff` (files), `/diff/<i>`, `/diff/all`.
+`glab` op wrapper: projects/files, MRs, discussions, search, checkout/push, CI pipelines/jobs. Read MR: `mr://` (list), `mr://<iid>` (`?comments=0&unresolved=1`), `mr://<iid>/diff` (files), `/diff/<i>`, `/diff/all`.
 
 <instruction>
 Select via `op`.
 - `repo`: `[<host>/]<group…>/<project>` (nested groups supported); omit → current checkout. `group`: `[<host>/]<group…>`.
 - `file_read`: read `path` or list directory from `repo`; omit `path` → root tree, omit `ref` → default branch.
 - `mr_create`: never pushes (`--push=false`); `fill: true` is mutually exclusive with `title` and `body`.
-- `mr_checkout`: MR(s) → dedicated git worktrees, never working tree; array `mr` batches multiple in one call.
+- `mr_checkout`: one MR → switches current checkout to its local branch; refuses while it has uncommitted or untracked files. Result names previous branch: switch back when done.
 - `mr_push`: requires prior `op: mr_checkout`.
 - `mr_discussions`: hides system notes by default; filter with `state`, `noteType`, `path`.
 - `mr_note`: mutually exclusive modes — reply (`discussionId`, ≥8-char prefix), diff comment (`path`, optional `line` or `oldLine`), or general note/discussion.
