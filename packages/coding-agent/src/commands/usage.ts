@@ -16,7 +16,7 @@ export default class Usage extends Command {
 		}),
 		target: Args.string({
 			description:
-				"Saved reset to spend with `reset`: <provider>/<credential id>[:<credit id>] as `omp usage reset` lists it",
+				"Saved reset to spend with `reset`: <provider>/<credential id>[:<credit id>] as `continuum usage reset` lists it",
 			required: false,
 		}),
 	};
@@ -45,18 +45,18 @@ export default class Usage extends Command {
 	};
 
 	static examples = [
-		"# Detailed per-account usage breakdown across all providers\n  omp usage",
-		"# Only Anthropic accounts\n  omp usage --provider anthropic",
-		"# Redact account identifiers for screenshots\n  omp usage --redact",
-		"# Machine-readable output\n  omp usage --json",
-		"# Usage-limit trend over the last 30 days\n  omp usage --history --days 30",
-		"# Per-client token burn (which machine/app spent what) over the last 30 days\n  omp usage clients --days 30",
-		"# OAuth identity keys for task.agentAccountPools (no tokens)\n  omp usage accounts",
-		"# Saved Codex, Claude and omp pass rate-limit resets per account: credential ids, each reset's id, and what each Claude reset clears\n  omp usage reset",
-		"# Spend one saved reset on a listed account\n  omp usage reset codex/3",
-		"# Spend exactly the named reset (required when an account holds resets that clear different limits)\n  omp usage reset anthropic/5:launch-2610-fable",
-		"# Invalidate cached usage reports for all providers\n  omp usage invalidate",
-		"# Invalidate cached usage reports for a specific provider\n  omp usage invalidate --provider anthropic",
+		"# Detailed per-account usage breakdown across all providers\n  continuum usage",
+		"# Only Anthropic accounts\n  continuum usage --provider anthropic",
+		"# Redact account identifiers for screenshots\n  continuum usage --redact",
+		"# Machine-readable output\n  continuum usage --json",
+		"# Usage-limit trend over the last 30 days\n  continuum usage --history --days 30",
+		"# Per-client token burn (which machine/app spent what) over the last 30 days\n  continuum usage clients --days 30",
+		"# OAuth identity keys for task.agentAccountPools (no tokens)\n  continuum usage accounts",
+		"# Saved Codex, Claude and omp pass rate-limit resets per account: credential ids, each reset's id, and what each Claude reset clears\n  continuum usage reset",
+		"# Spend one saved reset on a listed account\n  continuum usage reset codex/3",
+		"# Spend exactly the named reset (required when an account holds resets that clear different limits)\n  continuum usage reset anthropic/5:launch-2610-fable",
+		"# Invalidate cached usage reports for all providers\n  continuum usage invalidate",
+		"# Invalidate cached usage reports for a specific provider\n  continuum usage invalidate --provider anthropic",
 	];
 
 	async run(): Promise<void> {

@@ -24,7 +24,7 @@ const status = (state: string, msg?: string, kind?: string) =>
 		[
 			`state=${state}`,
 			...(kind ? [`kind=${kind}`] : []),
-			"app=omp",
+			"app=continuum",
 			...(msg ? [`msg=${Buffer.from(msg).toString("base64")}`] : []),
 		].join(":"),
 	);
@@ -34,7 +34,7 @@ const jobRecord = (id: string, title: string, progress?: number) =>
 		[
 			"state=working",
 			`id=jobs/${id}`,
-			"app=omp",
+			"app=continuum",
 			...(progress === undefined ? [] : [`progress=${progress}`]),
 			`title=${Buffer.from(title).toString("base64")}`,
 		].join(":"),

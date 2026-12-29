@@ -5,14 +5,14 @@ title: Settings
 lede: Find where a setting lives, change it from the session or the shell, and know which value wins.
 ---
 
-omp runs without a config file. Every setting has a built-in default, and you only write down the ones you change.
+Continuum runs without a config file. Every setting has a built-in default, and you only write down the ones you change.
 
-There are two ways to change a setting: the `/settings` panel inside a session, and the `omp config` command in a shell. Both save to one YAML file, `~/.omp/agent/config.yml`. A project can override it with its own `.omp/config.yml`.
+There are two ways to change a setting: the `/settings` panel inside a session, and the `continuum config` command in a shell. Both save to one YAML file, `~/.omp/agent/config.yml`. A project can override it with its own `.omp/config.yml`.
 
 ```sh
-omp config set theme.dark catppuccin-macchiato   # change a value
-omp config get theme.dark                        # read the value in effect
-omp config reset theme.dark                      # go back to the default
+continuum config set theme.dark catppuccin-macchiato   # change a value
+continuum config get theme.dark                        # read the value in effect
+continuum config reset theme.dark                      # go back to the default
 ```
 
 ## Change a setting in a session
@@ -21,22 +21,22 @@ Run `/settings`. The panel groups settings into ten tabs: **Appearance**, **Mode
 
 A change applies to the running session right away and is saved to your global config. Each tab shows how many values you have changed, and a changed row shows its default.
 
-The panel does not list every setting. Lists and numbers without preset choices are edited with `omp config` or directly in the YAML file.
+The panel does not list every setting. Lists and numbers without preset choices are edited with `continuum config` or directly in the YAML file.
 
 ## Change a setting from the shell
 
-Run `omp config` in the directory whose project settings you want included.
+Run `continuum config` in the directory whose project settings you want included.
 
 | Command | What it does |
 |---|---|
-| `omp config list` | Prints every setting with its value in effect and its type or allowed values. |
-| `omp config list --scope global` | Prints only what your global file sets. Use `--scope project` for the project file. |
-| `omp config get <key>` | Prints one value in effect. |
-| `omp config set <key> <value>` | Saves a value to your global config. |
-| `omp config reset <key>` | Removes the key from your global config, so the default or another layer applies. |
-| `omp config path` | Prints the directory that holds `config.yml`. |
+| `continuum config list` | Prints every setting with its value in effect and its type or allowed values. |
+| `continuum config list --scope global` | Prints only what your global file sets. Use `--scope project` for the project file. |
+| `continuum config get <key>` | Prints one value in effect. |
+| `continuum config set <key> <value>` | Saves a value to your global config. |
+| `continuum config reset <key>` | Removes the key from your global config, so the default or another layer applies. |
+| `continuum config path` | Prints the directory that holds `config.yml`. |
 
-Add `--json` to `list`, `get`, `set`, or `reset` for machine-readable output. `omp config` with no action is the same as `omp config list`.
+Add `--json` to `list`, `get`, `set`, or `reset` for machine-readable output. `continuum config` with no action is the same as `continuum config list`.
 
 Keys are full dotted paths: `theme.dark`, not `theme`. Values are parsed by the setting's type:
 
@@ -44,22 +44,22 @@ Keys are full dotted paths: `theme.dark`, not `theme`. Values are parsed by the 
 |---|---|
 | On/off | `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0` |
 | Number | A plain number |
-| Choice | One of the values `omp config list` shows for the key |
-| List | A JSON array, such as `omp config set disabledProviders '["ollama"]'` |
-| Map | A JSON object, such as `omp config set tools.approval '{"bash":"prompt"}'` |
+| Choice | One of the values `continuum config list` shows for the key |
+| List | A JSON array, such as `continuum config set disabledProviders '["ollama"]'` |
+| Map | A JSON object, such as `continuum config set tools.approval '{"bash":"prompt"}'` |
 | Text | The rest of the line |
 
 `set` and `reset` always write the global file. When a project file, an overlay, or an environment variable still supplies the value in effect, `set` tells you which one.
 
-> **Note:** `omp config list` masks saved credentials. `omp config get` prints the one value you asked for unmasked.
+> **Note:** `continuum config list` masks saved credentials. `continuum config get` prints the one value you asked for unmasked.
 
 ## Where settings live
 
 | Scope | Location | Written by |
 |---|---|---|
-| Global | `~/.omp/agent/config.yml` | `/settings`, `omp config set`, `omp config reset`, or your editor |
-| Profile | `~/.omp/profiles/<name>/agent/config.yml` | The same commands, run under `omp --profile <name>` |
-| Project | `.omp/config.yml` in the directory you start omp from | Your editor |
+| Global | `~/.omp/agent/config.yml` | `/settings`, `continuum config set`, `continuum config reset`, or your editor |
+| Profile | `~/.omp/profiles/<name>/agent/config.yml` | The same commands, run under `continuum --profile <name>` |
+| Project | `.omp/config.yml` in the directory you start Continuum from | Your editor |
 | One run | Any YAML file passed with `--config <file>` | Never saved |
 | One run | Command-line flags such as `--approval-mode` and `--motion` | Never saved |
 
@@ -68,13 +68,13 @@ The files are plain YAML. A dotted key becomes nested mappings:
 ```yaml
 # ~/.omp/agent/config.yml
 theme:
-  dark: titanium
+  dark: continuum
 tools:
   approvalMode: write
 defaultThinkingLevel: medium
 ```
 
-A profile is a separate setup with its own settings, sign-ins, and sessions. It replaces the global scope; it does not inherit from it. Put the flag before the command to inspect one: `omp --profile work config list`.
+A profile is a separate setup with its own settings, sign-ins, and sessions. It replaces the global scope; it does not inherit from it. Put the flag before the command to inspect one: `continuum --profile work config list`.
 
 ## Which value wins
 
@@ -106,7 +106,7 @@ Inside the repository, `tools.approvalMode` is still `write`, bash asks first, a
 
 ## Settings most people change
 
-Defaults below are the built-in values. `omp config get <key>` shows what is in effect for you.
+Defaults below are the built-in values. `continuum config get <key>` shows what is in effect for you.
 
 ### Models and thinking
 
@@ -140,14 +140,14 @@ Defaults below are the built-in values. `omp config get <key>` shows what is in 
 | `autoResume` | `false` | Reopens the most recent session in the current directory at startup. |
 | `plan.defaultOnStartup` | `false` | Starts every session in plan mode. |
 | `startup.quiet` | `false` | Skips the welcome screen and startup messages. |
-| `update.auto` | `false` | Installs updates in the background at startup. |
+| `update.auto` | `false` | Installs updates in the background at startup. Source checkouts are never self-updated. |
 
 ### Appearance
 
 | Setting | Default | What it does |
 |---|---|---|
-| `theme.dark` | `titanium` | Theme used on a dark terminal background. |
-| `theme.light` | `light` | Theme used on a light terminal background. |
+| `theme.dark` | `continuum` | Theme used on a dark terminal background. |
+| `theme.light` | `continuum-light` | Theme used on a light terminal background. |
 | `symbolPreset` | `unicode` | Icon set: `unicode`, `nerd`, or `ascii`. |
 | `statusLine.preset` | `default` | Status line layout. See [Themes & status line](/docs/themes). |
 | `tui.screen` | `inline` | `inline` draws below your shell prompt; `fullscreen` takes over the terminal. |
@@ -160,8 +160,8 @@ Defaults below are the built-in values. `omp config get <key>` shows what is in 
 | Setting | Default | What it does |
 |---|---|---|
 | `compaction.enabled` | `true` | Compacts the conversation automatically when it gets large. See [Context & compaction](/docs/context). |
-| `compaction.thresholdPercent` | `-1` | Percent of the context window that triggers compaction. `-1` lets omp decide. |
-| `memory.backend` | `off` | Where omp keeps memory across sessions. See [Memory](/docs/memory). |
+| `compaction.thresholdPercent` | `-1` | Percent of the context window that triggers compaction. `-1` lets Continuum decide. |
+| `memory.backend` | `off` | Where Continuum keeps memory across sessions. See [Memory](/docs/memory). |
 | `contextFiles.extra` | `[]` | Extra instruction file names to load, such as `AGENTS.local.md`. See [Context files](/docs/context-files). |
 
 ### Tools and agents
@@ -170,7 +170,7 @@ Defaults below are the built-in values. `omp config get <key>` shows what is in 
 |---|---|---|
 | `edit.mode` | `hashline` | Which edit tool variant the model gets. |
 | `lsp.enabled` | `true` | Language servers: diagnostics after writes and the `lsp` tool. |
-| `lsp.formatOnWrite` | `false` | Formats files after omp writes them. |
+| `lsp.formatOnWrite` | `false` | Formats files after Continuum writes them. |
 | `web_search.enabled` | `true` | The web search tool. |
 | `github.enabled` | `false` | The GitHub tool. |
 | `computer.enabled` | `false` | Desktop control. See [Desktop control](/docs/computer). |
@@ -181,14 +181,14 @@ Defaults below are the built-in values. `omp config get <key>` shows what is in 
 The tables above are a small part of the list. To find the rest:
 
 - Search in `/settings`. Each row has a description.
-- Run `omp config list` and filter it: `omp config list | grep -i compaction`.
-- Run `omp config list --json` when you want every key with its type and description.
+- Run `continuum config list` and filter it: `continuum config list | grep -i compaction`.
+- Run `continuum config list --json` when you want every key with its type and description.
 
 Feature pages document their own settings next to the behavior they control. Keyboard shortcuts are not settings; see [Keybindings](/docs/keybindings).
 
 ## Use different settings in one project
 
-Create `.omp/config.yml` in the directory where you start omp:
+Create `.omp/config.yml` in the directory where you start Continuum:
 
 ```yaml
 # <repo>/.omp/config.yml
@@ -202,7 +202,7 @@ compaction:
   thresholdPercent: 80
 ```
 
-omp reads project settings only from the directory you start it in. It does not search parent directories.
+Continuum reads project settings only from the directory you start it in. It does not search parent directories.
 
 Keep credentials out of a committed project file. Use a sign-in, an environment variable, or an untracked overlay instead.
 
@@ -221,34 +221,34 @@ disabledProviders:
 Pass a YAML file with `--config`. It applies to that run and is never saved.
 
 ```sh
-omp --config ./ci.yml "diagnose this failure"
-omp --config ./base.yml --config ./experiment.yml
+continuum --config ./ci.yml "diagnose this failure"
+continuum --config ./base.yml --config ./experiment.yml
 ```
 
-Later files win over earlier ones. An overlay must exist and must be a YAML mapping, or omp stops at startup. Scripts can set `PI_CONFIG_FILES` to a path list instead; those files load before any `--config` file.
+Later files win over earlier ones. An overlay must exist and must be a YAML mapping, or Continuum stops at startup. Scripts can set `PI_CONFIG_FILES` to a path list instead; those files load before any `--config` file.
 
 ## When edits take effect
 
-A running interactive session watches your global file, the project file, and any overlays. Edits made in an editor or by `omp config set` in another terminal reach the session after a short delay. If an edited file is not valid, omp keeps the last good values for that file and logs a warning.
+A running interactive session watches your global file, the project file, and any overlays. Edits made in an editor or by `continuum config set` in another terminal reach the session after a short delay. If an edited file is not valid, Continuum keeps the last good values for that file and logs a warning.
 
-Some work happens only at startup, such as loading extensions. Restart omp when a change to one of those settings appears to do nothing.
+Some work happens only at startup, such as loading extensions. Restart Continuum when a change to one of those settings appears to do nothing.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| A project value does not apply. | Start omp in the directory that contains `.omp/config.yml`. Then run `omp config get <key>` there to see the value in effect. |
-| `omp config set` printed **Project settings override this value here; edit or remove it there for the saved value to apply.** | The project file sets the same key. Edit `.omp/config.yml`. |
-| `omp config set` says an environment variable overrides the value. | Unset the variable it names, or accept that it wins for this shell. |
+| A project value does not apply. | Start Continuum in the directory that contains `.omp/config.yml`. Then run `continuum config get <key>` there to see the value in effect. |
+| `continuum config set` printed **Project settings override this value here; edit or remove it there for the saved value to apply.** | The project file sets the same key. Edit `.omp/config.yml`. |
+| `continuum config set` says an environment variable overrides the value. | Unset the variable it names, or accept that it wins for this shell. |
 | A list from your global config disappeared in a project. | The project list replaced it. Repeat the entries you still want in the project file. |
-| `Unknown setting: <key>` | Run `omp config list` and copy the full dotted key. |
+| `Unknown setting: <key>` | Run `continuum config list` and copy the full dotted key. |
 | A value is rejected. | Use one of the values shown for the key. Lists and maps must be valid JSON on the command line. |
-| omp stops at startup and reports a file ending in `.broken-` and a number. | Your `config.yml` was not valid YAML. omp moved it aside. Fix the copy and move it back to `config.yml`. |
-| `omp config set` changed the wrong setup. | It writes the active profile. Run `omp config path` to see which directory that is. |
+| Continuum stops at startup and reports a file ending in `.broken-` and a number. | Your `config.yml` was not valid YAML. Continuum moved it aside. Fix the copy and move it back to `config.yml`. |
+| `continuum config set` changed the wrong setup. | It writes the active profile. Run `continuum config path` to see which directory that is. |
 
 ## Related
 
-- [Ways to extend omp](/docs/extend): when a setting is not enough and you need instructions, skills, or plugins
+- [Ways to extend Continuum](/docs/extend): when a setting is not enough and you need instructions, skills, or plugins
 - [Models & roles](/docs/roles): choose the model behind each role
 - [Tool approvals](/docs/approvals): decide what runs without asking
 - [Environment variables](/docs/env): variables that override or relocate settings

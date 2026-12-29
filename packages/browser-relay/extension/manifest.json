@@ -1,10 +1,10 @@
 {
 	"manifest_version": 3,
-	"name": "omp",
+	"name": "Continuum",
 	"version": "0.2.0",
-	"description": "omp in Chrome: a side panel for omp sessions that drive your real tabs through the local omp relay.",
-	"author": "Stencil Labs, Inc.",
-	"homepage_url": "https://omp.sh",
+	"description": "Continuum in Chrome: a side panel for Continuum sessions that drive your real tabs through the local Continuum relay.",
+	"author": "swcstudiospace",
+	"homepage_url": "https://github.com/swcstudiospace/continuum",
 	"minimum_chrome_version": "120",
 	"permissions": [
 		"debugger",
@@ -29,7 +29,7 @@
 		"default_path": "panel.html"
 	},
 	"action": {
-		"default_title": "omp",
+		"default_title": "Continuum",
 		"default_icon": {
 			"16": "icons/omp-16.png",
 			"32": "icons/omp-32.png",
@@ -45,7 +45,7 @@
 	},
 	"commands": {
 		"toggle-side-panel": {
-			"description": "Open omp",
+			"description": "Open Continuum",
 			"suggested_key": {
 				"default": "Ctrl+E",
 				"mac": "Command+E"

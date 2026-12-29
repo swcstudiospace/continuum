@@ -1,12 +1,14 @@
+<p align="center"><img src="../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # omp-rpc
 
-Typed Python bindings for the `omp --mode rpc` protocol used by the coding agent.
+Typed Python bindings for the `continuum --mode rpc` protocol used by the coding agent.
 
 This package wraps the newline-delimited JSON RPC transport exposed by the CLI and
 provides:
 
 - typed command methods for the stable RPC surface
-- typed startup options for common `omp --mode rpc` flags such as thinking level,
+- typed startup options for common `continuum --mode rpc` flags such as thinking level,
   tool selection, prompt appends, provider session IDs, and headless session toggles
 - typed protocol models for state, bash results, compaction, and session stats
 - automatic protocol v2 negotiation, lossless chunk reassembly, and stable message pagination
@@ -109,7 +111,7 @@ phases, and `get_state().todo_phases` returns the typed current todo state.
 By default the client runs:
 
 ```bash
-omp --mode rpc
+continuum --mode rpc
 ```
 
 You can also point it at a custom command, which is useful inside this repo while
@@ -274,7 +276,7 @@ off) raise `RpcCommandError`.
 
 ## History, Commands, and Thinking Levels
 
-- `get_entries(since=None)` returns `SessionEntries`: OMP-native `SessionEntry`
+- `get_entries(since=None)` returns `SessionEntries`: native `SessionEntry`
   objects (raw dicts) in append order plus `leaf_id`. With `since`, only entries
   strictly after that entry id; an unknown id raises `RpcCommandError` with
   `code == "unknown_since"`.
@@ -465,7 +467,7 @@ if request.method == "ask":
 
 Servers without the command raise `RpcCommandError` from `set_ask_dialog`, so keep handling `select` as the fallback for extension `ui.askDialog` calls. This setting does not affect the `ask` tool.
 
-The `ask` tool sends one `form` request carrying the model's HTML form (`request.html`), without an enable command. RPC clients must handle this request; the tool no longer walks its fields through separate prompts. Answer with the submitted values by control `name`, as an HTML form would submit them (a checkbox group gives a list); omp checks them against the form:
+The `ask` tool sends one `form` request carrying the model's HTML form (`request.html`), without an enable command. RPC clients must handle this request; the tool no longer walks its fields through separate prompts. Answer with the submitted values by control `name`, as an HTML form would submit them (a checkbox group gives a list); Continuum checks them against the form:
 
 ```python
 if request.method == "form":
@@ -546,3 +548,7 @@ full = assistant_text_with_thinking(message)
 
 The canonical wire protocol still lives in the repo at
 [`docs/rpc.md`](../../../docs/rpc.md).
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

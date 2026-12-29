@@ -304,7 +304,7 @@ export class GoogleTokenEndpoint {
 		if (response.ok) return;
 		const { code, description } = await readErrorCode(response);
 		throw new AIError.OAuthError(
-			`Google did not revoke the sign-in (${response.status} ${description ?? code ?? ""}); remove omp at https://myaccount.google.com/connections`,
+			`Google did not revoke the sign-in (${response.status} ${description ?? code ?? ""}); remove its access at https://myaccount.google.com/connections`,
 			{ kind: "http", provider: PROVIDER, status: response.status, code },
 		);
 	}

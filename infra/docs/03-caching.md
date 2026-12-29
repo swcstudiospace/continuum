@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # 03 — Caching
 
 vmon sandboxes share no filesystem: every job forks the same `omp-ci` snapshot and its writes die with it. CI caches therefore come from three places: the `omp-ci` template, the vmon node's Actions cache, and the vmon node's Bazel cache. There is no cache infrastructure of this repo's own.

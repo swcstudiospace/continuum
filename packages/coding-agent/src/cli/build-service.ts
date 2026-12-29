@@ -19,7 +19,7 @@
 import * as fs from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { $env, APP_NAME, isEnoent, isRecord, ptree, VERSION } from "@oh-my-pi/pi-utils";
+import { $env, CLI_NAME, isEnoent, isRecord, ptree, VERSION } from "@oh-my-pi/pi-utils";
 import {
 	isTimeoutError,
 	isUnsupportedProxyError,
@@ -80,7 +80,7 @@ export interface BuildProduct {
 /** omp's standalone binary, named like its GitHub release asset: `omp-darwin-arm64`, `omp-windows-x64.exe`. */
 export const OMP_BUILD: BuildProduct = {
 	id: "omp",
-	fileName: host => `${APP_NAME}-${host.asset}${host.windows ? ".exe" : ""}`,
+	fileName: host => `omp-${host.asset}${host.windows ? ".exe" : ""}`,
 	trustedKeys: STENCIL_RELEASE_KEYS,
 };
 
@@ -281,7 +281,7 @@ export async function fetchBuild(selector: BuildSelector, options: FetchBuildOpt
 	let body: unknown;
 	try {
 		response = await (options.fetchImpl ?? fetch)(url, {
-			headers: { Accept: "application/json", "User-Agent": `${APP_NAME}/${VERSION}` },
+			headers: { Accept: "application/json", "User-Agent": `omp/${VERSION}` },
 			signal: withTimeoutSignal(timeoutMs),
 		});
 		try {
@@ -295,7 +295,7 @@ export async function fetchBuild(selector: BuildSelector, options: FetchBuildOpt
 	}
 
 	if (response.status === 404 && isRecord(body) && body.error === "no_build") {
-		const hint = product === OMP_BUILD && channel === "canary" ? ` Try \`${APP_NAME} update --stable\`.` : "";
+		const hint = product === OMP_BUILD && channel === "canary" ? ` Try \`${CLI_NAME} update --stable\`.` : "";
 		throw new Error(`No ${what} is published on ${origin} yet.${hint}`);
 	}
 	if (!response.ok) throw new Error(`${origin} answered ${response.status} ${response.statusText} for the ${what}`);

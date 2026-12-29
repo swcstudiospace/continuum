@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # context_notes
 
 > Read or replace the current branch's persistent experimental context notebook.

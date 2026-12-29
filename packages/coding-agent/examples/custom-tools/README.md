@@ -1,6 +1,8 @@
+<p align="center"><img src="../../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Custom Tools Examples
 
-Example custom tools for omp-coding-agent.
+Example custom tools for Continuum.
 
 ## Examples
 
@@ -13,7 +15,7 @@ registers one tool named `hello` that takes a name and returns a greeting.
 
 ## Usage
 
-omp discovers custom tools in two places: `.omp/tools/` in the current project
+Continuum discovers custom tools in two places: `.omp/tools/` in the current project
 and `~/.omp/agent/tools/` in your home directory. Both locations pick up `.ts`
 and `.js` modules, plus any immediate subdirectory that contains an `index.ts`.
 
@@ -23,7 +25,7 @@ From this directory, install the example into one project:
 mkdir -p /path/to/your-project/.omp/tools
 cp -r hello /path/to/your-project/.omp/tools/
 cd /path/to/your-project
-omp --tools hello
+continuum --tools hello
 ```
 
 Or install it for every project (default profile):
@@ -43,7 +45,7 @@ the session's tools to just `hello`, which keeps the demo focused but drops
 built-ins such as `read` and `bash`; list them too (`--tools read,bash,hello`)
 to keep them.
 
-Then in omp:
+Then in Continuum:
 
 ```
 > greet Ada with the hello tool

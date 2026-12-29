@@ -106,6 +106,7 @@ stdenvNoCC.mkDerivation {
     description = "Terminal-based coding agent with multi-model support";
     homepage = "https://omp.sh";
     changelog = "https://github.com/can1357/oh-my-pi/releases/tag/${release.tag}";
+    # MIT: this installs upstream Oh My Pi's prebuilt binary, not a Continuum build.
     license = lib.licenses.mit;
     mainProgram = "omp";
     platforms = [

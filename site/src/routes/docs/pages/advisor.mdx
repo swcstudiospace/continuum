@@ -31,7 +31,7 @@ advisor:
   enabled: true
 ```
 
-If you leave the `advisor` role unassigned, omp uses your `slow` role, then its built-in list of strong models. The advisor thinks at `medium` unless the model selector names another level.
+If you leave the `advisor` role unassigned, Continuum uses your `slow` role, then its built-in list of strong models. The advisor thinks at `medium` unless the model selector names another level.
 
 ## Read the advisor's notes
 
@@ -67,7 +67,7 @@ A bare `/advisor` is a toggle, not a status command. None of these change your s
 For a single headless run, pass `--advisor`:
 
 ```sh
-omp -p --advisor "Audit this migration plan and report the safest rollout."
+continuum -p --advisor "Audit this migration plan and report the safest rollout."
 ```
 
 The run waits for the advisor's final review before it exits, so it can finish later than a plain `-p` run. See [Headless & CI](/docs/headless).
@@ -107,7 +107,7 @@ Especially watch for:
 - Claims of success that no test or command output supports.
 ```
 
-omp loads every `WATCHDOG.md` it finds in these places:
+Continuum loads every `WATCHDOG.md` it finds in these places:
 
 | Location | Scope |
 |---|---|
@@ -150,7 +150,7 @@ Subagents run without an advisor unless you opt one in. Open `/agents`, press `E
 ## Cost and privacy
 
 - **Cost.** The advisor makes its own model requests and is billed separately. `/advisor status` shows what it has spent. Several advisors multiply that.
-- **What it sees.** Your prompts, the main agent's output and reasoning, tool calls and their results, your project's context files, and any file it opens. All of that goes to the advisor model's provider, after omp masks the secrets it knows about. If the advisor uses a different vendor than your main model, your code now reaches two vendors.
+- **What it sees.** Your prompts, the main agent's output and reasoning, tool calls and their results, your project's context files, and any file it opens. All of that goes to the advisor model's provider, after Continuum masks the secrets it knows about. If the advisor uses a different vendor than your main model, your code now reaches two vendors.
 - **What is kept.** Advisor transcripts are saved with the session. They appear in the Agent Hub as read-only rows.
 
 See [What leaves your machine](/docs/privacy).

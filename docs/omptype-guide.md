@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # omptype Guide (schema authoring in this repo)
 
 Internal schemas use **`@oh-my-pi/omptype`** — an ArkType-compatible validator

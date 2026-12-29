@@ -5,6 +5,7 @@
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
 import { updateHelp as commandHelp } from "../cli/command-help";
+import { RELEASES_PUBLISHED } from "../cli/managed-install";
 import * as pluginCli from "../cli/plugin-cli";
 import * as updateCli from "../cli/update-cli";
 import { CliUsageError } from "../cli/usage-error";
@@ -20,7 +21,7 @@ export default class Update extends Command {
 		stable: Flags.boolean({ description: "Switch back to the stable channel", default: false }),
 	};
 
-	static examples = ["omp update", "omp update --check", "omp update --canary"];
+	static examples = ["continuum update", "continuum update --check", "continuum update --canary"];
 
 	async run(): Promise<void> {
 		const { flags } = await this.parse(Update);
@@ -28,6 +29,9 @@ export default class Update extends Command {
 		if (flags.canary && flags.stable) throw new CliUsageError("--canary and --stable are mutually exclusive");
 		if (flags.plugins) {
 			await pluginCli.runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
+		} else if (!RELEASES_PUBLISHED || updateCli.isSourceCheckout()) {
+			// Without Continuum releases, the updater would install upstream Oh My Pi over this one.
+			console.log("Update Continuum from its source checkout: git pull && bun setup");
 		} else {
 			try {
 				await updateCli.runUpdateCommand({

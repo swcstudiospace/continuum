@@ -1,29 +1,29 @@
 ---
-group: Using omp
+group: Using Continuum
 slug: voice
 title: Voice
-lede: Hold a spoken conversation with omp, dictate prompts instead of typing them, and have replies read aloud.
+lede: Hold a spoken conversation with Continuum, dictate prompts instead of typing them, and have replies read aloud.
 ---
 
-omp has three voice features. They are independent: turn on the ones you want.
+Continuum has three voice features. They are independent: turn on the ones you want.
 
 | You want to | Use | What it needs |
 | --- | --- | --- |
-| Talk with omp hands-free | Live voice, `/live` | A ChatGPT sign-in, or your own realtime voice server |
-| Speak a prompt instead of typing it | Dictation | `stt.enabled`, and a speech model that omp downloads once |
-| Hear omp's replies | Speech output | `speech.enabled`, and a small voice model that omp downloads once |
+| Talk with Continuum hands-free | Live voice, `/live` | A ChatGPT sign-in, or your own realtime voice server |
+| Speak a prompt instead of typing it | Dictation | `stt.enabled`, and a speech model that Continuum downloads once |
+| Hear Continuum's replies | Speech output | `speech.enabled`, and a small voice model that Continuum downloads once |
 
 Dictation and speech output run on your machine by default. Live voice sends your audio to the voice service.
 
-## Talk to omp live
+## Talk to Continuum live
 
-Type `/live` or press `Ctrl+L`. The composer is replaced by a call panel and omp starts listening.
+Type `/live` or press `Ctrl+L`. The composer is replaced by a call panel and Continuum starts listening.
 
 ```text
 /live
 ```
 
-Say what you want, the same way you would type it. A realtime voice model listens and answers out loud. When your request needs real work in the project, it hands the request to your normal omp session, with the same model, tools, and approvals, and then tells you the result. While a call is active, omp writes its answers as plain sentences that are easy to say, not as tables or code.
+Say what you want, the same way you would type it. A realtime voice model listens and answers out loud. When your request needs real work in the project, it hands the request to your normal Continuum session, with the same model, tools, and approvals, and then tells you the result. While a call is active, Continuum writes its answers as plain sentences that are easy to say, not as tables or code.
 
 | Key | During a call |
 | --- | --- |
@@ -43,11 +43,11 @@ Press `M` during a call, or click the model's name in Tern, and pick one:
 | GPT-Live 1.1 | ChatGPT or Stencil | Speaks and listens at once |
 | Grok Voice 3.0 | Stencil | Takes turns. Uses this machine's microphone and speaker only. |
 
-The call reconnects and keeps the conversation so far. Your choice lasts until you close omp. To keep it, set it in the config:
+The call reconnects and keeps the conversation so far. Your choice lasts until you close Continuum. To keep it, set it in the config:
 
 ```sh
-omp config set live.provider stencil
-omp config set live.model xai/grok-voice-3.0
+continuum config set live.provider stencil
+continuum config set live.model xai/grok-voice-3.0
 ```
 
 This changes only who you talk to. The work still runs on your session's model.
@@ -57,7 +57,7 @@ This changes only who you talk to. The work still runs on your session's model.
 Leave `live.voice` unset to use the voice selected in your ChatGPT account. To choose a different voice, set its name or ID. Codex also accepts additional Live voices such as `haetsal` and `hanul` even when the account's voice picker omits them.
 
 ```sh
-omp config set live.voice maple
+continuum config set live.voice maple
 ```
 
 ### Use your own voice server
@@ -78,17 +78,17 @@ live:
 Dictation turns speech into text in the composer. Turn it on once:
 
 ```sh
-omp config set stt.enabled true
+continuum config set stt.enabled true
 ```
 
-Then hold `Space` in the composer. A microphone replaces the cursor while omp records. Release the key, and omp transcribes what you said into the draft. Edit it and press `Enter` as usual.
+Then hold `Space` in the composer. A microphone replaces the cursor while Continuum records. Release the key, and Continuum transcribes what you said into the draft. Edit it and press `Enter` as usual.
 
-A single tap of `Space` still types a space. omp recognizes a hold by the steady repeat of a held key, so your terminal must send key repeats.
+A single tap of `Space` still types a space. Continuum recognizes a hold by the steady repeat of a held key, so your terminal must send key repeats.
 
 The first recording downloads the speech model. To choose a model and download it ahead of time, run:
 
 ```sh
-omp setup speech
+continuum setup speech
 ```
 
 In [Tern](/docs/tern), the composer also has a microphone button, so you can dictate with a click.
@@ -124,7 +124,7 @@ modelRoles:
 
 Local models keep your audio on your machine. Dictation also works with xAI speech-to-text models such as `xai-oauth/grok-voice-transcribe-2.0`, which send the recording to xAI.
 
-Run `omp models --kind stt` to list the dictation models you can use.
+Run `continuum models --kind stt` to list the dictation models you can use.
 
 ### Change the dictation key
 
@@ -137,7 +137,7 @@ app.stt.toggle: Ctrl+Shift+S
 
 ## Hear replies
 
-Turn on `speech.enabled` and omp reads its replies aloud while they stream.
+Turn on `speech.enabled` and Continuum reads its replies aloud while they stream.
 
 ```yaml
 speech:
@@ -161,23 +161,23 @@ Speech output pauses during a live call.
 
 ## Speak text from the shell
 
-`omp say` speaks text with the local voice, or writes it to a WAV file.
+`continuum say` speaks text with the local voice, or writes it to a WAV file.
 
 ```sh
-omp say "hello world"
-omp say --file notes.md --voice edwin --speed 1.2
-omp say "hello world" --out /tmp/hello.wav
+continuum say "hello world"
+continuum say --file notes.md --voice edwin --speed 1.2
+continuum say "hello world" --out /tmp/hello.wav
 ```
 
-## Let omp create audio files
+## Let Continuum create audio files
 
-Turn on `speechgen.enabled` to give omp a tool that writes speech to an audio file. Ask for it in plain language:
+Turn on `speechgen.enabled` to give Continuum a tool that writes speech to an audio file. Ask for it in plain language:
 
 ```text
 Read the release notes in CHANGELOG.md and save a one-minute spoken summary to summary.wav.
 ```
 
-The tool uses the `speech` role. By default that is the local voice, which writes WAV files. Cloud speech models can also write MP3. `tts.localVoice` and `tts.localSpeed` set the local voice and rate for this tool and for `omp say`.
+The tool uses the `speech` role. By default that is the local voice, which writes WAV files. Cloud speech models can also write MP3. `tts.localVoice` and `tts.localSpeed` set the local voice and rate for this tool and for `continuum say`.
 
 ## Settings
 
@@ -189,9 +189,9 @@ The tool uses the `speech` role. By default that is the local voice, which write
 | `stt.enabled` | `false` | Turns dictation on. |
 | `stt.submitTrigger` | `never` | When dictation sends the prompt. |
 | `stt.language` | `en` | Language to transcribe. |
-| `speechgen.enabled` | `false` | Lets omp write speech to audio files. |
-| `tts.localVoice` | `harper` | Local voice for audio files and `omp say`. |
-| `tts.localSpeed` | `1` | Speaking rate for audio files and `omp say`, from `0.8` to `1.3`. |
+| `speechgen.enabled` | `false` | Lets Continuum write speech to audio files. |
+| `tts.localVoice` | `harper` | Local voice for audio files and `continuum say`. |
+| `tts.localSpeed` | `1` | Speaking rate for audio files and `continuum say`, from `0.8` to `1.3`. |
 
 The `speech.*` settings are listed under [Hear replies](#hear-replies).
 
@@ -203,7 +203,7 @@ The `speech.*` settings are listed under [Hear replies](#hear-replies).
 | `app.stt.pushToTalk` | `Space` (hold) | Record while held, transcribe on release |
 | `app.stt.toggle` | unbound | Start or stop a recording |
 
-`Ctrl+L` does not clear the screen in omp.
+`Ctrl+L` does not clear the screen in Continuum.
 
 ## Troubleshooting
 

@@ -284,17 +284,17 @@ it("live zsh completion reflects the registered commands and flags", async () =>
 		"{-r,--resume}",
 		":value:(off minimal low medium high xhigh max persistent auto)",
 		":value:(always-ask always-ask-cached write yolo)",
-		"_omp_cmd_commit",
+		"_continuum_cmd_commit",
 		"'completions:",
-		"_omp_call models",
-		"_omp_call sessions",
-		"command omp __complete $kind",
+		"_continuum_call models",
+		"_continuum_call sessions",
+		"command continuum __complete $kind",
 	]) {
 		expect(stdout).toContain(fragment);
 	}
 	// Hidden/default commands must not surface as completable subcommands.
-	expect(stdout).not.toContain("_omp_cmd_launch");
-	expect(stdout).not.toContain("_omp_cmd___complete");
+	expect(stdout).not.toContain("_continuum_cmd_launch");
+	expect(stdout).not.toContain("_continuum_cmd___complete");
 }, 30_000);
 
 it("live completions expose every launch flag and its dynamic values", async () => {
@@ -315,22 +315,22 @@ it("live completions expose every launch flag and its dynamic values", async () 
 	}
 
 	for (const name of ["fork", "session"]) {
-		expect(bash).toContain(`--${name})\n\t\t\tCOMPREPLY=( $(compgen -W "$(command omp __complete sessions`);
+		expect(bash).toContain(`--${name})\n\t\t\tCOMPREPLY=( $(compgen -W "$(command continuum __complete sessions`);
 		const zshLine = zsh.split("\n").find(line => line.includes(`--${name}[`));
-		expect(zshLine).toContain(":session:_omp_call sessions");
+		expect(zshLine).toContain(":session:_continuum_call sessions");
 		const fishLine = fish.split("\n").find(line => line.includes(`-l ${name} `));
 		expect(fishLine).toContain("-x");
-		expect(fishLine).toContain("command omp __complete sessions");
+		expect(fishLine).toContain("command continuum __complete sessions");
 	}
 
-	expect(bash).toContain("--plugin-dir)\n\t\t\t_omp_path -d; return 0");
+	expect(bash).toContain("--plugin-dir)\n\t\t\t_continuum_path -d; return 0");
 	const zshDir = zsh.split("\n").find(line => line.includes("--plugin-dir["));
 	expect(zshDir).toContain(":dir:_files -/");
 	const fishDir = fish.split("\n").find(line => line.includes("-l plugin-dir "));
 	expect(fishDir).toContain("__fish_complete_directories");
-	expect(bash).toContain("--trusted-extension)\n\t\t\t_omp_path -f absolute; return 0");
+	expect(bash).toContain("--trusted-extension)\n\t\t\t_continuum_path -f absolute; return 0");
 	const zshTrusted = zsh.split("\n").find(line => line.includes("--trusted-extension["));
-	expect(zshTrusted).toContain(":file:_omp_absolute_files");
+	expect(zshTrusted).toContain(":file:_continuum_absolute_files");
 	const fishTrusted = fish.split("\n").find(line => line.includes("-l trusted-extension "));
 	expect(fishTrusted).toContain("-r -f -a");
 	expect(fishTrusted).toContain("__fish_complete_path");

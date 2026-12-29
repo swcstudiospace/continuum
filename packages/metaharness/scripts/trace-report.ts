@@ -121,7 +121,9 @@ async function openModel(modelSpec: string, storage: AuthStorage): Promise<Opene
 	const { provider, model } = resolveBundledModelSpec(modelSpec);
 	const apiKey = await storage.keys.get(provider);
 	if (!apiKey) {
-		throw new Error(`no credentials for provider "${provider}" (run \`omp login\` or set the provider env var)`);
+		throw new Error(
+			`no credentials for provider "${provider}" (run \`continuum login\` or set the provider env var)`,
+		);
 	}
 	return { model, apiKey, spec: modelSpec, usage: { input: 0, output: 0, calls: 0 } };
 }

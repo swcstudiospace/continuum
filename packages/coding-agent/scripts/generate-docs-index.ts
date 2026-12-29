@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { Glob } from "bun";
 import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { stripDocBanner } from "../src/internal-urls/docs-index";
 
 const packageDir = path.resolve(import.meta.dir, "..");
 const docsDir = path.resolve(packageDir, "../../docs");
@@ -21,7 +22,9 @@ export async function buildDocsIndexPayload(): Promise<DocsIndexPayload> {
 	});
 	files.sort();
 
-	const bodies = await Promise.all(files.map(file => Bun.file(path.join(docsDir, file)).text()));
+	const bodies = await Promise.all(
+		files.map(async file => stripDocBanner(await Bun.file(path.join(docsDir, file)).text())),
+	);
 	const bodiesB64 = Buffer.from(gzipSync(Buffer.from(JSON.stringify(bodies)), { level: 9 })).toString("base64");
 	return {
 		files,

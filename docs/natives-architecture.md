@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Natives Architecture
 
 `@oh-my-pi/pi-natives` combines a JavaScript ESM loader with a Rust Node-API addon:

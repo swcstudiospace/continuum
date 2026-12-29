@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-tui
 
 TSP-first terminal UI: one retained tree of [Tern Surface Protocol](../wire/src/tsp.ts) nodes, rendered natively by terminals that speak TSP (Tern) and as rows by an in-process renderer everywhere else.
@@ -52,3 +54,7 @@ const host = await startHost({
 ## Debugging
 
 Set `OMP_TUI_DEBUG` to an IPC endpoint to expose the running surface (tree, frames, input injection) to the repository's `tui` debug tool; see [docs/tui.md](../../docs/tui.md).
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

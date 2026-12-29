@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Native Rust task execution and cancellation (`omp-natives`)
 
 This document describes how `crates/natives` schedules native work and how cancellation flows from JS options (`timeoutMs`, `AbortSignal`) into Rust execution.

@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # ast_grep
 
 > Structural code search over supported source files via native ast-grep.

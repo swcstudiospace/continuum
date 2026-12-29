@@ -27,8 +27,12 @@ describe("generated native npm leaf packages", () => {
 			cpu: [cpu],
 			files: LEAF_FILES,
 			author: "Stencil Labs, Inc.",
-			license: "MIT",
-			repository: { type: "git", url: "git+https://github.com/can1357/oh-my-pi.git", directory: "packages/natives" },
+			license: "AGPL-3.0-only",
+			repository: {
+				type: "git",
+				url: "git+https://github.com/swcstudiospace/continuum.git",
+				directory: "packages/natives",
+			},
 		});
 		expect(manifest.main).toBe(`./${files[0]}`);
 		expect("exports" in manifest).toBe(false);

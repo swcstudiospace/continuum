@@ -21,7 +21,7 @@ const THEMES = [
 	"glacier",
 	"harbor",
 	"ocean-deep",
-	"titanium",
+	"continuum",
 	"tundra",
 ];
 
@@ -78,7 +78,7 @@ describe("settings menu search", () => {
 		term.type("zzz");
 		expect(settingsScreen(term)).toContain("No matches");
 		term.press("enter");
-		expect(cfgThemeDark.get(settings)).toBe("titanium");
+		expect(cfgThemeDark.get(settings)).toBe("continuum");
 		expect(settingsScreen(term)).toContain("zzz");
 	});
 });

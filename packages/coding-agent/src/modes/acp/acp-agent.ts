@@ -1127,8 +1127,8 @@ export class AcpAgent implements Agent {
 			authMethods.push({
 				type: "terminal",
 				id: "terminal",
-				name: "Set up omp in terminal",
-				description: "Launch the omp TUI to add provider keys and select models.",
+				name: "Set up Continuum in terminal",
+				description: "Launch the Continuum TUI to add provider keys and select models.",
 				args: [ACP_TERMINAL_AUTH_FLAG],
 			});
 		}
@@ -1136,7 +1136,7 @@ export class AcpAgent implements Agent {
 			protocolVersion: PROTOCOL_VERSION,
 			agentInfo: {
 				name: "omp",
-				title: "omp",
+				title: "Continuum",
 				version: VERSION,
 			},
 			authMethods,
@@ -2689,7 +2689,7 @@ export class AcpAgent implements Agent {
 			const foreign = path.win32.isAbsolute(cwd) || path.posix.isAbsolute(cwd);
 			throw new Error(
 				foreign
-					? `${cwd} is a folder on your editor's machine, but omp runs on another one (${os.hostname()}). Open the folder there as a remote project in your editor and start omp from that project.`
+					? `${cwd} is a folder on your editor's machine, but Continuum runs on another one (${os.hostname()}). Open the folder there as a remote project in your editor and start Continuum from that project.`
 					: `ACP cwd must be absolute: ${cwd}`,
 			);
 		}

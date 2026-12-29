@@ -286,7 +286,7 @@ export type OverlayCommand =
 	| { omp: "overlay"; op: "pick"; mode: "element" | "region" }
 	/** End a running pick as if the user pressed Esc in the page; the pending `pick` resolves null. */
 	| { omp: "overlay"; op: "cancelPick" }
-	/** Stop reached the session (`delivered`) or not; the overlay shows “Stop didn’t reach omp” on false. */
+	/** Stop reached the session (`delivered`) or not; the overlay shows “Stop didn’t reach Continuum” on false. */
 	| { omp: "overlay"; op: "stopAck"; delivered: boolean };
 
 /** Overlay → worker (`chrome.runtime.sendMessage`); the sender tab identifies the tab. */

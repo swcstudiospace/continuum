@@ -5,7 +5,7 @@ import * as url from "node:url";
 import { removeWithRetries, TempDir } from "@oh-my-pi/pi-utils";
 import {
 	__resetProfileSnapshotForTests,
-	APP_NAME,
+	CLI_NAME,
 	getActiveProfile,
 	getAgentDbPath,
 	getAgentDir,
@@ -98,7 +98,7 @@ describe("global --profile flag", () => {
 		}
 		await runCli(argv);
 		expect(process.exitCode).toBe(0);
-		expect(write.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(`${APP_NAME}/${VERSION}`);
+		expect(write.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(`${CLI_NAME}/${VERSION}`);
 		expect(getActiveProfile()).toBe("work");
 		const agent = path.join(os.homedir(), configDir, "profiles", "work", "agent");
 		expect(getAgentDir()).toBe(agent);
@@ -162,7 +162,7 @@ describe("global --profile flag", () => {
 		);
 		const output = outSpy.mock.calls.map(call => String(call[0] ?? "")).join("\n");
 		expect(output).toContain("Created omp-work");
-		expect(output).not.toContain(`${APP_NAME}/${VERSION}`);
+		expect(output).not.toContain(`${CLI_NAME}/${VERSION}`);
 	});
 
 	it("rejects missing profile values without dispatching", async () => {
@@ -200,7 +200,7 @@ describe("global --profile flag", () => {
 		using root = TempDir.createSync("omp-profile-cli-env-bad-");
 		const [stdout, stderr, exit] = await runProbe(["--version"], '"HANDLED"', { OMP_PROFILE: ".." }, root.path());
 		expect(stdout, stderr).toContain("HANDLED");
-		expect(stderr).toContain("Invalid OMP profile");
+		expect(stderr).toContain("Invalid Continuum profile");
 		expect(exit).toBe(1);
 	}, 30_000);
 });

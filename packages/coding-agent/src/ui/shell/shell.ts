@@ -223,8 +223,8 @@ export class Shell {
 			theme: options.theme,
 			separator: this.transcript.separator,
 			...(options.title ? { title: options.title } : {}),
-			// Tern names every omp surface "omp"; the terminal title is the session's own business.
-			surfaceTitle: "omp",
+			// Tern names every surface after the product; the terminal title is the session's own business.
+			surfaceTitle: "Continuum",
 			...(options.role ? { role: options.role } : {}),
 			...(options.version ? { version: options.version } : {}),
 			// `/live` can hand its microphone and speaker to a remote Tern viewer (`src/live/remote-audio.ts`).

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Non-compaction auto-retry policy
 
 This document describes the standard API-error retry path coordinated by `AgentSession` and implemented by `TurnRecovery`.
@@ -135,7 +137,7 @@ Delay override inputs can come from parsed retry headers (`retry-after-ms`, `ret
 
 If the delay exceeds `retry.maxDelayMs` and no switch succeeds, retry normally fails immediately. `retry.waitForUsageReset: true` permits a longer usage-limit wait only when timing is authoritative (parsed provider reset timing or a complete usage-report future reset), not a guessed exhaustion backoff. Long waits remain abortable and are chunked to avoid timer overflow; they also hold unattended/subagent runs.
 
-Usage-limit waits run to a wall-clock deadline, so time the machine spends asleep counts toward the reset; ordinary backoff stays monotonic. They end early when an account signed in during the wait, in this or another omp process, can serve the request.
+Usage-limit waits run to a wall-clock deadline, so time the machine spends asleep counts toward the reset; ordinary backoff stays monotonic. They end early when an account signed in during the wait, in this or another Continuum process, can serve the request.
 
 ## Abort mechanics
 

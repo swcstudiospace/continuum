@@ -1,5 +1,5 @@
 /** The 44px header: mark, session switcher, New chat and the More menu. */
-import { OmpMark } from "@oh-my-pi/collab-web/src/components/shell/OmpMark";
+import { ContinuumMark } from "@oh-my-pi/collab-web/src/components/shell/ContinuumMark";
 import { formatCompactAge } from "@oh-my-pi/pi-utils/format";
 import { Check, ChevronDown, Ellipsis, FolderPlus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -154,10 +154,10 @@ function SessionSwitcher(props: {
 				}
 			}}
 		>
-			<div className="pn-switcher-caption">Running omp</div>
+			<div className="pn-switcher-caption">Running Continuum</div>
 			{hosts.length === 0 && (
 				<div className="pn-switcher-empty">
-					No omp is sharing a session. Run <code>/collab</code> in a terminal session to attach to it here.
+					No Continuum session is being shared. Run <code>/collab</code> in a terminal session to attach to it here.
 				</div>
 			)}
 			{hosts.map(row => (
@@ -273,7 +273,7 @@ export function Header(props: HeaderProps): ReactNode {
 	const [more, setMore] = useState(false);
 	return (
 		<header className="pn-header">
-			<OmpMark size={18} />
+			<ContinuumMark size={28} />
 			<span className="pn-pop-anchor pn-header-switch">
 				<button
 					type="button"

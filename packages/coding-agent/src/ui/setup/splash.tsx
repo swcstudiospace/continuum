@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * The startup splash: the Continuum lockup over a starfield, "Press ⏎ to begin".
+ * The startup splash: the Continuum lockup over flowing currents, "Press ⏎ to begin".
  * The setup wizard opens on it; first launches show it alone before the
  * app. Natively it is the lockup and the hint; the terminal draws the
  * animated backdrop (`../styles/setup/splash.ts`).

@@ -20,7 +20,6 @@ import type { MdxMeta } from "./components/docs/MdxPage";
 import { flatPages } from "./components/docs/nav";
 import { Seo, type SeoProps } from "./components/Seo";
 import {
-	DOCS_INDEX_TITLE,
 	HOME_DESCRIPTION,
 	HOME_OG_DESCRIPTION,
 	HOME_TITLE,
@@ -28,6 +27,7 @@ import {
 	NOT_FOUND_TITLE,
 	SITE,
 	canonicalFor,
+	docsTitle,
 	firstParagraph,
 	stripInlineSeo,
 	truncateDescription,
@@ -92,7 +92,7 @@ export function routeSeoFor(url: string, html = ""): SeoProps {
 		const meta = metaBySlug.get(slug);
 		if (meta) {
 			return {
-				title: slug === "" ? DOCS_INDEX_TITLE : `${meta.title} — omp docs`,
+				title: docsTitle(slug, meta.title),
 				description: truncateDescription(meta.description ?? firstParagraph(html) ?? meta.lede ?? "") || undefined,
 				path: slug === "" ? "/docs" : `/docs/${slug}`,
 			};
@@ -101,7 +101,7 @@ export function routeSeoFor(url: string, html = ""): SeoProps {
 	return notFoundSeo();
 }
 
-/** Absolute sitemap URLs, no trailing slash (home keeps `https://omp.sh/`). */
+/** Absolute sitemap URLs, no trailing slash (home keeps its trailing slash). */
 export function sitemapUrls(): string[] {
 	return siteRoutes().map(route => canonicalFor(route));
 }
@@ -112,7 +112,7 @@ export { SITE };
 export async function renderRoute(url: string): Promise<{ html: string; head: string }> {
 	const { prelude } = await prerender(
 		<StrictMode>
-			<StaticRouter location={url}>
+			<StaticRouter basename={import.meta.env.BASE_URL} location={import.meta.env.BASE_URL + url.slice(1)}>
 				<App />
 			</StaticRouter>
 		</StrictMode>,

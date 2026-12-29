@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # ask
 
 > Asks the interactive user to fill in one HTML form and returns the submitted form data.

@@ -5,6 +5,7 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkMdxFrontmatter from "remark-mdx-frontmatter";
 import { defineConfig } from "vite";
+import { SITE } from "./src/seo.ts";
 
 /** A HAST node, as far as `headingIds` reads it. */
 type HastNode = {
@@ -39,7 +40,9 @@ function headingIds() {
 }
 
 export default defineConfig({
+	base: `${new URL(SITE).pathname}/`,
 	plugins: [
+		{ name: "site-url", transformIndexHtml: html => html.replaceAll("%SITE%", SITE) },
 		{
 			enforce: "pre",
 			...mdx({

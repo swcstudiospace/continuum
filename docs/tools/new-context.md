@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # new_context
 
 > Request a fresh experimental context window while preserving the current notebook and recoverable branch history.

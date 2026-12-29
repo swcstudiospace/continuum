@@ -36,6 +36,14 @@ function gunzipAsync(buf: Zlib.InputType): Promise<Buffer> {
 	return gunzipFn(buf);
 }
 
+/** The brand banner line at the top of each doc page: decoration for GitHub, noise for a model reading `omp://`. */
+const DOC_BANNER = /^<p align="center"><img src="(?:\.\.\/)*assets\/brand\/[^"]+"[^>]*><\/p>\n\n?/m;
+
+/** `body` without its brand banner. */
+export function stripDocBanner(body: string): string {
+	return body.replace(DOC_BANNER, "");
+}
+
 export interface DocsIndex {
 	/** Sorted documentation file names, relative to `docs/`. */
 	readonly filenames: readonly string[];
@@ -95,7 +103,7 @@ function readDocsFromDisk(): DocsIndex | null {
 		each(new Glob("**/*.md").scanSync(docsDir), relativePath => {
 			const normalized = relativePath.split(path.sep).join("/");
 			filenames.push(normalized);
-			bodies[normalized] = readFileSync(path.join(docsDir, relativePath), "utf8");
+			bodies[normalized] = stripDocBanner(readFileSync(path.join(docsDir, relativePath), "utf8"));
 		});
 	} catch (err) {
 		if (isEnoent(err)) return null;

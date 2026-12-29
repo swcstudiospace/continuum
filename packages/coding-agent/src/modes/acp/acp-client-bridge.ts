@@ -65,7 +65,7 @@ async function probeSharedFilesystem(
 			messageId: crypto.randomUUID(),
 			content: {
 				type: "text",
-				text: `Your editor can't see the files omp works on in ${cwd} on ${os.hostname()}, so omp reads and writes them there directly. If omp runs on another machine, open that folder as a remote project in your editor to see its changes.\n\n`,
+				text: `Your editor can't see the files Continuum works on in ${cwd} on ${os.hostname()}, so Continuum reads and writes them there directly. If Continuum runs on another machine, open that folder as a remote project in your editor to see its changes.\n\n`,
 			},
 		},
 	});

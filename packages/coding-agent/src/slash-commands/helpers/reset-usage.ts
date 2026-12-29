@@ -6,7 +6,7 @@
  */
 import { groupResetCreditsByClears, type UsageResetCredit } from "@oh-my-pi/pi-ai";
 import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ResetCreditAccountStatus, ResetCreditRedeemOutcome, ResetCreditTarget } from "../../session/auth-storage";
 import type { ResetUsageAccount } from "../../modes/view-model/overlays/reset-usage-selector";
 import { formatUsageResetWindow, summarizeUsageResetCredits } from "../../session/usage-display";
@@ -367,13 +367,13 @@ export function describeRedeemOutcome(outcome: ResetCreditRedeemOutcome, label: 
 		case "plan_inactive":
 			return `${label}${provider}: the omp pass plan is not active, so no reset was spent.`;
 		case "reset_requires_login":
-			return `${label}${provider}: saved resets need an omp login, not an API key — run /login stencil.`;
+			return `${label}${provider}: saved resets need an OAuth login, not an API key — run /login stencil.`;
 		case "no_account":
 			return `Could not find the stored account ${label}${provider}.`;
 		case "account_unavailable":
 			return `${label}${provider}: could not authenticate this account — try /login.`;
 		case "offer_changed":
-			return `${label}${provider}: the saved reset offer changed${outcome.creditId ? ` (${outcome.creditId} is not the one offered next)` : ""}, so nothing was spent. List it again with \`/usage reset\` or \`omp usage reset\`.`;
+			return `${label}${provider}: the saved reset offer changed${outcome.creditId ? ` (${outcome.creditId} is not the one offered next)` : ""}, so nothing was spent. List it again with \`/usage reset\` or \`${CLI_NAME} usage reset\`.`;
 		case "credit_choice_required":
 			return `${label}${provider}: this account holds saved resets that clear different limits, so nothing was spent. Name the one to spend with \`<provider>/<credential id>:<credit id>\`.`;
 		case "reset_in_progress":

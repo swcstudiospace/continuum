@@ -3,12 +3,10 @@
  * Types policy can't refuse it.
  */
 
+import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@oh-my-pi/collab-web/src/components/shell/continuum-mark";
 import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-
-/** The omp π glyph, as drawn by collab-web's `OmpMark`, in a 64×64 box. */
-const OMP_MARK_PATH = "M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z";
 
 /** Create an HTML element with a class and children. */
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -56,27 +54,42 @@ export function icon(...shapes: SVGElement[]): SVGSVGElement {
 let markCount = 0;
 
 /**
- * The omp mark with its pink → violet → cyan gradient, cropped to the glyph so it fills its box at 14px. Gradient
- * ids are unique within the shadow root.
+ * The Continuum mark with its ember → pulse → iris gradient, cropped to the curve so it fills its box. Gradient ids
+ * are unique within the shadow root.
  */
-export function ompMark(): SVGSVGElement {
-	const id = `omp-mark-${++markCount}`;
+export function continuumMark(): SVGSVGElement {
+	const id = `continuum-mark-${++markCount}`;
+	const { x, y, width, height } = MARK_BOX;
 	const stop = (offset: string, color: string) => svg("stop", { offset, "stop-color": color });
 	return svg(
 		"svg",
-		{ class: "mark", viewBox: "9 12 46 46", "aria-hidden": "true" },
+		{
+			class: "mark",
+			viewBox: `${x} ${y} ${width} ${height}`,
+			fill: "none",
+			"stroke-linecap": "round",
+			"stroke-linejoin": "round",
+			"aria-hidden": "true",
+		},
 		svg(
 			"defs",
 			{},
 			svg(
 				"linearGradient",
-				{ id, x1: "0", y1: "0", x2: "1", y2: "1" },
-				stop("0", "oklch(0.7 0.24 340)"),
-				stop(".5", "oklch(0.62 0.21 295)"),
-				stop("1", "oklch(0.81 0.14 200)"),
+				{
+					id,
+					gradientUnits: "userSpaceOnUse",
+					x1: `${x}`,
+					y1: `${y}`,
+					x2: `${x + width}`,
+					y2: `${y + height}`,
+				},
+				stop("0", "#ffa53d"),
+				stop(".5", "#ff5c7a"),
+				stop("1", "#7a5cff"),
 			),
 		),
-		svg("path", { fill: `url(#${id})`, d: OMP_MARK_PATH }),
+		svg("path", { stroke: `url(#${id})`, "stroke-width": `${MARK_STROKE}`, d: MARK_PATH }),
 	);
 }
 

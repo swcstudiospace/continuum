@@ -1,27 +1,29 @@
+import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@oh-my-pi/collab-web/src/components/shell/continuum-mark";
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import type { GifFrame, Size } from "../messages";
 import { dragHead, frameLayout, labelBox, type Point } from "./layout";
 import type { EncodeGifRequest, EncodeGifResult } from "./messages";
 import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
-const CYAN = "#5ad8e6";
-const PINK = "#ed4abf";
-const OMP_MARK = new Path2D("M10 14h44v9H43v33h-9V23h-9v22h-9V23H10z");
+const EMBER = "#ffa53d";
+const PULSE = "#ff5c7a";
+const IRIS = "#7a5cff";
+const CONTINUUM_MARK = new Path2D(MARK_PATH);
 
 function drawClick(ctx: CanvasRenderingContext2D, point: Point): void {
 	ctx.lineWidth = 2;
-	ctx.strokeStyle = "rgba(90,216,230,.5)";
+	ctx.strokeStyle = "rgba(122,92,255,.5)";
 	ctx.beginPath();
 	ctx.arc(point.x, point.y, 11, 0, 2 * Math.PI);
 	ctx.stroke();
-	ctx.strokeStyle = "rgba(90,216,230,.3)";
+	ctx.strokeStyle = "rgba(122,92,255,.3)";
 	ctx.beginPath();
 	ctx.arc(point.x, point.y, 15, 0, 2 * Math.PI);
 	ctx.stroke();
 }
 
 function drawDrag(ctx: CanvasRenderingContext2D, from: Point, to: Point): void {
-	ctx.strokeStyle = PINK;
+	ctx.strokeStyle = PULSE;
 	ctx.lineWidth = 3;
 	ctx.beginPath();
 	ctx.moveTo(from.x, from.y);
@@ -29,7 +31,7 @@ function drawDrag(ctx: CanvasRenderingContext2D, from: Point, to: Point): void {
 	ctx.stroke();
 	const head = dragHead(from, to);
 	if (head) {
-		ctx.fillStyle = PINK;
+		ctx.fillStyle = PULSE;
 		ctx.beginPath();
 		ctx.moveTo(head.tip.x, head.tip.y);
 		ctx.lineTo(head.left.x, head.left.y);
@@ -90,12 +92,25 @@ function drawMark(ctx: CanvasRenderingContext2D, { x, y, size }: Point & { size:
 	ctx.beginPath();
 	ctx.roundRect(0, 0, 64, 64, 16);
 	ctx.fill();
-	const gradient = ctx.createLinearGradient(10, 14, 54, 56);
-	gradient.addColorStop(0, "oklch(0.7 0.24 340)");
-	gradient.addColorStop(0.5, "oklch(0.62 0.21 295)");
-	gradient.addColorStop(1, "oklch(0.81 0.14 200)");
-	ctx.fillStyle = gradient;
-	ctx.fill(OMP_MARK);
+	// Fit the curve to 48 of the tile's 64 units, centred.
+	const fit = 48 / MARK_BOX.width;
+	ctx.translate(32, 32);
+	ctx.scale(fit, fit);
+	ctx.translate(-(MARK_BOX.x + MARK_BOX.width / 2), -(MARK_BOX.y + MARK_BOX.height / 2));
+	const gradient = ctx.createLinearGradient(
+		MARK_BOX.x,
+		MARK_BOX.y,
+		MARK_BOX.x + MARK_BOX.width,
+		MARK_BOX.y + MARK_BOX.height,
+	);
+	gradient.addColorStop(0, EMBER);
+	gradient.addColorStop(0.5, PULSE);
+	gradient.addColorStop(1, IRIS);
+	ctx.strokeStyle = gradient;
+	ctx.lineWidth = MARK_STROKE;
+	ctx.lineCap = "round";
+	ctx.lineJoin = "round";
+	ctx.stroke(CONTINUUM_MARK);
 	ctx.restore();
 }
 
@@ -131,8 +146,9 @@ async function encode(frames: GifFrame[]): Promise<string> {
 			if (frame.action) drawAction(ctx, layout, frame.action);
 			drawMark(ctx, layout.mark);
 			const gradient = ctx.createLinearGradient(0, 0, layout.width, 0);
-			gradient.addColorStop(0, CYAN);
-			gradient.addColorStop(1, PINK);
+			gradient.addColorStop(0, EMBER);
+			gradient.addColorStop(0.5, PULSE);
+			gradient.addColorStop(1, IRIS);
 			ctx.fillStyle = gradient;
 			const bar = layout.progress;
 			ctx.fillRect(bar.x, bar.y, bar.width, bar.height);

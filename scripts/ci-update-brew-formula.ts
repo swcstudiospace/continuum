@@ -130,7 +130,7 @@ function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile
   desc "${DESC}"
   homepage "${HOMEPAGE}"
   version "${version}"
-  license "MIT"
+  license "AGPL-3.0-only"
 
   on_macos do
     on_arm do

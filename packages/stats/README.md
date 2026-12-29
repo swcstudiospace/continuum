@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/omp-stats
 
 Local observability dashboard for AI usage statistics.
@@ -21,7 +23,7 @@ Local observability dashboard for AI usage statistics.
 | Avg Latency             | Mean of `duration`                                                         |
 | TTFT                    | Mean of `ttft` (time to first token)                                       |
 
-Cache Rate leaves cache writes out of the denominator, so it is not the share of all prompt tokens served from cache. For that, compute `cache_read / (input + cache_read + cache_write)` from the token totals in `omp stats --json`. The status line's `cache_hit` segment uses the formula with writes, over the main agent's turns since the last compaction or reset.
+Cache Rate leaves cache writes out of the denominator, so it is not the share of all prompt tokens served from cache. For that, compute `cache_read / (input + cache_read + cache_write)` from the token totals in `continuum stats --json`. The status line's `cache_hit` segment uses the formula with writes, over the main agent's turns since the last compaction or reset.
 
 Subscription-backed models use matching public API prices when an exact public model exists; these values estimate API-equivalent usage rather than the user's bill. Subscription-only models without a public price are reported as N/A and excluded from dollar totals.
 
@@ -31,22 +33,22 @@ Subscription-backed models use matching public API prices when an exact public m
 
 ```bash
 # Start dashboard server (default: http://localhost:3847)
-omp stats
+continuum stats
 
 # Custom port
-omp stats --port 8080
+continuum stats --port 8080
 
 # Print summary to console
-omp stats --summary
+continuum stats --summary
 
 # Output as JSON (for scripting)
-omp stats --json
+continuum stats --json
 ```
 
 The dashboard answers to its `--host` name, IP addresses, `localhost`, single-label names, and `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.corp`, `.localdomain` and Tailscale `.ts.net` names. Any other host name (for example a reverse proxy's or tunnel's domain) is refused to block DNS rebinding unless listed in `OMP_STATS_ALLOWED_HOSTS`; a `*.` entry allows that domain's subdomains:
 
 ```bash
-OMP_STATS_ALLOWED_HOSTS=stats.example.com,*.trycloudflare.com omp stats --host 0.0.0.0
+OMP_STATS_ALLOWED_HOSTS=stats.example.com,*.trycloudflare.com continuum stats --host 0.0.0.0
 ```
 
 ### Programmatic
@@ -84,7 +86,7 @@ Synchronization fetches file metadata and saved cursors in bounded batches and o
 
 Full reconciliation replays scan every transcript. Unchanged transcripts retain their indexed rows while missing or stale records and unfinished links are repaired; modified transcripts are rebuilt. A temporarily unreadable transcript is retried on the next sync even if its size and modification time stay unchanged. Parsing discards message bodies after extracting statistics rather than retaining entire decoded transcripts.
 
-Range queries read `message_rollup` / `tool_rollup` / `session_rollup`, maintained from the raw tables: triggers mark touched hours and transcripts dirty (from any omp process), and the dashboard re-rolls them newest-first in short transactions. Reads stay exact by aggregating the few dirty hours raw; during an initial build the header shows the indexing backlog.
+Range queries read `message_rollup` / `tool_rollup` / `session_rollup`, maintained from the raw tables: triggers mark touched hours and transcripts dirty (from any Continuum process), and the dashboard re-rolls them newest-first in short transactions. Reads stay exact by aggregating the few dirty hours raw; during an initial build the header shows the indexing backlog.
 
 ## Dashboard
 
@@ -92,4 +94,4 @@ Pages: Overview, Models, Providers, Costs, Requests, Errors, Traces, Tools, Frus
 
 ## License
 
-MIT
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

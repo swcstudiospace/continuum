@@ -290,7 +290,7 @@ function placeholderManifest(name: string, target: NativeLeafTarget, repo: strin
 		name,
 		version: PLACEHOLDER_VERSION,
 		description: `Placeholder for the ${target.tag} native addon of @oh-my-pi/pi-natives. The real binary is published during release.`,
-		license: "MIT",
+		license: "AGPL-3.0-only",
 		os: [target.os],
 		cpu: [target.cpu],
 		repository: {

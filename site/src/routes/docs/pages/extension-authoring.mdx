@@ -5,7 +5,7 @@ title: Authoring extensions
 lede: Write a TypeScript extension that hooks into the session, adds tools and commands, draws its own UI, and ships as a plugin.
 ---
 
-An extension is a TypeScript or JavaScript module that runs inside omp. One module can react to session events (hooks), add tools the model can call, add slash commands, and draw custom UI.
+An extension is a TypeScript or JavaScript module that runs inside Continuum. One module can react to session events (hooks), add tools the model can call, add slash commands, and draw custom UI.
 
 Write an extension when configuration is not enough. For reusable instructions, write a [skill](/docs/skills). To expose an existing service, connect an [MCP server](/docs/mcp). An extension is for behavior: blocking a command, adding a tool that needs your code, or changing what the session does at a given moment.
 
@@ -49,28 +49,28 @@ export default function (pi: ExtensionAPI) {
 }
 ```
 
-Restart omp. Type `/hello`, then ask omp to count the words in a sentence.
+Restart Continuum. Type `/hello`, then ask Continuum to count the words in a sentence.
 
-The module's default export is a factory. omp calls it once with the extension API, here named `pi`. The factory can be `async`. Register everything in the factory, and do the work later, inside handlers.
+The module's default export is a factory. Continuum calls it once with the extension API, here named `pi`. The factory can be `async`. Register everything in the factory, and do the work later, inside handlers.
 
-`@oh-my-pi/pi-coding-agent` resolves to the copy of omp that is running. You do not install it.
+`@oh-my-pi/pi-coding-agent` resolves to the copy of Continuum that is running. You do not install it.
 
-## Where omp loads extensions from
+## Where Continuum loads extensions from
 
 | Source | Location |
 |---|---|
 | Your user folder | `~/.omp/agent/extensions/` |
-| The project | `.omp/extensions/` in the directory you start omp from |
+| The project | `.omp/extensions/` in the directory you start Continuum from |
 | A setting | The `extensions` list in `config.yml`: files or package folders |
-| The command line | `omp --extension ./my-ext.ts` or `-e ./my-ext.ts`, repeatable |
+| The command line | `continuum --extension ./my-ext.ts` or `-e ./my-ext.ts`, repeatable |
 | Installed plugins | The entries a plugin declares in its `package.json` |
 
-In an extensions folder, omp loads each `.ts` or `.js` file and each subfolder with an `index.ts`, an `index.js`, or a `package.json` manifest.
+In an extensions folder, Continuum loads each `.ts` or `.js` file and each subfolder with an `index.ts`, an `index.js`, or a `package.json` manifest.
 
 While you develop, load one file and nothing else:
 
 ```sh
-omp --no-extensions -e ./my-ext.ts
+continuum --no-extensions -e ./my-ext.ts
 ```
 
 `--no-extensions` skips every discovered extension but still loads the paths you pass. To turn one extension off without deleting it, add it to `disabledExtensions` or switch it off in `/extensions`:
@@ -82,7 +82,7 @@ disabledExtensions:
 
 The name after the colon is the file name without its extension, or the folder name for an `index.ts`.
 
-Restart omp to pick up changes to extension code.
+Restart Continuum to pick up changes to extension code.
 
 ## React to events
 
@@ -178,7 +178,7 @@ pi.registerTool({
 Rules for `execute`:
 
 - Return `{ content, details }`. `content` goes to the model. `details` is structured data for your renderer and for rebuilding state.
-- Throw to report failure. omp turns the error into a failed tool result.
+- Throw to report failure. Continuum turns the error into a failed tool result.
 - Call `onUpdate` to stream partial results.
 - Pass `signal` to anything long-running so `Esc` cancels it.
 - Call `ctx.addAdditionalContext?.("...")` to give the model an instruction alongside the result.
@@ -215,7 +215,7 @@ pi.registerFlag("strict", { description: "Enable strict policy", type: "boolean"
 // later, in a handler: pi.getFlag("strict")
 ```
 
-omp keeps some chords for itself, such as `ctrl+c`, `escape`, and `enter`. A shortcut on a reserved chord is never bound. Call `pi.getShortcutConflict(chord)` from a handler to check.
+Continuum keeps some chords for itself, such as `ctrl+c`, `escape`, and `enter`. A shortcut on a reserved chord is never bound. Call `pi.getShortcutConflict(chord)` from a handler to check.
 
 ## Talk to the user
 
@@ -246,7 +246,7 @@ Call these from handlers, not from the factory. They throw while extensions are 
 | Call | What it does |
 |---|---|
 | `pi.sendUserMessage(text, { deliverAs })` | Submit a prompt as if the user typed it. |
-| `pi.sendMessage(message, options)` | Add a custom message. `{ triggerTurn: true }` starts a turn when omp is idle. |
+| `pi.sendMessage(message, options)` | Add a custom message. `{ triggerTurn: true }` starts a turn when Continuum is idle. |
 | `pi.appendEntry(customType, data)` | Save data in the session that the model never sees. |
 | `pi.exec(command, args, options)` | Run a program. Resolves to `stdout`, `stderr`, `code`, and `killed`. |
 | `pi.setActiveTools(names)` | Change which tools are on. |
@@ -276,13 +276,13 @@ For background work, use `ctx.setInterval` and `ctx.setTimeout`. They catch erro
 
 Renderers decide how your tool calls, tool results, and custom messages look. A renderer returns one of three things:
 
-| Return value | What omp draws |
+| Return value | What Continuum draws |
 |---|---|
 | Nodes | UI elements from `@oh-my-pi/pi-tui`, written as JSX. They draw in any terminal and natively in [Tern](/docs/tern). |
 | A rows object, `{ render(width): string[] }` | The strings you return, one per row. Rows wider than `width` are cut. |
-| `undefined` | Nothing, or omp's default where one exists. |
+| `undefined` | Nothing, or Continuum's default where one exists. |
 
-A renderer that throws is reported, and omp falls back to its generic card.
+A renderer that throws is reported, and Continuum falls back to its generic card.
 
 A rows object needs no imports:
 
@@ -340,7 +340,7 @@ Other places you can draw:
 
 ### Migrate an older extension
 
-omp replaced its component-based UI library with the node-based `@oh-my-pi/pi-tui`. An extension that imports `@mariozechner/pi-tui`, `@earendil-works/pi-tui`, or a removed part of the old API does not load. The error names the import.
+Continuum replaced its component-based UI library with the node-based `@oh-my-pi/pi-tui`. An extension that imports `@mariozechner/pi-tui`, `@earendil-works/pi-tui`, or a removed part of the old API does not load. The error names the import.
 
 | Before | Now |
 |---|---|
@@ -396,13 +396,13 @@ A plugin is a folder with a `package.json` that names its extension entry points
 }
 ```
 
-The same folder can ship other content next to the code. omp picks up `skills/`, `commands/`, `agents/`, `rules/`, `prompts/`, `tools/`, `hooks/pre/` and `hooks/post/`, and a `.mcp.json` with MCP servers.
+The same folder can ship other content next to the code. Continuum picks up `skills/`, `commands/`, `agents/`, `rules/`, `prompts/`, `tools/`, `hooks/pre/` and `hooks/post/`, and a `.mcp.json` with MCP servers.
 
 Test the package the way a user would install it:
 
 ```sh
-omp plugin link ./my-omp-plugin
-omp plugin list
+continuum plugin link ./my-omp-plugin
+continuum plugin list
 ```
 
 `link` installs the folder as a symlink, so your edits are live on the next restart.
@@ -411,8 +411,8 @@ omp plugin list
 
 | Channel | What users run |
 |---|---|
-| npm | `omp plugin install my-omp-plugin` |
-| A Git repository | `omp plugin install github:you/my-omp-plugin` |
+| npm | `continuum plugin install my-omp-plugin` |
+| A Git repository | `continuum plugin install github:you/my-omp-plugin` |
 | A marketplace | `/marketplace add you/my-marketplace`, then `/marketplace install my-omp-plugin@my-marketplace` |
 
 A marketplace is a Git repository with a catalog file and, usually, the plugins themselves:
@@ -447,7 +447,7 @@ my-marketplace/
 - A `source` string starts with `./` and stays inside the repository.
 - To point at another repository, use an object: `{ "source": "github", "repo": "org/repo", "ref": "v1.0.0", "sha": "..." }`. `url` and `git-subdir` sources work the same way. Pin `sha` so installs are reproducible.
 - Set `version`. `/marketplace upgrade` compares it to decide whether a plugin is outdated.
-- To serve Claude Code users from the same repository, put the catalog at `.claude-plugin/marketplace.json`. omp reads it when `.omp-plugin/marketplace.json` is absent.
+- To serve Claude Code users from the same repository, put the catalog at `.claude-plugin/marketplace.json`. Continuum reads it when `.omp-plugin/marketplace.json` is absent.
 
 Test the catalog locally before you push:
 
@@ -461,8 +461,8 @@ Then push the repository and share its `owner/repo` name.
 
 ## Limits
 
-- Extensions run in the omp process with your permissions. There is no sandbox.
-- `omp --no-tools` does not load extensions at all, and it cannot be combined with `-e`.
+- Extensions run in the Continuum process with your permissions. There is no sandbox.
+- `continuum --no-tools` does not load extensions at all, and it cannot be combined with `-e`.
 - `ctx.ui.setHeader` and `ctx.ui.setFooter` do nothing in the terminal UI.
 
 ## Troubleshooting
@@ -475,12 +475,12 @@ Then push the repository and share its `owner/repo` name.
 | A command does not appear | Its name matches a built-in command. Rename it. |
 | A shortcut does nothing | The chord is reserved or taken. Check it with `pi.getShortcutConflict(chord)`. |
 | Every tool call is blocked | A `tool_call` handler throws or times out. Check the log. |
-| It works in the terminal but not in `omp -p` or RPC | Check `ctx.hasUI` and `ctx.mode` before you use dialogs or custom views. |
+| It works in the terminal but not in `continuum -p` or RPC | Check `ctx.hasUI` and `ctx.mode` before you use dialogs or custom views. |
 | A hook file placed in `hooks/` never runs | Move the file into `hooks/pre/` or `hooks/post/`. |
 
 ## Related
 
-- [Ways to extend omp](/docs/extend): check that an extension is the right tool.
+- [Ways to extend Continuum](/docs/extend): check that an extension is the right tool.
 - [Plugins & marketplaces](/docs/plugins): how users install what you publish.
-- [SDK](/docs/sdk): embed omp in your own program instead of extending it.
+- [SDK](/docs/sdk): embed Continuum in your own program instead of extending it.
 - [Tool approvals](/docs/approvals): how the `approval` tier of your tool is enforced.

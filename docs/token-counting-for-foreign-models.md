@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # How to implement token counting for foreign models
 
 Start with the model revision, not the API protocol. Two models behind the same endpoint can count the same text differently. If the publisher ships a tokenizer, pin its revision and check its counts against the hosted model before building anything new. If the provider exposes only an input-token total, you can still build an offline **content counter**. You don't need token IDs to answer “will this text fit?”

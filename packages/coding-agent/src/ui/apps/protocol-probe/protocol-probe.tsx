@@ -21,7 +21,7 @@ import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 /** Cells of the truecolor sweep in the styling sample. */
 export const TRUECOLOR_CELLS = 32;
 
-const REPO_URL = "https://github.com/can1357/oh-my-pi";
+const REPO_URL = "https://github.com/swcstudiospace/continuum";
 const SIZED_SAMPLE = "Aa Bb 123";
 
 /** What the terminal supports, as the driver probed it. */
@@ -116,7 +116,7 @@ export function ProtocolProbe(props: ProtocolProbeProps): JSXNode {
 					{ t: " — " },
 					support(caps.hyperlinks),
 					{ t: "\n  " },
-					{ t: "omp repo", href: REPO_URL },
+					{ t: "Continuum repo", href: REPO_URL },
 				]}
 			/>
 			<spacer size="sm" />

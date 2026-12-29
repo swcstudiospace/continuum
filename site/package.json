@@ -1,6 +1,7 @@
 {
-	"name": "omp",
+	"name": "continuum-site",
 	"private": true,
+	"license": "AGPL-3.0-only",
 	"version": "0.0.0",
 	"type": "module",
 	"scripts": {
@@ -10,9 +11,7 @@
 		"fix": "oxlint --fix src vite.config.ts && oxfmt src vite.config.ts",
 		"format": "oxfmt src vite.config.ts",
 		"preview": "vite preview",
-		"deploy": "bun scripts/deploy.ts",
-		"deploy:pages": "bun run build && wrangler pages deploy --branch main",
-		"clips:upload": "rclone copy clips stencil-cdn:stencil-cdn/omp/clips --checksum --include '*.mp4' --include '*.webp' --header-upload 'Cache-Control: public, max-age=3600'"
+		"deploy": "bun scripts/deploy.ts"
 	},
 	"dependencies": {
 		"react": "^19.2.5",
@@ -35,7 +34,6 @@
 		"remark-mdx-frontmatter": "^5.2.0",
 		"tailwindcss": "^4.3.0",
 		"typescript": "~6.0.2",
-		"vite": "^8.0.10",
-		"wrangler": "^4.98.0"
+		"vite": "^8.0.10"
 	}
 }

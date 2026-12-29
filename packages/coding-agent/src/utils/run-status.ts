@@ -12,7 +12,7 @@
  * outlives the session.
  */
 import { truncateLineBytes } from "../tools/streaming-output";
-import { APP_NAME, isTerminalHeadless, sanitizeText } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, isTerminalHeadless, sanitizeText } from "@oh-my-pi/pi-utils";
 import {
 	setTerminalTitleState,
 	setTerminalTitleStateShownByTerminal,
@@ -152,7 +152,7 @@ function rootMsg(status: RunStatus): string | undefined {
 function formatReport(status: RunStatus): string {
 	let body = `state=${status.state}`;
 	if (status.state === "blocked") body += `:kind=${status.kind}`;
-	body += `:app=${APP_NAME}`;
+	body += `:app=${CLI_NAME}`;
 	const msg = encodeText(rootMsg(status), MSG_MAX_BYTES);
 	if (msg) body += `:msg=${msg}`;
 	return `${OSC_7501}${body}${ST}`;
@@ -166,7 +166,7 @@ function jobSegment(id: string): string {
 }
 
 function formatJobReport(job: ProgramStatusJob): string {
-	let body = `state=working:id=${JOBS_ID}/${jobSegment(job.id)}:app=${APP_NAME}`;
+	let body = `state=working:id=${JOBS_ID}/${jobSegment(job.id)}:app=${CLI_NAME}`;
 	const progress = job.progress === undefined ? undefined : Math.round(job.progress);
 	if (progress !== undefined && progress >= 0 && progress <= 100) body += `:progress=${progress}`;
 	const title = encodeText(job.title, TITLE_MAX_BYTES);

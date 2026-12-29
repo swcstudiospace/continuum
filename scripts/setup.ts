@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 /**
  * `bun setup` entrypoint. Chains the four setup steps (install → native
- * addon build → coding-agent link → omp link). The native host build uses
+ * addon build → coding-agent link → continuum link). The native host build uses
  * the local Cargo/N-API backend by default; set
  * `OMP_NATIVE_BUILD_BACKEND=bazel` to opt into bazel. Flags after `--` are
  * appended to the native build invocation.
  *
- * On Windows the final `link omp` step runs natively in this file instead of
+ * On Windows the final `link continuum` step runs natively in this file instead of
  * spawning `sh` (issue #12483): same target check, same global-bin lookup
  * order, symlink with copy fallback.
  */
@@ -45,19 +45,21 @@ interface Step {
 }
 
 /**
- * Native equivalent of `scripts/link-omp.sh` for Windows, where `sh` is
+ * Native equivalent of `scripts/link-continuum.sh` for Windows, where `sh` is
  * unavailable (issue #12483). Same semantics: verify the wrapper target,
  * resolve Bun's global bin dir (`bun pm -g bin`, then
- * `${BUN_INSTALL:-$HOME/.bun}/bin`), and link `omp` to it — symlink first,
- * plain copy as a fallback when links need privileges the user lacks.
+ * `${BUN_INSTALL:-$HOME/.bun}/bin`), link `continuum` to it — symlink first,
+ * plain copy as a fallback when links need privileges the user lacks — and
+ * remove the `omp` link earlier setups made to this checkout.
  * Returns a process-like exit code for the shared runner below.
  */
-function linkOmpWindows(repoRoot: string): number {
-	const target = path.join(repoRoot, "packages", "coding-agent", "scripts", "omp");
+function linkContinuumWindows(repoRoot: string): number {
+	const scriptsDir = path.join(repoRoot, "packages", "coding-agent", "scripts");
+	const target = path.join(scriptsDir, "continuum");
 	try {
 		fs.accessSync(target, fs.constants.F_OK);
 	} catch {
-		console.error(`link-omp: target wrapper not found: ${target}`);
+		console.error(`link-continuum: target wrapper not found: ${target}`);
 		return 1;
 	}
 	let globalBin = "";
@@ -68,7 +70,16 @@ function linkOmpWindows(repoRoot: string): number {
 		// fall through to the default below
 	}
 	if (!globalBin) globalBin = path.join(process.env.BUN_INSTALL ?? path.join(os.homedir(), ".bun"), "bin");
-	const linkPath = path.join(globalBin, "omp");
+	const oldLink = path.join(globalBin, "omp");
+	try {
+		if (fs.readlinkSync(oldLink) === path.join(scriptsDir, "omp")) {
+			fs.unlinkSync(oldLink);
+			console.log(`link-continuum: removed the old ${oldLink} link`);
+		}
+	} catch {
+		// no old link
+	}
+	const linkPath = path.join(globalBin, "continuum");
 	try {
 		fs.mkdirSync(globalBin, { recursive: true });
 		try {
@@ -77,16 +88,16 @@ function linkOmpWindows(repoRoot: string): number {
 			// nothing to replace
 		}
 		fs.symlinkSync(target, linkPath, "file");
-		console.log(`link-omp: linked ${linkPath} -> ${target}`);
+		console.log(`link-continuum: linked ${linkPath} -> ${target}`);
 		return 0;
 	} catch (error) {
-		console.error(`link-omp: symlink failed (${error}), falling back to copy`);
+		console.error(`link-continuum: symlink failed (${error}), falling back to copy`);
 		try {
 			fs.copyFileSync(target, linkPath);
-			console.log(`link-omp: copied ${target} -> ${linkPath}`);
+			console.log(`link-continuum: copied ${target} -> ${linkPath}`);
 			return 0;
 		} catch (copyError) {
-			console.error(`link-omp: copy failed: ${copyError}`);
+			console.error(`link-continuum: copy failed: ${copyError}`);
 			return 1;
 		}
 	}
@@ -96,13 +107,13 @@ const steps: Step[] = [
 	{ label: "bun install", cmd: ["bun", "install"] },
 	{ label: "build:native", cmd: ["bun", "run", "build:native", ...passthrough] },
 	{ label: "coding-agent link", cmd: ["bun", "--cwd=packages/coding-agent", "link"] },
-	{ label: "link omp", cmd: ["sh", "scripts/link-omp.sh"] },
+	{ label: "link continuum", cmd: ["sh", "scripts/link-continuum.sh"] },
 ];
 
 await eachAsync(steps, async step => {
 	console.log(`\n▶ ${step.label}`);
-	if (step.label === "link omp" && process.platform === "win32") {
-		const exitCode = linkOmpWindows(repoRoot);
+	if (step.label === "link continuum" && process.platform === "win32") {
+		const exitCode = linkContinuumWindows(repoRoot);
 		if (exitCode !== 0) {
 			console.error(`\nsetup step "${step.label}" failed (exit ${exitCode})`);
 			process.exit(exitCode);

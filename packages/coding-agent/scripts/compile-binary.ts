@@ -1,7 +1,7 @@
 import * as path from "node:path";
 // Deep import: the pi-utils barrel loads the host native addon, which is
 // absent on cross-compiling release runners.
-import { APP_NAME, USER_AGENT, VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { CLI_NAME, USER_AGENT, VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { embeddedAddonFiles, type NativeEmbedTarget } from "../../natives/scripts/embed-native";
 import { author } from "../package.json" with { type: "json" };
 import { buildDocsIndexPayload } from "./generate-docs-index";
@@ -40,14 +40,14 @@ export interface CodingAgentCompileOptions {
 	readonly skipBuiltinCodesign?: boolean;
 }
 
-/** omp's Windows executable identity, stamped over Bun's. */
+/** Continuum's Windows executable identity, stamped over Bun's. */
 const OMP_WINDOWS_BRANDING: WindowsBranding = {
-	name: APP_NAME,
+	name: CLI_NAME,
 	icon: path.join(import.meta.dir, "..", "assets", "omp.ico"),
-	title: APP_NAME,
+	title: CLI_NAME,
 	publisher: author.name,
 	version: VERSION,
-	description: `${APP_NAME} coding agent`,
+	description: `${CLI_NAME} coding agent`,
 	copyright: `Copyright (c) ${author.name}`,
 };
 

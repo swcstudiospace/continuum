@@ -63,8 +63,8 @@ import {
 } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "native";
-const DISPLAY_NAME = "OMP";
-const DESCRIPTION = "Native OMP configuration from ~/.omp and .omp/";
+const DISPLAY_NAME = "Continuum";
+const DESCRIPTION = "Native Continuum configuration from ~/.omp and .omp/";
 const PRIORITY = 100;
 
 const PATHS = SOURCE_PATHS.native;

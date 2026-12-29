@@ -7,7 +7,7 @@ lede: Save a prompt you reuse as a slash command, and switch on built-in modes w
 
 A prompt template is a Markdown file that becomes a slash command. Typing the command sends the file's text as your message, with any arguments filled in. Use one for a request you repeat: a review checklist, a release summary, a test plan.
 
-A magic keyword is a built-in word, such as `ultrathink`, that changes how omp handles the one message it appears in. You do not define keywords; you type them.
+A magic keyword is a built-in word, such as `ultrathink`, that changes how Continuum handles the one message it appears in. You do not define keywords; you type them.
 
 Both act only when you type them. For instructions the model should pick up on its own, write a [skill](/docs/skills).
 
@@ -34,18 +34,18 @@ Start a new session in that project and type:
 /review-change authentication "error handling" tests
 ```
 
-The file name becomes the command, `/review-change`. omp replaces `$1` with `authentication` and `$@[2:]` with `error handling tests`, then sends the result as your message. The `description` shows next to the command when you type `/`.
+The file name becomes the command, `/review-change`. Continuum replaces `$1` with `authentication` and `$@[2:]` with `error handling tests`, then sends the result as your message. The `description` shows next to the command when you type `/`.
 
 ## Where templates go
 
 | Scope | Location |
 |---|---|
-| Project | `.omp/prompts/` in the directory you start omp from |
+| Project | `.omp/prompts/` in the directory you start Continuum from |
 | User | `~/.omp/agent/prompts/` |
 
 Any `.md` file in these folders, or in a subfolder, becomes a command. Only the file name counts: `prompts/frontend/review.md` and `prompts/backend/review.md` both define `/review`, so give each file a unique name.
 
-If the file has no `description`, omp shows the first line of the body instead.
+If the file has no `description`, Continuum shows the first line of the body instead.
 
 Templates load when a session starts. After you add or edit one, start a new session.
 
@@ -64,7 +64,7 @@ For `/review-change payments "retry behavior" tests`:
 
 Positions start at 1. A placeholder with no matching argument becomes empty.
 
-If the template has no argument placeholder at all, omp adds whatever you typed after the command to the end of the prompt, after a blank line. A template that only says `Summarize the requested part of this project.` still receives `src/auth` when you run `/summarize src/auth`.
+If the template has no argument placeholder at all, Continuum adds whatever you typed after the command to the end of the prompt, after a blank line. A template that only says `Summarize the requested part of this project.` still receives `src/auth` when you run `/summarize src/auth`.
 
 An apostrophe inside a word, as in `don't`, is kept as typed. There is no backslash escape; to pass an argument that contains one kind of quote, wrap it in the other kind.
 
@@ -115,7 +115,7 @@ Templates once used Handlebars syntax. Blocks such as `{{#if args}}` no longer w
 
 ## Use a commands folder instead
 
-omp also turns Markdown files in a `commands` folder into slash commands. They use the same placeholders and tags. Choose this folder when you want any of the following:
+Continuum also turns Markdown files in a `commands` folder into slash commands. They use the same placeholders and tags. Choose this folder when you want any of the following:
 
 | Feature | `prompts/` | `commands/` |
 |---|---|---|
@@ -126,7 +126,7 @@ omp also turns Markdown files in a `commands` folder into slash commands. They u
 | Run as a side question | No | `side: true` in the frontmatter |
 | Pick up new files without a new session | No | Yes, with `/reload keep` |
 
-omp reads command files that other agents use, too: `.claude/commands/` and `.opencode/commands/` in the directory you start omp from, and `.agents/commands/` in your project or home directory. Plugins can bundle commands as well.
+Continuum reads command files that other agents use, too: `.claude/commands/` and `.opencode/commands/` in the directory you start Continuum from, and `.agents/commands/` in your project or home directory. Plugins can bundle commands as well.
 
 A command with `side: true` is answered as a side question. The answer stays out of the transcript, and you can run the command while a turn is in progress without steering it. Use it for read-only questions about the session:
 
@@ -140,19 +140,19 @@ side: true
 Give a situation report. Focus on $ARGUMENTS if given, otherwise the whole session.
 ```
 
-When several things share a command name, omp picks in this order: built-in commands, commands added by extensions, files in `commands`, then files in `prompts`.
+When several things share a command name, Continuum picks in this order: built-in commands, commands added by extensions, files in `commands`, then files in `prompts`.
 
 ## Magic keywords
 
-Type one of these words anywhere in a prompt. omp adds hidden instructions for that message, and the word stays visible in what you sent.
+Type one of these words anywhere in a prompt. Continuum adds hidden instructions for that message, and the word stays visible in what you sent.
 
 | Keyword | What it does |
 |---|---|
 | `ultrathink` | Asks for careful, step-by-step reasoning. With automatic thinking on, it also raises that turn to the highest level the model supports. |
 | `chillax` | Asks for brief reasoning. On models that accept a thinking level per message, it also drops to the lowest level the model supports. |
-| `orchestrate` | Tells omp to scope the whole task, hand independent parts to subagents in parallel, check each phase, and keep going until the request is done. |
-| `workflowz` | Tells omp to script a multi-agent workflow in code. Suited to broad research, reviews, and migrations. |
-| `jevify` | Tells omp to classify a long list in one batch with a fixed question, then read only the items that were flagged. Suited to commit audits and log triage. |
+| `orchestrate` | Tells Continuum to scope the whole task, hand independent parts to subagents in parallel, check each phase, and keep going until the request is done. |
+| `workflowz` | Tells Continuum to script a multi-agent workflow in code. Suited to broad research, reviews, and migrations. |
+| `jevify` | Tells Continuum to classify a long list in one batch with a fixed question, then read only the items that were flagged. Suited to commit audits and log triage. |
 
 ```text
 ultrathink about the failure modes before changing this API
@@ -173,7 +173,7 @@ Matching is strict, so that code and file names do not trigger a keyword by acci
 - Use the exact lowercase spelling. `Ultrathink` does not count.
 - The word must stand alone. Punctuation and quotes may touch it: `orchestrate,` counts. `orchestrated`, `orchestrate.ts`, and `orchestrate()` do not.
 - A keyword inside inline code, a fenced code block, or an HTML tag is ignored.
-- A keyword in a prompt template counts, because omp checks the expanded prompt.
+- A keyword in a prompt template counts, because Continuum checks the expanded prompt.
 - `orchestrate` needs subagents, `jevify` needs the eval tool, and `workflowz` needs both. A keyword does nothing when a tool it needs is off.
 
 ### Turn keywords off
@@ -181,8 +181,8 @@ Matching is strict, so that code and file names do not trigger a keyword by acci
 Open `/settings` and go to **Interaction**, then **Magic Keywords**. Or use the shell:
 
 ```sh
-omp config set magicKeywords.enabled false      # all keywords
-omp config set magicKeywords.ultrathink false   # one keyword
+continuum config set magicKeywords.enabled false      # all keywords
+continuum config set magicKeywords.ultrathink false   # one keyword
 ```
 
 | Setting | Default | What it does |
@@ -198,7 +198,7 @@ omp config set magicKeywords.ultrathink false   # one keyword
 
 | Symptom | Fix |
 |---|---|
-| A template does not appear when you type `/`. | Check that the file ends in `.md` and is in `.omp/prompts/` of the directory you started omp from, or in `~/.omp/agent/prompts/`. Then start a new session. |
+| A template does not appear when you type `/`. | Check that the file ends in `.md` and is in `.omp/prompts/` of the directory you started Continuum from, or in `~/.omp/agent/prompts/`. Then start a new session. |
 | A template is hidden by another command. | A built-in command, an extension command, or a `commands` file has the same name. Rename the template. |
 | The project template does not override your user template. | In `prompts/`, the user file wins. Rename one, or move the project file to `.omp/commands/`, where the project file wins. |
 | Running a template fails with **Handlebars syntax is no longer supported**. | Replace block tags with the Jinja-style forms in the table above. |

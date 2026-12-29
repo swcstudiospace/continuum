@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # ast_edit
 
 > Preview and apply structural rewrites over source files via native ast-grep.

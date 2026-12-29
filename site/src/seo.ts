@@ -6,21 +6,28 @@
  *  files and client navigation always agree.
  * ---------------------------------------------------------------- */
 
-export const SITE = "https://omp.sh";
+/** Canonical origin and base path; the Vite `base`, canonicals, sitemap and social tags derive from it. */
+export const SITE = "https://swcstudiospace.github.io/continuum";
+export const REPO = "https://github.com/swcstudiospace/continuum";
 
-export const HOME_TITLE = "omp — a coding agent with the IDE wired in";
+export const HOME_TITLE = "Continuum — every step a recorded transition";
 export const HOME_DESCRIPTION =
-	"omp is a coding agent for the terminal: subagents, plan mode, LSP, DAP, hindsight memory, hashline edits, and time-traveling rules — with a native Rust engine doing the heavy lifting. Built by Stencil Labs.";
+	"Continuum is a terminal coding agent whose work advances by recorded transitions instead of loops: every tool call is gated and recorded in a phase graph.";
 export const HOME_OG_DESCRIPTION =
-	"Subagents, plan mode, LSP, DAP, hindsight memory, hashline edits, time-traveling rules — with a native Rust engine doing the heavy lifting.";
+	"A terminal coding agent whose work advances by recorded transitions instead of loops.";
 
-export const DOCS_INDEX_TITLE = "Docs — omp";
+export const DOCS_INDEX_TITLE = "Docs — Continuum";
 
-export const NOT_FOUND_TITLE = "Page not found — omp";
+/** `<title>` of a docs page; the index (slug "") has its own. */
+export function docsTitle(slug: string, title: string): string {
+	return slug === "" ? DOCS_INDEX_TITLE : `${title} — Continuum docs`;
+}
+
+export const NOT_FOUND_TITLE = "Page not found — Continuum";
 export const NOT_FOUND_DESCRIPTION =
 	"We couldn't find that page. It may have moved, or the address is wrong — start from the docs overview or pick a guide.";
 
-/** Absolute canonical URL: no trailing slash, except `/` which keeps `https://omp.sh/`. */
+/** Absolute canonical URL: no trailing slash, except `/` which keeps the trailing one. */
 export function canonicalFor(path: string): string {
 	return path === "/" ? `${SITE}/` : `${SITE}${path}`;
 }

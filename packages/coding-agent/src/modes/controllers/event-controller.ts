@@ -4088,7 +4088,7 @@ export class EventController {
 
 		const sessionName = this.ctx.sessionManager.getSessionName();
 		notifyTerminal({
-			title: sessionName || "omp",
+			title: sessionName || "Continuum",
 			body: "Stopped with error",
 			type: "error",
 			actions: "focus",
@@ -4113,7 +4113,7 @@ export class EventController {
 
 		const sessionName = this.ctx.sessionManager.getSessionName();
 		notifyTerminal({
-			title: sessionName || "omp",
+			title: sessionName || "Continuum",
 			body: "Complete",
 			type: "completion",
 			actions: "focus",

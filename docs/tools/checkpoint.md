@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # checkpoint
 
 > Mark the current top-level conversation state so later `rewind` can collapse exploratory context into a report.

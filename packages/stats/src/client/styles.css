@@ -30,14 +30,14 @@
 	--ink-4: #46464c;
 	--ink-inverse: #0a0a0b;
 
-	/* Accent: omp cyan → pink. Solid `--accent` for text/strokes, gradient for hero marks. */
-	--accent-a: #5ad8e6;
-	--accent-b: #ed4abf;
-	--accent: #f068c8;
-	--accent-soft: rgba(237, 74, 191, 0.14);
-	--accent-line: rgba(237, 74, 191, 0.35);
-	--accent-gradient: linear-gradient(100deg, var(--accent-a), var(--accent-b));
-	--focus: #5ad8e6;
+	/* Accent: Continuum Ember → Pulse → Iris. Solid `--accent` for text/strokes, gradient for hero marks. */
+	--accent-a: #ffa53d;
+	--accent-b: #7a5cff;
+	--accent: #ff5c7a;
+	--accent-soft: rgba(255, 92, 122, 0.14);
+	--accent-line: rgba(255, 92, 122, 0.35);
+	--accent-gradient: linear-gradient(100deg, var(--accent-a), #ff5c7a, var(--accent-b));
+	--focus: #a48fff;
 
 	/* Status. Live (real-time presence) is reserved for the live indicator. */
 	--ok: #3ecf8e;
@@ -52,8 +52,8 @@
 	--chart-grid: rgba(255, 255, 255, 0.055);
 	--chart-axis: #5c5c64;
 	--chart-cursor: rgba(255, 255, 255, 0.05);
-	--chart-primary: #5ad8e6;
-	--chart-secondary: #ed4abf;
+	--chart-primary: #a48fff;
+	--chart-secondary: #ff5c7a;
 
 	--shadow-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.5);
 	--shadow-2: 0 8px 24px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
@@ -83,12 +83,12 @@
 	--ink-4: #b9b9c0;
 	--ink-inverse: #ffffff;
 
-	--accent-a: #1fa9bb;
-	--accent-b: #d42ea3;
-	--accent: #c42596;
-	--accent-soft: rgba(212, 46, 163, 0.1);
-	--accent-line: rgba(212, 46, 163, 0.3);
-	--focus: #1fa9bb;
+	--accent-a: #b35c00;
+	--accent-b: #5436c9;
+	--accent: #b3234a;
+	--accent-soft: rgba(179, 35, 74, 0.1);
+	--accent-line: rgba(179, 35, 74, 0.3);
+	--focus: #5436c9;
 
 	--ok: #12a36b;
 	--ok-soft: rgba(18, 163, 107, 0.11);
@@ -101,8 +101,8 @@
 	--chart-grid: rgba(0, 0, 0, 0.06);
 	--chart-axis: #9a9aa2;
 	--chart-cursor: rgba(0, 0, 0, 0.04);
-	--chart-primary: #1fa9bb;
-	--chart-secondary: #d42ea3;
+	--chart-primary: #5436c9;
+	--chart-secondary: #d6335a;
 
 	--shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04);
 	--shadow-2: 0 8px 24px rgba(0, 0, 0, 0.1);

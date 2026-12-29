@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # AI tool-schema normalization
 
 `@oh-my-pi/pi-ai` exposes shared schema normalization helpers that providers

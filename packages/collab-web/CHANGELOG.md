@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Continuum name, mark and colours; the upstream analytics script, sitemap and robots file are removed.
+
 ## [19.5.1] - 2026-12-11
 
 ### Fixed

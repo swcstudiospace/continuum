@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { gzipSync } from "node:zlib";
-import { decodeDocsIndex } from "@oh-my-pi/pi-coding-agent/internal-urls/docs-index";
+import { decodeDocsIndex, stripDocBanner } from "@oh-my-pi/pi-coding-agent/internal-urls/docs-index";
 import { buildDocsIndexPayload } from "../../scripts/generate-docs-index";
 
 function embed(files: readonly string[], bodies: readonly string[]): string {
@@ -33,6 +33,14 @@ describe("decodeDocsIndex (embedded docs path)", () => {
 
 	it("returns null when there is no newline separator (empty placeholder)", () => {
 		expect(decodeDocsIndex("")).toBeNull();
+	});
+});
+
+describe("stripDocBanner", () => {
+	it("drops the brand banner so omp:// readers get only the page, keeping other images", () => {
+		const banner = '<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>';
+		const page = '# Title\n\n<p align="center"><img src="shot.png" alt="shot"></p>\n';
+		expect(stripDocBanner(`${banner}\n\n${page}`)).toBe(page);
 	});
 });
 

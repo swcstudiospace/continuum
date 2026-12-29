@@ -13,7 +13,7 @@ func TestLaunchOptionsCommand(t *testing.T) {
 	}{
 		{
 			name: "default runs omp in rpc mode without titles",
-			want: []string{"omp", "--mode", "rpc", "--no-title"},
+			want: []string{"continuum", "--mode", "rpc", "--no-title"},
 		},
 		{
 			name: "every flag, then extra args",
@@ -51,7 +51,7 @@ func TestLaunchOptionsCommand(t *testing.T) {
 		{
 			name:    "an empty tool list passes --no-tools",
 			options: LaunchOptions{Tools: []string{}},
-			want:    []string{"omp", "--mode", "rpc", "--no-tools", "--no-title"},
+			want:    []string{"continuum", "--mode", "rpc", "--no-tools", "--no-title"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

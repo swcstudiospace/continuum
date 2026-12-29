@@ -5,7 +5,7 @@ title: Stream rules
 lede: Catch a specific mistake while the model is writing it, hand it the correction, and let it try again.
 ---
 
-A stream rule watches what the model writes, both its replies and the arguments of its tool calls, for a pattern you define. When the pattern appears, omp stops the output, gives the model your correction, and lets it continue from there. A bad edit is stopped before it reaches your files.
+A stream rule watches what the model writes, both its replies and the arguments of its tool calls, for a pattern you define. When the pattern appears, Continuum stops the output, gives the model your correction, and lets it continue from there. A bad edit is stopped before it reaches your files.
 
 Use a stream rule for a mistake you can recognize by its text: a banned function, a dangerous shell flag, a phrase the model keeps using. The rule costs no context until it fires. For guidance that applies to every task, use a [context file](/docs/context-files) instead.
 
@@ -28,9 +28,9 @@ differs. Use `--force-with-lease` only when the user asks for it.
 
 The file name is the rule's name. The frontmatter says when the rule fires: `condition` is a regular expression, and `scope` limits it to the `bash` tool. The body is the correction the model receives. Keep it short and say what to do instead.
 
-Run `/new` to load the rule. The next time the model starts a `git push --force` command, omp stops the call before it runs and the model tries again with your instructions.
+Run `/new` to load the rule. The next time the model starts a `git push --force` command, Continuum stops the call before it runs and the model tries again with your instructions.
 
-### Let omp write the rule
+### Let Continuum write the rule
 
 When the model has just done something you want to stop for good, describe it:
 
@@ -38,16 +38,16 @@ When the model has just done something you want to stop for good, describe it:
 /omfg stop adding "as any" casts to make type errors go away
 ```
 
-omp drafts a rule from your complaint, checks it against the recent conversation, and asks where to save it: **This project (.omp/rules)** or **Global — all projects (~/.omp/agent/rules)**. The rule is active as soon as you see **Saved TTSR rule to** and the path.
+Continuum drafts a rule from your complaint, checks it against the recent conversation, and asks where to save it: **This project (.omp/rules)** or **Global — all projects (~/.omp/agent/rules)**. The rule is active as soon as you see **Saved TTSR rule to** and the path.
 
 ## Where rules go
 
 | Scope | Location |
 |---|---|
-| Project | `.omp/rules/<name>.md` in the directory you start omp from |
+| Project | `.omp/rules/<name>.md` in the directory you start Continuum from |
 | User | `~/.omp/agent/rules/<name>.md` |
 
-Files may end in `.md` or `.mdc`. omp also reads `.agents/rules/` and `.agent/rules/` in your project and home directory, and plugins can bundle rules.
+Files may end in `.md` or `.mdc`. Continuum also reads `.agents/rules/` and `.agent/rules/` in your project and home directory, and plugins can bundle rules.
 
 If two rules have the same name, the project rule wins over the user rule. Rules are read when a session starts and again on `/new` and `/clear`.
 
@@ -56,7 +56,7 @@ If two rules have the same name, the project rule wins over the user rule. Rules
 Check a rule from the shell before you rely on it:
 
 ```sh
-omp ttsr test --rule .omp/rules/no-force-push.md \
+continuum ttsr test --rule .omp/rules/no-force-push.md \
   --source tool --tool bash 'git push origin main --force'
 ```
 
@@ -64,16 +64,16 @@ The rule should appear as triggered. `--source`, `--tool`, and `--path` describe
 
 | Command | What it does |
 |---|---|
-| `omp ttsr list` | Lists every active rule with its triggers, scope, and source file. |
-| `omp ttsr test '<text>'` | Reports which rules the text triggers. Add `--verbose` to see why the others did not. |
-| `omp ttsr test <file>` | Tests the contents of a file as if the model were writing it. |
-| `omp ttsr scan [dir]` | Finds existing files that already match your rules. Add `--rule <file>` to scan for one rule. |
+| `continuum ttsr list` | Lists every active rule with its triggers, scope, and source file. |
+| `continuum ttsr test '<text>'` | Reports which rules the text triggers. Add `--verbose` to see why the others did not. |
+| `continuum ttsr test <file>` | Tests the contents of a file as if the model were writing it. |
+| `continuum ttsr scan [dir]` | Finds existing files that already match your rules. Add `--rule <file>` to scan for one rule. |
 
 ## What happens when a rule fires
 
 By default a match interrupts the model at once.
 
-1. omp stops the response. A tool call that matched does not run.
+1. Continuum stops the response. A tool call that matched does not run.
 2. The transcript shows **Injecting rule:** and the rule's name.
 3. The partial output is thrown away, and the rule's body is given to the model.
 4. The model writes a new response with the correction in view.
@@ -82,7 +82,7 @@ A rule replaces nothing on its own. It tells the model what was wrong, and the m
 
 ## When rules are checked
 
-How a rule is triggered decides when omp checks it and whether it can interrupt.
+How a rule is triggered decides when Continuum checks it and whether it can interrupt.
 
 | Trigger | Checked | Can interrupt |
 |---|---|---|
@@ -90,12 +90,12 @@ How a rule is triggered decides when omp checks it and whether it can interrupt.
 | `astCondition`, a code structure pattern | When an edit or write call is complete, before it runs | Yes, by blocking the call |
 | `question`, a yes-or-no question | After a reply, a reasoning block, or a tool call is complete | No |
 
-A rule that cannot interrupt, because of its trigger or its `interruptMode`, is checked once at the end of the output instead of during it. omp still delivers its correction:
+A rule that cannot interrupt, because of its trigger or its `interruptMode`, is checked once at the end of the output instead of during it. Continuum still delivers its correction:
 
 - For a tool call, the call runs, and the correction arrives next to the tool's result.
 - For reply text, the reply finishes, and the correction follows as a hidden message that the model answers.
 
-omp also runs a final check when each reply, reasoning block, and tool call ends, so a pattern that spans several lines is not missed.
+Continuum also runs a final check when each reply, reasoning block, and tool call ends, so a pattern that spans several lines is not missed.
 
 ## Choose what a rule watches
 
@@ -115,7 +115,7 @@ List several as a YAML list or a comma-separated string:
 scope: "tool:edit(*.rs), tool:write(*.rs)"
 ```
 
-For the edit and write tools, omp matches the code being added, not the tool's raw arguments. Code that is already in the file and not repeated in the call is invisible to the rule.
+For the edit and write tools, Continuum matches the code being added, not the tool's raw arguments. Code that is already in the file and not repeated in the call is invisible to the rule.
 
 A narrow scope matters. A rule that watches everything fires on discussion, logs, and unrelated code.
 
@@ -157,9 +157,9 @@ Do not say tests pass unless you ran them in this session. Run them, or say
 that they have not been run.
 ```
 
-After each reply or tool call in scope, omp sends the question to the model in the `judge` role. A yes delivers the rule as a warning. A judged rule never interrupts.
+After each reply or tool call in scope, Continuum sends the question to the model in the `judge` role. A yes delivers the rule as a warning. A judged rule never interrupts.
 
-Judging costs a model call per output, so it is controlled by the `ttsr.judge` setting. With the default, `auto`, omp judges only when the `judge` role points at a dedicated judge model. Set it to `on` to judge with whatever model the role resolves to, or `off` to disable judged rules. See [Models & roles](/docs/roles) for roles.
+Judging costs a model call per output, so it is controlled by the `ttsr.judge` setting. With the default, `auto`, Continuum judges only when the `judge` role points at a dedicated judge model. Set it to `on` to judge with whatever model the role resolves to, or `off` to disable judged rules. See [Models & roles](/docs/roles) for roles.
 
 Add a `condition` to a judged rule to ask the question only when the pattern matches first.
 
@@ -208,13 +208,13 @@ in your reply.
 
 ## Built-in rules
 
-omp ships a set of rules for common mistakes in Go, Rust, and TypeScript code. Their names start with `go-`, `rs-`, and `ts-`. All of them remind and never interrupt. Run `omp ttsr list` to see them.
+Continuum ships a set of rules for common mistakes in Go, Rust, and TypeScript code. Their names start with `go-`, `rs-`, and `ts-`. All of them remind and never interrupt. Run `continuum ttsr list` to see them.
 
 Turn one off by name, or turn off the whole set:
 
 ```sh
-omp config set ttsr.disabledRules '["ts-no-any"]'
-omp config set ttsr.builtinRules false
+continuum config set ttsr.disabledRules '["ts-no-any"]'
+continuum config set ttsr.builtinRules false
 ```
 
 `ttsr.disabledRules` also works for your own rules.
@@ -247,7 +247,7 @@ Find these under **Context**, then **Rules (TTSR)**, in `/settings`.
 | `ttsr.repeatMode` | `once` | `once` or `after-gap`. |
 | `ttsr.repeatGap` | `10` | Completed turns before a rule can fire again in `after-gap` mode. |
 | `ttsr.judge` | `auto` | When `question` rules are judged: `auto`, `on`, or `off`. |
-| `ttsr.builtinRules` | `true` | Loads the rules that ship with omp. |
+| `ttsr.builtinRules` | `true` | Loads the rules that ship with Continuum. |
 | `ttsr.disabledRules` | `[]` | Rule names to ignore. |
 
 ## Limits
@@ -263,10 +263,10 @@ For a check that must run code, or must hold no matter what the model writes, us
 
 | Symptom | Fix |
 |---|---|
-| `omp ttsr list` does not show the rule. | Check that the file is in `.omp/rules/` of the directory you run from, starts with `---` on the first line, and has a `condition`, `astCondition`, or `question`. Check that the name is not in `ttsr.disabledRules`. |
-| `omp ttsr test` does not trigger. | Add `--verbose`. Pass the same `--source`, `--tool`, and `--path` the live call would have. An `astCondition` needs `--source tool` and a `--path` with a file extension. |
+| `continuum ttsr list` does not show the rule. | Check that the file is in `.omp/rules/` of the directory you run from, starts with `---` on the first line, and has a `condition`, `astCondition`, or `question`. Check that the name is not in `ttsr.disabledRules`. |
+| `continuum ttsr test` does not trigger. | Add `--verbose`. Pass the same `--source`, `--tool`, and `--path` the live call would have. An `astCondition` needs `--source tool` and a `--path` with a file extension. |
 | The test triggers but a live session does not. | The rule already fired once in this session, or the session started before you saved the file. Run `/new`. |
-| A `question` rule never fires. | `ttsr.judge` is `auto` and no judge model is set. Set `ttsr.judge` to `on`. `omp ttsr test` never calls the judge, so it reports these rules as not triggered. |
+| A `question` rule never fires. | `ttsr.judge` is `auto` and no judge model is set. Set `ttsr.judge` to `on`. `continuum ttsr test` never calls the judge, so it reports these rules as not triggered. |
 | A rule fires too often. | Tighten `condition`, add a tool and file `scope`, or add `globs`. Add its name to `ttsr.disabledRules` while you revise it. |
 | The interrupted text stays in the conversation. | Set `ttsr.contextMode` back to `discard`. |
 | A regular expression is ignored. | It did not compile. Use JavaScript syntax, and quote the value in YAML with single quotes so backslashes survive. |

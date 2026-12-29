@@ -276,7 +276,12 @@ describe("AgentSession.restoreInterruptedTurn (omp --restore)", () => {
 		const label = manager.getJob("bg_1")?.label ?? "";
 		expect(label).toMatch(/^[^\n]{117}\.\.\.$/);
 		const proc = await new ProcProtocolHandler().resolve(parseInternalUrl("proc://bg_1"), { session: toolSession });
-		for (const text of ["bg_1", "Previous OMP process exited", "outcome is unknown", "verify before rerunning"]) {
+		for (const text of [
+			"bg_1",
+			"Previous Continuum process exited",
+			"outcome is unknown",
+			"verify before rerunning",
+		]) {
 			expect(replayedText()).toContain(text);
 			expect(proc.content).toContain(text);
 		}

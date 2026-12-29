@@ -2,6 +2,7 @@
  * `omp auth-gateway` — run a forward proxy that injects auth from the broker.
  */
 
+import { CLI_NAME } from "@oh-my-pi/pi-utils";
 import { Args, Command, Flags, renderCommandHelp } from "@oh-my-pi/pi-utils/cli";
 import {
 	AUTH_GATEWAY_ACTIONS,
@@ -52,26 +53,26 @@ export default class AuthGateway extends Command {
 	};
 
 	static examples = [
-		"# Boot the gateway against the configured broker\n  omp auth-gateway serve",
-		'# Serve the same routes as JSON lines on stdin/stdout with your own credentials\n  echo \'{"id":1,"path":"/v1/chat/completions","body":{"model":"@smol","messages":[{"role":"user","content":"hi"}]}}\' | omp auth-gateway stdio',
-		"# Boot on a non-default port\n  omp auth-gateway serve --bind=127.0.0.1:4000",
+		"# Boot the gateway against the configured broker\n  continuum auth-gateway serve",
+		'# Serve the same routes as JSON lines on stdin/stdout with your own credentials\n  echo \'{"id":1,"path":"/v1/chat/completions","body":{"model":"@smol","messages":[{"role":"user","content":"hi"}]}}\' | continuum auth-gateway stdio',
+		"# Boot on a non-default port\n  continuum auth-gateway serve --bind=127.0.0.1:4000",
 		'# Call a configured role (`modelRoles.smol`) through a running serve gateway\n  curl http://127.0.0.1:4000/v1/chat/completions -H \'Content-Type: application/json\' -d \'{"model":"@smol","messages":[{"role":"user","content":"hi"}]}\'',
-		"# Trust client IP headers from a trusted reverse proxy\n  omp auth-gateway serve --trust-proxy-headers",
-		"# Print the gateway bearer token (creates one on first run)\n  omp auth-gateway token",
-		"# Rotate the gateway bearer token\n  omp auth-gateway token --regenerate",
-		"# Run on loopback without any bearer (anyone on this host can call)\n  omp auth-gateway serve --no-auth",
-		"# Also admit scoped client tokens listed in a file\n  omp auth-gateway serve --clients=/etc/omp/gateway-clients.json",
-		"# Serve without loading installed or project extensions\n  omp auth-gateway serve --no-extensions",
-		"# Show local gateway + broker config status\n  omp auth-gateway status",
-		"# Probe each broker credential to see which one is producing 401s\n  omp auth-gateway check",
-		"# Same, machine-readable for scripts\n  omp auth-gateway check --json",
-		"# Strict check — also exercises each credential with a real chat-completion ping\n  omp auth-gateway check --strict",
+		"# Trust client IP headers from a trusted reverse proxy\n  continuum auth-gateway serve --trust-proxy-headers",
+		"# Print the gateway bearer token (creates one on first run)\n  continuum auth-gateway token",
+		"# Rotate the gateway bearer token\n  continuum auth-gateway token --regenerate",
+		"# Run on loopback without any bearer (anyone on this host can call)\n  continuum auth-gateway serve --no-auth",
+		"# Also admit scoped client tokens listed in a file\n  continuum auth-gateway serve --clients=/etc/omp/gateway-clients.json",
+		"# Serve without loading installed or project extensions\n  continuum auth-gateway serve --no-extensions",
+		"# Show local gateway + broker config status\n  continuum auth-gateway status",
+		"# Probe each broker credential to see which one is producing 401s\n  continuum auth-gateway check",
+		"# Same, machine-readable for scripts\n  continuum auth-gateway check --json",
+		"# Strict check — also exercises each credential with a real chat-completion ping\n  continuum auth-gateway check --strict",
 	];
 
 	async run(): Promise<void> {
 		const { args, flags } = await this.parse(AuthGateway);
 		if (!args.action) {
-			renderCommandHelp("omp", "auth-gateway", AuthGateway);
+			renderCommandHelp(CLI_NAME, "auth-gateway", AuthGateway);
 			return;
 		}
 		const cmd: AuthGatewayCommandArgs = {

@@ -5,7 +5,7 @@ title: Session tree
 lede: Rewind to an earlier turn, switch branches inside a session, or fork into a separate session without losing prior work.
 ---
 
-Every omp session is a tree, not a flat transcript. When you step back to an earlier message and take a different direction, omp keeps the original path intact beside the new one so you can experiment without losing prior work.
+Every Continuum session is a tree, not a flat transcript. When you step back to an earlier message and take a different direction, Continuum keeps the original path intact beside the new one so you can experiment without losing prior work.
 
 To inspect and jump anywhere inside the current session file, run:
 
@@ -39,7 +39,7 @@ Run `/rewind` (or `/branch`), or press `Escape` twice with an empty composer. Th
 
 Selecting a **user prompt** rewinds to just before that prompt and restores the prompt (with its image attachments) into the composer so you can revise and resend it. Selecting an **assistant reply** lands right after that reply with an empty composer.
 
-Rewinding does not start a new session. The path you leave stays in this session as a branch; use `/tree` to revisit it. If omp is still working when you rewind, it stops first.
+Rewinding does not start a new session. The path you leave stays in this session as a branch; use `/tree` to revisit it. If Continuum is still working when you rewind, it stops first.
 
 ## Navigate branches in place (`/tree`)
 
@@ -71,7 +71,7 @@ When `branchSummary.enabled` is `true` (default `false`), switching to another p
 
 - **No summary**: continue with only the context on the selected path.
 - **Summarize**: attach a generated recap of the abandoned path to the new branch.
-- **Summarize with custom prompt**: tell omp what the recap should preserve.
+- **Summarize with custom prompt**: tell Continuum what the recap should preserve.
 
 In `/tree`, press `Shift+Enter` to summarize and switch immediately without waiting for the prompt (works even when `branchSummary.enabled` is `false`). Press `Escape` while summarization runs to cancel and return to the picker.
 
@@ -100,7 +100,7 @@ Run `/fork` to duplicate the entire current session—its tree, history, and art
 - `/fork`: clone and switch in this terminal.
 - `/fork pane`: clone and open in a new pane.
 - `/fork window` (or `/fork tab`): clone and open in a new window or tab.
-- `omp --fork <session-id-or-jsonl>`: fork a saved session from the shell into your current project.
+- `continuum --fork <session-id-or-jsonl>`: fork a saved session from the shell into your current project.
 
 `/fork` requires a saved session (unavailable with `--no-session`) and cannot run while a response is streaming.
 
@@ -126,5 +126,5 @@ If you jump to the wrong point in `/tree`, nothing is lost:
 
 - [Sessions](/docs/sessions): resume, rename, pin, move, export, and share saved sessions.
 - [Context & compaction](/docs/context): how compaction summaries differ from branch summaries.
-- [Using omp](/docs/using): everyday steering, queueing, and side questions.
+- [Using Continuum](/docs/using): everyday steering, queueing, and side questions.
 - [Keybindings](/docs/keybindings): bind `app.tree.previousBranch`, `app.tree.nextBranch`, and session shortcuts.

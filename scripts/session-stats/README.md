@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # session-stats
 
 Ad-hoc analyses over the local agent session corpus
@@ -97,7 +99,7 @@ reads of the same file, the largest single tool results, compactions, and
 edit-failure churn.
 
 The LLM phase (default `anthropic/claude-sonnet-5-6` via `@oh-my-pi/pi-ai`,
-credentials resolved through omp's auth storage — stored key, OAuth, or env
+credentials resolved through Continuum's auth storage — stored key, OAuth, or env
 var) classifies the costliest sessions: multi-topic sessions that should have
 been split or handed off, task spawns that were wasteful or failed to transfer
 context, and the biggest waste sources with concrete fixes. A final aggregate

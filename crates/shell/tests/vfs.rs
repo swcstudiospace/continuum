@@ -578,9 +578,9 @@ async fn commands_run_through_a_wrapper_receive_host_paths_for_url_arguments() {
 	assert_eq!(run.stdout.lines().collect::<Vec<_>>(), expected);
 }
 
-/// `omp` resolves the URLs it is given itself, selectors included, so its
-/// arguments and environment reach it as written: run by name, by path, or
-/// through a program that execs it.
+/// `continuum` (like upstream `omp`) resolves the URLs it is given itself,
+/// selectors included, so its arguments and environment reach it as written:
+/// run by name, by path, or through a program that execs it.
 #[cfg(unix)]
 #[tokio::test]
 async fn omp_receives_its_url_arguments_as_written() {
@@ -589,18 +589,16 @@ async fn omp_receives_its_url_arguments_as_written() {
 	fs::create_dir(&docs).expect("provider directory");
 	fs::write(docs.join("a.txt"), b"alpha\n").expect("document");
 	let bin = tempfile::tempdir().expect("program directory");
-	let omp = bin.path().join("omp");
-	omp_shell::testkit::program::write(
-		&omp,
-		"#!/bin/sh\nprintf '%s\\n' \"$@\" \"ref=$REF\"\n",
-		0o755,
-	);
+	let program = "#!/bin/sh\nprintf '%s\\n' \"$@\" \"ref=$REF\"\n";
+	let continuum = bin.path().join("continuum");
+	omp_shell::testkit::program::write(&continuum, program, 0o755);
+	omp_shell::testkit::program::write(&bin.path().join("omp"), program, 0o755);
 	let script = format!(
-		"PATH='{bin}':$PATH; REF=virtual://docs/a.txt omp read virtual://docs/a.txt:1-2 \
-		 --from=virtual://docs/a.txt; nice omp read virtual://docs; '{omp}' read \
-		 @virtual://docs/a.txt",
+		"PATH='{bin}':$PATH; REF=virtual://docs/a.txt continuum read virtual://docs/a.txt:1-2 \
+		 --from=virtual://docs/a.txt; nice continuum read virtual://docs; '{continuum}' read \
+		 @virtual://docs/a.txt; omp read virtual://docs",
 		bin = bin.path().display(),
-		omp = omp.display(),
+		continuum = continuum.display(),
 	);
 	let run = run_virtual(directory.path(), &script).await;
 	assert_eq!(run.status, Some(0), "{}", run.stderr);
@@ -614,6 +612,9 @@ async fn omp_receives_its_url_arguments_as_written() {
 		"ref=",
 		"read",
 		"@virtual://docs/a.txt",
+		"ref=",
+		"read",
+		"virtual://docs",
 		"ref=",
 	];
 	assert_eq!(run.stdout.lines().collect::<Vec<_>>(), expected);

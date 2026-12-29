@@ -23,6 +23,7 @@ Status: waves 1-4 implemented in the working tree, being verified and shipped as
 
 ## Accumulated Context
 
+- Phase 12 (identity, AGPL-3.0) is implemented and verified in the working tree, not committed: see `phases/12-continuum-identity/12-VERIFICATION.md`.
 - Iterator helpers in Bun 1.5.0 are ~40x slower than for-of; the kernel uses native array methods and site-local recursion.
 - JavaScriptCore runs proper tail calls; V8 does not, so walks cap recursion depth.
 - oxlint/oxfmt need AVX2; on hosts without it run them under `qemu-x86_64 -cpu max`.

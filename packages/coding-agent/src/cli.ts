@@ -19,7 +19,7 @@ import type { MessagePort } from "node:worker_threads";
 import type { CliConfig, CommandMetadata } from "@oh-my-pi/pi-utils/cli";
 import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
 import {
-	APP_NAME,
+	CLI_NAME,
 	getActiveProfile,
 	MIN_BUN_VERSION,
 	normalizeProfileName,
@@ -83,11 +83,14 @@ if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
 	process.exit(1);
 }
 
+/** Herdr recognizes this agent only by omp's process name. */
+const PROCESS_NAME = process.env.HERDR_ENV === "1" ? "omp" : CLI_NAME;
+
 // On Windows `process.title` is the shared console title, not a process name
 // (see `setProcessName`): every omp child would retitle the pane's tab.
 if (process.platform !== "win32") {
 	try {
-		process.title = APP_NAME;
+		process.title = PROCESS_NAME;
 	} catch {}
 }
 
@@ -131,7 +134,7 @@ async function beginPrepaint(argv: readonly string[]): Promise<boolean> {
 async function setFullProcessName(): Promise<void> {
 	// Latency boundary: bun:ffi/node:os are unnecessary before the first frame.
 	const { setProcessName } = await import("@oh-my-pi/pi-utils/process-name");
-	setProcessName(APP_NAME);
+	setProcessName(PROCESS_NAME);
 }
 
 /** Install PI_PROXY handling before any command implementation can make a provider request. */
@@ -716,7 +719,7 @@ export async function runCli(argv: string[]): Promise<void> {
 			return;
 		}
 		runningCommand = resolved.argv[0];
-		await run({ bin: APP_NAME, version: VERSION, argv: resolved.argv, commands, metadataHelp: showHelp });
+		await run({ bin: CLI_NAME, version: VERSION, argv: resolved.argv, commands, metadataHelp: showHelp });
 	} finally {
 		stopStartupComposer?.();
 	}

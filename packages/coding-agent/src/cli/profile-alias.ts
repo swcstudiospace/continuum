@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
+import { CLI_NAME, normalizeProfileName } from "@oh-my-pi/pi-utils/dirs";
 import { quotePosixArgument } from "../utils/shell-quote";
 
 export type ProfileAliasShell = "bash" | "zsh" | "fish" | "powershell" | "pwsh";
@@ -40,7 +40,12 @@ export interface ProfileAliasInstallResult {
 	reloadedWith: string;
 }
 
-const DEFAULT_ALIAS_COMMAND: ProfileAliasCommand = { display: "omp", posix: "omp", fish: "omp", powerShell: "omp" };
+const DEFAULT_ALIAS_COMMAND: ProfileAliasCommand = {
+	display: CLI_NAME,
+	posix: CLI_NAME,
+	fish: CLI_NAME,
+	powerShell: CLI_NAME,
+};
 
 const ALIAS_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 
@@ -121,7 +126,7 @@ const SHELLS: Record<ProfileAliasShell, ShellSpec> = {
 				"omp-profiles.fish",
 			),
 		body: (aliasName, profile, command) => [
-			`function ${aliasName} --wraps omp --description 'OMP profile ${profile}'`,
+			`function ${aliasName} --wraps ${CLI_NAME} --description 'Continuum profile ${profile}'`,
 			`    command ${command.fish} --profile=${profile} $argv`,
 			"end",
 		],
@@ -153,7 +158,7 @@ function validateAliasName(aliasName: string, shell: ProfileAliasShell): string 
 		throw new Error(`Invalid alias "${aliasName}". Alias names must match ${ALIAS_NAME_RE.source}.`);
 	}
 	const lower = normalized.toLowerCase();
-	if (lower === "omp") throw new Error('Invalid alias "omp". Refusing to shadow the base omp command.');
+	if (lower === CLI_NAME) throw new Error(`Invalid alias "${CLI_NAME}". Refusing to shadow the base command.`);
 	if (SHELLS[shell].reserved.has(lower)) {
 		throw new Error(`Invalid alias "${aliasName}". Refusing to create a ${shell} reserved word.`);
 	}

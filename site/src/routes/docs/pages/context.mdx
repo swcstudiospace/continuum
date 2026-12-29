@@ -5,7 +5,7 @@ title: Context & compaction
 lede: See what fills your context window, let automatic compaction keep long sessions moving, and use /compact, /handoff, and /shake deliberately.
 ---
 
-Every model has a finite context window. In a long session, file reads, command output, and conversation turns eventually fill it. Automatic compaction is enabled by default so omp keeps working without manual intervention.
+Every model has a finite context window. In a long session, file reads, command output, and conversation turns eventually fill it. Automatic compaction is enabled by default so Continuum keeps working without manual intervention.
 
 Inspect your current usage and active compaction threshold at any time:
 
@@ -28,9 +28,9 @@ To opt into larger advertised context windows where a provider offers them (whic
 
 ## How automatic compaction works
 
-Before calling a compaction method, omp automatically trims stale copies of files that were read again (`compaction.supersedeReads`, default `true`) and elides consumed results with no useful content, such as empty searches or timed-out waits (`compaction.dropUseless`, default `true`).
+Before calling a compaction method, Continuum automatically trims stale copies of files that were read again (`compaction.supersedeReads`, default `true`) and elides consumed results with no useful content, such as empty searches or timed-out waits (`compaction.dropUseless`, default `true`).
 
-When usage still crosses the trigger, omp walks `compaction.methodOrder` in order and falls through if a method is unavailable or fails. The default order is:
+When usage still crosses the trigger, Continuum walks `compaction.methodOrder` in order and falls through if a method is unavailable or fails. The default order is:
 
 1. `remote`: provider-native server compaction when the active route supports it.
 2. `handoff`: generates a structured continuation brief covering goals, decisions, progress, and next steps, in the background and over the warm prompt cache.
@@ -38,12 +38,12 @@ When usage still crosses the trigger, omp walks `compaction.methodOrder` in orde
 4. `shake`: replaces eligible bulky tool outputs and large blocks with short, recoverable `local://N.log` spill references without calling a model.
 5. `soft`: summarizes older history locally with a model.
 
-Whichever method succeeds, omp keeps recent turns verbatim (targeted by `compaction.keepRecentTokens`, default `20000`) and replaces only older history in the model's live window. Normal compaction never deletes your saved session history—earlier turns remain navigable in [Session tree](/docs/session-tree).
+Whichever method succeeds, Continuum keeps recent turns verbatim (targeted by `compaction.keepRecentTokens`, default `20000`) and replaces only older history in the model's live window. Normal compaction never deletes your saved session history—earlier turns remain navigable in [Session tree](/docs/session-tree).
 
 ### Current trigger rules
 
-- **Default rule (`thresholdPercent: -1`, `thresholdTokens: -1`)**: omp compacts at the active model's **context window minus its reserve, capped at 690,000 tokens**. Million-token models therefore compact at 690K tokens by default rather than waiting for 1M.
-- **Reserve sizing**: when `compaction.reserveTokens` is unset, omp reserves the larger of 16,384 tokens or 15% of the window (smaller windows use the proportional reserve).
+- **Default rule (`thresholdPercent: -1`, `thresholdTokens: -1`)**: Continuum compacts at the active model's **context window minus its reserve, capped at 690,000 tokens**. Million-token models therefore compact at 690K tokens by default rather than waiting for 1M.
+- **Reserve sizing**: when `compaction.reserveTokens` is unset, Continuum reserves the larger of 16,384 tokens or 15% of the window (smaller windows use the proportional reserve).
 - **Explicit overrides**: `compaction.thresholdTokens` (fixed token count) overrides `compaction.thresholdPercent`. Per-model entries in `compaction.modelThresholds` (also editable in `/models`) override global thresholds for exact `provider/model-id` or `provider/*` prefix matches.
 - **When checks fire**: after a turn crosses the threshold, at safe mid-turn boundaries during long tool loops (`compaction.midTurnEnabled: true`), on context-overflow or incomplete-output recovery (followed by an automatic retry), and optionally while idle (`compaction.idleEnabled: false`).
 
@@ -51,7 +51,7 @@ By default, `compaction.asyncEnabled: true` speculatively prepares eligible summ
 
 ### What you see on screen
 
-During compaction, omp displays a status indicator; press `Escape` to cancel it. Once complete, a slim divider appears in the transcript—such as `soft-compacted`, `remote-compacted`, or `handed-off`—alongside the token reduction. Pre-compaction turns collapse behind the divider by default (`display.collapseCompacted: true`); press `Ctrl+O` to expand and read the summary.
+During compaction, Continuum displays a status indicator; press `Escape` to cancel it. Once complete, a slim divider appears in the transcript—such as `soft-compacted`, `remote-compacted`, or `handed-off`—alongside the token reduction. Pre-compaction turns collapse behind the divider by default (`display.collapseCompacted: true`); press `Ctrl+O` to expand and read the summary.
 
 ## Manual recovery: `/compact`, `/handoff`, and `/shake`
 
@@ -97,11 +97,11 @@ A shake changes what the model receives, not what you see in the conversation. T
 | `/shake images` | Image blocks from the active context | Original session messages; no spill file. |
 | `/shake thinking` | Reasoning blocks not required for native provider replay | Original session messages; no spill file. |
 
-If a result removed by `/shake elide` becomes important later, ask omp to read the `local://N.log` reference from its placeholder.
+If a result removed by `/shake elide` becomes important later, ask Continuum to read the `local://N.log` reference from its placeholder.
 
 ## Configure compaction
 
-Most sessions work well with the defaults. To tune thresholds or enable idle compaction, use `/settings` under **Context → Compaction**, `omp config set`, or `config.yml`:
+Most sessions work well with the defaults. To tune thresholds or enable idle compaction, use `/settings` under **Context → Compaction**, `continuum config set`, or `config.yml`:
 
 ```yaml
 compaction:

@@ -1,6 +1,8 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-mnemopi
 
-Local SQLite memory engine for omp agents.
+Local SQLite memory engine for Continuum agents.
 
 This package is the Bun/TypeScript port of the Mnemosyne memory engine. It provides:
 
@@ -74,7 +76,7 @@ const dynamicLlm = new Mnemopi({
 
 `Mnemopi` itself exposes banks directly through constructor options such as `bank`; it does not hard-code coding-agent project scoping.
 
-The omp coding-agent wrapper adds `mnemopi.scoping` on top of those constructor options:
+The Continuum coding-agent wrapper adds `mnemopi.scoping` on top of those constructor options:
 
 - `global`: one shared bank
 - `per-project`: isolated project memory
@@ -114,3 +116,7 @@ mnemopi sleep
 bun --cwd packages/mnemopi test
 bun --cwd packages/mnemopi run check
 ```
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

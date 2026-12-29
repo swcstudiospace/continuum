@@ -94,10 +94,10 @@ export function buildLeafManifest({ tag, os, cpu, files, version }: BuildLeafMan
 		cpu: [cpu],
 		main: `./${main}`,
 		files: ["*.node", "README.md", ...NATIVE_LEAF_LEGAL_FILES],
-		license: "MIT",
+		license: "AGPL-3.0-only",
 		repository: {
 			type: "git",
-			url: "git+https://github.com/can1357/oh-my-pi.git",
+			url: "git+https://github.com/swcstudiospace/continuum.git",
 			directory: "packages/natives",
 		},
 		engines: {

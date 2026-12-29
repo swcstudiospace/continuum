@@ -33,10 +33,10 @@ describe("executable fallback on unlinked binary", () => {
 	}
 
 	const root = process.platform === "win32" ? "C:" : "";
-	const running = `${root}/opt/Cellar/omp/18.1.8/bin/omp`;
-	const launcher = `${root}/opt/bin/omp`;
-	const fromPath = `${root}/usr/local/bin/omp`;
-	const custom = `${root}/usr/local/bin/my-omp`;
+	const running = `${root}/opt/Cellar/continuum/18.1.8/bin/continuum`;
+	const launcher = `${root}/opt/bin/continuum`;
+	const fromPath = `${root}/usr/local/bin/continuum`;
+	const custom = `${root}/usr/local/bin/my-continuum`;
 
 	function stubLaunch(argv0: string, executable: string[], commands: Record<string, string> = {}, compiled = true) {
 		setProcessProp("execPath", running);
@@ -47,12 +47,12 @@ describe("executable fallback on unlinked binary", () => {
 	}
 
 	it.each<[string, string, string[], Record<string, string>, string]>([
-		["healthy binary", "omp", [running], {}, running],
-		["absolute launcher", launcher, [launcher, fromPath], { omp: fromPath }, launcher],
-		["non-executable launcher", launcher, [fromPath], { omp: fromPath }, fromPath],
-		["generic PATH fallback", "omp", [fromPath], { omp: fromPath }, fromPath],
-		["custom launch name", "my-omp", [custom], { "my-omp": custom }, custom],
-		["no fallback candidate", "omp", [], {}, running],
+		["healthy binary", "continuum", [running], {}, running],
+		["absolute launcher", launcher, [launcher, fromPath], { continuum: fromPath }, launcher],
+		["non-executable launcher", launcher, [fromPath], { continuum: fromPath }, fromPath],
+		["generic PATH fallback", "continuum", [fromPath], { continuum: fromPath }, fromPath],
+		["custom launch name", "my-continuum", [custom], { "my-continuum": custom }, custom],
+		["no fallback candidate", "continuum", [], {}, running],
 	])("selects the entry point and worker binary for %s", (_case, argv0, executable, commands, expected) => {
 		const which = stubLaunch(argv0, executable, commands);
 		expect(resolveCliEntryCmd()).toEqual([expected]);
@@ -61,18 +61,18 @@ describe("executable fallback on unlinked binary", () => {
 	});
 
 	it("does not resolve a relative argv0 against the current directory", () => {
-		stubLaunch("./omp", [path.resolve("./omp")]);
+		stubLaunch("./continuum", [path.resolve("./continuum")]);
 		expect(resolveExecutablePath()).toBe(running);
 	});
 
 	it("does not look up a Windows drive-relative argv0 as a bare command", () => {
-		const which = stubLaunch("C:omp", []);
+		const which = stubLaunch("C:continuum", []);
 		expect(resolveExecutablePath()).toBe(running);
-		expect(which.mock.calls.map(([name]) => name)).toEqual(["omp"]);
+		expect(which.mock.calls.map(([name]) => name)).toEqual(["continuum"]);
 	});
 
 	it("does not perform fallback lookup for a noncompiled process", () => {
-		const which = stubLaunch("omp", [], { omp: fromPath }, false);
+		const which = stubLaunch("continuum", [], { continuum: fromPath }, false);
 		expect(resolveExecutablePath()).toBe(running);
 		expect(which).not.toHaveBeenCalled();
 	});

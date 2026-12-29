@@ -6,7 +6,7 @@
 import * as path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Shell } from "@oh-my-pi/pi-natives";
-import { APP_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { Settings } from "../config/settings";
 import { buildMinimizerOptions } from "../exec/bash-executor";
@@ -37,7 +37,7 @@ export async function runShellCommand(cmd: ShellCommandArgs): Promise<void> {
 	let lastChar: string | null = null;
 
 	const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-	const prompt = chalk.cyan(`${APP_NAME} shell> `);
+	const prompt = chalk.cyan(`${CLI_NAME} shell> `);
 
 	const printHelp = () => {
 		process.stdout.write(

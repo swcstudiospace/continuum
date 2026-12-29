@@ -1,7 +1,11 @@
+<p align="center"><img src="../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # omp-rpc (Go)
 
-Go client for the omp RPC protocol (`omp --mode rpc`, JSON lines over stdio).
+Go client for the Continuum RPC protocol (`continuum --mode rpc`, JSON lines over stdio).
 Module `github.com/can1357/oh-my-pi/sdk/go/omp-rpc`, package `omprpc`, standard library only.
+The module path is inherited from upstream, so `go get` fetches upstream's module; to use this
+one, point a `replace` directive at `sdk/go/omp-rpc` in a Continuum checkout.
 
 ## Layout
 
@@ -11,7 +15,7 @@ Module `github.com/can1357/oh-my-pi/sdk/go/omp-rpc`, package `omprpc`, standard 
 - `client.go` — `Client`: correlation, protocol v2 negotiation, frame delivery.
 - `frame.go` — `rpc_chunk` reassembly. `prompt.go` — `PromptAndWait`, `GetMessages` paging.
   `hosttools.go` — host tools. `hosturis.go` — host URI schemes.
-- `launch.go` — `LaunchOptions`: typed `omp --mode rpc` startup flags (`SessionID`, `Model`, …) built into an `*exec.Cmd`.
+- `launch.go` — `LaunchOptions`: typed `continuum --mode rpc` startup flags (`SessionID`, `Model`, …) built into an `*exec.Cmd`.
 
 Regenerate `wire.go` from the repository root after changing the wire schema
 (`packages/coding-agent/src/modes/rpc/wire`):
@@ -170,3 +174,7 @@ OMP_RPC_SMOKE=1 go test -run TestSmoke -v ./...   # real servers via bun, from t
 
 `TestSmokeModel` drives full prompt turns against the scripted model in
 `packages/coding-agent/test/rpc-wire/fake-openai-server.ts`.
+
+## License
+
+AGPL-3.0-only — see [LICENSE](../../../LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (see [NOTICE](../../../NOTICE)).

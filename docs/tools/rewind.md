@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # rewind
 
 > End an active checkpoint by pruning exploratory context and retaining a concise report.

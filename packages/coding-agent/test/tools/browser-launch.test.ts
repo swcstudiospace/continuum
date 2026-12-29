@@ -16,7 +16,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
 import { readJsonl, TempDir } from "@oh-my-pi/pi-utils";
 import { BrowserPlatform, computeExecutablePath, detectBrowserPlatform } from "@oh-my-pi/pi-utils/browsers";
-import { APP_NAME } from "@oh-my-pi/pi-utils/dirs";
+import { STORAGE_NAME } from "@oh-my-pi/pi-utils/dirs";
 import type { Browser } from "puppeteer-core";
 import { PUPPETEER_REVISIONS } from "puppeteer-core/internal/revisions.js";
 import { chromiumAvailable } from "./chromium-probe";
@@ -230,11 +230,11 @@ async function seedChromeForTesting(dir: TempDir, platform: BrowserPlatform) {
 		XDG_STATE_HOME: dir.join("state"),
 	};
 	for (const xdg of [env.XDG_CACHE_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME]) {
-		fs.mkdirSync(path.join(xdg, APP_NAME), { recursive: true });
+		fs.mkdirSync(path.join(xdg, STORAGE_NAME), { recursive: true });
 	}
 	const executable = computeExecutablePath({
 		buildId: PUPPETEER_REVISIONS.chrome,
-		cacheDir: path.join(env.XDG_CACHE_HOME, APP_NAME, "puppeteer"),
+		cacheDir: path.join(env.XDG_CACHE_HOME, STORAGE_NAME, "puppeteer"),
 		platform,
 	});
 	await Bun.write(executable, "#!/bin/sh\necho 'Chrome for Testing'\n");
@@ -346,7 +346,7 @@ describe("browser executable selection", () => {
 				const { env, executable: pinned } = await seedChromeForTesting(dir, platform);
 				const update = computeExecutablePath({
 					buildId: "999.0.0.0",
-					cacheDir: path.join(env.XDG_CACHE_HOME, APP_NAME, "puppeteer"),
+					cacheDir: path.join(env.XDG_CACHE_HOME, STORAGE_NAME, "puppeteer"),
 					platform,
 				});
 				const probe = (awaitInstall?: string) =>
@@ -377,7 +377,7 @@ describe("browser executable selection", () => {
 				const { env } = await seedChromeForTesting(dir, platform);
 				const replacement = computeExecutablePath({
 					buildId: "999.0.0.0",
-					cacheDir: path.join(env.XDG_CACHE_HOME, APP_NAME, "puppeteer"),
+					cacheDir: path.join(env.XDG_CACHE_HOME, STORAGE_NAME, "puppeteer"),
 					platform,
 				});
 				expect(
@@ -399,7 +399,7 @@ describe("browser executable selection", () => {
 		try {
 			const platform = os.arch() === "arm64" ? BrowserPlatform.MAC_ARM : BrowserPlatform.MAC;
 			const { env } = await seedChromeForTesting(dir, platform);
-			const cacheDir = path.join(env.XDG_CACHE_HOME, APP_NAME, "puppeteer");
+			const cacheDir = path.join(env.XDG_CACHE_HOME, STORAGE_NAME, "puppeteer");
 			fs.rmSync(path.join(cacheDir, "chrome"), { recursive: true });
 			const stable = computeExecutablePath({ buildId: "999.0.0.0", cacheDir, platform });
 			expect(

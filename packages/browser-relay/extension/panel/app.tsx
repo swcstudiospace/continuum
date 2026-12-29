@@ -2,7 +2,7 @@
  * The side panel: owns which session is showing, turns composer output into prompts with the tab context block,
  * keeps each conversation's tabs grouped and their page overlays in step with the session, and hosts the sheets.
  */
-import { OmpMark } from "@oh-my-pi/collab-web/src/components/shell/OmpMark";
+import { ContinuumMark } from "@oh-my-pi/collab-web/src/components/shell/ContinuumMark";
 import type { Notice } from "@oh-my-pi/collab-web/src/lib/client";
 import { each, first } from "@oh-my-pi/pi-continuum/unfold";
 import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
@@ -147,7 +147,7 @@ function replyAfter(session: PanelSession, from: number): Promise<string> {
 			// The turn's entries can land a beat after `working` clears; wait for them.
 			if (text !== "") finish(() => resolve(text));
 		};
-		const timer = window.setTimeout(() => finish(() => reject(new Error("omp did not answer in time"))), 300_000);
+		const timer = window.setTimeout(() => finish(() => reject(new Error("Continuum did not answer in time"))), 300_000);
 		const unsubscribe = session.subscribe(check);
 	});
 }
@@ -202,7 +202,7 @@ function EmptyState(props: {
 	return (
 		<div className="pn-empty">
 			<div className="pn-empty-tile">
-				{tab === null ? <OmpMark size={20} /> : <Favicon src={tab.favIconUrl} size={20} />}
+				{tab === null ? <ContinuumMark size={28} /> : <Favicon src={tab.favIconUrl} size={20} />}
 			</div>
 			<div className="pn-empty-title">{tab === null ? "No tab attached" : tab.title || hostOf(tab.url)}</div>
 			<div className="pn-empty-pills">
@@ -221,7 +221,7 @@ function SecondaryTab(props: { session: RpcSessionInfo; onOpen(): void; onNewHer
 		<div className="pn-secondary">
 			<div className="pn-secondary-card">
 				<div className="pn-empty-tile">
-					<OmpMark size={22} />
+					<ContinuumMark size={30} />
 				</div>
 				<div className="pn-secondary-title">This tab is in another chat</div>
 				<div className="pn-secondary-name">{props.session.title}</div>
@@ -285,7 +285,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 	const view = snapshot ?? EMPTY_SNAPSHOT;
 	const working = view.working;
 	const title =
-		session === null ? "New chat" : (view.state?.sessionName ?? view.header?.title ?? session.title) || "omp";
+		session === null ? "New chat" : (view.state?.sessionName ?? view.header?.title ?? session.title) || "Continuum";
 	const conversation = session === null ? undefined : conversations[session.id];
 
 	const notify = useCallback((level: Notice["level"], message: string): void => {
@@ -538,7 +538,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 			error => {
 				setStrip({
 					tone: "error",
-					message: `Stop didn’t reach omp: ${errorMessage(error)}`,
+					message: `Stop didn’t reach Continuum: ${errorMessage(error)}`,
 					action: { label: "Retry", run: stop },
 				});
 			},
@@ -689,7 +689,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 				const tabIds = [...new Set([...(before?.tabIds ?? []), ...promptTabIds])];
 				updateConversation(target.id, { tabIds, groupId: before?.groupId });
 				if (tabIds.length > 0) {
-					const groupTitle = `omp · ${target.getSnapshot().state?.sessionName ?? target.title}`;
+					const groupTitle = `Continuum · ${target.getSnapshot().state?.sessionName ?? target.title}`;
 					worker.request("groupTabs", { tabIds, title: groupTitle, groupId: before?.groupId }).then(
 						({ groupId }) => updateConversation(target.id, { tabIds, groupId }),
 						error => notify("warning", `Couldn’t group the conversation’s tabs: ${errorMessage(error)}`),
@@ -958,7 +958,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 			return {
 				key: `exit-${session.id}`,
 				tone: "error",
-				message: `omp exited${exited.code === null ? "" : ` (code ${exited.code})`}${detail === "" ? "." : `: ${detail}`}`,
+				message: `Continuum exited${exited.code === null ? "" : ` (code ${exited.code})`}${detail === "" ? "." : `: ${detail}`}`,
 				action: { label: "New chat", run: () => show(null, null) },
 			};
 		}
@@ -1032,7 +1032,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 			meta: "copy command",
 			disabled: sessionId === undefined,
 			onSelect: () => {
-				const command = `omp --resume ${sessionId}`;
+				const command = `continuum --resume ${sessionId}`;
 				void navigator.clipboard.writeText(command).then(
 					() => notify("info", `Copied “${command}”. Paste it in a terminal.`),
 					error => notify("error", `Couldn’t copy: ${errorMessage(error)}`),
@@ -1088,7 +1088,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 				onOpenRpc={openRpc}
 				onNewIn={cwd => {
 					startRpc(cwd, basename(cwd), activeTab === null ? [] : [activeTab.tabId]).catch(error => {
-						setStrip({ tone: "error", message: `Couldn’t start omp in ${cwd}: ${errorMessage(error)}` });
+						setStrip({ tone: "error", message: `Couldn’t start Continuum in ${cwd}: ${errorMessage(error)}` });
 						focusIdleComposer();
 					});
 				}}

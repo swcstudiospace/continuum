@@ -1096,11 +1096,11 @@ jobs:
               chmod +x "$BINARY"
               # Bun's musl-target binaries link libstdc++/libgcc dynamically;
               # Alpine users install them alongside the binary (same as bun itself).
-              docker run --rm -v "$(realpath "$BINARY"):/usr/local/bin/omp:ro" alpine:3.22 sh -ec '
+              docker run --rm -v "$(realpath "$BINARY"):/usr/local/bin/continuum:ro" alpine:3.22 sh -ec '
                 apk add --no-cache libstdc++ libgcc >/dev/null
                 runtime_dir="$(mktemp -d)"
-                HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" omp --version
-                HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" omp --smoke-test
+                HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" continuum --version
+                HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" continuum --smoke-test
               '
          - name: Smoke release binary (Windows)
            if: runner.os == 'Windows'
@@ -1317,7 +1317,7 @@ jobs:
               bun run ci:release:checksums SHA256SUMS.txt \
                 packages/coding-agent/binaries/omp-* \
                 packages/browser-relay/dist/omp-browser-relay-extension.zip \
-                LICENSE
+                LICENSE NOTICE
          # SHA256SUMS.txt.p7s: a detached, timestamped CMS signature from the
          # Stencil Labs, Inc. code signing certificate, for checks without gh.
          # Without it (best-effort or skip) the release ships the attestation alone.
@@ -1338,6 +1338,7 @@ jobs:
                  packages/coding-agent/binaries/omp-*
                  packages/browser-relay/dist/omp-browser-relay-extension.zip
                  LICENSE
+                 NOTICE
                  SHA256SUMS.txt
                  SHA256SUMS.txt.p7s
               body_path: release-notes.md

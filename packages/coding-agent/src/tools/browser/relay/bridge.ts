@@ -519,17 +519,17 @@ const HELD_DOWNLOADS = 50;
 
 /** Why the relay cannot track a browser's downloads. */
 const DOWNLOADS_OUTDATED =
-	"the omp relay extension in this browser predates download tracking; run `omp browser-relay install` and reload the extension in chrome://extensions";
+	"the Continuum relay extension in this browser predates download tracking; run `continuum browser-relay install` and reload the extension in chrome://extensions";
 
 /** Why a download Chrome started is not armed tab `tabKey`'s, for that tab's wait to report. */
 function downloadElsewhereReason(owner: DownloadOwner, tabKey: string): string {
 	switch (owner.kind) {
 		case "tab":
-			return "it started in another tab omp drives";
+			return "it started in another tab Continuum drives";
 		case "ambiguous":
 			return owner.tabKeys.includes(tabKey)
-				? `it fits ${owner.tabKeys.length} tabs omp drives (this one included), so omp gave it to none`
-				: `it fits ${owner.tabKeys.length} other tabs omp drives, so omp gave it to none`;
+				? `it fits ${owner.tabKeys.length} tabs Continuum drives (this one included), so Continuum gave it to none`
+				: `it fits ${owner.tabKeys.length} other tabs Continuum drives, so Continuum gave it to none`;
 		case "none":
 			return owner.reason;
 	}
@@ -2105,7 +2105,7 @@ export class RelayBridge {
 					// Chrome's text for a tab the omp extension already debugs: another omp session's relay attached it
 					// first, through an extension build that predates sharing the attachment between relay links.
 					const reason = DEBUGGER_ALREADY_ATTACHED.test(refusal)
-						? `${refusal.replace(/\.+$/, "")}. The omp extension already debugs this tab for another omp session (a side panel chat or scheduled run), and the build Chrome runs predates sharing a tab between sessions. Reload the omp extension at chrome://extensions once those sessions are idle, or, when the user's session is not needed, open the tab in omp's own browser with app: "own"`
+						? `${refusal.replace(/\.+$/, "")}. The Continuum extension already debugs this tab for another Continuum session (a side panel chat or scheduled run), and the build Chrome runs predates sharing a tab between sessions. Reload the Continuum extension at chrome://extensions once those sessions are idle, or, when the user's session is not needed, open the tab in Continuum's own browser with app: "own"`
 						: refusal;
 					this.#replyError(conn, msg, `Chrome refused to attach to the new tab: ${reason}`);
 					return;
@@ -2244,7 +2244,7 @@ export class RelayBridge {
 				this.#reply(conn, msg, {});
 				return;
 			case "Target.createBrowserContext":
-				this.#replyError(conn, msg, "Browser contexts are not supported by the omp browser relay");
+				this.#replyError(conn, msg, "Browser contexts are not supported by the Continuum browser relay");
 				return;
 			default:
 				this.#replyError(conn, msg, `'${msg.method}' wasn't found`, CDP_ERROR_METHOD_NOT_FOUND);

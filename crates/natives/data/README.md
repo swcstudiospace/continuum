@@ -1,3 +1,5 @@
+<p align="center"><img src="../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Bundled data
 
 ## Snapcompact fallback font

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # ERRATA — GPT-5 Harmony-Header Leakage
 
 Historical research note, not a current runtime contract. The statistics below

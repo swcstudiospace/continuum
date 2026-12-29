@@ -6,16 +6,16 @@
 
 /** Ten mid-luminance hues that read on both the black and the white chassis. */
 export const SERIES_COLORS = [
-	"#5ad8e6", // cyan
-	"#ed4abf", // pink
-	"#9d7bff", // violet
-	"#f5b54a", // amber
+	"#ff5c7a", // pulse
+	"#8f76ff", // iris
+	"#ffa53d", // ember
 	"#4ade80", // green
 	"#5b8cff", // blue
-	"#ff7a59", // coral
 	"#2dd4bf", // teal
 	"#c3e94f", // lime
-	"#fb7185", // rose
+	"#e879f9", // orchid
+	"#38bdf8", // sky
+	"#d9a066", // sand
 ];
 
 /** Neutral used for "Other" rollups and unknown buckets. */

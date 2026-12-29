@@ -1,6 +1,8 @@
+<p align="center"><img src="../../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Examples
 
-Example code for omp-coding-agent SDK, extensions, hooks, and custom tools.
+Example code for the coding agent (`@oh-my-pi/pi-coding-agent`) SDK, extensions, hooks, and custom tools.
 
 ## Directories
 

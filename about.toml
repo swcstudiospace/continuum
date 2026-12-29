@@ -47,3 +47,43 @@ accepted = ["MPL-2.0"]
 
 [dtoa-short]
 accepted = ["MPL-2.0"]
+
+# First-party workspace crates.
+[omp-ast]
+accepted = ["AGPL-3.0-only"]
+
+[omp-builtins]
+accepted = ["AGPL-3.0-only"]
+
+[omp-continuum]
+accepted = ["AGPL-3.0-only"]
+
+[omp-edit]
+accepted = ["AGPL-3.0-only"]
+
+[omp-iso]
+accepted = ["AGPL-3.0-only"]
+
+[omp-natives]
+accepted = ["AGPL-3.0-only"]
+
+[omp-predict]
+accepted = ["AGPL-3.0-only"]
+
+[omp-shell]
+accepted = ["AGPL-3.0-only"]
+
+[omp-vcs]
+accepted = ["AGPL-3.0-only"]
+
+[omp-vfs]
+accepted = ["AGPL-3.0-only"]
+
+[omp-voice]
+accepted = ["AGPL-3.0-only"]
+
+[omp-web]
+accepted = ["AGPL-3.0-only"]
+
+[omp-xfs]
+accepted = ["AGPL-3.0-only"]

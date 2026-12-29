@@ -617,7 +617,6 @@ export class AppFrame {
 									nagRoll: this.#rolls.nag,
 									tipRoll: this.#rolls.tip,
 									preset: currentTheme().symbols.preset,
-									tern: this.shell.native(),
 								});
 							}}
 							keys={() => ({

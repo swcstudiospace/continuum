@@ -1,6 +1,8 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # @oh-my-pi/pi-wire
 
-Shared TypeScript wire contracts for omp collab live sessions.
+Shared TypeScript wire contracts for Continuum collab live sessions.
 
 The package contains only JSON-safe protocol shapes and constants. It has no runtime dependencies and is consumed by both the host CLI (`@oh-my-pi/pi-coding-agent`) and browser guest (`@oh-my-pi/collab-web`).
 
@@ -29,3 +31,7 @@ Key groups:
 4. receivers switch on `frame.t` and tolerate unknown future fields.
 
 Keep protocol changes backward-aware: bump `COLLAB_PROTO` only when old hosts and guests must reject each other.
+
+## License
+
+AGPL-3.0-only — see [LICENSE](LICENSE). Portions © Mario Zechner, Can Bölük and Stencil Labs, Inc. under the MIT License (notices preserved there).

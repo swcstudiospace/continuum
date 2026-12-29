@@ -16,7 +16,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { VersionUpdate } from "../modes/view-model/prompt/welcome";
 import {
-	APP_NAME,
+	CLI_NAME,
 	compareVersions,
 	getUpdateStateDir,
 	isEnoent,
@@ -287,7 +287,7 @@ async function settle(outcome: UpdateOutcome): Promise<StateUpdate> {
 			return {
 				phase: "failed",
 				version: outcome.version,
-				error: `${launcher ?? APP_NAME} still reports ${actual ?? "no version"}`,
+				error: `${launcher ?? CLI_NAME} still reports ${actual ?? "no version"}`,
 			};
 		}
 	}

@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Magic keywords
 
 Magic keywords are standalone prose words in a user prompt that can add hidden, user-attributed instructions for that turn. Notice injection is enabled by default. The TUI animates recognized words while the editor is focused and shows static highlights in sent messages. Disabling the global switch stops editor animation and hidden notices, but leaves static highlighting and spelling exemptions in place. Recognized words are exempt from macOS spelling autocorrect and typo underlines, so `workflowz` and `jevify` are never rewritten into dictionary words.
@@ -45,14 +47,14 @@ Open `/settings` and use **Interaction → Magic Keywords**, or change the setti
 
 ```bash
 # Disable every magic keyword
-omp config set magicKeywords.enabled false
+continuum config set magicKeywords.enabled false
 
 # Disable one keyword while leaving the others enabled
-omp config set magicKeywords.ultrathink false
-omp config set magicKeywords.chillax false
-omp config set magicKeywords.orchestrate false
-omp config set magicKeywords.workflow false
-omp config set magicKeywords.jevify false
+continuum config set magicKeywords.ultrathink false
+continuum config set magicKeywords.chillax false
+continuum config set magicKeywords.orchestrate false
+continuum config set magicKeywords.workflow false
+continuum config set magicKeywords.jevify false
 ```
 
-The global switch and five per-keyword switches default to `true`. The global switch gates every hidden notice and editor animation; a per-keyword switch gates only that notice (and the thinking changes of ultrathink and chillax). Static highlighting and spelling exemptions remain. `workflowz` uses the settings key `magicKeywords.workflow`; its notice adapts to the active task batching, scout availability, and Eval kernel-tool settings. Run `omp config list` to inspect every setting and its current value. See [Settings](./settings.md) for configuration scopes, precedence, and project-local overrides.
+The global switch and five per-keyword switches default to `true`. The global switch gates every hidden notice and editor animation; a per-keyword switch gates only that notice (and the thinking changes of ultrathink and chillax). Static highlighting and spelling exemptions remain. `workflowz` uses the settings key `magicKeywords.workflow`; its notice adapts to the active task batching, scout availability, and Eval kernel-tool settings. Run `continuum config list` to inspect every setting and its current value. See [Settings](./settings.md) for configuration scopes, precedence, and project-local overrides.

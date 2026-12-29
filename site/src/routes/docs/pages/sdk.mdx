@@ -2,22 +2,24 @@
 group: Build & integrate
 slug: sdk
 title: SDK
-lede: Run omp sessions inside your own Bun application, stream their events, and give the agent tools that call your code.
+lede: Run Continuum sessions inside your own Bun application, stream their events, and give the agent tools that call your code.
 ---
 
-The SDK is the omp agent as a library. Your application creates a session, sends prompts, and receives events, all in one process. It is the same agent the CLI runs, with the same tools, settings, and credentials.
+The SDK is the Continuum agent as a library. Your application creates a session, sends prompts, and receives events, all in one process. It is the same agent the CLI runs, with the same tools, settings, and credentials.
 
-Use the SDK when your host is TypeScript or JavaScript running on Bun. For any other language, or when you want omp in a separate process, use [RPC](/docs/rpc). For a single prompt from a shell script, use [headless mode](/docs/headless).
+Use the SDK when your host is TypeScript or JavaScript running on Bun. For any other language, or when you want Continuum in a separate process, use [RPC](/docs/rpc). For a single prompt from a shell script, use [headless mode](/docs/headless).
 
 ## Install
 
+The `@oh-my-pi/*` packages on npm are upstream Oh My Pi builds, not Continuum. To embed Continuum, [install it from source](/docs/quickstart), then link the checkout into your application:
+
 ```sh
-bun add @oh-my-pi/pi-coding-agent
+bun link @oh-my-pi/pi-coding-agent
 ```
 
 The package needs Bun 1.4.4 or newer. It does not run on Node.js.
 
-A session uses the credentials omp already has. Before your first prompt, sign in once with `omp` and `/login`, or set a provider API key such as `ANTHROPIC_API_KEY`. See [Providers](/docs/providers).
+A session uses the credentials Continuum already has. Before your first prompt, sign in once with `continuum` and `/login`, or set a provider API key such as `ANTHROPIC_API_KEY`. See [Providers](/docs/providers).
 
 ## Run one prompt
 
@@ -52,7 +54,7 @@ try {
 }
 ```
 
-Run it from the project omp should work on:
+Run it from the project Continuum should work on:
 
 ```sh
 bun run embed.ts
@@ -69,9 +71,9 @@ The answer streams to your terminal as it is written. `prompt()` resolves when t
 - the project's [context files](/docs/context-files), [skills](/docs/skills), rules, prompt templates, and slash commands;
 - extensions, [MCP servers](/docs/mcp), and language servers;
 - the built-in tools enabled in settings;
-- a saved session file in omp's normal session store.
+- a saved session file in Continuum's normal session store.
 
-So a session created in a project you already use with omp behaves like omp does there. Pass an option only for the parts your application needs to own.
+So a session created in a project you already use with Continuum behaves like Continuum does there. Pass an option only for the parts your application needs to own.
 
 | Option | Default | Pass it to |
 | --- | --- | --- |
@@ -82,7 +84,7 @@ So a session created in a project you already use with omp behaves like omp does
 | `modelPattern` | None | Choose a model by name the way `--model` does, such as `"opus"` or `"openai/gpt-5.2"`. |
 | `thinkingLevel` | From settings | Set the thinking level, such as `"low"` or `"high"`. |
 | `settings` | Your settings files | Use settings you build in code. |
-| `systemPrompt` | omp's system prompt | Replace the prompt, or pass a function that edits the default. |
+| `systemPrompt` | Continuum's system prompt | Replace the prompt, or pass a function that edits the default. |
 | `appendSystemPrompt` | None | Add standing instructions to the default prompt. |
 | `toolNames` | The tools enabled in settings | Ask for specific built-in tools by name. |
 | `restrictToolNames` | `false` | Make `toolNames` the complete list of tools. |
@@ -95,11 +97,11 @@ So a session created in a project you already use with omp behaves like omp does
 | `autoApprove` | `false` | Approve every tool call, like `--auto-approve`. |
 | `deadline` | None | Stop the session at a wall-clock time, in Unix milliseconds. |
 
-`createAgentSession()` returns more than the session. The fields most hosts use are `session`, `modelFallbackMessage` (set when omp could not use the model that was asked for, with the reason), and `mcpManager`.
+`createAgentSession()` returns more than the session. The fields most hosts use are `session`, `modelFallbackMessage` (set when Continuum could not use the model that was asked for, with the reason), and `mcpManager`.
 
 ## Keep a session in memory or on disk
 
-By default the conversation is saved, and you can later open it in the terminal UI with `omp --resume`. For request-scoped work that should leave nothing behind, keep it in memory:
+By default the conversation is saved, and you can later open it in the terminal UI with `continuum --resume`. For request-scoped work that should leave nothing behind, keep it in memory:
 
 ```ts
 import { createAgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
@@ -126,7 +128,7 @@ const { session } = await createAgentSession({ sessionManager: chosen });
 
 ## Choose the model and settings in code
 
-Let omp discover credentials, then pick the model and settings yourself:
+Let Continuum discover credentials, then pick the model and settings yourself:
 
 ```ts
 import {
@@ -143,7 +145,7 @@ await modelRegistry.refresh();
 
 const model = modelRegistry.getAvailable()[0];
 if (!model) {
-  throw new Error("No model is available. Sign in with omp first.");
+  throw new Error("No model is available. Sign in with Continuum first.");
 }
 
 const settings = Settings.isolated({
@@ -178,8 +180,8 @@ If you pass both `authStorage` and `modelRegistry`, build the registry from that
 | `turn_start`, `turn_end` | Mark one model response and its tool results. |
 | `agent_start`, `agent_end` | Mark a run. `agent_end` fires once, when nothing can continue the run. |
 | `agent_pause` | Know the model stopped but the run is still open, for example while a background job or subagent is working. |
-| `auto_compaction_start`, `auto_compaction_end` | Show that omp is shrinking the context. |
-| `auto_retry_start`, `auto_retry_end` | Show that omp is retrying a failed provider request. |
+| `auto_compaction_start`, `auto_compaction_end` | Show that Continuum is shrinking the context. |
+| `auto_retry_start`, `auto_retry_end` | Show that Continuum is retrying a failed provider request. |
 | `queue_update` | Show the messages waiting to be delivered. |
 | `notice` | Surface an informational, warning, or error message from the session. |
 
@@ -321,26 +323,26 @@ Importing the SDK installs no signal handlers. Your application decides what hap
 | --- | --- |
 | Session creation: bad options or a mismatched `authStorage` and `modelRegistry` | `createAgentSession()` rejects. |
 | A resumed session whose saved model is no longer available | `createAgentSession()` rejects with `Could not restore model <provider/id>`. Pass `model` to choose one. |
-| No model or credential | `session.prompt()` rejects. Sign in with `omp`, set an API key variable, or pass your own `authStorage`. |
+| No model or credential | `session.prompt()` rejects. Sign in with `continuum`, set an API key variable, or pass your own `authStorage`. |
 | A second prompt while your earlier prompt is still running | `session.prompt()` rejects unless you pass `streamingBehavior`. |
 | The provider request | A `message_update` event whose `assistantMessageEvent.type` is `"error"`, and a final assistant message with `stopReason: "error"`. |
 | A tool call | `tool_execution_end` with `isError: true`. The model sees the error and usually tries something else. |
-| The requested model was not found | `modelFallbackMessage` is set and explains what omp did instead. Show it to your user. |
+| The requested model was not found | `modelFallbackMessage` is set and explains what Continuum did instead. Show it to your user. |
 
 ## Choose between the SDK and RPC
 
 | | SDK | RPC |
 | --- | --- | --- |
 | Host language | TypeScript or JavaScript on Bun | Anything that can start a process and parse JSON |
-| Where omp runs | Inside your process | In a child process |
+| Where Continuum runs | Inside your process | In a child process |
 | Your tools | Functions called directly | Requests your host answers over stdio |
-| If omp crashes | Your process is affected | Only the child process exits |
+| If Continuum crashes | Your process is affected | Only the child process exits |
 
-The package also exports `RpcClient`, a TypeScript client for the RPC protocol, for when you want omp in a child process but your host is still Bun. See [RPC](/docs/rpc#use-a-client-library).
+The package also exports `RpcClient`, a TypeScript client for the RPC protocol, for when you want Continuum in a child process but your host is still Bun. See [RPC](/docs/rpc#use-a-client-library).
 
 ## Related
 
-- [RPC](/docs/rpc): drive omp from any language over JSON lines
+- [RPC](/docs/rpc): drive Continuum from any language over JSON lines
 - [Authoring extensions](/docs/extension-authoring): package tools, hooks, and commands for reuse
 - [Headless & CI](/docs/headless): one prompt from a script, no code
 - [Settings](/docs/settings): the keys you can pass to `Settings.isolated()`

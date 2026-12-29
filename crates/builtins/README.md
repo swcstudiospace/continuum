@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # omp-builtins
 
 pi's extras for the embedded shell, whose engine implements the bash builtins

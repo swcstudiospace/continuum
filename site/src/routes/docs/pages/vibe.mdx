@@ -21,7 +21,7 @@ Enter the mode and give the first directive in one command:
 
 Or run `/vibe` alone and describe the work in your next message.
 
-omp confirms with **Vibe mode enabled. You direct fast/good worker sessions; toolset is read + optional parent Todo + vibe tools.** The status line shows **Vibe** while the mode is on.
+Continuum confirms with **Vibe mode enabled. You direct fast/good worker sessions; toolset is read + optional parent Todo + vibe tools.** The status line shows **Vibe** while the mode is on.
 
 ## Pick the right kind of worker
 
@@ -67,7 +67,7 @@ While workers run, you can keep talking to the director:
 | Give a worker its next step | "When the server worker is idle, have it review the parser worker's changes." |
 | Stop one worker | "Kill the docs worker. We no longer need it." |
 
-A correction sent to a busy worker reaches it at its next step. If the worker cannot take it right then, omp queues it as that worker's next turn. An idle worker starts on it at once.
+A correction sent to a busy worker reaches it at its next step. If the worker cannot take it right then, Continuum queues it as that worker's next turn. An idle worker starts on it at once.
 
 Workers also appear in the Agent Hub (`Alt+A`), where you can read each one's transcript.
 
@@ -87,9 +87,9 @@ The director cannot run commands itself. Anything that needs a command, such as 
 |---|---|
 | Press `Esc` | Interrupts the director's current turn. Vibe mode stays on. |
 | Ask the director to kill a worker | Stops that worker and drops its queued messages. Other workers continue. |
-| Run `/vibe` again | Leaves the mode. omp stops the director's turn, kills every remaining worker, and restores your normal tools. |
+| Run `/vibe` again | Leaves the mode. Continuum stops the director's turn, kills every remaining worker, and restores your normal tools. |
 
-On exit omp reports **Vibe mode disabled. Killed 2 worker sessions.** with the actual count. Workers killed this way do not come back. Entering vibe mode again starts fresh workers.
+On exit Continuum reports **Vibe mode disabled. Killed 2 worker sessions.** with the actual count. Workers killed this way do not come back. Entering vibe mode again starts fresh workers.
 
 An idle worker is not gone. It is waiting for its next instruction and stays available until you kill it or leave the mode.
 
@@ -103,7 +103,7 @@ An idle worker is not gone. It is waiting for its next instruction and stays ava
 
 Vibe mode is saved with the session. When you resume a session that was in vibe mode, workers that had finished their turns come back idle with their conversations intact, and the director can keep using them.
 
-A worker turn that was running when omp stopped is not restarted. Ask the director what each worker last completed before you continue.
+A worker turn that was running when Continuum stopped is not restarted. Ask the director what each worker last completed before you continue.
 
 ## Cost and safety
 

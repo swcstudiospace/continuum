@@ -1,6 +1,8 @@
-# LSP configuration in OMP
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-This guide explains how to configure language servers for the OMP coding agent.
+# LSP configuration in Continuum
+
+This guide explains how to configure language servers for the Continuum coding agent.
 
 Source of truth in code:
 
@@ -10,7 +12,7 @@ Source of truth in code:
 
 ## Auto-detection
 
-OMP starts from the built-in server definitions, applies config overrides, then keeps enabled servers that meet both conditions:
+Continuum starts from the built-in server definitions, applies config overrides, then keeps enabled servers that meet both conditions:
 
 1. The current working directory contains at least one of the server's `rootMarkers`.
 2. The server binary is available — checked in supported project-local bin directories first (for example `node_modules/.bin/`, Python virtual environments, Ruby binstubs, and project `bin/` for Go), then `$PATH`. A `command` containing a path separator is used as written and never joined onto a project bin directory. With `lsp.localBinaries: false`, only `$PATH` is searched.
@@ -19,11 +21,11 @@ Root-marker detection at startup is cwd-only; it does not search parent director
 
 When the server's directory holds a Python virtual environment (`.venv/` or `venv/` with a `pyvenv.cfg`), the server starts with it activated: `VIRTUAL_ENV` points at it and its `bin/` (`Scripts\` on Windows) leads `PATH`. Python servers such as pyright then resolve the project's installed packages without any `venvPath` setting.
 
-When `rust-analyzer` is a rustup proxy (`~/.cargo/bin/rust-analyzer`), OMP starts the binary behind it, from the toolchain rustup selects for the server's directory. The proxy would tie every Cargo run to that toolchain; without it, each checkout the server loads uses its own. A `RUSTUP_TOOLCHAIN` exported in OMP's environment still applies to all of them.
+When `rust-analyzer` is a rustup proxy (`~/.cargo/bin/rust-analyzer`), Continuum starts the binary behind it, from the toolchain rustup selects for the server's directory. The proxy would tie every Cargo run to that toolchain; without it, each checkout the server loads uses its own. A `RUSTUP_TOOLCHAIN` exported in Continuum's environment still applies to all of them.
 
 ## Config file locations
 
-OMP merges LSP config from multiple sources, lowest to highest precedence:
+Continuum merges LSP config from multiple sources, lowest to highest precedence:
 
 | Precedence | Location                                                                                                     |
 | ---------: | ------------------------------------------------------------------------------------------------------------ |
@@ -101,7 +103,7 @@ Do not mix wrapped and flat server entries: when `servers` is an object, sibling
 | `disabled`              | `boolean`  |                        no | Set `true` to disable this server                                                                                                                        |
 | `warmupTimeoutMs`       | `number`   |                        no | Warmup initialize timeout in milliseconds (default 5000; built-in marksman uses 2000)                                                                    |
 | `isLinter`              | `boolean`  |                        no | Dedicated linter/formatter: fallback for single-server actions; `rename_file` queries all matching LSP servers; preferred for `formatOnWrite`            |
-| `watchFiles`            | `boolean`  |                        no | Advertise `workspace/didChangeWatchedFiles` dynamic registration: omp watches the files the server registers and the server runs no watcher of its own. On by default; set `false` to keep a server's own watcher. A shared (mux) server keeps the setting of the session that started it; sessions that later reuse it get its watching either way |
+| `watchFiles`            | `boolean`  |                        no | Advertise `workspace/didChangeWatchedFiles` dynamic registration: Continuum watches the files the server registers and the server runs no watcher of its own. On by default; set `false` to keep a server's own watcher. A shared (mux) server keeps the setting of the session that started it; sessions that later reuse it get its watching either way |
 | `capabilities`          | `object`   |                        no | Opt-in server-specific features; see [Capabilities](#capabilities)                                                                                       |
 | `workspaceReadyTimings` | `object`   |                        no | Advanced rust-analyzer workspace-readiness timing overrides; see below                                                                                   |
 
@@ -111,7 +113,7 @@ For plugin-compatible definitions, `initializationOptions` is accepted when `ini
 
 ### Capabilities
 
-The `capabilities` object enables optional server-specific features that OMP supports on a per-server basis:
+The `capabilities` object enables optional server-specific features that Continuum supports on a per-server basis:
 
 ```json
 {

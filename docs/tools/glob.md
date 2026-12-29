@@ -1,3 +1,5 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # glob
 
 > Find filesystem paths by glob; use `grep` when you need content matches instead of path matches.

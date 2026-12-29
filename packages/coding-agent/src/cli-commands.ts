@@ -384,22 +384,22 @@ export function isSubcommand(first: string | undefined): boolean {
 // fires vs. when the argv still falls through to `launch`.
 const RESERVED_TOP_LEVEL_WORDS: Record<string, string> = {
 	extensions:
-		'`omp extensions` is not a management command. Use `omp plugin list` / `omp plugin install`, or run `omp launch extensions` if you meant to send "extensions" as a prompt.',
-	list: '`omp list` is not a top-level command. Use `omp plugin list` to list installed plugins, or run `omp launch list` if you meant to send "list" as a prompt.',
+		'`continuum extensions` is not a management command. Use `continuum plugin list` / `continuum plugin install`, or run `continuum launch extensions` if you meant to send "extensions" as a prompt.',
+	list: '`continuum list` is not a top-level command. Use `continuum plugin list` to list installed plugins, or run `continuum launch list` if you meant to send "list" as a prompt.',
 	remove:
-		'`omp remove` is not a top-level command. Use `omp plugin uninstall <name>` to remove a plugin, or run `omp launch remove` if you meant to send "remove" as a prompt.',
+		'`continuum remove` is not a top-level command. Use `continuum plugin uninstall <name>` to remove a plugin, or run `continuum launch remove` if you meant to send "remove" as a prompt.',
 	uninstall:
-		'`omp uninstall` is not a top-level command. Use `omp plugin uninstall <name@marketplace>` to remove a plugin, or run `omp launch uninstall` if you meant to send "uninstall" as a prompt.',
+		'`continuum uninstall` is not a top-level command. Use `continuum plugin uninstall <name@marketplace>` to remove a plugin, or run `continuum launch uninstall` if you meant to send "uninstall" as a prompt.',
 	marketplace:
-		'`omp marketplace` is not a top-level command. Use `omp plugin marketplace <add|remove|update|list>` to manage marketplaces, or run `omp launch marketplace` if you meant to send "marketplace" as a prompt.',
+		'`continuum marketplace` is not a top-level command. Use `continuum plugin marketplace <add|remove|update|list>` to manage marketplaces, or run `continuum launch marketplace` if you meant to send "marketplace" as a prompt.',
 	discover:
-		'`omp discover` is not a top-level command. Use `omp plugin discover [marketplace]` to browse available plugins, or run `omp launch discover` if you meant to send "discover" as a prompt.',
+		'`continuum discover` is not a top-level command. Use `continuum plugin discover [marketplace]` to browse available plugins, or run `continuum launch discover` if you meant to send "discover" as a prompt.',
 	upgrade:
-		'`omp upgrade` is not a top-level command. Use `omp plugin upgrade [name]` to upgrade plugins, or run `omp launch upgrade` if you meant to send "upgrade" as a prompt.',
+		'`continuum upgrade` is not a top-level command. Use `continuum plugin upgrade [name]` to upgrade plugins, or run `continuum launch upgrade` if you meant to send "upgrade" as a prompt.',
 	enable:
-		'`omp enable` is not a top-level command. Use `omp plugin enable <name@marketplace>` to enable a plugin, or run `omp launch enable` if you meant to send "enable" as a prompt.',
+		'`continuum enable` is not a top-level command. Use `continuum plugin enable <name@marketplace>` to enable a plugin, or run `continuum launch enable` if you meant to send "enable" as a prompt.',
 	disable:
-		'`omp disable` is not a top-level command. Use `omp plugin disable <name@marketplace>` to disable a plugin, or run `omp launch disable` if you meant to send "disable" as a prompt.',
+		'`continuum disable` is not a top-level command. Use `continuum plugin disable <name@marketplace>` to disable a plugin, or run `continuum launch disable` if you meant to send "disable" as a prompt.',
 };
 
 // Sub-actions that make `omp marketplace <sub>` unambiguously a management
@@ -565,7 +565,7 @@ export function resolveCliArgv(argv: string[]): ResolvedCliArgv {
 		const trailing = argv.slice(subIndex + 1);
 		// Dropping this one would run the subcommand with the trust the user withheld.
 		if (LAUNCH_FLAG_COMMANDS[sub] !== true && leading.includes("--untrusted-project")) {
-			return { error: `--untrusted-project is not supported by \`omp ${sub}\`` };
+			return { error: `--untrusted-project is not supported by \`continuum ${sub}\`` };
 		}
 		const forwardedLeading = LAUNCH_FLAG_COMMANDS[sub] === true ? leading : stripLaunchGlobalFlags(sub, leading);
 		return { argv: [sub, ...forwardedLeading, ...trailing] };

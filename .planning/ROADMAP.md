@@ -20,6 +20,7 @@ Phases in one wave run in parallel; a wave starts when the waves before it are m
 | W4 | 06-libraries, 07-coding-agent, 08-ui-tooling |
 | W5 | 09-rust, 10-python |
 | W6 | 11-hardening |
+| Identity | 12-continuum-identity (independent of the loop waves) |
 
 ## Phases
 
@@ -34,6 +35,7 @@ Phases in one wave run in parallel; a wave starts when the waves before it are m
 - [ ] **Phase 9: Rust crates loop-free** - First-party crates have no `for`/`while`/`loop`; vendored crates keep upstream code.
 - [ ] **Phase 10: Python preludes and workers loop-free** - Eval preludes and worker scripts have no loop statement; behaviour unchanged.
 - [ ] **Phase 11: Hardening: performance, depth and upstream merge** - Performance on hot paths is measured against the pre-Continuum base, deep-recursion limits are tested, and the upstream merge procedure is documented and exercised.
+- [x] **Phase 12: Continuum identity and AGPL-3.0** - Own brand and TUI visuals, Continuum documentation, AGPL-3.0-only with upstream notices kept.
 
 ## Phase Details
 
@@ -173,4 +175,14 @@ Phases in one wave run in parallel; a wave starts when the waves before it are m
 2. Nested walks reach at least 5,000 levels
 3. Upstream merge procedure documented
 **PRD**: `.planning/phases/11-hardening/11-PRD.md`
+
+### Phase 12: Continuum identity and AGPL-3.0
+
+**Goal**: Continuum looks, reads and is licensed as its own harness: own brand assets and TUI visuals, Continuum docs, AGPL-3.0-only with upstream notices kept.
+**Depends on**: Phase 4
+**Requirements**: IDN-01, IDN-02, IDN-03, LIC-01
+**Success Criteria** (what must be TRUE):
+
+1. See the PRD acceptance criteria
+**PRD**: `.planning/phases/12-continuum-identity/12-PRD.md`
 

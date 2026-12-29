@@ -14,12 +14,12 @@ Use it before a release, after changes to authentication or permissions, or on c
 Security scans are off by default, because a scan sends repository content to your model provider and uses your quota. Turn them on:
 
 ```sh
-omp config set security.enabled true
+continuum config set security.enabled true
 ```
 
 A scan also needs three things:
 
-- **A Git repository.** Run omp inside one.
+- **A Git repository.** Run Continuum inside one.
 - **An active model.** The scan uses the model your session has selected.
 - **A sign-in, not an API key.** The model's provider must be connected through `/login` with an account sign-in. An API key is not accepted. For example, a ChatGPT subscription works through the `openai-codex` provider; the API-key `openai` provider does not.
 
@@ -33,7 +33,7 @@ Scan the whole repository:
 /security scan
 ```
 
-omp answers with a scan ID and an operation ID:
+Continuum answers with a scan ID and an operation ID:
 
 ```text
 Security scan secscan_… started as <operation-id>.
@@ -45,7 +45,7 @@ You can also ask in plain language: "Run a security scan of `src/auth` and tell 
 
 ## Scope the scan
 
-Add options to `/security scan` to review less than the whole repository. All paths are relative to the repository root, even when you started omp in a subfolder.
+Add options to `/security scan` to review less than the whole repository. All paths are relative to the repository root, even when you started Continuum in a subfolder.
 
 | You want to review | Command |
 | --- | --- |
@@ -87,13 +87,13 @@ Start that exact plan later with its ID:
 /security scan secplan_…
 ```
 
-A plan pins the files, the model, and the account it was made with. If any of them changed since, the plan is stale and omp refuses to start it. Make a new plan.
+A plan pins the files, the model, and the account it was made with. If any of them changed since, the plan is stale and Continuum refuses to start it. Make a new plan.
 
 ## Follow a running scan
 
 | Command | Effect |
 | --- | --- |
-| `/security status` | Show every scan operation omp knows about |
+| `/security status` | Show every scan operation Continuum knows about |
 | `/security status <operation-id>` | Show one operation: its phase, times, finding count so far, and any error |
 | `/security cancel <operation-id>` | Ask a running scan to stop |
 
@@ -123,7 +123,7 @@ Severity is one of `critical`, `high`, `medium`, `low`, or `informational`.
 
 Read the coverage as well as the findings. A scan with few findings and thin coverage has told you little.
 
-You can also ask omp about the results: "Explain finding `<finding-id>` from the last security scan and show me the code."
+You can also ask Continuum about the results: "Explain finding `<finding-id>` from the last security scan and show me the code."
 
 ## Check and track findings
 
@@ -179,7 +179,7 @@ Import results from another scanner to keep them alongside your own:
 
 ## Use Codex Security cloud scans
 
-If your ChatGPT account has Codex Security, omp can start its cloud scans and pull their findings into the same store. This is a separate service with its own allowance. omp never falls back from one to the other.
+If your ChatGPT account has Codex Security, Continuum can start its cloud scans and pull their findings into the same store. This is a separate service with its own allowance. Continuum never falls back from one to the other.
 
 | Command | Effect |
 | --- | --- |
@@ -194,15 +194,15 @@ If your ChatGPT account has Codex Security, omp can start its cloud scans and pu
 
 - **It reads, it does not write.** The scan session can search and read the repository and nothing else. It runs no shell commands, loads no extensions or MCP servers, and does not edit files.
 - **It stays on one model and one account.** A scan does not switch models or accounts when one fails. It fails instead.
-- **It does not survive a restart.** If omp exits while a scan runs, the scan is marked `failed`. Start a new one.
+- **It does not survive a restart.** If Continuum exits while a scan runs, the scan is marked `failed`. Start a new one.
 - **Findings are sensitive.** Reports describe how to attack your code. Protect exported files, and remember that turning `security.enabled` off does not delete stored scans.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| **Security is disabled. Enable security.enabled before using /security.** | Run `omp config set security.enabled true`. |
-| `Security: Security scans require a Git repository` | Start omp inside a Git repository. |
+| **Security is disabled. Enable security.enabled before using /security.** | Run `continuum config set security.enabled true`. |
+| `Security: Security scans require a Git repository` | Start Continuum inside a Git repository. |
 | `Security: Security scan preflight requires an active model` | Pick a model with `/model`. |
 | `Security: Security scans require a stored OAuth account for <provider>` | Sign in to that provider with `/login`. An API key is not enough. Or switch to a model from a provider you are signed in to. |
 | `Security: Security output directory must be outside the scanned repository` | Point `--output` at a folder outside the repository. |
@@ -214,4 +214,4 @@ If your ChatGPT account has Codex Security, omp can start its cloud scans and pu
 - [Code review](/docs/review): review changes for correctness and quality
 - [What leaves your machine](/docs/privacy): what a scan sends to your provider
 - [Providers](/docs/providers): sign in to a provider
-- [Tool approvals](/docs/approvals): control what omp may run in normal sessions
+- [Tool approvals](/docs/approvals): control what Continuum may run in normal sessions

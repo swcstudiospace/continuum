@@ -9,7 +9,7 @@
 import * as readline from "node:readline";
 import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai";
 import { LoginCancelledError } from "@oh-my-pi/pi-ai/error";
-import { APP_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
 import { ModelRegistry } from "../config/model-registry";
@@ -45,7 +45,7 @@ export async function runLoginCommand(provider: string | undefined): Promise<voi
 			));
 		const info = providers.find(p => p.id === providerId);
 		if (!info) {
-			throw new Error(`Unknown OAuth provider '${providerId}'. Run \`${APP_NAME} login\` to pick one.`);
+			throw new Error(`Unknown OAuth provider '${providerId}'. Run \`${CLI_NAME} login\` to pick one.`);
 		}
 
 		const identity = await runTerminalOAuthLogin(rl, authStorage, info.id, { openBrowser: true });
@@ -60,7 +60,7 @@ export async function runLoginCommand(provider: string | undefined): Promise<voi
 
 		const who = formatLoginIdentity(identity);
 		process.stdout.write(chalk.green(`\nLogged in to ${providerDisplayName(info.id)}${who ? ` as ${who}` : ""}\n`));
-		each(loginFollowUps(info.id, identity, `\`${APP_NAME} login ${info.id}\``), ({ tone, text }) => {
+		each(loginFollowUps(info.id, identity, `\`${CLI_NAME} login ${info.id}\``), ({ tone, text }) => {
 			process.stdout.write(tone === "warning" ? `\n${chalk.yellow(text)}\n\n` : `${chalk.dim(text)}\n`);
 		});
 		const destination = await credentialStoreLabel(info.storeCredentialsAs ?? info.id);

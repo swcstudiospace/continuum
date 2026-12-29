@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { splashRows } from "../src/ui/styles/setup/splash";
 import { INTRO_MS, introMark, markRows } from "../src/ui/welcome/logo";
 import { Welcome } from "../src/ui/welcome/welcome";
 
@@ -43,5 +45,15 @@ describe("continuum mark", () => {
 		const resting = card(INTRO_MS, false);
 		expect(card(INTRO_MS * 0.4, false)).not.toBe(resting);
 		expect(card(INTRO_MS * 0.4, true)).toBe(resting);
+	});
+
+	it("fits the splash into a tiny terminal and holds it still under reduced motion", () => {
+		const theme = currentTheme();
+		const rows = splashRows(theme, 10, 3, 0, true);
+		expect(rows).toHaveLength(3);
+		expect(Math.max(...rows.map(row => visibleWidth(row)))).toBeLessThanOrEqual(10);
+		expect(splashRows(theme, 10, 3, 5_000, true)).toEqual(rows);
+		expect(splashRows(theme, 80, 24, 5_000, true)).toEqual(splashRows(theme, 80, 24, 0, true));
+		expect(splashRows(theme, 80, 24, 5_000)).not.toEqual(splashRows(theme, 80, 24, 0));
 	});
 });

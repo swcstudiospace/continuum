@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Continuum name, mark and colours; browser tabs join a "Continuum" tab group.
+
 ## [19.8.13] - 2026-12-24
 
 ### Fixed

@@ -1,4 +1,9 @@
+<p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Self-hosted CI on vmon
+
+> [!NOTE]
+> These pages describe the vmon CI setup inherited from upstream Oh My Pi. The relay (`build.stencil.so`) and the template script's `REPO_URL` are upstream's. A Continuum deployment needs its own vmon CI team, GitHub App installation and relay, and must repoint `REPO_URL` and the runner workspace path (`_work/oh-my-pi/oh-my-pi`).
 
 Every trusted CI job of `.github/workflows/ci.yml` (pushes to `main`, manual dispatches, releases) runs on **[vibemon](https://github.com/stencil-hq/vibemon) (vmon)**: a job with `runs-on: vmon-large/from=omp-ci` gets its own fresh KVM microVM sandbox, forked from the snapshot of the repo's `omp-ci` template, which runs one ephemeral just-in-time (JIT) GitHub runner and is killed when the job ends. Pull requests run on GitHub-hosted runners, so untrusted PR code never reaches vmon or writes a shared cache. This repo operates no infrastructure of its own: caches are baked into the template or served by the vmon node.
 

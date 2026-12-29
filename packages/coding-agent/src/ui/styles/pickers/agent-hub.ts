@@ -14,7 +14,7 @@
  * The key hints sit under a rule. Row hits name the agent or event under the
  * pointer; the hovered entry is highlighted.
  */
-import { formatNumber } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, formatNumber } from "@oh-my-pi/pi-utils";
 import type { Hit, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { definePickerLook, PICKER_HOVER, sheetHit } from "@oh-my-pi/pi-tui/term/painters/picker";
 import { pickerStep } from "@oh-my-pi/pi-tui/term/widgets/picker";
@@ -520,7 +520,7 @@ function rosterPanel(
 			: [
 					`${theme.fg("muted", pen.glyph("status.shadowed"))} ${theme.style("strong", "No agents in this session")}`,
 					theme.fg("dim", "Finished, parked, and killed subagents remain with the session that created them."),
-					theme.fg("dim", "Resume that session with omp-dev --continue, or spawn a task here."),
+					theme.fg("dim", `Resume that session with ${CLI_NAME} --continue, or spawn a task here.`),
 				];
 		each(empty.slice(0, budget), line => {
 			lines.push(line);

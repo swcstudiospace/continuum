@@ -2622,7 +2622,7 @@ export class InputController {
 			return true;
 		}
 		this.ctx
-			.showHookConfirm("Exit omp?", "This ends the session and its running work.", undefined, { kind: "user" })
+			.showHookConfirm("Exit Continuum?", "This ends the session and its running work.", undefined, { kind: "user" })
 			.then(
 				confirmed => {
 					if (confirmed) void this.ctx.shutdown();

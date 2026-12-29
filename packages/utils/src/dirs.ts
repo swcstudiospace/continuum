@@ -21,11 +21,15 @@ import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
 import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
-/** App name (e.g. "omp") */
-export const APP_NAME: string = "omp";
+/** The command users run, and the compiled binary's name. */
+export const CLI_NAME: string = "continuum";
+/** On-disk identity (XDG directory, log file names). Kept from omp so existing installs keep their data. */
+export const STORAGE_NAME: string = "omp";
 
 /** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
 export const APP_URL: string = "https://omp.sh/";
+/** Name those gateways show for the traffic, paired with {@link APP_URL}. */
+export const APP_TITLE: string = "omp";
 
 /** Config directory name (e.g. ".omp") */
 export const CONFIG_DIR_NAME: string = ".omp";
@@ -89,7 +93,7 @@ export function normalizeProfileName(profile: string | undefined): string | unde
 		isWindowsReservedBasename(normalized)
 	) {
 		throw new Error(
-			`Invalid OMP profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
+			`Invalid Continuum profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
 				`cannot be "." or "..", cannot end with ".", and cannot be a Windows reserved device name ` +
 				`(CON, PRN, AUX, NUL, COM0-9, LPT0-9, or any of those with an extension).`,
 		);
@@ -119,7 +123,7 @@ function getProfileFromEnv(): string | undefined {
  * crash a bare `import` of this module with an uncaught stack trace before the
  * CLI's error handling is in scope. The default profile is used instead; the
  * CLI re-validates the env (see `runCli` in coding-agent/src/cli.ts) so the
- * user still gets a clean "Invalid OMP profile" message.
+ * user still gets a clean "Invalid Continuum profile" message.
  */
 function readProfileFromEnvSafe(): string | undefined {
 	try {
@@ -466,7 +470,7 @@ class DirResolver {
 				const value = process.env[envVar];
 				if (!value) return undefined;
 				try {
-					const appRoot = path.join(value, APP_NAME);
+					const appRoot = path.join(value, STORAGE_NAME);
 					if (profile) {
 						const profilePath = path.join(appRoot, "profiles", profile);
 						if (fs.existsSync(profilePath)) return profilePath;
@@ -491,7 +495,7 @@ class DirResolver {
 			const value = process.env[envVar];
 			if (!value) return undefined;
 			try {
-				const appRoot = path.join(value, APP_NAME);
+				const appRoot = path.join(value, STORAGE_NAME);
 				return fs.existsSync(appRoot) ? appRoot : undefined;
 			} catch {}
 			return undefined;
@@ -865,7 +869,7 @@ export function localDay(date: Date): string {
 
 /** Get this process's dated log path (~/.omp/logs/omp.YYYY-MM-DD.PID.log, local-day named like the rotating sink). */
 export function getLogPath(date = new Date(), pid = process.pid): string {
-	return path.join(getLogsDir(), `${APP_NAME}.${localDay(date)}.${pid}.log`);
+	return path.join(getLogsDir(), `${STORAGE_NAME}.${localDay(date)}.${pid}.log`);
 }
 
 /**
@@ -1322,7 +1326,7 @@ export function getCrashLogPath(agentDir?: string): string {
 
 /** Get the debug log path (~/.omp/agent/omp-debug.log). */
 export function getDebugLogPath(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, `${APP_NAME}-debug.log`, "state");
+	return dirs.agentSubdir(agentDir, `${STORAGE_NAME}-debug.log`, "state");
 }
 
 /**

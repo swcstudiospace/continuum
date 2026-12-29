@@ -1,3 +1,5 @@
+<p align="center"><img src="../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
+
 # Hooks
 
 This document describes the **current hook subsystem code** in `packages/coding-agent/src/extensibility/hooks/*`.

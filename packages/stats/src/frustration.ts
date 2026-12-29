@@ -14,7 +14,7 @@
  *
  * Verdicts come from a single process-wide judge run over the unjudged prose,
  * using the judge the omp host registered through `startServer`. Standalone
- * `omp-stats` has none and only shows the regex fallback.
+ * `continuum-stats` has none and only shows the regex fallback.
  */
 import { type Judge, judgeQuestions, type Model } from "@oh-my-pi/pi-ai";
 import { compareRevision, parseRevision } from "@oh-my-pi/pi-catalog/compat/revision";
@@ -80,7 +80,7 @@ const ATTEMPTS_PER_TEXT = 3;
 const CIRCUIT_BREAKER_FAILURES = 25;
 
 const NO_PROVIDER_REASON =
-	"This dashboard was started without a judge (standalone omp-stats). Run `omp stats` to classify.";
+	"This dashboard was started without a judge (standalone continuum-stats). Run `continuum stats` to classify.";
 const NO_MODEL_REASON = "No judge model is available. Configure the `judge` model role.";
 
 let judgeProvider: StatsJudgeProvider | undefined;

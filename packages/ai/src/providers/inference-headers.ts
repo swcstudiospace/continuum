@@ -3,7 +3,7 @@
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
 import { OPENAI_HEADERS } from "@oh-my-pi/pi-catalog/wire/codex";
-import { APP_NAME, APP_URL, CLIENT_IDENTITY, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { APP_TITLE, APP_URL, CLIENT_IDENTITY, USER_AGENT } from "@oh-my-pi/pi-utils";
 import { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from "@oh-my-pi/pi-wire";
 import { first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
@@ -140,7 +140,7 @@ export function applyInferenceHeaders(headers: Record<string, string>, options: 
 	if (backend === "vercel-ai-gateway") {
 		// Vercel AI Gateway app attribution; caller/config headers take precedence.
 		setHeaderIfAbsent(headers, "http-referer", APP_URL);
-		setHeaderIfAbsent(headers, "x-title", APP_NAME);
+		setHeaderIfAbsent(headers, "x-title", APP_TITLE);
 	}
 	if (options.provider === STREAM_AUTH_PROVIDER) {
 		// Stencil Cloud attributes usage per client; the session id rides the generic `x-session-id` below.

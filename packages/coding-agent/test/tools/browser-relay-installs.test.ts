@@ -262,7 +262,7 @@ describe("Chrome native host install", () => {
 			for (const target of targets) {
 				expect(await Bun.file(target).json()).toEqual({
 					name: "sh.omp.browser",
-					description: "omp browser native messaging host",
+					description: "Continuum browser native messaging host",
 					path: path.join(dir, platform === "win32" ? "native-host.cmd" : "native-host"),
 					type: "stdio",
 					allowed_origins: [
