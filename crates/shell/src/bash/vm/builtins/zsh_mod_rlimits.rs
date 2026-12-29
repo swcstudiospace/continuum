@@ -195,7 +195,7 @@ impl State {
 	/// Write the changed `limits` to the vproc and `current_limits` to the
 	/// store.
 	fn save(&self, ctx: &mut Ctx<'_, '_>, before: &Self) {
-		for (i, r) in RESINFO.iter().enumerate() {
+		RESINFO.iter().enumerate().for_each(|(i, r)| {
 			if let Ok(l) = self.limits[i]
 				&& before.limits[i] != Ok(l)
 			{
@@ -203,7 +203,7 @@ impl State {
 				limits.retain(|(res, ..)| *res != r.res);
 				limits.push((r.res, unraw(l.cur), unraw(l.max)));
 			}
-		}
+		});
 		if self.current != before.current {
 			let words: Vec<BString> = RESINFO
 				.iter()
@@ -344,15 +344,18 @@ fn show_limits(ctx: &mut Ctx<'_, '_>, st: &State, hard: bool, lim: Option<usize>
 		None => 0..NLIMITS,
 	};
 	let mut out = Vec::new();
-	for i in range {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(range).try_for_each(|i| {
 		match st.limits[i] {
 			Ok(l) => show_value(&mut out, i, if hard { l.max } else { l.cur }),
 			Err(e) => {
 				ctx.out(&out);
 				cant_read(ctx, e.into());
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	ctx.out(&out);
 	0
@@ -520,14 +523,17 @@ fn resource(ctx: &mut Ctx<'_, '_>, s: &[u8]) -> Option<usize> {
 		return None;
 	}
 	let mut found = None;
-	for (i, r) in RESINFO.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = RESINFO.iter().enumerate().try_for_each(|(i, r)| {
 		if r.name.as_bytes().starts_with(s) {
 			if found.is_some() {
 				ctx.usage(format!("ambiguous resource specification: {}", s.as_bstr()));
-				return None;
+				return std::ops::ControlFlow::Break(None);
 			}
 			found = Some(i);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if found.is_none() {
 		ctx.usage(format!("no such resource: {}", s.as_bstr()));
@@ -557,18 +563,24 @@ pub fn limit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		}
 		let mut ret = 0;
 		let mut it = args.iter();
-		while let Some(s) = it.next() {
+		if let Some(code) = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<_>> {
+			let Some(s) = it.next() else {
+				return std::ops::ControlFlow::Break(None);
+			};
 			let Some(lim) = resource(ctx, s) else {
-				return 1;
+				return std::ops::ControlFlow::Break(Some(1));
 			};
 			// Without a value, show the limit (and stop).
 			let Some(s) = it.next() else {
-				return show_limits(ctx, st, hard, Some(lim));
+				return std::ops::ControlFlow::Break(Some(show_limits(ctx, st, hard, Some(lim))));
 			};
 			let Some(val) = limit_value(ctx, lim, s) else {
-				return 1;
+				return std::ops::ControlFlow::Break(Some(1));
 			};
 			ret += do_limit(ctx, st, lim, val, (hard, !hard, set));
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return code;
 		}
 		ret
 	})
@@ -635,10 +647,10 @@ pub fn unlimit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		let mut ret = 0;
 		if args.is_empty() {
 			// Remove every limit.
-			for lim in 0..NLIMITS {
+			(0..NLIMITS).for_each(|lim| {
 				let (Ok(mut l), Ok(cur)) = (st.limits[lim], st.current[lim]) else {
 					ret += 1;
-					continue;
+					return;
 				};
 				if hard {
 					if st.euid != 0 && cur.max != INF {
@@ -650,7 +662,7 @@ pub fn unlimit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 					l.cur = l.max;
 				}
 				st.limits[lim] = Ok(l);
-			}
+			});
 			if set {
 				ret += setlimits(ctx, st, true);
 			}
@@ -659,11 +671,14 @@ pub fn unlimit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 			}
 			return ret;
 		}
-		for a in args {
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(args).try_for_each(|a| {
 			let Some(lim) = resource(ctx, a) else {
-				return 1;
+				return std::ops::ControlFlow::Break(1);
 			};
 			ret += do_unlimit(ctx, st, lim, (hard, !hard, set));
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		ret
 	})
@@ -691,30 +706,33 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 	let (mut resmask, mut hard, mut soft, mut nres, mut all, mut ret) =
 		(0u64, false, false, 0, false, 0);
 	let mut i = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		let options: Option<&[u8]> = args.get(i).map(|w| w.as_slice());
 		if options == Some(&b"-"[..]) {
 			ctx.usage("missing option letter");
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		// `None`: no resource (zsh's -1); a number may be past the table.
 		let mut res: Option<usize> = None;
 		if let Some(word) = options.filter(|o| o.first() == Some(&b'-')) {
 			i += 1;
 			let mut j = 1;
-			while j < word.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if j >= word.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let c = word[j];
 				res = None;
 				match c {
 					b'H' => {
 						hard = true;
 						j += 1;
-						continue;
+						return None;
 					},
 					b'S' => {
 						soft = true;
 						j += 1;
-						continue;
+						return None;
 					},
 					b'N' => {
 						let number: &[u8] = if j + 1 < word.len() {
@@ -724,12 +742,12 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 							next.as_slice()
 						} else {
 							ctx.usage("number required after -N");
-							return 1;
+							return Some(std::ops::ControlFlow::Break(1));
 						};
 						let (n, rest) = zstrtol(number);
 						if !rest.is_empty() {
 							ctx.usage(format!("invalid number: {}", number.as_bstr()));
-							return 1;
+							return Some(std::ops::ControlFlow::Break(1));
 						}
 						#[allow(clippy::cast_possible_truncation, reason = "zsh's (int) cast")]
 						let n = n as i32;
@@ -741,18 +759,18 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 					b'a' => {
 						if resmask != 0 {
 							ctx.usage("no limits allowed with -a");
-							return 1;
+							return Some(std::ops::ControlFlow::Break(1));
 						}
 						all = true;
 						resmask = (1u64 << NLIMITS) - 1;
 						nres = NLIMITS;
 						j += 1;
-						continue;
+						return None;
 					},
 					_ => {
 						let Some(r) = find_resource(c) else {
 							ctx.usage(format!("bad option: -{}", BStr::new(&[c])));
-							return 1;
+							return Some(std::ops::ControlFlow::Break(1));
 						};
 						res = Some(r);
 					},
@@ -763,9 +781,12 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 				}
 				if all && res.is_some() {
 					ctx.usage("no limits allowed with -a");
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				}
 				j += 1;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
 		}
 		let arg = args.get(i);
@@ -774,23 +795,23 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 				Some(r) => r,
 				None if arg.is_some() || nres != 0 => {
 					if arg.is_none() {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					continue;
+					return None;
 				},
 				None => FSIZE,
 			};
 			resmask |= bit(r);
 			nres += 1;
 			if arg.is_none() {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-			continue;
+			return None;
 		}
 		let arg = arg.expect("checked above");
 		if all {
 			ctx.usage("no arguments allowed after -a");
-			return 1;
+			return Some(std::ops::ControlFlow::Break(1));
 		}
 		let res = res.unwrap_or(FSIZE);
 		if arg.as_slice() == b"unlimited" {
@@ -800,20 +821,20 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 				// The shell's own hard limit (`getrlimit`).
 				if res >= NLIMITS {
 					cant_read(ctx, einval());
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				}
 				match st.current[res] {
 					Ok(c) => c.max,
 					Err(e) => {
 						cant_read(ctx, e.into());
-						return 1;
+						return Some(std::ops::ControlFlow::Break(1));
 					},
 				}
 			} else {
 				let (v, rest) = zstrtorlimt(arg);
 				if !rest.is_empty() {
 					ctx.usage(format!("invalid number: {}", arg.as_bstr()));
-					return 1;
+					return Some(std::ops::ControlFlow::Break(1));
 				}
 				match RESINFO.get(res) {
 					Some(r) => v.wrapping_mul(r.unit),
@@ -824,17 +845,25 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 		}
 		i += 1;
 		if i >= args.len() {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let mut res = 0;
-	while resmask != 0 {
+	omp_continuum::unfold(|| {
+		if resmask == 0 {
+			return Some(());
+		}
 		if resmask & 1 != 0 {
 			ret += print_ulimit(ctx, st, res, hard, nres > 1);
 		}
 		res += 1;
 		resmask >>= 1;
-	}
+		None
+	});
 	ret
 }
 

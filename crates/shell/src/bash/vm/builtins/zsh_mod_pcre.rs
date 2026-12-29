@@ -83,17 +83,18 @@ fn current(ctx: &mut Ctx<'_, '_>) -> Result<Option<(u32, BString)>, Need> {
 /// zsh `bin_pcre_compile`: `pcre_compile [-aimxs] PATTERN`.
 pub fn pcre_compile(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut opts = 0;
-	for (c, bit) in [
+	IntoIterator::into_iter([
 		(b'a', pcre::ANCHORED),
 		(b'i', pcre::CASELESS),
 		(b'm', pcre::MULTILINE),
 		(b'x', pcre::EXTENDED),
 		(b's', pcre::DOTALL),
-	] {
+	])
+	.for_each(|(c, bit)| {
 		if ops.isset(c) {
 			opts |= bit;
 		}
-	}
+	});
 	if utf8_enabled(ctx)? {
 		opts |= pcre::UTF8;
 	}
@@ -210,14 +211,14 @@ fn get_substrings(
 		if nelem > 0 {
 			let mut mbegin = Vec::with_capacity(nelem);
 			let mut mend = Vec::with_capacity(nelem);
-			for g in groups.get(1..).unwrap_or_default() {
+			IntoIterator::into_iter(groups.get(1..).unwrap_or_default()).for_each(|g| {
 				// An unset group (offsets -1) counts no characters at all.
 				let (before, inside) = g
 					.as_ref()
 					.map_or((0, 0), |g| (count(0..g.start), count(g.clone())));
 				mbegin.push(BString::from((before + ksh).to_string()));
 				mend.push(BString::from((before + inside + ksh - 1).to_string()));
-			}
+			});
 			params::assignaparam(ex, b"mbegin", mbegin, params::ASSPM_WARN)?;
 			params::assignaparam(ex, b"mend", mend, params::ASSPM_WARN)?;
 		}

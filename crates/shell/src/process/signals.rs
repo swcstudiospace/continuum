@@ -49,21 +49,35 @@ mod unix {
 	#[cfg(target_os = "linux")]
 	fn ignored_from_status(mut input: impl io::BufRead) -> Option<SigSet> {
 		let mut line = Vec::new();
-		while input.read_until(b'\n', &mut line).ok()? != 0 {
-			if let Some(mask) = line.strip_prefix(b"SigIgn:\t") {
-				let mask = std::str::from_utf8(mask).ok()?.trim();
-				let mut bits = u64::from_str_radix(mask, 16).ok()?;
-				let mut ignored = SigSet::EMPTY;
-				while bits != 0 {
-					let number = bits.trailing_zeros() as u8 + 1;
-					bits &= bits - 1;
-					if let Some(signal) = Signal::from_number(number, Platform::current()) {
-						ignored = ignored.with(signal);
-					}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if input.read_until(b'\n', &mut line).ok()? == 0 {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-				return Some(ignored);
-			}
-			line.clear();
+				if let Some(mask) = line.strip_prefix(b"SigIgn:\t") {
+					let mask = std::str::from_utf8(mask).ok()?.trim();
+					let mut bits = u64::from_str_radix(mask, 16).ok()?;
+					let mut ignored = SigSet::EMPTY;
+					omp_continuum::unfold(|| {
+						if bits == 0 {
+							return Some(());
+						}
+						let number = bits.trailing_zeros() as u8 + 1;
+						bits &= bits - 1;
+						if let Some(signal) = Signal::from_number(number, Platform::current()) {
+							ignored = ignored.with(signal);
+						}
+						None
+					});
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+						ignored,
+					))));
+				}
+				line.clear();
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		None
 	}
@@ -114,9 +128,9 @@ mod unix {
 				return ignored;
 			}
 			let mut ignored = SigSet::EMPTY;
-			for number in 1..=64 {
+			(1..=64).for_each(|number| {
 				let Some(sig) = Signal::from_number(number, Platform::current()) else {
-					continue;
+					return;
 				};
 				// SAFETY: the kernel initializes the action on success.
 				let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -126,7 +140,7 @@ mod unix {
 				{
 					ignored = ignored.with(sig);
 				}
-			}
+			});
 			ignored
 		}
 
@@ -197,23 +211,27 @@ mod unix {
 		/// Deliver the OS signals caught since the last call to the root vproc.
 		pub fn dispatch(ctl: &ControlHandle, root: Vpid) {
 			let mut pending = PENDING.swap(0, Ordering::AcqRel);
-			while pending != 0 {
+			omp_continuum::unfold(|| {
+				if pending == 0 {
+					return Some(());
+				}
 				let number = pending.trailing_zeros() as u8 + 1;
 				pending &= pending - 1;
 				if let Some(signal) = Signal::from_number(number, Platform::current()) {
 					ctl.signal(SigTarget::Vpid(root), signal);
 				}
-			}
+				None
+			});
 		}
 	}
 
 	impl Drop for Signals {
 		fn drop(&mut self) {
-			for (number, action) in &self.original {
+			IntoIterator::into_iter(&self.original).for_each(|(number, action)| {
 				// SAFETY: each saved disposition came from sigaction; the CLI owns
 				// these registrations until it exits.
 				unsafe { libc::sigaction(*number, action, ptr::null_mut()) };
-			}
+			});
 			crate::sys::dispositions_changed();
 			PENDING.store(0, Ordering::Relaxed);
 		}
@@ -256,33 +274,37 @@ mod unix {
 		/// are restored).
 		pub fn reset() -> io::Result<Self> {
 			let mut this = Self { saved: Vec::new() };
-			for number in SHELL_SET {
-				// SAFETY: the kernel initializes the action on success.
-				let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
-				// SAFETY: a null new action queries the current disposition.
-				if unsafe { libc::sigaction(number, ptr::null(), &raw mut old) } != 0 {
-					return Err(io::Error::last_os_error());
-				}
-				let foreign = match old.sa_sigaction {
-					libc::SIG_DFL => false,
-					libc::SIG_IGN => number == libc::SIGPIPE,
-					_ => true,
-				};
-				if !foreign {
-					continue;
-				}
-				// SAFETY: an all-zero sigaction with SIG_DFL and an emptied
-				// mask is a valid disposition.
-				let mut dfl: libc::sigaction = unsafe { std::mem::zeroed() };
-				dfl.sa_sigaction = libc::SIG_DFL;
-				// SAFETY: the mask is a valid writable sigset_t.
-				unsafe { libc::sigemptyset(&raw mut dfl.sa_mask) };
-				// SAFETY: `dfl` is a valid disposition.
-				if unsafe { libc::sigaction(number, &raw const dfl, ptr::null_mut()) } != 0 {
-					return Err(io::Error::last_os_error());
-				}
-				crate::sys::dispositions_changed();
-				this.saved.push((number, old));
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(SHELL_SET)
+				.try_for_each(|number| {
+					// SAFETY: the kernel initializes the action on success.
+					let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+					// SAFETY: a null new action queries the current disposition.
+					if unsafe { libc::sigaction(number, ptr::null(), &raw mut old) } != 0 {
+						return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
+					}
+					let foreign = match old.sa_sigaction {
+						libc::SIG_DFL => false,
+						libc::SIG_IGN => number == libc::SIGPIPE,
+						_ => true,
+					};
+					if !foreign {
+						return std::ops::ControlFlow::Continue(());
+					}
+					// SAFETY: an all-zero sigaction with SIG_DFL and an emptied
+					// mask is a valid disposition.
+					let mut dfl: libc::sigaction = unsafe { std::mem::zeroed() };
+					dfl.sa_sigaction = libc::SIG_DFL;
+					// SAFETY: the mask is a valid writable sigset_t.
+					unsafe { libc::sigemptyset(&raw mut dfl.sa_mask) };
+					// SAFETY: `dfl` is a valid disposition.
+					if unsafe { libc::sigaction(number, &raw const dfl, ptr::null_mut()) } != 0 {
+						return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
+					}
+					crate::sys::dispositions_changed();
+					this.saved.push((number, old));
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			Ok(this)
 		}
@@ -290,10 +312,10 @@ mod unix {
 
 	impl Drop for RuntimeSignals {
 		fn drop(&mut self) {
-			for (number, action) in self.saved.drain(..).rev() {
+			self.saved.drain(..).rev().for_each(|(number, action)| {
 				// SAFETY: each saved disposition came from sigaction.
 				unsafe { libc::sigaction(number, &raw const action, ptr::null_mut()) };
-			}
+			});
 			crate::sys::dispositions_changed();
 		}
 	}
@@ -471,13 +493,17 @@ mod windows {
 		/// root vproc.
 		pub fn dispatch(ctl: &ControlHandle, root: Vpid) {
 			let mut pending = PENDING.swap(0, Ordering::AcqRel);
-			while pending != 0 {
+			omp_continuum::unfold(|| {
+				if !(pending != 0) {
+					return Some(());
+				}
 				let number = pending.trailing_zeros() as u8 + 1;
 				pending &= pending - 1;
 				if let Some(signal) = Signal::from_number(number, Platform::Windows) {
 					ctl.signal(SigTarget::Vpid(root), signal);
 				}
-			}
+				None
+			});
 		}
 	}
 

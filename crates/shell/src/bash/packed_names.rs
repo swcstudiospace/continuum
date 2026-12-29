@@ -16,13 +16,42 @@
 
 /// Bytes of all `names` together.
 pub const fn packed_len(names: &[&str]) -> usize {
-	let mut n = 0;
-	let mut i = 0;
-	while i < names.len() {
-		n += names[i].len();
-		i += 1;
+	// Halving keeps the const-eval stack logarithmic in the variant count.
+	match names {
+		[] => 0,
+		[name] => name.len(),
+		_ => {
+			let (head, tail) = names.split_at(names.len() / 2);
+			packed_len(head) + packed_len(tail)
+		},
 	}
-	n
+}
+
+/// Copies `names` into `bytes` from `at`, records where each ends in `ends`
+/// (one slot per name), and returns where the last one ends.
+const fn pack(names: &[&str], bytes: &mut [u8], ends: &mut [u16], at: usize) -> usize {
+	match names {
+		[] => at,
+		[name] => {
+			let name = name.as_bytes();
+			let end = at + name.len();
+			bytes
+				.split_at_mut(at)
+				.1
+				.split_at_mut(name.len())
+				.0
+				.copy_from_slice(name);
+			ends[0] = end as u16;
+			end
+		},
+		_ => {
+			let mid = names.len() / 2;
+			let (head, tail) = names.split_at(mid);
+			let (head_ends, tail_ends) = ends.split_at_mut(mid);
+			let at = pack(head, bytes, head_ends, at);
+			pack(tail, bytes, tail_ends, at)
+		},
+	}
 }
 
 /// The names of `N` variants packed into `BYTES` bytes; built by
@@ -40,19 +69,7 @@ impl<const BYTES: usize, const N: usize> PackedNames<BYTES, N> {
 		assert!(names.len() == N && packed_len(names) == BYTES && BYTES <= u16::MAX as usize);
 		let mut bytes = [0_u8; BYTES];
 		let mut ends = [0_u16; N];
-		let mut at = 0;
-		let mut i = 0;
-		while i < N {
-			let name = names[i].as_bytes();
-			let mut j = 0;
-			while j < name.len() {
-				bytes[at] = name[j];
-				at += 1;
-				j += 1;
-			}
-			ends[i] = at as u16;
-			i += 1;
-		}
+		pack(names, &mut bytes, &mut ends, 0);
 		Self { bytes, ends }
 	}
 

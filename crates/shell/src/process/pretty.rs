@@ -21,11 +21,11 @@ fn prefix(out: &mut Vec<u8>, argv0: &[u8], origin_is_command: bool, line: u32) {
 /// Parser warnings, appended to `out`; bash prints them without the `-c:`
 /// marker.
 pub fn warning_lines(out: &mut Vec<u8>, argv0: &[u8], warnings: &[ParseWarning]) {
-	for w in warnings {
+	IntoIterator::into_iter(warnings).for_each(|w| {
 		prefix(out, argv0, false, w.line);
 		out.extend_from_slice(&w.bash_msg);
 		out.push(b'\n');
-	}
+	});
 }
 
 /// The source line holding byte `at`, without its newline.
@@ -84,7 +84,7 @@ pub fn pretty_print(src: &[u8], argv0: &[u8]) -> u8 {
 	// read to the end (the newline is part of the command).
 	let mut from = 0usize;
 	let mut line_done = true;
-	loop {
+	omp_continuum::unfold(|| {
 		let res = parser.next_command();
 		let lo = match &res {
 			Some(Ok(cc)) => (cc.span.lo as usize).clamp(from, src.len()),
@@ -105,9 +105,9 @@ pub fn pretty_print(src: &[u8], argv0: &[u8]) -> u8 {
 		match res {
 			None => {
 				if out.write_all(&text).and_then(|()| out.flush()).is_err() {
-					return 1;
+					return Some(1);
 				}
-				return 0;
+				return Some(0);
 			},
 			Some(Ok(cc)) => {
 				text.extend_from_slice(&command_string(cc.list()));
@@ -117,13 +117,14 @@ pub fn pretty_print(src: &[u8], argv0: &[u8]) -> u8 {
 				let _ = out.write_all(&text);
 				let _ = out.flush();
 				let _ = io::stderr().write_all(&error_text(src, argv0, false, &e));
-				return 1;
+				return Some(1);
 			},
 		}
 		if out.write_all(&text).is_err() {
-			return 1;
+			return Some(1);
 		}
 		from = (parser.pos().offset as usize).min(src.len());
 		line_done = from == 0 || src[from - 1] == b'\n';
-	}
+		None
+	})
 }

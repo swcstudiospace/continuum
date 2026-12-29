@@ -314,7 +314,7 @@ impl Termios {
 
 	/// `cfmakeraw`: no input or output processing, no echo, no signals, no
 	/// line editing, 8-bit characters; reads return after one byte.
-	pub const fn make_raw(&mut self) {
+	pub fn make_raw(&mut self) {
 		use TermFlag as F;
 		let clear = [
 			F::Ignbrk,
@@ -333,11 +333,7 @@ impl Termios {
 			F::Iexten,
 			F::Parenb,
 		];
-		let mut i = 0;
-		while i < clear.len() {
-			self.set(clear[i], false);
-			i += 1;
-		}
+		clear.into_iter().for_each(|flag| self.set(flag, false));
 		self.char_size = 8;
 		self.min = 1;
 		self.time = 0;

@@ -3,7 +3,7 @@
 
 use bstr::{BString, ByteSlice};
 
-use super::{Control, Ctx, Outcome, R, Wait, done, number, opts};
+use super::{Control, Ctx, Need, Outcome, R, Wait, done, number, opts};
 use crate::bash::{
 	diag::Diag,
 	event::EventData,
@@ -86,15 +86,17 @@ pub fn source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		};
 		if let Some(search) = search {
 			let cwd = ctx.vp.cwd.clone();
-			for cand in candidates(&search, file, &cwd, ctx.k.engine.config().platform, &[]) {
+			let found = candidates(&search, file, &cwd, ctx.k.engine.config().platform, &[]);
+			path = omp_continuum::try_each(found, |cand| -> Result<_, Need> {
 				if let ProbeResult::Stat(Some(st)) =
 					ctx.probe(Probe::Stat { path: cand.clone(), follow: true })?
 					&& st.kind == StatKind::File
 				{
-					path = Some(cand);
-					break;
+					return Ok(std::ops::ControlFlow::Break(cand));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?
+			.break_value();
 			if path.is_none() && (search_arg.is_some() || posix) {
 				let utf8 = locale::is_utf8(ctx.k, ctx.cx.store, ctx.vp);
 				let name = quote::printable_filename(file, utf8, false);
@@ -212,7 +214,8 @@ pub fn zsh_source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	} else if path.is_none() {
 		let search = ctx.scalar(b"PATH")?.unwrap_or_default();
 		let separator = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-		for dir in search.split(|&c| c == separator) {
+		let dirs = search.split(|&c| c == separator);
+		path = omp_continuum::try_each(dirs, |dir| -> Result<_, Need> {
 			let cand = if dir.is_empty() || dir == b"." {
 				absolute(&cwd, file)
 			} else {
@@ -222,10 +225,11 @@ pub fn zsh_source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				absolute(&cwd, &p)
 			};
 			if regular(ctx.probe(Probe::Stat { path: cand.clone(), follow: true })?) {
-				path = Some(cand);
-				break;
+				return Ok(std::ops::ControlFlow::Break(cand));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
+		.break_value();
 	}
 	let Some(path) = path else {
 		ctx.err(Diag::NoSuchFile { name: file.clone() });
@@ -558,26 +562,27 @@ pub fn wait(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut list = Vec::new();
 	let mut status = 0;
 	let zsh = ctx.vp.mode.dialect() == crate::bash::ids::Dialect::Zsh;
-	for a in args {
+	// `Break(None)` ends the arguments, `Break(Some(_))` returns at once.
+	let ended = omp_continuum::try_each(args, |a| -> Result<_, Need> {
 		if zsh && !a.iter().all(u8::is_ascii_digit) {
 			// zsh `bin_fg`: any other word is a job spec; a bad one ends
 			// the arguments with status 127.
 			if let Some(v) = zsh_wait_job(ctx, a)? {
 				list.push(v);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			status = 127;
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if a.first().is_some_and(u8::is_ascii_digit) {
 			let Some(pid) = number(a).and_then(|n| u32::try_from(n).ok()) else {
 				// bash returns at once on a malformed pid.
 				ctx.usage(format!("`{}': not a pid or valid job spec", a.as_bstr()));
 				if list.is_empty() {
-					return done(1);
+					return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 				}
 				status = 1;
-				break;
+				return Ok(std::ops::ControlFlow::Break(None));
 			};
 			let child = ctx.vp.vpid_of(pid);
 			if is_child(ctx, child) {
@@ -598,7 +603,7 @@ pub fn wait(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 						let pid = job.pid();
 						not_a_child(ctx, pid);
 						status = 127;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let job = ctx.vp.jobs.get(n).map(|j| (j.vpid, j.state));
 					if let Some((_, crate::bash::vm::proc::JobState::Stopped(_))) = job {
@@ -619,6 +624,10 @@ pub fn wait(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.usage(format!("`{}': not a pid or valid job spec", a.as_bstr()));
 			status = 1;
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let std::ops::ControlFlow::Break(Some(outcome)) = ended {
+		return Ok(outcome);
 	}
 	if list.is_empty() {
 		return done(status);
@@ -708,24 +717,26 @@ fn wait_all(ctx: &mut Ctx<'_, '_>, force: bool) -> R {
 		})
 		.map(crate::bash::vm::proc::Job::pid)
 		.collect();
-	for pid in foreign {
+	IntoIterator::into_iter(foreign).for_each(|pid| {
 		ctx.usage(format!("pid {pid} is not a child of this shell"));
-	}
+	});
 	ctx.vp.jobs.remove_where(|j| j.origin == JobOrigin::Parent);
 	let mut list = Vec::new();
 	let mut stopped = Vec::new();
-	for job in ctx.vp.jobs.iter().filter(|j| j.own()) {
-		match job.state {
+	ctx.vp
+		.jobs
+		.iter()
+		.filter(|j| j.own())
+		.for_each(|job| match job.state {
 			crate::bash::vm::proc::JobState::Stopped(_) if control => {
 				stopped.push((job.number, job.pid()));
 			},
 			crate::bash::vm::proc::JobState::Done(_) => {},
 			_ => list.push(job.vpid),
-		}
-	}
-	for (number, pid) in stopped {
+		});
+	IntoIterator::into_iter(stopped).for_each(|(number, pid)| {
 		ctx.err(Diag::Warning { msg: format!("warning: job {number}[{pid}] stopped").into() });
-	}
+	});
 	// bash also waits for the process substitution `$!` names.
 	if let Some(last) = ctx.vp.last_bg.vpid()
 		&& ctx.vp.jobs.by_vpid(last).is_none()
@@ -762,7 +773,7 @@ fn wait_any(ctx: &mut Ctx<'_, '_>, args: &[BString], into: Option<BString>) -> R
 			let wait = Wait { children: vec![pid], all: false, any: true, into, force: true };
 			return Ok(Outcome { status: 0, control: Control::Wait(wait) });
 		}
-		for a in args {
+		IntoIterator::into_iter(args).for_each(|a| {
 			let pid = number(a)
 				.and_then(|n| u32::try_from(n).ok())
 				.map(|n| ctx.vp.vpid_of(n));
@@ -795,7 +806,7 @@ fn wait_any(ctx: &mut Ctx<'_, '_>, args: &[BString], into: Option<BString>) -> R
 				None if a.starts_with(b"%") => super::jobs::no_such_job(ctx, a),
 				None => ctx.usage(format!("`{}': not a pid or valid job spec", a.as_bstr())),
 			}
-		}
+		});
 	}
 	if list.is_empty() {
 		return done(127);

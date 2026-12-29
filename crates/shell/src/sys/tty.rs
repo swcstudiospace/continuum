@@ -206,19 +206,19 @@ mod unix {
 	pub fn from_os(t: &libc::termios) -> Termios {
 		let mut out = Termios::default();
 		let mut os = *t;
-		for &(flag, f, bit) in FLAGS {
+		IntoIterator::into_iter(FLAGS).for_each(|&(flag, f, bit)| {
 			out.set(flag, *field(&mut os, f) & bit != 0);
-		}
+		});
 		out.char_size = match t.c_cflag & libc::CSIZE {
 			libc::CS5 => 5,
 			libc::CS6 => 6,
 			libc::CS7 => 7,
 			_ => 8,
 		};
-		for &(c, idx) in CHARS {
+		IntoIterator::into_iter(CHARS).for_each(|&(c, idx)| {
 			let v = t.c_cc[idx];
 			out.set_char(c, (v != VDISABLE).then_some(v));
-		}
+		});
 		out.min = t.c_cc[libc::VMIN];
 		out.time = t.c_cc[libc::VTIME];
 		// SAFETY: both only read the struct.
@@ -245,14 +245,14 @@ mod unix {
 				);
 			}
 		}
-		for &(flag, f, bit) in FLAGS {
+		IntoIterator::into_iter(FLAGS).for_each(|&(flag, f, bit)| {
 			let word = field(&mut os, f);
 			if t.get(flag) {
 				*word |= bit;
 			} else {
 				*word &= !bit;
 			}
-		}
+		});
 		os.c_cflag &= !libc::CSIZE;
 		os.c_cflag |= match t.char_size {
 			5 => libc::CS5,
@@ -260,9 +260,9 @@ mod unix {
 			7 => libc::CS7,
 			_ => libc::CS8,
 		};
-		for &(c, idx) in CHARS {
+		IntoIterator::into_iter(CHARS).for_each(|&(c, idx)| {
 			os.c_cc[idx] = t.char(c).unwrap_or(VDISABLE);
-		}
+		});
 		os.c_cc[libc::VMIN] = t.min;
 		os.c_cc[libc::VTIME] = t.time;
 		// An unknown speed keeps the encoding's.
@@ -305,13 +305,14 @@ mod unix {
 			SetWhen::Drain => libc::TCSADRAIN,
 			SetWhen::Flush => libc::TCSAFLUSH,
 		};
-		loop {
+		omp_continuum::unfold(|| {
 			// SAFETY: `t` is a valid termios.
 			match check(unsafe { libc::tcsetattr(fd, how, t) }) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				other => return other,
+				other => return Some(other),
 			}
-		}
+			None
+		})
 	}
 
 	/// The modes of terminal `fd` (`tcgetattr`).
@@ -480,11 +481,14 @@ mod unix {
 			// the kernel to redrive the open, but the sentinel can leak to
 			// userspace. Redrive only that condition, with a finite bound.
 			const EREDRIVEOPEN: i32 = -6;
-			for _ in 0..7 {
+			if let std::ops::ControlFlow::Break(value) = (0..7).try_for_each(|_| {
 				match open() {
 					Err(e) if e.raw_os_error() == Some(EREDRIVEOPEN) => {},
-					result => return result,
+					result => return std::ops::ControlFlow::Break(result),
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		}
 		open()
@@ -513,10 +517,10 @@ mod unix {
 		redrive_pty_open(open)?;
 		// SAFETY: openpty created both descriptors; nothing else owns them.
 		let (m, s) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
-		for fd in [m.as_raw_fd(), s.as_raw_fd()] {
+		IntoIterator::into_iter([m.as_raw_fd(), s.as_raw_fd()]).for_each(|fd| {
 			// SAFETY: F_SETFD only changes the descriptor flags.
 			unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-		}
+		});
 		let name = self::name(s.as_raw_fd())?;
 		Ok((m, s, name))
 	}
@@ -755,13 +759,13 @@ impl NativeTerminal {
 impl Drop for NativeTerminal {
 	fn drop(&mut self) {
 		let restore = self.restore || std::thread::panicking();
-		for guard in self.guards.drain(..).rev() {
+		self.guards.drain(..).rev().for_each(|guard| {
 			if restore {
 				drop(guard);
 			} else {
 				guard.disarm();
 			}
-		}
+		});
 	}
 }
 

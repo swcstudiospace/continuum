@@ -131,9 +131,9 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut disabled = words(ctx.cx.store, ctx.vp, MiscKey::DisabledBuiltins)?;
 	if o.rest.is_empty() || o.has(b'p') {
 		let mut out = Vec::new();
-		for (name, is_special) in names {
+		IntoIterator::into_iter(names).for_each(|(name, is_special)| {
 			if special && !is_special {
-				continue;
+				return;
 			}
 			let on = !disabled.iter().any(|d| d == name);
 			if on && (all || !disable) {
@@ -141,7 +141,7 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			} else if !on && (all || disable) {
 				out.extend_from_slice(format!("enable -n {name}\n").as_bytes());
 			}
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
@@ -151,7 +151,7 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut status = 0;
 	if o.has(b'd') {
 		let mut loaded_list = words(ctx.cx.store, ctx.vp, MiscKey::LoadedBuiltins)?;
-		for name in o.rest {
+		IntoIterator::into_iter(o.rest).for_each(|name| {
 			if let Some(i) = loaded_list.iter().position(|l| l == name) {
 				loaded_list.remove(i);
 				disabled.retain(|d| d != name);
@@ -162,22 +162,22 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				ctx.err(Diag::NotABuiltin { name: name.clone() });
 				status = 1;
 			}
-		}
+		});
 		store_words(ctx, MiscKey::LoadedBuiltins, loaded_list);
 		store_words(ctx, MiscKey::DisabledBuiltins, disabled);
 		return done(status);
 	}
-	for name in o.rest {
+	IntoIterator::into_iter(o.rest).for_each(|name| {
 		if !names.iter().any(|&(n, _)| n.as_bytes() == name.as_slice()) {
 			ctx.err(Diag::NotABuiltin { name: name.clone() });
 			status = 1;
-			continue;
+			return;
 		}
 		disabled.retain(|d| d != name);
 		if disable {
 			disabled.push(name.clone());
 		}
-	}
+	});
 	store_words(ctx, MiscKey::DisabledBuiltins, disabled);
 	done(status)
 }
@@ -189,10 +189,10 @@ fn load(ctx: &mut Ctx<'_, '_>, file: &[u8], names: &[BString], disable: bool) ->
 	let mut loaded_list = words(ctx.cx.store, ctx.vp, MiscKey::LoadedBuiltins)?;
 	let mut disabled = words(ctx.cx.store, ctx.vp, MiscKey::DisabledBuiltins)?;
 	let mut any = false;
-	for name in names {
+	IntoIterator::into_iter(names).for_each(|name| {
 		if name.contains(&b'/') {
 			ctx.usage(format!("{}: builtin names may not contain slashes", name.as_bstr()));
-			continue;
+			return;
 		}
 		if name.as_slice() != STRMATCH.name.as_bytes() {
 			let utf8 = locale::is_utf8(ctx.k, ctx.cx.store, ctx.vp);
@@ -204,7 +204,7 @@ fn load(ctx: &mut Ctx<'_, '_>, file: &[u8], names: &[BString], disable: bool) ->
 				)
 				.into(),
 			});
-			continue;
+			return;
 		}
 		if !loaded_list.contains(name) {
 			loaded_list.push(name.clone());
@@ -214,7 +214,7 @@ fn load(ctx: &mut Ctx<'_, '_>, file: &[u8], names: &[BString], disable: bool) ->
 			disabled.push(name.clone());
 		}
 		any = true;
-	}
+	});
 	store_words(ctx, MiscKey::LoadedBuiltins, loaded_list);
 	store_words(ctx, MiscKey::DisabledBuiltins, disabled);
 	done(i32::from(!any))
@@ -394,58 +394,68 @@ pub fn ulimit(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut all, mut soft, mut hard) = (false, false, false);
 	let mut cmds: Vec<(&'static Limit, Option<&[u8]>)> = Vec::new();
 	let mut i = 0;
-	while let Some(word) = args.get(i) {
-		if word.as_slice() == b"--" {
-			i += 1;
-			break;
-		}
-		if word.len() < 2 || word[0] != b'-' {
-			break;
-		}
-		i += 1;
-		for (j, &c) in word.iter().enumerate().skip(1) {
-			match c {
-				b'a' => all = true,
-				b'S' => soft = true,
-				b'H' => hard = true,
-				_ => {
-					let Some(l) = LIMITS
-						.iter()
-						.find(|l| l.opt == c)
-						.filter(|l| supported(ctx, l))
-					else {
-						ctx.usage(format!("-{}: invalid option", char::from(c)));
-						ctx.builtin_usage();
-						return done(2);
-					};
-					// The argument is optional: attached, or the next word
-					// unless that looks like an option.
-					let arg = if j + 1 < word.len() {
-						Some(&word[j + 1..])
-					} else if let Some(next) = args
-						.get(i)
-						.filter(|n| n.first() != Some(&b'-') || n.len() == 1)
-					{
-						i += 1;
-						Some(next.as_slice())
-					} else {
-						None
-					};
-					cmds.push((l, arg));
-					break;
-				},
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(word) => {
+			if word.as_slice() == b"--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
+			if word.len() < 2 || word[0] != b'-' {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			i += 1;
+			if let std::ops::ControlFlow::Break(Some(value)) =
+				word.iter().enumerate().skip(1).try_for_each(|(j, &c)| {
+					match c {
+						b'a' => all = true,
+						b'S' => soft = true,
+						b'H' => hard = true,
+						_ => {
+							let Some(l) = LIMITS
+								.iter()
+								.find(|l| l.opt == c)
+								.filter(|l| supported(ctx, l))
+							else {
+								ctx.usage(format!("-{}: invalid option", char::from(c)));
+								ctx.builtin_usage();
+								return std::ops::ControlFlow::Break(Some(done(2)));
+							};
+							// The argument is optional: attached, or the next word
+							// unless that looks like an option.
+							let arg = if j + 1 < word.len() {
+								Some(&word[j + 1..])
+							} else if let Some(next) = args
+								.get(i)
+								.filter(|n| n.first() != Some(&b'-') || n.len() == 1)
+							{
+								i += 1;
+								Some(next.as_slice())
+							} else {
+								None
+							};
+							cmds.push((l, arg));
+							return std::ops::ControlFlow::Break(None);
+						},
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let mut rest = &args[i..];
 	let mut out = Vec::new();
 	if all {
 		let mode_soft = soft || !hard;
-		for l in LIMITS {
+		IntoIterator::into_iter(LIMITS).for_each(|l| {
 			if let Ok((s, h)) = current(ctx, l) {
 				print_one(&mut out, l, if mode_soft { s } else { h }, true);
 			}
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
@@ -464,12 +474,13 @@ pub fn ulimit(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	}
 	let multiple = cmds.len() > 1;
 	let mut status = 0;
-	for (l, arg) in cmds {
+	let _ = IntoIterator::into_iter(cmds).try_for_each(|(l, arg)| {
 		if !limit_one(ctx, &mut out, l, arg, (soft, hard), multiple) {
 			status = 1;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	ctx.out(&out);
 	done(status)
 }

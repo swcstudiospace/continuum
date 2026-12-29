@@ -401,36 +401,43 @@ fn read_once(
 	buf.clear();
 	buf.resize(max, 0);
 	let mut got = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		match h.poll_read(tcx, &mut sc.io().input[got..]) {
 			Poll::Ready(Ok(n)) => {
 				got += n;
 				// The kernel fills a regular file's read but at the end;
 				// an engine read-ahead may hand it over in parts.
 				if regular && n > 0 && got < max {
-					continue;
+					return None;
 				}
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			},
 			Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted && got == 0 => {},
 			Poll::Ready(Err(e)) => {
 				if got > 0 {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				sc.io().input.clear();
-				return Ok(err(&e));
+				return Some(std::ops::ControlFlow::Break(Ok(err(&e))));
 			},
-			Poll::Pending if got > 0 => break,
+			Poll::Pending if got > 0 => return Some(std::ops::ControlFlow::Continue(())),
 			Poll::Pending => {
 				if let Some(ns) = timeout_ns
 					&& timed_out(tcx, cx, sc, ns)
 				{
 					sc.io().input.clear();
-					return Ok(FdAnswer::Read { data: BString::default(), timed_out: true });
+					return Some(std::ops::ControlFlow::Break(Ok(FdAnswer::Read {
+						data:      BString::default(),
+						timed_out: true,
+					})));
 				}
-				return Err(WaitKey::Read { fd });
+				return Some(std::ops::ControlFlow::Break(Err(WaitKey::Read { fd })));
 			},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let input = &mut sc.io().input;
 	input.truncate(got);
@@ -453,27 +460,28 @@ fn write_all(
 		_ => 0,
 	};
 	let h = vp.fds.handle(fd);
-	while done < data.len() {
-		match h.poll_write(tcx, &data[done..]) {
-			Poll::Ready(Ok(0)) => {
-				sc.live = Live::None;
-				let e = io::Error::from(io::ErrorKind::WriteZero);
-				return Ok(FdAnswer::Wrote { n: done, err: Some(FsErr::of(&e)) });
-			},
-			Poll::Ready(Ok(n)) => done += n,
-			Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {},
-			Poll::Ready(Err(e)) => {
-				sc.live = Live::None;
-				return Ok(FdAnswer::Wrote { n: done, err: Some(FsErr::of(&e)) });
-			},
-			Poll::Pending => {
-				sc.live = Live::Fd(Box::new(FdLive::Written(done)));
-				return Err(WaitKey::Write { fd });
-			},
-		}
-	}
+	let err =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<FsErr>>, WaitKey> {
+			if done >= data.len() {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			match h.poll_write(tcx, &data[done..]) {
+				Poll::Ready(Ok(0)) => {
+					let e = io::Error::from(io::ErrorKind::WriteZero);
+					return Ok(std::ops::ControlFlow::Break(Some(FsErr::of(&e))));
+				},
+				Poll::Ready(Ok(n)) => done += n,
+				Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {},
+				Poll::Ready(Err(e)) => return Ok(std::ops::ControlFlow::Break(Some(FsErr::of(&e)))),
+				Poll::Pending => {
+					sc.live = Live::Fd(Box::new(FdLive::Written(done)));
+					return Err(WaitKey::Write { fd });
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	sc.live = Live::None;
-	Ok(FdAnswer::Wrote { n: done, err: None })
+	Ok(FdAnswer::Wrote { n: done, err })
 }
 
 /// zsh `bin_zselect`'s `select(2)`: read readiness is a zero-length read
@@ -488,26 +496,33 @@ fn select(
 	timeout_ns: Option<u64>,
 ) -> Result<FdAnswer, WaitKey> {
 	let mut ready: [Vec<i32>; 3] = Default::default();
-	for (i, set) in sets.iter().enumerate() {
-		for &fd in set {
-			let Some(h) = vp.fds.get(fd).filter(|h| h.is_open()) else {
-				return Ok(err(&bad_fd()));
-			};
-			let polled = match i {
-				0 => h.poll_read(tcx, &mut []),
-				1 => h.poll_write(tcx, &[]),
-				_ => Poll::Pending,
-			};
-			let is_ready = match polled {
-				Poll::Ready(Ok(_)) => true,
-				Poll::Ready(Err(e)) => !wrong_direction(&e),
-				Poll::Pending => false,
-			};
-			if is_ready && !ready[i].contains(&fd) {
-				ready[i].push(fd);
-			}
+	if let std::ops::ControlFlow::Break(value) = sets.iter().enumerate().try_for_each(|(i, set)| {
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(set).try_for_each(|&fd| {
+				let Some(h) = vp.fds.get(fd).filter(|h| h.is_open()) else {
+					return std::ops::ControlFlow::Break(Ok(err(&bad_fd())));
+				};
+				let polled = match i {
+					0 => h.poll_read(tcx, &mut []),
+					1 => h.poll_write(tcx, &[]),
+					_ => Poll::Pending,
+				};
+				let is_ready = match polled {
+					Poll::Ready(Ok(_)) => true,
+					Poll::Ready(Err(e)) => !wrong_direction(&e),
+					Poll::Pending => false,
+				};
+				if is_ready && !ready[i].contains(&fd) {
+					ready[i].push(fd);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return std::ops::ControlFlow::Break(value);
 		}
 		ready[i].sort_unstable();
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if ready.iter().any(|s| !s.is_empty()) {
 		return Ok(FdAnswer::Ready(ready));
@@ -582,7 +597,7 @@ static LOCKS: Mutex<Vec<Holder>> = Mutex::new(Vec::new());
 
 /// Take the OS locks of the live holders of `key` again.
 fn reassert(fs: &mut dyn Fs, locks: &[Holder], key: (u64, u64)) {
-	for h in locks.iter().filter(|h| h.key == key) {
+	locks.iter().filter(|h| h.key == key).for_each(|h| {
 		let kind = if h.exclusive {
 			FdLock::Exclusive
 		} else {
@@ -590,7 +605,7 @@ fn reassert(fs: &mut dyn Fs, locks: &[Holder], key: (u64, u64)) {
 		};
 		// The OS answers at once (a deferring filesystem has done it too).
 		let _ = fs.lock_fd(h.handle, kind);
-	}
+	});
 }
 
 /// Forget the locks whose fd objects are gone (closed by their owner,
@@ -609,9 +624,9 @@ fn prune(fs: &mut dyn Fs) {
 		return;
 	}
 	locks.retain(|h| !dead.contains(&(h.key, h.owner)));
-	for (key, _) in dead {
+	IntoIterator::into_iter(dead).for_each(|(key, _)| {
 		reassert(fs, &locks, key);
-	}
+	});
 }
 
 /// zsh `zsystem flock -u`'s close of lock fd `r`: its lock ends at once,

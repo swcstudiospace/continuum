@@ -147,9 +147,9 @@ impl StdStreams {
 		let _order = order.as_ref().map(|order| order.lock());
 		let slots = self.slots.lock();
 		let present = [slots[1].lock().is_some(), slots[2].lock().is_some()];
-		for slot in slots.iter() {
+		slots.iter().for_each(|slot| {
 			*slot.lock() = None;
-		}
+		});
 		drop(slots);
 		let observer = self.output_end.lock().take();
 		if let Some(CaptureObserver { events, start }) = observer {
@@ -159,11 +159,14 @@ impl StdStreams {
 					events.output_end(t_ns, 1);
 				}
 			} else {
-				for (index, present) in present.into_iter().enumerate() {
-					if present {
-						events.output_end(t_ns, index as i32 + 1);
-					}
-				}
+				present
+					.into_iter()
+					.enumerate()
+					.for_each(|(index, present)| {
+						if present {
+							events.output_end(t_ns, index as i32 + 1);
+						}
+					});
 			}
 		}
 	}
@@ -399,17 +402,18 @@ struct UnitPumps {
 }
 
 async fn drain_unit(
-	mut reader: crate::sys::OsPipe,
+	reader: crate::sys::OsPipe,
 	drain: Arc<UnitDrain>,
-	mut forward: Option<FdRef>,
+	forward: Option<FdRef>,
 	requests: tokio::sync::mpsc::UnboundedReceiver<Boundary>,
 ) {
 	use std::future::poll_fn;
-	let mut buf = vec![0; 16 * 1024];
-	let mut requests = Some(requests);
-	let mut boundary: Option<Boundary> = None;
-	let mut left = 0;
-	loop {
+	let buf = vec![0; 16 * 1024];
+	let requests = Some(requests);
+	let boundary: Option<Boundary> = None;
+	let state = (boundary, requests, buf, forward, drain, reader, 0_usize);
+	omp_continuum::drive(state, |state| async move {
+		let (mut boundary, mut requests, mut buf, mut forward, drain, mut reader, mut left) = state;
 		if left == 0
 			&& let Some(Boundary { ack, stop }) = boundary.take()
 		{
@@ -440,7 +444,9 @@ async fn drain_unit(
 						},
 						None => requests = None,
 					}
-					continue;
+					return std::ops::ControlFlow::Continue((
+						boundary, requests, buf, forward, drain, reader, left,
+					));
 				},
 				r = read => r,
 			}
@@ -448,29 +454,39 @@ async fn drain_unit(
 			read.await
 		};
 		let n = match read {
-			Ok(0) => break,
+			Ok(0) => return std::ops::ControlFlow::Break(()),
 			Ok(n) => n,
-			Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-			Err(_) => break,
+			Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+				return std::ops::ControlFlow::Continue((
+					boundary, requests, buf, forward, drain, reader, left,
+				));
+			},
+			Err(_) => return std::ops::ControlFlow::Break(()),
 		};
 		left = left.saturating_sub(n);
 		if let Some(m) = drain.0.upgrade() {
 			m.write(&buf[..n]);
 		}
 		if let Some(sink) = &forward {
-			let mut off = 0;
-			while off < n {
-				match poll_fn(|cx| sink.poll_write(cx, &buf[off..n])).await {
-					Ok(0) | Err(_) => {
-						forward = None;
-						break;
-					},
-					Ok(count) => off += count,
+			let chunk = &buf[..n];
+			let sunk = omp_continuum::drive(0, |off| async move {
+				if off >= n {
+					return std::ops::ControlFlow::Break(true);
 				}
+				match poll_fn(|cx| sink.poll_write(cx, &chunk[off..])).await {
+					Ok(0) | Err(_) => std::ops::ControlFlow::Break(false),
+					Ok(count) => std::ops::ControlFlow::Continue(off + count),
+				}
+			})
+			.await;
+			if !sunk {
+				forward = None;
 			}
 		}
 		tokio::task::consume_budget().await;
-	}
+		std::ops::ControlFlow::Continue((boundary, requests, buf, forward, drain, reader, left))
+	})
+	.await;
 }
 
 /// pi's [`crate::bash::Host`]: the given filesystem, a process-group spawner,
@@ -574,40 +590,41 @@ impl Launcher {
 		visible_only: bool,
 	) -> io::Result<()> {
 		let mut routed: Vec<(TextSink, OsHandle)> = Vec::new();
-		for stdio in spec.stdio[1..]
+		spec.stdio[1..]
 			.iter_mut()
 			.chain(spec.extra_fds.iter_mut().map(|(_, stdio)| stdio))
-		{
-			if visible_only && !matches!(&*stdio, StdioSpec::Pipe(fd) if fd.observes_output()) {
-				continue;
-			}
-			let Some(sink) = self.text_sink_of(stdio) else {
-				continue;
-			};
-			let os = if let Some(&(_, os)) = routed.iter().find(|(known, _)| known.is_same(&sink)) {
-				os
-			} else {
-				let end = match &sink {
-					TextSink::Run => match self.streams.text_sink() {
-						Some(file) => End::File(file),
-						None => continue,
-					},
-					TextSink::Capture(fd) => End::Fd(fd.clone()),
+			.try_for_each(|stdio| -> io::Result<()> {
+				if visible_only && !matches!(&*stdio, StdioSpec::Pipe(fd) if fd.observes_output()) {
+					return Ok(());
+				}
+				let Some(sink) = self.text_sink_of(stdio) else {
+					return Ok(());
 				};
-				let text = match &sink {
-					TextSink::Run => true,
-					TextSink::Capture(fd) => {
-						fd.is_capture()
-							|| (fd.unit_output().is_some() && !fd.observes_output())
-							|| (fd.observes_output() && self.streams.text.load(Ordering::Acquire))
-					},
+				let os = if let Some(&(_, os)) = routed.iter().find(|(known, _)| known.is_same(&sink)) {
+					os
+				} else {
+					let end = match &sink {
+						TextSink::Run => match self.streams.text_sink() {
+							Some(file) => End::File(file),
+							None => return Ok(()),
+						},
+						TextSink::Capture(fd) => End::Fd(fd.clone()),
+					};
+					let text = match &sink {
+						TextSink::Run => true,
+						TextSink::Capture(fd) => {
+							fd.is_capture()
+								|| (fd.unit_output().is_some() && !fd.observes_output())
+								|| (fd.observes_output() && self.streams.text.load(Ordering::Acquire))
+						},
+					};
+					let os = relays.attach(end, text)?;
+					routed.push((sink, os));
+					os
 				};
-				let os = relays.attach(end, text)?;
-				routed.push((sink, os));
-				os
-			};
-			*stdio = StdioSpec::Inherit(os);
-		}
+				*stdio = StdioSpec::Inherit(os);
+				Ok(())
+			})?;
 		Ok(())
 	}
 
@@ -713,20 +730,27 @@ impl PiHost {
 	/// Wait for the flushes that reaps of ended units asked for, so the next
 	/// step reaps them. False when none was asked for.
 	pub(crate) async fn flush_ended_units(&mut self) -> bool {
-		let mut flushed = false;
-		for unit in self
+		let units = self
 			.unit_pumps
 			.values_mut()
-			.filter(|u| !u.flushes.is_empty())
-		{
-			for done in unit.flushes.drain(..) {
+			.filter(|u| !u.flushes.is_empty());
+		omp_continuum::drive((units, false), |(mut units, flushed)| async move {
+			let Some(unit) = units.next() else {
+				return std::ops::ControlFlow::Break(flushed);
+			};
+			omp_continuum::drive(unit.flushes.drain(..), |mut flushes| async move {
+				let Some(done) = flushes.next() else {
+					return std::ops::ControlFlow::Break(());
+				};
 				let _ = done.await;
-			}
+				std::ops::ControlFlow::Continue(flushes)
+			})
+			.await;
 			// Nothing is left to ask: `poll_unit_output` answers `Ready`.
 			unit.pumps.clear();
-			flushed = true;
-		}
-		flushed
+			std::ops::ControlFlow::Continue((units, true))
+		})
+		.await
 	}
 
 	/// Stop forwarding to the old run once bytes already in each unit pipe
@@ -736,17 +760,22 @@ impl PiHost {
 			return;
 		};
 		let mut pending = Vec::new();
-		for cut in cuts {
+		IntoIterator::into_iter(cuts).for_each(|cut| {
 			let (ack, done) = tokio::sync::oneshot::channel();
 			if cut.send(Boundary { ack, stop: true }).is_ok() {
 				pending.push(done);
 			}
-		}
+		});
 		// Each pump forwards just its snapshot of bytes already written, not
 		// until EOF. Later writes go only to its unit, not the next run.
-		for done in pending {
+		omp_continuum::drive(pending.into_iter(), |mut pending| async move {
+			let Some(done) = pending.next() else {
+				return std::ops::ControlFlow::Break(());
+			};
 			let _ = done.await;
-		}
+			std::ops::ControlFlow::Continue(pending)
+		})
+		.await;
 	}
 
 	/// Decode external text output with `decoding` instead of the platform
@@ -1155,12 +1184,12 @@ impl crate::bash::Host for PiHost {
 			return Poll::Ready(());
 		};
 		if unit.flushes.is_empty() {
-			for pump in &unit.pumps {
+			IntoIterator::into_iter(&unit.pumps).for_each(|pump| {
 				let (ack, done) = tokio::sync::oneshot::channel();
 				if pump.send(Boundary { ack, stop: false }).is_ok() {
 					unit.flushes.push(done);
 				}
-			}
+			});
 		}
 		// A pump that ended (its pipe at EOF) answers by dropping `ack`.
 		unit
@@ -1182,10 +1211,10 @@ impl crate::bash::Host for PiHost {
 		if let Some(cuts) = self.capture_cuts.remove(&Some(token))
 			&& published
 		{
-			for cut in cuts {
+			IntoIterator::into_iter(cuts).for_each(|cut| {
 				let (ack, _) = tokio::sync::oneshot::channel();
 				let _ = cut.send(Boundary { ack, stop: true });
-			}
+			});
 		}
 	}
 
@@ -1402,19 +1431,20 @@ fn protected_processes() -> Vec<(i32, i32)> {
 		return chain;
 	};
 	// A process tree is shallow; the bound only guards a malformed table.
-	for _ in 0..64 {
+	let _ = (0..64).try_for_each(|_| {
 		if cur.ppid <= 0 || cur.ppid == cur.pid {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let Some(parent) = crate::sys::proc::info(cur.ppid) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		if parent.start > cur.start {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		chain.push((parent.pid, parent.pgid));
 		cur = parent;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	chain
 }
 

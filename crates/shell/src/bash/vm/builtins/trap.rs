@@ -11,7 +11,7 @@
 
 use bstr::{BStr, BString, ByteSlice};
 
-use super::{Ctx, R, done, opts};
+use super::{Ctx, Need, R, done, opts};
 use crate::bash::{
 	diag::Diag,
 	signal::Signal,
@@ -247,9 +247,9 @@ pub fn end_scope(
 			clear(root, store, vp, TrapKey::Exit);
 		}
 	}
-	for (key, saved) in traps {
+	IntoIterator::into_iter(traps).for_each(|(key, saved)| {
 		put(root, store, vp, key, saved);
-	}
+	});
 	Ok(())
 }
 
@@ -287,25 +287,28 @@ pub fn save_local(
 	if state::zsh_option(root, store, vp, opt)? == (key == TrapKey::Exit) {
 		return Ok(());
 	}
-	for i in (0..state::scope_count(root, vp)).rev() {
-		let Some(mut z) = state::scope_zsh(store, vp, i)? else {
-			continue;
-		};
-		if !z.traps.iter().any(|(k, _)| *k == key) {
-			let mut now = current(store, vp, key)?;
-			// zsh `endtrapscope` restores only a trap with text: not the
-			// ignored-on-entry `QUIT`.
-			if let TrapKey::Signal(sig) = key
-				&& matches!(&now, Some(Record::Trap { action, .. }) if action.is_empty())
-				&& entry_ignored(store, vp, sig)?
-			{
-				now = None;
+	let _ = omp_continuum::try_each(
+		(0..state::scope_count(root, vp)).rev(),
+		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			let Some(mut z) = state::scope_zsh(store, vp, i)? else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			if !z.traps.iter().any(|(k, _)| *k == key) {
+				let mut now = current(store, vp, key)?;
+				// zsh `endtrapscope` restores only a trap with text: not the
+				// ignored-on-entry `QUIT`.
+				if let TrapKey::Signal(sig) = key
+					&& matches!(&now, Some(Record::Trap { action, .. }) if action.is_empty())
+					&& entry_ignored(store, vp, sig)?
+				{
+					now = None;
+				}
+				z.traps.push((key, now));
+				state::set_scope_zsh(root, store, vp, i, Some(z));
 			}
-			z.traps.push((key, now));
-			state::set_scope_zsh(root, store, vp, i, Some(z));
-		}
-		break;
-	}
+			Ok(std::ops::ControlFlow::Break(()))
+		},
+	)?;
 	Ok(())
 }
 
@@ -383,13 +386,13 @@ fn zsh_quote(text: &[u8]) -> Vec<u8> {
 	}
 	let mut out = Vec::with_capacity(text.len() + 2);
 	out.push(b'\'');
-	for &c in text {
+	IntoIterator::into_iter(text).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	out
 }
@@ -399,20 +402,24 @@ fn zsh_quote(text: &[u8]) -> Vec<u8> {
 fn zsh_traps(ctx: &mut Ctx<'_, '_>) -> Result<Vec<(TrapKey, Record)>, super::Need> {
 	let platform = ctx.k.engine.config().platform;
 	let mut all = Vec::new();
-	for (key, rec) in state::listed_traps(&ctx.k.root, ctx.cx.store, ctx.vp)? {
-		if let (KeyBuf::Trap(key), rec @ Record::Trap { .. }) = (key, rec)
-			&& key != TrapKey::Return
-		{
-			all.push((key, rec));
-		}
-	}
-	for (key, rec) in state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Func)? {
-		if let (KeyBuf::Func(name), rec @ Record::Func { .. }) = (key, rec)
-			&& let Some(key) = func_key(&name, platform)
-		{
-			all.push((key, rec));
-		}
-	}
+	IntoIterator::into_iter(state::listed_traps(&ctx.k.root, ctx.cx.store, ctx.vp)?).for_each(
+		|(key, rec)| {
+			if let (KeyBuf::Trap(key), rec @ Record::Trap { .. }) = (key, rec)
+				&& key != TrapKey::Return
+			{
+				all.push((key, rec));
+			}
+		},
+	);
+	IntoIterator::into_iter(state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Func)?).for_each(
+		|(key, rec)| {
+			if let (KeyBuf::Func(name), rec @ Record::Func { .. }) = (key, rec)
+				&& let Some(key) = func_key(&name, platform)
+			{
+				all.push((key, rec));
+			}
+		},
+	);
 	all.sort_by_key(|(key, _)| zsh_number(*key, platform));
 	Ok(all)
 }
@@ -472,24 +479,22 @@ pub fn zsh_trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		_ => args,
 	};
 	let Some(first) = args.first() else {
-		for (key, rec) in zsh_traps(ctx)? {
-			match rec {
-				Record::Trap { action, .. } => {
-					let mut line = b"trap -- ".to_vec();
-					line.extend_from_slice(&zsh_quote(&action));
-					line.push(b' ');
-					line.extend_from_slice(zsh_name(key).as_bytes());
-					line.push(b'\n');
-					ctx.out(&line);
-				},
-				Record::Func { source, .. } => {
-					let mut text = source.to_vec();
-					text.push(b'\n');
-					ctx.out(&text);
-				},
-				_ => {},
-			}
-		}
+		IntoIterator::into_iter(zsh_traps(ctx)?).for_each(|(key, rec)| match rec {
+			Record::Trap { action, .. } => {
+				let mut line = b"trap -- ".to_vec();
+				line.extend_from_slice(&zsh_quote(&action));
+				line.push(b' ');
+				line.extend_from_slice(zsh_name(key).as_bytes());
+				line.push(b'\n');
+				ctx.out(&line);
+			},
+			Record::Func { source, .. } => {
+				let mut text = source.to_vec();
+				text.push(b'\n');
+				ctx.out(&text);
+			},
+			_ => {},
+		});
 		return done(0);
 	};
 	if first.as_slice() == b"-" || zsh_key(first, platform).is_some() {
@@ -499,30 +504,40 @@ pub fn zsh_trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			args
 		};
 		if specs.is_empty() {
-			let keys: Vec<TrapKey> = zsh_traps(ctx)?.into_iter().map(|(key, _)| key).collect();
-			for key in keys {
-				zsh_change(ctx, key, None)?;
-			}
+			zsh_traps(ctx)?
+				.into_iter()
+				.try_for_each(|(key, _)| -> Result<(), Need> {
+					zsh_change(ctx, key, None)?;
+					Ok(())
+				})?;
 			return done(0);
 		}
-		for spec in specs {
+		let undefined = omp_continuum::try_each(specs, |spec| -> Result<_, Need> {
 			let Some(key) = zsh_key(spec, platform) else {
 				ctx.usage(format!("undefined signal: {}", spec.as_bstr()));
-				return done(1);
+				return done(1).map(std::ops::ControlFlow::Break);
 			};
 			zsh_change(ctx, key, None)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(outcome) = undefined {
+			return Ok(outcome);
 		}
 		return done(0);
 	}
 	let mut status = 0;
-	for spec in &args[1..] {
+	let undefined = omp_continuum::try_each(&args[1..], |spec| -> Result<_, Need> {
 		let Some(key) = zsh_key(spec, platform) else {
 			ctx.usage(format!("undefined signal: {}", spec.as_bstr()));
-			return done(1);
+			return done(1).map(std::ops::ControlFlow::Break);
 		};
 		if !zsh_change(ctx, key, Some(first.clone()))? {
 			status = 1;
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let std::ops::ControlFlow::Break(outcome) = undefined {
+		return Ok(outcome);
 	}
 	done(status)
 }
@@ -559,22 +574,22 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			KeyBuf::Trap(TrapKey::Return) => 258,
 			_ => 259,
 		});
-		for (key, rec) in records {
+		IntoIterator::into_iter(records).for_each(|(key, rec)| {
 			if let (KeyBuf::Trap(key), Record::Trap { action, .. }) = (key, rec) {
 				print(ctx, key, &action);
 			}
-		}
+		});
 		return done(0);
 	}
 	let platform = ctx.k.engine.config().platform;
 	if printing || action_only {
 		let listed = state::listed_traps(&ctx.k.root, ctx.cx.store, ctx.vp)?;
 		let mut status = 0;
-		for spec in args {
+		IntoIterator::into_iter(args).for_each(|spec| {
 			let Some(key) = key(spec, platform) else {
 				ctx.diag(Diag::InvalidSignal { cmd: "trap".into(), spec: spec.clone() });
 				status = 1;
-				continue;
+				return;
 			};
 			let found = listed.iter().find(|(k, _)| *k == KeyBuf::Trap(key));
 			if let Some((_, Record::Trap { action, .. })) = found {
@@ -587,7 +602,7 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					print(ctx, key, action);
 				}
 			}
-		}
+		});
 		return done(status);
 	}
 	// bash `trap_builtin`: a lone signal number (or, outside posix mode, a
@@ -630,16 +645,16 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			)
 			.map(|(key, _)| key)
 			.collect();
-		for key in inherited {
+		IntoIterator::into_iter(inherited).for_each(|key| {
 			ctx.store_record(key, None);
-		}
+		});
 	}
 	let mut status = 0;
-	for spec in specs {
+	IntoIterator::into_iter(specs).for_each(|spec| {
 		let Some(key) = key(spec, platform) else {
 			ctx.diag(Diag::InvalidSignal { cmd: "trap".into(), spec: spec.clone() });
 			status = 1;
-			continue;
+			return;
 		};
 		// A signal ignored when this (new) shell started stays ignored.
 		if let TrapKey::Signal(sig) = key
@@ -647,7 +662,7 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				.iter()
 				.any(|n| n.as_slice() == sig.to_string().as_bytes())
 		{
-			continue;
+			return;
 		}
 		let mut effective = action.clone();
 		if ctx.vp.image.is_none()
@@ -668,7 +683,7 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				Err(err) => {
 					ctx.err(Diag::SignalSetup { sig, err });
 					status = 1;
-					continue;
+					return;
 				},
 			}
 		}
@@ -692,7 +707,7 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.k.pseudo_traps.note(key);
 		}
 		ctx.store_record(KeyBuf::Trap(key), record);
-	}
+	});
 	done(status)
 }
 

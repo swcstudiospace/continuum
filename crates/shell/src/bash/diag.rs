@@ -692,7 +692,10 @@ fn zsh_nicechar(c: u8, out: &mut Vec<u8>) {
 /// [`zsh_nicechar`], an undecodable byte at a time.
 fn zsh_nicezputs(s: &[u8], utf8: bool, out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if utf8 && s[i] > 0x7f {
 			let (ch, len) = bstr::decode_utf8(&s[i..]);
 			if let Some(ch) = ch
@@ -700,12 +703,13 @@ fn zsh_nicezputs(s: &[u8], utf8: bool, out: &mut Vec<u8>) {
 			{
 				out.extend_from_slice(&s[i..i + len]);
 				i += len;
-				continue;
+				return None;
 			}
 		}
 		zsh_nicechar(s[i], out);
 		i += 1;
-	}
+		None
+	});
 }
 
 /// zsh's text for the condition `diag` reports, where it differs from

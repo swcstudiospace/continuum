@@ -941,7 +941,8 @@ impl<'a> Invocation<'a> {
 		let mut redirected = false;
 		let mut recurse = None;
 		let mut at = 0;
-		while let Some(arg) = args.get(at) {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Self>> {
+			let arg = args.get(at)?;
 			at += 1;
 			match arg.as_str() {
 				"-C" => {
@@ -979,17 +980,17 @@ impl<'a> Invocation<'a> {
 				},
 				arg if arg.starts_with('-') => {},
 				name => {
-					return Some(Self {
-						dirs,
+					return Some(std::ops::ControlFlow::Break(Self {
+						dirs: std::mem::take(&mut dirs),
 						redirected,
 						recurse,
 						sub: Sub::parse(name)?,
 						args: &args[at..],
-					});
+					}));
 				},
 			}
-		}
-		None
+			Some(std::ops::ControlFlow::Continue(()))
+		})
 	}
 }
 
@@ -1016,48 +1017,54 @@ fn scan(sub: Sub, args: &[String]) -> Vec<Arg<'_>> {
 	let mut scanned = Vec::new();
 	let mut options = true;
 	let mut args = args.iter();
-	while let Some(arg) = args.next() {
-		if arg == "--" {
-			scanned.extend(args.by_ref().map(|arg| Arg::Pathspec(arg)));
-			break;
-		}
-		if !options {
-			scanned.push(Arg::Operand(arg));
-		} else if arg == "--end-of-options" {
-			options = false;
-		} else if let Some(long) = arg.strip_prefix("--") {
-			let (spelled, inline) = long
-				.split_once('=')
-				.map_or((long, None), |(name, value)| (name, Some(value)));
-			match super::long_option(sub.long_options(), spelled) {
-				Some((name, true)) => scanned.push(Arg::Negated(name)),
-				Some((name, false)) => {
-					if inline.is_none() && long_valued.contains(&name) {
-						args.next();
-					}
-					scanned.push(Arg::Long(name, inline));
-				},
-				// Unknown or ambiguous: git refuses it on its own.
-				None => scanned.push(Arg::Long(spelled, inline)),
+	omp_continuum::unfold(|| match args.next() {
+		Some(arg) => {
+			if arg == "--" {
+				scanned.extend(args.by_ref().map(|arg| Arg::Pathspec(arg)));
+				return Some(());
 			}
-		} else if let Some(bundle) = arg.strip_prefix('-').filter(|bundle| !bundle.is_empty()) {
-			for (at, flag) in bundle.char_indices() {
-				scanned.push(Arg::Short(flag));
-				if short_valued.contains(&flag) {
-					// The value is the rest of the bundle, else the next argument.
-					if at + flag.len_utf8() == bundle.len() {
-						args.next();
+			if !options {
+				scanned.push(Arg::Operand(arg));
+			} else if arg == "--end-of-options" {
+				options = false;
+			} else if let Some(long) = arg.strip_prefix("--") {
+				let (spelled, inline) = long
+					.split_once('=')
+					.map_or((long, None), |(name, value)| (name, Some(value)));
+				match super::long_option(sub.long_options(), spelled) {
+					Some((name, true)) => scanned.push(Arg::Negated(name)),
+					Some((name, false)) => {
+						if inline.is_none() && long_valued.contains(&name) {
+							args.next();
+						}
+						scanned.push(Arg::Long(name, inline));
+					},
+					// Unknown or ambiguous: git refuses it on its own.
+					None => scanned.push(Arg::Long(spelled, inline)),
+				}
+			} else if let Some(bundle) = arg.strip_prefix('-').filter(|bundle| !bundle.is_empty()) {
+				let _ = bundle.char_indices().try_for_each(|(at, flag)| {
+					scanned.push(Arg::Short(flag));
+					if short_valued.contains(&flag) {
+						// The value is the rest of the bundle, else the next
+						// argument.
+						if at + flag.len_utf8() == bundle.len() {
+							args.next();
+						}
+						return std::ops::ControlFlow::Break(());
 					}
-					break;
-				}
-				if sub.short_optional_valued().contains(&flag) {
-					break;
-				}
+					if sub.short_optional_valued().contains(&flag) {
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				});
+			} else {
+				scanned.push(Arg::Operand(arg));
 			}
-		} else {
-			scanned.push(Arg::Operand(arg));
-		}
-	}
+			None
+		},
+		_ => Some(()),
+	});
 	scanned
 }
 
@@ -1230,13 +1237,11 @@ fn classify_reset(args: &[Arg<'_>]) -> Verdict {
 	let flags = Flags::of(Sub::Reset, args);
 	let mut operands = Vec::new();
 	let mut pathspec = false;
-	for arg in args {
-		match *arg {
-			Arg::Pathspec(_) => pathspec = true,
-			Arg::Operand(operand) => operands.push(operand),
-			Arg::Long(..) | Arg::Negated(_) | Arg::Short(_) => {},
-		}
-	}
+	IntoIterator::into_iter(args).for_each(|arg| match *arg {
+		Arg::Pathspec(_) => pathspec = true,
+		Arg::Operand(operand) => operands.push(operand),
+		Arg::Long(..) | Arg::Negated(_) | Arg::Short(_) => {},
+	});
 	let index_only = pathspec || flags.any(&["patch", "pathspec-from-file"]);
 	let mode = flags.last(&["hard", "soft", "mixed", "merge", "keep"]);
 	match operands[..] {
@@ -1260,7 +1265,7 @@ fn classify_tree_write(sub: Sub, args: &[Arg<'_>]) -> Verdict {
 	let mut operands = Vec::new();
 	let mut explicit_pathspecs = Vec::new();
 	let mut new_branch = false;
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		match (sub, *arg) {
 			(Sub::Checkout, Arg::Short('b' | 'B')) => new_branch = true,
 			(Sub::Checkout, Arg::Operand(spec)) => {
@@ -1274,7 +1279,7 @@ fn classify_tree_write(sub: Sub, args: &[Arg<'_>]) -> Verdict {
 			},
 			_ => {},
 		}
-	}
+	});
 	let pathspec = !explicit_pathspecs.is_empty();
 	let (mut any_whole_tree_positive, mut any_positive, mut any_exclude) = (false, false, false);
 	let mut inspect = |spec: &str, count_positive: bool| {
@@ -1288,19 +1293,19 @@ fn classify_tree_write(sub: Sub, args: &[Arg<'_>]) -> Verdict {
 		}
 	};
 	if !explicit_pathspecs.is_empty() {
-		for spec in &explicit_pathspecs {
+		IntoIterator::into_iter(&explicit_pathspecs).for_each(|spec| {
 			inspect(spec, true);
-		}
+		});
 	} else if flags.any(&["ours", "theirs"]) {
-		for spec in &operands {
+		IntoIterator::into_iter(&operands).for_each(|spec| {
 			inspect(spec, true);
-		}
+		});
 	} else {
-		for (idx, spec) in operands.iter().enumerate() {
+		operands.iter().enumerate().for_each(|(idx, spec)| {
 			// Without `--` or `--ours`/`--theirs`, `operands[0]` may be a
 			// `<tree-ish>`, so do not let it count as a positive pathspec.
 			inspect(spec, idx > 0);
-		}
+		});
 	}
 	let whole_tree = any_whole_tree_positive || (any_exclude && !any_positive);
 	let forced = flags.on("force") || (sub == Sub::Switch && flags.on("discard-changes"));
@@ -1414,9 +1419,13 @@ fn is_whole_tree_positive(spec: &str) -> bool {
 	} else {
 		spec
 	};
-	while let Some(tail) = rest.strip_prefix("./") {
-		rest = tail;
-	}
+	omp_continuum::unfold(|| match rest.strip_prefix("./") {
+		Some(tail) => {
+			rest = tail;
+			None
+		},
+		_ => Some(()),
+	});
 	matches!(rest, "*" | "**") || rest.split('/').all(|part| matches!(part, "" | "." | ".."))
 }
 

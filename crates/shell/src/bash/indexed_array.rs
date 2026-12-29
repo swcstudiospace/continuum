@@ -53,14 +53,18 @@ impl IndexedArray {
 	/// Locate an index in the sorted sequence.
 	pub fn position(&self, index: i64) -> Result<usize, usize> {
 		let (mut lo, mut hi) = (0, self.len());
-		while lo < hi {
+		omp_continuum::unfold(|| {
+			if lo >= hi {
+				return Some(());
+			}
 			let mid = lo.midpoint(hi);
 			if self.0[mid].0 < index {
 				lo = mid + 1;
 			} else {
 				hi = mid;
 			}
-		}
+			None
+		});
 		if lo < self.len() && self.0[lo].0 == index {
 			Ok(lo)
 		} else {
@@ -81,9 +85,9 @@ impl IndexedArray {
 		assert!(position <= self.len(), "insert position out of bounds");
 		let rest = self.split_off(position);
 		self.0.push(item);
-		for item in rest {
+		IntoIterator::into_iter(rest).for_each(|item| {
 			self.0.push_arc(item);
-		}
+		});
 	}
 
 	/// Remove an element, preserving sorted order.
@@ -93,9 +97,9 @@ impl IndexedArray {
 	pub fn remove(&mut self, position: usize) {
 		assert!(position < self.len(), "remove position out of bounds");
 		let rest = self.split_off(position);
-		for item in rest.into_iter().skip(1) {
+		rest.into_iter().skip(1).for_each(|item| {
 			self.0.push_arc(item);
-		}
+		});
 	}
 
 	/// Detach the elements from `position` on, still shared with their copies.

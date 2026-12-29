@@ -283,19 +283,25 @@ mod imp {
 		/// A channel over a new FIFO in `dir`.
 		pub(in crate::sys::pump) fn fifo(dir: &Path) -> io::Result<(OsPipe, Self)> {
 			static SEQ: AtomicU32 = AtomicU32::new(0);
-			let path = loop {
-				let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-				let path = dir.join(format!("omp-feed-{}-{seq}", std::process::id()));
-				let name = CString::new(path.as_os_str().as_bytes())?;
-				// SAFETY: `name` is NUL-terminated.
-				if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } == 0 {
-					break path;
-				}
-				let e = io::Error::last_os_error();
-				// Else left by a killed process that had our id.
-				if e.kind() != io::ErrorKind::AlreadyExists {
-					return Err(e);
-				}
+			let path = match omp_continuum::try_unfold(
+				|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+					let path = dir.join(format!("omp-feed-{}-{seq}", std::process::id()));
+					let name = CString::new(path.as_os_str().as_bytes())?;
+					// SAFETY: `name` is NUL-terminated.
+					if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(path)));
+					}
+					let e = io::Error::last_os_error();
+					// Else left by a killed process that had our id.
+					if e.kind() != io::ErrorKind::AlreadyExists {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(e))));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			};
 			let opened = open(&path, fs::OpenOptions::new().read(true)).and_then(|read| {
 				// Opened without waiting for a writer, but children wait in it.
@@ -324,25 +330,29 @@ mod imp {
 		/// do not wait.
 		pub fn recall(&mut self, _pipe: Option<&OsPipe>, _waker: &Waker) -> Poll<Vec<u8>> {
 			let mut back = Vec::new();
-			while let Ok(n @ 1..) = waiting(&self.read) {
-				if self.reader.is_none() {
-					self.reader = open(&self.path, fs::OpenOptions::new().read(true)).ok();
-				}
-				let Some(mut reader) = self.reader.as_ref() else {
-					break;
-				};
-				// In one read, or a child could take bytes from the middle.
-				let start = back.len();
-				back.resize(start + n, 0);
-				let got = reader.read(&mut back[start..]);
-				back.truncate(start + got.as_ref().map_or(0, |n| *n));
-				match got {
-					Ok(1..) => {},
-					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-					// A child was faster.
-					_ => break,
-				}
-			}
+			omp_continuum::unfold(|| match waiting(&self.read) {
+				Ok(n @ 1..) => {
+					if self.reader.is_none() {
+						self.reader = open(&self.path, fs::OpenOptions::new().read(true)).ok();
+					}
+					let Some(mut reader) = self.reader.as_ref() else {
+						return Some(());
+					};
+					// In one read, or a child could take bytes from the middle.
+					let start = back.len();
+					back.resize(start + n, 0);
+					let got = reader.read(&mut back[start..]);
+					back.truncate(start + got.as_ref().map_or(0, |n| *n));
+					match got {
+						Ok(1..) => {},
+						Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+						// A child was faster.
+						_ => return Some(()),
+					}
+					None
+				},
+				_ => Some(()),
+			});
 			Poll::Ready(back)
 		}
 
@@ -419,23 +429,24 @@ mod imp {
 		mut op: impl FnMut() -> io::Result<usize>,
 	) -> Poll<io::Result<usize>> {
 		let mut registered = false;
-		loop {
+		omp_continuum::unfold(|| {
 			match op() {
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => return None,
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => {},
 				r => {
 					*watch = None;
-					return Poll::Ready(r);
+					return Some(Poll::Ready(r));
 				},
 			}
 			if registered {
-				return Poll::Pending;
+				return Some(Poll::Pending);
 			}
 			if let Err(e) = ready::rewatch(watch, fd, events, cx.waker()) {
-				return Poll::Ready(Err(e));
+				return Some(Poll::Ready(Err(e)));
 			}
 			registered = true;
-		}
+			None
+		})
 	}
 
 	pub struct TimerImp {
@@ -805,14 +816,14 @@ mod imp {
 				&& b.chosen.is_none()
 				&& b.poll_listen(cx).is_ok()
 			{
-				for l in &mut b.listeners {
+				IntoIterator::into_iter(&mut b.listeners).for_each(|l| {
 					if l.since.is_some() && l.end.inflight == Inflight::Idle && !l.end.client_open() {
 						if l.end.inflight == Inflight::Idle {
 							l.end.relisten();
 						}
 						l.since = None;
 					}
-				}
+				});
 				let _ = b.poll_listen(cx);
 			}
 		}
@@ -867,28 +878,34 @@ mod imp {
 	impl Bridge {
 		/// Drive the instances' connects, keeping [`SPARE`] listening.
 		fn poll_listen(&mut self, cx: &Context<'_>) -> io::Result<()> {
-			loop {
+			return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let mut i = 0;
-				while i < self.listeners.len() {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(i < self.listeners.len()) {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					let l = &mut self.listeners[i];
 					if l.since.is_none() {
 						match l.end.poll_connect(cx) {
 							Poll::Ready(Ok(())) => l.since = Some(Instant::now()),
 							Poll::Ready(Err(e)) => {
 								if self.listeners.len() == 1 {
-									return Err(e);
+									return Some(std::ops::ControlFlow::Break(Err(e)));
 								}
 								self.listeners.swap_remove(i);
-								continue;
+								return None;
 							},
 							Poll::Pending => {},
 						}
 					}
 					i += 1;
+					None
+				}) {
+					return Ok(std::ops::ControlFlow::Break(value));
 				}
 				let waiting = self.listeners.iter().filter(|l| l.since.is_none()).count();
 				if waiting >= SPARE || self.listeners.len() >= MAX_INSTANCES {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
 				let end = WinEnd::new(instance(
 					&self.wide,
@@ -898,17 +915,18 @@ mod imp {
 					BUF,
 				)?)?;
 				self.listeners.push(Listener { end, since: None });
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		}
 
 		/// The child reads: the newest connection still open once settled.
 		fn poll_write(&mut self, cx: &Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
-			loop {
+			return omp_continuum::unfold(|| {
 				if let Some(end) = &mut self.chosen {
-					return end.poll_write(cx, data);
+					return Some(end.poll_write(cx, data));
 				}
 				if let Err(e) = self.poll_listen(cx) {
-					return Poll::Ready(Err(e));
+					return Some(Poll::Ready(Err(e)));
 				}
 				let newest = self
 					.listeners
@@ -917,16 +935,16 @@ mod imp {
 					.filter_map(|(i, l)| l.since.map(|t| (i, t)))
 					.max_by_key(|&(_, t)| t);
 				let Some((i, since)) = newest else {
-					return Poll::Pending;
+					return Some(Poll::Pending);
 				};
 				let settled = since + SETTLE;
 				if Instant::now() < settled {
 					let timer = self.timer.get_or_insert_with(|| TimerImp::new(settled));
 					if timer.poll(cx).is_pending() {
-						return Poll::Pending;
+						return Some(Poll::Pending);
 					}
 					self.timer = None;
-					continue;
+					return None;
 				}
 				if self.listeners[i].end.client_open() {
 					self.chosen = Some(self.listeners.swap_remove(i).end);
@@ -938,7 +956,8 @@ mod imp {
 					}
 					l.since = None;
 				}
-			}
+				None
+			});
 		}
 
 		/// The child writes: the first connection that delivers bytes.
@@ -952,15 +971,15 @@ mod imp {
 			if let Err(e) = self.poll_listen(cx) {
 				return Poll::Ready(Err(e));
 			}
-			for i in 0..self.listeners.len() {
+			if let std::ops::ControlFlow::Break(value) = (0..self.listeners.len()).try_for_each(|i| {
 				if self.listeners[i].since.is_none() {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				match self.listeners[i].end.poll_read(cx, out) {
 					Poll::Ready(Ok(n)) if n > 0 => {
 						self.chosen = Some(self.listeners.swap_remove(i).end);
 						self.listeners.clear();
-						return Poll::Ready(Ok(n));
+						return std::ops::ControlFlow::Break(Poll::Ready(Ok(n)));
 					},
 					// A client gone without writing (a probe, or a child that
 					// wrote nothing): listen again.
@@ -972,6 +991,9 @@ mod imp {
 					},
 					Poll::Pending => {},
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			Poll::Pending
 		}
@@ -1112,12 +1134,21 @@ mod imp {
 			}
 			// Closing discards a write still in flight, so the read, or a child
 			// ahead of it, must have it first.
-			while pipe.as_ref().is_some_and(|p| p.0.unread()) {
+			omp_continuum::unfold(|| {
+				if !(pipe.as_ref().is_some_and(|p| p.0.unread())) {
+					return Some(());
+				}
 				std::thread::yield_now();
-			}
+				None
+			});
 			// Ends every read that waits.
 			drop(pipe);
-			while self.is_reading(TURN) {}
+			omp_continuum::unfold(|| {
+				if !(self.is_reading(TURN)) {
+					return Some(());
+				}
+				None
+			});
 			self.returned()
 		}
 	}
@@ -1397,51 +1428,61 @@ mod imp {
 		}
 
 		pub fn poll_read(&mut self, cx: &Context<'_>, out: &mut [u8]) -> Poll<io::Result<usize>> {
-			loop {
+			omp_continuum::unfold(|| {
 				if self.start < self.end {
 					let n = out.len().min(self.end - self.start);
 					let (start, end) = (self.start, self.start + n);
 					out[..n].copy_from_slice(&self.buf()[start..end]);
 					self.start = end;
-					return Poll::Ready(Ok(n));
+					return Some(Poll::Ready(Ok(n)));
 				}
 				if self.eof || out.is_empty() {
-					return Poll::Ready(Ok(0));
+					return Some(Poll::Ready(Ok(0)));
 				}
 				let r = match self.inflight {
 					Inflight::Idle => match self.start(Kind::Read) {
-						Ok(()) => continue,
+						Ok(()) => return None,
 						Err(e) => Err(e),
 					},
-					Inflight::Reading => std::task::ready!(self.poll_op(cx)),
+					Inflight::Reading => {
+						let Poll::Ready(r) = self.poll_op(cx) else {
+							return Some(Poll::Pending);
+						};
+						r
+					},
 					Inflight::Connecting | Inflight::Writing { .. } => {
-						return Poll::Ready(Err(io::ErrorKind::Unsupported.into()));
+						return Some(Poll::Ready(Err(io::ErrorKind::Unsupported.into())));
 					},
 				};
 				if let Err(e) = self.took(r) {
-					return Poll::Ready(Err(e));
+					return Some(Poll::Ready(Err(e)));
 				}
-			}
+				None
+			})
 		}
 
 		/// Wait for the write in flight; a partial one is resubmitted.
 		fn poll_settle(&mut self, cx: &Context<'_>) -> Poll<io::Result<()>> {
-			loop {
+			omp_continuum::unfold(|| {
 				let Inflight::Writing { len } = self.inflight else {
-					return Poll::Ready(Ok(()));
+					return Some(Poll::Ready(Ok(())));
 				};
-				let n = match std::task::ready!(self.poll_op(cx)) {
+				let Poll::Ready(written) = self.poll_op(cx) else {
+					return Some(Poll::Pending);
+				};
+				let n = match written {
 					Ok(n) => n,
-					Err(e) => return Poll::Ready(Err(e)),
+					Err(e) => return Some(Poll::Ready(Err(e))),
 				};
 				if n >= len {
-					return Poll::Ready(Ok(()));
+					return Some(Poll::Ready(Ok(())));
 				}
 				self.buf().copy_within(n..len, 0);
 				if let Err(e) = self.start(Kind::Write(len - n)) {
-					return Poll::Ready(Err(e));
+					return Some(Poll::Ready(Err(e)));
 				}
-			}
+				None
+			})
 		}
 
 		/// Write behind: the bytes are copied and accepted once the operation

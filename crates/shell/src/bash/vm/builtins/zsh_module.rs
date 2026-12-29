@@ -354,20 +354,20 @@ fn hash_order<'k>(keys: impl Iterator<Item = &'k [u8]>, size: usize) -> Vec<usiz
 	let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); hsize];
 	let keys: Vec<&[u8]> = keys.collect();
 	let mut count = 0;
-	for (i, k) in keys.iter().enumerate() {
+	keys.iter().enumerate().for_each(|(i, k)| {
 		buckets[hasher(k) as usize % hsize].insert(0, i);
 		count += 1;
 		if count >= hsize * 2 {
 			let old = std::mem::take(&mut buckets);
 			hsize *= 4;
 			buckets = vec![Vec::new(); hsize];
-			for chain in old {
-				for j in chain {
+			IntoIterator::into_iter(old).for_each(|chain| {
+				IntoIterator::into_iter(chain).for_each(|j| {
 					buckets[hasher(keys[j]) as usize % hsize].insert(0, j);
-				}
-			}
+				});
+			});
 		}
-	}
+	});
 	buckets.into_iter().flatten().collect()
 }
 
@@ -375,19 +375,24 @@ fn hash_order<'k>(keys: impl Iterator<Item = &'k [u8]>, size: usize) -> Vec<usiz
 /// after identifier characters... (`itype_end(p, IIDENT)` runs then `/`).
 fn modname_ok(name: &[u8]) -> bool {
 	let mut i = 0;
-	loop {
-		while name
-			.get(i)
-			.is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80)
-		{
+	omp_continuum::unfold(|| {
+		omp_continuum::unfold(|| {
+			if !(name
+				.get(i)
+				.is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80))
+			{
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		match name.get(i) {
-			None => return true,
+			None => return Some(true),
 			Some(b'/') => i += 1,
-			Some(_) => return false,
+			Some(_) => return Some(false),
 		}
-	}
+		None
+	})
 }
 
 /// The tables zsh boots with: [`BOOT`]'s autoloads and dependencies, then
@@ -395,17 +400,17 @@ fn modname_ok(name: &[u8]) -> bool {
 pub static DEFAULT: LazyLock<Tables> = LazyLock::new(|| {
 	let mut t = Tables::default();
 	let mut msgs = Vec::new();
-	for line in BOOT.lines() {
+	BOOT.lines().for_each(|line| {
 		let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
 		let (feats, deps) = rest.split_once('>').unwrap_or((rest, ""));
 		let feats: Vec<BString> = feats.split_whitespace().map(BString::from).collect();
 		if !feats.is_empty() {
 			t.autofeatures(&mut msgs, None, Some(name.as_bytes()), &feats, 0, 0);
 		}
-		for d in deps.split_whitespace() {
+		deps.split_whitespace().for_each(|d| {
 			t.add_dep(name.as_bytes(), d.as_bytes());
-		}
-	}
+		});
+	});
 	t.load_module(&mut msgs, b"zsh/main", None, false);
 	debug_assert!(msgs.is_empty(), "{msgs:?}");
 	t
@@ -427,26 +432,30 @@ impl Tables {
 	/// zsh `find_module`: the node of `name`, through aliases with
 	/// `aliasp`; also the final name.
 	fn find(&self, name: &[u8], aliasp: bool) -> Option<(usize, BString)> {
-		let mut name = BString::from(name);
-		for _ in 0..64 {
-			let i = self.node(&name)?;
-			match &self.mods[i].alias {
-				Some(a) if aliasp => name = a.clone(),
-				_ => return Some((i, name)),
-			}
-		}
-		None
+		(0..64)
+			.try_fold(BString::from(name), |name, _| {
+				let Some(i) = self.node(&name) else {
+					return std::ops::ControlFlow::Break(None);
+				};
+				match &self.mods[i].alias {
+					Some(a) if aliasp => std::ops::ControlFlow::Continue(a.clone()),
+					_ => std::ops::ControlFlow::Break(Some((i, name))),
+				}
+			})
+			.break_value()
+			.flatten()
 	}
 
 	/// The module `name` stands for: the end of its alias chain.
 	fn resolve(&self, name: &[u8]) -> BString {
 		let mut name = BString::from(name);
-		for _ in 0..64 {
+		let _ = (0..64).try_for_each(|_| {
 			match self.node(&name).and_then(|i| self.mods[i].alias.clone()) {
 				Some(a) => name = a,
-				None => break,
+				None => return std::ops::ControlFlow::Break(()),
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		name
 	}
 
@@ -622,7 +631,7 @@ impl Tables {
 		let loaded_def = defm
 			.filter(|&i| self.mods[i].loaded)
 			.and_then(|i| def(&self.mods[i].name).map(|d| (i, d)));
-		for f in features {
+		IntoIterator::into_iter(features).for_each(|f| {
 			let (add, fchar, fnam, feature): (bool, u8, &[u8], BString) = if prefchar != 0 {
 				(true, prefchar, f.as_slice(), feature_name(prefchar, f))
 			} else {
@@ -634,7 +643,7 @@ impl Tables {
 				if feat.is_empty() || feat.get(1) != Some(&b':') {
 					warn(msgs, format!("bad format for autoloadable feature: `{}'", feat.as_bstr()));
 					ret = 1;
-					continue;
+					return;
 				}
 				(add, feat[0], &feat[2..], feat.into())
 			};
@@ -652,13 +661,13 @@ impl Tables {
 				_ => {
 					warn(msgs, format!("bad autoloadable feature type: `{}'", char::from(fchar)));
 					ret = 1;
-					continue;
+					return;
 				},
 			};
 			if fnam.contains(&b'/') {
 				warn(msgs, format!("{}: `/' is illegal in a {typnam}", fnam.as_bstr()));
 				ret = 1;
-				continue;
+				return;
 			}
 			let m = if let Some(m) = defm {
 				m
@@ -676,7 +685,7 @@ impl Tables {
 						ret = 1;
 						warn(msgs, format!("{}: no such {typnam}", fnam.as_bstr()));
 					}
-					continue;
+					return;
 				};
 				m
 			};
@@ -693,10 +702,10 @@ impl Tables {
 							),
 						);
 						ret = 1;
-						continue;
+						return;
 					};
 					if self.mods[i].enables.get(fi).copied().unwrap_or(false) {
-						continue;
+						return;
 					}
 				}
 				let list = self.mods[m].autoloads.get_or_insert_with(Vec::new);
@@ -729,7 +738,7 @@ impl Tables {
 					_ => {},
 				}
 			}
-		}
+		});
 		ret
 	}
 
@@ -742,11 +751,11 @@ impl Tables {
 		};
 		let mut ret = 0;
 		let modname = self.mods[i].name.clone();
-		for (fi, f) in d.features().enumerate() {
+		IntoIterator::into_iter(d.features().enumerate()).for_each(|(fi, f)| {
 			let on = want.get(fi).copied().unwrap_or(false);
 			let was = self.mods[i].enables.get(fi).copied().unwrap_or(false);
 			if on == was {
-				continue;
+				return;
 			}
 			let (c, name) = (f.as_bytes()[0], &f.as_bytes()[2..]);
 			if on {
@@ -762,7 +771,7 @@ impl Tables {
 						format!("name clash when adding {what} `{}'", name.as_bstr()),
 					));
 					ret = 1;
-					continue;
+					return;
 				}
 				// zsh `addparamdef` → `checkaddparam`: a shell parameter of
 				// the name stays; the feature stays off.
@@ -783,7 +792,7 @@ impl Tables {
 						format!("error when adding parameter `{}'", name.as_bstr()),
 					));
 					ret = 1;
-					continue;
+					return;
 				}
 				self.remove_auto(c, name);
 			}
@@ -804,7 +813,7 @@ impl Tables {
 				e.resize(fi + 1, false);
 			}
 			e[fi] = on;
-		}
+		});
 		ret
 	}
 
@@ -837,9 +846,9 @@ impl Tables {
 		if flags & CHECKAUTO != 0
 			&& let Some(autos) = self.mods[i].autoloads.clone()
 		{
-			for al in autos {
+			IntoIterator::into_iter(autos).for_each(|al| {
 				if d.index(&al).is_some() {
-					continue;
+					return;
 				}
 				if flags & IGNORE == 0 {
 					msgs.push(Msg::Warn(format!(
@@ -865,24 +874,25 @@ impl Tables {
 						ret = 1;
 					}
 				}
-			}
+			});
 		}
 		let n = d.features().count();
 		let mut want = self.mods[i].enables.clone();
 		want.resize(n, false);
 		if let Some(list) = enables {
-			for fe in list.iter() {
+			if let std::ops::ControlFlow::Break(value) = list.iter().try_for_each(|fe| {
 				let on = fe.s.first() != Some(&b'-');
 				let mut found = false;
-				for (fi, f) in d.features().enumerate() {
+				let _ = IntoIterator::into_iter(d.features().enumerate()).try_for_each(|(fi, f)| {
 					if fe.matches(f) {
 						want[fi] = on;
 						found = true;
 						if fe.pat.is_none() {
-							break;
+							return std::ops::ControlFlow::Break(());
 						}
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				if !found {
 					if flags & IGNORE == 0 {
 						let what = if fe.pat.is_some() {
@@ -896,8 +906,11 @@ impl Tables {
 							fe.bare().as_bstr()
 						)));
 					}
-					return 1;
+					return std::ops::ControlFlow::Break(1);
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 		} else {
 			want = vec![true; n];
@@ -972,11 +985,15 @@ impl Tables {
 			return 1;
 		}
 		busy.push(name.clone());
-		for d in self.mods[i].deps.clone().unwrap_or_default() {
-			if self.load_module_inner(msgs, &d, None, silent, busy) == 1 {
-				busy.pop();
-				return 1;
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(self.mods[i].deps.clone().unwrap_or_default()).try_for_each(|d| {
+				if self.load_module_inner(msgs, &d, None, silent, busy) == 1 {
+					busy.pop();
+					return std::ops::ControlFlow::Break(1);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		busy.pop();
 		if !self.can_load(msgs, &name, silent) {
@@ -1133,30 +1150,32 @@ impl Tables {
 	/// values (zsh `scanpmmodules`).
 	fn modules_param(&self) -> Vec<(BString, BString)> {
 		let mut out: Vec<(BString, BString)> = Vec::new();
-		for i in hash_order(self.mods.iter().map(|m| m.name.as_slice()), 17) {
-			let m = &self.mods[i];
-			if let Some(a) = &m.alias {
-				out.push((m.name.clone(), format!("alias:{a}").into()));
-			} else if m.loaded {
-				out.push((m.name.clone(), "loaded".into()));
-			}
-		}
+		IntoIterator::into_iter(hash_order(self.mods.iter().map(|m| m.name.as_slice()), 17))
+			.for_each(|i| {
+				let m = &self.mods[i];
+				if let Some(a) = &m.alias {
+					out.push((m.name.clone(), format!("alias:{a}").into()));
+				} else if m.loaded {
+					out.push((m.name.clone(), "loaded".into()));
+				}
+			});
 		let push = |module: &BString, out: &mut Vec<(BString, BString)>| {
 			if !out.iter().any(|(n, _)| n == module) {
 				out.push((module.clone(), "autoloaded".into()));
 			}
 		};
-		for name in self.builtin_order() {
+		IntoIterator::into_iter(self.builtin_order()).for_each(|name| {
 			if let Some(a) = self.auto(b'b', &name) {
 				push(&a.module, &mut out);
 			}
-		}
-		for c in &self.conds {
+		});
+		IntoIterator::into_iter(&self.conds).for_each(|c| {
 			push(&c.module, &mut out);
-		}
-		for i in hash_order(self.params.iter().map(|a| a.name.as_slice()), 151) {
-			push(&self.params[i].module, &mut out);
-		}
+		});
+		IntoIterator::into_iter(hash_order(self.params.iter().map(|a| a.name.as_slice()), 151))
+			.for_each(|i| {
+				push(&self.params[i].module, &mut out);
+			});
 		out
 	}
 }
@@ -1279,20 +1298,22 @@ fn find_existing(
 ) -> Result<(), StoreError> {
 	t.existing.0.clear();
 	let in_function = state::scope_count(root, vp) > 0;
-	for d in defs() {
-		for f in d.features() {
+	IntoIterator::into_iter(defs()).try_for_each(|d| -> Result<(), StoreError> {
+		IntoIterator::into_iter(d.features()).try_for_each(|f| -> Result<(), StoreError> {
 			let Some(name) = f.strip_prefix("p:").map(str::as_bytes) else {
-				continue;
+				return Ok(());
 			};
 			if specials::lookup(name).is_some_and(|s| s.is_backed_by(name))
 				|| state::lookup_declared(root, store, vp, name)?.is_none()
 			{
-				continue;
+				return Ok(());
 			}
 			let local = in_function && state::binding_scope(root, store, vp, name)?.is_some();
 			t.existing.0.push((BString::from(name), local));
-		}
-	}
+			Ok(())
+		})?;
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -1323,41 +1344,39 @@ fn save(k: &mut Kernel, store: &mut dyn StateStore, vp: &mut Vproc, t: &Tables) 
 /// Emit `msgs` from a builtin: `true` when one was a `zerr`.
 fn emit(ctx: &mut Ctx<'_, '_>, msgs: Vec<Msg>) -> bool {
 	let mut err = false;
-	for m in msgs {
-		match m {
-			Msg::Nam(n, s) => {
-				if n.as_slice() == ctx.name.as_bytes() {
-					ctx.usage(s);
-				} else {
-					ctx.diag(Diag::Usage { msg: s.into() }.by(n.to_string()));
-				}
-			},
-			Msg::Warn(s) => ctx.diag(Diag::Warning { msg: s.into() }),
-			Msg::Err(s) => {
-				err = true;
-				ctx.diag(Diag::Warning { msg: s.into() });
-			},
-			Msg::Unavailable(n) => ctx.diag(Diag::ModuleUnavailable { name: n }),
-		}
-	}
+	IntoIterator::into_iter(msgs).for_each(|m| match m {
+		Msg::Nam(n, s) => {
+			if n.as_slice() == ctx.name.as_bytes() {
+				ctx.usage(s);
+			} else {
+				ctx.diag(Diag::Usage { msg: s.into() }.by(n.to_string()));
+			}
+		},
+		Msg::Warn(s) => ctx.diag(Diag::Warning { msg: s.into() }),
+		Msg::Err(s) => {
+			err = true;
+			ctx.diag(Diag::Warning { msg: s.into() });
+		},
+		Msg::Unavailable(n) => ctx.diag(Diag::ModuleUnavailable { name: n }),
+	});
 	err
 }
 
 /// Emit `msgs` from an expansion: `Err` for a `zerr`.
 fn emit_ex(ex: &mut Expander<'_, '_>, msgs: Vec<Msg>) -> X<()> {
 	let mut fail = None;
-	for m in msgs {
+	IntoIterator::into_iter(msgs).for_each(|m| {
 		let d = match m {
 			Msg::Nam(n, s) => Diag::Usage { msg: s.into() }.by(n.to_string()),
 			Msg::Warn(s) => Diag::Warning { msg: s.into() },
 			Msg::Err(s) => {
 				fail = Some(Diag::Warning { msg: s.into() });
-				continue;
+				return;
 			},
 			Msg::Unavailable(n) => Diag::ModuleUnavailable { name: n },
 		};
 		ex.k.diag(ex.cx, ex.vp, ex.line, d);
-	}
+	});
 	match fail {
 		Some(d) => Err(crate::bash::vm::expand::Stop::Fail(d)),
 		None => Ok(()),
@@ -1506,20 +1525,23 @@ fn boot_hook_ex(ex: &mut Expander<'_, '_>, module: &'static str) -> X<()> {
 /// Run the hooks of the modules a builtin loaded or unloaded.
 fn run_hooks(ctx: &mut Ctx<'_, '_>, before: &Tables, after: &Tables) -> Result<(), Need> {
 	let (booted, finished) = transitions(before, after);
-	for m in finished {
+	IntoIterator::into_iter(finished).try_for_each(|m| -> Result<(), Need> {
 		finish_hook(ctx, m, after)?;
-	}
-	for m in booted {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(booted).try_for_each(|m| -> Result<(), Need> {
 		boot_hook(ctx, m)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
 /// Run the boot hooks of the modules an expansion loaded.
 fn run_hooks_ex(ex: &mut Expander<'_, '_>, before: &Tables, after: &Tables) -> X<()> {
-	for m in transitions(before, after).0 {
+	IntoIterator::into_iter(transitions(before, after).0).try_for_each(|m| -> X<()> {
 		boot_hook_ex(ex, m)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2032,11 +2054,11 @@ pub fn builtins_param(
 	let value = |defined: bool| BString::from(if defined { "defined" } else { "undefined" });
 	let order = t.builtin_order();
 	let mut out: Vec<(BString, BString)> = Vec::new();
-	for name in &order {
+	IntoIterator::into_iter(&order).for_each(|name| {
 		if let Some(defined) = state(name.as_slice()) {
 			out.push((name.clone(), value(defined)));
 		}
-	}
+	});
 	let mut extra: Vec<&'static str> = IntrinsicId::iter()
 		.filter(zsh)
 		.map(<&'static str>::from)
@@ -2044,10 +2066,10 @@ pub fn builtins_param(
 		.filter(|n| state(n.as_bytes()).is_some())
 		.collect();
 	extra.sort_unstable();
-	for n in extra {
+	IntoIterator::into_iter(extra).for_each(|n| {
 		let defined = state(n.as_bytes()).unwrap_or(true);
 		out.push((BString::from(n), value(defined)));
-	}
+	});
 	Ok(out)
 }
 
@@ -2107,11 +2129,14 @@ pub fn zmodload(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		ctx.usage("-e cannot be combined with other options");
 		return done(1);
 	}
-	for c in *b"lP" {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(*b"lP").try_for_each(|c| {
 		if o(c) && !o(b'F') {
 			ctx.usage(format!("-{} is only allowed with -F", char::from(c)));
-			return done(1);
+			return std::ops::ControlFlow::Break(done(1));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let cs = charset(ctx)?;
 	let mut t = tables_adding(&ctx.k.root, ctx.cx.store, ctx.vp)?;
@@ -2177,14 +2202,14 @@ fn print_node(t: &Tables, i: usize, flags: u8, cs: Charset, out: &mut Vec<u8>) {
 			out.extend_from_slice(&niceformat(modname, false, cs));
 			out.push(b':');
 		}
-		for d in deps {
+		IntoIterator::into_iter(deps).for_each(|d| {
 			out.push(b' ');
 			if flags & PM_LIST != 0 {
 				out.extend_from_slice(&q(d, cs));
 			} else {
 				out.extend_from_slice(&niceformat(d, false, cs));
 			}
-		}
+		});
 	} else if flags & PM_EXIST != 0 {
 		if let Some(a) = &m.alias {
 			if flags & PM_ALIAS == 0 {
@@ -2232,22 +2257,22 @@ fn print_node(t: &Tables, i: usize, flags: u8, cs: Charset, out: &mut Vec<u8>) {
 			dash(out);
 			out.extend_from_slice(&q(modname, cs));
 			if flags & PM_AUTO != 0 {
-				for a in m.autoloads.iter().flatten() {
+				IntoIterator::into_iter(m.autoloads.iter().flatten()).for_each(|a| {
 					out.push(b' ');
 					out.extend_from_slice(&q(a, cs));
-				}
+				});
 			} else if let Some(d) = features {
-				for (fi, f) in d.features().enumerate() {
+				IntoIterator::into_iter(d.features().enumerate()).for_each(|(fi, f)| {
 					let on = m.enables.get(fi).copied().unwrap_or(false);
 					if flags & PM_LISTALL != 0 {
 						out.extend_from_slice(if on { b" +" } else { b" -" });
 					} else if !on {
-						continue;
+						return;
 					} else {
 						out.push(b' ');
 					}
 					out.extend_from_slice(&q(f.as_bytes(), cs));
-				}
+				});
 			}
 		} else {
 			out.extend_from_slice(&niceformat(modname, false, cs));
@@ -2271,13 +2296,13 @@ fn print_all(
 ) {
 	let mut idx: Vec<usize> = (0..t.mods.len()).collect();
 	idx.sort_by(|&a, &b| t.mods[a].name.cmp(&t.mods[b].name));
-	for i in idx {
+	IntoIterator::into_iter(idx).for_each(|i| {
 		let alias = t.mods[i].alias.is_some();
 		if (only_alias && !alias) || (skip_alias && alias) {
-			continue;
+			return;
 		}
 		print_node(t, i, flags, cs, out);
-	}
+	});
 }
 
 /// `zmodload -A`/`-R` (zsh `bin_zmodload_alias`).
@@ -2297,7 +2322,7 @@ fn zmodload_alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	let mut out = Vec::new();
 	let mut ret = 0;
-	for a in args {
+	let _ = IntoIterator::into_iter(args).try_for_each(|a| {
 		let (name, target) = match a.find_byte(b'=') {
 			Some(p) => (&a[..p], Some(&a[p + 1..])),
 			None => (a.as_slice(), None),
@@ -2305,13 +2330,13 @@ fn zmodload_alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		if !modname_ok(name) {
 			ctx.usage(format!("invalid module name `{}'", name.as_bstr()));
 			ret = 1;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if ops.isset(b'R') {
 			if target.is_some() {
 				ctx.usage(format!("bad syntax for removing module alias: {}", name.as_bstr()));
 				ret = 1;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			match t.node(name) {
 				Some(i) if t.mods[i].alias.is_some() => {
@@ -2320,43 +2345,44 @@ fn zmodload_alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 				Some(_) => {
 					ctx.usage(format!("module is not an alias: {}", name.as_bstr()));
 					ret = 1;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 				None => {
 					ctx.usage(format!("no such module alias: {}", name.as_bstr()));
 					ret = 1;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 			}
 		} else if let Some(target) = target {
 			if !modname_ok(target) {
 				ctx.usage(format!("invalid module name `{}'", target.as_bstr()));
 				ret = 1;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let mut mname = BString::from(target);
 			let mut cyclic = false;
-			for _ in 0..64 {
+			let _ = (0..64).try_for_each(|_| {
 				if mname == name {
 					cyclic = true;
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				match t.node(&mname).and_then(|i| t.mods[i].alias.clone()) {
 					Some(next) => mname = next,
-					None => break,
+					None => return std::ops::ControlFlow::Break(()),
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			if cyclic {
 				ctx.usage(format!("module alias would refer to itself: {}", name.as_bstr()));
 				ret = 1;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			match t.node(name) {
 				Some(i) if t.mods[i].alias.is_some() => t.mods[i].alias = Some(target.into()),
 				Some(_) => {
 					ctx.usage(format!("module is not an alias: {}", name.as_bstr()));
 					ret = 1;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 				None => t.mods.push(Node {
 					name: name.into(),
@@ -2370,16 +2396,17 @@ fn zmodload_alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 				Some(_) => {
 					ctx.usage(format!("module is not an alias: {}", name.as_bstr()));
 					ret = 1;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 				None => {
 					ctx.usage(format!("no such module alias: {}", name.as_bstr()));
 					ret = 1;
-					break;
+					return std::ops::ControlFlow::Break(());
 				},
 			}
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	ctx.out(&out);
 	save(ctx.k, ctx.cx.store, ctx.vp, &t);
 	done(ret)
@@ -2416,11 +2443,11 @@ fn zmodload_dep(
 		};
 		if args.len() > 1 {
 			if let Some(deps) = t.mods[i].deps.as_mut() {
-				for a in &args[1..] {
+				IntoIterator::into_iter(&args[1..]).for_each(|a| {
 					if let Some(p) = deps.iter().position(|d| d == a) {
 						deps.remove(p);
 					}
-				}
+				});
 				if deps.is_empty() {
 					t.mods[i].deps = None;
 				}
@@ -2448,9 +2475,9 @@ fn zmodload_dep(
 		}
 		return 0;
 	}
-	for d in &args[1..] {
+	IntoIterator::into_iter(&args[1..]).for_each(|d| {
 		t.add_dep(&args[0], d);
-	}
+	});
 	0
 }
 
@@ -2467,7 +2494,7 @@ fn zmodload_auto(
 	let list = ops.isset(b'L');
 	let fchar = if ops.isset(b'c') {
 		if args.is_empty() {
-			for c in &t.conds {
+			IntoIterator::into_iter(&t.conds).for_each(|c| {
 				if list {
 					out.extend_from_slice(b"zmodload -ac");
 					if c.infix {
@@ -2478,7 +2505,7 @@ fn zmodload_auto(
 					let kind = if c.infix { "infix" } else { "post" };
 					out.extend_from_slice(format!("{kind} {} ({})\n", c.name, c.module).as_bytes());
 				}
-			}
+			});
 			return 0;
 		}
 		if ops.isset(b'I') { b'C' } else { b'c' }
@@ -2487,26 +2514,26 @@ fn zmodload_auto(
 			// `scanhashtable(paramtab, 1, …)`: sorted by name.
 			let mut order: Vec<usize> = (0..t.params.len()).collect();
 			order.sort_by(|&a, &b| t.params[a].name.cmp(&t.params[b].name));
-			for i in order {
+			IntoIterator::into_iter(order).for_each(|i| {
 				let p = &t.params[i];
 				if list {
 					out.extend_from_slice(format!("zmodload -ap {} {}\n", p.module, p.name).as_bytes());
 				} else {
 					out.extend_from_slice(format!("{} ({})\n", p.name, p.module).as_bytes());
 				}
-			}
+			});
 			return 0;
 		}
 		b'p'
 	} else if ops.isset(b'f') {
 		if args.is_empty() {
-			for f in &t.mfuncs {
+			IntoIterator::into_iter(&t.mfuncs).for_each(|f| {
 				if list {
 					out.extend_from_slice(format!("zmodload -af {} {}\n", f.module, f.name).as_bytes());
 				} else {
 					out.extend_from_slice(format!("{} ({})\n", f.name, f.module).as_bytes());
 				}
-			}
+			});
 			return 0;
 		}
 		b'f'
@@ -2515,7 +2542,7 @@ fn zmodload_auto(
 			// `scanhashtable(builtintab, 1, …)`: sorted by name.
 			let mut order: Vec<usize> = (0..t.bins.len()).collect();
 			order.sort_by(|&a, &b| t.bins[a].name.cmp(&t.bins[b].name));
-			for i in order {
+			IntoIterator::into_iter(order).for_each(|i| {
 				let b = &t.bins[i];
 				if list {
 					out.extend_from_slice(b"zmodload -ab ");
@@ -2536,7 +2563,7 @@ fn zmodload_auto(
 					}
 				}
 				out.push(b'\n');
-			}
+			});
 			return 0;
 		}
 		b'b'
@@ -2567,11 +2594,11 @@ fn zmodload_load(
 ) -> i32 {
 	if ops.isset(b'u') {
 		let mut ret = 0;
-		for a in args {
+		IntoIterator::into_iter(args).for_each(|a| {
 			if t.unload_named_module(msgs, a, nam, ops.isset(b'i')) != 0 {
 				ret = 1;
 			}
-		}
+		});
 		return ret;
 	}
 	if args.is_empty() {
@@ -2580,12 +2607,12 @@ fn zmodload_load(
 		return 0;
 	}
 	let mut ret = 0;
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		let r = t.require_module(msgs, a, None, ops.isset(b's'));
 		if r != 0 && ret != 1 {
 			ret = r;
 		}
-	}
+	});
 	ret
 }
 
@@ -2622,15 +2649,19 @@ fn zmodload_features(
 	};
 	let pats: Option<Vec<ZPat>> = if o(b'm') {
 		let mut v = Vec::with_capacity(args.len());
-		for a in args {
+		if omp_continuum::try_each(args, |a| -> Result<std::ops::ControlFlow<()>, Need> {
 			let a = match a.first() {
 				Some(b'+' | b'-') => &a[1..],
 				_ => a.as_slice(),
 			};
 			let Some(p) = pattern_arg(ctx, a)? else {
-				return Ok(1);
+				return Ok(std::ops::ControlFlow::Break(()));
 			};
 			v.push(p);
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? == std::ops::ControlFlow::Break(())
+		{
+			return Ok(1);
 		}
 		Some(v)
 	} else {
@@ -2657,17 +2688,15 @@ fn zmodload_features(
 			};
 			let autos = t.mods[i].autoloads.clone().unwrap_or_default();
 			if o(b'e') {
-				for a in args {
+				let agree = args.iter().all(|a| {
 					let (sense, f) = match a.first() {
 						Some(b'+') => (true, &a[1..]),
 						Some(b'-') => (false, &a[1..]),
 						_ => (true, a.as_slice()),
 					};
-					if autos.iter().any(|x| x == f) != sense {
-						return Ok(1);
-					}
-				}
-				return Ok(0);
+					autos.iter().any(|x| x == f) == sense
+				});
+				return Ok(i32::from(!agree));
 			}
 			if let Some(p) = param {
 				return assign_array(ctx, &p, autos);
@@ -2676,14 +2705,14 @@ fn zmodload_features(
 				out.extend_from_slice(format!("zmodload -aF {}", t.mods[i].name).as_bytes());
 				out.push(if autos.is_empty() { b'\n' } else { b' ' });
 			}
-			for (k, a) in autos.iter().enumerate() {
+			autos.iter().enumerate().for_each(|(k, a)| {
 				out.extend_from_slice(a);
 				out.push(if o(b'L') && k + 1 < autos.len() {
 					b' '
 				} else {
 					b'\n'
 				});
-			}
+			});
 			return Ok(0);
 		}
 		let Some(i) = found.filter(|&i| t.is_loaded(i)) else {
@@ -2704,23 +2733,28 @@ fn zmodload_features(
 		};
 		let enables = t.mods[i].enables.clone();
 		let on = |fi: usize| enables.get(fi).copied().unwrap_or(false);
-		for (iarg, a) in args.iter().enumerate() {
+		let present = args.iter().enumerate().all(|(iarg, a)| {
 			let want = match a.first() {
 				Some(b'-') => Some(false),
 				Some(b'+') => Some(true),
 				_ => None,
 			};
 			let mut found = false;
-			for (fi, f) in d.features().enumerate() {
+			// `Break(true)`: `-e` found the feature in the other state.
+			let walk = d.features().enumerate().try_for_each(|(fi, f)| {
 				if fmatch(iarg, f) {
 					if o(b'e') && want.is_some_and(|w| w != on(fi)) {
-						return Ok(1);
+						return std::ops::ControlFlow::Break(true);
 					}
 					found = true;
 					if pats.is_none() {
-						break;
+						return std::ops::ControlFlow::Break(false);
 					}
 				}
+				std::ops::ControlFlow::Continue(())
+			});
+			if walk == std::ops::ControlFlow::Break(true) {
+				return false;
 			}
 			if !found {
 				if !o(b'e') {
@@ -2730,12 +2764,16 @@ fn zmodload_features(
 						"has no such feature"
 					};
 					msgs.push(Msg::Nam(
-						nam,
+						nam.clone(),
 						format!("module `{}' {what}: `{}'", modname.as_bstr(), a.as_bstr()),
 					));
 				}
-				return Ok(1);
+				return false;
 			}
+			true
+		});
+		if !present {
+			return Ok(1);
 		}
 		if o(b'e') {
 			return Ok(0);
@@ -2751,9 +2789,9 @@ fn zmodload_features(
 		};
 		let only_on = o(b'L') && !o(b'l');
 		let mut list: Vec<BString> = Vec::new();
-		for (fi, f) in d.features().enumerate() {
+		d.features().enumerate().for_each(|(fi, f)| {
 			if !printed(f) || (only_on && !on(fi)) {
-				continue;
+				return;
 			}
 			let sign = if only_on {
 				""
@@ -2763,7 +2801,7 @@ fn zmodload_features(
 				"-"
 			};
 			list.push(format!("{sign}{f}").into());
-		}
+		});
 		if let Some(p) = param {
 			return assign_array(ctx, &p, list);
 		}
@@ -2773,9 +2811,9 @@ fn zmodload_features(
 		// zsh ends each entry with a space under -L unless it is the last
 		// feature of the module (printed or not).
 		let last_feature = d.features().last();
-		for (fi, f) in d.features().enumerate() {
+		d.features().enumerate().for_each(|(fi, f)| {
 			if !printed(f) || (only_on && !on(fi)) {
-				continue;
+				return;
 			}
 			let sign = if only_on {
 				""
@@ -2791,7 +2829,7 @@ fn zmodload_features(
 			} else {
 				b'\n'
 			});
-		}
+		});
 		return Ok(0);
 	}
 	if o(b'P') {

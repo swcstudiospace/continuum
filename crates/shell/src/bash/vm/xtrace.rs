@@ -66,12 +66,12 @@ pub fn push_word(out: &mut Vec<u8>, w: &[u8], utf8: bool) {
 
 /// Append the words of a command, space-separated.
 pub fn push_words<W: AsRef<[u8]>>(out: &mut Vec<u8>, words: &[W], utf8: bool) {
-	for (i, w) in words.iter().enumerate() {
+	words.iter().enumerate().for_each(|(i, w)| {
 		if i > 0 {
 			out.push(b' ');
 		}
 		push_word(out, w.as_ref(), utf8);
-	}
+	});
 }
 
 /// Append an assignment as bash's `xtrace_print_assignment` shows it:
@@ -97,7 +97,7 @@ pub fn push_assign(
 		AssignValue::Scalar(v) => out.extend_from_slice(&quote::printable_filename(v, utf8, true)),
 		AssignValue::Array(items) => {
 			out.push(b'(');
-			for (i, (key, plus, v)) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(i, (key, plus, v))| {
 				if i > 0 {
 					out.push(b' ');
 				}
@@ -109,7 +109,7 @@ pub fn push_assign(
 				} else {
 					push_word(out, v, utf8);
 				}
-			}
+			});
 			out.push(b')');
 		},
 	}
@@ -120,14 +120,14 @@ pub fn push_assign(
 /// expanded term as it is, an empty one as `''`.
 pub fn cond(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, line: u32, terms: &[&[u8]]) {
 	let mut body = b"[[".to_vec();
-	for t in terms {
+	IntoIterator::into_iter(terms).for_each(|t| {
 		body.push(b' ');
 		if t.is_empty() {
 			body.extend_from_slice(b"''");
 		} else {
 			body.extend_from_slice(t);
 		}
-	}
+	});
 	body.extend_from_slice(b" ]]");
 	emit(k, cx, vp, line, &body);
 }
@@ -189,42 +189,46 @@ pub fn quote_tokenized(s: &[u8]) -> Vec<u8> {
 	use crate::bash::syntax::zsh::tok::{META, NULARG, is_tok, tok_char};
 	let mut out = Vec::with_capacity(s.len() + 4);
 	let mut i = 0;
-	while let Some(&c) = s.get(i) {
-		i += 1;
-		match c {
-			META => {
-				if let Some(&d) = s.get(i) {
-					out.push(d ^ 32);
-					i += 1;
-				}
-				continue;
-			},
-			NULARG => continue,
-			b'\\' | b'<' | b'>' | b'(' | b'|' | b')' | b'^' | b'#' | b'~' | b'[' | b']' | b'*'
-			| b'?' | b'$' | b' ' => out.push(b'\\'),
-			b'\t' => {
-				out.extend_from_slice(b"$'\\t'");
-				continue;
-			},
-			b'\n' => {
-				out.extend_from_slice(b"$'\\n'");
-				continue;
-			},
-			b'\r' => {
-				out.extend_from_slice(b"$'\\r'");
-				continue;
-			},
-			b'=' if i == 1 => out.push(b'\\'),
-			_ if is_tok(c) => {
-				if let Some(t) = tok_char(c) {
-					out.push(t);
-				}
-				continue;
-			},
-			_ => {},
-		}
-		out.push(c);
-	}
+	omp_continuum::unfold(|| match s.get(i) {
+		Some(&c) => {
+			i += 1;
+			match c {
+				META => {
+					if let Some(&d) = s.get(i) {
+						out.push(d ^ 32);
+						i += 1;
+					}
+					return None;
+				},
+				NULARG => return None,
+				b'\\' | b'<' | b'>' | b'(' | b'|' | b')' | b'^' | b'#' | b'~' | b'[' | b']' | b'*'
+				| b'?' | b'$' | b' ' => out.push(b'\\'),
+				b'\t' => {
+					out.extend_from_slice(b"$'\\t'");
+					return None;
+				},
+				b'\n' => {
+					out.extend_from_slice(b"$'\\n'");
+					return None;
+				},
+				b'\r' => {
+					out.extend_from_slice(b"$'\\r'");
+					return None;
+				},
+				b'=' if i == 1 => out.push(b'\\'),
+				_ if is_tok(c) => {
+					if let Some(t) = tok_char(c) {
+						out.push(t);
+					}
+					return None;
+				},
+				_ => {},
+			}
+			out.push(c);
+			None
+		},
+		_ => Some(()),
+	});
 	out
 }
 
@@ -252,19 +256,22 @@ fn trace_fd(k: &Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) -> i32 {
 /// command's own redirections.
 fn zsh_trace_fd(vp: &mut Vproc) -> i32 {
 	let mut found = None;
-	for i in (0..vp.frames.len().saturating_sub(1)).rev() {
-		if matches!(vp.frames[i + 1].kind, FrameKind::Function { .. }) {
-			break;
-		}
-		let saves_stderr = vp.frames[i]
-			.scratch
-			.as_ref()
-			.and_then(|sc| sc.io.as_ref())
-			.is_some_and(|io| io.saved.iter().any(|s| s.fd == 2));
-		if saves_stderr {
-			found = Some(i);
-		}
-	}
+	let _ = (0..vp.frames.len().saturating_sub(1))
+		.rev()
+		.try_for_each(|i| {
+			if matches!(vp.frames[i + 1].kind, FrameKind::Function { .. }) {
+				return std::ops::ControlFlow::Break(());
+			}
+			let saves_stderr = vp.frames[i]
+				.scratch
+				.as_ref()
+				.and_then(|sc| sc.io.as_ref())
+				.is_some_and(|io| io.saved.iter().any(|s| s.fd == 2));
+			if saves_stderr {
+				found = Some(i);
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	let Some(io) = found.and_then(|i| vp.frames[i].scratch.as_mut()?.io.as_mut()) else {
 		return 2;
 	};
@@ -312,9 +319,9 @@ fn prefix(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, line: u32) -> Vec<u8>
 	};
 	let mut out = Vec::with_capacity(expanded.len() + 4);
 	if let Some(&first) = expanded.first() {
-		for _ in 1..level(vp) {
+		(1..level(vp)).for_each(|_| {
 			out.push(first);
-		}
+		});
 	}
 	out.extend_from_slice(&expanded);
 	out
@@ -371,28 +378,29 @@ fn zsh_cmdstack(vp: &Vproc) -> Vec<&'static str> {
 			.filter(move |(_, op)| op.node == node)
 	};
 	let mut out = Vec::with_capacity(f.enters.len());
-	for &(node, _) in &f.enters {
+	IntoIterator::into_iter(&f.enters).for_each(|&(node, _)| {
 		let Some(kind) = unit.nodes.get(node as usize).map(|n| n.kind) else {
-			continue;
+			return;
 		};
 		let cs = match kind {
 			NodeKind::If => {
 				let mut cs = CS_ELSE;
-				for (at, op) in ops_of(node) {
+				let _ = IntoIterator::into_iter(ops_of(node)).try_for_each(|(at, op)| {
 					let arm = match (op.code, Construct::from_u32(op.b)) {
 						(Opcode::BrFail, Construct::If) => (CS_IF, CS_IFTHEN),
 						(Opcode::BrFail, Construct::Elif) => (CS_ELIF, CS_ELIFTHEN),
-						_ => continue,
+						_ => return std::ops::ControlFlow::Continue(()),
 					};
 					if pc < at as u32 {
 						cs = arm.0;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					if pc < op.a {
 						cs = arm.1;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				cs
 			},
 			NodeKind::While if ops_of(node).any(|(_, op)| op.code == Opcode::Repeat) => CS_REPEAT,
@@ -407,10 +415,10 @@ fn zsh_cmdstack(vp: &Vproc) -> Vec<&'static str> {
 			},
 			// `[[ ]]` and `(( ))` trace their line before they push `cond`
 			// and `math`, and run nothing else traced in this frame.
-			_ => continue,
+			_ => return,
 		};
 		out.push(cmdname(cs));
-	}
+	});
 	out
 }
 

@@ -173,9 +173,13 @@ fn patcompile(
 	let strp = (c.globflags & !GF_MULTIBYTE == 0).then(|| {
 		let e = usize::from(c.at(0) == NULARG);
 		let mut s = e;
-		while c.at(s) != 0 && (!file || c.at(s) != b'/') && !is_tok(c.at(s)) {
+		omp_continuum::unfold(|| {
+			if c.at(s) == 0 || is_tok(c.at(s)) || file && c.at(s) == b'/' {
+				return Some(());
+			}
 			s += 1;
-		}
+			None
+		});
 		(e, s)
 	});
 	match strp {
@@ -207,23 +211,31 @@ fn patcompile(
 			// A string compare does it; only the first string counts.
 			c.flags |= PatFlags::PURES;
 			let mut s: Box<[u8]> = Box::default();
-			while pscan != 0 {
+			omp_continuum::unfold(|| {
+				if pscan == 0 {
+					return Some(());
+				}
 				if c.op(pscan) == P_EXACTLY {
 					s = exact_of(&c.code, pscan).into();
-					break;
+					return Some(());
 				}
 				pscan = c.next(pscan);
-			}
+				None
+			});
 			pure = Some(s);
 		} else if pflags & P_HSTART != 0 && globflags == 0 {
 			// The longest literal string in something expensive.
 			let mut lng: &[u8] = &[];
-			while pscan != 0 {
+			omp_continuum::unfold(|| {
+				if pscan == 0 {
+					return Some(());
+				}
 				if c.op(pscan) == P_EXACTLY && exact_of(&c.code, pscan).len() >= lng.len() {
 					lng = exact_of(&c.code, pscan);
 				}
 				pscan = c.next(pscan);
-			}
+				None
+			});
 			if !lng.is_empty() {
 				must = Some(lng.into());
 			}
@@ -286,21 +298,28 @@ fn any_prog(flags: PatFlags, opts: &Opts, state: &mut FileGlobState) -> Prog {
 /// zsh `patcompcharsset`: the active special characters under `opts`.
 fn charsset(opts: &Opts) -> [u8; ZPC_COUNT] {
 	let mut sp = ZPC_CHARS;
-	for (i, c) in sp.iter_mut().enumerate() {
+	sp.iter_mut().enumerate().for_each(|(i, c)| {
 		if opts.disables.has(i) {
 			*c = MARKER;
 		}
-	}
+	});
 	if !opts.extended_glob {
 		sp[ZPC_TILDE] = MARKER;
 		sp[ZPC_HAT] = MARKER;
 		sp[ZPC_HASH] = MARKER;
 	}
 	if !opts.ksh_glob {
-		for i in [ZPC_KSH_QUEST, ZPC_KSH_STAR, ZPC_KSH_PLUS, ZPC_KSH_BANG, ZPC_KSH_BANG2, ZPC_KSH_AT]
-		{
+		IntoIterator::into_iter([
+			ZPC_KSH_QUEST,
+			ZPC_KSH_STAR,
+			ZPC_KSH_PLUS,
+			ZPC_KSH_BANG,
+			ZPC_KSH_BANG2,
+			ZPC_KSH_AT,
+		])
+		.for_each(|i| {
 			sp[i] = MARKER;
-		}
+		});
 	}
 	if opts.sh_glob {
 		sp[ZPC_INPAR] = MARKER;
@@ -322,16 +341,23 @@ fn exact_of(code: &[Upat], p: usize) -> &[u8] {
 /// the index after the digits.
 fn zstrtol(p: &[u8], mut i: usize) -> (i64, usize) {
 	let at = |k: usize| p.get(k).copied().unwrap_or(0);
-	while matches!(at(i), b' ' | b'\t' | b'\n') {
+	omp_continuum::unfold(|| {
+		if !(matches!(at(i), b' ' | b'\t' | b'\n')) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = at(i) == b'-' || at(i) == DASH;
 	if neg || at(i) == b'+' {
 		i += 1;
 	}
 	let mut calc: u64 = 0;
 	let mut trunc = false;
-	while at(i).is_ascii_digit() {
+	omp_continuum::unfold(|| {
+		if !(at(i).is_ascii_digit()) {
+			return Some(());
+		}
 		if !trunc {
 			let new = calc.wrapping_mul(10).wrapping_add(u64::from(at(i) - b'0'));
 			if new < calc {
@@ -341,7 +367,8 @@ fn zstrtol(p: &[u8], mut i: usize) -> (i64, usize) {
 			}
 		}
 		i += 1;
-	}
+		None
+	});
 	if !trunc && (calc as i64) < 0 && (!neg || calc & !(1u64 << 63) != 0) {
 		calc /= 10;
 	}
@@ -453,13 +480,14 @@ impl Compiler<'_> {
 	/// to `val`.
 	fn tail(&mut self, p: usize, val: usize) {
 		let mut scan = p;
-		loop {
+		omp_continuum::unfold(|| {
 			let t = self.next(scan);
 			if t == 0 {
-				break;
+				return Some(());
 			}
 			scan = t;
-		}
+			None
+		});
 		let offset = val.abs_diff(scan) as u32;
 		if let Some(Upat::Node { next, .. }) = self.code.get_mut(scan) {
 			*next |= offset;
@@ -514,12 +542,12 @@ impl Compiler<'_> {
 		}
 		*flagp |= flags & (P_HSTART | P_PURESTR);
 
-		loop {
+		match omp_continuum::unfold(|| {
 			let c = self.ahead(0);
 			let c1 = self.ahead(1);
 			let tilde_ch = self.special[ZPC_TILDE];
 			if !(c == BAR || (c == tilde_ch && (c1 == b'/' || !self.seg_special(c1)))) {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			self.parse += 1;
 			let mut tilde = u8::from(c == tilde_ch);
@@ -569,7 +597,7 @@ impl Compiler<'_> {
 				self.special[ZPC_SLASH] = b'/';
 			}
 			if newbr == 0 {
-				return 0;
+				return Some(std::ops::ControlFlow::Break(0));
 			}
 			if gfnode != 0 {
 				self.tail(gfnode, newbr);
@@ -583,6 +611,10 @@ impl Compiler<'_> {
 				self.optail(br, end);
 			}
 			*flagp |= flags & P_HSTART;
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 
 		// The closing node, hooked to the end of every branch except the
@@ -597,12 +629,16 @@ impl Compiler<'_> {
 		let ender = self.node(ender_op);
 		self.tail(starter, ender);
 		let mut ptr = starter;
-		while ptr != 0 {
+		omp_continuum::unfold(|| {
+			if ptr == 0 {
+				return Some(());
+			}
 			if !is_exclude(self.op(ptr)) {
 				self.optail(ptr, ender);
 			}
 			ptr = self.next(ptr);
-		}
+			None
+		});
 
 		// Check for proper termination.
 		if paren {
@@ -635,13 +671,13 @@ impl Compiler<'_> {
 		let mut flags = 0u8;
 		*flagp = P_PURESTR;
 
-		loop {
+		match omp_continuum::unfold(|| {
 			let c = self.ahead(0);
 			let c1 = self.ahead(1);
 			if self.seg_special(c)
 				&& !(c == self.special[ZPC_TILDE] && c1 != b'/' && self.seg_special(c1))
 			{
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			let latest;
 			if (c == self.special[ZPC_INPAR] && c1 == self.special[ZPC_HASH])
@@ -656,13 +692,13 @@ impl Compiler<'_> {
 				let mut assert = 0u8;
 				let mut ignore = false;
 				if !self.getglobflags(&mut assert, &mut ignore) {
-					return 0;
+					return Some(std::ops::ControlFlow::Break(0));
 				}
 				if ignore {
 					if self.ahead(0) == 0 {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					continue;
+					return None;
 				}
 				if assert != 0 {
 					// Start/end assertions are nodes.
@@ -671,15 +707,15 @@ impl Compiler<'_> {
 				} else if pp1 == 0 {
 					// Right at the start: the header takes them.
 					self.head = self.globflags;
-					continue;
+					return None;
 				} else if self.ahead(0) == 0 {
 					// Right at the end: the next segment picks them up.
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				} else if oldglobflags != self.globflags {
 					latest = self.node(P_GFLAGS);
 					self.code.push(Upat::Flags(self.globflags));
 				} else {
-					continue;
+					return None;
 				}
 			} else if c == self.special[ZPC_HAT] {
 				// ^pat: anything but pat, compiled as *~pat.
@@ -689,7 +725,7 @@ impl Compiler<'_> {
 				latest = self.comppiece(&mut flags, paren);
 			}
 			if latest == 0 {
-				return 0;
+				return Some(std::ops::ControlFlow::Break(0));
 			}
 			if starter == 0 {
 				starter = latest;
@@ -703,6 +739,10 @@ impl Compiler<'_> {
 				self.tail(chain, latest);
 			}
 			chain = latest;
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if chain == 0 {
 			starter = self.node(P_NOTHING);
@@ -718,14 +758,21 @@ impl Compiler<'_> {
 		let mut ptr = start;
 		*assertp = 0;
 		*ignore = true;
-		while self.at(ptr) != 0 && self.at(ptr) != OUTPAR {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.at(ptr) != 0 && self.at(ptr) != OUTPAR) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let ch = self.at(ptr);
 			if ch == b'q' {
 				// Glob qualifiers, ignored in pattern code.
-				while self.at(ptr) != 0 && self.at(ptr) != OUTPAR {
+				omp_continuum::unfold(|| {
+					if !(self.at(ptr) != 0 && self.at(ptr) != OUTPAR) {
+						return Some(());
+					}
 					ptr += 1;
-				}
-				break;
+					None
+				});
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			*ignore = false;
 			match ch {
@@ -733,7 +780,7 @@ impl Compiler<'_> {
 					// Approximate matching, at most 254 errors.
 					let (ret, nptr) = zstrtol(self.pat, ptr + 1);
 					if !(0..=254).contains(&ret) || nptr == ptr + 1 {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					self.globflags = (self.globflags & !GF_ERRS) | ret as u32;
 					ptr = nptr - 1;
@@ -749,9 +796,12 @@ impl Compiler<'_> {
 				b'e' => *assertp = P_ISEND,
 				b'u' => self.globflags |= GF_MULTIBYTE,
 				b'U' => self.globflags &= !GF_MULTIBYTE,
-				_ => return false,
+				_ => return Some(std::ops::ControlFlow::Break(false)),
 			}
 			ptr += 1;
+			None
+		}) {
+			return value;
 		}
 		if self.at(ptr) != OUTPAR {
 			return false;
@@ -770,16 +820,14 @@ impl Compiler<'_> {
 	fn comppiece(&mut self, flagp: &mut u8, paren: bool) -> usize {
 		let starter;
 		let mut flags = 0u8;
-		let mut kshchar: i32;
 		let str0 = self.parse;
 		let mut patprev = self.parse;
-		loop {
+		let mut kshchar: i32 = omp_continuum::unfold(|| {
 			// A string must not introduce a ksh-like group.
 			let c = self.ahead(0);
-			kshchar = 0;
-			if c != 0 && self.ahead(1) == INPAR {
+			let kshchar = if c != 0 && self.ahead(1) == INPAR {
 				let sp = &self.special;
-				kshchar = if c == sp[ZPC_KSH_PLUS] {
+				if c == sp[ZPC_KSH_PLUS] {
 					i32::from(b'+')
 				} else if c == sp[ZPC_KSH_BANG] || c == sp[ZPC_KSH_BANG2] {
 					i32::from(b'!')
@@ -791,8 +839,10 @@ impl Compiler<'_> {
 					i32::from(b'?')
 				} else {
 					0
-				};
-			}
+				}
+			} else {
+				0
+			};
 			// With ( disabled, ) is an ordinary character outside groups.
 			if (self.special[ZPC_INPAR] != MARKER || c != OUTPAR || paren)
 				&& (kshchar != 0
@@ -801,11 +851,12 @@ impl Compiler<'_> {
 							|| self.ahead(1) == b'/'
 							|| !self.seg_special(self.ahead(1)))))
 			{
-				break;
+				return Some(kshchar);
 			}
 			patprev = self.parse;
 			self.charinc();
-		}
+			None
+		});
 
 		if self.parse > str0 {
 			// An ordinary string: cancel the kshchar lookahead.
@@ -1055,7 +1106,10 @@ impl Compiler<'_> {
 			self.parse += 1;
 			items.push(SetItem::Char(u32::from(b']')));
 		}
-		while self.ahead(0) != 0 && self.ahead(0) != OUTBRACK {
+		omp_continuum::unfold(|| {
+			if !(self.ahead(0) != 0 && self.ahead(0) != OUTBRACK) {
+				return Some(());
+			}
 			if self.ahead(0) == INBRACK && self.ahead(1) == b':' {
 				let from = self.parse + 2;
 				if let Some(rel) = tail(self.pat, from).iter().position(|&b| b == b':')
@@ -1067,7 +1121,7 @@ impl Compiler<'_> {
 					if ch != class::PP_UNKWN {
 						items.push(SetItem::Class(ch));
 					}
-					continue;
+					return None;
 				}
 			}
 			let lo = self.charinc();
@@ -1078,7 +1132,8 @@ impl Compiler<'_> {
 			} else {
 				items.push(SetItem::Char(lo));
 			}
-		}
+			None
+		});
 		if self.ahead(0) != OUTBRACK {
 			return 0;
 		}
@@ -1163,7 +1218,10 @@ impl Compiler<'_> {
 fn untok_unmeta(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		if is_tok(c) {
 			out.push(tok_char(c).unwrap_or(0));
@@ -1175,7 +1233,8 @@ fn untok_unmeta(s: &[u8]) -> Vec<u8> {
 			out.push(c);
 			i += 1;
 		}
-	}
+		None
+	});
 	out
 }
 

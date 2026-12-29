@@ -137,82 +137,97 @@ fn parse(argv: &[BString]) -> Parsed {
 	let mut kill_after = None;
 	let (mut preserve, mut foreground, mut verbose) = (false, false, false);
 	let mut i = 1;
-	while let Some(arg) = argv.get(i) {
-		let arg = arg.to_str_lossy();
-		if arg == "--" {
-			i += 1;
-			break;
-		}
-		let value = |inline: Option<&str>, name: &str, i: &mut usize| {
-			if let Some(v) = inline {
-				Ok(v.to_owned())
-			} else {
-				*i += 1;
-				argv
-					.get(*i)
-					.map(|v| v.to_str_lossy().into_owned())
-					.ok_or_else(|| {
-						format!("timeout: option requires an argument -- '{name}'\n{USAGE_HINT}")
-					})
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+		Some(arg) => {
+			let arg = arg.to_str_lossy();
+			if arg == "--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		};
-		if let Some(spelled) = arg.strip_prefix("--") {
-			let (spelled, inline) = match spelled.split_once('=') {
-				Some((name, v)) => (name, Some(v)),
-				None => (spelled, None),
+			let value = |inline: Option<&str>, name: &str, i: &mut usize| {
+				if let Some(v) = inline {
+					Ok(v.to_owned())
+				} else {
+					*i += 1;
+					argv
+						.get(*i)
+						.map(|v| v.to_str_lossy().into_owned())
+						.ok_or_else(|| {
+							format!("timeout: option requires an argument -- '{name}'\n{USAGE_HINT}")
+						})
+				}
 			};
-			let (name, takes) = match long(spelled) {
-				Ok(found) => found,
-				Err(msg) => return Parsed::Fail(msg),
-			};
-			if !takes && inline.is_some() {
-				return Parsed::Fail(format!(
-					"timeout: option '--{name}' doesn't allow an argument\n{USAGE_HINT}"
-				));
-			}
-			match name {
-				"signal" => match value(inline, name, &mut i) {
-					Ok(v) => signal = Some(v),
-					Err(msg) => return Parsed::Fail(msg),
-				},
-				"kill-after" => match value(inline, name, &mut i) {
-					Ok(v) => kill_after = Some(v),
-					Err(msg) => return Parsed::Fail(msg),
-				},
-				"preserve-status" => preserve = true,
-				"foreground" => foreground = true,
-				"verbose" => verbose = true,
-				"help" => return Parsed::Print(HELP.to_owned()),
-				_ => {
-					return Parsed::Print(format!("timeout (pi) {}\n", env!("CARGO_PKG_VERSION")));
-				},
-			}
-		} else if arg.len() > 1 && arg.starts_with('-') && !numeric(&arg) {
-			for (at, flag) in arg.char_indices().skip(1) {
-				match flag {
-					'v' => verbose = true,
-					's' | 'k' => {
-						let rest = &arg[at + 1..];
-						let inline = (!rest.is_empty()).then_some(rest);
-						let name = if flag == 's' { "s" } else { "k" };
-						match value(inline, name, &mut i) {
-							Ok(v) if flag == 's' => signal = Some(v),
-							Ok(v) => kill_after = Some(v),
-							Err(msg) => return Parsed::Fail(msg),
-						}
-						break;
+			if let Some(spelled) = arg.strip_prefix("--") {
+				let (spelled, inline) = match spelled.split_once('=') {
+					Some((name, v)) => (name, Some(v)),
+					None => (spelled, None),
+				};
+				let (name, takes) = match long(spelled) {
+					Ok(found) => found,
+					Err(msg) => return Some(std::ops::ControlFlow::Break(Parsed::Fail(msg))),
+				};
+				if !takes && inline.is_some() {
+					return Some(std::ops::ControlFlow::Break(Parsed::Fail(format!(
+						"timeout: option '--{name}' doesn't allow an argument\n{USAGE_HINT}"
+					))));
+				}
+				match name {
+					"signal" => match value(inline, name, &mut i) {
+						Ok(v) => signal = Some(v),
+						Err(msg) => return Some(std::ops::ControlFlow::Break(Parsed::Fail(msg))),
 					},
-					other => {
-						return Parsed::Fail(format!(
-							"timeout: invalid option -- '{other}'\n{USAGE_HINT}"
-						));
+					"kill-after" => match value(inline, name, &mut i) {
+						Ok(v) => kill_after = Some(v),
+						Err(msg) => return Some(std::ops::ControlFlow::Break(Parsed::Fail(msg))),
+					},
+					"preserve-status" => preserve = true,
+					"foreground" => foreground = true,
+					"verbose" => verbose = true,
+					"help" => return Some(std::ops::ControlFlow::Break(Parsed::Print(HELP.to_owned()))),
+					_ => {
+						return Some(std::ops::ControlFlow::Break(Parsed::Print(format!(
+							"timeout (pi) {}\n",
+							env!("CARGO_PKG_VERSION")
+						))));
 					},
 				}
+			} else if arg.len() > 1 && arg.starts_with('-') && !numeric(&arg) {
+				if let std::ops::ControlFlow::Break(Some(value)) =
+					arg.char_indices().skip(1).try_for_each(|(at, flag)| {
+						match flag {
+							'v' => verbose = true,
+							's' | 'k' => {
+								let rest = &arg[at + 1..];
+								let inline = (!rest.is_empty()).then_some(rest);
+								let name = if flag == 's' { "s" } else { "k" };
+								match value(inline, name, &mut i) {
+									Ok(v) if flag == 's' => signal = Some(v),
+									Ok(v) => kill_after = Some(v),
+									Err(msg) => {
+										return std::ops::ControlFlow::Break(Some(Parsed::Fail(msg)));
+									},
+								}
+								return std::ops::ControlFlow::Break(None);
+							},
+							other => {
+								return std::ops::ControlFlow::Break(Some(Parsed::Fail(format!(
+									"timeout: invalid option -- '{other}'\n{USAGE_HINT}"
+								))));
+							},
+						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return Some(std::ops::ControlFlow::Break(value));
+				}
+			} else {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		} else {
-			break;
-		}
-		i += 1;
+			i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let [duration, command @ ..] = argv.get(i..).unwrap_or_default() else {
 		return Parsed::Fail(format!("timeout: missing operand\n{USAGE_HINT}"));
@@ -308,16 +323,16 @@ impl Timeout {
 				.out
 				.push(2, format!("timeout: sending signal {name} to command '{command}'\n"));
 		}
-		for &label in turn.group {
+		IntoIterator::into_iter(turn.group).for_each(|&label| {
 			turn.ctl.signal(SigTarget::Label(label), signal);
-		}
+		});
 		// The tree's live externals get the signal from the engine; those it
 		// already abandoned are reached here, but only by the uncatchable
 		// `KILL` (a trapped signal must not run its handler twice).
 		if signal == Signal::Kill {
-			for pid in turn.log.live(turn.group) {
+			IntoIterator::into_iter(turn.log.live(turn.group)).for_each(|pid| {
 				signal_os(pid, signal, !opts.foreground);
-			}
+			});
 		}
 	}
 

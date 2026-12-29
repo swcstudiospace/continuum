@@ -42,7 +42,7 @@ fn print_option_states(ctx: &mut Ctx<'_, '_>, hadplus: bool) -> R {
 	use strum::IntoEnumIterator;
 	let mode = ctx.vp.mode;
 	let mut out = Vec::new();
-	for opt in ZshOpt::iter() {
+	ZshOpt::iter().try_for_each(|opt| -> Result<(), Need> {
 		let on = ctx.zsh_option(opt)?;
 		let def = opt.default_in(mode);
 		let name: &'static str = opt.into();
@@ -58,7 +58,8 @@ fn print_option_states(ctx: &mut Ctx<'_, '_>, hadplus: bool) -> R {
 			format!("{name:<21} {}\n", if on { "on" } else { "off" })
 		};
 		out.extend_from_slice(line.as_bytes());
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(0)
 }
@@ -81,83 +82,102 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut array, mut hadopt, mut hadplus, mut hadend, mut sort) = (0i8, false, false, false, 0i8);
 	let mut arrayname: Option<BString> = None;
 	let mut failed = false;
-	'outer: while let Some(word) = args.get(i) {
-		let action = match word.first() {
-			Some(b'-') => true,
-			Some(b'+') => false,
-			_ => break,
-		};
-		hadplus |= !action;
-		let w: &[u8] = if word.len() == 1 { b"--" } else { word };
-		let mut j = 1;
-		while j < w.len() {
-			let c = w[j];
-			if c != b'-' || action {
-				hadopt = true;
-			}
-			if c == b'-' {
-				hadend = true;
-				i += 1;
-				break 'outer;
-			} else if c == b'o' {
-				let name: BString = if j + 1 < w.len() {
-					tail(w, j + 1).into()
-				} else {
-					i += 1;
-					match args.get(i) {
-						Some(n) => n.clone(),
-						None => return print_option_states(ctx, hadplus),
+	if let Some(out) =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+			let Some(word) = args.get(i) else {
+				return Ok(std::ops::ControlFlow::Break(None));
+			};
+			let action = match word.first() {
+				Some(b'-') => true,
+				Some(b'+') => false,
+				_ => return Ok(std::ops::ControlFlow::Break(None)),
+			};
+			hadplus |= !action;
+			let w: &[u8] = if word.len() == 1 { b"--" } else { word };
+			let mut j = 1;
+			if let std::ops::ControlFlow::Break(out) = omp_continuum::try_unfold(
+				|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<Option<R>>>, Need> {
+					if j >= w.len() {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
-				};
-				match ZshOpt::lookup(&name) {
-					None => {
-						ctx.usage(format!("no such option: {}", name.as_bstr()));
-						failed = true;
-					},
-					Some((opt, inv)) => {
-						if !options::dosetopt(ctx, opt, action != inv)? {
-							ctx.usage(format!("can't change option: {}", name.as_bstr()));
-							failed = true;
+					let c = w[j];
+					if c != b'-' || action {
+						hadopt = true;
+					}
+					if c == b'-' {
+						hadend = true;
+						i += 1;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+					} else if c == b'o' {
+						let name: BString = if j + 1 < w.len() {
+							tail(w, j + 1).into()
+						} else {
+							i += 1;
+							match args.get(i) {
+								Some(n) => n.clone(),
+								None => {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Some(print_option_states(ctx, hadplus)),
+									)));
+								},
+							}
+						};
+						match ZshOpt::lookup(&name) {
+							None => {
+								ctx.usage(format!("no such option: {}", name.as_bstr()));
+								failed = true;
+							},
+							Some((opt, inv)) => {
+								if !options::dosetopt(ctx, opt, action != inv)? {
+									ctx.usage(format!("can't change option: {}", name.as_bstr()));
+									failed = true;
+								}
+							},
 						}
-					},
-				}
-				break;
-			} else if c == b'A' {
-				array = if action { 1 } else { -1 };
-				let name = if j + 1 < w.len() {
-					Some(BString::from(tail(w, j + 1)))
-				} else {
-					i += 1;
-					args.get(i).cloned()
-				};
-				arrayname = name;
-				if arrayname.is_none() {
-					break 'outer;
-				}
-				if !isset(ctx, ZshOpt::Ksharrays)? {
-					i += 1;
-					break 'outer;
-				}
-				break;
-			} else if c == b's' {
-				sort = if action { 1 } else { -1 };
-			} else {
-				match ZshOpt::letter(c, mode) {
-					None => {
-						ctx.usage(format!("bad option: -{}", char::from(c)));
-						failed = true;
-					},
-					Some((opt, inv)) => {
-						if !options::dosetopt(ctx, opt, action != inv)? {
-							ctx.usage(format!("can't change option: -{}", char::from(c)));
-							failed = true;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					} else if c == b'A' {
+						array = if action { 1 } else { -1 };
+						let name = if j + 1 < w.len() {
+							Some(BString::from(tail(w, j + 1)))
+						} else {
+							i += 1;
+							args.get(i).cloned()
+						};
+						arrayname = name;
+						if arrayname.is_none() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 						}
-					},
-				}
+						if !isset(ctx, ZshOpt::Ksharrays)? {
+							i += 1;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					} else if c == b's' {
+						sort = if action { 1 } else { -1 };
+					} else {
+						match ZshOpt::letter(c, mode) {
+							None => {
+								ctx.usage(format!("bad option: -{}", char::from(c)));
+								failed = true;
+							},
+							Some((opt, inv)) => {
+								if !options::dosetopt(ctx, opt, action != inv)? {
+									ctx.usage(format!("can't change option: -{}", char::from(c)));
+									failed = true;
+								}
+							},
+						}
+					}
+					j += 1;
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(out));
 			}
-			j += 1;
-		}
-		i += 1;
+			i += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	if failed {
 		return Ok(Outcome { status: 1, control: Control::DiscardAll });
@@ -212,10 +232,10 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) -> 
 	if ops.isset(b'm') {
 		let mut returnval = 0;
 		let mut matched = 0;
-		for s in args {
+		args.iter().try_for_each(|s| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, s)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
 			let r = zx(ctx, |ex| {
 				let names: Vec<BString> = params::scan(ex)?
@@ -223,9 +243,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) -> 
 					.filter(|p| pat.matches(&p.name))
 					.map(|p| p.name)
 					.collect();
-				for n in &names {
-					params::unsetparam(ex, n)?;
-				}
+				names.iter().try_for_each(|n| params::unsetparam(ex, n))?;
 				Ok(names.len())
 			})?;
 			match r {
@@ -235,14 +253,15 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) -> 
 					returnval = 1;
 				},
 			}
-		}
+			Ok(())
+		})?;
 		return done(if matched == 0 { 1 } else { returnval });
 	}
 	let mut returnval = 0;
 	// zsh `unsetparam_pm`'s errors are `zerr`s: the other operands are
 	// still unset, then the command line is abandoned.
 	let mut errflag = false;
-	for s in args {
+	args.iter().try_for_each(|s| -> Result<(), Need> {
 		let (name, sub) = match s.find_byte(b'[') {
 			Some(open) => (head(s, open), Some(tail(s, open))),
 			None => (s.as_slice(), None),
@@ -252,7 +271,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) -> 
 		{
 			ctx.usage(format!("{}: invalid parameter name", s.as_bstr()));
 			returnval = 1;
-			continue;
+			return Ok(());
 		}
 		let full = s.to_vec();
 		let base = name.to_vec();
@@ -287,7 +306,8 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) -> 
 				errflag = true;
 			},
 		}
-	}
+		Ok(())
+	})?;
 	if errflag {
 		return Ok(super::Outcome { status: 1, control: super::Control::DiscardAll });
 	}
@@ -351,20 +371,24 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		return done(0);
 	}
 	let mut ret = 0;
-	for a in args {
-		let name = a.clone();
-		let Ok(Some(v)) = zx(ctx, |ex| params::getaparam(ex, &name))? else {
-			continue;
-		};
-		if v.len() < num {
-			ctx.usage("shift count must be <= $#");
-			ret += 1;
-			continue;
-		}
-		let v = drop(v);
-		if let Err(d) = zx(ctx, |ex| params::assignaparam(ex, &name, v, 0))? {
-			return zerr(ctx, d);
-		}
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(args, |a| -> Result<std::ops::ControlFlow<R>, Need> {
+			let name = a.clone();
+			let Ok(Some(v)) = zx(ctx, |ex| params::getaparam(ex, &name))? else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			if v.len() < num {
+				ctx.usage("shift count must be <= $#");
+				ret += 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let v = drop(v);
+			if let Err(d) = zx(ctx, |ex| params::assignaparam(ex, &name, v, 0))? {
+				return Ok(std::ops::ControlFlow::Break(zerr(ctx, d)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	done(ret)
 }
@@ -373,7 +397,7 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 /// is non-zero. Errors are reported but not fatal.
 pub fn let_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut val = Number::Int(0);
-	for a in args {
+	args.iter().try_for_each(|a| -> Result<(), Need> {
 		let text = crate::bash::syntax::zsh::tok::metafy(a);
 		match zx(ctx, |ex| arith::matheval(ex, &text))? {
 			Ok(v) => val = v,
@@ -382,7 +406,8 @@ pub fn let_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				val = Number::Int(0);
 			},
 		}
-	}
+		Ok(())
+	})?;
 	done(i32::from(match val {
 		Number::Int(v) => v == 0,
 		Number::Float(d) => d == 0.0,
@@ -606,7 +631,10 @@ fn bytes_wanted(data: &[u8], n: usize, utf8: bool) -> usize {
 	let mut count = 0;
 	let mut short = 0;
 	let mut i = 0;
-	while i < data.len() {
+	omp_continuum::unfold(|| {
+		if i >= data.len() {
+			return Some(());
+		}
 		let need = match data[i] {
 			0xc2..=0xdf => 2,
 			0xe0..=0xef => 3,
@@ -616,10 +644,11 @@ fn bytes_wanted(data: &[u8], n: usize, utf8: bool) -> usize {
 		count += 1;
 		if i + need > data.len() && tail(data, i + 1).iter().all(|b| b & 0xc0 == 0x80) {
 			short = i + need - data.len();
-			break;
+			return Some(());
 		}
 		i += bstr::decode_utf8(tail(data, i)).1.max(1);
-	}
+		None
+	});
 	short + n.saturating_sub(count)
 }
 
@@ -643,7 +672,7 @@ fn read_input(
 	// The probe stops at the delimiter's last byte; the whole sequence
 	// must end the data.
 	let stop = delim.and_then(|d| d.last().copied());
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<(Vec<u8>, bool, bool)>, Need> {
 		let want = nchars.map(|n| bytes_wanted(&data, n, utf8));
 		let probe = Probe::Input {
 			fd,
@@ -674,36 +703,40 @@ fn read_input(
 			// kept.
 			ProbeResult::Bytes(Err(msg)) => {
 				ctx.diag(Diag::Usage { msg: msg.to_string().into() });
-				return Ok((Vec::new(), true, false));
+				return Ok(std::ops::ControlFlow::Break((Vec::new(), true, false)));
 			},
-			_ => return Ok((data, true, false)),
+			_ => return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut data), true, false))),
 		};
 		data.extend_from_slice(&d);
 		if timed_out {
-			return Ok((data, true, true));
+			return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut data), true, true)));
 		}
 		if nchars.is_some_and(|n| bytes_wanted(&data, n, utf8) == 0) {
-			return Ok((data, false, false));
+			return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut data), false, false)));
 		}
 		let ended = delim.filter(|dl| !dl.is_empty() && data.ends_with(dl));
 		if let Some(dl) = ended {
 			let before = head(&data, data.len() - dl.len());
 			let run = before.iter().rev().take_while(|&&c| c == b'\\').count();
 			if raw || run % 2 == 0 {
-				return Ok((data, false, false));
+				return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut data), false, false)));
 			}
 		} else if eof {
-			return Ok((data, true, false));
+			return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut data), true, false)));
 		}
 		part += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// The characters of `s` (UTF-8 sequences when `utf8`).
 fn chars(s: &[u8], utf8: bool) -> Vec<&[u8]> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let n = if utf8 {
 			bstr::decode_utf8(tail(s, i)).1.max(1)
 		} else {
@@ -711,7 +744,8 @@ fn chars(s: &[u8], utf8: bool) -> Vec<&[u8]> {
 		};
 		out.push(span(s, i, i + n));
 		i += n;
-	}
+		None
+	});
 	out
 }
 
@@ -803,7 +837,10 @@ fn read_zle(
 	let enough = |acc: &[u8]| -> bool {
 		let mut count = 0;
 		let mut i = 0;
-		while i < acc.len() {
+		omp_continuum::unfold(|| {
+			if i >= acc.len() {
+				return Some(());
+			}
 			let len = if utf8 {
 				match acc[i] {
 					0xc2..=0xdf => 2,
@@ -815,11 +852,12 @@ fn read_zle(
 				1
 			};
 			if i + len > acc.len() {
-				break;
+				return Some(());
 			}
 			count += 1;
 			i += len;
-		}
+			None
+		});
 		count >= nchars
 	};
 	match read_bytes(ctx, timeout_cs, enough)? {
@@ -1011,41 +1049,45 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut list: Vec<BString> = Vec::new();
 	let mut echoed: Vec<u8> = Vec::new();
 	let mut names = args.iter();
-	while !names.as_slice().is_empty() || (array && !gotnl) {
+	omp_continuum::unfold(|| {
+		if !(!names.as_slice().is_empty() || (array && !gotnl)) {
+			return Some(());
+		}
 		let mut buf: Vec<u8> = Vec::new();
 		let mut bslash = false;
 		if !gotnl {
-			loop {
+			omp_continuum::unfold(|| {
 				// `c`: the last character read; `None` is EOF.
 				let c = cv.get(pos).copied();
 				pos += 1;
 				last = c;
 				let Some(c) = c else {
-					break;
+					return Some(());
 				};
 				if bslash && c == dl {
 					bslash = false;
-					continue;
+					return None;
 				}
 				if c == dl {
-					break;
+					return Some(());
 				}
 				if !bslash && ifs.sep(c) {
 					let ws = ifs.wsep(c);
 					if !buf.is_empty() || (!ws && first) {
 						first |= !ws;
-						break;
+						return Some(());
 					}
 					first |= !ws;
-					continue;
+					return None;
 				}
 				bslash = c == b"\\" && !bslash && !raw;
 				if bslash {
-					continue;
+					return None;
 				}
 				first = false;
 				buf.extend_from_slice(c);
-			}
+				None
+			});
 		}
 		if last.is_none_or(|c| c == dl) {
 			gotnl = true;
@@ -1064,17 +1106,18 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		if !array {
 			match names.next() {
 				Some(n) => reply = n.clone(),
-				None => break,
+				None => return Some(()),
 			}
 		}
-	}
+		None
+	});
 	let at_eof = last.is_none();
 	if array {
 		if echo {
-			for l in &list {
+			IntoIterator::into_iter(&list).for_each(|l| {
 				echoed.extend_from_slice(l);
 				echoed.push(b'\n');
-			}
+			});
 		}
 		ctx.out(&echoed);
 		if !echo_only && let Err(d) = zx(ctx, |ex| params::assignaparam(ex, &reply, list, 0))? {
@@ -1088,43 +1131,48 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut buf: Vec<u8> = Vec::new();
 	let mut bslash = false;
 	if !gotnl {
-		loop {
+		omp_continuum::unfold(|| {
 			let c = cv.get(pos).copied();
 			pos += 1;
 			last = c;
 			let Some(c) = c else {
-				break;
+				return Some(());
 			};
 			if bslash && c == dl {
 				bslash = false;
-				continue;
+				return None;
 			}
 			if c == dl {
-				break;
+				return Some(());
 			}
 			if !bslash && ifs.sep(c) && buf.is_empty() {
 				if ifs.wsep(c) {
-					continue;
+					return None;
 				} else if !first {
 					first = true;
-					continue;
+					return None;
 				}
 			}
 			bslash = c == b"\\" && !bslash && !raw;
 			if bslash {
-				continue;
+				return None;
 			}
 			buf.extend_from_slice(c);
-		}
+			None
+		});
 	}
 	// Trailing IFS whitespace goes.
-	while let Some(&b) = buf.last() {
-		if ifs.wsep(&[b]) {
-			buf.pop();
-		} else {
-			break;
-		}
-	}
+	omp_continuum::unfold(|| match buf.last() {
+		Some(&b) => {
+			if ifs.wsep(&[b]) {
+				buf.pop();
+			} else {
+				return Some(());
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	if echo_only || echo {
 		echoed.extend_from_slice(&buf);
 		echoed.push(b'\n');
@@ -1134,9 +1182,9 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		assigns.push((reply, buf.into()));
 	}
 	let r = zx(ctx, |ex| {
-		for (n, v) in assigns {
-			params::assignsparam(ex, &n, &v, 0)?;
-		}
+		assigns
+			.into_iter()
+			.try_for_each(|(n, v)| params::assignsparam(ex, &n, &v, 0))?;
 		Ok(())
 	})?;
 	if let Err(d) = r {

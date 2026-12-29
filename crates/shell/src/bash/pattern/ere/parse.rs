@@ -251,7 +251,10 @@ impl Parser<'_> {
 	fn reg_exp(&mut self, nest: usize) -> Result<Option<Id>> {
 		let initial = self.completed;
 		let mut tree = self.branch(nest)?;
-		while self.tok == Tok::Alt {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
+			if self.tok != Tok::Alt {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.advance();
 			let branch = if self.tok != Tok::Alt
 				&& self.tok != Tok::End
@@ -266,21 +269,27 @@ impl Parser<'_> {
 				None
 			};
 			tree = Some(self.mk(Kind::Alt, tree, branch)?);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(tree)
 	}
 
 	/// A concatenation of expressions.
 	fn branch(&mut self, nest: usize) -> Result<Option<Id>> {
 		let mut tree = self.expression(nest)?;
-		while self.tok != Tok::Alt && self.tok != Tok::End && (nest == 0 || self.tok != Tok::Close) {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+			if !(self.tok != Tok::Alt && self.tok != Tok::End && (nest == 0 || self.tok != Tok::Close))
+			{
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let expr = self.expression(nest)?;
 			tree = match (tree, expr) {
 				(Some(left), Some(right)) => Some(self.mk(Kind::Concat, Some(left), Some(right))?),
 				(None, expr) => expr,
 				(tree, None) => tree,
 			};
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(tree)
 	}
 
@@ -330,9 +339,13 @@ impl Parser<'_> {
 		};
 		self.advance();
 		let mut tree = Some(atom);
-		while matches!(self.tok, Tok::Star | Tok::Plus | Tok::Question | Tok::OpenDup) {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>> {
+			if !matches!(self.tok, Tok::Star | Tok::Plus | Tok::Question | Tok::OpenDup) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			tree = self.dup_op(tree)?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(tree)
 	}
 
@@ -367,12 +380,12 @@ impl Parser<'_> {
 	/// glibc's `fetch_number`: digits up to `,` or `}`.
 	fn number(&mut self) -> Num {
 		let mut num = Num::Missing;
-		loop {
+		omp_continuum::unfold(|| {
 			self.advance();
 			match self.tok {
-				Tok::End => return Num::Bad,
-				Tok::CloseDup => return num,
-				tok if is_char(tok, b',') => return num,
+				Tok::End => return Some(Num::Bad),
+				Tok::CloseDup => return Some(num),
+				tok if is_char(tok, b',') => return Some(num),
 				Tok::Char(c @ 0x30..=0x39) if num != Num::Bad => {
 					let digit = (c - 0x30) as usize;
 					num = Num::Val(match num {
@@ -382,7 +395,8 @@ impl Parser<'_> {
 				},
 				_ => num = Num::Bad,
 			}
-		}
+			None
+		})
 	}
 
 	/// The repetition operator at the current token applied to `elem`.
@@ -403,10 +417,11 @@ impl Parser<'_> {
 		// `X{m,n}` is `X` m times, then the rest optional.
 		let old = if start > 0 {
 			let mut tree = elem;
-			for _ in 2..=start {
+			(2..=start).try_for_each(|_| -> Result<()> {
 				elem = self.dup(elem)?;
 				tree = self.mk(Kind::Concat, Some(tree), Some(elem))?;
-			}
+				Ok(())
+			})?;
 			if end == Some(start) {
 				return Ok(Some(tree));
 			}
@@ -421,11 +436,12 @@ impl Parser<'_> {
 		let mut tree =
 			self.mk(if end.is_none() { Kind::Star } else { Kind::Alt }, Some(elem), None)?;
 		if let Some(end) = end {
-			for _ in start + 2..=end {
+			(start + 2..=end).try_for_each(|_| -> Result<()> {
 				elem = self.dup(elem)?;
 				tree = self.mk(Kind::Concat, Some(tree), Some(elem))?;
 				tree = self.mk(Kind::Alt, Some(tree), None)?;
-			}
+				Ok(())
+			})?;
 		}
 		if let Some(old) = old {
 			tree = self.mk(Kind::Concat, Some(old), Some(tree))?;
@@ -480,23 +496,29 @@ impl Parser<'_> {
 	fn dup(&mut self, root: Id) -> Result<Id> {
 		let mut stack = vec![(root, false)];
 		let mut done: Vec<Id> = Vec::new();
-		while let Some((id, visited)) = stack.pop() {
-			let node = self.tree.nodes[id];
-			if visited {
-				let right = node.right.and_then(|_| done.pop());
-				let left = node.left.and_then(|_| done.pop());
-				let copy = self.mk(node.kind, left, right)?;
-				done.push(copy);
-			} else {
-				stack.push((id, true));
-				if let Some(right) = node.right {
-					stack.push((right, false));
-				}
-				if let Some(left) = node.left {
-					stack.push((left, false));
-				}
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+			match stack.pop() {
+				Some((id, visited)) => {
+					let node = self.tree.nodes[id];
+					if visited {
+						let right = node.right.and_then(|_| done.pop());
+						let left = node.left.and_then(|_| done.pop());
+						let copy = self.mk(node.kind, left, right)?;
+						done.push(copy);
+					} else {
+						stack.push((id, true));
+						if let Some(right) = node.right {
+							stack.push((right, false));
+						}
+						if let Some(left) = node.left {
+							stack.push((left, false));
+						}
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(())),
 			}
-		}
+		})?;
 		Ok(done.pop().unwrap_or(root))
 	}
 
@@ -578,7 +600,7 @@ impl Bracket<'_> {
 		}
 		let mut items = Vec::new();
 		let mut first = true;
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			let start = self.element(tok, len, first)?;
 			first = false;
 			(tok, len) = self.peek(self.i);
@@ -610,11 +632,12 @@ impl Bracket<'_> {
 				BTok::End => return Err(Error::Bracket),
 				BTok::Close => {
 					self.i += len;
-					return Ok((negated, items));
+					return Ok(std::ops::ControlFlow::Break((negated, std::mem::take(&mut items))));
 				},
 				_ => {},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// glibc's `parse_bracket_element`: consume the token at `self.i`.
@@ -639,7 +662,7 @@ impl Bracket<'_> {
 	/// glibc's `parse_bracket_symbol`: the name up to `delim]`.
 	fn symbol(&mut self, delim: u8) -> Result<Elem> {
 		let mut name = Vec::new();
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 			if name.len() >= 32 {
 				return Err(Error::Bracket);
 			}
@@ -652,7 +675,7 @@ impl Bracket<'_> {
 			};
 			if ch == delim && after == b']' {
 				self.i += 1;
-				return Ok(Elem::Sym(delim, name));
+				return Ok(std::ops::ControlFlow::Break(Elem::Sym(delim, std::mem::take(&mut name))));
 			}
 			// Class names are read without case folding, as glibc.
 			name.push(if delim == b':' || !self.mode.icase {
@@ -660,7 +683,8 @@ impl Bracket<'_> {
 			} else {
 				ch.to_ascii_uppercase()
 			});
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// A collating element or equivalence class naming one character.

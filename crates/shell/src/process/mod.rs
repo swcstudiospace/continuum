@@ -321,17 +321,17 @@ fn windows_environment(
 	use crate::shell::{inherited_env_value, normalize_inherited_env_key};
 	let mut out: Vec<(BString, BString)> = Vec::new();
 	let mut path_at = None;
-	for (key, value) in env {
+	IntoIterator::into_iter(env).for_each(|(key, value)| {
 		let (Some(k), Some(v)) = (key.to_str(), value.to_str()) else {
 			out.push((BString::from(key.as_encoded_bytes()), BString::from(value.as_encoded_bytes())));
-			continue;
+			return;
 		};
 		let k = normalize_inherited_env_key(k);
 		if k == "PATH" {
 			path_at = Some(out.len());
 		}
 		out.push((BString::from(k), BString::from(inherited_env_value(k, v).as_ref())));
-	}
+	});
 	let mut path = std::collections::HashMap::new();
 	if let Some(i) = path_at {
 		path.insert("PATH".to_owned(), out[i].1.to_str_lossy().into_owned());
@@ -559,18 +559,18 @@ pub fn shell_init(
 				// After `/etc/zshenv`, before `$ZDOTDIR/.zshenv`.
 				files.insert(files.len().min(1), newuser);
 			}
-			for candidates in files {
+			IntoIterator::into_iter(files).for_each(|candidates| {
 				let Some(path) = candidates
 					.into_iter()
 					.find(|p| fs::metadata(os_path(p)).is_ok())
 				else {
-					continue;
+					return;
 				};
 				match fs::read(os_path(&path)) {
 					Ok(text) => startup.push((path, BString::from(text))),
 					Err(err) => report(&path, strerror(&err).as_bytes()),
 				}
-			}
+			});
 		},
 		Err(err) => report(b"", err.to_string().as_bytes()),
 	}
@@ -667,9 +667,9 @@ fn fpath_under(root: &str) -> Option<Vec<BString>> {
 			.filter(|d| Path::new(d).is_dir())
 			.map(BString::from),
 	);
-	for lib in libraries {
+	IntoIterator::into_iter(libraries).for_each(|lib| {
 		function_dirs(Path::new(&lib), 0, &mut out);
-	}
+	});
 	Some(out)
 }
 
@@ -690,7 +690,7 @@ fn zsh_roots(env: &[(BString, BString)]) -> Vec<String> {
 		.find(|(k, _)| k == "PATH")
 		.map_or_else(String::new, |(_, v)| v.to_str_lossy().into_owned());
 	let mut roots: Vec<String> = Vec::new();
-	for dir in path.split(';') {
+	path.split(';').for_each(|dir| {
 		let dir = dir.trim().trim_end_matches(['\\', '/']).replace('\\', "/");
 		let lower = dir.to_ascii_lowercase();
 		let root = if lower.ends_with("/usr/bin") {
@@ -698,12 +698,12 @@ fn zsh_roots(env: &[(BString, BString)]) -> Vec<String> {
 		} else if lower.ends_with("/bin") {
 			&dir[..dir.len() - "/bin".len()]
 		} else {
-			continue;
+			return;
 		};
 		if !root.is_empty() {
 			roots.push(root.to_owned());
 		}
-	}
+	});
 	roots.extend(["C:/msys64", "C:/cygwin64", "C:/cygwin"].map(String::from));
 	let mut seen = std::collections::HashSet::new();
 	roots.retain(|r| seen.insert(r.to_ascii_lowercase()));
@@ -718,22 +718,22 @@ fn function_dirs(dir: &std::path::Path, depth: u32, out: &mut Vec<BString>) {
 	};
 	let mut subdirs = Vec::new();
 	let mut functions = false;
-	for e in entries.flatten() {
-		let Ok(ft) = e.file_type() else { continue };
+	IntoIterator::into_iter(entries.flatten()).for_each(|e| {
+		let Ok(ft) = e.file_type() else { return };
 		if ft.is_dir() {
 			subdirs.push(e.path());
 		} else if !e.file_name().as_encoded_bytes().ends_with(b".zwc") {
 			functions = true;
 		}
-	}
+	});
 	if functions {
 		out.push(fpath_spelling(dir));
 	}
 	if depth < 3 {
 		subdirs.sort();
-		for d in subdirs {
+		IntoIterator::into_iter(subdirs).for_each(|d| {
 			function_dirs(&d, depth + 1, out);
-		}
+		});
 	}
 }
 
@@ -823,20 +823,21 @@ pub fn drive(
 ) -> i32 {
 	let mut parker = Parker::new();
 	let mut callouts = Callouts::new(&parker);
-	loop {
+	omp_continuum::unfold(|| {
 		NativeHost::dispatch_signals(&shell.control(), root);
 		callouts.poll(shell, host, store);
 		match shell.step(&mut Cx { host: &mut *host, store: &mut *store }, Budget::default()) {
-			Step::Done { run: done, status } if done == run => return status,
+			Step::Done { run: done, status } if done == run => return Some(status),
 			Step::Done { run, status } => callouts.on_done(shell, run, status),
 			Step::Call { id, call } => callouts.on_call(shell, host, store, id, call),
 			Step::Blocked | Step::Paused => wait_runnable(&mut parker, shell, root, &callouts),
 			// A busy shell never parks: notice background exits here.
 			Step::Yield => parker.poll_exits(),
 			Step::SuspendReady => {},
-			Step::Idle => return 0,
+			Step::Idle => return Some(0),
 		}
-	}
+		None
+	})
 }
 
 /// Park until the shell may make progress or a worker of `callouts` rings,
@@ -846,13 +847,14 @@ pub fn wait_runnable(parker: &mut Parker, shell: &Shell, root: Vpid, callouts: &
 	let ctl = shell.control();
 	let waker = parker.waker().clone();
 	let mut cx = Context::from_waker(&waker);
-	loop {
+	omp_continuum::unfold(|| {
 		NativeHost::dispatch_signals(&ctl, root);
 		if ctl.poll_runnable(&mut cx).is_ready() || callouts.rung() {
-			break;
+			return Some(());
 		}
 		parker.park(Duration::from_millis(50));
-	}
+		None
+	});
 }
 
 #[cfg(test)]

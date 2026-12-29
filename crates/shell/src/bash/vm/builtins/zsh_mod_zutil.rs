@@ -119,20 +119,28 @@ const MATCH_NAMES: [&[u8]; 3] = [b"match", b"mbegin", b"mend"];
 /// zsh `savematch`.
 fn savematch(ex: &mut Expander<'_, '_>) -> X<Saved> {
 	let mut s = Saved::default();
-	for (slot, name) in s.vals.iter_mut().zip(MATCH_NAMES) {
-		*slot = params::getaparam(ex, name)?;
-	}
+	s.vals
+		.iter_mut()
+		.zip(MATCH_NAMES)
+		.try_for_each(|(slot, name)| -> X<()> {
+			*slot = params::getaparam(ex, name)?;
+			Ok(())
+		})?;
 	Ok(s)
 }
 
 /// zsh `restorematch`.
 fn restorematch(ex: &mut Expander<'_, '_>, s: &Saved) -> X<()> {
-	for (slot, name) in s.vals.iter().zip(MATCH_NAMES) {
-		match slot {
-			Some(v) => params::assignaparam(ex, name, v.clone(), 0)?,
-			None => params::unsetparam(ex, name)?,
-		}
-	}
+	s.vals
+		.iter()
+		.zip(MATCH_NAMES)
+		.try_for_each(|(slot, name)| -> X<()> {
+			match slot {
+				Some(v) => params::assignaparam(ex, name, v.clone(), 0)?,
+				None => params::unsetparam(ex, name)?,
+			}
+			Ok(())
+		})?;
 	Ok(())
 }
 
@@ -237,11 +245,14 @@ fn mb_width(s: &[u8], utf8: bool) -> usize {
 	}
 	let mut w = 0;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] < 0x80 {
 			w += 1;
 			i += 1;
-			continue;
+			return None;
 		}
 		let (ch, n) = bstr::decode_utf8(&s[i..]);
 		if let Some(c) = ch {
@@ -250,12 +261,13 @@ fn mb_width(s: &[u8], utf8: bool) -> usize {
 		} else if is_utf8_prefix(&s[i..]) {
 			// An incomplete character at the end: one per byte.
 			w += s.len() - i;
-			break;
+			return Some(());
 		} else {
 			w += 1;
 			i += 1;
 		}
-	}
+		None
+	});
 	w
 }
 
@@ -295,11 +307,11 @@ impl SavedOpts {
 
 	fn opts(&self) -> PatOpts {
 		let mut disables = Disables::NONE;
-		for n in &self.disables {
+		IntoIterator::into_iter(&self.disables).for_each(|n| {
 			if let Some(d) = Disables::from_name(n.as_bytes()) {
 				disables = disables | d;
 			}
-		}
+		});
 		PatOpts {
 			extended_glob: self.bits & 1 != 0,
 			ksh_glob: self.bits & 2 != 0,
@@ -385,10 +397,10 @@ fn ztrcmp(a: &[u8], b: &[u8]) -> Ordering {
 /// literal 2) in the low half.
 fn weight(pat: &[u8]) -> u64 {
 	let (mut weight, mut tmp, mut first) = (0u64, 2u64, true);
-	for (i, &c) in pat.iter().enumerate() {
+	pat.iter().enumerate().for_each(|(i, &c)| {
 		if first && c == b'*' && pat.get(i + 1).is_none_or(|&n| n == b':') {
 			tmp = 0;
-			continue;
+			return;
 		}
 		first = false;
 		if matches!(c, b'(' | b'|' | b'*' | b'[' | b'<' | b'?' | b'#' | b'^') {
@@ -400,7 +412,7 @@ fn weight(pat: &[u8]) -> u64 {
 			weight += tmp;
 			tmp = 2;
 		}
-	}
+	});
 	weight + tmp
 }
 
@@ -490,26 +502,22 @@ fn lookupstyle(
 	let hit = px(ctx, failed, |ex| {
 		let env = zpattern::char_env(ex)?;
 		let subj = tok::metafy(ctxt);
-		for (i, p) in s.pats.iter().enumerate() {
-			let Some(prog) =
-				zpattern::compile_with(ex, &pat_text(&p.pat), PatFlags::NONE, &p.opts.opts())
-			else {
-				continue;
-			};
-			if !prog.matches(&subj, &env.env()) {
-				continue;
-			}
-			if p.eval.is_none() {
-				return Ok(Some((i, None)));
-			}
-			// The code sees the pattern's `(#b)` captures; `match` & co.
-			// are restored afterwards.
-			let saved = savematch(ex)?;
-			zpattern::matches(ex, &prog, ctxt)?;
-			params::unsetparam(ex, b"reply")?;
-			return Ok(Some((i, Some(saved))));
+		let found = s.pats.iter().enumerate().find_map(|(i, p)| {
+			let prog = zpattern::compile_with(ex, &pat_text(&p.pat), PatFlags::NONE, &p.opts.opts())?;
+			prog.matches(&subj, &env.env()).then_some((i, p, prog))
+		});
+		let Some((i, p, prog)) = found else {
+			return Ok(None);
+		};
+		if p.eval.is_none() {
+			return Ok(Some((i, None)));
 		}
-		Ok(None)
+		// The code sees the pattern's `(#b)` captures; `match` & co.
+		// are restored afterwards.
+		let saved = savematch(ex)?;
+		zpattern::matches(ex, &prog, ctxt)?;
+		params::unsetparam(ex, b"reply")?;
+		Ok(Some((i, Some(saved))))
 	})?;
 	match hit.flatten() {
 		None => Ok(Found::Vals(None)),
@@ -541,10 +549,16 @@ fn parse_error(
 		Some(a) => Parser::new(code, feat, a),
 		None => Parser::new(code, feat, NO_ALIASES),
 	};
-	while let Some(r) = p.next_command() {
-		if let Err(e) = r {
-			return Ok(Some(e));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match p.next_command() {
+		Some(r) => {
+			if let Err(e) = r {
+				return Some(std::ops::ControlFlow::Break(Ok(Some(e))));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(None)
 }
@@ -566,9 +580,9 @@ fn print_style(
 		out.extend_from_slice(&q(s.name.as_slice()));
 		out.push(b'\n');
 	}
-	for p in &s.pats {
+	IntoIterator::into_iter(&s.pats).for_each(|p| {
 		if filter.is_some_and(|f| !f(p.pat.as_slice())) {
-			continue;
+			return;
 		}
 		if list == List::Basic {
 			out.extend_from_slice(if p.eval.is_some() {
@@ -587,12 +601,12 @@ fn print_style(
 			out.push(b' ');
 			out.extend_from_slice(&q(s.name.as_slice()));
 		}
-		for v in &p.vals {
+		IntoIterator::into_iter(&p.vals).for_each(|v| {
 			out.push(b' ');
 			out.extend_from_slice(&q(v.as_slice()));
-		}
+		});
 		out.push(b'\n');
-	}
+	});
 }
 
 /// zsh `bin_zstyle`.
@@ -656,17 +670,20 @@ pub fn zstyle(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let mut tab = styles_load(ctx)?;
 			match args.get(1) {
 				Some(pat) if args.len() > 2 => {
-					for name in &args[2..] {
+					IntoIterator::into_iter(&args[2..]).for_each(|name| {
 						if let Some(si) = tab.find(name)
 							&& let Some(pi) = tab.styles[si].pats.iter().position(|p| p.pat == *pat)
 						{
 							tab.remove(si, pi);
 						}
-					}
+					});
 				},
 				Some(pat) => {
 					let mut si = 0;
-					while si < tab.styles.len() {
+					omp_continuum::unfold(|| {
+						if si >= tab.styles.len() {
+							return Some(());
+						}
 						let before = tab.styles.len();
 						if let Some(pi) = tab.styles[si].pats.iter().position(|p| p.pat == *pat) {
 							tab.remove(si, pi);
@@ -674,7 +691,8 @@ pub fn zstyle(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						if tab.styles.len() == before {
 							si += 1;
 						}
-					}
+						None
+					});
 				},
 				None => tab.styles.clear(),
 			}
@@ -761,21 +779,21 @@ pub fn zstyle(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 					}
 				},
 				(Some(pat), None) => {
-					for s in &tab.styles {
+					IntoIterator::into_iter(&tab.styles).for_each(|s| {
 						if s.pats.iter().any(|p| p.pat == *pat) {
 							out.push(s.name.clone());
 						}
-					}
+					});
 					ret = 0;
 				},
 				_ => {
-					for s in &tab.styles {
-						for p in &s.pats {
+					IntoIterator::into_iter(&tab.styles).for_each(|s| {
+						IntoIterator::into_iter(&s.pats).for_each(|p| {
 							if !out.contains(&p.pat) {
 								out.push(p.pat.clone());
 							}
-						}
-					}
+						});
+					});
 					ret = 0;
 				},
 			}
@@ -888,9 +906,9 @@ fn zstyle_list(ctx: &mut Ctx<'_, '_>, args: &[BString], list: List) -> R {
 		};
 		print_style(&mut out, &tab.styles[si], list, test_dyn, rc, cs);
 	} else {
-		for s in &tab.styles {
+		IntoIterator::into_iter(&tab.styles).for_each(|s| {
 			print_style(&mut out, s, list, test_dyn, rc, cs);
-		}
+		});
 	}
 	ctx.out(&out);
 	done(0)
@@ -952,125 +970,145 @@ impl<'s> Fmt<'s> {
 		skip: bool,
 	) -> Result<Option<usize>, Need> {
 		let at = |i: usize| s.get(i).copied().unwrap_or(0);
-		while at(i) != 0 && at(i) != endchar {
-			if s[i] != b'%' {
-				if !skip {
-					self.out.push(s[i]);
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Need> {
+				if !(at(i) != 0 && at(i) != endchar) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-				i += 1;
-				continue;
-			}
-			let start = i;
-			i += 1;
-			let mut right = at(i) == b'-';
-			if right {
-				i += 1;
-			}
-			let (mut min, mut max) = (-1i32, -1i32);
-			if at(i).is_ascii_digit() {
-				min = 0;
-				while at(i).is_ascii_digit() {
-					min = min.wrapping_mul(10).wrapping_add(i32::from(at(i) - b'0'));
-					i += 1;
-				}
-			}
-			let testit = at(i) == b'(';
-			if testit && at(i + 1) == b'-' {
-				right = true;
-				i += 1;
-			}
-			if (at(i) == b'.' || testit) && at(i + 1).is_ascii_digit() {
-				max = 0;
-				i += 1;
-				while at(i).is_ascii_digit() {
-					max = max.wrapping_mul(10).wrapping_add(i32::from(at(i) - b'0'));
-					i += 1;
-				}
-			} else if at(i) == b'.' || testit {
-				i += 1;
-			}
-			if testit && at(i) != 0 {
-				let testval = if min >= 0 {
-					min
-				} else if max >= 0 {
-					max
-				} else {
-					0
-				};
-				let actval = match self.spec(at(i)) {
-					Some(spec) if !spec.is_empty() => {
-						if self.presence {
-							let len = if testval == 0 {
-								1
-							} else {
-								i32::try_from(mb_width(spec, self.utf8)).unwrap_or(i32::MAX)
-							};
-							i32::from(if right { testval < len } else { testval >= len })
-						} else {
-							let tv = if right {
-								testval.wrapping_neg()
-							} else {
-								testval
-							};
-							c_int(self.math(ctx, spec)?).wrapping_sub(tv)
-						}
-					},
-					_ if self.presence => i32::from(!right),
-					_ => testval,
-				};
-				i += 1;
-				let endcharl = at(i);
-				if endcharl == 0 {
-					return Ok(None);
-				}
-				// Past the end of the text C reads beyond the string; the
-				// text ends here.
-				let Some(j) = self.sub(ctx, s, i + 1, endcharl, skip || actval != 0)? else {
-					return Ok(None);
-				};
-				if at(j) == 0 {
-					return Ok(None);
-				}
-				let Some(j) = self.sub(ctx, s, j + 1, b')', skip || actval == 0)? else {
-					return Ok(None);
-				};
-				if at(j) == 0 {
-					return Ok(None);
-				}
-				i = j;
-			} else if skip {
-				if at(i) == 0 {
-					return Ok(Some(s.len()));
-				}
-			} else if let Some(spec) = self.spec(at(i)) {
-				let mut len = spec.len();
-				if let Ok(m) = usize::try_from(max)
-					&& len > m
-				{
-					len = m;
-				}
-				let outl = usize::try_from(min).map_or(len, |m| m.max(len));
-				if len >= outl {
-					self.out.extend_from_slice(&spec[..outl]);
-				} else {
-					let pad = outl - len;
-					if right {
-						self.out.resize(self.out.len() + pad, b' ');
-						self.out.extend_from_slice(&spec[..len]);
-					} else {
-						self.out.extend_from_slice(&spec[..len]);
-						self.out.resize(self.out.len() + pad, b' ');
+				if s[i] != b'%' {
+					if !skip {
+						self.out.push(s[i]);
 					}
+					i += 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-			} else {
-				// An unknown or unfinished directive is copied as is.
-				if i >= s.len() || at(i) == 0 {
-					self.out.extend_from_slice(&s[start..i.min(s.len())]);
-					return Ok(Some(s.len()));
+				let start = i;
+				i += 1;
+				let mut right = at(i) == b'-';
+				if right {
+					i += 1;
 				}
-				self.out.extend_from_slice(&s[start..=i]);
-			}
-			i += 1;
+				let (mut min, mut max) = (-1i32, -1i32);
+				if at(i).is_ascii_digit() {
+					min = 0;
+					omp_continuum::unfold(|| {
+						if !(at(i).is_ascii_digit()) {
+							return Some(());
+						}
+						min = min.wrapping_mul(10).wrapping_add(i32::from(at(i) - b'0'));
+						i += 1;
+						None
+					});
+				}
+				let testit = at(i) == b'(';
+				if testit && at(i + 1) == b'-' {
+					right = true;
+					i += 1;
+				}
+				if (at(i) == b'.' || testit) && at(i + 1).is_ascii_digit() {
+					max = 0;
+					i += 1;
+					omp_continuum::unfold(|| {
+						if !(at(i).is_ascii_digit()) {
+							return Some(());
+						}
+						max = max.wrapping_mul(10).wrapping_add(i32::from(at(i) - b'0'));
+						i += 1;
+						None
+					});
+				} else if at(i) == b'.' || testit {
+					i += 1;
+				}
+				if testit && at(i) != 0 {
+					let testval = if min >= 0 {
+						min
+					} else if max >= 0 {
+						max
+					} else {
+						0
+					};
+					let actval = match self.spec(at(i)) {
+						Some(spec) if !spec.is_empty() => {
+							if self.presence {
+								let len = if testval == 0 {
+									1
+								} else {
+									i32::try_from(mb_width(spec, self.utf8)).unwrap_or(i32::MAX)
+								};
+								i32::from(if right { testval < len } else { testval >= len })
+							} else {
+								let tv = if right {
+									testval.wrapping_neg()
+								} else {
+									testval
+								};
+								c_int(self.math(ctx, spec)?).wrapping_sub(tv)
+							}
+						},
+						_ if self.presence => i32::from(!right),
+						_ => testval,
+					};
+					i += 1;
+					let endcharl = at(i);
+					if endcharl == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					}
+					// Past the end of the text C reads beyond the string; the
+					// text ends here.
+					let Some(j) = self.sub(ctx, s, i + 1, endcharl, skip || actval != 0)? else {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					};
+					if at(j) == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					}
+					let Some(j) = self.sub(ctx, s, j + 1, b')', skip || actval == 0)? else {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					};
+					if at(j) == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					}
+					i = j;
+				} else if skip {
+					if at(i) == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some(
+							s.len(),
+						)))));
+					}
+				} else if let Some(spec) = self.spec(at(i)) {
+					let mut len = spec.len();
+					if let Ok(m) = usize::try_from(max)
+						&& len > m
+					{
+						len = m;
+					}
+					let outl = usize::try_from(min).map_or(len, |m| m.max(len));
+					if len >= outl {
+						self.out.extend_from_slice(&spec[..outl]);
+					} else {
+						let pad = outl - len;
+						if right {
+							self.out.resize(self.out.len() + pad, b' ');
+							self.out.extend_from_slice(&spec[..len]);
+						} else {
+							self.out.extend_from_slice(&spec[..len]);
+							self.out.resize(self.out.len() + pad, b' ');
+						}
+					}
+				} else {
+					// An unknown or unfinished directive is copied as is.
+					if i >= s.len() || at(i) == 0 {
+						self.out.extend_from_slice(&s[start..i.min(s.len())]);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some(
+							s.len(),
+						)))));
+					}
+					self.out.extend_from_slice(&s[start..=i]);
+				}
+				i += 1;
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(Some(i.min(s.len())))
 	}
@@ -1097,17 +1135,21 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			let mut specs: [Option<&[u8]>; 256] = [None; 256];
 			specs[usize::from(b'%')] = Some(&b"%"[..]);
 			specs[usize::from(b')')] = Some(&b")"[..]);
-			for ap in rest {
-				if ap.is_empty()
-					|| ap[0] == b'-'
-					|| ap[0] == b'.'
-					|| ap[0].is_ascii_digit()
-					|| ap.get(1) != Some(&b':')
-				{
-					ctx.usage(format!("invalid argument: {}", BStr::new(ap)));
-					return done(1);
-				}
-				specs[usize::from(ap[0])] = Some(&ap[2..]);
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(rest).try_for_each(|ap| {
+					if ap.is_empty()
+						|| ap[0] == b'-'
+						|| ap[0] == b'.'
+						|| ap[0].is_ascii_digit()
+						|| ap.get(1) != Some(&b':')
+					{
+						ctx.usage(format!("invalid argument: {}", BStr::new(ap)));
+						return std::ops::ControlFlow::Break(done(1));
+					}
+					specs[usize::from(ap[0])] = Some(&ap[2..]);
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			let presence = opt == b'F';
 			let utf8 = presence && zsh_print::charset(ctx)?.utf8;
@@ -1121,32 +1163,40 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		b'a' => {
 			let utf8 = zsh_print::charset(ctx)?.utf8;
 			let mut prechars: isize = 0;
-			for ap in rest {
+			IntoIterator::into_iter(rest).for_each(|ap| {
 				let (mut cp, mut nbc) = (0usize, 0usize);
-				while cp < ap.len() && ap[cp] != b':' {
+				omp_continuum::unfold(|| {
+					if !(cp < ap.len() && ap[cp] != b':') {
+						return Some(());
+					}
 					if ap[cp] == b'\\' && cp + 1 < ap.len() {
 						cp += 1;
 						nbc += 1;
 					}
 					cp += 1;
-				}
+					None
+				});
 				if cp + 1 < ap.len() {
 					let w = isize::try_from(mb_width(&ap[..cp], utf8)).unwrap_or(isize::MAX);
 					let dchars = w - isize::try_from(nbc).unwrap_or(0);
 					prechars = prechars.max(dchars);
 				}
-			}
+			});
 			let mut ret = Vec::with_capacity(rest.len());
-			for ap in rest {
+			IntoIterator::into_iter(rest).for_each(|ap| {
 				let mut cp = 0;
 				let mut item = Vec::with_capacity(ap.len());
-				while cp < ap.len() && ap[cp] != b':' {
+				omp_continuum::unfold(|| {
+					if !(cp < ap.len() && ap[cp] != b':') {
+						return Some(());
+					}
 					if ap[cp] == b'\\' && cp + 1 < ap.len() {
 						cp += 1;
 					}
 					item.push(ap[cp]);
 					cp += 1;
-				}
+					None
+				});
 				if cp + 1 < ap.len() {
 					let w = isize::try_from(mb_width(&item, utf8)).unwrap_or(isize::MAX);
 					let rempad = usize::try_from(prechars - w).unwrap_or(0);
@@ -1155,7 +1205,7 @@ pub fn zformat(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 					item.extend_from_slice(&ap[cp + 1..]);
 				}
 				ret.push(BString::from(item));
-			}
+			});
 			let mut failed = false;
 			setaparam(ctx, &mut failed, name, ret)?;
 			fin(0, failed)
@@ -1219,16 +1269,16 @@ impl<'a> RParser<'a> {
 
 	/// zsh `connectstates`.
 	fn connect(&mut self, out: &[usize], inl: &[usize]) {
-		for &ob in out {
-			for &ib in inl {
+		IntoIterator::into_iter(out).for_each(|&ob| {
+			IntoIterator::into_iter(inl).for_each(|&ib| {
 				let mut acts = self.branches[ob].actions.clone();
 				acts.extend(self.branches[ib].actions.iter().cloned());
 				let st = self.branches[ib].state;
 				let nb = self.branch(st, acts);
 				let os = self.branches[ob].state;
 				self.states[os].branches.push(nb);
-			}
-		}
+			});
+		});
 	}
 
 	/// zsh `rparseelt`: `Ok(true)` when the argument is no element.
@@ -1315,9 +1365,13 @@ impl<'a> RParser<'a> {
 			return Ok(true);
 		}
 		if self.cur().is_some_and(|t| t.as_slice() == b"#") {
-			while self.cur().is_some_and(|t| t.as_slice() == b"#") {
+			omp_continuum::unfold(|| {
+				if self.cur().is_none_or(|t| t.as_slice() != b"#") {
+					return Some(());
+				}
 				self.pos += 1;
-			}
+				None
+			});
 			let (out, inl) = (res.out.clone(), res.inl.clone());
 			self.connect(&out, &inl);
 			res.nullacts = Some(Vec::new());
@@ -1330,7 +1384,7 @@ impl<'a> RParser<'a> {
 		res.nullacts = Some(Vec::new());
 		res.inl = Vec::new();
 		res.out = Vec::new();
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
 			if let Some(s) = self.cur()
 				&& s.first() == Some(&b'{')
 				&& s.last() == Some(&b'}')
@@ -1341,29 +1395,29 @@ impl<'a> RParser<'a> {
 				if let Some(n) = &mut res.nullacts {
 					n.push(action.clone());
 				}
-				for &b in &res.out {
+				IntoIterator::into_iter(&res.out).for_each(|&b| {
 					self.branches[b].actions.push(action.clone());
-				}
-				continue;
+				});
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let mut sub = RResult::default();
 			if self.clo(&mut sub)? {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let out = res.out.clone();
 			self.connect(&out, &sub.inl);
 			if let Some(na) = &res.nullacts {
-				for &b in &sub.inl {
+				IntoIterator::into_iter(&sub.inl).for_each(|&b| {
 					let mut acts = na.clone();
 					acts.append(&mut self.branches[b].actions);
 					self.branches[b].actions = acts;
-				}
+				});
 				res.inl.extend_from_slice(&sub.inl);
 			}
 			if let Some(sna) = &sub.nullacts {
-				for &b in &res.out {
+				IntoIterator::into_iter(&res.out).for_each(|&b| {
 					self.branches[b].actions.extend(sna.iter().cloned());
-				}
+				});
 				res.out.extend_from_slice(&sub.out);
 			} else {
 				res.out = std::mem::take(&mut sub.out);
@@ -1376,14 +1430,18 @@ impl<'a> RParser<'a> {
 				},
 				_ => res.nullacts = None,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
 	/// zsh `rparsealt`.
 	fn alt(&mut self, res: &mut RResult) -> Result<(), Jump> {
 		self.seq(res)?;
-		while self.cur().is_some_and(|t| t.as_slice() == b"|") {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Jump> {
+			if self.cur().is_none_or(|t| t.as_slice() != b"|") {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.pos += 1;
 			let mut sub = RResult::default();
 			self.seq(&mut sub)?;
@@ -1392,7 +1450,8 @@ impl<'a> RParser<'a> {
 			}
 			res.inl.extend_from_slice(&sub.inl);
 			res.out.extend_from_slice(&sub.out);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 }
@@ -1498,16 +1557,19 @@ impl Rmatch<'_, '_> {
 	/// Run `rmatch` from `m.phase` until code must run or it is done.
 	#[allow(clippy::too_many_lines, reason = "one state machine")]
 	fn step(&self, ctx: &mut Ctx<'_, '_>, m: &mut Machine) -> Result<Step, Need> {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 			match m.phase {
 				Phase::Null(i) => {
 					let acts = self.top.nullacts.as_deref().unwrap_or_default();
 					let Some(a) = acts.get(i as usize) else {
-						return Ok(Step::Done(0));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Done(0))));
 					};
 					m.phase = Phase::Null(i + 1);
 					if !m.failed {
-						return Ok(Step::Run(a.clone(), CodeKind::RegexAction));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Run(
+							a.clone(),
+							CodeKind::RegexAction,
+						))));
 					}
 				},
 				Phase::Round => {
@@ -1519,15 +1581,15 @@ impl Rmatch<'_, '_> {
 					let list = self.list(m.nexts);
 					let Some(&br) = list.get(ln as usize) else {
 						m.phase = Phase::Stuck;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					};
 					let next = &self.p.states[self.p.branches[br].state];
 					m.phase = Phase::Try(ln + 1);
 					let Some(pattern) = &next.pattern else {
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					};
 					if m.failed {
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let text = pat_text(pattern);
 					let rest = self
@@ -1542,12 +1604,15 @@ impl Rmatch<'_, '_> {
 					})?;
 					match r {
 						None => {},
-						Some(None) => return Ok(Step::Done(3)),
+						Some(None) => return Ok(std::ops::ControlFlow::Break(Ok(Step::Done(3)))),
 						Some(Some(false)) => {},
 						Some(Some(true)) => {
 							if let Some(g) = &next.guard {
 								m.phase = Phase::Guard(ln);
-								return Ok(Step::Run(g.clone(), CodeKind::RegexGuard));
+								return Ok(std::ops::ControlFlow::Break(Ok(Step::Run(
+									g.clone(),
+									CodeKind::RegexGuard,
+								))));
 							}
 							self.matched(ctx, m, ln)?;
 						},
@@ -1563,9 +1628,12 @@ impl Rmatch<'_, '_> {
 					if let Some(a) = acts.get(i as usize) {
 						m.phase = Phase::Act(ln, i + 1);
 						if !m.failed {
-							return Ok(Step::Run(a.clone(), CodeKind::RegexAction));
+							return Ok(std::ops::ControlFlow::Break(Ok(Step::Run(
+								a.clone(),
+								CodeKind::RegexAction,
+							))));
 						}
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let match2 = std::mem::take(&mut m.match2);
 					px(ctx, &mut m.failed, |ex| restorematch(ex, &match2))?;
@@ -1602,33 +1670,42 @@ impl Rmatch<'_, '_> {
 				Phase::Out(k, i) => {
 					let br = self.top.out[k as usize];
 					let Some(a) = self.p.branches[br].actions.get(i as usize) else {
-						return Ok(Step::Done(0));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Done(0))));
 					};
 					m.phase = Phase::Out(k, i + 1);
 					if !m.failed {
-						return Ok(Step::Run(a.clone(), CodeKind::RegexAction));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Run(
+							a.clone(),
+							CodeKind::RegexAction,
+						))));
 					}
 				},
 				Phase::Fail(l, b) => {
 					let Some(&n) = m.nextslist.get(l as usize) else {
 						let last = m.nextslist.last().copied().unwrap_or(Nexts::In);
-						return Ok(Step::Done(if self.list(last).is_empty() { 2 } else { 1 }));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Done(
+							if self.list(last).is_empty() { 2 } else { 1 },
+						))));
 					};
 					let list = self.list(n);
 					let Some(&br) = list.get(b as usize) else {
 						m.phase = Phase::Fail(l + 1, 0);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					};
 					m.phase = Phase::Fail(l, b + 1);
 					let state = &self.p.states[self.p.branches[br].state];
 					if let Some(a) = &state.action
 						&& !m.failed
 					{
-						return Ok(Step::Run(a.clone(), CodeKind::RegexAction));
+						return Ok(std::ops::ControlFlow::Break(Ok(Step::Run(
+							a.clone(),
+							CodeKind::RegexAction,
+						))));
 					}
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Branch `ln` matched (and passed its guard): consume its match, run
@@ -1877,271 +1954,301 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	let mut assoc: Option<BString> = None;
 	let mut i = 0;
 	let mut described = false;
-	while let Some(o) = args.get(i) {
-		i += 1;
-		if o.first() != Some(&b'-') {
-			i -= 1;
-			described = true;
-			break;
-		}
-		let mut stop = false;
-		match o.get(1).copied() {
-			None => stop = true,
-			Some(b'-') => {
-				if o.len() > 2 {
-					i -= 1;
-				}
-				stop = true;
-			},
-			Some(c @ (b'D' | b'E' | b'F' | b'K' | b'M')) => {
-				if o.len() > 2 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(o) => {
+			i += 1;
+			if o.first() != Some(&b'-') {
+				i -= 1;
+				described = true;
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let mut stop = false;
+			match o.get(1).copied() {
+				None => stop = true,
+				Some(b'-') => {
+					if o.len() > 2 {
+						i -= 1;
+					}
+					stop = true;
+				},
+				Some(c @ (b'D' | b'E' | b'F' | b'K' | b'M')) => {
+					if o.len() > 2 {
+						i -= 1;
+						stop = true;
+					} else {
+						match c {
+							b'D' => del = true,
+							b'E' => extract = true,
+							b'F' => fail = true,
+							b'K' => keep = true,
+							_ => flags |= ZOF_MAP,
+						}
+					}
+				},
+				Some(b'a') => {
+					if defarr.is_some() {
+						ctx.usage("default array given more than once");
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					}
+					let n = if o.len() > 2 {
+						o[2..].to_vec()
+					} else if let Some(n) = args.get(i) {
+						i += 1;
+						n.to_vec()
+					} else {
+						ctx.usage("missing array name");
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					};
+					z.arrs.push(ZArr { name: n, vals: Vec::new(), num: 0 });
+					defarr = Some(z.arrs.len() - 1);
+				},
+				Some(b'A') => {
+					if assoc.is_some() {
+						ctx.usage("associative array given more than once");
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					}
+					assoc = Some(if o.len() > 2 {
+						BString::from(&o[2..])
+					} else if let Some(n) = args.get(i) {
+						i += 1;
+						n.clone()
+					} else {
+						ctx.usage("missing array name");
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					});
+				},
+				Some(_) => {
 					i -= 1;
 					stop = true;
-				} else {
-					match c {
-						b'D' => del = true,
-						b'E' => extract = true,
-						b'F' => fail = true,
-						b'K' => keep = true,
-						_ => flags |= ZOF_MAP,
-					}
-				}
-			},
-			Some(b'a') => {
-				if defarr.is_some() {
-					ctx.usage("default array given more than once");
-					return done(1);
-				}
-				let n = if o.len() > 2 {
-					o[2..].to_vec()
-				} else if let Some(n) = args.get(i) {
-					i += 1;
-					n.to_vec()
-				} else {
-					ctx.usage("missing array name");
-					return done(1);
-				};
-				z.arrs.push(ZArr { name: n, vals: Vec::new(), num: 0 });
-				defarr = Some(z.arrs.len() - 1);
-			},
-			Some(b'A') => {
-				if assoc.is_some() {
-					ctx.usage("associative array given more than once");
-					return done(1);
-				}
-				assoc = Some(if o.len() > 2 {
-					BString::from(&o[2..])
-				} else if let Some(n) = args.get(i) {
-					i += 1;
-					n.clone()
-				} else {
-					ctx.usage("missing array name");
-					return done(1);
-				});
-			},
-			Some(_) => {
-				i -= 1;
-				stop = true;
-			},
-		}
-		if stop {
-			described = true;
-			break;
-		}
+				},
+			}
+			if stop {
+				described = true;
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if !described {
 		ctx.usage("missing option descriptions");
 		return done(1);
 	}
 	let mut sopts: [Option<usize>; 256] = [None; 256];
-	for orig in &args[i..] {
-		let o: &[u8] = orig;
-		if o.is_empty() {
-			ctx.usage("invalid option description: ");
-			return done(1);
-		}
-		let mut f = 0u8;
-		let mut p = 0;
-		let mut end = None;
-		while p < o.len() {
-			if o[p] == b'\\' && p + 1 < o.len() {
-				p += 1;
-			} else if p > 0 {
-				if o[p] == b'+' {
-					f |= ZOF_MULT;
-					end = Some(p);
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&args[i..]).try_for_each(|orig| {
+			let o: &[u8] = orig;
+			if o.is_empty() {
+				ctx.usage("invalid option description: ");
+				return std::ops::ControlFlow::Break(done(1));
+			}
+			let mut f = 0u8;
+			let mut p = 0;
+			let mut end = None;
+			omp_continuum::unfold(|| {
+				if p >= o.len() {
+					return Some(());
+				}
+				if o[p] == b'\\' && p + 1 < o.len() {
 					p += 1;
-					break;
-				} else if o[p] == b':' || o[p] == b'=' {
-					break;
+				} else if p > 0 {
+					if o[p] == b'+' {
+						f |= ZOF_MULT;
+						end = Some(p);
+						p += 1;
+						return Some(());
+					} else if o[p] == b':' || o[p] == b'=' {
+						return Some(());
+					}
+				}
+				p += 1;
+				None
+			});
+			let at = |p: usize| o.get(p).copied().unwrap_or(0);
+			if at(p) == b':' {
+				f |= ZOF_ARG;
+				if end.is_none() {
+					end = Some(p);
+				}
+				p += 1;
+				if at(p) == b':' {
+					p += 1;
+					f |= ZOF_OPT;
+				}
+				if at(p) == b'-' {
+					p += 1;
+					f |= ZOF_SAME;
 				}
 			}
-			p += 1;
-		}
-		let at = |p: usize| o.get(p).copied().unwrap_or(0);
-		if at(p) == b':' {
-			f |= ZOF_ARG;
-			if end.is_none() {
-				end = Some(p);
-			}
-			p += 1;
-			if at(p) == b':' {
-				p += 1;
-				f |= ZOF_OPT;
-			}
-			if at(p) == b'-' {
-				p += 1;
-				f |= ZOF_SAME;
-			}
-		}
 
-		let a = if at(p) == b'=' {
-			if end.is_none() {
-				end = Some(p);
-			}
-			f |= flags;
-			let an = &o[p + 1..];
-			Some(z.get_arr(an).unwrap_or_else(|| {
-				z.arrs
-					.push(ZArr { name: an.to_vec(), vals: Vec::new(), num: 0 });
-				z.arrs.len() - 1
-			}))
-		} else if p < o.len() {
-			ctx.usage(format!("invalid option description: {}", BStr::new(orig)));
-			return done(1);
-		} else if defarr.is_none() && assoc.is_none() {
-			ctx.usage(format!("no default array defined: {}", BStr::new(orig)));
-			return done(1);
-		} else {
-			defarr
-		};
-		let raw = &o[..end.unwrap_or(o.len())];
-		let mut name = Vec::with_capacity(raw.len());
-		let mut q = 0;
-		while q < raw.len() {
-			if raw[q] == b'\\' && q + 1 < raw.len() {
+			let a = if at(p) == b'=' {
+				if end.is_none() {
+					end = Some(p);
+				}
+				f |= flags;
+				let an = &o[p + 1..];
+				Some(z.get_arr(an).unwrap_or_else(|| {
+					z.arrs
+						.push(ZArr { name: an.to_vec(), vals: Vec::new(), num: 0 });
+					z.arrs.len() - 1
+				}))
+			} else if p < o.len() {
+				ctx.usage(format!("invalid option description: {}", BStr::new(orig)));
+				return std::ops::ControlFlow::Break(done(1));
+			} else if defarr.is_none() && assoc.is_none() {
+				ctx.usage(format!("no default array defined: {}", BStr::new(orig)));
+				return std::ops::ControlFlow::Break(done(1));
+			} else {
+				defarr
+			};
+			let raw = &o[..end.unwrap_or(o.len())];
+			let mut name = Vec::with_capacity(raw.len());
+			let mut q = 0;
+			omp_continuum::unfold(|| {
+				if q >= raw.len() {
+					return Some(());
+				}
+				if raw[q] == b'\\' && q + 1 < raw.len() {
+					q += 1;
+				}
+				name.push(raw[q]);
 				q += 1;
+				None
+			});
+			if z.get_desc(&name).is_some() {
+				ctx.usage(format!("option defined more than once: {}", BStr::new(&name)));
+				return std::ops::ControlFlow::Break(done(1));
 			}
-			name.push(raw[q]);
-			q += 1;
-		}
-		if z.get_desc(&name).is_some() {
-			ctx.usage(format!("option defined more than once: {}", BStr::new(&name)));
-			return done(1);
-		}
-		let single = (name.len() == 1).then(|| name[0]);
-		z.descs
-			.push(ZDesc { name, flags: f, arr: a, vals: Vec::new() });
-		let d = z.descs.len() - 1;
-		if let Some(c) = single {
-			sopts[usize::from(c)] = Some(d);
-		}
-		if flags & ZOF_MAP != 0 && z.map_desc(d).is_none() {
-			ctx.usage(format!("cyclic option mapping: {}", BStr::new(orig)));
-			return done(1);
-		}
+			let single = (name.len() == 1).then(|| name[0]);
+			z.descs
+				.push(ZDesc { name, flags: f, arr: a, vals: Vec::new() });
+			let d = z.descs.len() - 1;
+			if let Some(c) = single {
+				sopts[usize::from(c)] = Some(d);
+			}
+			if flags & ZOF_MAP != 0 && z.map_desc(d).is_none() {
+				ctx.usage(format!("cyclic option mapping: {}", BStr::new(orig)));
+				return std::ops::ControlFlow::Break(done(1));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let pp = ctx.positional()?;
 	let mut cp: Vec<BString> = Vec::new();
 	let mut k = 0;
-	while let Some(o) = pp.get(k) {
-		if o.first() != Some(&b'-') {
-			if extract {
-				if del {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pp.get(k) {
+		Some(o) => {
+			if o.first() != Some(&b'-') {
+				if extract {
+					if del {
+						cp.push(o.clone());
+					}
+					k += 1;
+					return None;
+				}
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			if o.len() == 1 || o.as_slice() == b"--" {
+				if del && extract {
 					cp.push(o.clone());
 				}
 				k += 1;
-				continue;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-			break;
-		}
-		if o.len() == 1 || o.as_slice() == b"--" {
-			if del && extract {
-				cp.push(o.clone());
-			}
-			k += 1;
-			break;
-		}
-		if let Some(d) = z.lookup(&o[1..]) {
-			if z.descs[d].flags & ZOF_ARG != 0 {
-				let e = &o[1 + z.descs[d].name.len()..];
-				if !e.is_empty() {
-					z.add_val(d, Some(e));
-				} else if z.descs[d].flags & ZOF_OPT == 0
-					|| pp.get(k + 1).is_some_and(|n| n.first() != Some(&b'-'))
-				{
-					let Some(n) = pp.get(k + 1) else {
-						ctx.usage(format!(
-							"missing argument for option: -{}",
-							BStr::new(&z.descs[d].name)
-						));
-						return done(1);
-					};
-					k += 1;
-					z.add_val(d, Some(n.as_slice()));
-				} else {
-					z.add_val(d, None);
-				}
-			} else {
-				z.add_val(d, None);
-			}
-			k += 1;
-			continue;
-		}
-		let mut unknown = false;
-		let mut j = 1;
-		while j < o.len() {
-			let c = o[j];
-			let Some(d) = sopts[usize::from(c)] else {
-				if fail {
-					if c == b'-' {
-						ctx.usage(format!("bad option: -{}", BStr::new(&o[j..])));
+			if let Some(d) = z.lookup(&o[1..]) {
+				if z.descs[d].flags & ZOF_ARG != 0 {
+					let e = &o[1 + z.descs[d].name.len()..];
+					if !e.is_empty() {
+						z.add_val(d, Some(e));
+					} else if z.descs[d].flags & ZOF_OPT == 0
+						|| pp.get(k + 1).is_some_and(|n| n.first() != Some(&b'-'))
+					{
+						let Some(n) = pp.get(k + 1) else {
+							ctx.usage(format!(
+								"missing argument for option: -{}",
+								BStr::new(&z.descs[d].name)
+							));
+							return Some(std::ops::ControlFlow::Break(done(1)));
+						};
+						k += 1;
+						z.add_val(d, Some(n.as_slice()));
 					} else {
-						ctx.usage(format!("bad option: -{}", char::from(c)));
+						z.add_val(d, None);
 					}
-					return done(1);
-				}
-				unknown = true;
-				break;
-			};
-			if z.descs[d].flags & ZOF_ARG != 0 {
-				if j + 1 < o.len() {
-					z.add_val(d, Some(&o[j + 1..]));
-					break;
-				} else if z.descs[d].flags & ZOF_OPT == 0
-					|| pp.get(k + 1).is_some_and(|n| n.first() != Some(&b'-'))
-				{
-					let Some(n) = pp.get(k + 1) else {
-						ctx.usage(format!(
-							"missing argument for option: -{}",
-							BStr::new(&z.descs[d].name)
-						));
-						return done(1);
-					};
-					k += 1;
-					z.add_val(d, Some(n.as_slice()));
 				} else {
 					z.add_val(d, None);
-				}
-			} else {
-				z.add_val(d, None);
-			}
-			j += 1;
-		}
-		if unknown {
-			if extract {
-				if del {
-					cp.push(pp[k].clone());
 				}
 				k += 1;
-				continue;
+				return None;
 			}
-			break;
-		}
-		k += 1;
+			let mut unknown = false;
+			let mut j = 1;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if j >= o.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				let c = o[j];
+				let Some(d) = sopts[usize::from(c)] else {
+					if fail {
+						if c == b'-' {
+							ctx.usage(format!("bad option: -{}", BStr::new(&o[j..])));
+						} else {
+							ctx.usage(format!("bad option: -{}", char::from(c)));
+						}
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					}
+					unknown = true;
+					return Some(std::ops::ControlFlow::Continue(()));
+				};
+				if z.descs[d].flags & ZOF_ARG != 0 {
+					if j + 1 < o.len() {
+						z.add_val(d, Some(&o[j + 1..]));
+						return Some(std::ops::ControlFlow::Continue(()));
+					} else if z.descs[d].flags & ZOF_OPT == 0
+						|| pp.get(k + 1).is_some_and(|n| n.first() != Some(&b'-'))
+					{
+						let Some(n) = pp.get(k + 1) else {
+							ctx.usage(format!(
+								"missing argument for option: -{}",
+								BStr::new(&z.descs[d].name)
+							));
+							return Some(std::ops::ControlFlow::Break(done(1)));
+						};
+						k += 1;
+						z.add_val(d, Some(n.as_slice()));
+					} else {
+						z.add_val(d, None);
+					}
+				} else {
+					z.add_val(d, None);
+				}
+				j += 1;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
+			if unknown {
+				if extract {
+					if del {
+						cp.push(pp[k].clone());
+					}
+					k += 1;
+					return None;
+				}
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			k += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if flags & ZOF_MAP != 0 {
-		for d in 0..z.descs.len() {
+		(0..z.descs.len()).for_each(|d| {
 			if let Some(a) = z.descs[d].arr
 				&& z.descs[d].vals.is_empty()
 				&& z.descs[d].flags & ZOF_MAP != 0
@@ -2150,17 +2257,17 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 			{
 				z.arrs[a].num = -1;
 			}
-		}
+		});
 	}
 	let rest = pp.get(k..).unwrap_or_default();
 	if extract && del {
 		cp.extend_from_slice(rest);
 	}
 	let mut failed = false;
-	for a in z.arrs.iter().rev() {
+	z.arrs.iter().rev().try_for_each(|a| -> Result<(), Need> {
 		if a.num >= 0 && (!keep || a.num != 0) {
 			let mut aval = Vec::new();
-			for &v in &a.vals {
+			IntoIterator::into_iter(&a.vals).for_each(|&v| {
 				let v = &z.vals[v];
 				if let Some(s) = &v.str {
 					aval.push(BString::from(s.as_slice()));
@@ -2170,10 +2277,11 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						aval.push(BString::from(arg.as_slice()));
 					}
 				}
-			}
+			});
 			setaparam(ctx, &mut failed, &a.name, aval)?;
 		}
-	}
+		Ok(())
+	})?;
 	if let Some(assoc) = &assoc {
 		let num = z.descs.iter().filter(|d| !d.vals.is_empty()).count();
 		if !keep || num > 0 {
@@ -2190,22 +2298,22 @@ pub fn zparseopts(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 					}
 				}
 			}
-			for d in z.descs.iter().rev() {
+			z.descs.iter().rev().for_each(|d| {
 				if d.vals.is_empty() {
-					continue;
+					return;
 				}
 				let mut key = b"-".to_vec();
 				key.extend_from_slice(&d.name);
 				aval.push(key.into());
 				// zsh joins the arguments without separators.
 				let mut val = Vec::new();
-				for &v in &d.vals {
+				IntoIterator::into_iter(&d.vals).for_each(|&v| {
 					if let Some(arg) = &z.vals[v].arg {
 						val.extend_from_slice(arg);
 					}
-				}
+				});
 				aval.push(val.into());
-			}
+			});
 			px(ctx, &mut failed, |ex| params::sethparam(ex, assoc, &aval))?;
 		}
 	}

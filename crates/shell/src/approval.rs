@@ -111,29 +111,37 @@ fn has_newline_outside_span(src: &str, span: Span) -> bool {
 fn detect_comment(program: &Program, src: &str) -> bool {
 	let bytes = src.as_bytes();
 	let mut cursor = 0usize;
-	for cc in &program.commands {
-		let lo = (cc.span.lo as usize).min(bytes.len());
-		let hi = (cc.span.hi as usize).min(bytes.len());
-		if slice_has_comment(bytes, cursor, lo) {
-			return true;
-		}
-		if cc.list().items().len() == 1
-			&& let Some(item) = cc.list().items().first()
-		{
-			let mut prev_hi = lo;
-			for pipe in item.and_or().pipelines() {
-				let p_lo = (pipe.span().lo as usize).min(bytes.len());
-				let p_hi = (pipe.span().hi as usize).min(bytes.len());
-				if slice_has_comment(bytes, prev_hi, p_lo) {
-					return true;
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&program.commands)
+		.try_for_each(|cc| {
+			let lo = (cc.span.lo as usize).min(bytes.len());
+			let hi = (cc.span.hi as usize).min(bytes.len());
+			if slice_has_comment(bytes, cursor, lo) {
+				return std::ops::ControlFlow::Break(true);
+			}
+			if cc.list().items().len() == 1
+				&& let Some(item) = cc.list().items().first()
+			{
+				let mut prev_hi = lo;
+				if let std::ops::ControlFlow::Break(value) =
+					IntoIterator::into_iter(item.and_or().pipelines()).try_for_each(|pipe| {
+						let p_lo = (pipe.span().lo as usize).min(bytes.len());
+						let p_hi = (pipe.span().hi as usize).min(bytes.len());
+						if slice_has_comment(bytes, prev_hi, p_lo) {
+							return std::ops::ControlFlow::Break(true);
+						}
+						prev_hi = prev_hi.max(p_hi);
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return std::ops::ControlFlow::Break(value);
 				}
-				prev_hi = prev_hi.max(p_hi);
+				if slice_has_comment(bytes, prev_hi, hi) {
+					return std::ops::ControlFlow::Break(true);
+				}
 			}
-			if slice_has_comment(bytes, prev_hi, hi) {
-				return true;
-			}
-		}
-		cursor = cursor.max(hi);
+			cursor = cursor.max(hi);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	slice_has_comment(bytes, cursor, bytes.len())
 }
@@ -210,14 +218,14 @@ impl WordDecoder {
 	}
 
 	fn decode_parts(&mut self, parts: Seq<'_, WordPart<'_>>, in_dquote: bool) {
-		for (part_idx, part) in parts.iter().enumerate() {
+		let _ = parts.iter().enumerate().try_for_each(|(part_idx, part)| {
 			if self.has_nul {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			match part.get() {
 				Part::Lit(bytes) => {
 					if !in_dquote {
-						for (idx, &b) in bytes.iter().enumerate() {
+						bytes.iter().enumerate().for_each(|(idx, &b)| {
 							if b == b'\r' {
 								self.has_unquoted_cr = true;
 							}
@@ -226,7 +234,7 @@ impl WordDecoder {
 								self.strictly_literal = false;
 							}
 							self.push_unquoted_brace(b, bytes.get(idx + 1).copied());
-						}
+						});
 						if (part_idx == 0 && bytes.starts_with(b"~"))
 							|| (self.is_assign_rhs && bytes.contains(&b'~'))
 						{
@@ -255,7 +263,8 @@ impl WordDecoder {
 					self.strictly_literal = false;
 				},
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	fn append_dollar_quote(&mut self, decoded: &[u8]) {
@@ -278,7 +287,10 @@ impl WordDecoder {
 		let mut in_dquote = false;
 		let mut prev_bnull = false;
 
-		while i < bytes.len() {
+		let _ = omp_continuum::unfold(|| {
+			if i >= bytes.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let c = bytes[i];
 			if c == tok::META {
 				if i + 1 < bytes.len() {
@@ -292,18 +304,18 @@ impl WordDecoder {
 					i += 1;
 				}
 				prev_bnull = false;
-				continue;
+				return None;
 			}
 			if c == tok::STRING && bytes.get(i + 1) == Some(&tok::SNULL) {
 				let (text, consumed) = decode_zsh_dollar_quote(&bytes[i + 2..]);
 				let decoded = tok::unmetafy(&text);
 				self.append_dollar_quote(&decoded);
 				if self.has_nul {
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				i += 2 + consumed;
 				prev_bnull = false;
-				continue;
+				return None;
 			}
 
 			match c {
@@ -313,7 +325,7 @@ impl WordDecoder {
 				tok::BNULL => {
 					prev_bnull = true;
 					i += 1;
-					continue;
+					return None;
 				},
 				tok::NULARG => {},
 				tok::STRING
@@ -330,13 +342,13 @@ impl WordDecoder {
 				| tok::MARKER => {
 					self.expansion_free = false;
 					self.strictly_literal = false;
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				},
 				tok::EQUALS => {
 					if (i == 0 && bytes.len() > 1) || bytes.get(i + 1) == Some(&tok::INPAR) {
 						self.expansion_free = false;
 						self.strictly_literal = false;
-						return;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					self.out.push(b'=');
 				},
@@ -387,7 +399,8 @@ impl WordDecoder {
 			}
 			prev_bnull = false;
 			i += 1;
-		}
+			None
+		});
 	}
 }
 
@@ -400,13 +413,13 @@ fn partition_simple_args<'t>(simple: Simple<'t>) -> (Vec<Assign<'t>>, Vec<Simple
 	let first_word_lo = simple.words().first().map(|w| w.span().lo);
 	let mut leading = Vec::new();
 	let mut post = Vec::new();
-	for assign in simple.assigns() {
+	IntoIterator::into_iter(simple.assigns()).for_each(|assign| {
 		if first_word_lo.is_none_or(|lo| assign.span().lo < lo) {
 			leading.push(assign);
 		} else {
 			post.push(assign);
 		}
-	}
+	});
 	if post.is_empty() {
 		let args = simple.words().iter().map(SimpleArg::Word).collect();
 		return (leading, args);
@@ -463,7 +476,7 @@ fn analyze_simple_parts(
 	let mut assign_names = Vec::with_capacity(leading.len());
 	let mut assigns_expansion_free = true;
 	let mut assigns_strictly_literal = true;
-	for assign in leading {
+	IntoIterator::into_iter(leading).for_each(|assign| {
 		assign_names.push(String::from_utf8_lossy(assign.name()).into_owned());
 		let d = decode_assign_word(assign, src);
 		if !d.expansion_free || d.has_unquoted_cr {
@@ -472,14 +485,14 @@ fn analyze_simple_parts(
 		if !d.expansion_free || d.has_unquoted_cr || !d.strictly_literal {
 			assigns_strictly_literal = false;
 		}
-	}
+	});
 
 	let mut argv = Vec::with_capacity(ordered.len());
 	let mut glob_word_indices = Vec::new();
 	let mut words_expansion_free = true;
 	let mut words_strictly_literal = true;
 
-	for (idx, item) in ordered.into_iter().enumerate() {
+	ordered.into_iter().enumerate().for_each(|(idx, item)| {
 		let d = match item {
 			SimpleArg::Word(word) => WordDecoder::decode(word, src, false),
 			SimpleArg::Assign(assign) => decode_assign_word(assign, src),
@@ -499,7 +512,7 @@ fn analyze_simple_parts(
 			}
 		}
 		argv.push(d.text);
-	}
+	});
 
 	let expansion_free = words_expansion_free && assigns_expansion_free;
 	let strictly_literal = expansion_free
@@ -548,9 +561,9 @@ fn analyze_and_clause(
 ) -> ApprovalAndClause {
 	let text: String = span_text(src, pipeline.span()).trim().into();
 	let mut clause_collector = SegmentCollector::new(features);
-	for cmd in pipeline.stages() {
+	IntoIterator::into_iter(pipeline.stages()).for_each(|cmd| {
 		clause_collector.collect_command(cmd, src, 0);
-	}
+	});
 	if clause_collector.incomplete {
 		*incomplete = true;
 	}
@@ -591,14 +604,14 @@ fn analyze_and_clause(
 
 	let mut stage_commands = Vec::new();
 	if !pipeline.bang() && pipeline.time().is_none() {
-		for stage in pipeline.stages() {
+		let _ = IntoIterator::into_iter(pipeline.stages()).try_for_each(|stage| {
 			let CommandKind::Simple(s) = stage.kind() else {
 				stage_commands.clear();
-				break;
+				return std::ops::ControlFlow::Break(());
 			};
 			if s.words().is_empty() || s.typeset() {
 				stage_commands.clear();
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let parsed = analyze_simple_parts(stage.span(), s, src);
 			let redirs_safe = stage.redirs().iter().all(|redir| {
@@ -613,10 +626,11 @@ fn analyze_and_clause(
 			});
 			if !parsed.expansion_free || !redirs_safe {
 				stage_commands.clear();
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			stage_commands.push(parsed.argv);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	ApprovalAndClause {
@@ -640,23 +654,23 @@ impl SegmentCollector {
 	}
 
 	fn collect_program(&mut self, program: &Program, src: &str, depth: usize) {
-		for cc in &program.commands {
+		IntoIterator::into_iter(&program.commands).for_each(|cc| {
 			self.collect_list(cc.list(), src, depth);
-		}
+		});
 	}
 
 	fn collect_list(&mut self, list: List<'_>, src: &str, depth: usize) {
-		for item in list.items() {
+		IntoIterator::into_iter(list.items()).for_each(|item| {
 			self.collect_item(item, src, depth);
-		}
+		});
 	}
 
 	fn collect_item(&mut self, item: ListItem<'_>, src: &str, depth: usize) {
-		for pipeline in item.and_or().pipelines() {
-			for cmd in pipeline.stages() {
+		IntoIterator::into_iter(item.and_or().pipelines()).for_each(|pipeline| {
+			IntoIterator::into_iter(pipeline.stages()).for_each(|cmd| {
 				self.collect_command(cmd, src, depth);
-			}
-		}
+			});
+		});
 	}
 
 	fn collect_command(&mut self, cmd: Command<'_>, src: &str, depth: usize) {
@@ -665,7 +679,7 @@ impl SegmentCollector {
 				let (leading, ordered) = partition_simple_args(simple);
 				let mut raw_assigns = Vec::new();
 				let mut decoded_assigns = Vec::new();
-				for assign in leading {
+				IntoIterator::into_iter(leading).for_each(|assign| {
 					let raw = span_text(src, assign.span()).trim();
 					if !raw.is_empty() {
 						raw_assigns.push(String::from(raw));
@@ -675,26 +689,24 @@ impl SegmentCollector {
 						decoded_assigns.push(d.text);
 					}
 					self.collect_assign_nested(assign, src, depth);
-				}
+				});
 				let mut word_tokens = Vec::new();
-				for item in ordered {
-					match item {
-						SimpleArg::Word(word) => {
-							let d = WordDecoder::decode(word, src, false);
-							if !d.text.is_empty() {
-								word_tokens.push(d.text);
-							}
-							self.collect_word_nested(word, src, depth);
-						},
-						SimpleArg::Assign(assign) => {
-							let d = decode_assign_word(assign, src);
-							if !d.text.is_empty() {
-								word_tokens.push(d.text);
-							}
-							self.collect_assign_nested(assign, src, depth);
-						},
-					}
-				}
+				IntoIterator::into_iter(ordered).for_each(|item| match item {
+					SimpleArg::Word(word) => {
+						let d = WordDecoder::decode(word, src, false);
+						if !d.text.is_empty() {
+							word_tokens.push(d.text);
+						}
+						self.collect_word_nested(word, src, depth);
+					},
+					SimpleArg::Assign(assign) => {
+						let d = decode_assign_word(assign, src);
+						if !d.text.is_empty() {
+							word_tokens.push(d.text);
+						}
+						self.collect_assign_nested(assign, src, depth);
+					},
+				});
 				if !cmd.redirs().is_empty() {
 					let raw_cmd = span_text(src, cmd.span()).trim();
 					if !raw_cmd.is_empty() {
@@ -731,10 +743,10 @@ impl SegmentCollector {
 				self.collect_list(list, src, depth);
 			},
 			CommandKind::If(if_cmd) => {
-				for arm in if_cmd.arms() {
+				IntoIterator::into_iter(if_cmd.arms()).for_each(|arm| {
 					self.collect_list(arm.cond, src, depth);
 					self.collect_list(arm.body, src, depth);
-				}
+				});
 				if let Some(else_body) = if_cmd.else_body() {
 					self.collect_list(else_body, src, depth);
 				}
@@ -745,34 +757,35 @@ impl SegmentCollector {
 			},
 			CommandKind::For(for_cmd) => {
 				if let Some(words) = for_cmd.words() {
-					for word in words {
+					IntoIterator::into_iter(words).for_each(|word| {
 						self.collect_word_nested(word, src, depth);
-					}
+					});
 				}
 				self.collect_list(for_cmd.body(), src, depth);
 			},
 			CommandKind::ArithFor(arith_for) => {
-				for expr in [arith_for.init(), arith_for.cond(), arith_for.step()] {
-					self.collect_arith_bytes(expr.src(), depth);
-				}
+				IntoIterator::into_iter([arith_for.init(), arith_for.cond(), arith_for.step()])
+					.for_each(|expr| {
+						self.collect_arith_bytes(expr.src(), depth);
+					});
 				self.collect_list(arith_for.body(), src, depth);
 			},
 			CommandKind::Select(sel) => {
 				if let Some(words) = sel.words() {
-					for word in words {
+					IntoIterator::into_iter(words).for_each(|word| {
 						self.collect_word_nested(word, src, depth);
-					}
+					});
 				}
 				self.collect_list(sel.body(), src, depth);
 			},
 			CommandKind::Case(case_cmd) => {
 				self.collect_word_nested(case_cmd.word(), src, depth);
-				for arm in case_cmd.arms() {
-					for pat in arm.patterns() {
+				IntoIterator::into_iter(case_cmd.arms()).for_each(|arm| {
+					IntoIterator::into_iter(arm.patterns()).for_each(|pat| {
 						self.collect_word_nested(pat, src, depth);
-					}
+					});
 					self.collect_list(arm.body(), src, depth);
-				}
+				});
 			},
 			CommandKind::FuncDef(func) => self.collect_command(func.body(), src, depth),
 			CommandKind::Coproc(coproc) => self.collect_command(coproc.body(), src, depth),
@@ -785,18 +798,18 @@ impl SegmentCollector {
 				self.collect_list(try_cmd.always(), src, depth);
 			},
 			CommandKind::AnonFunc(anon) => {
-				for arg in anon.args() {
+				IntoIterator::into_iter(anon.args()).for_each(|arg| {
 					self.collect_word_nested(arg, src, depth);
-				}
+				});
 				self.collect_command(anon.body(), src, depth);
 			},
 			CommandKind::Cond(cond) => self.collect_cond_nested(cond, src, depth),
 			CommandKind::Arith(arith) => self.collect_arith_bytes(arith.src(), depth),
 		}
 
-		for redir in cmd.redirs() {
+		IntoIterator::into_iter(cmd.redirs()).for_each(|redir| {
 			self.collect_redir_nested(redir, src, depth);
-		}
+		});
 	}
 
 	fn collect_arith_bytes(&mut self, bytes: &[u8], depth: usize) {
@@ -829,12 +842,12 @@ impl SegmentCollector {
 		match assign.value() {
 			AssignValue::Scalar(word) => self.collect_word_nested(word, src, depth),
 			AssignValue::Array(elems) => {
-				for elem in elems {
+				IntoIterator::into_iter(elems).for_each(|elem| {
 					if let Some(key) = elem.key() {
 						self.collect_word_nested(key, src, depth);
 					}
 					self.collect_word_nested(elem.value(), src, depth);
-				}
+				});
 			},
 		}
 	}
@@ -885,35 +898,33 @@ impl SegmentCollector {
 		src: &str,
 		depth: usize,
 	) {
-		for part in parts {
-			match part.get() {
-				Part::DQuote(inner) | Part::Locale(inner) => {
-					self.collect_parts_nested(inner, word_span, src, depth);
-				},
-				Part::Comsub(comsub) => self.collect_list(comsub.body(), src, depth),
-				Part::ProcSub(proc_sub) => self.collect_list(proc_sub.body(), src, depth),
-				Part::Param(param) => self.collect_param_nested(param, src, depth),
-				Part::Compound(elems) => {
-					for elem in elems {
-						if let Some(key) = elem.key() {
-							self.collect_word_nested(key, src, depth);
-						}
-						self.collect_word_nested(elem.value(), src, depth);
+		IntoIterator::into_iter(parts).for_each(|part| match part.get() {
+			Part::DQuote(inner) | Part::Locale(inner) => {
+				self.collect_parts_nested(inner, word_span, src, depth);
+			},
+			Part::Comsub(comsub) => self.collect_list(comsub.body(), src, depth),
+			Part::ProcSub(proc_sub) => self.collect_list(proc_sub.body(), src, depth),
+			Part::Param(param) => self.collect_param_nested(param, src, depth),
+			Part::Compound(elems) => {
+				IntoIterator::into_iter(elems).for_each(|elem| {
+					if let Some(key) = elem.key() {
+						self.collect_word_nested(key, src, depth);
 					}
-				},
-				Part::Arith(arith) => self.collect_arith_bytes(arith.src(), depth),
-				Part::Zsh(bytes) if zsh_has_nested_sub(bytes) => {
-					self.collect_nested_subs(span_text(src, word_span), depth + 1, false);
-				},
-				_ => {},
-			}
-		}
+					self.collect_word_nested(elem.value(), src, depth);
+				});
+			},
+			Part::Arith(arith) => self.collect_arith_bytes(arith.src(), depth),
+			Part::Zsh(bytes) if zsh_has_nested_sub(bytes) => {
+				self.collect_nested_subs(span_text(src, word_span), depth + 1, false);
+			},
+			_ => {},
+		});
 	}
 
 	fn collect_param_nested(&mut self, param: Param<'_>, src: &str, depth: usize) {
-		for (_, word) in param.words().into_iter().flatten() {
+		IntoIterator::into_iter(param.words().into_iter().flatten()).for_each(|(_, word)| {
 			self.collect_word_nested(word, src, depth);
-		}
+		});
 		if let ParamOp::Substr { offset, len } = param.op() {
 			self.collect_arith_bytes(offset.src(), depth);
 			if let Some(len) = len {
@@ -931,24 +942,31 @@ impl SegmentCollector {
 		let mut i = 0usize;
 		let mut quotes = QuoteState::new(in_heredoc);
 
-		while i < bytes.len() {
+		let _ = omp_continuum::unfold(|| {
+			if i >= bytes.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if quotes.advance(bytes, &mut i) {
-				continue;
+				return None;
 			}
 			let b = bytes[i];
 			if b == b'`' {
 				let start = i + 1;
 				let mut j = start;
-				while j < bytes.len() {
+				omp_continuum::unfold(|| {
+					if j >= bytes.len() {
+						return Some(());
+					}
 					if bytes[j] == b'\\' && j + 1 < bytes.len() {
 						j += 2;
-						continue;
+						return None;
 					}
 					if bytes[j] == b'`' {
-						break;
+						return Some(());
 					}
 					j += 1;
-				}
+					None
+				});
 				if j < bytes.len() {
 					let unescaped = unescape_backtick(&bytes[start..j], quotes.in_dquote);
 					if let Ok(inner) = core::str::from_utf8(&unescaped) {
@@ -957,10 +975,10 @@ impl SegmentCollector {
 						self.incomplete = true;
 					}
 					i = j + 1;
-					continue;
+					return None;
 				}
 				self.incomplete = true;
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			let is_paren_sub = bytes.get(i + 1) == Some(&b'(')
 				&& (b == b'$' || (!in_heredoc && !quotes.in_dquote && matches!(b, b'<' | b'>' | b'=')));
@@ -968,7 +986,7 @@ impl SegmentCollector {
 				let start = i + 2;
 				let Some(mut end) = find_matching_delim(bytes, start, b'(', b')') else {
 					self.incomplete = true;
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				};
 				if b == b'$'
 					&& bytes.get(start) == Some(&b'(')
@@ -980,27 +998,28 @@ impl SegmentCollector {
 						self.collect_nested_subs(inner_arith, depth + 1, false);
 					}
 					i = end + 1;
-					continue;
+					return None;
 				}
 				let mut parsed = false;
-				for _ in 0..8 {
+				let _ = (0..8).try_for_each(|_| {
 					if let Ok(inner) = core::str::from_utf8(&bytes[start..end])
 						&& let Ok(sub_prog) = parse_all(inner.as_bytes(), self.features)
 					{
 						self.collect_program(&sub_prog, inner, depth);
 						parsed = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					let Some(next_end) = find_matching_delim(bytes, end + 1, b'(', b')') else {
-						break;
+						return std::ops::ControlFlow::Break(());
 					};
 					end = next_end;
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				if !parsed {
 					self.record_unparsed(&bytes[start..end]);
 				}
 				i = end + 1;
-				continue;
+				return None;
 			}
 			if b == b'$'
 				&& bytes.get(i + 1) == Some(&b'{')
@@ -1012,13 +1031,14 @@ impl SegmentCollector {
 						self.parse_nested_sub(inner, depth);
 					}
 					i = end + 1;
-					continue;
+					return None;
 				}
 				self.incomplete = true;
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			i += 1;
-		}
+			None
+		});
 	}
 
 	fn parse_nested_sub(&mut self, inner: &str, depth: usize) {
@@ -1043,18 +1063,22 @@ impl SegmentCollector {
 fn unescape_backtick(bytes: &[u8], in_dquote: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut i = 0usize;
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(());
+		}
 		if bytes[i] == b'\\'
 			&& let Some(&next) = bytes.get(i + 1)
 			&& (matches!(next, b'$' | b'`' | b'\\') || (in_dquote && next == b'"'))
 		{
 			out.push(next);
 			i += 2;
-			continue;
+			return None;
 		}
 		out.push(bytes[i]);
 		i += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -1117,15 +1141,18 @@ impl QuoteState {
 	}
 }
 
-const fn zsh_has_nested_sub(bytes: &[u8]) -> bool {
-	let mut i = 0usize;
-	while i < bytes.len() {
-		let c = bytes[i];
-		if c == tok::META {
-			i += 2;
-			continue;
+fn zsh_has_nested_sub(bytes: &[u8]) -> bool {
+	// The byte after `META` is data.
+	let mut skip = false;
+	bytes.iter().any(|&c| {
+		if std::mem::take(&mut skip) {
+			return false;
 		}
-		if matches!(
+		if c == tok::META {
+			skip = true;
+			return false;
+		}
+		matches!(
 			c,
 			tok::STRING
 				| tok::QSTRING
@@ -1134,20 +1161,19 @@ const fn zsh_has_nested_sub(bytes: &[u8]) -> bool {
 				| tok::INANG
 				| tok::OUTANGPROC
 				| tok::EQUALS
-		) {
-			return true;
-		}
-		i += 1;
-	}
-	false
+		)
+	})
 }
 
-const fn find_matching_delim(bytes: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
+fn find_matching_delim(bytes: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
 	let mut depth = 1usize;
 	let mut quotes = QuoteState::new(false);
-	while i < bytes.len() {
+	omp_continuum::unfold(|| {
+		if i >= bytes.len() {
+			return Some(None);
+		}
 		if quotes.advance(bytes, &mut i) {
-			continue;
+			return None;
 		}
 		if !quotes.in_dquote {
 			if bytes[i] == open {
@@ -1155,13 +1181,13 @@ const fn find_matching_delim(bytes: &[u8], mut i: usize, open: u8, close: u8) ->
 			} else if bytes[i] == close {
 				depth -= 1;
 				if depth == 0 {
-					return Some(i);
+					return Some(Some(i));
 				}
 			}
 		}
 		i += 1;
-	}
-	None
+		None
+	})
 }
 
 #[must_use]

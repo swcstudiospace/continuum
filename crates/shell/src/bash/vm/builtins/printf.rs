@@ -37,18 +37,22 @@ const TIMELEN_MAX: usize = 128;
 pub fn printf(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut i = 0;
 	let mut vname: Option<&[u8]> = None;
-	while let Some(a) = args.get(i) {
+	// `Break(None)` ends the options, `Break(Some(_))` fails the builtin.
+	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		let Some(a) = args.get(i) else {
+			return Ok(std::ops::ControlFlow::Break(None));
+		};
 		if a.as_slice() == b"--" {
 			i += 1;
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if a.len() < 2 || a[0] != b'-' {
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if a[1] != b'v' {
 			ctx.usage(format!("-{}: invalid option", char::from(a[1])));
 			ctx.out_fd(2, USAGE);
-			return done(2);
+			return done(2).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 		}
 		i += 1;
 		// The name's argv index (counting argv[0]) when it is a word of its
@@ -62,13 +66,17 @@ pub fn printf(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		} else {
 			ctx.usage("-v: option requires an argument");
 			ctx.out_fd(2, USAGE);
-			return done(2);
+			return done(2).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 		};
 		if !super::vars::assignable_name(ctx, name, at)? {
 			ctx.err(Diag::InvalidIdent { name: name.into() });
-			return done(2);
+			return done(2).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 		}
 		vname = Some(name);
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let Some(outcome) = stopped {
+		return Ok(outcome);
 	}
 	let Some((format, rest)) = args[i..].split_first() else {
 		ctx.out_fd(2, USAGE);
@@ -94,15 +102,17 @@ pub fn printf(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		cs,
 		point,
 	};
-	let status = loop {
+	let status = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, Need> {
 		f.pass_start = f.out.len();
 		if let Err(st) = f.pass(format)? {
-			break st;
+			return Ok(std::ops::ControlFlow::Break(st));
 		}
-		if f.next == 0 || f.next >= rest.len() {
-			break i32::from(f.conv_err);
-		}
-	};
+		Ok(if f.next == 0 || f.next >= rest.len() {
+			std::ops::ControlFlow::Break(i32::from(f.conv_err))
+		} else {
+			std::ops::ControlFlow::Continue(())
+		})
+	})?;
 	let Fmt { ctx, out, flushed, .. } = f;
 	if let Some(name) = vname {
 		let ok = bind(ctx, name, AssignValue::Scalar(out.into()));
@@ -181,107 +191,125 @@ impl<'x> Fmt<'x, '_, '_> {
 	/// One pass over the format; `Ok(Err(status))` stops `printf`.
 	fn pass(&mut self, fmt: &[u8]) -> Result<Step, Need> {
 		let mut i = 0;
-		while i < fmt.len() {
-			let c = fmt[i];
-			if c == b'\\' {
-				let (used, _, err) = tescape(&fmt[i + 1..], false, self.cs, &mut self.out);
-				self.escape_error(err);
-				i += 1 + used;
-				continue;
-			}
-			if c != b'%' {
-				self.out.push(c);
-				i += 1;
-				continue;
-			}
-			let start = i;
-			i += 1;
-			if fmt.get(i) == Some(&b'%') {
-				self.out.push(b'%');
-				i += 1;
-				continue;
-			}
-			let mut flags = Flags::default();
-			while let Some(&flag) = fmt.get(i) {
-				match flag {
-					b'#' => flags.alt = true,
-					b'-' => flags.left = true,
-					b'+' => flags.plus = true,
-					b' ' => flags.space = true,
-					b'0' => flags.zero = true,
-					b'\'' => {},
-					_ => break,
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Need> {
+				if i >= fmt.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-				i += 1;
-			}
-			let width = if fmt.get(i) == Some(&b'*') {
-				i += 1;
-				Width::Star(self.getint(0))
-			} else {
-				let len = digits_at(&fmt[i..]);
-				i += len;
-				if len == 0 {
-					Width::None
-				} else {
-					Width::Lit(&fmt[i - len..i])
+				let c = fmt[i];
+				if c == b'\\' {
+					let (used, _, err) = tescape(&fmt[i + 1..], false, self.cs, &mut self.out);
+					self.escape_error(err);
+					i += 1 + used;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-			};
-			let mut prec = Prec::None;
-			if fmt.get(i) == Some(&b'.') {
-				i += 1;
-				if fmt.get(i) == Some(&b'*') {
+				if c != b'%' {
+					self.out.push(c);
 					i += 1;
-					prec = Prec::Star(self.getint(-1));
-				} else {
-					let neg = fmt.get(i) == Some(&b'-');
-					if neg {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let start = i;
+				i += 1;
+				if fmt.get(i) == Some(&b'%') {
+					self.out.push(b'%');
+					i += 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut flags = Flags::default();
+				omp_continuum::unfold(|| match fmt.get(i) {
+					Some(&flag) => {
+						match flag {
+							b'#' => flags.alt = true,
+							b'-' => flags.left = true,
+							b'+' => flags.plus = true,
+							b' ' => flags.space = true,
+							b'0' => flags.zero = true,
+							b'\'' => {},
+							_ => return Some(()),
+						}
 						i += 1;
-					}
+						None
+					},
+					_ => Some(()),
+				});
+				let width = if fmt.get(i) == Some(&b'*') {
+					i += 1;
+					Width::Star(self.getint(0))
+				} else {
 					let len = digits_at(&fmt[i..]);
 					i += len;
-					prec = if neg && len > 0 {
-						Prec::Neg
+					if len == 0 {
+						Width::None
 					} else {
-						Prec::Lit(&fmt[i - len..i])
-					};
-				}
-			}
-			let mut long = false;
-			while let Some(&modifier) = fmt.get(i) {
-				if !b"hjlLtz".contains(&modifier) {
-					break;
-				}
-				long |= modifier == b'l';
-				i += 1;
-			}
-			let Some(&conv) = fmt.get(i) else {
-				self.usage(format!("`{}': missing format character", fmt[start..].as_bstr()));
-				return Ok(Err(1));
-			};
-			i += 1;
-			let spec = Spec { flags, width, prec };
-			if conv == b'(' {
-				match time_format(&fmt[i..]) {
-					Ok((tfmt, used)) => {
-						i += used;
-						if let Err(st) = self.time(tfmt, &spec)? {
-							return Ok(Err(st));
+						Width::Lit(&fmt[i - len..i])
+					}
+				};
+				let mut prec = Prec::None;
+				if fmt.get(i) == Some(&b'.') {
+					i += 1;
+					if fmt.get(i) == Some(&b'*') {
+						i += 1;
+						prec = Prec::Star(self.getint(-1));
+					} else {
+						let neg = fmt.get(i) == Some(&b'-');
+						if neg {
+							i += 1;
 						}
-					},
-					Err(bad) => {
-						self.usage(format!(
-							"warning: `{}': invalid time format specification",
-							char::from(bad)
-						));
-						self.out.push(b'%');
-						i = start + 1;
-					},
+						let len = digits_at(&fmt[i..]);
+						i += len;
+						prec = if neg && len > 0 {
+							Prec::Neg
+						} else {
+							Prec::Lit(&fmt[i - len..i])
+						};
+					}
 				}
-				continue;
-			}
-			if let Err(st) = self.convert(conv, long, &spec) {
-				return Ok(Err(st));
-			}
+				let mut long = false;
+				omp_continuum::unfold(|| match fmt.get(i) {
+					Some(&modifier) => {
+						if !b"hjlLtz".contains(&modifier) {
+							return Some(());
+						}
+						long |= modifier == b'l';
+						i += 1;
+						None
+					},
+					_ => Some(()),
+				});
+				let Some(&conv) = fmt.get(i) else {
+					self.usage(format!("`{}': missing format character", fmt[start..].as_bstr()));
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(1)))));
+				};
+				i += 1;
+				let spec = Spec { flags, width, prec };
+				if conv == b'(' {
+					match time_format(&fmt[i..]) {
+						Ok((tfmt, used)) => {
+							i += used;
+							if let Err(st) = self.time(tfmt, &spec)? {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+									Err(st),
+								))));
+							}
+						},
+						Err(bad) => {
+							self.usage(format!(
+								"warning: `{}': invalid time format specification",
+								char::from(bad)
+							));
+							self.out.push(b'%');
+							i = start + 1;
+						},
+					}
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				if let Err(st) = self.convert(conv, long, &spec) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(st)))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(Ok(()))
 	}
@@ -535,22 +563,28 @@ impl<'x> Fmt<'x, '_, '_> {
 	/// `%b` argument expansion; `true` when `\c` ended it.
 	fn bexpand(&mut self, s: &[u8], out: &mut Vec<u8>) -> bool {
 		let mut i = 0;
-		while i < s.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i >= s.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if i + 1 == s.len() {
 				out.push(s[i]);
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if s[i] != b'\\' {
 				out.push(s[i]);
 				i += 1;
-				continue;
+				return None;
 			}
 			let (used, sawc, err) = tescape(&s[i + 1..], true, self.cs, out);
 			self.escape_error(err);
 			if sawc {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			i += 1 + used;
+			None
+		}) {
+			return value;
 		}
 		false
 	}
@@ -572,10 +606,14 @@ impl<'x> Fmt<'x, '_, '_> {
 		let prec = self.str_prec(spec);
 		let mut end = 0;
 		let mut count = 0;
-		while end < s.len() && prec.is_none_or(|p| count < p) {
+		omp_continuum::unfold(|| {
+			if !(end < s.len() && prec.is_none_or(|p| count < p)) {
+				return Some(());
+			}
 			end += first_char(&s[end..]).len();
 			count += 1;
-		}
+			None
+		});
 		let fill = w.saturating_sub(count);
 		if !left {
 			self.out.resize(self.out.len() + fill, b' ');
@@ -775,9 +813,10 @@ fn digits_at(s: &[u8]) -> usize {
 /// Literal decimal digits as a width or precision; `None` above `INT_MAX`.
 fn decimal(d: &[u8]) -> Option<usize> {
 	let mut v: usize = 0;
-	for &c in d {
+	IntoIterator::into_iter(d).try_for_each(|&c| -> Option<()> {
 		v = v.checked_mul(10)?.checked_add(usize::from(c - b'0'))?;
-	}
+		Some(())
+	})?;
 	(v <= INT_MAX).then_some(v)
 }
 
@@ -829,20 +868,23 @@ fn first_char(s: &[u8]) -> &[u8] {
 /// (the one after the `)`, NUL at the end).
 fn time_format(s: &[u8]) -> Result<(&[u8], usize), u8> {
 	let mut depth = 1;
-	for (i, &c) in s.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = s.iter().enumerate().try_for_each(|(i, &c)| {
 		match c {
 			b'(' => depth += 1,
 			b')' => {
 				depth -= 1;
 				if depth == 0 {
-					return match s.get(i + 1) {
+					return std::ops::ControlFlow::Break(match s.get(i + 1) {
 						Some(b'T') => Ok((&s[..i], i + 2)),
 						other => Err(other.copied().unwrap_or(0)),
-					};
+					});
 				}
 			},
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Err(0)
 }
@@ -884,11 +926,15 @@ fn tescape(
 		b'0'..=b'7' => {
 			let mut value = u32::from(first - b'0');
 			let mut more = 2 + usize::from(value == 0 && for_b);
-			while more > 0 && matches!(text.get(used), Some(b'0'..=b'7')) {
+			omp_continuum::unfold(|| {
+				if !(more > 0 && matches!(text.get(used), Some(b'0'..=b'7'))) {
+					return Some(());
+				}
 				value = value * 8 + u32::from(text[used] - b'0');
 				used += 1;
 				more -= 1;
-			}
+				None
+			});
 			out.push((value & 0xff) as u8);
 		},
 		b'x' => {
@@ -924,13 +970,14 @@ fn tescape(
 fn hex(s: &[u8], max: usize) -> (u32, usize) {
 	let mut v = 0u32;
 	let mut n = 0;
-	for &c in s.iter().take(max) {
+	let _ = s.iter().take(max).try_for_each(|&c| {
 		let Some(d) = char::from(c).to_digit(16) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		v = v.wrapping_mul(16).wrapping_add(d);
 		n += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	(v, n)
 }
 
@@ -954,13 +1001,16 @@ fn quote(s: &[u8], alt: bool, utf8: bool) -> Vec<u8> {
 fn backslash_quote(s: &[u8], utf8: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() * 2);
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		if c >= 0x80 && utf8 {
 			let ch = first_char(&s[i..]);
 			out.extend_from_slice(ch);
 			i += ch.len();
-			continue;
+			return None;
 		}
 		let special = matches!(
 			c,
@@ -995,7 +1045,8 @@ fn backslash_quote(s: &[u8], utf8: bool) -> Vec<u8> {
 		}
 		out.push(c);
 		i += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -1043,9 +1094,13 @@ const fn c_space(c: u8) -> bool {
 /// optional white space and sign.
 fn strtonum(s: &[u8]) -> Num {
 	let mut i = 0;
-	while i < s.len() && c_space(s[i]) {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && c_space(s[i])) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let mut neg = false;
 	if let Some(&c @ (b'+' | b'-')) = s.get(i) {
 		neg = c == b'-';
@@ -1063,12 +1118,16 @@ fn strtonum(s: &[u8]) -> Num {
 	};
 	let mut j = start;
 	let mut mag: u128 = 0;
-	while let Some(d) = s.get(j).and_then(|&c| char::from(c).to_digit(radix)) {
-		mag = mag
-			.saturating_mul(u128::from(radix))
-			.saturating_add(u128::from(d));
-		j += 1;
-	}
+	omp_continuum::unfold(|| match s.get(j).and_then(|&c| char::from(c).to_digit(radix)) {
+		Some(d) => {
+			mag = mag
+				.saturating_mul(u128::from(radix))
+				.saturating_add(u128::from(d));
+			j += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if j == start {
 		return Num { neg, mag: 0, end: 0 };
 	}
@@ -1079,9 +1138,13 @@ fn strtonum(s: &[u8]) -> Num {
 /// none) and whether it over- or underflowed (`ERANGE`).
 fn strtod(arg: &[u8]) -> (f64, usize, bool) {
 	let mut at = 0;
-	while at < arg.len() && c_space(arg[at]) {
+	omp_continuum::unfold(|| {
+		if !(at < arg.len() && c_space(arg[at])) {
+			return Some(());
+		}
 		at += 1;
-	}
+		None
+	});
 	let mut neg = false;
 	if let Some(&sign @ (b'+' | b'-')) = arg.get(at) {
 		neg = sign == b'-';
@@ -1157,25 +1220,29 @@ fn hex_float(text: &[u8]) -> (f64, usize) {
 	let mut exp: i64 = 0;
 	let mut at = 0;
 	let mut seen_point = false;
-	while let Some(&byte) = text.get(at) {
-		if byte == b'.' && !seen_point {
-			seen_point = true;
-			at += 1;
-			continue;
-		}
-		let Some(digit) = char::from(byte).to_digit(16) else {
-			break;
-		};
-		if mant >> 60 == 0 {
-			mant = mant * 16 + u64::from(digit);
-			if seen_point {
-				exp -= 4;
+	omp_continuum::unfold(|| match text.get(at) {
+		Some(&byte) => {
+			if byte == b'.' && !seen_point {
+				seen_point = true;
+				at += 1;
+				return None;
 			}
-		} else if !seen_point {
-			exp += 4;
-		}
-		at += 1;
-	}
+			let Some(digit) = char::from(byte).to_digit(16) else {
+				return Some(());
+			};
+			if mant >> 60 == 0 {
+				mant = mant * 16 + u64::from(digit);
+				if seen_point {
+					exp -= 4;
+				}
+			} else if !seen_point {
+				exp += 4;
+			}
+			at += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if matches!(text.get(at), Some(b'p' | b'P')) {
 		let mut exp_at = at + 1;
 		let neg = text.get(exp_at) == Some(&b'-');
@@ -1185,27 +1252,35 @@ fn hex_float(text: &[u8]) -> (f64, usize) {
 		let count = digits_at(&text[exp_at..]);
 		if count > 0 {
 			let mut written: i64 = 0;
-			for &byte in &text[exp_at..exp_at + count] {
+			IntoIterator::into_iter(&text[exp_at..exp_at + count]).for_each(|&byte| {
 				written = written
 					.saturating_mul(10)
 					.saturating_add(i64::from(byte - b'0'));
-			}
+			});
 			exp = exp.saturating_add(if neg { -written } else { written });
 			at = exp_at + count;
 		}
 	}
 	let mut value = mant as f64;
 	let mut left = exp.clamp(-3000, 3000) as i32;
-	while left > 0 {
+	omp_continuum::unfold(|| {
+		if left <= 0 {
+			return Some(());
+		}
 		let step = left.min(1000);
 		value *= 2f64.powi(step);
 		left -= step;
-	}
-	while left < 0 {
+		None
+	});
+	omp_continuum::unfold(|| {
+		if left >= 0 {
+			return Some(());
+		}
 		let step = left.max(-1000);
 		value *= 2f64.powi(step);
 		left -= step;
-	}
+		None
+	});
 	(value, at)
 }
 

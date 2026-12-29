@@ -237,27 +237,27 @@ fn logb(x: f64) -> f64 {
 fn rand48(ex: &mut Expander<'_, '_>, text: &[u8]) -> X<Number> {
 	let arg = text.trim_with(|c| c == ' ' || c == '\t');
 	let mut seed = [0u16; 3];
-	let mut do_init = true;
-	if !arg.is_empty()
+	let do_init = if !arg.is_empty()
 		&& let Some(s) = params::getsparam(ex, arg)?
 		&& s.len() >= 12
 	{
-		do_init = false;
-		'parse: for (i, slot) in seed.iter_mut().enumerate() {
-			for &c in &s[i * 4..i * 4 + 4] {
+		!seed.iter_mut().enumerate().all(|(i, slot)| {
+			s[i * 4..i * 4 + 4].iter().all(|&c| {
 				let Some(d) = char::from(c).to_digit(16) else {
-					do_init = true;
-					break 'parse;
+					return false;
 				};
 				*slot = *slot * 16 + d as u16;
-			}
-		}
-	}
+				true
+			})
+		})
+	} else {
+		true
+	};
 	if do_init {
 		// zsh seeds from `rand()`, the generator behind `$RANDOM`.
-		for slot in &mut seed {
+		IntoIterator::into_iter(&mut seed).for_each(|slot| {
 			*slot = (ex.k.next_random(ex.cx.store) & 0xffff) as u16;
-		}
+		});
 	}
 	let x = u64::from(seed[2]) << 32 | u64::from(seed[1]) << 16 | u64::from(seed[0]);
 	let x = 0x5_deec_e66d_u64.wrapping_mul(x).wrapping_add(0xb) & ((1 << 48) - 1);

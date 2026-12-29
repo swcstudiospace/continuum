@@ -138,19 +138,25 @@ impl Relay {
 
 	/// Forward what can move now; ready once done. Yields after a burst.
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-		for _ in 0..BURST {
+		let burst = (0..BURST).try_for_each(|_| -> std::ops::ControlFlow<Poll<()>> {
 			let pending = if self.decoder.is_some() {
 				self.text.len()
 			} else {
 				self.raw_len
 			};
-			while self.sent < pending {
+			omp_continuum::unfold(|| {
+				if self.sent >= pending {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let bytes = if self.decoder.is_some() {
 					&self.text[..]
 				} else {
 					&self.buf[..self.raw_len]
 				};
-				match std::task::ready!(self.sink.poll_write(cx, &bytes[self.sent..])) {
+				let Poll::Ready(written) = self.sink.poll_write(cx, &bytes[self.sent..]) else {
+					return Some(std::ops::ControlFlow::Break(Poll::Pending));
+				};
+				match written {
 					Ok(n) if n > 0 => self.sent += n,
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 					_ => {
@@ -162,17 +168,23 @@ impl Relay {
 						self.text.clear();
 						self.sent = 0;
 						self.phase = Phase::Done;
-						return Poll::Ready(());
+						return Some(std::ops::ControlFlow::Break(Poll::Ready(())));
 					},
 				}
-			}
+				None
+			})?;
 			self.text.clear();
 			self.raw_len = 0;
 			self.sent = 0;
 			match self.phase {
 				Phase::Reading => {
 					let read = match &mut self.pipe {
-						Some(pipe) => std::task::ready!(pipe.poll_read(cx, &mut self.buf)),
+						Some(pipe) => {
+							let Poll::Ready(read) = pipe.poll_read(cx, &mut self.buf) else {
+								return std::ops::ControlFlow::Break(Poll::Pending);
+							};
+							read
+						},
 						None => Ok(0),
 					};
 					match read {
@@ -195,11 +207,17 @@ impl Relay {
 					self.phase = Phase::Flush;
 				},
 				Phase::Flush => {
-					let _ = std::task::ready!(self.sink.poll_flush(cx));
+					if self.sink.poll_flush(cx).is_pending() {
+						return std::ops::ControlFlow::Break(Poll::Pending);
+					}
 					self.phase = Phase::Done;
 				},
-				Phase::Done => return Poll::Ready(()),
+				Phase::Done => return std::ops::ControlFlow::Break(Poll::Ready(())),
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(poll) = burst {
+			return poll;
 		}
 		// A burst moved: let the engine run, then go on.
 		cx.waker().wake_by_ref();
@@ -329,18 +347,17 @@ impl ExtProc for Relayed {
 	}
 
 	fn poll_wait(&mut self, cx: &mut Context<'_>) -> Poll<ExitStatus> {
-		loop {
-			match std::task::ready!(self.poll_event(cx)) {
-				ProcEvent::Exited(status) => return Poll::Ready(status),
-				ProcEvent::Stopped(_) | ProcEvent::Continued => {},
-			}
-		}
+		omp_continuum::unfold(|| match self.poll_event(cx) {
+			Poll::Ready(ProcEvent::Exited(status)) => Some(Poll::Ready(status)),
+			Poll::Ready(ProcEvent::Stopped(_) | ProcEvent::Continued) => None,
+			Poll::Pending => Some(Poll::Pending),
+		})
 	}
 
 	fn poll_event(&mut self, cx: &mut Context<'_>) -> Poll<ProcEvent> {
-		for relay in &mut self.relays {
+		IntoIterator::into_iter(&mut self.relays).for_each(|relay| {
 			let _ = relay.poll(cx);
-		}
+		});
 		let status = if let Some(status) = self.status {
 			status
 		} else {
@@ -353,9 +370,9 @@ impl ExtProc for Relayed {
 			}
 		};
 		let mut drained = true;
-		for relay in &mut self.relays {
+		IntoIterator::into_iter(&mut self.relays).for_each(|relay| {
 			drained &= relay.drained(cx);
-		}
+		});
 		orphan::poll(cx);
 		if drained {
 			Poll::Ready(ProcEvent::Exited(status))

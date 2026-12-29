@@ -105,9 +105,9 @@ impl Ctl {
 
 	fn wake_waiters(&self) {
 		let waiters = std::mem::take(&mut *self.waiters.lock());
-		for w in waiters {
+		IntoIterator::into_iter(waiters).for_each(|w| {
 			w.wake();
-		}
+		});
 	}
 
 	/// A restored shell continues the wake count of the externalized one,

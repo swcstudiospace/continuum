@@ -100,17 +100,19 @@ pub(super) fn charrefinc(text: &[u8], pos: &mut usize, end: usize, mb: bool) -> 
 pub(super) fn charprev(s: &[u8], start: usize, pos: usize, end: usize, mb: bool) -> usize {
 	if mb {
 		let lo = pos.saturating_sub(4).max(start);
-		for q in (lo..pos).rev() {
+		if let std::ops::ControlFlow::Break(Some(value)) = (lo..pos).rev().try_for_each(|q| {
 			let Some(&b) = s.get(q) else {
-				break;
+				return std::ops::ControlFlow::Break(None);
 			};
 			if b & 0xc0 == 0x80 {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if b & 0x80 != 0 && decode(span(s, q, end)).is_ok_and(|(_, n)| q + n == pos) {
-				return q;
+				return std::ops::ControlFlow::Break(Some(q));
 			}
-			break;
+			std::ops::ControlFlow::Break(None)
+		}) {
+			return value;
 		}
 	}
 	pos - 1
@@ -124,12 +126,18 @@ pub(super) fn charsub(s: &[u8], mut x: usize, y: usize, multibyte: bool) -> usiz
 		return y - x;
 	}
 	let mut res = 0;
-	while x < y {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if x >= y {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match decode(span(s, x, y)) {
 			Ok((_, n)) => x += n,
-			Err(_) => return res + (y - x),
+			Err(_) => return Some(std::ops::ControlFlow::Break(res + (y - x))),
 		}
 		res += 1;
+		None
+	}) {
+		return value;
 	}
 	res
 }
@@ -151,10 +159,14 @@ pub(super) fn metastrlen(m: &[u8], multibyte: bool) -> usize {
 	let raw = crate::bash::syntax::zsh::tok::unmetafy(m);
 	let mut n = 0;
 	let mut x = 0;
-	while x < raw.len() {
+	omp_continuum::unfold(|| {
+		if x >= raw.len() {
+			return Some(());
+		}
 		x += charlen(&raw, x, raw.len(), multibyte);
 		n += 1;
-	}
+		None
+	});
 	n
 }
 
@@ -185,7 +197,10 @@ pub(crate) fn metacharinc(pat: &[u8], pos: &mut usize, mb: bool) -> u32 {
 	let mut buf = [0u8; 4];
 	let mut len = 0;
 	let mut idx = *pos;
-	while at(idx) != 0 && len < buf.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(at(idx) != 0 && len < buf.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (byte, step) = unit(idx);
 		idx += step;
 		buf[len] = byte;
@@ -193,11 +208,14 @@ pub(crate) fn metacharinc(pat: &[u8], pos: &mut usize, mb: bool) -> u32 {
 		match decode(head(&buf, len)) {
 			Ok((ch, _)) => {
 				*pos = idx;
-				return ch;
+				return Some(std::ops::ControlFlow::Break(ch));
 			},
 			Err(Zmb::Incomplete) => {},
-			Err(_) => break,
+			Err(_) => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	*pos += 1;
 	invalid(first)

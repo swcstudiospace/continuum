@@ -163,95 +163,100 @@ impl StoredVisualization {
 	/// that cannot be parsed with their retained context.
 	pub fn from_snapshot_json(json: &str) -> Result<Self, VizError> {
 		let mut trace: StoredTrace = serde_json::from_str(json)?;
-		for unit in &mut trace.units {
-			let other = match unit.archived.take() {
-				Some(Archived::Current(syntax)) => {
-					unit.syntax = Some(syntax);
-					None
-				},
-				Some(Archived::Other(kind)) => Some(kind),
-				None => None,
-			};
-			if unit.source.is_none() {
-				let at = unit
-					.at
-					.ok_or_else(|| VizError("trace unit has neither source nor script origin".into()))?
-					as usize;
-				let available = trace
-					.script
-					.get(at..)
-					.ok_or_else(|| VizError("trace unit lies outside script".into()))?;
-				let bytes = if let Some(bytes) = unit.bytes {
-					bytes as usize
-				} else if unit.syntax.is_none() {
-					let (syntax, bytes) =
-						UnitSyntax::parse_boundary(available, unit.features, &unit.aliases, unit.line)
-							.ok_or_else(|| {
-								VizError(
-									"legacy trace cannot restore its announced command without its \
-									 original parser context"
-										.into(),
-								)
-							})?;
-					unit.syntax = Some(syntax);
-					bytes
-				} else {
-					unit
-						.nodes
-						.iter()
-						.map(|node| node.hi as usize)
-						.max()
-						.unwrap_or(0)
+		if omp_continuum::try_each(
+			IntoIterator::into_iter(&mut trace.units),
+			|unit| -> Result<std::ops::ControlFlow<_>, VizError> {
+				let other = match unit.archived.take() {
+					Some(Archived::Current(syntax)) => {
+						unit.syntax = Some(syntax);
+						None
+					},
+					Some(Archived::Other(kind)) => Some(kind),
+					None => None,
 				};
-				unit.source = Some(BString::from(
-					available
-						.get(..bytes)
-						.ok_or_else(|| VizError("trace unit lies outside script".into()))?,
-				));
-			}
-			if unit.syntax.is_none() {
-				let source = unit
-					.source
-					.as_ref()
-					.map_or_default(|source| source.as_slice());
-				match other {
-					// Older traces did not carry canonical syntax, and another
-					// build's command list parses again the same: restore at
-					// precisely the announced boundary, never by parsing the
-					// not-yet-compiled remainder.
-					None | Some(Some(RootKind::List)) => {
-						let mut input = ir::Unit::empty(source, ModeId::Bash, unit.features);
-						input.aliases = std::mem::take(&mut unit.aliases);
-						input.line = unit.line;
-						unit.syntax = UnitSyntax::restore(&input);
-						if unit.syntax.is_none() && !unit.nodes.is_empty() && other.is_none() {
-							return Err(VizError(
-								"legacy trace cannot restore its announced command without its original \
-								 parser context"
-									.into(),
-							));
-						}
-					},
-					// Another build's run-time parsed text: a here-document
-					// body, as this build parses one (an arithmetic operand,
-					// the other kind, rarely is a unit of its own).
-					Some(Some(RootKind::Word)) => {
-						unit.syntax = crate::bash::syntax::parse_text(
-							source,
-							crate::bash::syntax::Features::NONE,
-							crate::bash::syntax::TextMode::HereDoc,
-						)
-						.ok()
-						.map(|(tree, root)| {
-							UnitSyntax::new(0, SyntaxTree::from_word(tree, root))
-								.with_context(ModeId::Bash, unit.features)
-						});
-					},
-					// A function body compiled on use, or no readable header:
-					// drawn without syntax rather than failing the trace.
-					Some(_) => {},
+				if unit.source.is_none() {
+					let at = unit.at.ok_or_else(|| {
+						VizError("trace unit has neither source nor script origin".into())
+					})? as usize;
+					let available = trace
+						.script
+						.get(at..)
+						.ok_or_else(|| VizError("trace unit lies outside script".into()))?;
+					let bytes = if let Some(bytes) = unit.bytes {
+						bytes as usize
+					} else if unit.syntax.is_none() {
+						let (syntax, bytes) =
+							UnitSyntax::parse_boundary(available, unit.features, &unit.aliases, unit.line)
+								.ok_or_else(|| {
+									VizError(
+										"legacy trace cannot restore its announced command without its \
+										 original parser context"
+											.into(),
+									)
+								})?;
+						unit.syntax = Some(syntax);
+						bytes
+					} else {
+						unit
+							.nodes
+							.iter()
+							.map(|node| node.hi as usize)
+							.max()
+							.unwrap_or(0)
+					};
+					unit.source = Some(BString::from(
+						available
+							.get(..bytes)
+							.ok_or_else(|| VizError("trace unit lies outside script".into()))?,
+					));
 				}
-			}
+				if unit.syntax.is_none() {
+					let source = unit
+						.source
+						.as_ref()
+						.map_or_default(|source| source.as_slice());
+					match other {
+						// Older traces did not carry canonical syntax, and another
+						// build's command list parses again the same: restore at
+						// precisely the announced boundary, never by parsing the
+						// not-yet-compiled remainder.
+						None | Some(Some(RootKind::List)) => {
+							let mut input = ir::Unit::empty(source, ModeId::Bash, unit.features);
+							input.aliases = std::mem::take(&mut unit.aliases);
+							input.line = unit.line;
+							unit.syntax = UnitSyntax::restore(&input);
+							if unit.syntax.is_none() && !unit.nodes.is_empty() && other.is_none() {
+								return Ok(std::ops::ControlFlow::Break(()));
+							}
+						},
+						// Another build's run-time parsed text: a here-document
+						// body, as this build parses one (an arithmetic operand,
+						// the other kind, rarely is a unit of its own).
+						Some(Some(RootKind::Word)) => {
+							unit.syntax = crate::bash::syntax::parse_text(
+								source,
+								crate::bash::syntax::Features::NONE,
+								crate::bash::syntax::TextMode::HereDoc,
+							)
+							.ok()
+							.map(|(tree, root)| {
+								UnitSyntax::new(0, SyntaxTree::from_word(tree, root))
+									.with_context(ModeId::Bash, unit.features)
+							});
+						},
+						// A function body compiled on use, or no readable header:
+						// drawn without syntax rather than failing the trace.
+						Some(_) => {},
+					}
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? == std::ops::ControlFlow::Break(())
+		{
+			return Err(VizError(
+				"legacy trace cannot restore its announced command without its original parser context"
+					.into(),
+			));
 		}
 		Ok(Self { trace, cache: printer::Cache::default() })
 	}

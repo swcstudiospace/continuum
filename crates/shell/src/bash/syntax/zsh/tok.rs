@@ -160,14 +160,14 @@ pub fn metafy(raw: &[u8]) -> Vec<u8> {
 
 /// Appends raw bytes to a zsh string, escaping every [`is_meta`] byte.
 pub(crate) fn metafy_into(raw: &[u8], out: &mut Vec<u8>) {
-	for &c in raw {
+	IntoIterator::into_iter(raw).for_each(|&c| {
 		if is_meta(c) {
 			out.push(META);
 			out.push(c ^ 32);
 		} else {
 			out.push(c);
 		}
-	}
+	});
 }
 
 /// zsh `unmetafy`: the raw bytes of a metafied string (tokens kept as
@@ -175,7 +175,10 @@ pub(crate) fn metafy_into(raw: &[u8], out: &mut Vec<u8>) {
 pub fn unmetafy(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if s[i] == META && i + 1 < s.len() {
 			out.push(at(s, i + 1) ^ 32);
 			i += 2;
@@ -183,7 +186,8 @@ pub fn unmetafy(s: &[u8]) -> Vec<u8> {
 			out.push(s[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -193,7 +197,10 @@ pub fn unmetafy(s: &[u8]) -> Vec<u8> {
 pub fn untokenize(s: &mut Vec<u8>) {
 	let mut w = 0;
 	let mut r = 0;
-	while r < s.len() {
+	omp_continuum::unfold(|| {
+		if r >= s.len() {
+			return Some(());
+		}
 		let c = s[r];
 		r += 1;
 		if c == META && r < s.len() {
@@ -202,7 +209,7 @@ pub fn untokenize(s: &mut Vec<u8>) {
 			set_at(s, w + 1, next);
 			w += 2;
 			r += 1;
-			continue;
+			return None;
 		}
 		if is_tok(c) {
 			if let Some(ch) = tok_char(c) {
@@ -213,24 +220,25 @@ pub fn untokenize(s: &mut Vec<u8>) {
 			set_at(s, w, c);
 			w += 1;
 		}
-	}
+		None
+	});
 	s.truncate(w);
 }
 
 /// Whether the metafied string `s` holds any token (zsh `has_token`).
-pub const fn has_token(s: &[u8]) -> bool {
-	let mut i = 0;
-	while i < s.len() {
-		if s[i] == META {
-			i += 2;
-			continue;
+pub fn has_token(s: &[u8]) -> bool {
+	// The byte after `META` is data.
+	let mut skip = false;
+	s.iter().any(|&c| {
+		if std::mem::take(&mut skip) {
+			return false;
 		}
-		if is_tok(s[i]) {
-			return true;
+		if c == META {
+			skip = true;
+			return false;
 		}
-		i += 1;
-	}
-	false
+		is_tok(c)
+	})
 }
 
 #[cfg(test)]

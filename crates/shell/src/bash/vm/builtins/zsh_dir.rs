@@ -184,27 +184,27 @@ fn fixdir(ctx: &mut Ctx<'_, '_>, src: &[u8]) -> Result<(BString, bool), Need> {
 	let mut chase = false;
 	let mut out: Vec<u8> = Vec::with_capacity(src.len());
 	let at = |i: usize| src.get(i).copied().unwrap_or(0);
-	let mut i = 0;
-	if root > 1 {
+	// The index past the run of slashes at `i`.
+	let past_slashes = |i: usize| {
+		i + src
+			.get(i..)
+			.map_or(0, |rest| rest.iter().take_while(|&&c| c == b'/').count())
+	};
+	let mut i = if root > 1 {
 		out.extend_from_slice(&src[..root]);
-		i = root;
-		while at(i) == b'/' {
-			i += 1;
-		}
-	}
-	loop {
+		past_slashes(root)
+	} else {
+		0
+	};
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<(BString, bool)>, Need> {
 		if at(i) == b'/' {
 			out.push(b'/');
-			i += 1;
-			while at(i) == b'/' {
-				i += 1;
-			}
+			i = past_slashes(i + 1);
 		}
 		if i >= src.len() {
-			while out.len() > root.max(1) && out.last() == Some(&b'/') {
-				out.pop();
-			}
-			return Ok((out.into(), chase));
+			let kept = out.iter().rposition(|&c| c != b'/').map_or(0, |p| p + 1);
+			out.truncate(out.len().min(kept.max(root.max(1))));
+			return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut out).into(), chase)));
 		}
 		if at(i) == b'.' && at(i + 1) == b'.' && matches!(at(i + 2), 0 | b'/') && !chasedots {
 			if out.len() > root.max(1) {
@@ -212,39 +212,37 @@ fn fixdir(ctx: &mut Ctx<'_, '_>, src: &[u8]) -> Result<(BString, bool), Need> {
 				let parent = out.strip_suffix(b"/").unwrap_or(&out);
 				if !stat(ctx, parent, true)?.is_some_and(|s| s.kind == StatKind::Dir) {
 					out.extend_from_slice(tail(src, i));
-					return Ok((out.into(), true));
+					return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut out).into(), true)));
 				}
 				let mut d = out.len() - 1;
-				while d > root.max(1) && out[d - 1] != b'/' {
-					d -= 1;
+				let floor = root.max(1);
+				if d > floor {
+					d = out[..d]
+						.iter()
+						.rposition(|&c| c == b'/')
+						.map_or(floor, |p| floor.max(p + 1));
 				}
 				if d > 0 && out[d - 1] != b'/' {
 					d -= 1;
 				}
 				out.truncate(d);
 			}
-			i += 2;
-			while at(i) == b'/' {
-				i += 1;
-			}
-			continue;
+			i = past_slashes(i + 2);
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if at(i) == b'.' && at(i + 1) == b'.' && matches!(at(i + 2), 0 | b'/') {
 			// `CHASE_DOTS`: a normal segment, resolved physically.
 			chase = true;
 		}
 		if at(i) == b'.' && matches!(at(i + 1), 0 | b'/') {
-			i += 1;
-			while at(i) == b'/' {
-				i += 1;
-			}
+			i = past_slashes(i + 1);
 		} else {
-			while i < src.len() && src[i] != b'/' {
-				out.push(src[i]);
-				i += 1;
-			}
+			let segment = src[i..].iter().take_while(|&&c| c != b'/').count();
+			out.extend_from_slice(&src[i..i + segment]);
+			i += segment;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// zsh `lchdir`: whether `path` (relative ones from the working
@@ -272,22 +270,32 @@ fn lchdir(ctx: &Ctx<'_, '_>, path: &[u8], hard: bool) -> Result<Result<BString, 
 			full.len() - path.len()
 		};
 		let mut walked: Vec<u8> = full[..base_len].to_vec();
-		for comp in path[root..].split(|&c| c == b'/').filter(|c| !c.is_empty()) {
-			if walked.last() != Some(&b'/') {
-				walked.push(b'/');
-			}
-			walked.extend_from_slice(comp);
-			match stat(ctx, &walked, false)? {
-				Some(s) if s.kind == StatKind::Dir => {},
-				Some(_) => return Ok(Err(BString::from("Not a directory"))),
-				None => {
-					return Ok(Err(
-						chdir_check(ctx, &walked)?
-							.err()
-							.unwrap_or_else(|| BString::from("No such file or directory")),
-					));
-				},
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			path[root..].split(|&c| c == b'/').filter(|c| !c.is_empty()),
+			|comp| -> Result<std::ops::ControlFlow<_>, Need> {
+				if walked.last() != Some(&b'/') {
+					walked.push(b'/');
+				}
+				walked.extend_from_slice(comp);
+				match stat(ctx, &walked, false)? {
+					Some(s) if s.kind == StatKind::Dir => {},
+					Some(_) => {
+						return Ok(std::ops::ControlFlow::Break(Ok(Err(BString::from(
+							"Not a directory",
+						)))));
+					},
+					None => {
+						return Ok(std::ops::ControlFlow::Break(Ok(Err(
+							chdir_check(ctx, &walked)?
+								.err()
+								.unwrap_or_else(|| BString::from("No such file or directory")),
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 	}
 	// A path with `..` left in it (links chased) is resolved physically.
@@ -398,9 +406,9 @@ fn do_chdir(ctx: &mut Ctx<'_, '_>, cd: &mut Cd, dest: &[u8]) -> Result<Option<BS
 		.flatten()
 		.unwrap_or_default();
 	if cd.windows {
-		for p in &mut cdpath {
+		IntoIterator::into_iter(&mut cdpath).for_each(|p| {
 			*p = windows_spelling(p, &cd.pwd);
-		}
+		});
 	}
 	let hasdot =
 		!nocdpath && !posixcd && cdpath.iter().any(|p| p.is_empty() || p.as_slice() == b".");
@@ -416,22 +424,27 @@ fn do_chdir(ctx: &mut Ctx<'_, '_>, cd: &mut Cd, dest: &[u8]) -> Result<Option<BS
 			Err(m) => note(m, &mut eno),
 		}
 	}
-	if !nocdpath {
-		for p in &cdpath {
-			match try_chdir(ctx, cd, Some(p), dest)? {
-				Ok(r) => {
-					if if posixcd {
-						!p.is_empty()
-					} else {
-						p.as_slice() != b"."
-					} {
-						cd.doprintdir += 1;
-					}
-					return Ok(Some(r));
-				},
-				Err(m) => note(m, &mut eno),
-			}
-		}
+	if !nocdpath
+		&& let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(&cdpath),
+			|p| -> Result<std::ops::ControlFlow<_>, Need> {
+				match try_chdir(ctx, cd, Some(p), dest)? {
+					Ok(r) => {
+						if if posixcd {
+							!p.is_empty()
+						} else {
+							p.as_slice() != b"."
+						} {
+							cd.doprintdir += 1;
+						}
+						return Ok(std::ops::ControlFlow::Break(Ok(Some(r))));
+					},
+					Err(m) => note(m, &mut eno),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+		return value;
 	}
 	if posixcd {
 		match try_chdir(ctx, cd, None, dest)? {
@@ -615,21 +628,24 @@ fn new_pwd(ctx: &mut Ctx<'_, '_>, cd: &mut Cd, dir: usize, quiet: bool) -> R {
 	// zsh `set_pwd_env`.
 	let (pwd, old) = (new.clone(), oldpwd);
 	let r = zx(ctx, |ex| {
-		for (name, value) in [(&b"PWD"[..], pwd), (&b"OLDPWD"[..], old)] {
-			params::assignsparam(ex, name, &value, 0)?;
-			if let Some(p) = params::getparam(ex, name)?
-				&& p.flags.bits() & PM_EXPORTED == 0
-			{
-				params::set_flags(
-					ex,
-					name,
-					PmFlags::from_bits(p.flags.bits() | PM_EXPORTED),
-					p.width,
-					p.base,
-				)?;
-			}
-		}
-		Ok(())
+		let pairs = [(&b"PWD"[..], pwd), (&b"OLDPWD"[..], old)];
+		pairs
+			.into_iter()
+			.try_for_each(|(name, value)| -> crate::bash::vm::expand::X<()> {
+				params::assignsparam(ex, name, &value, 0)?;
+				if let Some(p) = params::getparam(ex, name)?
+					&& p.flags.bits() & PM_EXPORTED == 0
+				{
+					params::set_flags(
+						ex,
+						name,
+						PmFlags::from_bits(p.flags.bits() | PM_EXPORTED),
+						p.width,
+						p.base,
+					)?;
+				}
+				Ok(())
+			})
 	})?;
 	if ctx.vp.image.is_none() {
 		ctx.k.root.set_misc(ctx.cx.store, MiscKey::Cwd, new.clone());
@@ -682,23 +698,25 @@ fn chpwd_hooks(ctx: &mut Ctx<'_, '_>) -> R {
 		.flatten()
 		.unwrap_or_default();
 	let mut src = Vec::new();
-	for name in std::iter::once(BString::from("chpwd")).chain(listed) {
+	let mut names = std::iter::once(BString::from("chpwd")).chain(listed);
+	names.try_for_each(|name| -> Result<(), Need> {
 		if name.is_empty()
 			|| !matches!(ctx.record(Key::Func(bstr::BStr::new(&name)))?, Some(Record::Func { .. }))
 		{
-			continue;
+			return Ok(());
 		}
 		// The name as one single-quoted word.
 		src.push(b'\'');
-		for &c in name.iter() {
+		name.iter().for_each(|&c| {
 			if c == b'\'' {
 				src.extend_from_slice(b"'\\''");
 			} else {
 				src.push(c);
 			}
-		}
+		});
 		src.extend_from_slice(b"'\n");
-	}
+		Ok(())
+	})?;
 	if src.is_empty() {
 		return done(0);
 	}
@@ -765,7 +783,7 @@ pub fn dirs(ctx: &mut Ctx<'_, '_>, ops: &Ops, argv: &[BString]) -> R {
 		if ops.isset(b'v') {
 			out.extend_from_slice(b"0\t");
 		}
-		for (pos, d) in shown.iter().enumerate() {
+		shown.iter().enumerate().for_each(|(pos, d)| {
 			if pos > 0 {
 				if ops.isset(b'v') {
 					out.extend_from_slice(format!("\n{pos}\t").as_bytes());
@@ -776,7 +794,7 @@ pub fn dirs(ctx: &mut Ctx<'_, '_>, ops: &Ops, argv: &[BString]) -> R {
 				}
 			}
 			out.extend_from_slice(d);
-		}
+		});
 		out.push(b'\n');
 		ctx.out(&out);
 		return done(0);

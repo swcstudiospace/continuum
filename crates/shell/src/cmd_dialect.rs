@@ -145,17 +145,23 @@ pub fn speaks_shadowed_program(name: &[u8], args: &[impl AsRef<[u8]>]) -> bool {
 	};
 	let (mut switches, mut operands) = (0usize, 0usize);
 	let mut rest = args.iter().map(AsRef::as_ref);
-	while let Some(arg) = rest.next() {
-		match program.switch(arg) {
-			Some(takes_value) => {
-				switches += 1;
-				if takes_value {
-					rest.next();
-				}
-			},
-			None if is_gnu_syntax(arg) => return false,
-			None => operands += 1,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.next() {
+		Some(arg) => {
+			match program.switch(arg) {
+				Some(takes_value) => {
+					switches += 1;
+					if takes_value {
+						rest.next();
+					}
+				},
+				None if is_gnu_syntax(arg) => return Some(std::ops::ControlFlow::Break(false)),
+				None => operands += 1,
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	switches > 0 && program.most_operands.is_none_or(|most| operands <= most)
 }

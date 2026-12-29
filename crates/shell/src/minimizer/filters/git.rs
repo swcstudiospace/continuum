@@ -148,13 +148,16 @@ pub(crate) fn keeps_patch_whole(
 
 fn is_show_path_content(command: &str) -> bool {
 	let mut saw_show = false;
-	for part in command.split_whitespace() {
+	if let std::ops::ControlFlow::Break(value) = command.split_whitespace().try_for_each(|part| {
 		if saw_show && !part.starts_with('-') && part.contains(':') {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
 		if part == "show" {
 			saw_show = true;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -279,18 +282,21 @@ fn compact_diff_listing(input: &str, mode: DiffListingMode) -> String {
 	}
 	let mut entries = Vec::new();
 	let mut warnings = 0usize;
-	for line in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|line| {
 		if line.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if line.starts_with("warning: ") {
 			warnings += 1;
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if !is_diff_listing_line(mode, line) {
-			return input.to_string();
+			return std::ops::ControlFlow::Break(input.to_string());
 		}
 		entries.push(line);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if entries.len() <= DIFF_LISTING_LIMIT {
@@ -299,10 +305,10 @@ fn compact_diff_listing(input: &str, mode: DiffListingMode) -> String {
 
 	let mut out = String::new();
 	let _ = writeln!(out, "git diff {}: {}", mode.label(), format_file_count(entries.len()));
-	for entry in entries.iter().take(DIFF_LISTING_LIMIT) {
+	entries.iter().take(DIFF_LISTING_LIMIT).for_each(|entry| {
 		out.push_str(entry);
 		out.push('\n');
-	}
+	});
 	let _ = writeln!(out, "[…{} files elided…]", entries.len() - DIFF_LISTING_LIMIT);
 	if warnings > 0 {
 		let _ = writeln!(out, "[…{warnings} git warning lines elided…]");
@@ -341,22 +347,22 @@ fn condense_status(input: &str) -> String {
 	let mut in_staged = false;
 	let mut state: Option<&str> = None;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let line = line.trim_end();
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		if let Some(branch) = line.strip_prefix("## ") {
 			summary.branch = Some(branch.to_string());
-			continue;
+			return;
 		}
 		if parse_short_status_line(line, &mut summary) {
-			continue;
+			return;
 		}
 		if let Some(branch) = trimmed.strip_prefix("On branch ") {
 			summary.branch = Some(branch.to_string());
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Your branch is ahead")
 			|| trimmed.starts_with("Your branch is behind")
@@ -364,15 +370,15 @@ fn condense_status(input: &str) -> String {
 			|| trimmed.starts_with("HEAD detached")
 		{
 			summary.divergence = Some(trimmed.to_string());
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Your stash currently has ") {
 			summary.stash = Some(trimmed.to_string());
-			continue;
+			return;
 		}
 		if trimmed.starts_with("nothing to commit") || trimmed == "working tree clean" {
 			summary.clean = true;
-			continue;
+			return;
 		}
 		// Only detect in-progress state headers OUTSIDE the "Untracked files:"
 		// section. Real `git status` prints these blocks before/after the file
@@ -386,27 +392,27 @@ fn condense_status(input: &str) -> String {
 			if state.is_none() {
 				state = Some(detected);
 			}
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Changes to be committed:") {
 			in_staged = true;
 			in_untracked = false;
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Changes not staged for commit:")
 			|| trimmed.starts_with("Unmerged paths:")
 		{
 			in_staged = false;
 			in_untracked = false;
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Untracked files:") {
 			in_untracked = true;
 			in_staged = false;
-			continue;
+			return;
 		}
 		parse_long_status_line(trimmed, line, in_staged, in_untracked, &mut summary);
-	}
+	});
 
 	if status_has_no_signal(&summary) && state.is_none() {
 		return input.to_string();
@@ -521,7 +527,7 @@ fn parse_long_status_line(
 	// `modified:`/`deleted:` are staged or unstaged depending on the active
 	// section; `new file:`/`renamed:` only appear staged. The unmerged-path
 	// forms are always conflicts regardless of section.
-	for (prefix, label, staged) in [
+	let _ = IntoIterator::into_iter([
 		("modified:", "M", in_staged),
 		("deleted:", "D", in_staged),
 		("typechange:", "T", in_staged),
@@ -534,7 +540,8 @@ fn parse_long_status_line(
 		("added by them:", "UA", false),
 		("deleted by us:", "DU", false),
 		("deleted by them:", "UD", false),
-	] {
+	])
+	.try_for_each(|(prefix, label, staged)| {
 		if let Some(path) = line.strip_prefix(prefix) {
 			if matches!(label, "UU" | "AA" | "DD" | "AU" | "UA" | "DU" | "UD") {
 				summary.conflicts += 1;
@@ -544,9 +551,10 @@ fn parse_long_status_line(
 				summary.unstaged += 1;
 			}
 			push_status_path(summary, label, path.trim());
-			return;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 fn push_status_path(summary: &mut StatusSummary, label: &str, path: &str) {
@@ -599,10 +607,10 @@ fn format_status_summary(summary: &StatusSummary) -> String {
 		out.push_str(summary.conflicts.format_into(&mut NumBuffer::new()));
 	}
 	out.push('\n');
-	for path in summary.paths.iter().take(40) {
+	summary.paths.iter().take(40).for_each(|path| {
 		out.push_str(path);
 		out.push('\n');
-	}
+	});
 	if summary.paths.len() > 40 {
 		let _ = writeln!(out, "[…{} paths elided…]", summary.paths.len() - 40);
 	}
@@ -614,23 +622,23 @@ fn condense_log(input: &str, head: usize, tail: usize) -> String {
 	if !entries.is_empty() {
 		let mut out = String::new();
 		if entries.len() <= head + tail {
-			for entry in &entries {
+			IntoIterator::into_iter(&entries).for_each(|entry| {
 				push_log_entry(&mut out, entry);
-			}
+			});
 		} else {
-			for entry in entries.iter().take(head) {
+			entries.iter().take(head).for_each(|entry| {
 				push_log_entry(&mut out, entry);
-			}
+			});
 			let _ = writeln!(out, "[…{} commits elided…]", entries.len() - head - tail);
-			for entry in entries.iter().skip(entries.len() - tail) {
+			entries.iter().skip(entries.len() - tail).for_each(|entry| {
 				push_log_entry(&mut out, entry);
-			}
+			});
 		}
 		return out;
 	}
 
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some(commit) = line.strip_prefix("commit ") {
 			out.push_str("commit ");
 			if let Some(short) = commit.get(..12) {
@@ -645,7 +653,7 @@ fn condense_log(input: &str, head: usize, tail: usize) -> String {
 			out.push_str(line.trim_end());
 			out.push('\n');
 		}
-	}
+	});
 	primitives::head_tail_lines(&out, head, tail)
 }
 
@@ -670,11 +678,11 @@ fn push_log_entry(out: &mut String, entry: &LogEntry<'_>) {
 		out.push_str(&primitives::truncate_line(&entry.subject, LOG_LINE_WIDTH));
 	}
 	out.push('\n');
-	for line in &entry.body {
+	IntoIterator::into_iter(&entry.body).for_each(|line| {
 		out.push_str("  ");
 		out.push_str(&primitives::truncate_line(line, LOG_LINE_WIDTH));
 		out.push('\n');
-	}
+	});
 	if entry.elided > 0 {
 		let _ = writeln!(out, "  […{}ln elided…]", entry.elided);
 	}
@@ -684,7 +692,7 @@ fn parse_log_entries(input: &str) -> Vec<LogEntry<'_>> {
 	let mut entries = Vec::new();
 	let mut current: Option<LogEntry<'_>> = None;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some(rest) = line.strip_prefix("commit ") {
 			if let Some(entry) = current.take() {
 				entries.push(entry);
@@ -699,15 +707,15 @@ fn parse_log_entries(input: &str) -> Vec<LogEntry<'_>> {
 				body:    Vec::new(),
 				elided:  0,
 			});
-			continue;
+			return;
 		}
 
 		let Some(entry) = current.as_mut() else {
-			continue;
+			return;
 		};
 		let trimmed = line.trim();
 		if skip_log_line(trimmed) {
-			continue;
+			return;
 		}
 		if entry.subject.is_empty() {
 			entry.subject = trimmed.to_string();
@@ -721,7 +729,7 @@ fn parse_log_entries(input: &str) -> Vec<LogEntry<'_>> {
 				entry.elided += 1;
 			}
 		}
-	}
+	});
 
 	if let Some(entry) = current {
 		entries.push(entry);
@@ -792,27 +800,28 @@ fn condense_show(input: &str) -> String {
 
 fn push_show_commit_summary(out: &mut String, prelude: &str) {
 	let mut body_lines = 0usize;
-	for line in prelude.lines() {
+	let _ = prelude.lines().try_for_each(|line| {
 		let trimmed = line.trim();
 		if let Some(rest) = trimmed.strip_prefix("commit ") {
 			out.push_str("commit ");
 			out.push_str(&short_hash(rest));
 			out.push('\n');
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if skip_log_line(trimmed) || is_git_trailer(trimmed) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if trimmed.starts_with("diff --git") {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if body_lines >= 4 {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		out.push_str(trimmed);
 		out.push('\n');
 		body_lines += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 /// Whether `git branch` was invoked with non-listing flags (mutations, value
 /// retrieval, or config) whose output `condense_branch` would corrupt by
@@ -912,16 +921,16 @@ fn condense_branch(input: &str) -> String {
 	let mut local = Vec::new();
 	let mut remote_only = Vec::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || trimmed.contains(" -> ") {
-			continue;
+			return;
 		}
 		let (is_current, name) = trimmed
 			.strip_prefix('*')
 			.map_or((false, trimmed), |rest| (true, rest.trim()));
 		if name.is_empty() {
-			continue;
+			return;
 		}
 		if is_current {
 			current = Some(name.to_string());
@@ -930,7 +939,7 @@ fn condense_branch(input: &str) -> String {
 		} else {
 			local.push(name.to_string());
 		}
-	}
+	});
 
 	if current.is_none() && local.is_empty() && remote_only.is_empty() {
 		return input.to_string();
@@ -944,10 +953,10 @@ fn condense_branch(input: &str) -> String {
 	}
 	if !local.is_empty() {
 		out.push_str("local:");
-		for branch in local.iter().take(24) {
+		local.iter().take(24).for_each(|branch| {
 			out.push(' ');
 			out.push_str(branch);
-		}
+		});
 		if local.len() > 24 {
 			out.push_str(" … +");
 			out.push_str((local.len() - 24).format_into(&mut NumBuffer::new()));
@@ -962,10 +971,10 @@ fn condense_branch(input: &str) -> String {
 		out.push_str("remote-only (");
 		out.push_str(remote_only.len().format_into(&mut NumBuffer::new()));
 		out.push_str("):");
-		for branch in remote_only.iter().take(24) {
+		remote_only.iter().take(24).for_each(|branch| {
 			out.push(' ');
 			out.push_str(branch);
-		}
+		});
 		if remote_only.len() > 24 {
 			out.push_str(" … +");
 			out.push_str((remote_only.len() - 24).format_into(&mut NumBuffer::new()));
@@ -1020,7 +1029,7 @@ pub(crate) fn compact_diff_output(input: &str) -> String {
 	}
 
 	let mut out = String::new();
-	for file in files.iter().take(20) {
+	files.iter().take(20).for_each(|file| {
 		out.push_str(&file.path);
 		out.push_str(" | ");
 		if file.binary {
@@ -1034,7 +1043,7 @@ pub(crate) fn compact_diff_output(input: &str) -> String {
 			}
 		}
 		out.push('\n');
-	}
+	});
 	if files.len() > 20 {
 		let _ = writeln!(out, "[…{} files from stat elided…]", files.len() - 20);
 	}
@@ -1045,7 +1054,7 @@ pub(crate) fn compact_diff_output(input: &str) -> String {
 	out.push_str(total_removed.format_into(&mut NumBuffer::new()));
 	out.push_str(" deletions(-)\n\n--- Changes ---\n");
 
-	for file in files.iter().take(12) {
+	files.iter().take(12).for_each(|file| {
 		out.push('\n');
 		out.push_str("File: ");
 		out.push_str(&file.path);
@@ -1053,23 +1062,23 @@ pub(crate) fn compact_diff_output(input: &str) -> String {
 		if file.binary {
 			out.push_str("  Binary files differ\n");
 		}
-		for hunk in file.hunks.iter().take(8) {
+		file.hunks.iter().take(8).for_each(|hunk| {
 			out.push_str("  ");
 			out.push_str(&hunk.header);
 			out.push('\n');
-			for line in hunk.lines.iter().take(6) {
+			hunk.lines.iter().take(6).for_each(|line| {
 				out.push_str("  ");
 				out.push_str(line);
 				out.push('\n');
-			}
+			});
 			if hunk.lines.len() > 6 {
 				let _ = writeln!(out, "  […{} changed lines elided…]", hunk.lines.len() - 6);
 			}
-		}
+		});
 		if file.hunks.len() > 8 {
 			let _ = writeln!(out, "  […{} hunks elided…]", file.hunks.len() - 8);
 		}
-	}
+	});
 	if files.len() > 12 {
 		let _ = writeln!(out, "\n[…{} files from changes elided…]", files.len() - 12);
 	}
@@ -1088,7 +1097,7 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 	let mut hunk_old = 0usize;
 	let mut hunk_new = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if hunk_old > 0 || hunk_new > 0 {
 			match line.as_bytes().first() {
 				Some(b'-') => {
@@ -1097,7 +1106,7 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 						file.removed += 1;
 						push_diff_line(&mut current_hunk, line);
 					}
-					continue;
+					return;
 				},
 				Some(b'+') => {
 					hunk_new = hunk_new.saturating_sub(1);
@@ -1105,16 +1114,16 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 						file.added += 1;
 						push_diff_line(&mut current_hunk, line);
 					}
-					continue;
+					return;
 				},
 				// Context; an empty line is context whose leading space was
 				// stripped.
 				Some(b' ') | None => {
 					hunk_old = hunk_old.saturating_sub(1);
 					hunk_new = hunk_new.saturating_sub(1);
-					continue;
+					return;
 				},
-				Some(b'\\') => continue,
+				Some(b'\\') => return,
 				// Anything else means the counts overstated the hunk: leave it.
 				Some(_) => {
 					hunk_old = 0;
@@ -1129,11 +1138,11 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 			}
 			current = Some(DiffFile { path, added: 0, removed: 0, hunks: Vec::new(), binary: false });
 			pending_old_path = None;
-			continue;
+			return;
 		}
 		if let Some(path) = line.strip_prefix("--- ") {
 			pending_old_path = Some(path.strip_prefix("a/").unwrap_or(path).to_string());
-			continue;
+			return;
 		}
 		if let Some(path) = line.strip_prefix("+++ ") {
 			let path = path.strip_prefix("b/").unwrap_or(path);
@@ -1167,22 +1176,22 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 				});
 			}
 			pending_old_path = None;
-			continue;
+			return;
 		}
 		if line.starts_with("@@") {
 			flush_hunk(&mut current, &mut current_hunk);
 			(hunk_old, hunk_new) = parse_hunk_counts(line).unwrap_or((0, 0));
 			current_hunk = Some(DiffHunk { header: line.to_string(), lines: Vec::new() });
-			continue;
+			return;
 		}
 		if line.starts_with("+++") || line.starts_with("---") {
-			continue;
+			return;
 		}
 		if line == "GIT binary patch" {
 			if let Some(file) = current.as_mut() {
 				file.binary = true;
 			}
-			continue;
+			return;
 		}
 		if let Some(names) = line
 			.strip_prefix("Binary files ")
@@ -1206,7 +1215,7 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 					});
 				},
 			}
-			continue;
+			return;
 		}
 		// A rename's header names two paths that unquoted spaces make ambiguous;
 		// this line names the new one whole.
@@ -1217,10 +1226,10 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 			&& file.is_blank()
 		{
 			file.path = unquote_path(path).to_string();
-			continue;
+			return;
 		}
 		let Some(file) = current.as_mut() else {
-			continue;
+			return;
 		};
 		if line.starts_with('+') {
 			file.added += 1;
@@ -1229,7 +1238,7 @@ fn parse_unified_diff(input: &str) -> Vec<DiffFile> {
 			file.removed += 1;
 			push_diff_line(&mut current_hunk, line);
 		}
-	}
+	});
 
 	flush_hunk(&mut current, &mut current_hunk);
 	if let Some(file) = current {
@@ -1349,11 +1358,11 @@ fn condense_commit(input: &str, exit_code: i32) -> String {
 	if exit_code == 0 {
 		let mut hash = None;
 		let mut stat = None;
-		for line in input.lines() {
+		input.lines().for_each(|line| {
 			let trimmed = line.trim();
 			if hash.is_none() {
 				hash = parse_commit_hash(trimmed);
-				continue;
+				return;
 			}
 			// Default `git commit` success prints a "N files changed, …" stat line
 			// below the "[branch hash] msg" line; fold it back into the summary so
@@ -1363,7 +1372,7 @@ fn condense_commit(input: &str, exit_code: i32) -> String {
 			if stat.is_none() {
 				stat = parse_stat_summary(trimmed);
 			}
-		}
+		});
 		if let Some(hash) = hash {
 			return match stat {
 				Some((files, added, deleted)) => {
@@ -1451,25 +1460,25 @@ fn condense_push(input: &str, exit_code: i32) -> String {
 	if exit_code == 0 {
 		let mut pushed_ref = None;
 
-		for line in stripped.lines() {
+		stripped.lines().for_each(|line| {
 			let trimmed = line.trim();
 			if trimmed.is_empty() {
-				continue;
+				return;
 			}
 			if is_remote_progress(trimmed) {
-				continue;
+				return;
 			}
 			// Keep remote warnings / notes (non-progress remote lines)
 			if trimmed.starts_with("remote:") {
 				out.push_str(line);
 				out.push('\n');
-				continue;
+				return;
 			}
 			// Keep destination lines
 			if trimmed.starts_with("To ") {
 				out.push_str(line);
 				out.push('\n');
-				continue;
+				return;
 			}
 			// Keep ref update lines: "* [new ...]", "- [deleted] ...", branch
 			// setup, or "hash..hash ref -> ref"
@@ -1484,7 +1493,7 @@ fn condense_push(input: &str, exit_code: i32) -> String {
 				out.push_str(line);
 				out.push('\n');
 			}
-		}
+		});
 
 		if out.is_empty() {
 			out.push_str("ok (up-to-date)\n");
@@ -1497,17 +1506,17 @@ fn condense_push(input: &str, exit_code: i32) -> String {
 		}
 	} else {
 		// Failure: keep diagnostics, strip only progress noise
-		for line in stripped.lines() {
+		stripped.lines().for_each(|line| {
 			let trimmed = line.trim();
 			if trimmed.is_empty() {
-				continue;
+				return;
 			}
 			if is_remote_progress(trimmed) {
-				continue;
+				return;
 			}
 			out.push_str(line);
 			out.push('\n');
-		}
+		});
 	}
 	out
 }
@@ -1516,11 +1525,14 @@ fn condense_pull(input: &str, exit_code: i32) -> String {
 		if input.contains("Already up to date.") || input.contains("Already up-to-date.") {
 			return "ok (up-to-date)\n".to_string();
 		}
-		for line in input.lines() {
+		if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|line| {
 			let trimmed = line.trim();
 			if let Some((files, added, deleted)) = parse_stat_summary(trimmed) {
-				return format!("ok {files} files +{added} -{deleted}\n");
+				return std::ops::ControlFlow::Break(format!("ok {files} files +{added} -{deleted}\n"));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		return "ok\n".to_string();
 	}
@@ -1536,19 +1548,19 @@ fn condense_diff_stat(input: &str) -> String {
 	}
 	let mut entries = Vec::new();
 	let mut summary = None;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		if let Some((files, added, deleted)) = parse_stat_summary(trimmed) {
 			summary = Some((files, added, deleted));
-			continue;
+			return;
 		}
 		if trimmed.contains('|') {
 			entries.push(primitives::truncate_line(trimmed, 140).into_owned());
 		}
-	}
+	});
 
 	let Some((files, added, deleted)) = summary else {
 		return primitives::head_tail_cap(input, primitives::CapClass::List);
@@ -1556,10 +1568,10 @@ fn condense_diff_stat(input: &str) -> String {
 
 	let mut out = String::new();
 	let _ = writeln!(out, "git diff --stat: {files} files +{added} -{deleted}");
-	for entry in entries.iter().take(20) {
+	entries.iter().take(20).for_each(|entry| {
 		out.push_str(entry);
 		out.push('\n');
-	}
+	});
 	if entries.len() > 20 {
 		let _ = writeln!(out, "[…{} files elided…]", entries.len() - 20);
 	}
@@ -1574,13 +1586,14 @@ fn parse_stat_summary(line: &str) -> Option<(&str, &str, &str)> {
 	let files = stat_count(segments.next()?, "file changed", "files changed")?;
 	let mut inserted = "0";
 	let mut deleted = "0";
-	for segment in segments {
+	IntoIterator::into_iter(segments).try_for_each(|segment| -> Option<()> {
 		if let Some(count) = stat_count(segment, "insertion(+)", "insertions(+)") {
 			inserted = count;
 		} else {
 			deleted = stat_count(segment, "deletion(-)", "deletions(-)")?;
 		}
-	}
+		Some(())
+	})?;
 	Some((files, inserted, deleted))
 }
 
@@ -1602,19 +1615,19 @@ fn condense_fetch(input: &str, exit_code: i32) -> String {
 		let mut updates: usize = 0;
 		let mut kept = Vec::new();
 
-		for line in stripped.lines() {
+		stripped.lines().for_each(|line| {
 			let trimmed = line.trim();
 			if trimmed.is_empty() {
-				continue;
+				return;
 			}
 			if trimmed.starts_with("From ") || trimmed.starts_with("To ") {
 				kept.push(trimmed.to_string());
-				continue;
+				return;
 			}
 			// remote: warnings/errors
 			if trimmed.starts_with("remote:") && !is_remote_progress(trimmed) {
 				kept.push(trimmed.to_string());
-				continue;
+				return;
 			}
 			// Branch fetch lines: " * branch       name -> FETCH_HEAD", " * [new
 			// branch] name -> origin/name", or "   hash..hash name -> name"
@@ -1623,7 +1636,7 @@ fn condense_fetch(input: &str, exit_code: i32) -> String {
 					updates += 1;
 				}
 				kept.push(trimmed.to_string());
-				continue;
+				return;
 			}
 			if trimmed.contains(" -> ") && (trimmed.starts_with('-') || trimmed.contains("..")) {
 				if is_fetch_ref_update(trimmed) {
@@ -1638,13 +1651,13 @@ fn condense_fetch(input: &str, exit_code: i32) -> String {
 			{
 				kept.push(trimmed.to_string());
 			}
-		}
+		});
 
 		let mut out = String::new();
-		for line in kept {
+		IntoIterator::into_iter(kept).for_each(|line| {
 			out.push_str(&line);
 			out.push('\n');
-		}
+		});
 		if updates == 0 {
 			out.push_str("ok fetched (up-to-date)\n");
 		} else {
@@ -1663,14 +1676,14 @@ fn condense_fetch(input: &str, exit_code: i32) -> String {
 	// Don't strip progress on failure; keep verbatim for debugging.
 	let deduped = primitives::dedup_consecutive_lines(input);
 	let mut out = String::new();
-	for line in deduped.lines() {
+	deduped.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		out.push_str(trimmed);
 		out.push('\n');
-	}
+	});
 	primitives::head_tail_lines(&out, 80, 40)
 }
 
@@ -1725,10 +1738,10 @@ fn condense_stash_status(input: &str) -> String {
 fn condense_stash_list(input: &str) -> String {
 	let mut out = String::new();
 	let mut count = 0usize;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		count += 1;
 		// Format: "stash@{N}: WIP on <branch>: <hash> <message>"
@@ -1757,7 +1770,7 @@ fn condense_stash_list(input: &str) -> String {
 		}
 		out.push_str(&compact);
 		out.push('\n');
-	}
+	});
 	if count == 0 {
 		return input.to_string();
 	}
@@ -1768,12 +1781,15 @@ fn condense_stash_list(input: &str) -> String {
 }
 
 fn stash_subcommand(command: &str) -> &str {
-	for part in command.split_whitespace() {
+	if let std::ops::ControlFlow::Break(value) = command.split_whitespace().try_for_each(|part| {
 		match part {
 			"push" | "save" | "apply" | "pop" | "drop" | "branch" | "clear" | "create" | "show"
-			| "list" => return part,
+			| "list" => return std::ops::ControlFlow::Break(part),
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	""
 }
@@ -1798,15 +1814,18 @@ fn condense_worktree(input: &str) -> String {
 /// `condense_noisy_output`/passthrough so its meaning is preserved.
 fn condense_worktree_with_home(input: &str, home: &str) -> String {
 	let mut entries = Vec::new();
-	for line in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|line| {
 		if line.trim().is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if !is_worktree_listing_line(line) {
 			// Not a listing: confirmation / error / progress — hand off untouched.
-			return condense_noisy_output(input);
+			return std::ops::ControlFlow::Break(condense_noisy_output(input));
 		}
 		entries.push(abbreviate_worktree_home(line, home));
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if entries.is_empty() {
@@ -1814,10 +1833,10 @@ fn condense_worktree_with_home(input: &str, home: &str) -> String {
 	}
 
 	let mut out = String::new();
-	for entry in entries.iter().take(WORKTREE_LIMIT) {
+	entries.iter().take(WORKTREE_LIMIT).for_each(|entry| {
 		out.push_str(entry);
 		out.push('\n');
-	}
+	});
 	if entries.len() > WORKTREE_LIMIT {
 		let _ = writeln!(out, "[…{} worktrees elided…]", entries.len() - WORKTREE_LIMIT);
 	}

@@ -122,9 +122,9 @@ impl<K: Hash + Eq, V: Eq> Eq for CowMap<K, V> {}
 impl<K: Hash + Eq, V> FromIterator<(K, V)> for CowMap<K, V> {
 	fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
 		let mut map = Self::default();
-		for (k, v) in iter {
+		IntoIterator::into_iter(iter).for_each(|(k, v)| {
 			map.insert(k, v);
-		}
+		});
 		map
 	}
 }
@@ -309,15 +309,19 @@ impl<K: Hash + Eq, V> CowMap<K, V> {
 		let Some(old) = self.shards.take() else {
 			return;
 		};
-		while outgrows(self.len, bits) {
+		omp_continuum::unfold(|| {
+			if !(outgrows(self.len, bits)) {
+				return Some(());
+			}
 			bits += 1;
-		}
+			None
+		});
 		let count = 1_usize << bits;
 		let mut next: Vec<Shard<K, V>> = (0..count).map(|_| HashTable::new()).collect();
-		for entry in old.iter().flat_map(|t| t.iter()) {
+		old.iter().flat_map(|t| t.iter()).for_each(|entry| {
 			let hash = hash_of(&entry.0);
 			next[index(count, hash)].insert_unique(hash, Arc::clone(entry), |e| hash_of(&e.0));
-		}
+		});
 		self.shards = Some(next.into_iter().map(Arc::new).collect());
 	}
 
@@ -334,24 +338,24 @@ impl<K: Hash + Eq, V> CowMap<K, V> {
 			&& a.len() == b.len()
 		{
 			let find = |t: &'_ Shard<K, V>, k: &K| t.find(hash_of(k), |e| e.0 == *k).cloned();
-			for (ta, tb) in a.iter().zip(b.iter()) {
+			a.iter().zip(b.iter()).for_each(|(ta, tb)| {
 				if Arc::ptr_eq(ta, tb) {
-					continue;
+					return;
 				}
-				for entry in ta.iter() {
+				ta.iter().for_each(|entry| {
 					if !find(tb, &entry.0).is_some_and(|theirs| Arc::ptr_eq(&theirs, entry)) {
 						f(&entry.0, Some(&entry.1));
 					}
-				}
-				for entry in tb.iter() {
+				});
+				tb.iter().for_each(|entry| {
 					if find(ta, &entry.0).is_none() {
 						f(&entry.0, None);
 					}
-				}
-			}
+				});
+			});
 			return;
 		}
-		for (k, v) in self.iter() {
+		self.iter().for_each(|(k, v)| {
 			let own = self.entry(k);
 			if !base
 				.entry(k)
@@ -360,12 +364,12 @@ impl<K: Hash + Eq, V> CowMap<K, V> {
 			{
 				f(k, Some(v));
 			}
-		}
-		for (k, _) in base.iter() {
+		});
+		base.iter().for_each(|(k, _)| {
 			if !self.contains_key(k) {
 				f(k, None);
 			}
-		}
+		});
 	}
 }
 

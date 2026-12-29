@@ -116,7 +116,7 @@ impl<'s> Brace<'s> {
 		}
 		let mut toks = Vec::new();
 		let mut candidate = false;
-		for p in parts {
+		IntoIterator::into_iter(parts).try_for_each(|p| -> Result<(), u128> {
 			if let st::Part::Lit(b) = p.get() {
 				candidate |= b.contains(&b'{');
 				toks.extend(b.iter().map(|&c| Tok::Ch(c)));
@@ -127,7 +127,8 @@ impl<'s> Brace<'s> {
 			} else {
 				toks.push(Tok::Src(p.node()));
 			}
-		}
+			Ok(())
+		})?;
 		if !candidate {
 			return Ok(None);
 		}
@@ -175,53 +176,71 @@ impl<'s> Brace<'s> {
 		prefix: Vec<u32>,
 	) -> Result<Option<Vec<Vec<u32>>>, u128> {
 		let src = self.src;
-		for (j, p) in inner.iter().enumerate().skip(from) {
-			let st::Part::Param(param) = p.get() else {
-				continue;
-			};
-			for (slot, word) in param.words().into_iter().flatten() {
-				for (k, sub) in word.parts().iter().enumerate() {
-					let st::Part::DQuote(q) = sub.get() else {
-						continue;
-					};
-					let Some(alts) = self.expand_parts(q)? else {
-						continue;
-					};
-					let mut alternatives = Vec::with_capacity(alts.len());
-					for alt in alts {
-						// The `${…}` with part `k` of that word replaced.
-						let quote = self.out().copy_over(src, sub.node(), &alt);
-						let mut parts: Vec<u32> =
-							word.parts().iter().map(|x| self.copy(x.node())).collect();
-						parts[k] = quote;
-						let new_word = Id::new(self.out().copy_over(src, word.node(), &parts));
-						let mut kids: Vec<u32> = src
-							.kids_of(param.node())
-							.iter()
-							.map(|&x| self.copy(x))
-							.collect();
-						let new_param = self
-							.out()
-							.param_replaced(src, param.node(), slot, new_word, &mut kids)
-							.index();
-						let mut parts = prefix.clone();
-						for x in inner.iter().take(j).skip(from) {
-							parts.push(self.copy(x.node()));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			inner.iter().enumerate().skip(from),
+			|(j, p)| -> Result<std::ops::ControlFlow<_>, u128> {
+				let st::Part::Param(param) = p.get() else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+					IntoIterator::into_iter(param.words().into_iter().flatten()),
+					|(slot, word)| -> Result<std::ops::ControlFlow<_>, u128> {
+						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+							word.parts().iter().enumerate(),
+							|(k, sub)| -> Result<std::ops::ControlFlow<_>, u128> {
+								let st::Part::DQuote(q) = sub.get() else {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								};
+								let Some(alts) = self.expand_parts(q)? else {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								};
+								let mut alternatives = Vec::with_capacity(alts.len());
+								IntoIterator::into_iter(alts).try_for_each(|alt| -> Result<(), u128> {
+									// The `${…}` with part `k` of that word replaced.
+									let quote = self.out().copy_over(src, sub.node(), &alt);
+									let mut parts: Vec<u32> =
+										word.parts().iter().map(|x| self.copy(x.node())).collect();
+									parts[k] = quote;
+									let new_word = Id::new(self.out().copy_over(src, word.node(), &parts));
+									let mut kids: Vec<u32> = src
+										.kids_of(param.node())
+										.iter()
+										.map(|&x| self.copy(x))
+										.collect();
+									let new_param = self
+										.out()
+										.param_replaced(src, param.node(), slot, new_word, &mut kids)
+										.index();
+									let mut parts = prefix.clone();
+									inner.iter().take(j).skip(from).for_each(|x| {
+										parts.push(self.copy(x.node()));
+									});
+									parts.push(new_param);
+									if let Some(more) = self.quoted_from(inner, j + 1, parts.clone())? {
+										alternatives.extend(more);
+									} else {
+										inner.iter().skip(j + 1).for_each(|x| {
+											parts.push(self.copy(x.node()));
+										});
+										alternatives.push(parts);
+									}
+									check_count(alternatives.len() as u128)?;
+									Ok(())
+								})?;
+								Ok(std::ops::ControlFlow::Break(Ok(Some(alternatives))))
+							},
+						)? {
+							return Ok(std::ops::ControlFlow::Break(value));
 						}
-						parts.push(new_param);
-						if let Some(more) = self.quoted_from(inner, j + 1, parts.clone())? {
-							alternatives.extend(more);
-						} else {
-							for x in inner.iter().skip(j + 1) {
-								parts.push(self.copy(x.node()));
-							}
-							alternatives.push(parts);
-						}
-						check_count(alternatives.len() as u128)?;
-					}
-					return Ok(Some(alternatives));
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					return Ok(std::ops::ControlFlow::Break(value));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -230,11 +249,11 @@ impl<'s> Brace<'s> {
 	fn rebuild(&mut self, toks: &[Tok]) -> Vec<u32> {
 		let mut parts = Vec::new();
 		let mut lit = Vec::new();
-		for &t in toks {
+		IntoIterator::into_iter(toks).for_each(|&t| {
 			let part = match t {
 				Tok::Ch(c) => {
 					lit.push(c);
-					continue;
+					return;
 				},
 				Tok::Src(n) | Tok::Alts(n, _) => self.copy(n),
 				Tok::Out(n) => n,
@@ -244,7 +263,7 @@ impl<'s> Brace<'s> {
 				self.push_lit(&mut parts, std::mem::take(&mut lit));
 			}
 			parts.push(part);
-		}
+		});
 		if !lit.is_empty() {
 			self.push_lit(&mut parts, lit);
 		}
@@ -286,78 +305,88 @@ impl<'s> Brace<'s> {
 /// Expand `toks` into `out`; `false` when nothing expanded.
 fn expand_toks(toks: &[Tok], alts: &[Vec<u32>], out: &mut Vec<Vec<Tok>>) -> Result<bool, u128> {
 	let mut start = 0;
-	while let Some(s) = toks[start..]
-		.iter()
-		.position(|t| matches!(t, Tok::Ch(b'{') | Tok::Alts(..)))
-		.map(|i| start + i)
-	{
-		if let Tok::Alts(_, i) = toks[s] {
-			let rest = &toks[s + 1..];
-			let mut posts = Vec::new();
-			if !expand_toks(rest, alts, &mut posts)? {
-				posts.push(rest.to_vec());
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, u128> {
+			match toks[start..]
+				.iter()
+				.position(|t| matches!(t, Tok::Ch(b'{') | Tok::Alts(..)))
+				.map(|i| start + i)
+			{
+				Some(s) => {
+					if let Tok::Alts(_, i) = toks[s] {
+						let rest = &toks[s + 1..];
+						let mut posts = Vec::new();
+						if !expand_toks(rest, alts, &mut posts)? {
+							posts.push(rest.to_vec());
+						}
+						check_count(out.len() as u128 + alts[i].len() as u128 * posts.len() as u128)?;
+						IntoIterator::into_iter(&alts[i]).for_each(|&alt| {
+							IntoIterator::into_iter(&posts).for_each(|post| {
+								let mut word = Vec::with_capacity(s + 1 + post.len());
+								word.extend_from_slice(&toks[..s]);
+								word.push(Tok::Out(alt));
+								word.extend_from_slice(post);
+								out.push(word);
+							});
+						});
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(true))));
+					}
+					let Some(e) = matching_close(toks, s) else {
+						// An unclosed `{` is literal; a later brace may still expand.
+						start = s + 1;
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					let inner = &toks[s + 1..e];
+					let body = if let Some(p) = split_commas(inner) {
+						Body::Alts(p)
+					} else if let Some(q) = sequence(inner) {
+						Body::Seq(q)
+					} else {
+						// Neither alternatives nor a sequence: this brace is literal.
+						start = s + 1;
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					// bash `brace_expand`: the preamble stays as written; each
+					// alternative and the postamble are expanded on their own, and
+					// the combined words (or sequence items) are not rescanned, so
+					// `{{1..3}..{7..9}}` is `{1..7} {1..8} …`.
+					let rest = &toks[e + 1..];
+					let mut posts = Vec::new();
+					if !expand_toks(rest, alts, &mut posts)? {
+						posts.push(rest.to_vec());
+					}
+					let (pieces, alternatives) = match body {
+						Body::Alts(p) => (p, true),
+						Body::Seq(q) => {
+							// Counted before an item is built.
+							check_count(out.len() as u128 + q.count() * posts.len() as u128)?;
+							(q.items(), false)
+						},
+					};
+					IntoIterator::into_iter(pieces).try_for_each(|piece| -> Result<(), u128> {
+						let mut items = Vec::new();
+						if !(alternatives && expand_toks(&piece, alts, &mut items)?) {
+							items.push(piece);
+						}
+						check_count(out.len() as u128 + items.len() as u128 * posts.len() as u128)?;
+						IntoIterator::into_iter(&items).for_each(|item| {
+							IntoIterator::into_iter(&posts).for_each(|post| {
+								let mut word = Vec::with_capacity(s + item.len() + post.len());
+								word.extend_from_slice(&toks[..s]);
+								word.extend_from_slice(item);
+								word.extend_from_slice(post);
+								out.push(word);
+							});
+						});
+						Ok(())
+					})?;
+					Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(true))))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			}
-			check_count(out.len() as u128 + alts[i].len() as u128 * posts.len() as u128)?;
-			for &alt in &alts[i] {
-				for post in &posts {
-					let mut word = Vec::with_capacity(s + 1 + post.len());
-					word.extend_from_slice(&toks[..s]);
-					word.push(Tok::Out(alt));
-					word.extend_from_slice(post);
-					out.push(word);
-				}
-			}
-			return Ok(true);
-		}
-		let Some(e) = matching_close(toks, s) else {
-			// An unclosed `{` is literal; a later brace may still expand.
-			start = s + 1;
-			continue;
-		};
-		let inner = &toks[s + 1..e];
-		let body = if let Some(p) = split_commas(inner) {
-			Body::Alts(p)
-		} else if let Some(q) = sequence(inner) {
-			Body::Seq(q)
-		} else {
-			// Neither alternatives nor a sequence: this brace is literal.
-			start = s + 1;
-			continue;
-		};
-		// bash `brace_expand`: the preamble stays as written; each
-		// alternative and the postamble are expanded on their own, and the
-		// combined words (or sequence items) are not rescanned, so
-		// `{{1..3}..{7..9}}` is `{1..7} {1..8} …`.
-		let rest = &toks[e + 1..];
-		let mut posts = Vec::new();
-		if !expand_toks(rest, alts, &mut posts)? {
-			posts.push(rest.to_vec());
-		}
-		let (pieces, alternatives) = match body {
-			Body::Alts(p) => (p, true),
-			Body::Seq(q) => {
-				// Counted before an item is built.
-				check_count(out.len() as u128 + q.count() * posts.len() as u128)?;
-				(q.items(), false)
-			},
-		};
-		for piece in pieces {
-			let mut items = Vec::new();
-			if !(alternatives && expand_toks(&piece, alts, &mut items)?) {
-				items.push(piece);
-			}
-			check_count(out.len() as u128 + items.len() as u128 * posts.len() as u128)?;
-			for item in &items {
-				for post in &posts {
-					let mut word = Vec::with_capacity(s + item.len() + post.len());
-					word.extend_from_slice(&toks[..s]);
-					word.extend_from_slice(item);
-					word.extend_from_slice(post);
-					out.push(word);
-				}
-			}
-		}
-		return Ok(true);
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }
@@ -365,17 +394,21 @@ fn expand_toks(toks: &[Tok], alts: &[Vec<u32>], out: &mut Vec<Vec<Tok>>) -> Resu
 /// The `}` closing the `{` at `s` (nested braces counted).
 fn matching_close(toks: &[Tok], s: usize) -> Option<usize> {
 	let mut depth = 0usize;
-	for (i, t) in toks.iter().enumerate().skip(s) {
-		match t {
-			Tok::Ch(b'{') => depth += 1,
-			Tok::Ch(b'}') => {
-				depth -= 1;
-				if depth == 0 {
-					return Some(i);
-				}
-			},
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		toks.iter().enumerate().skip(s).try_for_each(|(i, t)| {
+			match t {
+				Tok::Ch(b'{') => depth += 1,
+				Tok::Ch(b'}') => {
+					depth -= 1;
+					if depth == 0 {
+						return std::ops::ControlFlow::Break(Some(i));
+					}
+				},
+				_ => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -387,19 +420,19 @@ fn split_commas(inner: &[Tok]) -> Option<Vec<Vec<Tok>>> {
 	let mut alts = Vec::new();
 	let mut cur = Vec::new();
 	let mut comma = false;
-	for &t in inner {
+	IntoIterator::into_iter(inner).for_each(|&t| {
 		match t {
 			Tok::Ch(b'{') => depth += 1,
 			Tok::Ch(b'}') => depth = depth.saturating_sub(1),
 			Tok::Ch(b',') if depth == 0 => {
 				comma = true;
 				alts.push(std::mem::take(&mut cur));
-				continue;
+				return;
 			},
 			_ => {},
 		}
 		cur.push(t);
-	}
+	});
 	alts.push(cur);
 	comma.then_some(alts)
 }
@@ -518,10 +551,14 @@ impl Sequence {
 fn split_dots(text: &[u8]) -> Vec<&[u8]> {
 	let mut out = Vec::new();
 	let mut rest = text;
-	while let Some(i) = rest.windows(2).position(|w| w == b"..") {
-		out.push(&rest[..i]);
-		rest = &rest[i + 2..];
-	}
+	omp_continuum::unfold(|| match rest.windows(2).position(|w| w == b"..") {
+		Some(i) => {
+			out.push(&rest[..i]);
+			rest = &rest[i + 2..];
+			None
+		},
+		_ => Some(()),
+	});
 	out.push(rest);
 	out
 }

@@ -59,9 +59,9 @@ impl PipeState {
 	}
 
 	fn wake_all(&mut self) {
-		for w in self.waiters.drain(..) {
+		self.waiters.drain(..).for_each(|w| {
 			w.wake();
-		}
+		});
 	}
 }
 
@@ -100,9 +100,9 @@ impl PipeReader {
 	/// ([`FdRef::end_read_ahead`](crate::bash::FdRef::end_read_ahead)).
 	pub fn unread(&self, bytes: &[u8]) {
 		let mut s = self.0.lock();
-		for &b in bytes.iter().rev() {
+		bytes.iter().rev().for_each(|&b| {
 			s.buf.push_front(b);
-		}
+		});
 		s.wake_all();
 	}
 }

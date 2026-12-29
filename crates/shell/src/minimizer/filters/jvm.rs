@@ -166,25 +166,29 @@ fn normalize_java_diagnostic(payload: &str) -> Cow<'_, str> {
 	let mut normalized = None;
 	let mut remaining = payload;
 	let mut search = payload;
-	while let Some(at) = find::<Utf8>(search.as_bytes(), b".java:[") {
-		let path = search[..at].rsplit(':').next().unwrap_or_default();
-		let coords = &search[at + ".java:[".len()..];
-		if let Some(slash) = path.find('/')
-			&& slash + 1 < path.len()
-			&& let Some((_, rest)) = take_digits(coords)
-			&& let Some((_, rest)) = rest.strip_prefix(',').and_then(take_digits)
-			&& let Some(rest) = rest.strip_prefix(']')
-		{
-			let start = remaining.len() - search.len() + at - path.len() + slash;
-			normalized
-				.get_or_insert_with(|| String::with_capacity(start + rest.len()))
-				.push_str(&remaining[..start]);
-			remaining = rest;
-			search = rest;
-		} else {
-			search = coords;
-		}
-	}
+	omp_continuum::unfold(|| match find::<Utf8>(search.as_bytes(), b".java:[") {
+		Some(at) => {
+			let path = search[..at].rsplit(':').next().unwrap_or_default();
+			let coords = &search[at + ".java:[".len()..];
+			if let Some(slash) = path.find('/')
+				&& slash + 1 < path.len()
+				&& let Some((_, rest)) = take_digits(coords)
+				&& let Some((_, rest)) = rest.strip_prefix(',').and_then(take_digits)
+				&& let Some(rest) = rest.strip_prefix(']')
+			{
+				let start = remaining.len() - search.len() + at - path.len() + slash;
+				normalized
+					.get_or_insert_with(|| String::with_capacity(start + rest.len()))
+					.push_str(&remaining[..start]);
+				remaining = rest;
+				search = rest;
+			} else {
+				search = coords;
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	match normalized {
 		Some(mut normalized) => {
 			normalized.push_str(remaining);
@@ -354,19 +358,23 @@ fn is_recognized_mvn_goal(a: &str) -> bool {
 fn jvm_positional_tokens<'a>(command: &'a str, value_flags: &[&str]) -> Vec<&'a str> {
 	let mut out = Vec::new();
 	let mut tokens = command.split_whitespace().skip(1);
-	while let Some(tok) = tokens.next() {
-		if tok.starts_with('-') {
-			let bare = tok.trim_start_matches('-');
-			if value_flags
-				.iter()
-				.any(|f| f.trim_start_matches('-') == bare)
-			{
-				tokens.next(); // consume the value that follows this option
+	omp_continuum::unfold(|| match tokens.next() {
+		Some(tok) => {
+			if tok.starts_with('-') {
+				let bare = tok.trim_start_matches('-');
+				if value_flags
+					.iter()
+					.any(|f| f.trim_start_matches('-') == bare)
+				{
+					tokens.next(); // consume the value that follows this option
+				}
+			} else {
+				out.push(tok);
 			}
-		} else {
-			out.push(tok);
-		}
-	}
+			None
+		},
+		_ => Some(()),
+	});
 	out
 }
 
@@ -684,14 +692,14 @@ impl<'a> SurefireBlock<'a> {
 			out.push_str(r);
 			out.push('\n');
 		}
-		for l in lines {
+		IntoIterator::into_iter(lines).for_each(|l| {
 			let t = l.trim_start();
 			if t.starts_with("at ") && is_framework_frame(t) {
-				continue;
+				return;
 			}
 			out.push_str(l);
 			out.push('\n');
-		}
+		});
 		out.push_str(close);
 		out.push('\n');
 		self.failure_trail = true;
@@ -711,10 +719,10 @@ impl<'a> SurefireBlock<'a> {
 			out.push_str(r);
 			out.push('\n');
 		}
-		for l in self.block_lines.drain(..) {
+		self.block_lines.drain(..).for_each(|l| {
 			out.push_str(l);
 			out.push('\n');
-		}
+		});
 		self.in_block = false;
 	}
 }
@@ -823,10 +831,10 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 	let mut dropped_failing: usize = 0;
 	let mut summary = FailuresSummaryCap::new(cap);
 
-	for line in stripped.lines() {
+	stripped.lines().for_each(|line| {
 		let message = MavenMessage::parse(line);
 		match block.step(line, message, &mut out) {
-			SurefireStep::Consumed => continue,
+			SurefireStep::Consumed => return,
 			SurefireStep::FailingClose { running, lines, close } => {
 				if emitted_failing < cap {
 					block.commit_failing(&mut out, running, &lines, close);
@@ -836,7 +844,7 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 					dropped_failing += 1;
 				}
 				keep_continuation = false;
-				continue;
+				return;
 			},
 			SurefireStep::Passthrough => {},
 		}
@@ -845,13 +853,13 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 		if goal == MavenGoal::Test && is_continuation {
 			out.push_str(line);
 			out.push('\n');
-			continue;
+			return;
 		}
 
 		// Failures-summary cap: gate `[ERROR]   ` entries, emit `+N more` tail
 		// before the aggregate. The helper consumes only summary entries.
 		if summary.handle_entry(line, message, &mut out) {
-			continue;
+			return;
 		}
 
 		// Update reactor state even if the outside-block keep-list accepts the
@@ -870,13 +878,13 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 				},
 				_ => line.starts_with("[ERROR]"),
 			};
-			continue;
+			return;
 		}
 		if goal == MavenGoal::Package {
 			if is_continuation {
 				out.push_str(line);
 				out.push('\n');
-				continue;
+				return;
 			}
 			if line.starts_with("[WARNING]") {
 				let payload = match message {
@@ -893,7 +901,7 @@ fn filter_maven_with_cap(raw: &str, cap: usize, goal: MavenGoal) -> String {
 		// Dropped line: reset so a stale flag can't keep an indented line that
 		// follows a dropped `[ERROR]` line.
 		keep_continuation = false;
-	}
+	});
 
 	block.finish(&mut out);
 	summary.finish(&mut out);
@@ -921,7 +929,7 @@ pub fn filter_compile(raw: &str) -> String {
 	let mut keep_continuation = false;
 	let mut seen_warnings: HashSet<Cow<'_, str>> = HashSet::new();
 
-	for line in stripped.lines() {
+	stripped.lines().for_each(|line| {
 		let message = MavenMessage::parse(line);
 		if is_maven_build_footer(message)
 			|| matches!(message, MavenMessage::Info(body) if is_maven_module_banner(body)
@@ -933,23 +941,23 @@ pub fn filter_compile(raw: &str) -> String {
 			out.push_str(line);
 			out.push('\n');
 			keep_continuation = false;
-			continue;
+			return;
 		}
 		// Help boilerplate: drop before the `[ERROR]` catch-all.
 		if is_boilerplate(line, message) {
 			keep_continuation = false;
-			continue;
+			return;
 		}
 		if line.starts_with("[ERROR]") {
 			out.push_str(line);
 			out.push('\n');
 			keep_continuation = true;
-			continue;
+			return;
 		}
 		if keep_continuation && (line.starts_with(' ') || line.starts_with('\t')) {
 			out.push_str(line);
 			out.push('\n');
-			continue;
+			return;
 		}
 		if line.starts_with("[WARNING]") {
 			let payload = match message {
@@ -962,11 +970,11 @@ pub fn filter_compile(raw: &str) -> String {
 				out.push('\n');
 			}
 			keep_continuation = false;
-			continue;
+			return;
 		}
 		// Drop everything else.
 		keep_continuation = false;
-	}
+	});
 
 	out
 }
@@ -1003,14 +1011,14 @@ pub fn filter_quiet(raw: &str) -> String {
 	let mut out = String::new();
 	let mut failure_trail = false;
 
-	for line in stripped.lines() {
+	stripped.lines().for_each(|line| {
 		let message = MavenMessage::parse(line);
 		// Surefire close-line for a failed class — keep + enter failure trail.
 		if parse_surefire_close(message).is_some() {
 			out.push_str(line);
 			out.push('\n');
 			failure_trail = line.contains("<<< FAILURE!") || line.contains("<<< ERROR!");
-			continue;
+			return;
 		}
 
 		// Per-test failure subline.
@@ -1018,7 +1026,7 @@ pub fn filter_quiet(raw: &str) -> String {
 			out.push_str(line);
 			out.push('\n');
 			failure_trail = true;
-			continue;
+			return;
 		}
 
 		// Failure-trail body: exception class, user-code frames; drop framework
@@ -1027,15 +1035,15 @@ pub fn filter_quiet(raw: &str) -> String {
 			if line.trim().is_empty() {
 				out.push('\n');
 				failure_trail = false;
-				continue;
+				return;
 			}
 			let t = line.trim_start();
 			if t.starts_with("at ") && is_framework_frame(t) {
-				continue;
+				return;
 			}
 			out.push_str(line);
 			out.push('\n');
-			continue;
+			return;
 		}
 
 		// Failure summary keepers.
@@ -1047,18 +1055,18 @@ pub fn filter_quiet(raw: &str) -> String {
 		{
 			out.push_str(line);
 			out.push('\n');
-			continue;
+			return;
 		}
 
 		// Drop post-failure help boilerplate and bare `[ERROR]` dividers.
 		if is_boilerplate(line, message) {
-			continue;
+			return;
 		}
 
 		// Safety net: keep anything else (unexpected output under `-q` is rare).
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 
 	out
 }
@@ -1301,24 +1309,33 @@ fn is_gradle_error_line(line: &str) -> bool {
 
 	const MARKERS: UnitSet = UnitSet::new(b":>Ll");
 	let mut offset = 0;
-	while let Some(at) = MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
-		let found = match bytes[at] {
-			b':' => {
-				let before = &bytes[..at];
-				matches!(before.last(), Some(b'e' | b'E')) && bytes.get(at + 1) == Some(&b' ')
-					|| before.len() >= 5 && before[before.len() - 5..].eq_ignore_ascii_case(b"error")
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
+			Some(at) => {
+				let found = match bytes[at] {
+					b':' => {
+						let before = &bytes[..at];
+						matches!(before.last(), Some(b'e' | b'E')) && bytes.get(at + 1) == Some(&b' ')
+							|| before.len() >= 5
+								&& before[before.len() - 5..].eq_ignore_ascii_case(b"error")
+					},
+					b'>' => strip_ascii_case(&bytes[at..], b"> Could not").is_some(),
+					_ => {
+						strip_ascii_case(&bytes[at..], b"Lint found ").is_some()
+							&& take_digits(&line[at + b"Lint found ".len()..]).is_some_and(|(_, rest)| {
+								strip_ascii_case(rest.as_bytes(), b" error").is_some()
+							})
+					},
+				};
+				if found {
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				offset = at + 1;
+				None
 			},
-			b'>' => strip_ascii_case(&bytes[at..], b"> Could not").is_some(),
-			_ => {
-				strip_ascii_case(&bytes[at..], b"Lint found ").is_some()
-					&& take_digits(&line[at + b"Lint found ".len()..])
-						.is_some_and(|(_, rest)| strip_ascii_case(rest.as_bytes(), b" error").is_some())
-			},
-		};
-		if found {
-			return true;
-		}
-		offset = at + 1;
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	false
 }
@@ -1376,11 +1393,11 @@ fn keep_gradle_build_line(line: &str) -> bool {
 
 fn filter_gradle_build(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if keep_gradle_build_line(line) {
 			out.push(line);
 		}
-	}
+	});
 	primitives::join_lines(&out)
 }
 
@@ -1436,30 +1453,30 @@ fn filter_gradle_test(input: &str) -> String {
 	let mut result_lines: Vec<&str> = Vec::new();
 	let mut in_failure_block = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		// Always-noise lines.
 		if is_gradle_task_line(line) || is_gradle_try_section(line) {
-			continue;
+			return;
 		}
 
 		// Build summary lines always kept.
 		if is_gradle_build_status(line) || is_gradle_actionable(line) || is_gradle_test_summary(line)
 		{
 			result_lines.push(line);
-			continue;
+			return;
 		}
 
 		// PASSED/SKIPPED per-test lines — strip.
 		if is_gradle_passed_or_skipped(line) {
 			in_failure_block = false;
-			continue;
+			return;
 		}
 
 		// FAILED per-test lines — keep + enter failure block for the stack trace.
 		if is_gradle_failed_line(line) {
 			in_failure_block = true;
 			result_lines.push(line);
-			continue;
+			return;
 		}
 
 		// Stack-trace lines following a failure.
@@ -1479,7 +1496,7 @@ fn filter_gradle_test(input: &str) -> String {
 			}
 			// blank lines in failure block: skip (implicit fall-through)
 		}
-	}
+	});
 
 	let filtered = primitives::join_lines(&result_lines);
 
@@ -1533,7 +1550,7 @@ fn filter_gradle_connected(input: &str) -> String {
 	}
 
 	let mut result_lines: Vec<&str> = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_gradle_instrumentation_status(line)
 			|| line.starts_with("INSTRUMENTATION_RESULT:")
 			|| line.starts_with("INSTRUMENTATION_CODE:")
@@ -1542,10 +1559,10 @@ fn filter_gradle_connected(input: &str) -> String {
 			|| is_gradle_task_line(line)
 			|| is_gradle_try_section(line)
 		{
-			continue;
+			return;
 		}
 		result_lines.push(line);
-	}
+	});
 
 	// After stripping instrumentation noise, connected output uses the same
 	// PASSED/FAILED format as unit tests — delegate.
@@ -1563,25 +1580,40 @@ fn filter_gradle_connected(input: &str) -> String {
 /// Finds a `path:line:` or `path:line:column:` prefix anywhere before a
 /// diagnostic marker.
 fn has_lint_location(mut before: &str, with_column: bool) -> bool {
-	while let Some((path, rest)) = before.split_once(':') {
-		if !path.is_empty()
-			&& let Some(after) = take_digits(rest).and_then(|(_, rest)| rest.strip_prefix(':'))
-			&& (!with_column || take_digits(after).is_some_and(|(_, rest)| rest.starts_with(':')))
-		{
-			return true;
-		}
-		before = rest;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match before.split_once(':') {
+			Some((path, rest)) => {
+				if !path.is_empty()
+					&& let Some(after) = take_digits(rest).and_then(|(_, rest)| rest.strip_prefix(':'))
+					&& (!with_column
+						|| take_digits(after).is_some_and(|(_, rest)| rest.starts_with(':')))
+				{
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				before = rest;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	false
 }
 
 /// Finds the rightmost marker whose first letter may be either case.
 fn before_lint_marker<'a>(mut text: &'a str, initial: u8, tail: &[u8]) -> Option<&'a str> {
-	while let Some(at) = rfind::<Utf8>(text.as_bytes(), tail) {
-		if at != 0 && text.as_bytes()[at - 1].eq_ignore_ascii_case(&initial) {
-			return Some(&text[..at - 1]);
-		}
-		text = &text[..at];
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match rfind::<Utf8>(text.as_bytes(), tail) {
+			Some(at) => {
+				if at != 0 && text.as_bytes()[at - 1].eq_ignore_ascii_case(&initial) {
+					return Some(std::ops::ControlFlow::Break(Some(&text[..at - 1])));
+				}
+				text = &text[..at];
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
@@ -1628,29 +1660,46 @@ fn is_gradle_lint_summary(line: &str) -> bool {
 	let (blocks, tail) = rest.as_chunks::<8>();
 
 	// Pick out spaces that follow a digit, including across block boundaries.
-	for (block_index, block) in blocks.iter().enumerate() {
-		let word = u64::from_le_bytes(*block);
-		let leading = (word << 8) | u64::from(previous);
-		let digits = leading ^ ASCII_ZERO;
-		let digits = !((digits | HIGH_BITS).wrapping_sub(TEN) | digits);
-		let spaces = word ^ SPACES;
-		let spaces = spaces.wrapping_sub(ONES) & !spaces;
-		let mut candidates = digits & spaces & HIGH_BITS;
-		while candidates != 0 {
-			let at = block_index * 8 + candidates.trailing_zeros() as usize / 8 + 1;
-			// Borrowing from a zero lane can flag the next lane as well.
-			if bytes[at] == b' ' && is_lint_count_kind(&bytes[at + 1..]) {
-				return true;
-			}
-			candidates &= candidates - 1;
-		}
-		previous = block[7];
+	if let std::ops::ControlFlow::Break(value) =
+		blocks
+			.iter()
+			.enumerate()
+			.try_for_each(|(block_index, block)| {
+				let word = u64::from_le_bytes(*block);
+				let leading = (word << 8) | u64::from(previous);
+				let digits = leading ^ ASCII_ZERO;
+				let digits = !((digits | HIGH_BITS).wrapping_sub(TEN) | digits);
+				let spaces = word ^ SPACES;
+				let spaces = spaces.wrapping_sub(ONES) & !spaces;
+				let mut candidates = digits & spaces & HIGH_BITS;
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if candidates == 0 {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
+					let at = block_index * 8 + candidates.trailing_zeros() as usize / 8 + 1;
+					// Borrowing from a zero lane can flag the next lane as well.
+					if bytes[at] == b' ' && is_lint_count_kind(&bytes[at + 1..]) {
+						return Some(std::ops::ControlFlow::Break(true));
+					}
+					candidates &= candidates - 1;
+					None
+				}) {
+					return std::ops::ControlFlow::Break(value);
+				}
+				previous = block[7];
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
-	for (index, &byte) in tail.iter().enumerate() {
-		if byte == b' ' && previous.is_ascii_digit() && is_lint_count_kind(&tail[index + 1..]) {
-			return true;
-		}
-		previous = byte;
+	if let std::ops::ControlFlow::Break(value) =
+		tail.iter().enumerate().try_for_each(|(index, &byte)| {
+			if byte == b' ' && previous.is_ascii_digit() && is_lint_count_kind(&tail[index + 1..]) {
+				return std::ops::ControlFlow::Break(true);
+			}
+			previous = byte;
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }
@@ -1670,22 +1719,29 @@ fn is_gradle_lint_report(line: &str) -> bool {
 	const MARKERS: UnitSet = UnitSet::new(b"W/");
 	let bytes = line.as_bytes();
 	let mut offset = 0;
-	while let Some(at) = MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
-		let rest = &bytes[at + 1..];
-		if match bytes[at] {
-			b'/' => {
-				rest.starts_with(b"build/reports/lint")
-					|| rest.starts_with(b"/") && bytes[..at].ends_with(b"file:")
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
+			Some(at) => {
+				let rest = &bytes[at + 1..];
+				if match bytes[at] {
+					b'/' => {
+						rest.starts_with(b"build/reports/lint")
+							|| rest.starts_with(b"/") && bytes[..at].ends_with(b"file:")
+					},
+					_ => rest.strip_prefix(b"rote ").is_some_and(|rest| {
+						rest.starts_with(b"HTML report")
+							|| rest.starts_with(b"XML report")
+							|| rest.starts_with(b"text report")
+					}),
+				} {
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				offset = at + 1;
+				None
 			},
-			_ => rest.strip_prefix(b"rote ").is_some_and(|rest| {
-				rest.starts_with(b"HTML report")
-					|| rest.starts_with(b"XML report")
-					|| rest.starts_with(b"text report")
-			}),
-		} {
-			return true;
-		}
-		offset = at + 1;
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	false
 }
@@ -1706,10 +1762,10 @@ fn filter_gradle_lint(input: &str) -> String {
 	let mut result_lines: Vec<&str> = Vec::new();
 	let mut context_remaining: usize = 0;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_gradle_task_line(line) || is_gradle_try_section(line) || is_gradle_lint_report(line) {
 			context_remaining = 0;
-			continue;
+			return;
 		}
 
 		let is_android_lint =
@@ -1730,7 +1786,7 @@ fn filter_gradle_lint(input: &str) -> String {
 			} else {
 				0
 			};
-			continue;
+			return;
 		}
 
 		if context_remaining > 0 {
@@ -1742,7 +1798,7 @@ fn filter_gradle_lint(input: &str) -> String {
 				context_remaining -= 1;
 			}
 		}
-	}
+	});
 
 	let filtered = primitives::join_lines(&result_lines);
 
@@ -1785,7 +1841,7 @@ fn filter_gradle_dependencies(input: &str) -> String {
 	let mut current_deps: Vec<String> = Vec::new();
 	let mut total_deps = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 
 		// Skip noise.
@@ -1800,7 +1856,7 @@ fn filter_gradle_dependencies(input: &str) -> String {
 			|| trimmed == "No dependencies"
 			|| trimmed == "(n)"
 		{
-			continue;
+			return;
 		}
 
 		// Configuration header: "compileClasspath - Compile classpath …". Not
@@ -1816,7 +1872,7 @@ fn filter_gradle_dependencies(input: &str) -> String {
 			}
 			current_config = trimmed.split(" - ").next().unwrap_or(trimmed).to_string();
 			current_deps.clear();
-			continue;
+			return;
 		}
 
 		// Top-level dependencies only (first level of the tree). Check the
@@ -1830,7 +1886,7 @@ fn filter_gradle_dependencies(input: &str) -> String {
 			current_deps.push(dep);
 			total_deps += 1;
 		}
-	}
+	});
 
 	// Flush last config.
 	if !current_config.is_empty() && !current_deps.is_empty() {
@@ -1849,15 +1905,15 @@ fn filter_gradle_dependencies(input: &str) -> String {
 		format!("{} top-level dependencies across {} configurations\n", total_deps, configs.len());
 
 	let cap = max_gradle_deps();
-	for (config, deps) in &configs {
+	IntoIterator::into_iter(&configs).for_each(|(config, deps)| {
 		let _ = write!(result, "\n{} ({}):\n", config, deps.len());
-		for dep in deps.iter().take(cap) {
+		deps.iter().take(cap).for_each(|dep| {
 			let _ = writeln!(result, "  {dep}");
-		}
+		});
 		if deps.len() > cap {
 			let _ = writeln!(result, "  […{} dependencies elided…]", deps.len() - cap);
 		}
-	}
+	});
 
 	result.trim_end().to_string()
 }
@@ -1872,15 +1928,15 @@ fn filter_gradle_dependencies(input: &str) -> String {
 /// noise is dropped. Verbose flags already short-circuited to passthrough.
 fn filter_gradle_other(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_gradle_task_line(line)
 			|| GRADLE_DAEMON_PREFIXES.iter().any(|p| line.starts_with(p))
 			|| is_gradle_progress(line)
 		{
-			continue;
+			return;
 		}
 		out.push(line);
-	}
+	});
 	primitives::join_lines(&out)
 }
 
@@ -1909,11 +1965,11 @@ fn filter_gradle_other(input: &str) -> String {
 /// expected ANSI-stripped by the caller.
 fn filter_spring_boot(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if spring_boot_keep(line) {
 			out.push(line);
 		}
-	}
+	});
 	let kept = primitives::join_lines(&out);
 	primitives::head_tail_cap(&kept, CapClass::List)
 }
@@ -1939,40 +1995,56 @@ fn spring_boot_keep(line: &str) -> bool {
 /// Recognizes the Spring Boot startup-completion message `Started App in 3.2
 /// seconds`.
 fn is_spring_started(mut line: &str) -> bool {
-	while let Some((_, after)) = line.split_once('S') {
-		if let Some(rest) = after.strip_prefix("tarted") {
-			let mut rest = rest.chars();
-			// Only one separator is consumed: a second one could just precede
-			// `in`.
-			if rest.next().is_some_and(char::is_whitespace) {
-				let rest = rest.as_str();
-				return rest.match_indices("in").any(|(at, word)| {
-					rest[..at]
-						.chars()
-						.next_back()
-						.is_some_and(char::is_whitespace)
-						&& rest[at + word.len()..]
-							.chars()
-							.next()
-							.is_some_and(char::is_whitespace)
-				});
-			}
-		}
-		line = after;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match line.split_once('S') {
+			Some((_, after)) => {
+				if let Some(rest) = after.strip_prefix("tarted") {
+					let mut rest = rest.chars();
+					// Only one separator is consumed: a second one could just
+					// precede `in`.
+					if rest.next().is_some_and(char::is_whitespace) {
+						let rest = rest.as_str();
+						return Some(std::ops::ControlFlow::Break(rest.match_indices("in").any(
+							|(at, word)| {
+								rest[..at]
+									.chars()
+									.next_back()
+									.is_some_and(char::is_whitespace)
+									&& rest[at + word.len()..]
+										.chars()
+										.next()
+										.is_some_and(char::is_whitespace)
+							},
+						)));
+					}
+				}
+				line = after;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	false
 }
 
 /// Recognizes a Maven or Gradle build status marker in Spring Boot output.
 fn is_spring_build(mut line: &str) -> bool {
-	while let Some((_, after)) = line.split_once('B') {
-		if after
-			.strip_prefix("UILD")
-			.is_some_and(|rest| rest.chars().next().is_some_and(char::is_whitespace))
-		{
-			return true;
-		}
-		line = after;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match line.split_once('B') {
+			Some((_, after)) => {
+				if after
+					.strip_prefix("UILD")
+					.is_some_and(|rest| rest.chars().next().is_some_and(char::is_whitespace))
+				{
+					return Some(std::ops::ControlFlow::Break(true));
+				}
+				line = after;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	false
 }

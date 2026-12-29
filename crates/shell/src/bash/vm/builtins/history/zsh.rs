@@ -187,14 +187,14 @@ pub fn historywords_param(
 		return Ok(Vec::new());
 	};
 	let mut out = Vec::new();
-	for i in (0..=top).rev() {
+	(0..=top).rev().for_each(|i| {
 		let text = h.text_at(i);
 		let words = h.words_at(i);
-		for w in words.chunks(2).rev() {
+		words.chunks(2).rev().for_each(|w| {
 			let (s, e) = (w[0] as usize, w[1] as usize);
 			out.push(BString::from(text.get(s..e.min(text.len())).unwrap_or_default()));
-		}
-	}
+		});
+	});
 	Ok(out)
 }
 
@@ -386,19 +386,20 @@ pub fn drive<T>(
 	base: u32,
 	mut op: impl FnMut(&mut Steps<'_>) -> Result<T, Pending>,
 ) -> Result<T, WaitKey> {
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 		let res = {
 			let look = |p: &Probe| probe::cached(sc, p).cloned();
 			let mut steps = Steps::new(&look, base);
 			op(&mut steps)
 		};
 		match res {
-			Ok(v) => return Ok(v),
+			Ok(v) => return Ok(std::ops::ControlFlow::Break(Ok(v))),
 			Err(Pending(p)) => {
 				probe::perform(k, cx, vp, sc, &p)?;
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// Replay an editing operation from the authoritative store after a pending
@@ -412,13 +413,13 @@ fn drive_hist<T>(
 	base: u32,
 	mut op: impl FnMut(Hist, &mut Steps<'_>) -> Result<T, Pending>,
 ) -> Result<Result<T, StoreError>, WaitKey> {
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 		let mut h = match Hist::take(&k.root, cx.store, vp) {
 			Ok(h) => h,
-			Err(e) => return Ok(Err(e)),
+			Err(e) => return Ok(std::ops::ControlFlow::Break(Ok(Err(e)))),
 		};
 		if let Err(e) = init_state(&mut h.st, &k.root, cx.store, vp) {
-			return Ok(Err(e));
+			return Ok(std::ops::ControlFlow::Break(Ok(Err(e))));
 		}
 		let res = {
 			let look = |p: &Probe| probe::cached(sc, p).cloned();
@@ -426,12 +427,13 @@ fn drive_hist<T>(
 			op(h, &mut steps)
 		};
 		match res {
-			Ok(v) => return Ok(Ok(v)),
+			Ok(v) => return Ok(std::ops::ControlFlow::Break(Ok(Ok(v)))),
 			Err(Pending(p)) => {
 				probe::perform(k, cx, vp, sc, &p)?;
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// Run a history operation's steps from a builtin (the builtin runs again
@@ -450,9 +452,9 @@ pub fn in_builtin<T>(
 
 /// Queue zsh's messages (`zerr`/`zwarn` texts) as diagnostics.
 fn report_k(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, r: Report) {
-	for m in r.msgs {
+	IntoIterator::into_iter(r.msgs).for_each(|m| {
 		k.diag(cx, vp, 0, Diag::Usage { msg: m.to_str_lossy().into_owned().into() });
-	}
+	});
 }
 
 /// zsh `hbegin(1)` for the next event of an interactive shell reading
@@ -898,9 +900,9 @@ pub fn exit_save_in_builtin(ctx: &mut Ctx<'_, '_>) -> Result<(), Need> {
 	})?;
 	h.save(&mut ctx.k.root, ctx.cx.store, ctx.vp);
 	super::zfc::stack_save(&stack, &mut ctx.k.root, ctx.cx.store, ctx.vp);
-	for m in r.msgs {
+	IntoIterator::into_iter(r.msgs).for_each(|m| {
 		ctx.diag(Diag::Usage { msg: m.to_str_lossy().into_owned().into() });
-	}
+	});
 	Ok(())
 }
 
@@ -961,16 +963,16 @@ fn reduce_blanks(chline: &mut Vec<u8>, words: &mut [u32], ignorespace: bool) {
 	};
 	let n = words.len() / 2;
 	let mut len = spacecount;
-	for i in 0..n {
+	(0..n).for_each(|i| {
 		len += (words[2 * i + 1] - words[2 * i]) as usize
 			+ usize::from(i > 0 && words[2 * i] > words[2 * i - 1]);
-	}
+	});
 	if len >= chline.len() {
 		return;
 	}
 	let lastptr = if n > 0 { words[2 * n - 1] as usize } else { 0 };
 	let mut pos = spacecount;
-	for i in 0..n {
+	(0..n).for_each(|i| {
 		let (start, end) = (words[2 * i] as usize, words[2 * i + 1] as usize);
 		let wlen = end - start;
 		let needblank = usize::from(i + 1 < n && words[2 * i + 2] > words[2 * i + 1]);
@@ -980,7 +982,7 @@ fn reduce_blanks(chline: &mut Vec<u8>, words: &mut [u32], ignorespace: bool) {
 			words[2 * i + 1] = (pos + wlen) as u32;
 		}
 		pos += wlen + needblank;
-	}
+	});
 	let tail = chline[lastptr..].to_vec();
 	if tail.iter().all(|&c| super::model::inblank(c)) {
 		chline.truncate(pos);

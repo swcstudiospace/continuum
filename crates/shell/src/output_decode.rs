@@ -135,27 +135,31 @@ impl OutputDecoder {
 			}
 			bytes = rest;
 		}
-		loop {
-			match xutf::decode(bytes) {
-				Ok(text) => {
-					out.push_str(text);
-					return out;
-				},
-				Err(DecodeError::Invalid { valid_prefix, invalid_sequence, remaining_input }) => {
-					out.push_str(valid_prefix);
-					if let Some(text) = self.fall_back(invalid_sequence, remaining_input, false) {
-						out.push_str(&text);
-						return out;
-					}
-					out.push_str(REPLACEMENT_CHARACTER);
-					bytes = remaining_input;
-				},
-				Err(DecodeError::Incomplete { valid_prefix, incomplete_suffix }) => {
-					out.push_str(valid_prefix);
-					self.mode = Mode::Utf8(incomplete_suffix);
-					return out;
-				},
-			}
+		{
+			omp_continuum::unfold(|| {
+				match xutf::decode(bytes) {
+					Ok(text) => {
+						out.push_str(text);
+						return Some(());
+					},
+					Err(DecodeError::Invalid { valid_prefix, invalid_sequence, remaining_input }) => {
+						out.push_str(valid_prefix);
+						if let Some(text) = self.fall_back(invalid_sequence, remaining_input, false) {
+							out.push_str(&text);
+							return Some(());
+						}
+						out.push_str(REPLACEMENT_CHARACTER);
+						bytes = remaining_input;
+					},
+					Err(DecodeError::Incomplete { valid_prefix, incomplete_suffix }) => {
+						out.push_str(valid_prefix);
+						self.mode = Mode::Utf8(incomplete_suffix);
+						return Some(());
+					},
+				}
+				None
+			});
+			out
 		}
 	}
 
@@ -378,36 +382,40 @@ impl LineDecoder {
 	fn push(&mut self, mut bytes: &[u8]) -> String {
 		self.tail_kept = false;
 		let mut out = String::with_capacity(bytes.len());
-		loop {
-			if self.held.is_empty() {
-				let ascii = bytes
-					.iter()
-					.position(|byte| !byte.is_ascii())
-					.unwrap_or(bytes.len());
-				if bytes[..ascii].contains(&b'\n') {
-					self.line = None;
+		{
+			omp_continuum::unfold(|| {
+				if self.held.is_empty() {
+					let ascii = bytes
+						.iter()
+						.position(|byte| !byte.is_ascii())
+						.unwrap_or(bytes.len());
+					if bytes[..ascii].contains(&b'\n') {
+						self.line = None;
+					}
+					// SAFETY: ASCII is valid UTF-8.
+					out.push_str(unsafe { str::from_utf8_unchecked(&bytes[..ascii]) });
+					bytes = &bytes[ascii..];
+					if bytes.is_empty() {
+						return Some(());
+					}
 				}
-				// SAFETY: ASCII is valid UTF-8.
-				out.push_str(unsafe { str::from_utf8_unchecked(&bytes[..ascii]) });
-				bytes = &bytes[ascii..];
-				if bytes.is_empty() {
-					return out;
-				}
-			}
-			let Some(end) = bytes.iter().position(|&byte| byte == b'\n') else {
-				self.held.extend_from_slice(bytes);
-				if self.held.len() >= MAX_HELD_LINE {
-					out.push_str(&self.flush_complete());
-				}
-				return out;
-			};
-			self.held.extend_from_slice(&bytes[..end]);
-			out.push_str(&self.decode(&self.held, self.encoding_for(&self.held)));
-			self.held.clear();
-			self.line = None;
-			out.push('\n');
-			bytes = &bytes[end + 1..];
-		}
+				let Some(end) = bytes.iter().position(|&byte| byte == b'\n') else {
+					self.held.extend_from_slice(bytes);
+					if self.held.len() >= MAX_HELD_LINE {
+						out.push_str(&self.flush_complete());
+					}
+					return Some(());
+				};
+				self.held.extend_from_slice(&bytes[..end]);
+				out.push_str(&self.decode(&self.held, self.encoding_for(&self.held)));
+				self.held.clear();
+				self.line = None;
+				out.push('\n');
+				bytes = &bytes[end + 1..];
+				None
+			});
+			return out;
+		};
 	}
 
 	const fn holds_undecided(&self) -> bool {
@@ -531,22 +539,26 @@ struct Utf8Shape {
 impl Utf8Shape {
 	fn of(mut bytes: &[u8]) -> Self {
 		let mut shape = Self { multibyte: 0, invalid: 0, cut_tail: false };
-		loop {
-			let (valid, rest) = match xutf::decode(bytes) {
-				Ok(text) => (text, None),
-				Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
-					(valid_prefix, Some(remaining_input))
-				},
-				Err(DecodeError::Incomplete { valid_prefix, .. }) => {
-					shape.cut_tail = true;
-					(valid_prefix, None)
-				},
-			};
-			shape.multibyte += valid.chars().filter(|ch| !ch.is_ascii()).count();
-			let Some(rest) = rest else { return shape };
-			shape.invalid += 1;
-			bytes = rest;
-		}
+		{
+			omp_continuum::unfold(|| {
+				let (valid, rest) = match xutf::decode(bytes) {
+					Ok(text) => (text, None),
+					Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
+						(valid_prefix, Some(remaining_input))
+					},
+					Err(DecodeError::Incomplete { valid_prefix, .. }) => {
+						shape.cut_tail = true;
+						(valid_prefix, None)
+					},
+				};
+				shape.multibyte += valid.chars().filter(|ch| !ch.is_ascii()).count();
+				let Some(rest) = rest else { return Some(()) };
+				shape.invalid += 1;
+				bytes = rest;
+				None
+			});
+			return shape;
+		};
 	}
 }
 
@@ -579,16 +591,22 @@ fn is_dbcs_lead(codepage: u32, byte: u8) -> bool {
 #[cfg(windows)]
 fn complete_acp_len(codepage: u32, bytes: &[u8], eof: bool) -> usize {
 	let mut index = 0;
-	while index < bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(index < bytes.len()) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if is_dbcs_lead(codepage, bytes[index]) {
 			if index + 1 < bytes.len() {
 				index += 2;
 			} else {
-				return if eof { bytes.len() } else { index };
+				return Some(std::ops::ControlFlow::Break(if eof { bytes.len() } else { index }));
 			}
 		} else {
 			index += 1;
 		}
+		None
+	}) {
+		return value;
 	}
 	index
 }

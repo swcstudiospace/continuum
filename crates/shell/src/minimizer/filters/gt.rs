@@ -62,15 +62,15 @@ fn compact_log(input: &str) -> String {
 	let mut omitted_entries = 0usize;
 	let max_entries = 24usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_graph_node(line) {
 			entries += 1;
 			if entries > max_entries {
 				omitted_entries += 1;
-				continue;
+				return;
 			}
 		} else if entries > max_entries {
-			continue;
+			return;
 		}
 
 		let trimmed = remove_email_fragments(line.trim_end());
@@ -78,7 +78,7 @@ fn compact_log(input: &str) -> String {
 			out.push_str(&primitives::truncate_line(&trimmed, 140));
 			out.push('\n');
 		}
-	}
+	});
 
 	if omitted_entries > 0 {
 		let _ = writeln!(out, "[…{omitted_entries} entries elided…]");
@@ -91,17 +91,17 @@ fn compact_noisy_command(input: &str, exit_code: i32) -> String {
 	let deduped = primitives::dedup_consecutive_lines(input);
 	let mut kept = String::new();
 
-	for line in deduped.lines() {
+	deduped.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_progress_noise(trimmed) {
-			continue;
+			return;
 		}
 		if exit_code == 0 && is_low_value_status(trimmed) {
-			continue;
+			return;
 		}
 		kept.push_str(trimmed);
 		kept.push('\n');
-	}
+	});
 
 	let candidate = if kept.trim().is_empty() {
 		deduped
@@ -128,13 +128,13 @@ fn dense_sync_summary(input: &str, exit_code: i32) -> Option<String> {
 	let mut deleted = 0usize;
 	let mut deleted_names = Vec::new();
 
-	for raw in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|raw| {
 		let line = raw.trim();
 		if line.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if is_error_line(line) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		// Real `gt sync` emits the top-level confirmation `Synced with remote`
 		// (no "branch" token); per-branch forms read `Synced ... branch`. Count
@@ -147,6 +147,9 @@ fn dense_sync_summary(input: &str, exit_code: i32) -> Option<String> {
 			deleted += 1;
 			deleted_names.push(name);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if synced == 0 && deleted == 0 {
@@ -186,17 +189,20 @@ fn dense_restack_summary(input: &str, exit_code: i32) -> Option<String> {
 	}
 
 	let mut restacked = 0usize;
-	for raw in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|raw| {
 		let line = raw.trim();
 		if line.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if is_error_line(line) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if (line.contains("Restacked") || line.contains("Rebased")) && line.contains("branch") {
 			restacked += 1;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if restacked == 0 {
@@ -242,13 +248,13 @@ fn is_graph_node(line: &str) -> bool {
 
 fn remove_email_fragments(line: &str) -> String {
 	let mut words = Vec::new();
-	for word in line.split_whitespace() {
+	line.split_whitespace().for_each(|word| {
 		let stripped = word.trim_matches(|ch: char| matches!(ch, '<' | '>' | '(' | ')' | ','));
 		if stripped.contains('@') && stripped.contains('.') {
-			continue;
+			return;
 		}
 		words.push(word);
-	}
+	});
 	words.join(" ")
 }
 

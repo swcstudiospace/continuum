@@ -76,13 +76,13 @@ fn command_tokens(command: &str) -> impl Iterator<Item = &str> {
 
 fn filter_cmake(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_cmake_noise(trimmed, exit_code) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line.trim_end());
-	}
+	});
 	finish_filtered(input, out, exit_code, "cmake: ok")
 }
 
@@ -106,13 +106,13 @@ fn is_cmake_noise(line: &str, exit_code: i32) -> bool {
 
 fn filter_ctest(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_ctest_noise(trimmed, exit_code) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line.trim_end());
-	}
+	});
 	finish_filtered(input, out, exit_code, "ctest: ok")
 }
 
@@ -129,13 +129,13 @@ fn is_ctest_noise(line: &str, exit_code: i32) -> bool {
 
 fn filter_ninja(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_ninja_noise(trimmed, exit_code) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line.trim_end());
-	}
+	});
 	finish_filtered(input, out, exit_code, "ninja: ok")
 }
 
@@ -167,32 +167,32 @@ fn filter_gtest(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
 	let mut keeping_failure = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if trimmed.trim().is_empty() {
 			if keeping_failure {
 				primitives::push_line(&mut out, "");
 			}
-			continue;
+			return;
 		}
 		if is_gtest_pass_noise(trimmed) {
 			keeping_failure = false;
-			continue;
+			return;
 		}
 		if is_gtest_summary(trimmed) {
 			keeping_failure = false;
 			primitives::push_line(&mut out, line.trim_end());
-			continue;
+			return;
 		}
 		if is_gtest_failure_start(trimmed) || is_important(trimmed) {
 			keeping_failure = true;
 			primitives::push_line(&mut out, line.trim_end());
-			continue;
+			return;
 		}
 		if keeping_failure || (exit_code != 0 && looks_like_source_location(trimmed)) {
 			primitives::push_line(&mut out, line.trim_end());
 		}
-	}
+	});
 
 	finish_filtered(input, out, exit_code, "gtest: ok")
 }

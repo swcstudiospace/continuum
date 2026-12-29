@@ -71,33 +71,33 @@ mod platform {
 			let mut by_parent = false;
 			match list_threads(self.pid) {
 				Ok(entries) => {
-					for entry in entries {
+					let _ = IntoIterator::into_iter(entries).try_for_each(|entry| {
 						let entry = match entry {
 							Ok(entry) => entry,
 							Err(error) if self.gone_while_running(&error) => {
 								by_parent = true;
-								break;
+								return std::ops::ControlFlow::Break(());
 							},
-							Err(_) => continue,
+							Err(_) => return std::ops::ControlFlow::Continue(()),
 						};
 						let name = entry.file_name();
 						let Some(tid_str) = name.to_str() else {
-							continue;
+							return std::ops::ControlFlow::Continue(());
 						};
 						if tid_str.parse::<i32>().is_err() {
-							continue;
+							return std::ops::ControlFlow::Continue(());
 						}
 						match read_children(self.pid, tid_str) {
 							Ok(content) => {
 								// The file is readable -> this kernel has
 								// CONFIG_PROC_CHILDREN.
 								children_file_available = true;
-								for part in content.split_whitespace() {
+								content.split_whitespace().for_each(|part| {
 									let Ok(child_pid) = part.parse::<i32>() else {
-										continue;
+										return;
 									};
 									self.push_validated_child(child_pid, &mut seen, &mut out);
-								}
+								});
 							},
 							// Once the scan is due, no later thread needs the check.
 							Err(error) if !by_parent && self.gone_while_running(&error) => {
@@ -105,7 +105,8 @@ mod platform {
 							},
 							Err(_) => {},
 						}
-					}
+						std::ops::ControlFlow::Continue(())
+					});
 				},
 				Err(error) if self.gone_while_running(&error) => by_parent = true,
 				Err(_) => return out,
@@ -121,9 +122,9 @@ mod platform {
 			// was gone, so kernels that support it keep the cheap per-task
 			// fast path.
 			if !children_file_available || by_parent {
-				for child_pid in sys::pids() {
+				IntoIterator::into_iter(sys::pids()).for_each(|child_pid| {
 					self.push_validated_child(child_pid, &mut seen, &mut out);
-				}
+				});
 			}
 			out
 		}
@@ -210,7 +211,7 @@ mod platform {
 		}
 
 		pub fn status(&self) -> ProcessStatus {
-			loop {
+			omp_continuum::unfold(|| {
 				let mut pollfd =
 					libc::pollfd { fd: self.pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
 				// SAFETY: `pollfd` points to one initialized `pollfd` element, and
@@ -224,20 +225,20 @@ mod platform {
 					// `Exited` here makes every downstream signal/kill fall
 					// through silently.
 					if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-						continue;
+						return None;
 					}
-					return ProcessStatus::Running;
+					return Some(ProcessStatus::Running);
 				}
 				if ready == 0 {
-					return ProcessStatus::Running;
+					return Some(ProcessStatus::Running);
 				}
 				if (pollfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL))
 					!= 0
 				{
-					return ProcessStatus::Exited;
+					return Some(ProcessStatus::Exited);
 				}
-				return ProcessStatus::Running;
-			}
+				Some(ProcessStatus::Running)
+			})
 		}
 
 		/// Resolves once the process exits: its pidfd becomes readable then.
@@ -265,12 +266,12 @@ mod platform {
 		}
 
 		fn descendants_into(&self, out: &mut Vec<Self>, visited: &mut HashSet<i32>) {
-			for child in self.children() {
+			IntoIterator::into_iter(self.children()).for_each(|child| {
 				if visited.insert(child.pid) {
 					child.descendants_into(out, visited);
 					out.push(child);
 				}
-			}
+			});
 		}
 
 		fn live_identity(&self) -> bool {
@@ -466,18 +467,18 @@ mod platform {
 			let Some(child_pids) = tree.get(&parent) else {
 				return;
 			};
-			for &child_pid in child_pids {
+			IntoIterator::into_iter(child_pids).for_each(|&child_pid| {
 				if !visited.insert(child_pid) {
-					continue;
+					return;
 				}
 				let Some(child) = Self::from_pid(child_pid) else {
-					continue;
+					return;
 				};
 				// Post-order: grandchildren first, so leaf processes get signalled
 				// before their parents during tree termination.
 				Self::collect_descendants_from_tree(child_pid, tree, visited, out);
 				out.push(child);
-			}
+			});
 		}
 
 		pub fn status(&self) -> ProcessStatus {
@@ -556,18 +557,18 @@ mod platform {
 	pub(super) fn build_process_tree() -> HashMap<i32, Vec<i32>> {
 		let pids = sys::pids();
 		let mut tree: HashMap<i32, Vec<i32>> = HashMap::with_capacity(pids.len() / 2);
-		for pid in pids {
+		IntoIterator::into_iter(pids).for_each(|pid| {
 			let Some(info) = sys::bsdinfo(pid) else {
-				continue;
+				return;
 			};
 			let Ok(ppid) = i32::try_from(info.pbi_ppid) else {
-				continue;
+				return;
 			};
 			if ppid <= 0 {
-				continue;
+				return;
 			}
 			tree.entry(ppid).or_default().push(pid);
-		}
+		});
 		tree
 	}
 
@@ -713,18 +714,18 @@ mod platform {
 			let Some(children) = u32::try_from(self.pid).ok().and_then(|pid| tree.get(&pid)) else {
 				return;
 			};
-			for &child_pid in children {
+			IntoIterator::into_iter(children).for_each(|&child_pid| {
 				if !visited.insert(child_pid) {
-					continue;
+					return;
 				}
 				let Some(child) = self.child(child_pid) else {
-					continue;
+					return;
 				};
 				// Post-order: collect grandchildren first so leaves are signalled
 				// before their parents during tree termination.
 				child.collect_descendants_from_tree(tree, visited, out);
 				out.push(child);
-			}
+			});
 		}
 
 		/// The handle pins the original kernel process object even after the
@@ -755,9 +756,9 @@ mod platform {
 	/// Build a map of `parent_pid` -> [`child_pids`] for all processes.
 	fn build_process_tree() -> HashMap<u32, SmallVec<[u32; 4]>> {
 		let mut tree: HashMap<u32, SmallVec<[u32; 4]>> = HashMap::new();
-		for entry in sys::processes() {
+		IntoIterator::into_iter(sys::processes()).for_each(|entry| {
 			tree.entry(entry.ppid).or_default().push(entry.pid);
-		}
+		});
 		tree
 	}
 
@@ -934,11 +935,11 @@ impl Process {
 		{
 			let _ = kill_process_group(pgid, signal);
 		}
-		for child in &descendants {
+		IntoIterator::into_iter(&descendants).for_each(|child| {
 			if child.inner.kill(signal) {
 				signaled += 1;
 			}
-		}
+		});
 		if !protected.contains(&self.pid()) && self.inner.kill(signal) {
 			signaled += 1;
 		}
@@ -990,9 +991,9 @@ impl Process {
 		if let Some(pgid) = process_group {
 			let _ = kill_process_group(pgid, TERM_SIGNAL);
 		}
-		for child in &descendants {
+		IntoIterator::into_iter(&descendants).for_each(|child| {
 			let _ = child.inner.kill(TERM_SIGNAL);
-		}
+		});
 		if !protected.contains(&self.pid()) {
 			let _ = self.inner.kill(TERM_SIGNAL);
 		}
@@ -1020,17 +1021,17 @@ impl Process {
 		if let Some(pgid) = process_group {
 			let _ = kill_process_group(pgid, KILL_SIGNAL);
 		}
-		for fresh in self.signalable_descendants(&protected) {
+		IntoIterator::into_iter(self.signalable_descendants(&protected)).for_each(|fresh| {
 			let known = descendants
 				.iter()
 				.any(|known| known.pid() == fresh.pid() && known.status() == ProcessStatus::Running);
 			if !known {
 				descendants.push(fresh);
 			}
-		}
-		for child in &descendants {
+		});
+		IntoIterator::into_iter(&descendants).for_each(|child| {
 			let _ = child.inner.kill(KILL_SIGNAL);
-		}
+		});
 		if !protected.contains(&self.pid()) {
 			let _ = self.inner.kill(KILL_SIGNAL);
 		}
@@ -1072,14 +1073,17 @@ fn pid_in_protected_subtree(
 ) -> bool {
 	let mut current = pid;
 	// Bound the walk against a corrupted or cyclic parent chain.
-	for _ in 0..256 {
+	if let std::ops::ControlFlow::Break(value) = (0..256).try_for_each(|_| {
 		if protected.contains(&current) {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
 		match parents.get(&current) {
 			Some(&parent) if parent != current => current = parent,
-			_ => return false,
+			_ => return std::ops::ControlFlow::Break(false),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -1109,14 +1113,18 @@ async fn wait_for_exit(
 	}
 
 	let poll_interval = Duration::from_millis(50);
-	let mut elapsed = Duration::ZERO;
-	while timeout.is_none_or(|limit| elapsed < limit) {
+	omp_continuum::drive((ct, Duration::ZERO), |(ct, mut elapsed)| async move {
+		if timeout.is_some_and(|limit| elapsed >= limit) {
+			return std::ops::ControlFlow::Break(Ok(false));
+		}
 		let sleep_for =
 			timeout.map_or(poll_interval, |limit| limit.saturating_sub(elapsed).min(poll_interval));
 		if sleep_for.is_zero() {
-			break;
+			return std::ops::ControlFlow::Break(Ok(false));
 		}
-		ct.heartbeat()?;
+		if let Err(err) = ct.heartbeat() {
+			return std::ops::ControlFlow::Break(Err(err));
+		}
 		tokio::time::sleep(sleep_for).await;
 		elapsed += sleep_for;
 
@@ -1125,11 +1133,11 @@ async fn wait_for_exit(
 				.iter()
 				.all(|process| process.status() != ProcessStatus::Running)
 		{
-			return Ok(true);
+			return std::ops::ControlFlow::Break(Ok(true));
 		}
-	}
-
-	Ok(false)
+		std::ops::ControlFlow::Continue((ct, elapsed))
+	})
+	.await
 }
 
 /// Waits for `root` to exit through the platform's exit notification:
@@ -1287,18 +1295,18 @@ impl TerminationTargets {
 	pub fn signal(&mut self, signal: i32) {
 		#[cfg(unix)]
 		self.refresh_family();
-		for &pgid in &self.pgids {
+		IntoIterator::into_iter(&self.pgids).for_each(|&pgid| {
 			let _ = kill_process_group(pgid, signal);
-		}
+		});
 		#[cfg(unix)]
 		crate::sys::proc::signal_each(
 			self.family.iter().filter(|p| !self.pgids.contains(&p.pgid)),
 			signal,
 		);
 		#[cfg(not(unix))]
-		for process in &self.processes {
+		IntoIterator::into_iter(&self.processes).for_each(|process| {
 			let _ = process.signal_tree(signal);
-		}
+		});
 	}
 
 	/// Re-take [`TerminationTargets::family`] from the recorded processes
@@ -1315,14 +1323,14 @@ impl TerminationTargets {
 			.filter(|p| self.pgids.contains(&p.pgid) && !is_self_process_group(p.pgid))
 			.cloned()
 			.collect();
-		for process in &self.processes {
+		IntoIterator::into_iter(&self.processes).for_each(|process| {
 			// Still running after the scan: its pid named it during the scan.
 			if process.status() == ProcessStatus::Running
 				&& let Some(p) = table.iter().find(|p| p.pid == process.pid())
 			{
 				roots.push(p.clone());
 			}
-		}
+		});
 		roots.append(&mut self.family);
 		self.family = proc::family(&table, &roots);
 	}

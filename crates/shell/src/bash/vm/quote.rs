@@ -17,12 +17,12 @@ pub fn declare(b: &[u8]) -> BString {
 	}
 	let mut out = Vec::with_capacity(b.len() + 2);
 	out.push(b'"');
-	for &c in b {
+	IntoIterator::into_iter(b).for_each(|&c| {
 		if matches!(c, b'"' | b'\\' | b'$' | b'`') {
 			out.push(b'\\');
 		}
 		out.push(c);
-	}
+	});
 	out.push(b'"');
 	BString::from(out)
 }
@@ -34,13 +34,13 @@ pub fn single(b: &[u8]) -> BString {
 	}
 	let mut out = Vec::with_capacity(b.len() + 2);
 	out.push(b'\'');
-	for &c in b {
+	IntoIterator::into_iter(b).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	BString::from(out)
 }
@@ -64,23 +64,29 @@ fn printable_char(ch: &[u8]) -> bool {
 /// above 0x7f is non-printable).
 pub fn ansic_shouldquote(s: &[u8], utf8: bool) -> bool {
 	let mut i = 0;
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = s[i];
 		if c >= 0x80 {
 			if !utf8 {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			let ch = utf8_char(&s[i..]);
 			if ch.len() == 1 || !printable_char(ch) {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			i += ch.len();
-			continue;
+			return None;
 		}
 		if !(0x20..0x7f).contains(&c) {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -91,7 +97,10 @@ pub fn ansic(s: &[u8], utf8: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() * 2 + 3);
 	out.extend_from_slice(b"$'");
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		let esc = match c {
 			0x1b => Some(b'E'),
@@ -108,14 +117,14 @@ pub fn ansic(s: &[u8], utf8: bool) -> Vec<u8> {
 		if let Some(e) = esc {
 			out.extend_from_slice(&[b'\\', e]);
 			i += 1;
-			continue;
+			return None;
 		}
 		if c >= 0x80 && utf8 {
 			let ch = utf8_char(&s[i..]);
 			if ch.len() > 1 && printable_char(ch) {
 				out.extend_from_slice(ch);
 				i += ch.len();
-				continue;
+				return None;
 			}
 		}
 		if (0x20..0x7f).contains(&c) {
@@ -124,7 +133,8 @@ pub fn ansic(s: &[u8], utf8: bool) -> Vec<u8> {
 			out.extend_from_slice(&[b'\\', b'0' + (c >> 6), b'0' + ((c >> 3) & 7), b'0' + (c & 7)]);
 		}
 		i += 1;
-	}
+		None
+	});
 	out.push(b'\'');
 	out
 }
@@ -137,12 +147,12 @@ pub fn sh_single_quote(s: &[u8]) -> Vec<u8> {
 	}
 	let mut out = Vec::with_capacity(s.len() + 2);
 	out.push(b'\'');
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		out.push(c);
 		if c == b'\'' {
 			out.extend_from_slice(b"\\''");
 		}
-	}
+	});
 	out.push(b'\'');
 	out
 }
@@ -185,7 +195,7 @@ pub fn printable_filename(name: &[u8], utf8: bool, metas: bool) -> Cow<'_, [u8]>
 /// Escape glob metacharacters so a quoted string matches literally in a
 /// pattern.
 pub fn glob_escape(b: &[u8], out: &mut Vec<u8>) {
-	for &c in b {
+	IntoIterator::into_iter(b).for_each(|&c| {
 		// `/` too: a quoted `/` must not close a bracket expression when
 		// deciding whether a word is a glob pattern (bash
 		// `unquoted_glob_pattern_p`).
@@ -196,7 +206,7 @@ pub fn glob_escape(b: &[u8], out: &mut Vec<u8>) {
 			out.push(b'\\');
 		}
 		out.push(c);
-	}
+	});
 }
 
 #[cfg(test)]

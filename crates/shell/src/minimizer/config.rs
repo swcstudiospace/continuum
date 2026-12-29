@@ -259,11 +259,11 @@ impl SettingsFile {
 		if let Some(v) = self.legacy_filters {
 			cfg.legacy_filters_active = resolve_legacy_filters(Some(v), None);
 		}
-		for (k, v) in self.tables {
+		IntoIterator::into_iter(self.tables).for_each(|(k, v)| {
 			if v.is_table() && k != "filters" && k != "tests" {
 				cfg.per_command.insert(k.to_lowercase(), v);
 			}
-		}
+		});
 	}
 }
 

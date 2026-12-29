@@ -61,9 +61,9 @@ fn strtol_all(s: &[u8]) -> Option<i64> {
 		return None;
 	}
 	let mut v: i64 = 0;
-	for &c in d {
+	IntoIterator::into_iter(d).for_each(|&c| {
 		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-	}
+	});
 	Some(if neg { v.wrapping_neg() } else { v })
 }
 
@@ -113,7 +113,10 @@ fn zexpandtabs(
 ) -> usize {
 	let mut at_start = true;
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		match s[i] {
 			b'\t' => {
 				if all || at_start {
@@ -122,24 +125,28 @@ fn zexpandtabs(
 						startpos += 1;
 					}
 					if width > 0 {
-						while !startpos.is_multiple_of(width) {
+						omp_continuum::unfold(|| {
+							if startpos.is_multiple_of(width) {
+								return Some(());
+							}
 							out.push(b' ');
 							startpos += 1;
-						}
+							None
+						});
 					}
 				} else {
 					startpos += width - startpos % width;
 					out.push(b'\t');
 				}
 				i += 1;
-				continue;
+				return None;
 			},
 			b'\n' | b'\r' => {
 				out.push(s[i]);
 				i += 1;
 				startpos = 0;
 				at_start = true;
-				continue;
+				return None;
 			},
 			_ => {},
 		}
@@ -159,7 +166,8 @@ fn zexpandtabs(
 		out.extend_from_slice(span(s, i, i + n));
 		startpos += cols;
 		i += n;
-	}
+		None
+	});
 	startpos
 }
 
@@ -183,17 +191,27 @@ pub fn prompt_env_ex(
 /// (and so the `zsh_directory_name` hook) only for those.
 fn uses_named_dirs(fm: &[u8]) -> bool {
 	let mut i = 0;
-	while i < fm.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= fm.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if fm[i] == b'%' {
 			i += 1;
-			while matches!(fm.get(i), Some(b'-' | b'0'..=b'9' | b'(')) {
+			omp_continuum::unfold(|| {
+				if !(matches!(fm.get(i), Some(b'-' | b'0'..=b'9' | b'('))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			if matches!(fm.get(i), Some(b'~' | b'c' | b'.')) {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -261,26 +279,28 @@ pub fn prompt_env_for(
 		zsh_prompt::TermCaps::load(&term, &tenv)
 	};
 	let mut seqs = zsh_prompt::ColourSeqs::default();
-	for h in params::getaparam(ex, b"zle_highlight")?.unwrap_or_default() {
-		let slots: [(&[u8], bool, usize); 6] = [
-			(b"fg_start_code:", true, 0),
-			(b"fg_default_code:", true, 1),
-			(b"fg_end_code:", true, 2),
-			(b"bg_start_code:", false, 0),
-			(b"bg_default_code:", false, 1),
-			(b"bg_end_code:", false, 2),
-		];
-		for (prefix, fg, slot) in slots {
-			if let Some(code) = h.strip_prefix(prefix) {
-				let v = BString::from(getkeystring(code, getkey::KEYS_BINDKEY).0);
-				if fg {
-					seqs.fg[slot] = v;
-				} else {
-					seqs.bg[slot] = v;
+	IntoIterator::into_iter(params::getaparam(ex, b"zle_highlight")?.unwrap_or_default()).for_each(
+		|h| {
+			let slots: [(&[u8], bool, usize); 6] = [
+				(b"fg_start_code:", true, 0),
+				(b"fg_default_code:", true, 1),
+				(b"fg_end_code:", true, 2),
+				(b"bg_start_code:", false, 0),
+				(b"bg_default_code:", false, 1),
+				(b"bg_end_code:", false, 2),
+			];
+			IntoIterator::into_iter(slots).for_each(|(prefix, fg, slot)| {
+				if let Some(code) = h.strip_prefix(prefix) {
+					let v = BString::from(getkeystring(code, getkey::KEYS_BINDKEY).0);
+					if fg {
+						seqs.fg[slot] = v;
+					} else {
+						seqs.bg[slot] = v;
+					}
 				}
-			}
-		}
-	}
+			});
+		},
+	);
 	let nearcolor = if super::zsh_module::loaded(ex.cx.store, ex.vp, b"zsh/nearcolor")? {
 		Some(super::zsh_mod_nearcolor::getnearestcolor as zsh_prompt::NearColour)
 	} else {
@@ -331,16 +351,19 @@ pub fn prompt_env_for(
 fn script_file(ex: &mut Expander<'_, '_>) -> X<(Option<u32>, BString)> {
 	use crate::bash::vm::proc::{FrameKind, ScriptKind};
 	let mut in_function = None;
-	for f in ex.vp.frames.iter().rev() {
+	let _ = ex.vp.frames.iter().rev().try_for_each(|f| {
 		match &f.kind {
 			FrameKind::Function { .. } => {
 				in_function = Some(ex.line);
-				break;
+				return std::ops::ControlFlow::Break(());
 			},
-			FrameKind::Script { what: ScriptKind::Source | ScriptKind::Run, .. } => break,
+			FrameKind::Script { what: ScriptKind::Source | ScriptKind::Run, .. } => {
+				return std::ops::ControlFlow::Break(());
+			},
 			_ => {},
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	Ok((in_function, scriptfilename(ex.k, ex.cx.store, ex.vp)?))
 }
 
@@ -361,7 +384,7 @@ pub fn scriptfilename(
 		state,
 	};
 	let mut seen_function = false;
-	for f in vp.frames.iter().rev() {
+	if let std::ops::ControlFlow::Break(Some(value)) = vp.frames.iter().rev().try_for_each(|f| {
 		match &f.kind {
 			FrameKind::Function { .. } if !seen_function => {
 				seen_function = true;
@@ -370,7 +393,7 @@ pub fn scriptfilename(
 					_ => None,
 				});
 				if let Some(file) = file {
-					return Ok(file);
+					return std::ops::ControlFlow::Break(Some(Ok(file)));
 				}
 			},
 			FrameKind::Script { what: ScriptKind::Source, .. } => {
@@ -378,18 +401,27 @@ pub fn scriptfilename(
 					CallKind::Source { file, .. } => Some(file.clone()),
 					_ => None,
 				});
-				return Ok(file.unwrap_or_else(|| BString::from("zsh")));
+				return std::ops::ControlFlow::Break(Some(Ok(
+					file.unwrap_or_else(|| BString::from("zsh"))
+				)));
 			},
 			FrameKind::Script { what: ScriptKind::Run, .. } => {
 				let link = vp.runs.front().and_then(|r| r.chain.links.first());
 				match link.map(|l| &l.origin) {
-					Some(crate::bash::event::Origin::File(path)) => return Ok(path.clone()),
-					Some(crate::bash::event::Origin::Command) => return Ok(BString::from("zsh")),
-					_ => break,
+					Some(crate::bash::event::Origin::File(path)) => {
+						return std::ops::ControlFlow::Break(Some(Ok(path.clone())));
+					},
+					Some(crate::bash::event::Origin::Command) => {
+						return std::ops::ControlFlow::Break(Some(Ok(BString::from("zsh"))));
+					},
+					_ => return std::ops::ControlFlow::Break(None),
 				}
 			},
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	state::dollar0(store, vp, &k.argv0)
 }
@@ -582,17 +614,21 @@ pub fn print(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], func: Func)
 			getkey::KEYS_ECHO
 		};
 		let mut k = 0;
-		while k < words.len() {
+		omp_continuum::unfold(|| {
+			if k >= words.len() {
+				return Some(());
+			}
 			let (w, stop) = getkeystring(&words[k], how);
 			words[k] = w;
 			if stop {
 				// A `\c` makes this the last argument.
 				nnl = true;
 				words.truncate(k + 1);
-				break;
+				return Some(());
 			}
 			k += 1;
-		}
+			None
+		});
 	}
 	if ops.isset(b'P') || ops.isset(b'D') {
 		let (prompt, dirs) = (ops.isset(b'P'), ops.isset(b'D'));
@@ -702,7 +738,7 @@ pub fn print(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], func: Func)
 				},
 			};
 			let mut startpos = 0;
-			for (k, w) in words.iter().enumerate() {
+			words.iter().enumerate().for_each(|(k, w)| {
 				startpos = zexpandtabs(w, expand, startpos, all, cs.utf8, &mut out);
 				if k + 1 < words.len() {
 					out.push(sep);
@@ -712,14 +748,14 @@ pub fn print(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], func: Func)
 						startpos + usize::from(sep == b' ')
 					};
 				}
-			}
+			});
 		} else {
-			for (k, w) in words.iter().enumerate() {
+			words.iter().enumerate().for_each(|(k, w)| {
 				out.extend_from_slice(w);
 				if k + 1 < words.len() {
 					out.push(sep);
 				}
-			}
+			});
 		}
 		if !(ops.isset(b'n') || nnl || (ops.isset(b'v') && !ops.isset(b'l'))) {
 			out.push(if ops.isset(b'N') { 0 } else { b'\n' });
@@ -770,10 +806,10 @@ pub fn print(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], func: Func)
 		Sink::Var(name) if visarr && !splits.is_empty() => {
 			let mut vals = Vec::with_capacity(splits.len() + 1);
 			let mut start = 0;
-			for &s in &splits {
+			IntoIterator::into_iter(&splits).for_each(|&s| {
 				vals.push(BString::from(span(&out, start, s)));
 				start = s;
-			}
+			});
 			vals.push(BString::from(tail(&out, start)));
 			if let Err(d) = zx(ctx, |ex| params::assignaparam(ex, &name, vals, 0))? {
 				return zerr(ctx, d);
@@ -828,16 +864,17 @@ fn columns(
 	if ops.isset(b'C') {
 		nr = argc.div_ceil(nc);
 		let mut l = 0;
-		for (i, &w) in widths.iter().enumerate() {
+		let _ = widths.iter().enumerate().try_for_each(|(i, &w)| {
 			if across {
 				if i % nc == nc - 1 {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			} else if i >= nr * (nc - 1) {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			l = l.max(w);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		sc = l + 2;
 	} else {
 		let l = widths.iter().copied().max().unwrap_or(0);
@@ -855,10 +892,13 @@ fn columns(
 	}
 	let term = if ops.isset(b'N') { 0 } else { b'\n' };
 	let mut n = 0;
-	for i in 0..nr {
+	(0..nr).for_each(|i| {
 		if across {
 			let mut ic = 0;
-			while ic < nc && n < argc {
+			omp_continuum::unfold(|| {
+				if !(ic < nc && n < argc) {
+					return Some(());
+				}
 				out.extend_from_slice(words.get(n).map_or(&[][..], |w| w.as_slice()));
 				if ic < nc - 1 {
 					let w = widths.get(n).copied().unwrap_or(0);
@@ -866,22 +906,24 @@ fn columns(
 				}
 				ic += 1;
 				n += 1;
-			}
+				None
+			});
 		} else {
 			n = i;
-			loop {
+			omp_continuum::unfold(|| {
 				out.extend_from_slice(words.get(n).map_or(&[][..], |w| w.as_slice()));
 				let l = widths.get(n).copied().unwrap_or(0);
 				n += nr;
 				if n < argc {
 					out.resize(out.len() + sc.saturating_sub(l), b' ');
 				} else {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 		out.push(term);
-	}
+	});
 	Ok(())
 }
 
@@ -891,14 +933,21 @@ fn columns(
 fn display_width(w: &[u8], utf8: bool) -> usize {
 	let mut width = 0;
 	let mut i = 0;
-	while i < w.len() {
+	omp_continuum::unfold(|| {
+		if i >= w.len() {
+			return Some(());
+		}
 		if w[i] == 0x1b || w[i] == 0x9b {
 			i += 1;
-			while i < w.len() && !w[i].is_ascii_alphabetic() {
+			omp_continuum::unfold(|| {
+				if i >= w.len() || w[i].is_ascii_alphabetic() {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			i += 1;
-			continue;
+			return None;
 		}
 		let n = if utf8 {
 			bstr::decode_utf8(tail(w, i)).1.max(1)
@@ -909,7 +958,8 @@ fn display_width(w: &[u8], utf8: bool) -> usize {
 			width += 1;
 		}
 		i += n;
-	}
+		None
+	});
 	width
 }
 
@@ -1127,276 +1177,306 @@ impl Printf<'_, '_, '_> {
 		let mut flen = fmt.len();
 		let (mut first, mut argp, mut maxarg) = (0usize, 0usize, 0usize);
 		let mut argc = args.len();
-		loop {
-			let rcount = self.out.len();
-			if argp > 0 && visarr {
-				self.splits.push(self.out.len());
-			}
-			if maxarg > 0 {
-				first += maxarg;
-				argc = argc.saturating_sub(maxarg);
-				maxarg = 0;
-			}
-			let mut c = 0;
-			while c < flen {
-				if at(fmt, c) != b'%' {
-					self.out.push(at(fmt, c));
-					c += 1;
-					continue;
+		match omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, super::Need> {
+				let rcount = self.out.len();
+				if argp > 0 && visarr {
+					self.splits.push(self.out.len());
 				}
-				let start = c;
-				c += 1;
-				if fmt.get(c) == Some(&b'%') {
-					self.out.push(b'%');
-					c += 1;
-					continue;
+				if maxarg > 0 {
+					first += maxarg;
+					argc = argc.saturating_sub(maxarg);
+					maxarg = 0;
 				}
-				let mut width: i64 = 0;
-				let mut prec: Option<usize> = None;
-				let mut curarg: Option<&[u8]> = None;
-				if fmt.get(c).is_some_and(|d| (b'1'..=b'9').contains(d)) {
-					let (narg, nd) = strtoul(tail(fmt, c));
-					if fmt.get(c + nd) == Some(&b'$') {
-						c += nd + 1;
-						if narg == 0 || narg > argc {
-							return Ok(Err(self.out_of_range(narg)));
+				let mut c = 0;
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+					|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, super::Need> {
+						if c >= flen {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
-						maxarg = maxarg.max(narg);
-						curarg = args.get(first + narg - 1).map(Vec::as_slice);
-					}
-				}
-				let mut f = CFlags::default();
-				while let Some(&d) = fmt.get(c) {
-					match d {
-						b'\'' => {},
-						b'0' => f.zero = true,
-						b'+' => f.plus = true,
-						b'-' => f.left = true,
-						b' ' => f.space = true,
-						b'#' => f.alt = true,
-						_ => break,
-					}
-					c += 1;
-				}
-				if fmt.get(c).is_some_and(u8::is_ascii_digit) {
-					let (w, nd) = strtoul(tail(fmt, c));
-					width = i64::try_from(w).unwrap_or(i64::MAX);
-					c += nd;
-				} else if fmt.get(c) == Some(&b'*') {
-					c += 1;
-					if fmt.get(c).is_some_and(u8::is_ascii_digit) {
-						let (narg, nd) = strtoul(tail(fmt, c));
-						if fmt.get(c + nd) == Some(&b'$') {
-							c += nd + 1;
-							if narg == 0 || narg > argc {
-								return Ok(Err(self.out_of_range(narg)));
-							}
-							maxarg = maxarg.max(narg);
-							argp = first + narg - 1;
+						if at(fmt, c) != b'%' {
+							self.out.push(at(fmt, c));
+							c += 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
-					}
-					if let Some(a) = args.get(argp) {
-						argp += 1;
-						width = self.mathevali(a)?;
-					}
-				}
-				if fmt.get(c) == Some(&b'.') {
-					c += 1;
-					if fmt.get(c) == Some(&b'*') {
+						let start = c;
 						c += 1;
-						if fmt.get(c).is_some_and(u8::is_ascii_digit) {
+						if fmt.get(c) == Some(&b'%') {
+							self.out.push(b'%');
+							c += 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let mut width: i64 = 0;
+						let mut prec: Option<usize> = None;
+						let mut curarg: Option<&[u8]> = None;
+						if fmt.get(c).is_some_and(|d| (b'1'..=b'9').contains(d)) {
 							let (narg, nd) = strtoul(tail(fmt, c));
 							if fmt.get(c + nd) == Some(&b'$') {
 								c += nd + 1;
 								if narg == 0 || narg > argc {
-									return Ok(Err(self.out_of_range(narg)));
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										Ok(Err(self.out_of_range(narg))),
+									)));
 								}
 								maxarg = maxarg.max(narg);
-								argp = first + narg - 1;
+								curarg = args.get(first + narg - 1).map(Vec::as_slice);
 							}
 						}
-						if let Some(a) = args.get(argp) {
-							argp += 1;
-							prec = usize::try_from(self.mathevali(a)?).ok();
-						}
-					} else if fmt.get(c).is_some_and(u8::is_ascii_digit) {
-						let (p, nd) = strtoul(tail(fmt, c));
-						prec = Some(p);
-						c += nd;
-					} else {
-						prec = Some(0);
-					}
-				}
-				// Size modifiers are ignored.
-				if matches!(fmt.get(c), Some(b'l' | b'L' | b'h')) {
-					c += 1;
-				}
-				if curarg.is_none()
-					&& let Some(a) = args.get(argp)
-				{
-					curarg = Some(a);
-					argp += 1;
-				}
-				let conv = fmt.get(c).copied().unwrap_or(0);
-				let mut kind = 0;
-				match conv {
-					b'c' => {
-						let ch = curarg.and_then(|a| a.first().copied()).unwrap_or(0);
-						emit(&mut self.out, b"", &[ch], width, f, false);
-					},
-					b's' | b'b' => {
-						if let Some(a) = curarg {
-							let mut nnl = false;
-							let b: Vec<u8> = if conv == b'b' {
-								let how = if self.bindkey {
-									getkey::KEYS_BINDKEY
-								} else {
-									getkey::KEYS_PRINTF_ARG
-								};
-								let (b, stop) = getkeystring(a, how);
-								nnl = stop;
-								b
-							} else {
-								a.to_vec()
-							};
-							let utf8 = self.quote.cs.utf8;
-							let mut lbytes = b.len();
-							let mut lchars = char_count(&b, utf8);
-							if let Some(p) = prec
-								&& lchars > p
-							{
-								lbytes = char_prefix(&b, p, utf8);
-								lchars = p;
-							}
-							let w = if width > 0 && f.left { -width } else { width };
-							let wl = usize::try_from(w.unsigned_abs()).unwrap_or(0);
-							if w > 0 && lchars < wl {
-								self.out.resize(self.out.len() + wl - lchars, b' ');
-							}
-							self.out.extend_from_slice(head(&b, lbytes));
-							if w < 0 && lchars < wl {
-								self.out.resize(self.out.len() + wl - lchars, b' ');
-							}
-							if nnl {
-								// A `\c` in a `%b` argument ends the format.
-								flen = c + 1;
-								self.fmttrunc = true;
-							}
-						} else if width != 0 {
-							let wl = usize::try_from(width.unsigned_abs()).unwrap_or(0);
-							self.out.resize(self.out.len() + wl, b' ');
-						}
-					},
-					b'q' => {
-						// zsh: `curarg ? quotestring(curarg, QT_BACKSLASH_SHOWNULL)
-						// : &nullstr`, a missing argument is no text at all.
-						let q = curarg.map_or_else(Vec::new, |a| {
-							zsh_quote::quotestring_backslash(a, true, self.quote)
-						});
-						let lb = prec.map_or(q.len(), |p| p.min(q.len()));
-						emit(&mut self.out, b"", head(&q, lb), width, f, false);
-					},
-					b'd' | b'i' => kind = 1,
-					b'e' | b'E' | b'f' | b'g' | b'G' => kind = 2,
-					b'o' | b'u' | b'x' | b'X' => kind = 3,
-					b'n' => {
-						if let Some(a) = curarg {
-							let count = i64::try_from(self.out.len() - rcount).unwrap_or(i64::MAX);
-							let name = a.to_vec();
-							if let Err(d) = zx(self.ctx, |ex| {
-								let text = count.to_string();
-								params::setnparam(ex, &name, Number::Int(count), text.as_bytes(), 10)
-									.map(drop)
-							})? {
-								self.ctx.diag(d);
-								self.ret = 1;
-							}
-						}
-					},
-					_ => {
-						let end = (c + 1).min(fmt.len());
-						// zsh prints the directive as a C string: up to a NUL.
-						let dir = span(fmt, start, end);
-						let dir = dir.split(|&b| b == 0).next().unwrap_or(dir);
-						self
-							.ctx
-							.usage(format!("{}: invalid directive", BStr::new(dir)));
-						return Ok(Err(1));
-					},
-				}
-				if kind > 0 {
-					if let Some(a) = curarg.filter(|a| matches!(a.first(), Some(b'\'' | b'"'))) {
-						// A quoted character's code.
-						let cc: u32 = if self.quote.cs.utf8 {
-							bstr::decode_utf8(tail(a, 1))
-								.0
-								.map_or_else(|| a.get(1).copied().map_or(0, u32::from), u32::from)
-						} else {
-							a.get(1).copied().map_or(0, u32::from)
-						};
-						if kind == 2 {
-							fmt_float(&mut self.out, f64::from(cc), conv, f, width, prec);
-						} else if kind == 1 {
-							fmt_int(&mut self.out, i64::from(cc), f, width, prec);
-						} else {
-							fmt_uint(&mut self.out, u64::from(cc), conv, f, width, prec);
-						}
-					} else {
-						match kind {
-							1 => {
-								let v = match curarg {
-									Some(a) => self.mathevali(a)?,
-									None => 0,
-								};
-								fmt_int(&mut self.out, v, f, width, prec);
+						let mut f = CFlags::default();
+						omp_continuum::unfold(|| match fmt.get(c) {
+							Some(&d) => {
+								match d {
+									b'\'' => {},
+									b'0' => f.zero = true,
+									b'+' => f.plus = true,
+									b'-' => f.left = true,
+									b' ' => f.space = true,
+									b'#' => f.alt = true,
+									_ => return Some(()),
+								}
+								c += 1;
+								None
 							},
-							2 => {
-								let v = match curarg {
-									Some(a) => match std::str::from_utf8(a)
-										.ok()
-										.and_then(|s| s.trim_start().parse::<f64>().ok())
+							_ => Some(()),
+						});
+						if fmt.get(c).is_some_and(u8::is_ascii_digit) {
+							let (w, nd) = strtoul(tail(fmt, c));
+							width = i64::try_from(w).unwrap_or(i64::MAX);
+							c += nd;
+						} else if fmt.get(c) == Some(&b'*') {
+							c += 1;
+							if fmt.get(c).is_some_and(u8::is_ascii_digit) {
+								let (narg, nd) = strtoul(tail(fmt, c));
+								if fmt.get(c + nd) == Some(&b'$') {
+									c += nd + 1;
+									if narg == 0 || narg > argc {
+										return Ok(std::ops::ControlFlow::Break(
+											std::ops::ControlFlow::Break(Ok(Err(self.out_of_range(narg)))),
+										));
+									}
+									maxarg = maxarg.max(narg);
+									argp = first + narg - 1;
+								}
+							}
+							if let Some(a) = args.get(argp) {
+								argp += 1;
+								width = self.mathevali(a)?;
+							}
+						}
+						if fmt.get(c) == Some(&b'.') {
+							c += 1;
+							if fmt.get(c) == Some(&b'*') {
+								c += 1;
+								if fmt.get(c).is_some_and(u8::is_ascii_digit) {
+									let (narg, nd) = strtoul(tail(fmt, c));
+									if fmt.get(c + nd) == Some(&b'$') {
+										c += nd + 1;
+										if narg == 0 || narg > argc {
+											return Ok(std::ops::ControlFlow::Break(
+												std::ops::ControlFlow::Break(Ok(Err(self.out_of_range(narg)))),
+											));
+										}
+										maxarg = maxarg.max(narg);
+										argp = first + narg - 1;
+									}
+								}
+								if let Some(a) = args.get(argp) {
+									argp += 1;
+									prec = usize::try_from(self.mathevali(a)?).ok();
+								}
+							} else if fmt.get(c).is_some_and(u8::is_ascii_digit) {
+								let (p, nd) = strtoul(tail(fmt, c));
+								prec = Some(p);
+								c += nd;
+							} else {
+								prec = Some(0);
+							}
+						}
+						// Size modifiers are ignored.
+						if matches!(fmt.get(c), Some(b'l' | b'L' | b'h')) {
+							c += 1;
+						}
+						if curarg.is_none()
+							&& let Some(a) = args.get(argp)
+						{
+							curarg = Some(a);
+							argp += 1;
+						}
+						let conv = fmt.get(c).copied().unwrap_or(0);
+						let mut kind = 0;
+						match conv {
+							b'c' => {
+								let ch = curarg.and_then(|a| a.first().copied()).unwrap_or(0);
+								emit(&mut self.out, b"", &[ch], width, f, false);
+							},
+							b's' | b'b' => {
+								if let Some(a) = curarg {
+									let mut nnl = false;
+									let b: Vec<u8> = if conv == b'b' {
+										let how = if self.bindkey {
+											getkey::KEYS_BINDKEY
+										} else {
+											getkey::KEYS_PRINTF_ARG
+										};
+										let (b, stop) = getkeystring(a, how);
+										nnl = stop;
+										b
+									} else {
+										a.to_vec()
+									};
+									let utf8 = self.quote.cs.utf8;
+									let mut lbytes = b.len();
+									let mut lchars = char_count(&b, utf8);
+									if let Some(p) = prec
+										&& lchars > p
 									{
-										Some(v) => v,
-										None => self.matheval(a)?,
-									},
-									None => 0.0,
-								};
-								if v.is_nan() {
-									self.out.extend_from_slice(b"nan");
-								} else if v.is_infinite() {
-									self
-										.out
-										.extend_from_slice(if v < 0.0 { b"-inf" } else { b"inf" });
-								} else {
-									fmt_float(&mut self.out, v, conv, f, width, prec);
+										lbytes = char_prefix(&b, p, utf8);
+										lchars = p;
+									}
+									let w = if width > 0 && f.left { -width } else { width };
+									let wl = usize::try_from(w.unsigned_abs()).unwrap_or(0);
+									if w > 0 && lchars < wl {
+										self.out.resize(self.out.len() + wl - lchars, b' ');
+									}
+									self.out.extend_from_slice(head(&b, lbytes));
+									if w < 0 && lchars < wl {
+										self.out.resize(self.out.len() + wl - lchars, b' ');
+									}
+									if nnl {
+										// A `\c` in a `%b` argument ends the format.
+										flen = c + 1;
+										self.fmttrunc = true;
+									}
+								} else if width != 0 {
+									let wl = usize::try_from(width.unsigned_abs()).unwrap_or(0);
+									self.out.resize(self.out.len() + wl, b' ');
+								}
+							},
+							b'q' => {
+								// zsh: `curarg ? quotestring(curarg,
+								// QT_BACKSLASH_SHOWNULL) : &nullstr`, a missing
+								// argument is no text at all.
+								let q = curarg.map_or_else(Vec::new, |a| {
+									zsh_quote::quotestring_backslash(a, true, self.quote)
+								});
+								let lb = prec.map_or(q.len(), |p| p.min(q.len()));
+								emit(&mut self.out, b"", head(&q, lb), width, f, false);
+							},
+							b'd' | b'i' => kind = 1,
+							b'e' | b'E' | b'f' | b'g' | b'G' => kind = 2,
+							b'o' | b'u' | b'x' | b'X' => kind = 3,
+							b'n' => {
+								if let Some(a) = curarg {
+									let count = i64::try_from(self.out.len() - rcount).unwrap_or(i64::MAX);
+									let name = a.to_vec();
+									if let Err(d) = zx(self.ctx, |ex| {
+										let text = count.to_string();
+										params::setnparam(ex, &name, Number::Int(count), text.as_bytes(), 10)
+											.map(drop)
+									})? {
+										self.ctx.diag(d);
+										self.ret = 1;
+									}
 								}
 							},
 							_ => {
-								let v = match curarg {
-									None => 0,
-									Some(a) => {
-										match strtoul_underscore(a, isset(self.ctx, ZshOpt::Octalzeroes)?) {
-											Some(v) => v,
-											None => self.mathevali(a)?.cast_unsigned(),
-										}
-									},
-								};
-								fmt_uint(&mut self.out, v, conv, f, width, prec);
+								let end = (c + 1).min(fmt.len());
+								// zsh prints the directive as a C string: up to a NUL.
+								let dir = span(fmt, start, end);
+								let dir = dir.split(|&b| b == 0).next().unwrap_or(dir);
+								self
+									.ctx
+									.usage(format!("{}: invalid directive", BStr::new(dir)));
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+									Err(1),
+								))));
 							},
 						}
-					}
+						if kind > 0 {
+							if let Some(a) = curarg.filter(|a| matches!(a.first(), Some(b'\'' | b'"'))) {
+								// A quoted character's code.
+								let cc: u32 = if self.quote.cs.utf8 {
+									bstr::decode_utf8(tail(a, 1))
+										.0
+										.map_or_else(|| a.get(1).copied().map_or(0, u32::from), u32::from)
+								} else {
+									a.get(1).copied().map_or(0, u32::from)
+								};
+								if kind == 2 {
+									fmt_float(&mut self.out, f64::from(cc), conv, f, width, prec);
+								} else if kind == 1 {
+									fmt_int(&mut self.out, i64::from(cc), f, width, prec);
+								} else {
+									fmt_uint(&mut self.out, u64::from(cc), conv, f, width, prec);
+								}
+							} else {
+								match kind {
+									1 => {
+										let v = match curarg {
+											Some(a) => self.mathevali(a)?,
+											None => 0,
+										};
+										fmt_int(&mut self.out, v, f, width, prec);
+									},
+									2 => {
+										let v = match curarg {
+											Some(a) => match std::str::from_utf8(a)
+												.ok()
+												.and_then(|s| s.trim_start().parse::<f64>().ok())
+											{
+												Some(v) => v,
+												None => self.matheval(a)?,
+											},
+											None => 0.0,
+										};
+										if v.is_nan() {
+											self.out.extend_from_slice(b"nan");
+										} else if v.is_infinite() {
+											self
+												.out
+												.extend_from_slice(if v < 0.0 { b"-inf" } else { b"inf" });
+										} else {
+											fmt_float(&mut self.out, v, conv, f, width, prec);
+										}
+									},
+									_ => {
+										let v = match curarg {
+											None => 0,
+											Some(a) => {
+												match strtoul_underscore(
+													a,
+													isset(self.ctx, ZshOpt::Octalzeroes)?,
+												) {
+													Some(v) => v,
+													None => self.mathevali(a)?.cast_unsigned(),
+												}
+											},
+										};
+										fmt_uint(&mut self.out, v, conv, f, width, prec);
+									},
+								}
+							}
+						}
+						if maxarg > 0 && argp - first > maxarg {
+							maxarg = argp - first;
+						}
+						c += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
 				}
-				if maxarg > 0 && argp - first > maxarg {
-					maxarg = argp - first;
+				if maxarg > 0 {
+					argp = first + maxarg;
 				}
-				c += 1;
-			}
-			if maxarg > 0 {
-				argp = first + maxarg;
-			}
-			if argp >= args.len() || argp == first || self.fmttrunc || no_reuse {
-				break;
-			}
+				if argp >= args.len() || argp == first || self.fmttrunc || no_reuse {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		Ok(Ok(()))
 	}
@@ -1424,15 +1504,21 @@ fn strtoul_underscore(s: &[u8], octal_zeroes: bool) -> Option<u64> {
 		10
 	};
 	let mut calc: u64 = 0;
-	for &c in s {
-		if c == b'_' {
-			continue;
-		}
-		let d = u64::from(char::from(c).to_digit(36)?);
-		if d >= base {
-			return None;
-		}
-		calc = calc.checked_mul(base)?.checked_add(d)?;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(s),
+		|&c| -> Option<std::ops::ControlFlow<_>> {
+			if c == b'_' {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let d = u64::from(char::from(c).to_digit(36)?);
+			if d >= base {
+				return Some(std::ops::ControlFlow::Break(None));
+			}
+			calc = calc.checked_mul(base)?.checked_add(d)?;
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(calc)
 }

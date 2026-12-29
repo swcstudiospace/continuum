@@ -69,14 +69,15 @@ impl Timers {
 /// The timer loop: fire due timers, sleep until the earliest deadline.
 fn run(shared: &Shared) {
 	let mut st = shared.state.lock();
-	loop {
+	// The thread serves timers for as long as the process runs.
+	match omp_continuum::unfold(|| {
 		let Some(&Reverse((at, id))) = st.heap.peek() else {
 			shared.cv.wait(&mut st);
-			continue;
+			return None;
 		};
 		if !st.slots.contains_key(&id) {
 			st.heap.pop();
-			continue;
+			return None;
 		}
 		if Instant::now() >= at {
 			st.heap.pop();
@@ -90,10 +91,11 @@ fn run(shared: &Shared) {
 					MutexGuard::unlocked(&mut st, || w.wake());
 				}
 			}
-			continue;
+			return None;
 		}
 		shared.cv.wait_until(&mut st, at);
-	}
+		None::<std::convert::Infallible>
+	}) {}
 }
 
 /// An armed timer; dropping it cancels it.

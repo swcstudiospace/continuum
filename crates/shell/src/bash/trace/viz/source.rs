@@ -139,7 +139,10 @@ fn build(source: &impl VizSource, unit: &SourceUnit<'_>, depth: usize) -> Source
 pub(super) fn utf16_map(mut bytes: &[u8]) -> Vec<u32> {
 	let mut map = Vec::with_capacity(bytes.len() + 1);
 	let mut count = 0;
-	while !bytes.is_empty() {
+	omp_continuum::unfold(|| {
+		if bytes.is_empty() {
+			return Some(());
+		}
 		let (valid, bad, rest) = match xutf::decode(bytes) {
 			Ok(text) => (text, 0, &[][..]),
 			Err(xutf::DecodeError::Invalid { valid_prefix, invalid_sequence, remaining_input }) => {
@@ -149,17 +152,18 @@ pub(super) fn utf16_map(mut bytes: &[u8]) -> Vec<u32> {
 				(valid_prefix, usize::from(incomplete_suffix.buffer_len), &[][..])
 			},
 		};
-		for ch in valid.chars() {
+		valid.chars().for_each(|ch| {
 			map.extend(std::iter::repeat_n(count, ch.len_utf8()));
 			count += ch.len_utf16() as u32;
-		}
+		});
 		// Each malformed byte has its own offset, even within one decoder error.
-		for _ in 0..bad {
+		(0..bad).for_each(|_| {
 			map.push(count);
 			count += 1;
-		}
+		});
 		bytes = rest;
-	}
+		None
+	});
 	map.push(count);
 	map
 }
@@ -175,126 +179,146 @@ fn decode_literal(raw: &[u8]) -> Option<(Vec<u8>, Vec<u32>)> {
 	let mut origins = Vec::new();
 	let mut i = 0;
 	let mut end = 0;
-	while i < raw.len() {
-		let (quote, ansi) = if raw[i] == b'\'' {
-			(b'\'', false)
-		} else if raw[i] == b'"' {
-			(b'"', false)
-		} else if raw[i] == b'$' && raw.get(i + 1) == Some(&b'\'') {
-			i += 1;
-			(b'\'', true)
-		} else {
-			(0, false)
-		};
-		if quote != 0 {
-			i += 1;
-		}
-		let mut ansi_ended = false;
-		while i < raw.len() && (quote == 0 || raw[i] != quote) {
-			if quote == 0 && matches!(raw[i], b'\'' | b'"') {
-				break;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= raw.len() {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-			if quote == 0 && raw[i] == b'$' && raw.get(i + 1) == Some(&b'\'') {
-				break;
-			}
-			let start = i;
-			let mut chunk = Vec::new();
-			if raw[i] == b'\\' && (quote != b'\'' || ansi) {
+			let (quote, ansi) = if raw[i] == b'\'' {
+				(b'\'', false)
+			} else if raw[i] == b'"' {
+				(b'"', false)
+			} else if raw[i] == b'$' && raw.get(i + 1) == Some(&b'\'') {
 				i += 1;
-				let next = *raw.get(i)?;
-				if ansi {
-					i += 1;
-					let braced = next == b'x' && raw.get(i) == Some(&b'{');
-					if braced {
-						i += 1;
-					}
-					let max = match next {
-						b'0'..=b'7' => 2,
-						b'x' if braced => usize::MAX,
-						b'x' => 2,
-						b'u' => 4,
-						b'U' => 8,
-						b'c' => 1,
-						_ => 0,
-					};
-					let mut n = 0;
-					while n < max
-						&& i < raw.len()
-						&& match next {
-							b'0'..=b'7' => matches!(raw[i], b'0'..=b'7'),
-							b'x' | b'u' | b'U' => raw[i].is_ascii_hexdigit(),
-							_ => true,
-						} {
-						i += 1;
-						n += 1;
-					}
-					if next == b'c'
-						&& raw.get(i.wrapping_sub(1)) == Some(&b'\\')
-						&& raw.get(i) == Some(&b'\\')
-					{
-						i += 1;
-					}
-					if braced && raw.get(i) == Some(&b'}') {
-						i += 1;
-					}
-					chunk = ansi_c(&raw[start..i]).to_vec();
-					if chunk.is_empty() {
-						ansi_ended = true;
-					}
-				} else if quote == b'"' && !matches!(next, b'$' | b'`' | b'"' | b'\\' | b'\n') {
-					chunk.push(b'\\');
-				} else {
-					i += 1;
-					if next != b'\n' {
-						chunk.push(next);
-					}
-				}
+				(b'\'', true)
 			} else {
-				if quote != b'\'' && matches!(raw[i], b'$' | b'`') {
-					return None;
-				}
-				if quote == 0
-					&& (raw[i].is_ascii_whitespace()
-						|| matches!(
-							raw[i],
-							b';'
-								| b'|'
-								| b'&'
-								| b'<'
-								| b'>'
-								| b'('
-								| b')'
-								| b'*'
-								| b'?'
-								| b'['
-								| b'~'
-								| b'{'
-								| b'}'
-						)) {
-					return None;
-				}
-				chunk.push(raw[i]);
+				(0, false)
+			};
+			if quote != 0 {
 				i += 1;
 			}
-			if !ansi_ended {
-				for (n, byte) in chunk.iter().enumerate() {
-					value.push(*byte);
-					origins.push(if i - start == chunk.len() {
-						(start + n) as u32
+			let mut ansi_ended = false;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					if !(i < raw.len() && (quote == 0 || raw[i] != quote)) {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					if quote == 0 && matches!(raw[i], b'\'' | b'"') {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					if quote == 0 && raw[i] == b'$' && raw.get(i + 1) == Some(&b'\'') {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					let start = i;
+					let mut chunk = Vec::new();
+					if raw[i] == b'\\' && (quote != b'\'' || ansi) {
+						i += 1;
+						let next = *raw.get(i)?;
+						if ansi {
+							i += 1;
+							let braced = next == b'x' && raw.get(i) == Some(&b'{');
+							if braced {
+								i += 1;
+							}
+							let max = match next {
+								b'0'..=b'7' => 2,
+								b'x' if braced => usize::MAX,
+								b'x' => 2,
+								b'u' => 4,
+								b'U' => 8,
+								b'c' => 1,
+								_ => 0,
+							};
+							let mut n = 0;
+							omp_continuum::unfold(|| {
+								if !(n < max
+									&& i < raw.len()
+									&& match next {
+										b'0'..=b'7' => matches!(raw[i], b'0'..=b'7'),
+										b'x' | b'u' | b'U' => raw[i].is_ascii_hexdigit(),
+										_ => true,
+									}) {
+									return Some(());
+								}
+								i += 1;
+								n += 1;
+								None
+							});
+							if next == b'c'
+								&& raw.get(i.wrapping_sub(1)) == Some(&b'\\')
+								&& raw.get(i) == Some(&b'\\')
+							{
+								i += 1;
+							}
+							if braced && raw.get(i) == Some(&b'}') {
+								i += 1;
+							}
+							chunk = ansi_c(&raw[start..i]).to_vec();
+							if chunk.is_empty() {
+								ansi_ended = true;
+							}
+						} else if quote == b'"' && !matches!(next, b'$' | b'`' | b'"' | b'\\' | b'\n') {
+							chunk.push(b'\\');
+						} else {
+							i += 1;
+							if next != b'\n' {
+								chunk.push(next);
+							}
+						}
 					} else {
-						start as u32
-					});
+						if quote != b'\'' && matches!(raw[i], b'$' | b'`') {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						if quote == 0
+							&& (raw[i].is_ascii_whitespace()
+								|| matches!(
+									raw[i],
+									b';'
+										| b'|'
+										| b'&'
+										| b'<'
+										| b'>'
+										| b'('
+										| b')'
+										| b'*'
+										| b'?'
+										| b'['
+										| b'~'
+										| b'{'
+										| b'}'
+								)) {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						chunk.push(raw[i]);
+						i += 1;
+					}
+					if !ansi_ended {
+						chunk.iter().enumerate().for_each(|(n, byte)| {
+							value.push(*byte);
+							origins.push(if i - start == chunk.len() {
+								(start + n) as u32
+							} else {
+								start as u32
+							});
+						});
+					}
+					end = i;
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+			}
+			if quote != 0 {
+				if raw.get(i) != Some(&quote) {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 				}
+				end = i;
+				i += 1;
 			}
-			end = i;
-		}
-		if quote != 0 {
-			if raw.get(i) != Some(&quote) {
-				return None;
-			}
-			end = i;
-			i += 1;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	origins.push(end as u32);
 	Some((value, origins))
@@ -324,16 +348,23 @@ pub fn heredoc_spans(
 			let start = next_body.unwrap_or_else(|| line_after(header_end));
 			let mut line = start;
 			let mut body_end = unit_source.len();
-			while line < unit_source.len() {
+			omp_continuum::unfold(|| {
+				if line >= unit_source.len() {
+					return Some(());
+				}
 				let end = unit_source[line..]
 					.iter()
 					.position(|byte| *byte == b'\n')
 					.map_or(unit_source.len(), |distance| line + distance);
 				let mut delimiter_start = line;
 				if matches!(redir.op(), RedirOp::HereDoc { strip_tabs: true }) {
-					while delimiter_start < end && unit_source[delimiter_start] == b'\t' {
+					omp_continuum::unfold(|| {
+						if !(delimiter_start < end && unit_source[delimiter_start] == b'\t') {
+							return Some(());
+						}
 						delimiter_start += 1;
-					}
+						None
+					});
 				}
 				if unit_source.get(delimiter_start..end) == Some(document.delim()) {
 					body_end = line;
@@ -342,14 +373,15 @@ pub fn heredoc_spans(
 					} else {
 						end
 					});
-					break;
+					return Some(());
 				}
 				line = if end < unit_source.len() {
 					end + 1
 				} else {
 					end
 				};
-			}
+				None
+			});
 			if line >= unit_source.len() {
 				next_body = Some(unit_source.len());
 			}

@@ -282,13 +282,16 @@ fn strtol_whole(s: &[u8]) -> Option<i64> {
 
 /// The terminal handle curses sets modes on: fd 1's, else fd 0's.
 fn tty_handle(ctx: &mut Ctx<'_, '_>) -> Option<OsHandle> {
-	for fd in [1, 0] {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([1, 0]).try_for_each(|fd| {
 		let h = ctx.vp.fds.get(fd).and_then(FdRef::os_handle);
 		if let (Some(h), Some(term)) = (h, ctx.cx.host.terminal())
 			&& term.is_terminal(h)
 		{
-			return Some(h);
+			return std::ops::ControlFlow::Break(Some(h));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -332,15 +335,23 @@ fn flush(ctx: &mut Ctx<'_, '_>, c: &mut Curses) {
 fn flush_now(ctx: &Ctx<'_, '_>, c: &mut Curses) -> Result<(), Need> {
 	let h = ctx.vp.fds.handle(1);
 	let mut tcx = Context::from_waker(&ctx.k.waker);
-	while !c.pending.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if c.pending.is_empty() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match h.poll_write(&mut tcx, &c.pending) {
 			Poll::Ready(Ok(n)) if n > 0 => {
 				c.pending = c.pending.split_off(n.min(c.pending.len()));
 			},
 			// A failed write loses the output, as ncurses' does.
 			Poll::Ready(_) => c.pending.clear(),
-			Poll::Pending => return Err(Need::Park(WaitKey::Write { fd: 1 })),
+			Poll::Pending => {
+				return Some(std::ops::ControlFlow::Break(Err(Need::Park(WaitKey::Write { fd: 1 }))));
+			},
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -445,13 +456,13 @@ fn run(ctx: &mut Ctx<'_, '_>, c: &mut Curses, name: &str, args: &[BString]) -> R
 		"string" => with_win(ctx, c, &args[0], |_, c, w| {
 			let s = &args[1];
 			let mut text = String::with_capacity(s.len());
-			for (start, end, ch) in s.char_indices() {
+			s.char_indices().for_each(|(start, end, ch)| {
 				// zsh skips what does not decode (`WEOF`).
 				if ch == '\u{fffd}' && &s.as_slice()[start..end] != "\u{fffd}".as_bytes() {
-					continue;
+					return;
 				}
 				text.push(ch);
-			}
+			});
 			done(i32::from(!c.addstr(w, &text)))
 		}),
 		"border" => with_win(ctx, c, &args[0], |_, c, w| {
@@ -473,11 +484,15 @@ fn run(ctx: &mut Ctx<'_, '_>, c: &mut Curses, name: &str, args: &[BString]) -> R
 		"mouse" => mouse_cmd(ctx, c, args),
 		"querychar" => querychar(ctx, c, args),
 		"touch" => {
-			for a in args {
-				let Some(w) = window(ctx, c, a) else {
-					return done(1);
-				};
-				c.touchwin(w);
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(args).try_for_each(|a| {
+					let Some(w) = window(ctx, c, a) else {
+						return std::ops::ControlFlow::Break(done(1));
+					};
+					c.touchwin(w);
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			done(0)
 		},
@@ -548,10 +563,16 @@ fn init(ctx: &mut Ctx<'_, '_>) -> R {
 	// `cbreak`.
 	if let Some(t) = &saved {
 		let mut prog = t.clone();
-		for f in [TermFlag::Echo, TermFlag::Echonl, TermFlag::Icrnl, TermFlag::Inlcr, TermFlag::Igncr]
-		{
+		IntoIterator::into_iter([
+			TermFlag::Echo,
+			TermFlag::Echonl,
+			TermFlag::Icrnl,
+			TermFlag::Inlcr,
+			TermFlag::Igncr,
+		])
+		.for_each(|f| {
 			prog.set(f, false);
-		}
+		});
 		prog.set(TermFlag::Onlcr, false);
 		prog.set(TermFlag::Icanon, false);
 		prog.set(TermFlag::Isig, true);
@@ -601,17 +622,19 @@ fn refresh(ctx: &mut Ctx<'_, '_>, c: &mut Curses, args: &[BString]) -> R {
 	if args.is_empty() {
 		let w = c.find(b"stdscr").unwrap_or(0);
 		c.noutrefresh(w);
-	} else {
-		for a in args {
+	} else if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(args).try_for_each(|a| {
 			let Some(w) = window(ctx, c, a) else {
-				return done(1);
+				return std::ops::ControlFlow::Break(done(1));
 			};
 			if let Some(p) = c.wins[w].parent.clone().and_then(|p| c.find(&p)) {
 				// "This is what the manual says you have to do."
 				c.touchwin(p);
 			}
 			c.noutrefresh(w);
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	update(ctx, c)?;
 	flush(ctx, c);
@@ -756,7 +779,7 @@ fn attr(ctx: &mut Ctx<'_, '_>, c: &mut Curses, args: &[BString], bg: bool) -> R 
 	let mut ret = 0;
 	let mut ch: u32 = 0;
 	let mut pair: i16 = 0;
-	for a in &args[1..] {
+	IntoIterator::into_iter(&args[1..]).for_each(|a| {
 		if a.contains(&b'/') {
 			match colorget(ctx, c, a) {
 				None => ret = 1,
@@ -791,7 +814,7 @@ fn attr(ctx: &mut Ctx<'_, '_>, c: &mut Curses, args: &[BString], bg: bool) -> R 
 				},
 			}
 		}
-	}
+	});
 	if bg && ret == 0 {
 		c.bkgd(w, ch, 0, pair);
 	}
@@ -850,11 +873,11 @@ fn querychar(ctx: &mut Ctx<'_, '_>, c: &Curses, args: &[BString]) -> R {
 		Some((n, _)) => n.clone(),
 		None => BString::from(cell.pair.to_string()),
 	});
-	for (n, bit) in ATTRS {
+	IntoIterator::into_iter(ATTRS).for_each(|(n, bit)| {
 		if cell.attrs & bit != 0 {
 			list.push(BString::from(n));
 		}
-	}
+	});
 	let name = args
 		.get(1)
 		.cloned()
@@ -969,23 +992,23 @@ fn key_table(ti: &TermInfo) -> Vec<(Vec<u8>, String)> {
 		}
 	}
 	let mut keys: Vec<(Vec<u8>, String)> = Vec::new();
-	for (name, cap) in KEYS {
+	IntoIterator::into_iter(KEYS).for_each(|(name, cap)| {
 		if let Some(seq) = cap.and_then(|c| ti.str(c)) {
 			add(&mut keys, seq, name.to_string());
 		}
-	}
-	for n in 1..64 {
+	});
+	(1..64).for_each(|n| {
 		if let Some(seq) = ti.str(&format!("kf{n}")) {
 			add(&mut keys, seq, format!("F{n}"));
 		}
-	}
-	for (i, name) in ti.ext_str_names().iter().enumerate() {
+	});
+	ti.ext_str_names().iter().enumerate().for_each(|(i, name)| {
 		if name.first() == Some(&b'k')
 			&& let Some(seq) = ti.str(name.as_slice())
 		{
 			add(&mut keys, seq, format!("F{}", EXT_BASE + i));
 		}
-	}
+	});
 	keys
 }
 
@@ -1007,20 +1030,21 @@ fn read_key(
 		&& keys.iter().any(|k| k.0[0] == b0)
 	{
 		let mut seq = vec![b0];
-		loop {
-			let exact = keys.iter().find(|k| k.0 == seq).map(|k| k.1.clone());
-			let longer = keys
-				.iter()
-				.any(|k| k.0.len() > seq.len() && k.0.starts_with(&seq));
-			let next = if longer { r.byte(ctx, escdelay)? } else { None };
-			if let Some(b) = next {
+		let name =
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<_>>, Need> {
+				let exact = keys.iter().find(|k| k.0 == seq).map(|k| k.1.clone());
+				let longer = keys
+					.iter()
+					.any(|k| k.0.len() > seq.len() && k.0.starts_with(&seq));
+				let next = if longer { r.byte(ctx, escdelay)? } else { None };
+				let Some(b) = next else {
+					return Ok(std::ops::ControlFlow::Break(exact));
+				};
 				seq.push(b);
-			} else {
-				if let Some(name) = exact {
-					return Ok(Some((Got::Key(name), seq)));
-				}
-				break;
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+		if let Some(name) = name {
+			return Ok(Some((Got::Key(name), seq)));
 		}
 		// Not a key: the first byte is the character, the rest is read
 		// again.
@@ -1033,16 +1057,20 @@ fn read_key(
 		_ => 1,
 	};
 	let mut bytes = vec![b0];
-	while bytes.len() < need {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		if bytes.len() >= need {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		match r.byte(ctx, timeout)? {
 			Some(b) if b & 0xc0 == 0x80 => bytes.push(b),
 			Some(b) => {
 				r.unread(&[b]);
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			},
-			None => break,
+			None => return Ok(std::ops::ControlFlow::Break(())),
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if bytes.len() != need {
 		// An incomplete character: its first byte alone.
 		r.unread(&bytes[1..]);
@@ -1113,11 +1141,11 @@ fn decode_x10(report: [u8; 3], pressed: &mut u32) -> u32 {
 				if *pressed == 0 {
 					bstate = mouse::POSITION;
 				} else {
-					for b in 1..=3 {
+					(1..=3).for_each(|b| {
 						if *pressed & mouse::bit(b, mouse::PRESSED) != 0 {
 							bstate |= mouse::bit(b, mouse::RELEASED);
 						}
-					}
+					});
 					*pressed = 0;
 				}
 			},
@@ -1139,7 +1167,7 @@ fn decode_x10(report: [u8; 3], pressed: &mut u32) -> u32 {
 /// button at the same place is a click (with the release's modifiers);
 /// clicks in a row are double and triple clicks.
 fn parse_mouse(events: &mut [MouseEvent]) {
-	for i in 1..events.len() {
+	(1..events.len()).for_each(|i| {
 		let (ep, next) = (events[i - 1], events[i]);
 		let presses = (1..=4).fold(0, |m, b| m | mouse::bit(b, mouse::PRESSED));
 		if !ep.valid
@@ -1148,32 +1176,32 @@ fn parse_mouse(events: &mut [MouseEvent]) {
 			|| ep.bstate & presses == 0
 			|| next.bstate & presses != 0
 		{
-			continue;
+			return;
 		}
 		let mut merged = false;
-		for b in 1..=4 {
+		(1..=4).for_each(|b| {
 			if ep.bstate & mouse::bit(b, mouse::PRESSED) != 0 {
 				let n = &mut events[i].bstate;
 				*n &= !mouse::bit(b, mouse::RELEASED);
 				*n |= mouse::bit(b, mouse::CLICKED);
 				merged = true;
 			}
-		}
+		});
 		if merged {
 			events[i - 1].valid = false;
 		}
-	}
+	});
 	let mut prev: Option<usize> = None;
-	for i in 0..events.len() {
+	(0..events.len()).for_each(|i| {
 		if !events[i].valid {
-			continue;
+			return;
 		}
 		if let Some(p) = prev {
 			let mut merged = false;
-			for b in 1..=4 {
+			(1..=4).for_each(|b| {
 				let click = mouse::bit(b, mouse::CLICKED);
 				if events[i].bstate & click == 0 {
-					continue;
+					return;
 				}
 				let pb = events[p].bstate;
 				let up = if pb & click != 0 {
@@ -1181,17 +1209,17 @@ fn parse_mouse(events: &mut [MouseEvent]) {
 				} else if pb & mouse::bit(b, mouse::DOUBLE) != 0 {
 					mouse::bit(b, mouse::TRIPLE)
 				} else {
-					continue;
+					return;
 				};
 				events[i].bstate = (events[i].bstate & !click) | up;
 				merged = true;
-			}
+			});
 			if merged {
 				events[p].valid = false;
 			}
 		}
 		prev = Some(i);
-	}
+	});
 }
 
 /// The click interval (ncurses' default `mouseinterval`, 1/6 s; zsh's
@@ -1213,17 +1241,21 @@ fn mouse_run(
 	let mask = mouse::BUTTONS | if moves { mouse::POSITION } else { 0 };
 	let mut pressed = 0;
 	let mut events: Vec<MouseEvent> = Vec::new();
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let mut report = [0u8; 3];
 		let mut complete = true;
-		for b in &mut report {
-			if let Some(v) = r.byte(ctx, escdelay)? {
-				*b = v;
-			} else {
-				complete = false;
-				break;
-			}
-		}
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(&mut report),
+			|b| -> Result<std::ops::ControlFlow<_>, Need> {
+				if let Some(v) = r.byte(ctx, escdelay)? {
+					*b = v;
+				} else {
+					complete = false;
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		if complete {
 			let bstate = decode_x10(report, &mut pressed);
 			events.push(MouseEvent {
@@ -1237,14 +1269,15 @@ fn mouse_run(
 			Some((Got::Key(k), _)) if k == "MOUSE" => {},
 			Some((_, raw)) => {
 				r.unread(&raw);
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			},
 			None => {
 				parse_mouse(&mut events);
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	let Some(ev) = events.iter().rev().find(|e| e.valid) else {
 		return Ok(Vec::new());
 	};
@@ -1253,18 +1286,19 @@ fn mouse_run(
 			.into_iter()
 			.map(BString::from)
 			.collect();
-	for b in 1..=4 {
-		for (kind, name) in mouse::KINDS.iter().enumerate() {
+	(1..=4).for_each(|b| {
+		mouse::KINDS.iter().enumerate().for_each(|(kind, name)| {
 			if ev.bstate & mouse::bit(b, kind as u32) != 0 {
 				out.push(BString::from(format!("{name}{b}")));
 			}
-		}
-	}
-	for (bit, name) in [(mouse::SHIFT, "SHIFT"), (mouse::CTRL, "CTRL"), (mouse::ALT, "ALT")] {
-		if ev.bstate & bit != 0 {
-			out.push(BString::from(name));
-		}
-	}
+		});
+	});
+	IntoIterator::into_iter([(mouse::SHIFT, "SHIFT"), (mouse::CTRL, "CTRL"), (mouse::ALT, "ALT")])
+		.for_each(|(bit, name)| {
+			if ev.bstate & bit != 0 {
+				out.push(BString::from(name));
+			}
+		});
 	Ok(out)
 }
 
@@ -1272,10 +1306,10 @@ fn mouse_run(
 /// `delay` always fails: zsh's check of its number tests the end pointer
 /// against `NULL`, which it never is.
 fn mouse_cmd(ctx: &mut Ctx<'_, '_>, c: &mut Curses, args: &[BString]) -> R {
-	for a in args {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(args).try_for_each(|a| {
 		if a.as_slice() == b"delay" {
 			ctx.usage("mouse delay requires an integer argument");
-			return done(1);
+			return std::ops::ControlFlow::Break(done(1));
 		}
 		let s = a.as_slice();
 		let (on, name) = match s.first() {
@@ -1287,12 +1321,15 @@ fn mouse_cmd(ctx: &mut Ctx<'_, '_>, c: &mut Curses, args: &[BString]) -> R {
 			// zsh passes a character where it formats a string (and
 			// crashes); the text is what it means to show.
 			ctx.usage(format!("unrecognised mouse command: {a}"));
-			return done(1);
+			return std::ops::ControlFlow::Break(done(1));
 		}
 		if c.mouse_moves != on {
 			c.mouse_moves = on;
 			c.mouse_dirty = true;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	done(0)
 }

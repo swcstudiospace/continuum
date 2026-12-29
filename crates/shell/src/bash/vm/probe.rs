@@ -150,10 +150,10 @@ pub fn perform(
 			Poll::Ready(st) => ProbeResult::Stat(st),
 			Poll::Pending => return Err(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }),
 		},
-		Probe::StatAll { paths, ends } => loop {
+		Probe::StatAll { paths, ends } => match omp_continuum::unfold(|| {
 			let done = sc.io().zsh().stats.len();
 			let Some(path) = paths.get(done) else {
-				break ProbeResult::Stats(std::mem::take(&mut sc.io().zsh().stats));
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			match poll_stat(cx, vp, sc, &mut tcx, path, true) {
 				Poll::Ready(st) => {
@@ -162,11 +162,22 @@ pub fn perform(
 					sc.io().zsh().stats.push(st);
 					// Later paths are asked only if the search goes on.
 					if file {
-						break ProbeResult::Stats(std::mem::take(&mut sc.io().zsh().stats));
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 				},
-				Poll::Pending => return Err(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }),
+				Poll::Pending => {
+					return Some(std::ops::ControlFlow::Break(Err(WaitKey::Fs {
+						op:   FsOp::Stat,
+						path: path.clone(),
+					})));
+				},
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(()) => {
+				ProbeResult::Stats(std::mem::take(&mut sc.io().zsh().stats))
+			},
+			std::ops::ControlFlow::Break(value) => return value,
 		},
 		Probe::Access { path, mode } => {
 			if let Some(fd) = dev_fd(path) {
@@ -176,11 +187,12 @@ pub fn perform(
 				));
 			}
 			let mut want = Access::EXISTS;
-			for (bit, a) in [(1, Access::READ), (2, Access::WRITE), (4, Access::EXEC)] {
-				if mode & bit != 0 {
-					want = want.with(a);
-				}
-			}
+			IntoIterator::into_iter([(1, Access::READ), (2, Access::WRITE), (4, Access::EXEC)])
+				.for_each(|(bit, a)| {
+					if mode & bit != 0 {
+						want = want.with(a);
+					}
+				});
 			let polled = match &mut sc.live {
 				Live::Access(fut) => fut.poll(&mut tcx),
 				_ => match cx.host.fs().access(BStr::new(path), want) {
@@ -272,7 +284,7 @@ pub fn perform(
 				let limit = k.engine.config().input_limit;
 				let input = &mut sc.io().input;
 				let mut reads = 0;
-				loop {
+				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
 					if reads == READS_PER_TURN {
 						return Err(yield_turn(&tcx, WaitKey::Read { fd }));
 					}
@@ -280,18 +292,25 @@ pub fn perform(
 					let mut buf = [0u8; 8192];
 					match handle.poll_read(&mut tcx, &mut buf) {
 						Poll::Ready(Ok(0)) => {
-							break ProbeResult::Bytes(Ok(BString::from(std::mem::take(input))));
+							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Ok(
+								BString::from(std::mem::take(input)),
+							))));
 						},
 						Poll::Ready(Ok(n)) if input.len() + n > limit => {
-							break ProbeResult::Bytes(Err(input_too_large(input, limit)));
+							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
+								input_too_large(input, limit),
+							))));
 						},
 						Poll::Ready(Ok(n)) => input.extend_from_slice(&buf[..n]),
 						Poll::Ready(Err(e)) => {
-							break ProbeResult::Bytes(Err(BString::from(diag::strerror(&e).as_bytes())));
+							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
+								BString::from(diag::strerror(&e).as_bytes()),
+							))));
 						},
 						Poll::Pending => return Err(WaitKey::Read { fd }),
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?
 			} else {
 				match read_file(&mut tcx, cx, sc, path, max, k.engine.config().input_limit) {
 					Poll::Ready(polled) => ProbeResult::Bytes(polled),
@@ -455,22 +474,22 @@ pub fn perform(
 			#[expect(clippy::naive_bytecount, reason = "bytecount is not a omp-shell dependency")]
 			let mut seen = delim.map_or(0, |d| input.iter().filter(|&&c| c == d).count());
 			let mut reads = 0;
-			loop {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<ProbeResult>, WaitKey> {
 				let done_len = nchars.is_some_and(|n| input.len() >= n);
 				let done_delim = delim.is_some() && seen >= lines;
 				if done_len || done_delim {
-					break ProbeResult::Input {
+					return Ok(std::ops::ControlFlow::Break(ProbeResult::Input {
 						data:      line_input(std::mem::take(input), console_lines),
 						eof:       false,
 						timed_out: false,
-					};
+					}));
 				}
 				if reads == 0
 					&& check_first
 					&& let Some(at) = at
 					&& passed(cx, at)
 				{
-					break timed_out(input);
+					return Ok(std::ops::ControlFlow::Break(timed_out(input)));
 				}
 				if reads == READS_PER_TURN {
 					return Err(yield_turn(&tcx, WaitKey::Read { fd: *fd }));
@@ -495,22 +514,27 @@ pub fn perform(
 				input.truncate(start + got);
 				match polled {
 					Poll::Ready(Ok(0) | Err(_)) => {
-						break ProbeResult::Input {
+						return Ok(std::ops::ControlFlow::Break(ProbeResult::Input {
 							data:      line_input(std::mem::take(input), console_lines),
 							eof:       true,
 							timed_out: false,
-						};
+						}));
 					},
 					Poll::Ready(Ok(n)) => {
 						let mut cut = None;
 						if let Some(d) = *delim {
-							for (i, _) in input[start..].iter().enumerate().filter(|&(_, &c)| c == d) {
-								seen += 1;
-								if seen == lines {
-									cut = Some(i + 1);
-									break;
-								}
-							}
+							let _ = input[start..]
+								.iter()
+								.enumerate()
+								.filter(|&(_, &c)| c == d)
+								.try_for_each(|(i, _)| {
+									seen += 1;
+									if seen == lines {
+										cut = Some(i + 1);
+										return std::ops::ControlFlow::Break(());
+									}
+									std::ops::ControlFlow::Continue(())
+								});
 						}
 						if let Some(c) = cut
 							&& c < n
@@ -522,13 +546,15 @@ pub fn perform(
 							squeeze_nul_runs(input, start);
 						}
 						if input.len() > room {
-							break ProbeResult::Bytes(Err(input_too_large(input, limit)));
+							return Ok(std::ops::ControlFlow::Break(ProbeResult::Bytes(Err(
+								input_too_large(input, limit),
+							))));
 						}
 					},
 					Poll::Pending => {
 						if let Some(at) = at {
 							if passed(cx, at) {
-								break timed_out(input);
+								return Ok(std::ops::ControlFlow::Break(timed_out(input)));
 							}
 							let mut armed = match std::mem::take(&mut sc.live) {
 								Live::ReadTimer(armed) => armed,
@@ -537,13 +563,14 @@ pub fn perform(
 							let fired = armed.1.poll(&mut tcx).is_ready();
 							sc.live = Live::ReadTimer(armed);
 							if fired {
-								break timed_out(input);
+								return Ok(std::ops::ControlFlow::Break(timed_out(input)));
 							}
 						}
 						return Err(WaitKey::Read { fd: *fd });
 					},
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?
 		},
 	};
 	Ok(finish(sc, res))
@@ -579,13 +606,13 @@ fn line_input(mut data: Vec<u8>, console: bool) -> BString {
 		return data.into();
 	}
 	let mut w = 0;
-	for r in 0..data.len() {
+	(0..data.len()).for_each(|r| {
 		if data[r] == b'\r' && data.get(r + 1) == Some(&b'\n') {
-			continue;
+			return;
 		}
 		data[w] = data[r];
 		w += 1;
-	}
+	});
 	data.truncate(w);
 	BString::from(data)
 }
@@ -594,14 +621,14 @@ fn line_input(mut data: Vec<u8>, console: bool) -> BString {
 /// run that began before `start`.
 fn squeeze_nul_runs(input: &mut Vec<u8>, start: usize) {
 	let mut w = start;
-	for r in start..input.len() {
+	(start..input.len()).for_each(|r| {
 		let c = input[r];
 		if c == 0 && w > 0 && input[w - 1] == 0 {
-			continue;
+			return;
 		}
 		input[w] = c;
 		w += 1;
-	}
+	});
 	input.truncate(w);
 }
 
@@ -680,55 +707,56 @@ fn read_file(
 	// The bytes so far, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
 	let mut reads = 0;
-	loop {
+	omp_continuum::unfold(|| {
 		match &mut sc.live {
 			Live::None => {
 				input.clear();
 				if max == Some(0) {
-					return Poll::Ready(Ok(BString::default()));
+					return Some(Poll::Ready(Ok(BString::default())));
 				}
 				let opened = cx.host.fs().open(BStr::new(path), OpenFlags::READ, 0);
 				match opened {
 					FsPoll::Ready(Ok(f)) => sc.live = Live::File(f),
-					FsPoll::Ready(Err(e)) => return Poll::Ready(Err(err(&e))),
+					FsPoll::Ready(Err(e)) => return Some(Poll::Ready(Err(err(&e)))),
 					FsPoll::Pending(f) => sc.live = Live::Open(f),
 				}
 			},
 			Live::Open(f) => match f.poll(tcx) {
 				Poll::Ready(Ok(file)) => sc.live = Live::File(file),
-				Poll::Ready(Err(e)) => return Poll::Ready(Err(err(&e))),
-				Poll::Pending => return Poll::Pending,
+				Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(err(&e)))),
+				Poll::Pending => return Some(Poll::Pending),
 			},
 			Live::File(f) => {
 				if max.is_some_and(|m| input.len() >= m) {
-					return Poll::Ready(Ok(BString::from(std::mem::take(input))));
+					return Some(Poll::Ready(Ok(BString::from(std::mem::take(input)))));
 				}
 				if reads == READS_PER_TURN {
-					return yield_turn(tcx, Poll::Pending);
+					return Some(yield_turn(tcx, Poll::Pending));
 				}
 				reads += 1;
 				let mut buf = [0u8; 8192];
 				let cap = max.map_or(buf.len(), |m| (m - input.len()).min(buf.len()));
 				match f.poll_read(tcx, &mut buf[..cap]) {
 					Poll::Ready(Ok(0)) => {
-						return Poll::Ready(Ok(BString::from(std::mem::take(input))));
+						return Some(Poll::Ready(Ok(BString::from(std::mem::take(input)))));
 					},
 					Poll::Ready(Ok(n)) if input.len() + n > limit => {
-						return Poll::Ready(Err(input_too_large(input, limit)));
+						return Some(Poll::Ready(Err(input_too_large(input, limit))));
 					},
 					Poll::Ready(Ok(n)) => {
 						input.extend_from_slice(&buf[..n]);
 						if max.is_some_and(|m| input.len() >= m) {
-							return Poll::Ready(Ok(BString::from(std::mem::take(input))));
+							return Some(Poll::Ready(Ok(BString::from(std::mem::take(input)))));
 						}
 					},
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(err(&e))),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(err(&e)))),
+					Poll::Pending => return Some(Poll::Pending),
 				}
 			},
 			_ => sc.live = Live::None,
 		}
-	}
+		None
+	})
 }
 
 /// The standard utilities' path `command -p` searches (bash's
@@ -765,27 +793,29 @@ pub fn candidates(
 	let suffixes = if has_extension { &[] } else { extensions };
 	let windows = platform == Platform::Windows;
 	let mut out = Vec::new();
-	for dir in path.split(|&c| c == path_separator(platform)) {
-		let mut base = if dir.is_empty() {
-			BString::from(cwd)
-		} else {
-			absolute_on(cwd, dir, platform)
-		};
-		if !(base.ends_with(b"/") || windows && base.ends_with(b"\\")) {
-			base.push(b'/');
-		}
-		base.extend_from_slice(name);
-		// The bare name first, then its PATHEXT spellings.
-		let at = out.len();
-		out.push(base);
-		for ext in suffixes {
-			let base = &out[at];
-			let mut p = BString::from(Vec::with_capacity(base.len() + ext.len()));
-			p.extend_from_slice(base);
-			p.extend_from_slice(ext.as_bytes());
-			out.push(p);
-		}
-	}
+	path
+		.split(|&c| c == path_separator(platform))
+		.for_each(|dir| {
+			let mut base = if dir.is_empty() {
+				BString::from(cwd)
+			} else {
+				absolute_on(cwd, dir, platform)
+			};
+			if !(base.ends_with(b"/") || windows && base.ends_with(b"\\")) {
+				base.push(b'/');
+			}
+			base.extend_from_slice(name);
+			// The bare name first, then its PATHEXT spellings.
+			let at = out.len();
+			out.push(base);
+			IntoIterator::into_iter(suffixes).for_each(|ext| {
+				let base = &out[at];
+				let mut p = BString::from(Vec::with_capacity(base.len() + ext.len()));
+				p.extend_from_slice(base);
+				p.extend_from_slice(ext.as_bytes());
+				out.push(p);
+			});
+		});
 	out
 }
 
@@ -882,13 +912,13 @@ pub fn path_search(
 	let Some(search) = sc.io.as_mut().and_then(|io| io.search.as_mut()) else {
 		return Search::NotFound;
 	};
-	loop {
+	omp_continuum::unfold(|| {
 		let Some(path) = search.cands.get(search.idx) else {
 			if !executable_only && let Some(i) = search.nonexec.take() {
 				search.idx = i;
-				return Search::Found(search.cands[i].clone());
+				return Some(Search::Found(search.cands[i].clone()));
 			}
-			return Search::NotFound;
+			return Some(Search::NotFound);
 		};
 		if search.checking_exec {
 			let res = match &mut sc.live {
@@ -906,11 +936,14 @@ pub fn path_search(
 			};
 			match res {
 				Poll::Pending => {
-					return Search::Pending(WaitKey::Fs { op: FsOp::Access, path: path.clone() });
+					return Some(Search::Pending(WaitKey::Fs {
+						op:   FsOp::Access,
+						path: path.clone(),
+					}));
 				},
 				Poll::Ready(Ok(())) => {
 					sc.live = Live::None;
-					return Search::Found(path.clone());
+					return Some(Search::Found(path.clone()));
 				},
 				Poll::Ready(Err(_)) => {
 					sc.live = Live::None;
@@ -935,7 +968,7 @@ pub fn path_search(
 			};
 			match res {
 				Poll::Pending => {
-					return Search::Pending(WaitKey::Fs { op: FsOp::Stat, path: path.clone() });
+					return Some(Search::Pending(WaitKey::Fs { op: FsOp::Stat, path: path.clone() }));
 				},
 				Poll::Ready(r) => {
 					sc.live = Live::None;
@@ -947,7 +980,8 @@ pub fn path_search(
 				},
 			}
 		}
-	}
+		None
+	})
 }
 
 #[cfg(test)]

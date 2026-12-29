@@ -453,10 +453,14 @@ pub struct Expansion {
 /// digit was seen).
 fn number(fm: &[u8], i: &mut usize) -> i64 {
 	let mut v: i64 = 0;
-	while let Some(c) = fm.get(*i).filter(|c| c.is_ascii_digit()) {
-		v = v.saturating_mul(10).saturating_add(i64::from(c - b'0'));
-		*i += 1;
-	}
+	omp_continuum::unfold(|| match fm.get(*i).filter(|c| c.is_ascii_digit()) {
+		Some(c) => {
+			v = v.saturating_mul(10).saturating_add(i64::from(c - b'0'));
+			*i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	v
 }
 
@@ -505,9 +509,9 @@ impl Bv<'_> {
 
 	/// zsh `putstr` over raw bytes (`tputs` output).
 	fn putstr(&mut self, s: &[u8]) {
-		for &c in s {
+		IntoIterator::into_iter(s).for_each(|&c| {
 			self.pputc(c);
-		}
+		});
 	}
 
 	/// zsh `stradd`: raw `d` in its visible representation.
@@ -551,9 +555,9 @@ impl Bv<'_> {
 				Cap::UnderlineBeg | Cap::UnderlineEnd => t.ug,
 				_ => 0,
 			};
-			for _ in 0..glitch.max(0) {
+			(0..glitch.max(0)).for_each(|_| {
 				self.buf.push(NULARG);
-			}
+			});
 			self.buf.push(OUTPAR);
 		}
 		if dirty {
@@ -652,16 +656,20 @@ impl Bv<'_> {
 			std::cmp::Ordering::Greater => {
 				let mut n = npath;
 				let mut s = modp.len();
-				while s > 0 {
+				omp_continuum::unfold(|| {
+					if s == 0 {
+						return Some(());
+					}
 					if modp.get(s) == Some(&b'/') {
 						n -= 1;
 						if n == 0 {
 							s += 1;
-							break;
+							return Some(());
 						}
 					}
 					s -= 1;
-				}
+					None
+				});
 				if modp.get(s) == Some(&b'/') && s + 1 < modp.len() && s != 0 {
 					s += 1;
 				}
@@ -670,15 +678,19 @@ impl Bv<'_> {
 			std::cmp::Ordering::Less => {
 				let mut n = npath;
 				let mut s = 1;
-				while s < modp.len() {
+				omp_continuum::unfold(|| {
+					if s >= modp.len() {
+						return Some(());
+					}
 					if modp[s] == b'/' {
 						n += 1;
 						if n == 0 {
-							break;
+							return Some(());
 						}
 					}
 					s += 1;
-				}
+					None
+				});
 				self.stradd(head(&modp, s.min(modp.len())));
 			},
 			std::cmp::Ordering::Equal => self.stradd(&modp),
@@ -709,12 +721,12 @@ impl Bv<'_> {
 				stack[..n].to_vec()
 			}
 		};
-		for (k, w) in words.iter().enumerate() {
+		words.iter().enumerate().for_each(|(k, w)| {
 			if k > 0 {
 				self.buf.push(b' ');
 			}
 			self.stradd(w.as_bytes());
-		}
+		});
 	}
 
 	/// The current time's broken-down field for `%(t…)` and friends.
@@ -784,11 +796,17 @@ impl Bv<'_> {
 	/// zsh `putpromptchar(doprint, endchar)`: expand up to `endchar` (0:
 	/// the end); the character reached (0 at the end).
 	fn put(&mut self, doprint: bool, endchar: u8) -> u8 {
-		while self.at(self.i) != 0 && self.at(self.i) != endchar {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.at(self.i) != 0 && self.at(self.i) != endchar) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if let Some(r) = self.one(doprint, endchar) {
-				return r;
+				return Some(std::ops::ControlFlow::Break(r));
 			}
 			self.i += 1;
+			None
+		}) {
+			return value;
 		}
 		self.at(self.i)
 	}
@@ -847,23 +865,39 @@ impl Bv<'_> {
 				match self.at(self.i) {
 					b'[' => {
 						self.i += 1;
-						while self.at(self.i).is_ascii_digit() {
+						omp_continuum::unfold(|| {
+							if !(self.at(self.i).is_ascii_digit()) {
+								return Some(());
+							}
 							self.i += 1;
-						}
-						while self.at(self.i) != 0 && self.at(self.i) != b']' {
+							None
+						});
+						omp_continuum::unfold(|| {
+							if !(self.at(self.i) != 0 && self.at(self.i) != b']') {
+								return Some(());
+							}
 							self.i += 1;
-						}
+							None
+						});
 					},
 					d @ (b'<' | b'>') => {
 						self.i += 1;
-						while self.at(self.i) != 0 && self.at(self.i) != d {
+						omp_continuum::unfold(|| {
+							if !(self.at(self.i) != 0 && self.at(self.i) != d) {
+								return Some(());
+							}
 							self.i += 1;
-						}
+							None
+						});
 					},
 					b'D' if self.at(self.i + 1) == b'{' => {
-						while self.at(self.i) != 0 && self.at(self.i) != b'}' {
+						omp_continuum::unfold(|| {
+							if !(self.at(self.i) != 0 && self.at(self.i) != b'}') {
+								return Some(());
+							}
 							self.i += 1;
-						}
+							None
+						});
 					},
 					_ => {},
 				}
@@ -888,27 +922,35 @@ impl Bv<'_> {
 						let mut arg = if arg == 0 { 1 } else { arg };
 						if arg < 0 {
 							let mut s = h.len();
-							while s > 0 {
+							omp_continuum::unfold(|| {
+								if s == 0 {
+									return Some(());
+								}
 								if h[s - 1] == b'.' {
 									arg += 1;
 									if arg == 0 {
-										break;
+										return Some(());
 									}
 								}
 								s -= 1;
-							}
+								None
+							});
 							self.stradd(tail(h, s));
 						} else {
 							let mut s = 0;
-							while s < h.len() {
+							omp_continuum::unfold(|| {
+								if s >= h.len() {
+									return Some(());
+								}
 								if h[s] == b'.' {
 									arg -= 1;
 									if arg == 0 {
-										break;
+										return Some(());
 									}
 								}
 								s += 1;
-							}
+								None
+							});
 							self.stradd(head(h, s));
 						}
 					}
@@ -993,15 +1035,15 @@ impl Bv<'_> {
 					}
 					self.dontcount += 1;
 					if arg > 0 {
-						for _ in 0..arg {
+						(0..arg).for_each(|_| {
 							self.buf.push(NULARG);
-						}
+						});
 					}
 				},
 				b'G' => {
-					for _ in 0..arg.max(1) {
+					(0..arg.max(1)).for_each(|_| {
 						self.buf.push(NULARG);
-					}
+					});
 				},
 				b'}' => {
 					if self.trunccount != 0 && self.trunccount >= self.dontcount {
@@ -1023,13 +1065,17 @@ impl Bv<'_> {
 						b'D' if self.at(self.i + 1) == b'{' => {
 							let mut f = Vec::new();
 							let mut j = self.i + 2;
-							while self.at(j) != 0 && self.at(j) != b'}' {
+							omp_continuum::unfold(|| {
+								if !(self.at(j) != 0 && self.at(j) != b'}') {
+									return Some(());
+								}
 								if self.at(j) == b'\\' && self.at(j + 1) != 0 {
 									j += 1;
 								}
 								f.push(self.at(j));
 								j += 1;
-							}
+								None
+							});
 							self.i = if self.at(j) == 0 { j - 1 } else { j };
 							if f.is_empty() {
 								return None;
@@ -1142,24 +1188,32 @@ impl Bv<'_> {
 			if self.at(self.i) != endchar {
 				self.i += 1;
 			}
-			while self.at(self.i) != 0 && self.at(self.i) != truncchar {
+			omp_continuum::unfold(|| {
+				if !(self.at(self.i) != 0 && self.at(self.i) != truncchar) {
+					return Some(());
+				}
 				if self.at(self.i) == b'\\' && self.at(self.i + 1) != 0 {
 					self.i += 1;
 				}
 				self.i += 1;
-			}
+				None
+			});
 			return !(self.truncwidth != 0 || self.at(self.i) == 0);
 		}
 		let truncatleft = self.at(self.i) == b'<';
 		let w = self.buf.len();
 		// A truncation is active: finish it first, then start this one.
 		if self.truncwidth != 0 {
-			while self.i > 0 {
+			omp_continuum::unfold(|| {
+				if self.i == 0 {
+					return Some(());
+				}
 				self.i -= 1;
 				if self.at(self.i) == b'%' {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 			self.i = self.i.saturating_sub(1);
 			return false;
 		}
@@ -1167,14 +1221,18 @@ impl Bv<'_> {
 		if self.at(self.i) != b']' {
 			self.i += 1;
 		}
-		while self.at(self.i) != 0 && self.at(self.i) != truncchar {
+		omp_continuum::unfold(|| {
+			if !(self.at(self.i) != 0 && self.at(self.i) != truncchar) {
+				return Some(());
+			}
 			if self.at(self.i) == b'\\' && self.at(self.i + 1) != 0 {
 				self.i += 1;
 			}
 			let c = self.at(self.i);
 			self.buf.push(c);
 			self.i += 1;
-		}
+			None
+		});
 		if self.at(self.i) == 0 {
 			return false;
 		}
@@ -1198,48 +1256,64 @@ impl Bv<'_> {
 					self.buf.extend_from_slice(&truncstr);
 					let mut remw = width;
 					let mut p = 0;
-					while remw > maxwidth && p < fulltext.len() {
+					omp_continuum::unfold(|| {
+						if !(remw > maxwidth && p < fulltext.len()) {
+							return Some(());
+						}
 						if fulltext[p] == INPAR {
 							// Invisible text is kept whole.
-							while p < fulltext.len() {
+							omp_continuum::unfold(|| {
+								if p >= fulltext.len() {
+									return Some(());
+								}
 								let ch = fulltext[p];
 								self.buf.push(ch);
 								p += 1;
 								if ch == OUTPAR {
-									break;
+									return Some(());
 								}
 								if ch == NULARG {
 									remw = remw.saturating_sub(1);
 								}
-							}
+								None
+							});
 						} else {
 							let (n, cw) = next_width(&fulltext, p, utf8);
 							p += n;
 							remw = remw.saturating_sub(cw);
 						}
-					}
+						None
+					});
 					self.buf.extend_from_slice(tail(&fulltext, p));
 				} else {
 					let mut maxw = maxwidth;
 					let mut skip = 0;
-					while maxw > 0 && skip < fulltext.len() {
+					omp_continuum::unfold(|| {
+						if !(maxw > 0 && skip < fulltext.len()) {
+							return Some(());
+						}
 						if fulltext[skip] == INPAR {
-							while skip < fulltext.len() {
+							omp_continuum::unfold(|| {
+								if skip >= fulltext.len() {
+									return Some(());
+								}
 								let ch = fulltext[skip];
 								skip += 1;
 								if ch == OUTPAR {
-									break;
+									return Some(());
 								}
 								if ch == NULARG {
 									maxw = maxw.saturating_sub(1);
 								}
-							}
+								None
+							});
 						} else {
 							let (n, cw) = next_width(&fulltext, skip, utf8);
 							skip += n;
 							maxw = maxw.saturating_sub(cw);
 						}
-					}
+						None
+					});
 					self.buf.extend_from_slice(head(&fulltext, skip));
 					self.buf.extend_from_slice(&truncstr);
 					// zsh writes the marker over the text after the cut
@@ -1248,18 +1322,26 @@ impl Bv<'_> {
 					let mut rest = truncstr.clone();
 					rest.extend_from_slice(tail(&fulltext, skip + truncstr.len()));
 					let mut q = 0;
-					while q < rest.len() {
+					omp_continuum::unfold(|| {
+						if q >= rest.len() {
+							return Some(());
+						}
 						if rest[q] == INPAR {
-							while q < rest.len() {
+							omp_continuum::unfold(|| {
+								if q >= rest.len() {
+									return Some(());
+								}
 								self.buf.push(rest[q]);
 								if rest[q] == OUTPAR {
-									break;
+									return Some(());
 								}
 								q += 1;
-							}
+								None
+							});
 						}
 						q += 1;
-					}
+						None
+					});
 				}
 			} else {
 				self.buf.extend_from_slice(&truncstr);
@@ -1307,15 +1389,22 @@ fn next_width(s: &[u8], p: usize, utf8: bool) -> (usize, usize) {
 	if want == 0 {
 		return (q - p, 1);
 	}
-	while raw.len() < want {
+	if omp_continuum::unfold(|| {
+		if raw.len() >= want {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let save = q;
 		match take(&mut q) {
 			Some(c) if c & 0xc0 == 0x80 => raw.push(c),
 			_ => {
 				q = save;
-				return (q - p, 1);
+				return Some(std::ops::ControlFlow::Break(()));
 			},
 		}
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return (q - p, 1);
 	}
 	let cw = std::str::from_utf8(&raw)
 		.ok()
@@ -1343,7 +1432,10 @@ fn metastrwidth(s: &[u8], utf8: bool) -> usize {
 	let raw = unmetafy(s);
 	let mut w = 0;
 	let mut i = 0;
-	while i < raw.len() {
+	omp_continuum::unfold(|| {
+		if i >= raw.len() {
+			return Some(());
+		}
 		let (ch, n) = bstr::decode_utf8(tail(&raw, i));
 		match ch {
 			Some(ch) if ch.is_ascii() => w += 1,
@@ -1351,7 +1443,8 @@ fn metastrwidth(s: &[u8], utf8: bool) -> usize {
 			None => w += 1,
 		}
 		i += n.max(1);
-	}
+		None
+	});
 	w
 }
 
@@ -1386,10 +1479,14 @@ fn zstrtol(s: &[u8], base: u32) -> (i64, &[u8]) {
 		_ => false,
 	};
 	let mut v: i64 = 0;
-	while let Some(d) = s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
-		v = v.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
+		Some(d) => {
+			v = v.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	(if neg { v.wrapping_neg() } else { v }, tail(s, i))
 }
 
@@ -1477,7 +1574,10 @@ pub fn match_highlight(s: &[u8], term: &TermCaps, nearcolor: Option<NearColour>)
 	let mut on: Zattr = 0;
 	let mut t: &[u8] = s;
 	let mut found = true;
-	while found && !t.is_empty() {
+	omp_continuum::unfold(|| {
+		if !found || t.is_empty() {
+			return Some(());
+		}
 		found = false;
 		if t.starts_with(b"fg=") || t.starts_with(b"bg=") {
 			let fg = t[0] == b'f';
@@ -1486,29 +1586,31 @@ pub fn match_highlight(s: &[u8], term: &TermCaps, nearcolor: Option<NearColour>)
 			match t.first() {
 				Some(b',') => t = tail(t, 1),
 				Some(b' ') | None => {},
-				Some(_) => break,
+				Some(_) => return Some(()),
 			}
 			found = true;
 			if atr != TXT_ERROR {
 				on |= atr;
 			}
 		} else {
-			for (name, mask_on, mask_off) in HIGHLIGHTS {
+			let _ = IntoIterator::into_iter(HIGHLIGHTS).try_for_each(|(name, mask_on, mask_off)| {
 				if t.starts_with(name) {
 					let mut val = tail(t, name.len());
 					match val.first() {
 						Some(b',') => val = tail(val, 1),
 						Some(b' ') | None => {},
-						Some(_) => break,
+						Some(_) => return std::ops::ControlFlow::Break(()),
 					}
 					on |= mask_on;
 					on &= !mask_off;
 					t = val;
 					found = true;
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
-	}
+		None
+	});
 	(on, s.len() - t.len())
 }
 
@@ -1610,18 +1712,22 @@ pub fn promptexpand_ns(s: &[u8], env: &PromptEnv) -> Expansion {
 fn strip_markers_metafied(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		match s[i] {
 			META => {
 				out.extend_from_slice(&s[i..(i + 2).min(s.len())]);
 				i += 2;
-				continue;
+				return None;
 			},
 			INPAR | OUTPAR | NULARG => {},
 			c => out.push(c),
 		}
 		i += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -1643,15 +1749,22 @@ pub fn countprompt(s: &[u8], columns: usize, overf: i32) -> (usize, usize) {
 	let mut visible = true;
 	let mut pending: Vec<u8> = Vec::with_capacity(4);
 	let mut i = 0;
-	while i < s.len() {
-		while w > cols && overf >= 0 && !multi {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
+		omp_continuum::unfold(|| {
+			if !(w > cols && overf >= 0 && !multi) {
+				return Some(());
+			}
 			h += 1;
 			if wcw != 0 {
 				w = wcw;
-				break;
+				return Some(());
 			}
 			w -= cols;
-		}
+			None
+		});
 		wcw = 0;
 		let c = s[i];
 		if c == INPAR {
@@ -1669,13 +1782,13 @@ pub fn countprompt(s: &[u8], columns: usize, overf: i32) -> (usize, usize) {
 					if c == b'\t' {
 						w = (w | 7) + 1;
 						i += 1;
-						continue;
+						return None;
 					}
 					if c == b'\n' {
 						w = 0;
 						h += 1;
 						i += 1;
-						continue;
+						return None;
 					}
 				}
 				c
@@ -1703,15 +1816,20 @@ pub fn countprompt(s: &[u8], columns: usize, overf: i32) -> (usize, usize) {
 			}
 		}
 		i += 1;
-	}
-	while w > cols && overf >= 0 {
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(w > cols && overf >= 0) {
+			return Some(());
+		}
 		h += 1;
 		if wcw != 0 {
 			w = wcw;
-			break;
+			return Some(());
 		}
 		w -= cols;
-	}
+		None
+	});
 	if w == cols && overf == 0 {
 		w = 0;
 		h += 1;

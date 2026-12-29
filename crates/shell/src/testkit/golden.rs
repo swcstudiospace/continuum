@@ -29,8 +29,8 @@ pub fn normalize(events: &[Value]) -> Vec<Value> {
 fn walk(v: &mut Value, units: &mut HashMap<String, usize>) {
 	match v {
 		Value::Object(o) => {
-			for (k, child) in o.iter_mut() {
-				match (k.as_str(), &*child) {
+			o.iter_mut()
+				.for_each(|(k, child)| match (k.as_str(), &*child) {
 					("unit", Value::String(id)) if id.len() == 64 => {
 						let n = units.len();
 						let n = *units.entry(id.clone()).or_insert(n);
@@ -38,8 +38,7 @@ fn walk(v: &mut Value, units: &mut HashMap<String, usize>) {
 					},
 					("dur_ns", _) => *child = Value::from(0),
 					_ => walk(child, units),
-				}
-			}
+				});
 		},
 		Value::Array(items) => items.iter_mut().for_each(|c| walk(c, units)),
 		_ => {},
@@ -65,7 +64,7 @@ pub fn unannounced(events: &[Value]) -> (Vec<&Value>, usize) {
 	let mut announced = std::collections::HashSet::new();
 	let mut missing = Vec::new();
 	let mut nodes = 0;
-	for e in events {
+	IntoIterator::into_iter(events).for_each(|e| {
 		match e["kind"].as_str() {
 			Some("Restored") => announced.clear(),
 			Some("UnitCompiled") => {
@@ -79,16 +78,26 @@ pub fn unannounced(events: &[Value]) -> (Vec<&Value>, usize) {
 				missing.push(e);
 			}
 		}
-	}
+	});
 	(missing, nodes)
 }
 
 /// Compare a normalized stream with a golden one; the first difference, if any.
 pub fn diff(actual: &[Value], golden: &[Value]) -> Option<String> {
-	for (i, (a, g)) in actual.iter().zip(golden).enumerate() {
-		if a != g {
-			return Some(format!("event {i} differs:\n  actual: {a}\n  golden: {g}"));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		actual
+			.iter()
+			.zip(golden)
+			.enumerate()
+			.try_for_each(|(i, (a, g))| {
+				if a != g {
+					return std::ops::ControlFlow::Break(Some(format!(
+						"event {i} differs:\n  actual: {a}\n  golden: {g}"
+					)));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	match actual.len().cmp(&golden.len()) {
 		std::cmp::Ordering::Equal => None,

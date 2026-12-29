@@ -92,13 +92,13 @@ fn filter_rspec(input: &str, exit_code: i32) -> String {
 	let mut in_failure = false;
 	let mut in_failed_examples = false;
 
-	for line in stripped.lines() {
+	stripped.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed == "Failures:" {
 			in_failure = true;
 			in_failed_examples = false;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if trimmed == "Failed examples:" {
 			flush_rspec_block(&mut blocks, &mut current);
@@ -106,7 +106,7 @@ fn filter_rspec(input: &str, exit_code: i32) -> String {
 			in_failure = false;
 			in_failed_examples = true;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if is_rspec_summary_line(trimmed) {
 			flush_rspec_block(&mut blocks, &mut current);
@@ -114,23 +114,23 @@ fn filter_rspec(input: &str, exit_code: i32) -> String {
 			in_failure = false;
 			in_failed_examples = false;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if in_failure {
 			if is_gem_backtrace(trimmed) {
-				continue;
+				return;
 			}
 			if is_numbered_failure(trimmed) {
 				flush_rspec_block(&mut blocks, &mut current);
 			}
 			current.push_str(line);
 			current.push('\n');
-			continue;
+			return;
 		}
 		if in_failed_examples && !trimmed.is_empty() {
 			primitives::push_line(&mut out, line);
 		}
-	}
+	});
 	// Any failure blocks not yet rendered (no summary / `Failed examples:`
 	// boundary was seen) are flushed at the end.
 	flush_rspec_block(&mut blocks, &mut current);
@@ -158,9 +158,9 @@ fn render_rspec_blocks(out: &mut String, blocks: &mut Vec<String>, rendered: &mu
 		return;
 	}
 	*rendered = true;
-	for block in blocks.iter().take(MAX_RENDERED_FAILURES) {
+	blocks.iter().take(MAX_RENDERED_FAILURES).for_each(|block| {
 		out.push_str(block);
-	}
+	});
 	if total > MAX_RENDERED_FAILURES {
 		primitives::push_line(out, &format!("[…{} failures elided…]", total - MAX_RENDERED_FAILURES));
 	}
@@ -209,7 +209,7 @@ fn strip_rspec_noise(input: &str) -> String {
 	let mut in_failures = false;
 	let mut lower_buf = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		let lower = primitives::lower_into(&mut lower_buf, trimmed);
 
@@ -228,13 +228,13 @@ fn strip_rspec_noise(input: &str) -> String {
 		}
 
 		if lower.contains("running via spring preloader") {
-			continue;
+			return;
 		}
 		if trimmed.starts_with("DEPRECATION WARNING:") {
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Finished in ") {
-			continue;
+			return;
 		}
 		// Only strip the SimpleCov/coverage block when NOT inside a `Failures:`
 		// section. The `coverage report` banner is anchored to its actual shape
@@ -247,21 +247,21 @@ fn strip_rspec_noise(input: &str) -> String {
 				|| lower.contains(".simplecov"))
 		{
 			in_simplecov = true;
-			continue;
+			return;
 		}
 		if in_simplecov {
 			if trimmed.is_empty() {
 				in_simplecov = false;
 			}
-			continue;
+			return;
 		}
 		if let Some(rest) = trimmed.strip_prefix("saved screenshot to ") {
 			primitives::push_line(&mut out, &format!("[screenshot: {}]", rest.trim()));
-			continue;
+			return;
 		}
 
 		primitives::push_line(&mut out, line);
-	}
+	});
 
 	out
 }
@@ -278,12 +278,12 @@ fn is_coverage_banner(lower: &str) -> bool {
 /// pending lines; discard the doc-format example tree (snip behavior).
 fn rspec_success_summary(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if is_rspec_summary_line(trimmed) || trimmed.starts_with("Pending") {
 			primitives::push_line(&mut out, line);
 		}
-	}
+	});
 	if primitives::has_content(&out) {
 		out
 	} else {
@@ -303,9 +303,9 @@ fn compact_rspec_json(input: &str) -> Option<String> {
 	}
 
 	if let Some(examples) = map.get("examples").and_then(|value| value.as_array()) {
-		for example in examples {
+		IntoIterator::into_iter(examples).for_each(|example| {
 			let Some(example_map) = example.as_object() else {
-				continue;
+				return;
 			};
 			let status = first_json_string(example_map, &["status"]);
 			if status == Some("failed") {
@@ -313,18 +313,18 @@ fn compact_rspec_json(input: &str) -> Option<String> {
 			} else if status == Some("pending") {
 				push_rspec_json_example(&mut out, "PENDING", example_map);
 			}
-		}
+		});
 	}
 
 	if let Some(errors) = map
 		.get("errors_outside_of_examples")
 		.and_then(|value| value.as_array())
 	{
-		for error in errors {
+		IntoIterator::into_iter(errors).for_each(|error| {
 			if let Some(error_map) = error.as_object() {
 				push_rspec_json_error(&mut out, error_map);
 			}
-		}
+		});
 	}
 
 	if primitives::has_content(&out) {
@@ -403,14 +403,15 @@ fn push_json_exception(out: &mut String, map: &serde_json::Map<String, serde_jso
 		primitives::push_line(out, message);
 	}
 	if let Some(backtrace) = map.get("backtrace").and_then(|value| value.as_array()) {
-		for frame in backtrace {
+		let _ = IntoIterator::into_iter(backtrace).try_for_each(|frame| {
 			if let Some(frame) = frame.as_str()
 				&& !is_gem_backtrace(frame)
 			{
 				primitives::push_line(out, frame);
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 }
 
@@ -437,28 +438,28 @@ fn filter_minitest(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
 	let mut in_failure = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if starts_minitest_failure(trimmed) {
 			in_failure = true;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if is_minitest_summary_line(trimmed) {
 			in_failure = false;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if in_failure {
 			if trimmed.starts_with("Finished in ") {
 				in_failure = false;
-				continue;
+				return;
 			}
 			if !trimmed.is_empty() {
 				primitives::push_line(&mut out, line);
 			}
 		}
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out
@@ -478,7 +479,7 @@ fn filter_rubocop(input: &str, exit_code: i32) -> String {
 
 	let mut out = String::new();
 	let mut replaced = false;
-	for line in condensed.lines() {
+	condensed.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if !replaced
 			&& trimmed.contains("inspected")
@@ -487,10 +488,10 @@ fn filter_rubocop(input: &str, exit_code: i32) -> String {
 		{
 			primitives::push_line(&mut out, &compact);
 			replaced = true;
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line);
-	}
+	});
 
 	if replaced { out } else { condensed }
 }
@@ -535,14 +536,14 @@ fn filter_rake(input: &str, exit_code: i32) -> String {
 	let mut aborted_frames = 0usize;
 	let mut in_aborted = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 
 		if trimmed == "rake aborted!" {
 			in_aborted = true;
 			aborted_frames = 0;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if in_aborted {
 			// Keep the head of the traceback — the first few frames pinpoint the
@@ -550,19 +551,19 @@ fn filter_rake(input: &str, exit_code: i32) -> String {
 			if aborted_frames < MAX_ABORTED_FRAMES {
 				primitives::push_line(&mut out, line);
 				aborted_frames += 1;
-				continue;
+				return;
 			}
 			// A blank line ends the traceback block; resume normal keep-lines.
 			if trimmed.is_empty() {
 				in_aborted = false;
 			}
-			continue;
+			return;
 		}
 
 		if is_rake_keep_line(trimmed) {
 			primitives::push_line(&mut out, line);
 		}
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out
@@ -611,18 +612,18 @@ fn ruby_test_success(input: &str) -> String {
 	let mut out = String::new();
 	let mut summary = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if is_rspec_summary_line(trimmed) || is_minitest_summary_line(trimmed) {
 			primitives::push_line(&mut summary, line);
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if is_ruby_pass_noise(trimmed) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line);
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out

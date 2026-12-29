@@ -85,28 +85,32 @@ fn is_test_invocation(program: &str, subcommand: Option<&str>, command: &str) ->
 fn command_invoked_word(command: &str) -> Option<&str> {
 	let mut after_marker = false;
 	let mut skip_option_value = false;
-	for raw in command.split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '|' | '&')) {
-		let token = trim_command_token(raw);
-		if token.is_empty() {
-			continue;
-		}
-		if !after_marker {
-			if matches!(token, "run" | "exec") {
-				after_marker = true;
+	if let std::ops::ControlFlow::Break(value) = command
+		.split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '|' | '&'))
+		.try_for_each(|raw| {
+			let token = trim_command_token(raw);
+			if token.is_empty() {
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		if skip_option_value {
-			skip_option_value = false;
-			continue;
-		}
-		if token.starts_with('-') {
-			if bun_wrapper_option_takes_value(token) && !token.contains('=') {
-				skip_option_value = true;
+			if !after_marker {
+				if matches!(token, "run" | "exec") {
+					after_marker = true;
+				}
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		return Some(token);
+			if skip_option_value {
+				skip_option_value = false;
+				return std::ops::ControlFlow::Continue(());
+			}
+			if token.starts_with('-') {
+				if bun_wrapper_option_takes_value(token) && !token.contains('=') {
+					skip_option_value = true;
+				}
+				return std::ops::ControlFlow::Continue(());
+			}
+			std::ops::ControlFlow::Break(Some(token))
+		}) {
+		return value;
 	}
 	None
 }
@@ -174,42 +178,42 @@ fn compact_bun_check_output(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32)
 	let mut timeout: Option<&str> = None;
 	let mut lower_buf = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		let lower = primitives::lower_into(&mut lower_buf, trimmed);
 		if lower.contains("timeout") || lower.contains("timed out") {
 			timeout = Some(trimmed);
-			continue;
+			return;
 		}
 		if trimmed.starts_with("$ ") || lower.contains(" check: $ ") {
-			continue;
+			return;
 		}
 		if let Some(package) = parse_checked_package(trimmed) {
 			if !packages.contains(&package) {
 				packages.push(package);
 			}
-			continue;
+			return;
 		}
 		if lower.starts_with("checked ") && lower.contains("no fixes applied") {
 			root_checked = true;
-			continue;
+			return;
 		}
 		if let Some(code) = parse_exited_code(trimmed) {
 			if code != "0" {
 				nonzero_exits.push(trimmed);
 			}
-			continue;
+			return;
 		}
 		if is_bun_check_noise(trimmed, lower) {
-			continue;
+			return;
 		}
 		if exit_code != 0 && is_important(trimmed) {
 			diagnostics.push(trimmed);
 		}
-	}
+	});
 
 	if !root_checked && packages.is_empty() && diagnostics.is_empty() && nonzero_exits.is_empty() {
 		return None;
@@ -240,10 +244,14 @@ fn compact_bun_check_output(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32)
 		out.push_str(trim_notice_brackets(timeout));
 		out.push('\n');
 	}
-	for line in nonzero_exits.iter().chain(diagnostics.iter()).take(40) {
-		out.push_str(line);
-		out.push('\n');
-	}
+	nonzero_exits
+		.iter()
+		.chain(diagnostics.iter())
+		.take(40)
+		.for_each(|line| {
+			out.push_str(line);
+			out.push('\n');
+		});
 	let omitted = nonzero_exits.len() + diagnostics.len();
 	if omitted > 40 {
 		out.push_str("[…");
@@ -291,14 +299,14 @@ fn trim_notice_brackets(line: &str) -> &str {
 fn filter_bun_build(input: &str, exit_code: i32) -> MinimizerOutput {
 	let cleaned = primitives::strip_ansi(input);
 	let mut out = String::new();
-	for line in cleaned.lines() {
+	cleaned.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_bun_build_noise(trimmed, exit_code) {
-			continue;
+			return;
 		}
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	let text = if out.trim().is_empty() {
 		primitives::head_tail_lines(&cleaned, 120, 80)
 	} else {

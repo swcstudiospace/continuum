@@ -79,14 +79,14 @@ pub fn condense_lint_output(program: &str, input: &str, exit_code: i32) -> Strin
 
 fn strip_lint_noise(program: &str, input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_lint_noise(program, trimmed, exit_code) {
-			continue;
+			return;
 		}
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -104,15 +104,21 @@ fn preserves_machine_readable_output(ctx: &MinimizerCtx<'_>) -> bool {
 	// stylish)
 	if ctx.program == "eslint" {
 		let tokens: Vec<&str> = ctx.command.split_whitespace().collect();
-		for (i, t) in tokens.iter().enumerate() {
-			if (*t == "-f" || *t == "--format") && tokens.get(i + 1).is_some_and(|v| *v != "stylish") {
-				return true;
-			}
-			if let Some(val) = t.strip_prefix("--format=")
-				&& val != "stylish"
-			{
-				return true;
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			tokens.iter().enumerate().try_for_each(|(i, t)| {
+				if (*t == "-f" || *t == "--format")
+					&& tokens.get(i + 1).is_some_and(|v| *v != "stylish")
+				{
+					return std::ops::ControlFlow::Break(true);
+				}
+				if let Some(val) = t.strip_prefix("--format=")
+					&& val != "stylish"
+				{
+					return std::ops::ControlFlow::Break(true);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 	}
 	false
@@ -203,14 +209,18 @@ fn is_pyright_banner_noise(line: &str) -> bool {
 fn starts_with_dotted_version(s: &str) -> bool {
 	let mut chars = s.chars().peekable();
 	let mut saw_major = false;
-	while let Some(&c) = chars.peek() {
-		if c.is_ascii_digit() {
-			saw_major = true;
-			chars.next();
-		} else {
-			break;
-		}
-	}
+	omp_continuum::unfold(|| match chars.peek() {
+		Some(&c) => {
+			if c.is_ascii_digit() {
+				saw_major = true;
+				chars.next();
+			} else {
+				return Some(());
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	if !saw_major || chars.next() != Some('.') {
 		return false;
 	}
@@ -234,9 +244,9 @@ fn render_eslint_stylish(stripped: &str) -> Option<String> {
 	let mut rule_counts: BTreeMap<String, usize> = BTreeMap::new();
 	let mut matched_any = false;
 
-	for raw in stripped.lines() {
+	stripped.lines().for_each(|raw| {
 		if raw.trim().is_empty() {
-			continue;
+			return;
 		}
 		let indented = raw.starts_with(' ') || raw.starts_with('\t');
 		if !indented {
@@ -249,7 +259,7 @@ fn render_eslint_stylish(stripped: &str) -> Option<String> {
 				passthrough.push_str(trimmed);
 				passthrough.push('\n');
 			}
-			continue;
+			return;
 		}
 		if let Some((loc, severity, message, rule)) = parse_eslint_row(raw.trim()) {
 			matched_any = true;
@@ -269,7 +279,7 @@ fn render_eslint_stylish(stripped: &str) -> Option<String> {
 			passthrough.push_str(raw.trim_end());
 			passthrough.push('\n');
 		}
-	}
+	});
 
 	if !matched_any {
 		return None;
@@ -366,15 +376,21 @@ fn split_message_and_rule(body: &str) -> Option<(&str, &str)> {
 	let mut idx = bytes.len();
 	// Walk back to the last `"  "` (>=2 spaces) boundary; the tail after it is
 	// the rule-candidate, which itself contains no internal space.
-	while idx >= 2 {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if idx < 2 {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if bytes[idx - 1] == b' ' && bytes[idx - 2] == b' ' {
 			let candidate = body[idx..].trim_start();
 			if candidate.is_empty() || candidate.contains(' ') {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
-			return Some((&body[..idx - 2], candidate));
+			return Some(std::ops::ControlFlow::Break(Some((&body[..idx - 2], candidate))));
 		}
 		idx -= 1;
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -484,12 +500,15 @@ fn is_gutter_bar_line(trimmed: &str) -> bool {
 fn is_bare_gutter_numbered_line(trimmed: &str) -> bool {
 	let mut chars = trimmed.char_indices();
 	let mut saw_digit = false;
-	for (idx, ch) in chars.by_ref() {
-		if ch.is_ascii_digit() {
-			saw_digit = true;
-			continue;
-		}
-		return saw_digit && idx > 0 && (ch == ' ' || ch == '\t');
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chars.by_ref())
+		.try_for_each(|(idx, ch)| {
+			if ch.is_ascii_digit() {
+				saw_digit = true;
+				return std::ops::ControlFlow::Continue(());
+			}
+			std::ops::ControlFlow::Break(saw_digit && idx > 0 && (ch == ' ' || ch == '\t'))
+		}) {
+		return value;
 	}
 	false
 }
@@ -500,7 +519,7 @@ pub fn group_diagnostics(input: &str) -> String {
 	let mut ungrouped = Vec::new();
 	let mut code_counts: BTreeMap<String, usize> = BTreeMap::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some((file, rest)) = split_diagnostic(line) {
 			if let Some(code) = extract_code(rest) {
 				*code_counts.entry(code).or_default() += 1;
@@ -512,7 +531,7 @@ pub fn group_diagnostics(input: &str) -> String {
 		} else {
 			ungrouped.push(line.to_string());
 		}
-	}
+	});
 
 	if grouped.is_empty() {
 		return primitives::dedup_consecutive_lines(input);
@@ -535,27 +554,27 @@ pub fn group_diagnostics(input: &str) -> String {
 		out.push('\n');
 	}
 
-	for (file, entries) in files {
+	IntoIterator::into_iter(files).for_each(|(file, entries)| {
 		out.push_str(&file);
 		out.push_str(" (");
 		out.push_str(entries.len().format_into(&mut NumBuffer::new()));
 		out.push_str(" diagnostics)\n");
-		for entry in entries.iter().take(12) {
+		entries.iter().take(12).for_each(|entry| {
 			out.push_str("  ");
 			out.push_str(&primitives::truncate_line(entry, 180));
 			out.push('\n');
-		}
+		});
 		if entries.len() > 12 {
 			out.push_str("  […");
 			out.push_str((entries.len() - 12).format_into(&mut NumBuffer::new()));
 			out.push_str(" diagnostics elided…]\n");
 		}
-	}
+	});
 
-	for line in ungrouped.iter().take(40) {
+	ungrouped.iter().take(40).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	if ungrouped.len() > 40 {
 		out.push_str("[…");
 		out.push_str((ungrouped.len() - 40).format_into(&mut NumBuffer::new()));
@@ -618,13 +637,18 @@ fn starts_with_line_number(rest: &str) -> bool {
 }
 
 fn extract_code(text: &str) -> Option<String> {
-	for token in text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') {
-		if token.len() >= 3
-			&& token.chars().any(|ch| ch.is_ascii_digit())
-			&& token.chars().any(|ch| ch.is_ascii_alphabetic())
-		{
-			return Some(token.to_string());
-		}
+	if let std::ops::ControlFlow::Break(value) = text
+		.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+		.try_for_each(|token| {
+			if token.len() >= 3
+				&& token.chars().any(|ch| ch.is_ascii_digit())
+				&& token.chars().any(|ch| ch.is_ascii_alphabetic())
+			{
+				return std::ops::ControlFlow::Break(Some(token.to_string()));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }

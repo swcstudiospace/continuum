@@ -98,88 +98,98 @@ impl Prog {
 
 		// Post-order numbering (a group lowers to `open body close`).
 		let mut stack: Vec<(Id, bool)> = root.into_iter().map(|r| (r, false)).collect();
-		while let Some((id, visited)) = stack.pop() {
-			let node = tnodes[id];
-			if !visited {
-				if let Kind::Group { sub, .. } = node.kind {
-					idx[id] = nodes.len();
-					nodes.push(blank(Op::Open { sub }));
+		omp_continuum::unfold(|| match stack.pop() {
+			Some((id, visited)) => {
+				let node = tnodes[id];
+				if !visited {
+					if let Kind::Group { sub, .. } = node.kind {
+						idx[id] = nodes.len();
+						nodes.push(blank(Op::Open { sub }));
+					}
+					stack.push((id, true));
+					if let Some(right) = node.right {
+						stack.push((right, false));
+					}
+					if let Some(left) = node.left {
+						stack.push((left, false));
+					}
+					return None;
 				}
-				stack.push((id, true));
-				if let Some(right) = node.right {
-					stack.push((right, false));
-				}
-				if let Some(left) = node.left {
-					stack.push((left, false));
-				}
-				continue;
-			}
-			let op = match node.kind {
-				Kind::Concat => {
-					first[id] = node.left.map_or(0, |left| first[left]);
-					continue;
-				},
-				Kind::Group { sub, opt } => {
-					first[id] = idx[id];
-					close[id] = nodes.len();
-					nodes.push(blank(Op::Close { sub, opt }));
-					continue;
-				},
-				Kind::Alt | Kind::Star => Op::Split,
-				Kind::Leaf(Leaf::Unit(u)) => Op::Unit(u),
-				Kind::Leaf(Leaf::Set(set)) => Op::Set(set),
-				Kind::Leaf(Leaf::Any) => Op::Any,
-				Kind::Leaf(Leaf::Anchor(anchor)) => Op::Anchor(anchor),
-				Kind::Leaf(Leaf::BackRef(sub)) => Op::BackRef(sub),
-			};
-			idx[id] = nodes.len();
-			first[id] = idx[id];
-			nodes.push(blank(op));
-		}
+				let op = match node.kind {
+					Kind::Concat => {
+						first[id] = node.left.map_or(0, |left| first[left]);
+						return None;
+					},
+					Kind::Group { sub, opt } => {
+						first[id] = idx[id];
+						close[id] = nodes.len();
+						nodes.push(blank(Op::Close { sub, opt }));
+						return None;
+					},
+					Kind::Alt | Kind::Star => Op::Split,
+					Kind::Leaf(Leaf::Unit(u)) => Op::Unit(u),
+					Kind::Leaf(Leaf::Set(set)) => Op::Set(set),
+					Kind::Leaf(Leaf::Any) => Op::Any,
+					Kind::Leaf(Leaf::Anchor(anchor)) => Op::Anchor(anchor),
+					Kind::Leaf(Leaf::BackRef(sub)) => Op::BackRef(sub),
+				};
+				idx[id] = nodes.len();
+				first[id] = idx[id];
+				nodes.push(blank(op));
+				None
+			},
+			_ => Some(()),
+		});
 		let end = nodes.len();
 		nodes.push(blank(Op::End));
 		let init = root.map_or(end, |root| first[root]);
 
 		// Successors, top-down (glibc's `calc_next` and `link_nfa_nodes`).
 		let mut stack: Vec<(Id, usize)> = root.into_iter().map(|r| (r, end)).collect();
-		while let Some((id, next)) = stack.pop() {
-			let node = tnodes[id];
-			let first_or = |child: Option<Id>| child.map_or(next, |child| first[child]);
-			match node.kind {
-				Kind::Concat => {
-					if let (Some(left), Some(right)) = (node.left, node.right) {
-						stack.push((left, first[right]));
-						stack.push((right, next));
-					}
-				},
-				Kind::Group { .. } => {
-					nodes[idx[id]].next = node.left.map_or(close[id], |body| first[body]);
-					nodes[close[id]].next = next;
-					if let Some(body) = node.left {
-						stack.push((body, close[id]));
-					}
-				},
-				Kind::Alt | Kind::Star => {
-					let (a, b) = if node.kind == Kind::Star {
-						(first_or(node.left), next)
-					} else {
-						(first_or(node.left), first_or(node.right))
-					};
-					let inner = if node.kind == Kind::Star {
-						idx[id]
-					} else {
-						next
-					};
-					for child in [node.left, node.right].into_iter().flatten() {
-						stack.push((child, inner));
-					}
-					let n = &mut nodes[idx[id]];
-					n.next = a.min(b);
-					n.alt = (a != b).then_some(a.max(b));
-				},
-				Kind::Leaf(_) => nodes[idx[id]].next = next,
-			}
-		}
+		omp_continuum::unfold(|| match stack.pop() {
+			Some((id, next)) => {
+				let node = tnodes[id];
+				let first_or = |child: Option<Id>| child.map_or(next, |child| first[child]);
+				match node.kind {
+					Kind::Concat => {
+						if let (Some(left), Some(right)) = (node.left, node.right) {
+							stack.push((left, first[right]));
+							stack.push((right, next));
+						}
+					},
+					Kind::Group { .. } => {
+						nodes[idx[id]].next = node.left.map_or(close[id], |body| first[body]);
+						nodes[close[id]].next = next;
+						if let Some(body) = node.left {
+							stack.push((body, close[id]));
+						}
+					},
+					Kind::Alt | Kind::Star => {
+						let (a, b) = if node.kind == Kind::Star {
+							(first_or(node.left), next)
+						} else {
+							(first_or(node.left), first_or(node.right))
+						};
+						let inner = if node.kind == Kind::Star {
+							idx[id]
+						} else {
+							next
+						};
+						IntoIterator::into_iter([node.left, node.right].into_iter().flatten()).for_each(
+							|child| {
+								stack.push((child, inner));
+							},
+						);
+						let n = &mut nodes[idx[id]];
+						n.next = a.min(b);
+						n.alt = (a != b).then_some(a.max(b));
+					},
+					Kind::Leaf(_) => nodes[idx[id]].next = next,
+				}
+				None
+			},
+			_ => Some(()),
+		});
 
 		let (pred_at, preds) = epsilon_preds(&nodes);
 		Self { nodes, init, end, sets, groups, backrefs, pred_at, preds }
@@ -210,21 +220,21 @@ fn epsilon_preds(nodes: &[Node]) -> (Vec<usize>, Vec<usize>) {
 		eps.then_some(node.next).into_iter().chain(alt)
 	};
 	let mut pred_at = vec![0; nodes.len() + 1];
-	for node in nodes {
-		for to in edges(node) {
+	IntoIterator::into_iter(nodes).for_each(|node| {
+		IntoIterator::into_iter(edges(node)).for_each(|to| {
 			pred_at[to + 1] += 1;
-		}
-	}
-	for i in 0..nodes.len() {
+		});
+	});
+	(0..nodes.len()).for_each(|i| {
 		pred_at[i + 1] += pred_at[i];
-	}
+	});
 	let mut fill = pred_at.clone();
 	let mut preds = vec![0; pred_at[nodes.len()]];
-	for (from, node) in nodes.iter().enumerate() {
-		for to in edges(node) {
+	nodes.iter().enumerate().for_each(|(from, node)| {
+		IntoIterator::into_iter(edges(node)).for_each(|to| {
 			preds[fill[to]] = from;
 			fill[to] += 1;
-		}
-	}
+		});
+	});
 	(pred_at, preds)
 }

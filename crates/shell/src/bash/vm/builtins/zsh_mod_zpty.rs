@@ -352,9 +352,13 @@ fn delete(ctx: &mut Ctx<'_, '_>, i: usize) {
 /// zsh `deleteallptycmds` (`zpty -d` without names, the module's
 /// cleanup).
 pub fn delete_all(ctx: &mut Ctx<'_, '_>) {
-	while table(ctx.vp).is_some_and(|t| !t.cmds.is_empty()) {
+	omp_continuum::unfold(|| {
+		if table(ctx.vp).is_none_or(|t| t.cmds.is_empty()) {
+			return Some(());
+		}
 		delete(ctx, 0);
-	}
+		None
+	});
 }
 
 /// zsh `bin_zpty`.
@@ -400,14 +404,14 @@ pub fn zpty(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 			return done(0);
 		}
 		let mut ret = 0;
-		for name in args {
+		IntoIterator::into_iter(args).for_each(|name| {
 			if let Some(i) = find(ctx.vp, name) {
 				delete(ctx, i);
 			} else {
 				ctx.usage(format!("no such pty command: {name}"));
 				ret = 1;
 			}
-		}
+		});
 		return done(ret);
 	}
 	if o(b't') {
@@ -456,7 +460,7 @@ fn list(ctx: &mut Ctx<'_, '_>, calls: bool) -> R {
 	let rcquotes = ctx.zsh_option(ZshOpt::Rcquotes)?;
 	let n = table(ctx.vp).map_or(0, |t| t.cmds.len());
 	let mut out = Vec::new();
-	for i in 0..n {
+	if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|i| {
 		let mut cmd = table_mut(ctx.vp).cmds[i].clone();
 		let checked = settle(ctx, &mut cmd).map(|()| check(ctx, &mut cmd));
 		match checked {
@@ -464,11 +468,11 @@ fn list(ctx: &mut Ctx<'_, '_>, calls: bool) -> R {
 			Ok(Err(p)) => {
 				let need = park(&mut cmd, p.at_read);
 				store(ctx, i, cmd);
-				return Err(need);
+				return std::ops::ControlFlow::Break(Err(need));
 			},
 			Err(need) => {
 				store(ctx, i, cmd);
-				return Err(need);
+				return std::ops::ControlFlow::Break(Err(need));
 			},
 		}
 		if calls {
@@ -491,14 +495,17 @@ fn list(ctx: &mut Ctx<'_, '_>, calls: bool) -> R {
 			out.extend_from_slice(&cmd.name);
 			out.extend_from_slice(b": ");
 		}
-		for (k, a) in cmd.args.iter().enumerate() {
+		cmd.args.iter().enumerate().for_each(|(k, a)| {
 			if k > 0 {
 				out.push(b' ');
 			}
 			out.extend_from_slice(&quotedzputs(a, rcquotes, cs));
-		}
+		});
 		out.push(b'\n');
 		store(ctx, i, cmd);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	ctx.out(&out);
 	done(0)
@@ -573,13 +580,13 @@ fn newptycmd(
 	// The subshell: fds 0–2 on the slave, no other command's master.
 	let mut fds = ctx.vp.fds.clone();
 	if let Some(t) = table(ctx.vp) {
-		for p in &t.cmds {
+		IntoIterator::into_iter(&t.cmds).for_each(|p| {
 			fds.set(p.fd, None);
-		}
+		});
 	}
-	for fd in 0..3 {
+	(0..3).for_each(|fd| {
 		fds.set(fd, Some(slave.clone()));
-	}
+	});
 	// zsh's `lineno` runs on from the `zpty` command's line into the text.
 	let mut child = ctx.vp.child_text(ctx.k, ctx.cx.store, &src, ctx.line, fds);
 	// zsh's zpty child is not a subshell level of its own.
@@ -660,10 +667,17 @@ fn parse_error(ctx: &mut Ctx<'_, '_>, src: &[u8]) -> Result<Option<ParseError>, 
 		None => Parser::new(src, feat, NO_ALIASES),
 	}
 	.with_pos(pos);
-	while let Some(r) = parser.next_command() {
-		if let Err(e) = r {
-			return Ok(Some(e));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match parser.next_command() {
+			Some(r) => {
+				if let Err(e) = r {
+					return Some(std::ops::ControlFlow::Break(Ok(Some(e))));
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	Ok(None)
 }
@@ -691,16 +705,17 @@ fn ptywrite(ctx: &mut Ctx<'_, '_>, cmd: &PtyCmd, args: &[BString], nonl: bool) -
 	}
 	let mut out = Vec::new();
 	let mut status = 0;
-	for (k, a) in args.iter().enumerate() {
+	let _ = args.iter().enumerate().try_for_each(|(k, a)| {
 		if a.is_empty() {
 			status = i32::from(cmd.fin) + 1;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		out.extend_from_slice(a);
 		if k + 1 < args.len() {
 			out.push(b' ');
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if status == 0 && !nonl {
 		out.push(b'\n');
 	}
@@ -807,16 +822,16 @@ fn read_loop(
 	resume_at_read: bool,
 ) -> Result<bool, Park> {
 	let mut skip_checks = resume_at_read;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Park> {
 		if !std::mem::take(&mut skip_checks) {
 			if noblock && cmd.read.is_none() && !cmd.eof && !ready(ctx, cmd.fd) && alive(ctx, cmd.vpid)
 			{
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(Ok(false)));
 			}
 			if p.ret == 0 {
 				check(ctx, cmd)?;
 				if cmd.fin {
-					return Ok(false);
+					return Ok(std::ops::ControlFlow::Break(Ok(false)));
 				}
 			}
 		}
@@ -842,7 +857,7 @@ fn read_loop(
 				// A blocking pty waits; so does a non-blocking one read up to a
 				// pattern (zsh loops on `EAGAIN`) unless `-t` polls.
 				Rd::Again if !cmd.nblock || (prog.is_some() && !noblock) => {
-					return Err(Park { at_read: true });
+					return Ok(std::ops::ControlFlow::Break(Err(Park { at_read: true })));
 				},
 				Rd::Again => {
 					p.ret = -1;
@@ -868,29 +883,30 @@ fn read_loop(
 		}
 		if prog.is_none() {
 			if p.ret <= 0 || (!args.is_empty() && p.buf.last() == Some(&b'\n')) {
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(Ok(false)));
 			}
 		} else {
 			if p.ret < 0 && !p.again {
-				return Ok(false);
+				return Ok(std::ops::ControlFlow::Break(Ok(false)));
 			}
 			if p.ret == 0 {
 				// zsh spins on a pty that reads end of input while its
 				// command lives; the engine must not.
 				p.zeros += 1;
 				if p.zeros > 1 {
-					return Ok(false);
+					return Ok(std::ops::ControlFlow::Break(Ok(false)));
 				}
 			}
 		}
 		if p.used >= READ_MAX {
-			return Ok(false);
+			return Ok(std::ops::ControlFlow::Break(Ok(false)));
 		}
 		if let Some(pat) = prog
 			&& p.ret != 0
 			&& pat.matches(&p.buf)
 		{
-			return Ok(true);
+			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }

@@ -72,12 +72,18 @@ pub fn run(ctx: &mut Ctx<'_, '_>, id: IntrinsicId, ops: &Ops, args: &[BString]) 
 		},
 		// zsh `bin_delattr`: stops at the first failure.
 		I::Zdelattr => {
-			for name in &args[1..] {
-				let req = FsReq::RemoveXattr { path: path.clone(), name: name.clone(), follow };
-				if let Err(e) = q.op(req)? {
-					ctx.usage(format!("{}: {}", nice(cs, file), errmsg(&e)));
-					return done(1);
-				}
+			if let std::ops::ControlFlow::Break(out) = omp_continuum::try_each(
+				&args[1..],
+				|name| -> Result<std::ops::ControlFlow<R>, super::Need> {
+					let req = FsReq::RemoveXattr { path: path.clone(), name: name.clone(), follow };
+					if let Err(e) = q.op(req)? {
+						ctx.usage(format!("{}: {}", nice(cs, file), errmsg(&e)));
+						return Ok(std::ops::ControlFlow::Break(done(1)));
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return out;
 			}
 			done(0)
 		},
@@ -99,10 +105,10 @@ pub fn run(ctx: &mut Ctx<'_, '_>, id: IntrinsicId, ops: &Ops, args: &[BString]) 
 							Err(d) => zerr(ctx, d),
 						};
 					}
-					for n in names {
+					IntoIterator::into_iter(names).for_each(|n| {
 						ctx.out(n);
 						ctx.out(b"\n");
-					}
+					});
 					done(0)
 				},
 				Err(e) => {

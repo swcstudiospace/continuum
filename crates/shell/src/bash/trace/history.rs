@@ -332,17 +332,21 @@ impl Journal {
 	}
 
 	fn trim(&mut self) {
-		while self.entries.len() > HISTORY_EVENTS
-			|| self.output_bytes > HISTORY_OUTPUT_BYTES
-			|| self.retained_bytes > HISTORY_BYTES
-		{
+		omp_continuum::unfold(|| {
+			if !(self.entries.len() > HISTORY_EVENTS
+				|| self.output_bytes > HISTORY_OUTPUT_BYTES
+				|| self.retained_bytes > HISTORY_BYTES)
+			{
+				return Some(());
+			}
 			if let Some(old) = self.entries.pop_front() {
 				self.first += 1;
 				self.output_bytes -= old.data.output_len();
 				self.retained_bytes -= old.data.retained_bytes();
 				self.truncated = true;
 			}
-		}
+			None
+		});
 	}
 
 	pub fn output(
@@ -383,7 +387,7 @@ impl Journal {
 				},
 			}
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			let (valid, rest) = match xutf::decode(bytes) {
 				Ok(text) => (text, None),
 				Err(DecodeError::Invalid { valid_prefix, remaining_input, .. }) => {
@@ -398,10 +402,11 @@ impl Journal {
 			if !valid.is_empty() {
 				self.output_text(seq, t_ns, origin, fd, valid.as_bytes(), Vec::new());
 			}
-			let Some(rest) = rest else { break };
+			let Some(rest) = rest else { return Some(()) };
 			self.output_text(seq, t_ns, origin, fd, REPLACEMENT_CHARACTER.as_bytes(), Vec::new());
 			bytes = rest;
-		}
+			None
+		});
 		if !pending.scalar.is_empty() {
 			if self.pending_text.len() == HISTORY_EVENTS
 				&& let Some(old) = self.pending_text.keys().next().copied()
@@ -442,7 +447,7 @@ impl Journal {
 			return;
 		}
 		let mut contributors: Vec<OutputContributor> = Vec::new();
-		for (&byte, &origin) in scalar.iter().zip(origins) {
+		scalar.iter().zip(origins).for_each(|(&byte, &origin)| {
 			if let Some(last) = contributors.last_mut()
 				&& last.command == origin.command
 				&& last.u == origin.u
@@ -460,7 +465,7 @@ impl Journal {
 					n:       origin.n,
 				});
 			}
-		}
+		});
 		self.output_text(
 			seq,
 			t_ns,
@@ -496,7 +501,10 @@ impl Journal {
 			});
 			return;
 		}
-		while !bytes.is_empty() {
+		omp_continuum::unfold(|| {
+			if bytes.is_empty() {
+				return Some(());
+			}
 			let mut merged = 0;
 			if let Some(last) = self.entries.back_mut()
 				&& last.segment == origin.segment
@@ -509,9 +517,13 @@ impl Journal {
 				&& text.len() < OUTPUT_CHUNK
 			{
 				let mut count = bytes.len().min(OUTPUT_CHUNK - text.len());
-				while count != 0 && count < bytes.len() && bytes[count] & 0xc0 == 0x80 {
+				omp_continuum::unfold(|| {
+					if !(count != 0 && count < bytes.len() && bytes[count] & 0xc0 == 0x80) {
+						return Some(());
+					}
 					count -= 1;
-				}
+					None
+				});
 				if count != 0 {
 					text.extend_from_slice(&bytes[..count]);
 					self.output_bytes += count;
@@ -523,12 +535,16 @@ impl Journal {
 			if merged != 0 {
 				bytes = &bytes[merged..];
 				self.trim();
-				continue;
+				return None;
 			}
 			let mut count = bytes.len().min(OUTPUT_CHUNK);
-			while count < bytes.len() && bytes[count] & 0xc0 == 0x80 {
+			omp_continuum::unfold(|| {
+				if !(count < bytes.len() && bytes[count] & 0xc0 == 0x80) {
+					return Some(());
+				}
 				count -= 1;
-			}
+				None
+			});
 			self.push(HistoryEvent {
 				seq,
 				t_ns,
@@ -543,6 +559,7 @@ impl Journal {
 				data: HistoryData::Output { text: bytes[..count].into(), fd, contributors: Vec::new() },
 			});
 			bytes = &bytes[count..];
-		}
+			None
+		});
 	}
 }

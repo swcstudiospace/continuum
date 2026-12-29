@@ -121,10 +121,10 @@ fn lower_command(
 	let mut l = Lower::new(unit, cc.span.lo, features, source_hash);
 	l.deferred = deferred;
 	l.source_replay = cc.source_replay;
-	for w in &cc.warnings {
+	IntoIterator::into_iter(&cc.warnings).for_each(|w| {
 		let idx = l.str(&w.bash_msg);
 		l.emit(Opcode::Warn, idx, w.line, w.line);
-	}
+	});
 	l.list(cc.list())?;
 	l.emit(Opcode::End, 0, 0, 0);
 	match replay_id {
@@ -243,18 +243,17 @@ pub fn syntax_unit(e: &syn::ParseError, src: &[u8], mode: ModeId, feat: syn::Fea
 	let mut unit = Unit::empty(b"", mode, feat.bits());
 	unit.line = e.line;
 	let detail = e.detail();
-	for (w, flags) in e
-		.warnings
+	e.warnings
 		.iter()
 		.map(|w| (w, 0))
 		.chain(detail.iter().map(|d| (d, Op::SYNTAX)))
-	{
-		unit.strs.push(BString::from(w.bash_msg.as_slice()));
-		let a = unit.strs.len() as u32 - 1;
-		unit
-			.ops
-			.push(Op { code: Opcode::Warn, flags, ev: 0, a, b: w.line, node: w.line });
-	}
+		.for_each(|(w, flags)| {
+			unit.strs.push(BString::from(w.bash_msg.as_slice()));
+			let a = unit.strs.len() as u32 - 1;
+			unit
+				.ops
+				.push(Op { code: Opcode::Warn, flags, ev: 0, a, b: w.line, node: w.line });
+		});
 	let a = unit.strs.len() as u32;
 	unit.strs.push(BString::from(e.bash_msg()));
 	let mut flags = Op::SYNTAX;
@@ -388,9 +387,9 @@ pub(crate) fn materialize(unit: &Unit, observed: bool) -> Option<Unit> {
 	lower.deferred = true;
 	lower.command(st::Command::at(&tree, root)).ok()?;
 	lower.emit(Opcode::End, 0, 0, unit_root);
-	for word in &mut lower.unit.words {
+	IntoIterator::into_iter(&mut lower.unit.words).for_each(|word| {
 		word.classify();
-	}
+	});
 	if observed && lower.unit.trace_syntax.get().is_none() {
 		let syntax = crate::bash::trace::syntax::UnitSyntax::new(
 			base,
@@ -411,10 +410,14 @@ fn take_body(unit: Unit, root: u32) -> Option<Unit> {
 	if unit.root == Some(root) {
 		return Some(unit);
 	}
-	for function in unit.funcs {
-		if let Some(body) = take_body(std::sync::Arc::unwrap_or_clone(function.body), root) {
-			return Some(body);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(unit.funcs).try_for_each(|function| {
+			if let Some(body) = take_body(std::sync::Arc::unwrap_or_clone(function.body), root) {
+				return std::ops::ControlFlow::Break(Some(body));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -461,7 +464,10 @@ impl Lines {
 	fn line_col(&mut self, src: &[u8], lo: u32) -> (u32, u32) {
 		// A line starting at or before `lo` follows a newline before it.
 		let end = (lo as usize).min(src.len());
-		while self.scanned < end {
+		omp_continuum::unfold(|| {
+			if self.scanned >= end {
+				return Some(());
+			}
 			match src[self.scanned..end].find_byte(b'\n') {
 				Some(i) => {
 					let nl = self.scanned + i;
@@ -470,7 +476,8 @@ impl Lines {
 				},
 				None => self.scanned = end,
 			}
-		}
+			None
+		});
 		let line = self.starts.partition_point(|&s| s <= lo).saturating_sub(1);
 		(line as u32, lo - self.starts[line] + 1)
 	}
@@ -558,7 +565,7 @@ impl Lower {
 			return Ok(());
 		}
 		let zsh = self.unit.mode.dialect() == crate::bash::ids::Dialect::Zsh;
-		for item in list.items() {
+		list.items().into_iter().try_for_each(|item| -> R {
 			let ao = item.and_or();
 			let ao_id = ao.id().0;
 			let sep = item.sep();
@@ -592,7 +599,8 @@ impl Lower {
 				let end = self.emit(Opcode::Nop, 0, Op::LIST_END, ao_id);
 				self.patch_a(start, end);
 			}
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -604,7 +612,7 @@ impl Lower {
 			self.cond += 1;
 		}
 		self.pipeline(ao.first())?;
-		for (i, (op, p)) in rest.enumerate() {
+		rest.enumerate().try_for_each(|(i, (op, p))| -> R {
 			let (code, c) = match op {
 				syn::AndOrOp::And => (Opcode::BrFail, construct::AND),
 				syn::AndOrOp::Or => (Opcode::BrOk, construct::OR),
@@ -616,7 +624,8 @@ impl Lower {
 			self.pipeline(p)?;
 			let end = self.here();
 			self.patch_a(br, end);
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -642,11 +651,12 @@ impl Lower {
 			});
 			self.emit(Opcode::Spawn, spawn, 0, pid);
 			let mut irs = Vec::with_capacity(stages.len());
-			for stage in stages {
+			stages.into_iter().try_for_each(|stage| -> R {
 				irs.push(StageIr { entry: self.here(), pipe_stderr: stage.pipe_stderr() });
 				self.command(stage)?;
 				self.emit(Opcode::SubExit, 0, 0, stage.id().0);
-			}
+				Ok(())
+			})?;
 			let end = self.here();
 			let s = &mut self.unit.spawns[spawn as usize];
 			s.stages = irs;
@@ -732,7 +742,7 @@ impl Lower {
 				self.node(cid, NodeKind::If, cspan);
 				self.emit(Opcode::Enter, 0, 0, id);
 				let mut ends = Vec::new();
-				for (k, arm) in i.arms().enumerate() {
+				i.arms().enumerate().try_for_each(|(k, arm)| -> R {
 					self.cond_list(arm.cond)?;
 					let c = if k == 0 {
 						construct::IF
@@ -744,7 +754,8 @@ impl Lower {
 					ends.push(self.emit(Opcode::Jmp, 0, 0, id));
 					let next = self.here();
 					self.patch_a(br, next);
-				}
+					Ok(())
+				})?;
 				match i.else_body() {
 					Some(e) => self.list(e)?,
 					None => {
@@ -752,9 +763,9 @@ impl Lower {
 					},
 				}
 				let end = self.here();
-				for pc in ends {
+				IntoIterator::into_iter(ends).for_each(|pc| {
 					self.patch_a(pc, end);
-				}
+				});
 				self.emit(Opcode::Leave, 0, 0, id);
 			},
 			st::CommandKind::While(w) => {
@@ -804,11 +815,11 @@ impl Lower {
 				// separated (no name holds a newline).
 				let mut var = BString::from(f.var());
 				let mut multi = false;
-				for extra in f.extra_vars() {
+				IntoIterator::into_iter(f.extra_vars()).for_each(|extra| {
 					var.push(b'\n');
 					var.extend_from_slice(extra);
 					multi = true;
-				}
+				});
 				self.unit.names.push(var);
 				let at = self.emit(Opcode::ForIn, list, name, id);
 				if select {
@@ -874,7 +885,7 @@ impl Lower {
 				let mut tests = Vec::with_capacity(arms.len());
 				let mut bodies = Vec::with_capacity(arms.len());
 				let mut jumps: Vec<(u32, syn::CaseTerm, usize)> = Vec::new();
-				for (k, arm) in arms.iter().enumerate() {
+				arms.iter().enumerate().try_for_each(|(k, arm)| -> R {
 					let pats = arm
 						.patterns()
 						.iter()
@@ -886,20 +897,21 @@ impl Lower {
 					bodies.push(self.here());
 					self.list(arm.body())?;
 					jumps.push((self.emit(Opcode::Jmp, 0, 0, id), arm.term(), k));
-				}
+					Ok(())
+				})?;
 				let end = self.here();
-				for (k, &t) in tests.iter().enumerate() {
+				tests.iter().enumerate().for_each(|(k, &t)| {
 					let next = tests.get(k + 1).copied().unwrap_or(end);
 					self.patch_b(t, next);
-				}
-				for (pc, term, k) in jumps {
+				});
+				IntoIterator::into_iter(jumps).for_each(|(pc, term, k)| {
 					let target = match term {
 						syn::CaseTerm::Break => end,
 						syn::CaseTerm::FallThrough => bodies.get(k + 1).copied().unwrap_or(end),
 						syn::CaseTerm::Continue => tests.get(k + 1).copied().unwrap_or(end),
 					};
 					self.patch_a(pc, target);
-				}
+				});
 				self.emit(Opcode::CaseEnd, 0, 0, id);
 				self.emit(Opcode::Leave, 0, 0, id);
 			},
@@ -976,14 +988,14 @@ impl Lower {
 				let pc = self.emit(Opcode::FuncDef, func, 0, id);
 				self.unit.ops[pc as usize].flags |= traced;
 				// zsh `f g () { … }`: every name gets the body.
-				for name in f.extra_names() {
+				IntoIterator::into_iter(f.extra_names()).for_each(|name| {
 					let mut more = self.unit.funcs[func as usize].clone();
 					more.name = func_name(name, self.unit.mode);
 					self.unit.funcs.push(more);
 					let at = self.unit.funcs.len() as u32 - 1;
 					let pc = self.emit(Opcode::FuncDef, at, 0, id);
 					self.unit.ops[pc as usize].flags |= traced;
-				}
+				});
 			},
 			st::CommandKind::Coproc(c) => {
 				self.node(cid, NodeKind::Coproc, cspan);
@@ -1050,11 +1062,11 @@ impl Lower {
 		if body.nodes.len() > nodes.len() {
 			nodes.extend_from_slice(&body.nodes[nodes.len()..]);
 		}
-		for (i, n) in body.nodes.iter().enumerate() {
+		body.nodes.iter().enumerate().for_each(|(i, n)| {
 			if n.hi > 0 {
 				nodes[i] = *n;
 			}
-		}
+		});
 		body.seal_from(self.source_hash.clone());
 		Ok(body)
 	}
@@ -1108,10 +1120,14 @@ impl Lower {
 				// on a primary under an odd number of them.
 				let mut nots = 1;
 				let mut leaf = inner;
-				while let st::Cond::Not(i) = leaf.get() {
-					nots += 1;
-					leaf = i;
-				}
+				omp_continuum::unfold(|| match leaf.get() {
+					st::Cond::Not(i) => {
+						nots += 1;
+						leaf = i;
+						None
+					},
+					_ => Some(()),
+				});
 				let primary = matches!(
 					leaf.get(),
 					st::Cond::Unary { .. } | st::Cond::Binary { .. } | st::Cond::Word(_)
@@ -1120,9 +1136,9 @@ impl Lower {
 				self.cond += 1;
 				self.cond_expr(leaf, id)?;
 				// The inner `!`s are conditions of the outer one.
-				for _ in 1..nots {
+				(1..nots).for_each(|_| {
 					self.emit(Opcode::Not, 0, 0, id);
-				}
+				});
 				self.cond -= 1;
 				if primary && nots % 2 == 1 {
 					self.unit.ops[at as usize].flags |= Op::NEGATED;
@@ -1164,21 +1180,24 @@ impl Lower {
 
 	fn simple(&mut self, s: st::Simple<'_>, redirs: Option<u32>) -> Idx {
 		let mut assigns = Vec::with_capacity(s.assigns().len());
-		for a in s.assigns() {
-			self.node(a.id(), NodeKind::Assign, a.span());
-			let index = a.index().map(|i| self.word(i)).transpose()?;
-			let value = match a.value() {
-				st::AssignValue::Scalar(w) => AssignVal::Scalar(self.word_as(w, WordKind::Assign)?),
-				st::AssignValue::Array(elems) => AssignVal::Array(self.elems(elems)?),
-			};
-			assigns.push(AssignOp {
-				name: a.name().into(),
-				index,
-				append: a.append(),
-				value,
-				node: a.id().0,
-			});
-		}
+		IntoIterator::into_iter(s.assigns()).try_for_each(
+			|a| -> std::result::Result<(), &'static str> {
+				self.node(a.id(), NodeKind::Assign, a.span());
+				let index = a.index().map(|i| self.word(i)).transpose()?;
+				let value = match a.value() {
+					st::AssignValue::Scalar(w) => AssignVal::Scalar(self.word_as(w, WordKind::Assign)?),
+					st::AssignValue::Array(elems) => AssignVal::Array(self.elems(elems)?),
+				};
+				assigns.push(AssignOp {
+					name: a.name().into(),
+					index,
+					append: a.append(),
+					value,
+					node: a.id().0,
+				});
+				Ok(())
+			},
+		)?;
 		let words = self.command_words(s.words())?;
 		let idx = self.unit.cmds.len() as u32;
 		self
@@ -1207,45 +1226,51 @@ impl Lower {
 
 	fn redir_list(&mut self, redirs: st::Seq<'_, st::Redir<'_>>) -> Idx {
 		let mut out = Vec::with_capacity(redirs.len());
-		for r in redirs {
-			let fd = match r.fd() {
-				None => RedirFdIr::Default,
-				Some(st::RedirFd::Num(n)) => RedirFdIr::Num(n),
-				Some(st::RedirFd::Var(v)) => RedirFdIr::Var(v.into()),
-			};
-			let (op, clobber) = match r.op() {
-				syn::RedirOp::In => (RedirKind::In, false),
-				syn::RedirOp::Out => (RedirKind::Out, false),
-				syn::RedirOp::Append => (RedirKind::Append, false),
-				syn::RedirOp::Clobber => (RedirKind::Clobber, true),
-				syn::RedirOp::ReadWrite => (RedirKind::ReadWrite, false),
-				syn::RedirOp::DupIn => (RedirKind::DupIn, false),
-				syn::RedirOp::DupOut => (RedirKind::DupOut, false),
-				syn::RedirOp::OutErr => (RedirKind::OutErr, false),
-				syn::RedirOp::AppendErr => (RedirKind::AppendErr, false),
-				syn::RedirOp::HereDoc { .. } => (RedirKind::HereDoc, false),
-				syn::RedirOp::HereString => (RedirKind::HereString, false),
-				syn::RedirOp::AppendClobber => (RedirKind::Append, true),
-				syn::RedirOp::OutErrClobber => (RedirKind::OutErr, true),
-				syn::RedirOp::AppendErrClobber => (RedirKind::AppendErr, true),
-			};
-			let target = match r.target() {
-				st::RedirTarget::Word(w) => RedirTargetIr::Word(self.word(w)?),
-				st::RedirTarget::HereDoc(d) => {
-					RedirTargetIr::HereDoc { text: d.text().into(), quoted: d.quoted() }
-				},
-			};
-			out.push(RedirIr { fd, op, target, clobber });
-		}
+		IntoIterator::into_iter(redirs).try_for_each(
+			|r| -> std::result::Result<(), &'static str> {
+				let fd = match r.fd() {
+					None => RedirFdIr::Default,
+					Some(st::RedirFd::Num(n)) => RedirFdIr::Num(n),
+					Some(st::RedirFd::Var(v)) => RedirFdIr::Var(v.into()),
+				};
+				let (op, clobber) = match r.op() {
+					syn::RedirOp::In => (RedirKind::In, false),
+					syn::RedirOp::Out => (RedirKind::Out, false),
+					syn::RedirOp::Append => (RedirKind::Append, false),
+					syn::RedirOp::Clobber => (RedirKind::Clobber, true),
+					syn::RedirOp::ReadWrite => (RedirKind::ReadWrite, false),
+					syn::RedirOp::DupIn => (RedirKind::DupIn, false),
+					syn::RedirOp::DupOut => (RedirKind::DupOut, false),
+					syn::RedirOp::OutErr => (RedirKind::OutErr, false),
+					syn::RedirOp::AppendErr => (RedirKind::AppendErr, false),
+					syn::RedirOp::HereDoc { .. } => (RedirKind::HereDoc, false),
+					syn::RedirOp::HereString => (RedirKind::HereString, false),
+					syn::RedirOp::AppendClobber => (RedirKind::Append, true),
+					syn::RedirOp::OutErrClobber => (RedirKind::OutErr, true),
+					syn::RedirOp::AppendErrClobber => (RedirKind::AppendErr, true),
+				};
+				let target = match r.target() {
+					st::RedirTarget::Word(w) => RedirTargetIr::Word(self.word(w)?),
+					st::RedirTarget::HereDoc(d) => {
+						RedirTargetIr::HereDoc { text: d.text().into(), quoted: d.quoted() }
+					},
+				};
+				out.push(RedirIr { fd, op, target, clobber });
+				Ok(())
+			},
+		)?;
 		self.unit.redirs.push(out);
 		Ok(self.unit.redirs.len() as u32 - 1)
 	}
 
 	fn word_list(&mut self, words: st::Seq<'_, st::Word<'_>>) -> Idx {
 		let mut list = Vec::with_capacity(words.len());
-		for w in words {
-			list.push(self.word(w)?);
-		}
+		IntoIterator::into_iter(words).try_for_each(
+			|w| -> std::result::Result<(), &'static str> {
+				list.push(self.word(w)?);
+				Ok(())
+			},
+		)?;
 		let idx = self.unit.lists.len() as u32;
 		self.unit.lists.push(list);
 		Ok(idx)
@@ -1278,22 +1303,25 @@ impl Lower {
 				_ => false,
 			});
 		let mut list = Vec::with_capacity(words.len());
-		for w in words {
-			let parts = w.parts();
-			let mut it = parts.iter().map(st::WordPart::get);
-			let kind = match (it.next(), it.next(), it.next()) {
-				(Some(st::Part::Zsh(_)), Some(st::Part::Compound(_)), None) if decl => {
-					WordKind::DeclArg
-				},
-				(Some(st::Part::Zsh(t)), None, _) if decl && zsh_envstring(t) => WordKind::DeclArg,
-				_ => match (assignment_like(parts), decl) {
-					(false, _) => WordKind::Plain,
-					(true, false) => WordKind::AssignArg,
-					(true, true) => WordKind::DeclArg,
-				},
-			};
-			list.push(self.word_as(w, kind)?);
-		}
+		IntoIterator::into_iter(words).try_for_each(
+			|w| -> std::result::Result<(), &'static str> {
+				let parts = w.parts();
+				let mut it = parts.iter().map(st::WordPart::get);
+				let kind = match (it.next(), it.next(), it.next()) {
+					(Some(st::Part::Zsh(_)), Some(st::Part::Compound(_)), None) if decl => {
+						WordKind::DeclArg
+					},
+					(Some(st::Part::Zsh(t)), None, _) if decl && zsh_envstring(t) => WordKind::DeclArg,
+					_ => match (assignment_like(parts), decl) {
+						(false, _) => WordKind::Plain,
+						(true, false) => WordKind::AssignArg,
+						(true, true) => WordKind::DeclArg,
+					},
+				};
+				list.push(self.word_as(w, kind)?);
+				Ok(())
+			},
+		)?;
 		let idx = self.unit.lists.len() as u32;
 		self.unit.lists.push(list);
 		Ok(idx)
@@ -1314,9 +1342,12 @@ impl Lower {
 		match super::brace::expand(w) {
 			Ok(Some((t, alts))) => {
 				let mut indices = Vec::with_capacity(alts.len());
-				for alt in alts {
-					indices.push(self.plain_word(st::Word::at(&t, alt), kind)?);
-				}
+				IntoIterator::into_iter(alts).try_for_each(
+					|alt| -> std::result::Result<(), &'static str> {
+						indices.push(self.plain_word(st::Word::at(&t, alt), kind)?);
+						Ok(())
+					},
+				)?;
 				let parks = indices.iter().any(|&i| self.unit.words[i as usize].parks);
 				let word = &mut self.unit.words[idx as usize];
 				word.parks |= parks;
@@ -1336,13 +1367,11 @@ impl Lower {
 	fn brace_limit(&mut self, w: st::Word<'_>, count: u128) {
 		let span = w.span().rebase(self.base);
 		let mut msg = BString::from("brace expansion: `");
-		for &byte in span.slice(&self.unit.source) {
-			match byte {
-				b'\n' => msg.extend_from_slice(b"\\n"),
-				b'\r' => msg.extend_from_slice(b"\\r"),
-				_ => msg.push(byte),
-			}
-		}
+		IntoIterator::into_iter(span.slice(&self.unit.source)).for_each(|&byte| match byte {
+			b'\n' => msg.extend_from_slice(b"\\n"),
+			b'\r' => msg.extend_from_slice(b"\\r"),
+			_ => msg.push(byte),
+		});
 		msg.extend_from_slice(
 			format!(
 				"' would make at least {count} words, over the limit of {}",
@@ -1361,9 +1390,12 @@ impl Lower {
 		let kind = if self.text { WordKind::Text } else { kind };
 		self.node(w.id(), NodeKind::Word, w.span());
 		let mut parts = Vec::with_capacity(w.parts().len());
-		for part in w.parts() {
-			self.part(part, false, &mut parts)?;
-		}
+		IntoIterator::into_iter(w.parts()).try_for_each(
+			|part| -> std::result::Result<(), &'static str> {
+				self.part(part, false, &mut parts)?;
+				Ok(())
+			},
+		)?;
 		let parks = parts.iter().any(|p| self.part_parks(p));
 		let idx = self.unit.words.len() as u32;
 		self
@@ -1478,9 +1510,9 @@ impl Lower {
 				// drops such a group when the list is empty and the rest is
 				// empty too (`"$xxx$@"` is no word, `"$xxx""$@"` one).
 				let start = out.len();
-				for p in inner {
-					self.part(p, true, out)?;
-				}
+				inner
+					.into_iter()
+					.try_for_each(|p| self.part(p, true, out))?;
 				let group = &out[start..];
 				let literal = group
 					.iter()
@@ -1603,52 +1635,71 @@ fn func_name(name: &[u8], mode: ModeId) -> BString {
 	}
 	let mut out = Vec::with_capacity(name.len());
 	let mut i = 0;
-	while let Some(&c) = name.get(i) {
-		i += 1;
-		match c {
-			b'\'' => {
-				let rest = name.get(i..).unwrap_or_default();
-				let len = rest.iter().position(|&c| c == b'\'').unwrap_or(rest.len());
-				out.extend_from_slice(rest.get(..len).unwrap_or_default());
-				i += len + 1;
-			},
-			b'"' => {
-				while let Some(&d) = name.get(i) {
-					i += 1;
-					match d {
-						b'"' => break,
-						b'$' | b'`' => return BString::from(name),
-						b'\\' if let Some(&e @ (b'$' | b'`' | b'"' | b'\\')) = name.get(i) => {
-							out.push(e);
-							i += 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match name.get(i) {
+		Some(&c) => {
+			i += 1;
+			match c {
+				b'\'' => {
+					let rest = name.get(i..).unwrap_or_default();
+					let len = rest.iter().position(|&c| c == b'\'').unwrap_or(rest.len());
+					out.extend_from_slice(rest.get(..len).unwrap_or_default());
+					i += len + 1;
+				},
+				b'"' => {
+					if let std::ops::ControlFlow::Break(value) =
+						omp_continuum::unfold(|| match name.get(i) {
+							Some(&d) => {
+								i += 1;
+								match d {
+									b'"' => return Some(std::ops::ControlFlow::Continue(())),
+									b'$' | b'`' => {
+										return Some(std::ops::ControlFlow::Break(BString::from(name)));
+									},
+									b'\\' if let Some(&e @ (b'$' | b'`' | b'"' | b'\\')) = name.get(i) => {
+										out.push(e);
+										i += 1;
+									},
+									_ => out.push(d),
+								}
+								None
+							},
+							_ => Some(std::ops::ControlFlow::Continue(())),
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
+					}
+				},
+				b'\\' => {
+					if let Some(&d) = name.get(i) {
+						out.push(d);
+						i += 1;
+					}
+				},
+				b'$' if name.get(i) == Some(&b'\'') => {
+					let start = i + 1;
+					let mut end = start;
+					omp_continuum::unfold(|| match name.get(end) {
+						Some(&d) => {
+							match d {
+								b'\'' => return Some(()),
+								b'\\' => end += 2,
+								_ => end += 1,
+							}
+							None
 						},
-						_ => out.push(d),
-					}
-				}
-			},
-			b'\\' => {
-				if let Some(&d) = name.get(i) {
-					out.push(d);
-					i += 1;
-				}
-			},
-			b'$' if name.get(i) == Some(&b'\'') => {
-				let start = i + 1;
-				let mut end = start;
-				while let Some(&d) = name.get(end) {
-					match d {
-						b'\'' => break,
-						b'\\' => end += 2,
-						_ => end += 1,
-					}
-				}
-				let end = end.min(name.len());
-				out.extend_from_slice(&syn::ansi_decode_all(&name[start..end]));
-				i = end + 1;
-			},
-			b'$' | b'`' => return BString::from(name),
-			_ => out.push(c),
-		}
+						_ => Some(()),
+					});
+					let end = end.min(name.len());
+					out.extend_from_slice(&syn::ansi_decode_all(&name[start..end]));
+					i = end + 1;
+				},
+				b'$' | b'`' => return Some(std::ops::ControlFlow::Break(BString::from(name))),
+				_ => out.push(c),
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	BString::from(out)
 }
@@ -1693,10 +1744,10 @@ fn zsh_funcdef_words(span: syn::Span, f: st::FuncDef<'_>, mode: ModeId) -> Optio
 	}
 	let mut t = st::Tree::default();
 	let mark = t.open();
-	for text in &toks {
+	IntoIterator::into_iter(&toks).for_each(|text| {
 		let w = t.zword(text, span);
 		t.kid(mark, w);
-	}
+	});
 	let root = t.words_at(mark);
 	Some((t, root.index()))
 }
@@ -1760,9 +1811,9 @@ fn u32_to_utf8(v: u32, out: &mut Vec<u8>) {
 		return;
 	}
 	out.push(lead | (v >> (6 * (len - 1))) as u8);
-	for k in (0..len - 1).rev() {
+	(0..len - 1).rev().for_each(|k| {
 		out.push(0x80 | ((v >> (6 * k)) & 0x3f) as u8);
-	}
+	});
 }
 
 /// Whether a zsh word (token string) was lexed as `ENVSTRING` in a
@@ -1812,23 +1863,34 @@ fn assignment_like(parts: st::Seq<'_, st::WordPart<'_>>) -> bool {
 /// and quoted parts inside the subscript are opaque.
 fn subscript_then_assign(parts: st::Seq<'_, st::WordPart<'_>>, open: usize) -> bool {
 	let mut depth = 0u32;
-	for (pi, part) in parts.iter().enumerate() {
-		let st::Part::Lit(b) = part.get() else {
-			continue;
-		};
-		let from = if pi == 0 { open } else { 0 };
-		for (i, &c) in b.iter().enumerate().skip(from) {
-			match c {
-				b'[' => depth += 1,
-				b']' => {
-					depth = depth.saturating_sub(1);
-					if depth == 0 {
-						return matches!(&b[i + 1..], [b'=', ..] | [b'+', b'=', ..]);
+	if let std::ops::ControlFlow::Break(value) =
+		parts.iter().enumerate().try_for_each(|(pi, part)| {
+			let st::Part::Lit(b) = part.get() else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			let from = if pi == 0 { open } else { 0 };
+			if let std::ops::ControlFlow::Break(value) =
+				b.iter().enumerate().skip(from).try_for_each(|(i, &c)| {
+					match c {
+						b'[' => depth += 1,
+						b']' => {
+							depth = depth.saturating_sub(1);
+							if depth == 0 {
+								return std::ops::ControlFlow::Break(matches!(
+									&b[i + 1..],
+									[b'=', ..] | [b'+', b'=', ..]
+								));
+							}
+						},
+						_ => {},
 					}
-				},
-				_ => {},
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(value);
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }
@@ -1851,21 +1913,25 @@ pub fn ansi_c_with(raw: &[u8], code_point: &mut dyn FnMut(u32, &mut Vec<u8>)) ->
 	let digits = |s: &[u8], radix: u32, max: usize| -> (u32, usize) {
 		let mut value = 0u32;
 		let mut count = 0;
-		for &b in s.iter().take(max) {
+		let _ = s.iter().take(max).try_for_each(|&b| {
 			let Some(d) = char::from(b).to_digit(radix) else {
-				break;
+				return std::ops::ControlFlow::Break(());
 			};
 			value = value.wrapping_mul(radix).wrapping_add(d);
 			count += 1;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		(value, count)
 	};
-	while i < raw.len() {
+	omp_continuum::unfold(|| {
+		if i >= raw.len() {
+			return Some(());
+		}
 		let c = raw[i];
 		i += 1;
 		if c != b'\\' || i == raw.len() {
 			out.push(c);
-			continue;
+			return None;
 		}
 		let esc = raw[i];
 		i += 1;
@@ -1913,7 +1979,7 @@ pub fn ansi_c_with(raw: &[u8], code_point: &mut dyn FnMut(u32, &mut Vec<u8>)) ->
 					(v, n) if v > 0x7f => {
 						i += n;
 						code_point(v, &mut out);
-						continue;
+						return None;
 					},
 					(v, n) => {
 						i += n;
@@ -1941,10 +2007,11 @@ pub fn ansi_c_with(raw: &[u8], code_point: &mut dyn FnMut(u32, &mut Vec<u8>)) ->
 			},
 		};
 		if byte == 0 {
-			break;
+			return Some(());
 		}
 		out.push(byte);
-	}
+		None
+	});
 	BString::from(out)
 }
 

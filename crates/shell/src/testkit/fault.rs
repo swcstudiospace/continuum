@@ -142,7 +142,7 @@ impl Rig {
 		let snapshots =
 			!matches!(fault, Fault::None | Fault::PauseResume { .. } | Fault::RandomPause { .. });
 		let mut snap_blocked = snapshots;
-		loop {
+		omp_continuum::unfold(|| {
 			let shell = self
 				.shell
 				.as_mut()
@@ -154,7 +154,7 @@ impl Rig {
 			};
 			snap_blocked = snapshots && !snap_blocked;
 			match stop {
-				Stop::Done(status) => return status,
+				Stop::Done(status) => return Some(status),
 				Stop::Blocked => self.snapshot(),
 				Stop::Paused => shell.control().resume(),
 				Stop::Yield => match fault {
@@ -175,7 +175,8 @@ impl Rig {
 					},
 				},
 			}
-		}
+			None
+		})
 	}
 
 	/// Pause at the next safepoint, observe `Paused`, resume.

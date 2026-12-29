@@ -42,12 +42,12 @@ fn sig_number(name: &[u8], platform: Platform, nocase: bool) -> Option<i64> {
 	if let Some(n) = (1..=SIGCOUNT).find(|&n| eq(sig_name(n, platform).as_bytes(), name)) {
 		return Some(n);
 	}
-	if platform == Platform::Linux {
-		for (alt, sig) in [(&b"CLD"[..], Signal::Chld), (b"IO", Signal::Io)] {
-			if eq(alt, name) {
-				return Some(i64::from(sig.number(platform)));
-			}
-		}
+	if platform == Platform::Linux
+		&& let Some((_, sig)) = [(&b"CLD"[..], Signal::Chld), (b"IO", Signal::Io)]
+			.into_iter()
+			.find(|(alt, _)| eq(alt, name))
+	{
+		return Some(i64::from(sig.number(platform)));
 	}
 	None
 }
@@ -61,10 +61,14 @@ fn zstrtol(s: &[u8]) -> (i64, usize) {
 		i += 1;
 	}
 	let mut v: u64 = 0;
-	while let Some(&c) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(u64::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			v = v.wrapping_mul(10).wrapping_add(u64::from(c - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	let v = v.cast_signed();
 	(if neg { v.wrapping_neg() } else { v }, i)
 }
@@ -81,9 +85,9 @@ fn atoi(s: &[u8]) -> i32 {
 		.get(usize::from(neg || s.first() == Some(&b'+'))..)
 		.unwrap_or_default();
 	let mut v: i64 = 0;
-	for &c in digits.iter().take_while(|c| c.is_ascii_digit()) {
+	IntoIterator::into_iter(digits.iter().take_while(|c| c.is_ascii_digit())).for_each(|&c| {
 		v = v.saturating_mul(10).saturating_add(i64::from(c - b'0'));
-	}
+	});
 	let v = if neg { v.saturating_neg() } else { v };
 	v as i32
 }
@@ -101,7 +105,7 @@ fn errtext(e: &std::io::Error) -> String {
 /// numbers for names.
 fn list(ctx: &mut Ctx<'_, '_>, args: &[BString], platform: Platform) -> R {
 	let mut status = 0;
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		let (v, end) = zstrtol(arg);
 		let rest = &arg[end..];
 		if end == 0 || !arg[..end].iter().any(u8::is_ascii_digit) {
@@ -129,7 +133,7 @@ fn list(ctx: &mut Ctx<'_, '_>, args: &[BString], platform: Platform) -> R {
 				ctx.out(format!("{sig}\n").as_bytes());
 			}
 		}
-	}
+	});
 	done(status)
 }
 
@@ -219,23 +223,23 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		Err(_) => None,
 	};
 	let mut status: i32 = 0;
-	for arg in rest {
+	IntoIterator::into_iter(rest).for_each(|arg| {
 		let is_job = arg.first() == Some(&b'%');
 		if !is_job && !isanum(arg) {
 			ctx.usage(format!("illegal pid: {}", arg.as_bstr()));
 			status += 1;
-			continue;
+			return;
 		}
 		let Some(send) = send else {
 			// `kill(2)` refuses the number before looking at the target.
 			if is_job && super::zsh_jobs::getjob(ctx, arg, posix).is_none() {
 				status += 1;
-				continue;
+				return;
 			}
 			// `EINVAL`.
 			ctx.usage(format!("kill {} failed: invalid argument", arg.as_bstr()));
 			status += 1;
-			continue;
+			return;
 		};
 		let operand = if is_job {
 			arg.clone()
@@ -272,7 +276,7 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			Ok(None) => None,
 			Err(TargetError::Reported) => {
 				status += 1;
-				continue;
+				return;
 			},
 			Err(TargetError::Host(e)) => Some(errtext(&e)),
 			// `ESRCH`.
@@ -284,6 +288,6 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.usage(format!("kill {} failed: {msg}", arg.as_bstr()));
 			status += 1;
 		}
-	}
+	});
 	done(if status < 126 { status } else { 1 })
 }

@@ -108,7 +108,7 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		return done(2);
 	}
 	let mut status = 0;
-	for arg in &args[i..] {
+	IntoIterator::into_iter(&args[i..]).for_each(|arg| {
 		match target(ctx, arg, send, None) {
 			Ok(Some(target)) => {
 				if let Some(sig) = send.signal() {
@@ -120,7 +120,7 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				let msg = match err {
 					TargetError::Reported => {
 						status = 1;
-						continue;
+						return;
 					},
 					TargetError::NoSuchJob => format!("{}: no such job", arg.as_bstr()),
 					TargetError::NotAnId => {
@@ -136,7 +136,7 @@ pub fn kill(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				status = 1;
 			},
 		}
-	}
+	});
 	done(status)
 }
 
@@ -228,14 +228,14 @@ pub fn list(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			text.push_str(&names.join(" "));
 			text.push('\n');
 		} else {
-			for (i, s) in signals.iter().enumerate() {
+			signals.iter().enumerate().for_each(|(i, s)| {
 				let _ = write!(text, "{:2}) SIG{s}", s.number(platform));
 				text.push(if (i + 1).is_multiple_of(5) {
 					'\n'
 				} else {
 					'\t'
 				});
-			}
+			});
 			if !signals.len().is_multiple_of(5) {
 				text.push('\n');
 			}
@@ -244,7 +244,7 @@ pub fn list(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		return done(0);
 	}
 	let mut status = 0;
-	for spec in args {
+	IntoIterator::into_iter(args).for_each(|spec| {
 		let number = std::str::from_utf8(spec)
 			.ok()
 			.and_then(|s| s.parse::<u16>().ok());
@@ -265,6 +265,6 @@ pub fn list(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				status = 1;
 			},
 		}
-	}
+	});
 	done(status)
 }

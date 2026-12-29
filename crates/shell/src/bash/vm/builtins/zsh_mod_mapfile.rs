@@ -135,16 +135,21 @@ pub fn set_all(ex: &mut Expander<'_, '_>, value: PValue) -> X<()> {
 		PValue::Array(a) => {
 			let mut it = a.into_iter();
 			let mut out = Vec::new();
-			while let Some(k) = it.next() {
-				out.push((k, it.next().unwrap_or_default()));
-			}
+			omp_continuum::unfold(|| match it.next() {
+				Some(k) => {
+					out.push((k, it.next().unwrap_or_default()));
+					None
+				},
+				_ => Some(()),
+			});
 			out
 		},
 		PValue::Scalar(_) => Vec::new(),
 	};
-	for (k, v) in pairs {
+	IntoIterator::into_iter(pairs).try_for_each(|(k, v)| -> X<()> {
 		set(ex, &k, &v)?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 

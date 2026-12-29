@@ -501,11 +501,12 @@ fn start(fs: &mut dyn Fs, req: &FsReq) -> FsPoll<FsAns> {
 		FsReq::Access { path, mode } => {
 			use crate::bash::fs::Access;
 			let mut want = Access::EXISTS;
-			for (bit, a) in [(1, Access::READ), (2, Access::WRITE), (4, Access::EXEC)] {
-				if mode & bit != 0 {
-					want = want.with(a);
-				}
-			}
+			IntoIterator::into_iter([(1, Access::READ), (2, Access::WRITE), (4, Access::EXEC)])
+				.for_each(|(bit, a)| {
+					if mode & bit != 0 {
+						want = want.with(a);
+					}
+				});
 			map(fs.access(BStr::new(path), want), done)
 		},
 		FsReq::ReadLink { path } => map(fs.readlink(BStr::new(path)), FsAns::Bytes),
@@ -594,18 +595,18 @@ enum ListDir {
 
 impl FsPending<FsAns> for ListDir {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		loop {
+		omp_continuum::unfold(|| {
 			match self {
 				Self::Opening(open) => match open.take() {
 					Some(FsPoll::Ready(Ok(dir))) => *self = Self::Reading(dir, Vec::new()),
-					Some(FsPoll::Ready(Err(e))) => return Poll::Ready(Err(e)),
+					Some(FsPoll::Ready(Err(e))) => return Some(Poll::Ready(Err(e))),
 					Some(FsPoll::Pending(p)) => *self = Self::Waiting(p),
-					None => return Poll::Ready(Err(io::ErrorKind::Other.into())),
+					None => return Some(Poll::Ready(Err(io::ErrorKind::Other.into()))),
 				},
 				Self::Waiting(p) => match p.poll(cx) {
 					Poll::Ready(Ok(dir)) => *self = Self::Reading(dir, Vec::new()),
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(e))),
+					Poll::Pending => return Some(Poll::Pending),
 				},
 				Self::Reading(dir, names) => match dir.poll_next(cx) {
 					Poll::Ready(Some(Ok(entry))) => {
@@ -613,12 +614,15 @@ impl FsPending<FsAns> for ListDir {
 							names.push(entry.name);
 						}
 					},
-					Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e)),
-					Poll::Ready(None) => return Poll::Ready(Ok(FsAns::Names(std::mem::take(names)))),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Some(Err(e))) => return Some(Poll::Ready(Err(e))),
+					Poll::Ready(None) => {
+						return Some(Poll::Ready(Ok(FsAns::Names(std::mem::take(names)))));
+					},
+					Poll::Pending => return Some(Poll::Pending),
 				},
 			}
-		}
+			None
+		})
 	}
 }
 
@@ -632,35 +636,36 @@ struct ReadAll {
 
 impl FsPending<FsAns> for ReadAll {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		loop {
+		omp_continuum::unfold(|| {
 			if let Some(file) = &mut self.file {
 				let mut buf = [0u8; 8192];
 				match file.poll_read(cx, &mut buf) {
 					Poll::Ready(Ok(0)) => {
-						return Poll::Ready(Ok(FsAns::Bytes(BString::from(std::mem::take(
+						return Some(Poll::Ready(Ok(FsAns::Bytes(BString::from(std::mem::take(
 							&mut self.data,
-						)))));
+						))))));
 					},
 					Poll::Ready(Ok(n)) => self.data.extend_from_slice(&buf[..n]),
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(e))),
+					Poll::Pending => return Some(Poll::Pending),
 				}
-				continue;
+				return None;
 			}
 			match self.open.take() {
 				Some(FsPoll::Ready(Ok(file))) => self.file = Some(file),
-				Some(FsPoll::Ready(Err(e))) => return Poll::Ready(Err(e)),
+				Some(FsPoll::Ready(Err(e))) => return Some(Poll::Ready(Err(e))),
 				Some(FsPoll::Pending(mut p)) => match p.poll(cx) {
 					Poll::Ready(Ok(file)) => self.file = Some(file),
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(e))),
 					Poll::Pending => {
 						self.open = Some(FsPoll::Pending(p));
-						return Poll::Pending;
+						return Some(Poll::Pending);
 					},
 				},
-				None => return Poll::Ready(Err(io::ErrorKind::Other.into())),
+				None => return Some(Poll::Ready(Err(io::ErrorKind::Other.into()))),
 			}
-		}
+			None
+		})
 	}
 }
 
@@ -676,33 +681,36 @@ struct WriteAll {
 
 impl FsPending<FsAns> for WriteAll {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<FsAns>> {
-		loop {
+		omp_continuum::unfold(|| {
 			if let Some(file) = &mut self.file {
 				if self.done < self.data.len() {
 					match file.poll_write(cx, &self.data[self.done..]) {
-						Poll::Ready(Ok(0)) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
+						Poll::Ready(Ok(0)) => {
+							return Some(Poll::Ready(Err(io::ErrorKind::WriteZero.into())));
+						},
 						Poll::Ready(Ok(n)) => self.done += n,
-						Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-						Poll::Pending => return Poll::Pending,
+						Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(e))),
+						Poll::Pending => return Some(Poll::Pending),
 					}
-					continue;
+					return None;
 				}
-				return file.poll_flush(cx).map(|r| r.map(|()| FsAns::Done));
+				return Some(file.poll_flush(cx).map(|r| r.map(|()| FsAns::Done)));
 			}
 			match self.open.take() {
 				Some(FsPoll::Ready(Ok(file))) => self.file = Some(file),
-				Some(FsPoll::Ready(Err(e))) => return Poll::Ready(Err(e)),
+				Some(FsPoll::Ready(Err(e))) => return Some(Poll::Ready(Err(e))),
 				Some(FsPoll::Pending(mut p)) => match p.poll(cx) {
 					Poll::Ready(Ok(file)) => self.file = Some(file),
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(e))),
 					Poll::Pending => {
 						self.open = Some(FsPoll::Pending(p));
-						return Poll::Pending;
+						return Some(Poll::Pending);
 					},
 				},
-				None => return Poll::Ready(Err(io::ErrorKind::Other.into())),
+				None => return Some(Poll::Ready(Err(io::ErrorKind::Other.into()))),
 			}
-		}
+			None
+		})
 	}
 
 	fn reissuable(&self) -> bool {

@@ -83,9 +83,9 @@ impl Hasher for UnitIdHasher {
 	fn write(&mut self, bytes: &[u8]) {
 		// Only `UnitId` keys these maps; fold anything else rather than lose
 		// it.
-		for &b in bytes {
+		IntoIterator::into_iter(bytes).for_each(|&b| {
 			self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-		}
+		});
 	}
 }
 
@@ -133,9 +133,10 @@ impl<'de> Deserialize<'de> for UnitId {
 
 impl fmt::Display for UnitId {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		for b in &self.0 {
+		IntoIterator::into_iter(&self.0).try_for_each(|b| -> Result<(), std::fmt::Error> {
 			write!(f, "{b:02x}")?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 }

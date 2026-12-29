@@ -395,33 +395,45 @@ pub fn looks_like_assignment(s: &[u8]) -> bool {
 		return false;
 	}
 	let mut i = 0;
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = s[i];
 		match c {
-			b'=' => return true,
+			b'=' => return Some(std::ops::ControlFlow::Break(true)),
 			b'[' => {
 				let mut depth = 0usize;
-				while i < s.len() {
+				omp_continuum::unfold(|| {
+					if i >= s.len() {
+						return Some(());
+					}
 					match s[i] {
 						b'[' => depth += 1,
 						b']' => {
 							depth -= 1;
 							if depth == 0 {
-								break;
+								return Some(());
 							}
 						},
 						_ => {},
 					}
 					i += 1;
-				}
-				return s.get(i + 1) == Some(&b'=')
-					|| (s.get(i + 1) == Some(&b'+') && s.get(i + 2) == Some(&b'='));
+					None
+				});
+				return Some(std::ops::ControlFlow::Break(
+					s.get(i + 1) == Some(&b'=')
+						|| (s.get(i + 1) == Some(&b'+') && s.get(i + 2) == Some(&b'=')),
+				));
 			},
-			b'+' if s.get(i + 1) == Some(&b'=') => return true,
+			b'+' if s.get(i + 1) == Some(&b'=') => return Some(std::ops::ControlFlow::Break(true)),
 			_ if crate::bash::syntax::util::is_name_char(c) => {},
-			_ => return false,
+			_ => return Some(std::ops::ControlFlow::Break(false)),
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -470,9 +482,13 @@ impl<'s> Parser<'s> {
 
 	/// Skip newline tokens (`newline_list`).
 	pub(super) fn skip_newlines(&mut self) -> PResult<()> {
-		while self.peek_kind()? == T::Newline {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			if !(self.peek_kind()? == T::Newline) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			self.take()?;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -537,23 +553,29 @@ impl<'s> Parser<'s> {
 	fn time_utility_follows(&self) -> bool {
 		let buf: &'s [u8] = self.buf;
 		let mut rest = buf.get(self.pos..).unwrap_or_default();
-		for first in [true, false] {
-			let start = rest
-				.iter()
-				.position(|&c| c != b' ' && c != b'\t')
-				.unwrap_or(rest.len());
-			rest = &rest[start..];
-			let end = rest
-				.iter()
-				.position(|c| b" \t\n;&|()<>".contains(c))
-				.unwrap_or(rest.len());
-			let (word, after) = rest.split_at(end);
-			match word {
-				b"-p" if first => rest = after,
-				[b'-', b'-', _, ..] => return true,
-				[b'-', letter, ..] => return letter.is_ascii_alphabetic(),
-				_ => return false,
-			}
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([true, false])
+			.try_for_each(|first| {
+				let start = rest
+					.iter()
+					.position(|&c| c != b' ' && c != b'\t')
+					.unwrap_or(rest.len());
+				rest = &rest[start..];
+				let end = rest
+					.iter()
+					.position(|c| b" \t\n;&|()<>".contains(c))
+					.unwrap_or(rest.len());
+				let (word, after) = rest.split_at(end);
+				match word {
+					b"-p" if first => rest = after,
+					[b'-', b'-', _, ..] => return std::ops::ControlFlow::Break(true),
+					[b'-', letter, ..] => {
+						return std::ops::ControlFlow::Break(letter.is_ascii_alphabetic());
+					},
+					_ => return std::ops::ControlFlow::Break(false),
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		false
 	}
@@ -638,18 +660,18 @@ impl<'s> Parser<'s> {
 
 	/// `read_token`.
 	pub(super) fn read_token(&mut self) -> PResult<Tok> {
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			self.note_doc_line_cont();
 			self.skip_blanks();
 			let lo = self.off();
 			let line = self.line;
 			let Some(mut c) = self.peek() else {
-				return Ok(Tok::new(T::Eof, lo, lo, line));
+				return Ok(std::ops::ControlFlow::Break(Ok(Tok::new(T::Eof, lo, lo, line))));
 			};
 			if c == b'#' {
 				self.skip_comment();
 				match self.peek() {
-					None => return Ok(Tok::new(T::Eof, lo, lo, line)),
+					None => return Ok(std::ops::ControlFlow::Break(Ok(Tok::new(T::Eof, lo, lo, line)))),
 					Some(n) => c = n,
 				}
 			}
@@ -662,33 +684,34 @@ impl<'s> Parser<'s> {
 				self.lx.alexpnext = false;
 				self.lx.assignok = false;
 				self.lx.cmdbltin = false;
-				return Ok(Tok::new(T::Newline, nlo, nlo + 1, line));
+				return Ok(std::ops::ControlFlow::Break(Ok(Tok::new(T::Newline, nlo, nlo + 1, line))));
 			}
 			if self.lx.regexp {
 				if let Some(t) = self.read_word_token(lo, line)? {
-					return Ok(t);
+					return Ok(std::ops::ControlFlow::Break(Ok(t)));
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if is_meta(c) {
 				if let Some(t) = self.read_operator(c, lo, line)? {
-					return Ok(t);
+					return Ok(std::ops::ControlFlow::Break(Ok(t)));
 				}
 				// A `<(` / `>(` process substitution starts a word.
 				if let Some(t) = self.read_word_token(lo, line)? {
-					return Ok(t);
+					return Ok(std::ops::ControlFlow::Break(Ok(t)));
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if c == b'-' && matches!(self.lx.last, T::LtAnd | T::GtAnd) {
 				self.bump();
 				self.lx.cmdbltin = false;
-				return Ok(Tok::new(T::Dash, lo, lo + 1, line));
+				return Ok(std::ops::ControlFlow::Break(Ok(Tok::new(T::Dash, lo, lo + 1, line))));
 			}
 			if let Some(t) = self.read_word_token(lo, line)? {
-				return Ok(t);
+				return Ok(std::ops::ControlFlow::Break(Ok(t)));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Operators. `None` means the input is a process substitution and the
@@ -1169,13 +1192,13 @@ impl<'s> Parser<'s> {
 	pub(super) fn gather(&mut self) {
 		let pending = core::mem::take(&mut self.pending);
 		let at_line = self.bash_line();
-		for doc in pending {
+		IntoIterator::into_iter(pending).for_each(|doc| {
 			let text = self.read_doc(&doc, at_line);
 			let slot = doc.seq as usize;
 			if slot < self.docs.len() {
 				self.docs[slot] = text;
 			}
-		}
+		});
 	}
 
 	/// Pending here-documents at the end of a command substitution: bash
@@ -1214,13 +1237,13 @@ impl<'s> Parser<'s> {
 		self.line = start_line;
 		let pending = core::mem::take(&mut self.pending);
 		let at_line = saved_line;
-		for doc in pending {
+		IntoIterator::into_iter(pending).for_each(|doc| {
 			let text = self.read_doc(&doc, at_line);
 			let slot = doc.seq as usize;
 			if slot < self.docs.len() {
 				self.docs[slot] = text;
 			}
-		}
+		});
 		let to = self.pos;
 		let line = self.line;
 		self.pos = saved_pos;
@@ -1234,12 +1257,12 @@ impl<'s> Parser<'s> {
 		let mut text = Vec::new();
 		let mut line = Vec::new();
 		let delim = &doc.delim[..];
-		loop {
+		omp_continuum::unfold(|| {
 			let line_start = self.mark();
 			line.clear();
 			if !self.read_doc_line(&mut line, !doc.quoted) {
 				self.doc_eof_warning(doc, at_line);
-				break;
+				return Some(());
 			}
 			let mut body: &[u8] = &line;
 			if doc.strip && !body.is_empty() {
@@ -1247,17 +1270,21 @@ impl<'s> Parser<'s> {
 					&& body.starts_with(delim)
 					&& body[delim.len()] == b'\n'
 				{
-					break;
+					return Some(());
 				}
-				while body.first() == Some(&b'\t') {
+				omp_continuum::unfold(|| {
+					if body.first() != Some(&b'\t') {
+						return Some(());
+					}
 					body = &body[1..];
-				}
+					None
+				});
 			}
 			if body.is_empty() {
-				continue;
+				return None;
 			}
 			if body.len() == delim.len() + 1 && body.starts_with(delim) && body[delim.len()] == b'\n' {
-				break;
+				return Some(());
 			}
 			if self.lx.eof_token != 0
 				&& body.starts_with(delim)
@@ -1267,15 +1294,16 @@ impl<'s> Parser<'s> {
 				let tabs = line.len() - body.len();
 				let back = tabs + delim.len();
 				if self.reset(line_start) {
-					for _ in 0..back {
+					(0..back).for_each(|_| {
 						self.bump();
-					}
+					});
 				}
 				self.doc_eof_warning(doc, at_line);
-				break;
+				return Some(());
 			}
 			text.extend_from_slice(body);
-		}
+			None
+		});
 		text
 	}
 
@@ -1293,10 +1321,10 @@ impl<'s> Parser<'s> {
 	/// One here-document line with its newline (bash `read_a_line`); `false`
 	/// at end of input. `unquoted` removes `\newline`.
 	fn read_doc_line(&mut self, out: &mut Vec<u8>, unquoted: bool) -> bool {
-		loop {
+		omp_continuum::unfold(|| {
 			if self.pos == 0 && core::ptr::eq(self.buf.as_ptr(), cursor::END_ALIAS_SPACE.as_ptr()) {
 				self.pos = 1;
-				continue;
+				return None;
 			}
 			// Fast path: copy up to a newline or backslash.
 			let buf: &'s [u8] = self.buf;
@@ -1311,21 +1339,21 @@ impl<'s> Parser<'s> {
 			}
 			let Some(c) = self.peek() else {
 				if out.is_empty() {
-					return false;
+					return Some(false);
 				}
 				out.push(b'\n');
-				return true;
+				return Some(true);
 			};
 			self.bump();
 			if self.at_alias_space() {
 				// bash adds no end-of-alias space while it reads a document.
-				continue;
+				return None;
 			}
 			match c {
 				0 => {},
 				b'\n' => {
 					out.push(b'\n');
-					return true;
+					return Some(true);
 				},
 				b'\\' => match self.peek() {
 					Some(b'\n') => self.bump(),
@@ -1335,13 +1363,14 @@ impl<'s> Parser<'s> {
 						out.push(d);
 						self.bump();
 						if d == b'\n' {
-							return true;
+							return Some(true);
 						}
 					},
 				},
 				_ => out.push(c),
 			}
-		}
+			None
+		})
 	}
 
 	/// Queue a here-document; its text slot gets the body at the next newline.
@@ -1468,16 +1497,28 @@ impl<'s> Parser<'s> {
 		} else {
 			cursor - line_start
 		};
-		while i > 0 && matches!(t(i), b' ' | b'\t' | b'\n') {
+		omp_continuum::unfold(|| {
+			if !(i > 0 && matches!(t(i), b' ' | b'\t' | b'\n')) {
+				return Some(());
+			}
 			i -= 1;
-		}
+			None
+		});
 		let token_end = if i > 0 { i + 1 } else { 0 };
-		while i > 0 && !matches!(t(i), b' ' | b'\n' | b'\t' | b';' | b'|' | b'&') {
+		omp_continuum::unfold(|| {
+			if i == 0 || matches!(t(i), b' ' | b'\n' | b'\t' | b';' | b'|' | b'&') {
+				return Some(());
+			}
 			i -= 1;
-		}
-		while i != token_end && matches!(t(i), b' ' | b'\t' | b'\n') {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(i != token_end && matches!(t(i), b' ' | b'\t' | b'\n')) {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		let (lo, hi) = if token_end > 0 {
 			(line_start + i, line_start + token_end)
 		} else {
@@ -1500,9 +1541,10 @@ pub(super) fn unmatched_error(span: Span, line: u32, close: &'static str) -> Par
 /// A redirection fd number bash accepts (fits an `int`).
 fn parse_int(text: &[u8]) -> Option<u32> {
 	let mut n: u32 = 0;
-	for &d in text {
+	IntoIterator::into_iter(text).try_for_each(|&d| -> Option<()> {
 		n = n.checked_mul(10)?.checked_add(u32::from(d - b'0'))?;
-	}
+		Some(())
+	})?;
 	i32::try_from(n).is_ok().then_some(n)
 }
 
@@ -1530,10 +1572,10 @@ fn alias_needs_space(value: &[u8]) -> bool {
 	}
 	let mut quote = 0u8;
 	let mut escaped = false;
-	for &c in value {
+	IntoIterator::into_iter(value).for_each(|&c| {
 		if escaped {
 			escaped = false;
-			continue;
+			return;
 		}
 		match (quote, c) {
 			(0 | b'"', b'\\') => escaped = true,
@@ -1541,6 +1583,6 @@ fn alias_needs_space(value: &[u8]) -> bool {
 			(q, c) if q != 0 && c == q => quote = 0,
 			_ => {},
 		}
-	}
+	});
 	quote == 0 && !escaped
 }

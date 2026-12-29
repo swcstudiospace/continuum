@@ -35,20 +35,18 @@ fn expands(parts: Seq<'_, WordPart<'_>>) -> bool {
 /// Python string syntax, including controls that must not create physical rows.
 pub fn quote(value: &str) -> String {
 	let mut out = String::from("\"");
-	for c in value.chars() {
-		match c {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			c if c.is_control() => {
-				use std::fmt::Write;
-				let _ = write!(out, "\\u{:04x}", c as u32);
-			},
-			c => out.push(c),
-		}
-	}
+	value.chars().for_each(|c| match c {
+		'"' => out.push_str("\\\""),
+		'\\' => out.push_str("\\\\"),
+		'\n' => out.push_str("\\n"),
+		'\r' => out.push_str("\\r"),
+		'\t' => out.push_str("\\t"),
+		c if c.is_control() => {
+			use std::fmt::Write;
+			let _ = write!(out, "\\u{:04x}", c as u32);
+		},
+		c => out.push(c),
+	});
 	out.push('"');
 	out
 }
@@ -116,11 +114,11 @@ impl WordPrinter<'_> {
 	}
 
 	fn interpolate(&self, parts: Seq<'_, WordPart<'_>>, dynamic: bool, content: &mut String) {
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			let literal = match part.get() {
 				Part::DQuote(v) | Part::Locale(v) => {
 					self.interpolate(v, dynamic, content);
-					continue;
+					return;
 				},
 				Part::Lit(v) | Part::Escaped(v) | Part::SQuote(v) => text(v),
 				Part::AnsiC(v) => {
@@ -131,22 +129,22 @@ impl WordPrinter<'_> {
 					content.push('{');
 					content.push_str(&self.part(part));
 					content.push('}');
-					continue;
+					return;
 				},
 			};
 			let escaped = quote(&literal);
 			let escaped = &escaped[1..escaped.len() - 1];
 			if dynamic {
-				for c in escaped.chars() {
+				escaped.chars().for_each(|c| {
 					content.push(c);
 					if matches!(c, '{' | '}') {
 						content.push(c);
 					}
-				}
+				});
 			} else {
 				content.push_str(escaped);
 			}
-		}
+		});
 	}
 
 	fn elements(&self, e: Seq<'_, ArrayElem<'_>>) -> String {
@@ -350,13 +348,13 @@ impl WordPrinter<'_> {
 			.map(|item| {
 				let ao = item.and_or();
 				let mut value = self.pipeline_inline(ao.first());
-				for (op, p) in ao.rest() {
+				IntoIterator::into_iter(ao.rest()).for_each(|(op, p)| {
 					value.push_str(match op {
 						AndOrOp::And => " and ",
 						AndOrOp::Or => " or ",
 					});
 					value.push_str(&self.pipeline_inline(p));
-				}
+				});
 				match item.sep() {
 					Sep::Amp => format!("background({value})"),
 					Sep::Disown => format!("disown({value})"),

@@ -58,11 +58,11 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 		let mut body = String::with_capacity(lock_line.len() + 1 + text.len());
 		body.push_str(&lock_line);
 		body.push('\n');
-		for line in text.split_inclusive('\n') {
+		text.split_inclusive('\n').for_each(|line| {
 			if !line.trim_start().starts_with(LOCK_WAIT_PREFIX) {
 				body.push_str(line);
 			}
-		}
+		});
 		text = body;
 	}
 	if text == input {
@@ -124,7 +124,7 @@ fn failures_only(input: &str, exit_code: i32) -> String {
 	}
 	let mut out = String::new();
 	let mut keep = false;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if trimmed.starts_with("failures:")
 			|| trimmed.starts_with("---- ")
@@ -140,13 +140,13 @@ fn failures_only(input: &str, exit_code: i32) -> String {
 		// even after the keep flag latches, so a later passing suite in a
 		// multi-suite run does not re-emit its `test <name> ... ok` lines.
 		if is_passing_test_line(trimmed) {
-			continue;
+			return;
 		}
 		if keep || trimmed.starts_with("running ") {
 			out.push_str(line);
 			out.push('\n');
 		}
-	}
+	});
 	if out.is_empty() {
 		condense_build(input)
 	} else {
@@ -191,11 +191,11 @@ fn summarize_successful_test_run(input: &str) -> String {
 	let mut totals = CargoTestTotals::default();
 	let mut depth = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if is_running_tests_line(trimmed) {
 			depth += 1;
-			continue;
+			return;
 		}
 		if let Some(result) = trimmed.strip_prefix("test result: ") {
 			let top_level = depth <= 1;
@@ -204,12 +204,12 @@ fn summarize_successful_test_run(input: &str) -> String {
 				totals.suites += 1;
 				collect_cargo_test_summary(summary, &mut totals);
 			}
-			continue;
+			return;
 		}
 		if let Some(warnings) = parse_generated_warning_count(trimmed) {
 			totals.warnings += warnings;
 		}
-	}
+	});
 
 	if totals.suites == 0 {
 		return strip_passing_tests(input);
@@ -257,7 +257,7 @@ fn summarize_successful_test_run(input: &str) -> String {
 
 fn collect_cargo_test_summary(summary: &str, totals: &mut CargoTestTotals) {
 	let mut suite_seconds = None;
-	for part in summary.split(';') {
+	summary.split(';').for_each(|part| {
 		let trimmed = part.trim().trim_end_matches('.');
 		if let Some(value) = parse_count_prefix(trimmed, "passed") {
 			totals.passed += value;
@@ -274,7 +274,7 @@ fn collect_cargo_test_summary(summary: &str, totals: &mut CargoTestTotals) {
 				.strip_suffix('s')
 				.and_then(|secs| secs.parse::<f64>().ok());
 		}
-	}
+	});
 	totals.seconds = totals
 		.seconds
 		.zip(suite_seconds)
@@ -325,14 +325,14 @@ fn format_suite_count(suites: usize) -> String {
 
 fn strip_passing_tests(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if is_passing_test_line(trimmed) {
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -347,42 +347,42 @@ fn filter_nextest(input: &str) -> String {
 	let mut canceled = false;
 	let mut past_summary = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		// Once the Summary line is seen, nextest re-lists the failing tests as a
 		// recap (duplicate `FAIL [...]` rows + trailing noise).  Drop everything
 		// after it; the captured Summary line is re-emitted verbatim at the end.
 		if past_summary {
-			continue;
+			return;
 		}
 		if is_compiling_noise(trimmed)
 			|| trimmed.starts_with("PASS ")
 			|| trimmed.starts_with("────")
 			|| trimmed.starts_with("Starting ")
 		{
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Summary [") {
 			summary = Some(trimmed.to_string());
 			in_failure = false;
 			past_summary = true;
-			continue;
+			return;
 		}
 		if trimmed.starts_with("Cancelling") {
 			canceled = true;
-			continue;
+			return;
 		}
 		if trimmed.starts_with("FAIL ") {
 			in_failure = true;
 			out.push_str(trimmed);
 			out.push('\n');
-			continue;
+			return;
 		}
 		if in_failure && !trimmed.starts_with("error: test run failed") {
 			out.push_str(line);
 			out.push('\n');
 		}
-	}
+	});
 
 	if canceled {
 		out.push_str("Cancelling due to test failure\n");
@@ -428,13 +428,13 @@ fn filter_install(input: &str, exit_code: i32) -> String {
 	}
 
 	let mut summaries = String::new();
-	for line in stripped.lines() {
+	stripped.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if is_install_summary(trimmed) || trimmed.starts_with("WARNING:") {
 			summaries.push_str(line);
 			summaries.push('\n');
 		}
-	}
+	});
 
 	if summaries.is_empty() {
 		let deduped = primitives::dedup_consecutive_lines(&stripped);
@@ -489,18 +489,21 @@ fn parse_clippy_warnings(input: &str) -> Vec<ClippyWarning> {
 	let lines: Vec<&str> = input.lines().collect();
 	let mut i = 0;
 
-	while i < lines.len() {
+	omp_continuum::unfold(|| {
+		if i >= lines.len() {
+			return Some(());
+		}
 		let trimmed = lines[i].trim();
 		if !trimmed.starts_with("warning: ") {
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let msg = trimmed.strip_prefix("warning: ").unwrap_or("");
 		// Skip summary lines like "warning: `crate` (lib) generated N warning(s)"
 		if msg.contains(" generated ") && (msg.ends_with(" warnings") || msg.ends_with(" warning")) {
 			i += 1;
-			continue;
+			return None;
 		}
 
 		let message = msg.to_string();
@@ -508,7 +511,10 @@ fn parse_clippy_warnings(input: &str) -> Vec<ClippyWarning> {
 		let mut lint_rule = None;
 
 		i += 1;
-		while i < lines.len() {
+		omp_continuum::unfold(|| {
+			if i >= lines.len() {
+				return Some(());
+			}
 			let t = lines[i].trim();
 			if t.starts_with("--> ") {
 				location = t.strip_prefix("--> ").unwrap_or("").to_string();
@@ -518,21 +524,23 @@ fn parse_clippy_warnings(input: &str) -> Vec<ClippyWarning> {
 			}
 			i += 1;
 			if i >= lines.len() {
-				break;
+				return Some(());
 			}
 			let next = lines[i].trim();
 			if next.starts_with("warning: ")
 				|| next.starts_with("error:")
 				|| next.starts_with("error[")
 			{
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 
 		if !message.is_empty() {
 			warnings.push(ClippyWarning { location, message, lint_rule });
 		}
-	}
+		None
+	});
 
 	warnings
 }
@@ -571,17 +579,17 @@ fn format_clippy_grouped(warnings: &[ClippyWarning], exit_code: i32) -> String {
 	let mut groups: BTreeMap<String, Vec<&ClippyWarning>> = BTreeMap::new();
 	let mut ungrouped = Vec::new();
 
-	for w in warnings {
+	IntoIterator::into_iter(warnings).for_each(|w| {
 		if let Some(ref rule) = w.lint_rule {
 			groups.entry(rule.clone()).or_default().push(w);
 		} else {
 			ungrouped.push(w);
 		}
-	}
+	});
 
 	let mut out = String::new();
 
-	for (rule, warns) in &groups {
+	IntoIterator::into_iter(&groups).for_each(|(rule, warns)| {
 		if warns.len() == 1 {
 			let loc = if warns[0].location.is_empty() {
 				String::new()
@@ -591,15 +599,15 @@ fn format_clippy_grouped(warnings: &[ClippyWarning], exit_code: i32) -> String {
 			let _ = writeln!(out, "clippy: {} — {}{}", rule, loc, warns[0].message);
 		} else {
 			let _ = writeln!(out, "clippy: {} ({} warnings)", rule, warns.len());
-			for w in warns {
+			IntoIterator::into_iter(warns).for_each(|w| {
 				let _ = writeln!(out, "  {}  {}", w.location, w.message);
-			}
+			});
 		}
-	}
+	});
 
-	for w in &ungrouped {
+	IntoIterator::into_iter(&ungrouped).for_each(|w| {
 		let _ = writeln!(out, "clippy warning: {}  {}", w.location, w.message);
-	}
+	});
 
 	if exit_code != 0 {
 		out.push_str("(clippy found issues)\n");

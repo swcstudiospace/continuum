@@ -477,13 +477,19 @@ impl RunTrace {
 		let mut inner = self.inner.lock();
 		inner.status = Some(status);
 		let root = inner.root_vpid;
-		for entry in inner.journal.entries.iter_mut().rev() {
-			if entry.vpid == root && matches!(entry.data, history::HistoryData::RunEnd { .. }) {
-				entry.logical_end = true;
-				entry.logical_status = Some(status);
-				break;
-			}
-		}
+		let _ = inner
+			.journal
+			.entries
+			.iter_mut()
+			.rev()
+			.try_for_each(|entry| {
+				if entry.vpid == root && matches!(entry.data, history::HistoryData::RunEnd { .. }) {
+					entry.logical_end = true;
+					entry.logical_status = Some(status);
+					return std::ops::ControlFlow::Break(());
+				}
+				std::ops::ControlFlow::Continue(())
+			});
 		inner.seq += 1;
 		self.version.store(inner.seq, Ordering::Release);
 	}
@@ -542,12 +548,12 @@ impl RunTrace {
 			None
 		} else {
 			let mut indices = Vec::new();
-			for (i, unit) in inner.units.iter_mut().enumerate() {
+			inner.units.iter_mut().enumerate().for_each(|(i, unit)| {
 				if unit.revision > since {
 					derive_states(&mut unit.nodes, &unit.kids, false);
 					indices.push(i);
 				}
-			}
+			});
 			Some(indices)
 		};
 		let history_keep = if since == 0 || (ended && inner.next_segment != 0) {
@@ -682,9 +688,9 @@ impl Inner {
 			},
 			EventData::Background { pid: child, .. } => self.descendant(child, callout),
 			EventData::Pipeline { stages } => {
-				for &child in stages {
+				IntoIterator::into_iter(stages).for_each(|&child| {
 					self.descendant(child, callout);
-				}
+				});
 			},
 			_ => {},
 		}
@@ -909,7 +915,7 @@ impl Inner {
 	/// single-operand lists), so flag the chain down to it as well.
 	fn background(&mut self, u: usize, mut id: usize) {
 		let unit = &mut self.units[u];
-		loop {
+		omp_continuum::unfold(|| {
 			let node = &mut unit.nodes[id];
 			node.bg = true;
 			let (lo, hi) = (node.lo, node.hi);
@@ -917,9 +923,10 @@ impl Inner {
 				Some(&[k]) if unit.nodes[k as usize].lo == lo && unit.nodes[k as usize].hi == hi => {
 					id = k as usize;
 				},
-				_ => break,
+				_ => return Some(()),
 			}
-		}
+			None
+		});
 	}
 
 	/// The node record of a node event; a placeholder unit and node when
@@ -1007,7 +1014,7 @@ impl Inner {
 					.split(|&byte| byte == b'\n')
 					.count() as u32;
 				mapped_nodes = nodes.to_vec();
-				for node in &mut mapped_nodes {
+				IntoIterator::into_iter(&mut mapped_nodes).for_each(|node| {
 					if prefix <= node.lo && node.hi <= end {
 						node.lo -= prefix;
 						node.hi -= prefix;
@@ -1015,7 +1022,7 @@ impl Inner {
 						node.lo = 0;
 						node.hi = 0;
 					}
-				}
+				});
 			}
 		}
 		let nodes = if exact_at.is_some() {
@@ -1078,7 +1085,7 @@ impl Inner {
 				unit.callout = callout;
 				unit.runner = runner;
 			}
-			for (i, info) in nodes.iter().enumerate() {
+			nodes.iter().enumerate().for_each(|(i, info)| {
 				match unit.nodes.get_mut(i) {
 					Some(node) if info.hi > info.lo => {
 						// Deferred tables already have their final length.
@@ -1099,7 +1106,7 @@ impl Inner {
 						changed = true;
 					},
 				}
-			}
+			});
 			if changed {
 				let merged: Vec<NodeInfo> = unit
 					.nodes
@@ -1113,9 +1120,13 @@ impl Inner {
 					})
 					.collect();
 				let merged_parents = nodes::parents(&merged);
-				for (node, parent) in unit.nodes.iter_mut().zip(&merged_parents) {
-					node.p = *parent;
-				}
+				unit
+					.nodes
+					.iter_mut()
+					.zip(&merged_parents)
+					.for_each(|(node, parent)| {
+						node.p = *parent;
+					});
 				unit.kids = nodes::statement_children(&merged, &merged_parents);
 			}
 			self.by_id.entry(vpid).or_default().insert(key, u as u32);
@@ -1235,9 +1246,9 @@ impl Inner {
 
 	fn derive_states(&mut self) {
 		let ended = self.status.is_some();
-		for unit in &mut self.units {
+		IntoIterator::into_iter(&mut self.units).for_each(|unit| {
 			derive_states(&mut unit.nodes, &unit.kids, ended);
-		}
+		});
 	}
 
 	fn snapshot(&mut self) -> Snapshot {
@@ -1385,7 +1396,7 @@ fn cut(a: &BString) -> BString {
 /// Every node's state, children before parents: its own runs, else the
 /// last statement child that ran, else `skipped` once the run ended.
 fn derive_states(nodes: &mut [Node], kids: &[Vec<u32>], ended: bool) {
-	for i in (0..nodes.len()).rev() {
+	(0..nodes.len()).rev().for_each(|i| {
 		let n = &nodes[i];
 		let state = if n.live > 0 {
 			State::Running
@@ -1416,5 +1427,5 @@ fn derive_states(nodes: &mut [Node], kids: &[Vec<u32>], ended: bool) {
 			}
 		};
 		nodes[i].state = state;
-	}
+	});
 }

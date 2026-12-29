@@ -132,32 +132,43 @@ enum Pad {
 
 fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < fmt.len() {
+	let _ = omp_continuum::unfold(|| {
+		if i >= fmt.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if fmt[i] != b'%' {
 			out.push(fmt[i]);
 			i += 1;
-			continue;
+			return None;
 		}
 		let start = i;
 		i += 1;
 		let mut pad = None;
 		let mut upper = false;
 		let mut swap = false;
-		while let Some(&f) = fmt.get(i) {
-			match f {
-				b'_' => pad = Some(Pad::Space),
-				b'-' => pad = Some(Pad::None),
-				b'0' => pad = Some(Pad::Zero),
-				b'^' => upper = true,
-				b'#' => swap = true,
-				_ => break,
+		omp_continuum::unfold(|| match fmt.get(i) {
+			Some(&f) => {
+				match f {
+					b'_' => pad = Some(Pad::Space),
+					b'-' => pad = Some(Pad::None),
+					b'0' => pad = Some(Pad::Zero),
+					b'^' => upper = true,
+					b'#' => swap = true,
+					_ => return Some(()),
+				}
+				i += 1;
+				None
+			},
+			_ => Some(()),
+		});
+		let wstart = i;
+		omp_continuum::unfold(|| {
+			if !(fmt.get(i).is_some_and(u8::is_ascii_digit)) {
+				return Some(());
 			}
 			i += 1;
-		}
-		let wstart = i;
-		while fmt.get(i).is_some_and(u8::is_ascii_digit) {
-			i += 1;
-		}
+			None
+		});
 		let width = std::str::from_utf8(&fmt[wstart..i])
 			.ok()
 			.and_then(|w| w.parse::<usize>().ok());
@@ -166,14 +177,15 @@ fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 		}
 		let Some(&conv) = fmt.get(i) else {
 			out.extend_from_slice(&fmt[start..]);
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		};
 		i += 1;
 		let f = Field { pad, width, upper, swap };
 		if !conversion(conv, tm, f, out) {
 			out.extend_from_slice(&fmt[start..i]);
 		}
-	}
+		None
+	});
 }
 
 /// A conversion's flags and width.

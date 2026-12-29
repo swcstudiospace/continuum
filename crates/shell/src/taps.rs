@@ -345,7 +345,7 @@ impl StreamState {
 		}
 		let base = self.total - self.tail.len() as u64;
 		let (left, right) = self.tail.as_slices();
-		for n in (out.from..=out.total).take(max as usize) {
+		(out.from..=out.total).take(max as usize).for_each(|n| {
 			let i = (n - mark.first) as usize;
 			let start = self.starts[i];
 			let end = self.starts.get(i + 1).map_or(self.total, |next| next - 1);
@@ -362,7 +362,7 @@ impl StreamState {
 				bytes.extend_from_slice(&right[..hi - left.len()]);
 				out.push(&bytes, cut, limit);
 			}
-		}
+		});
 		out
 	}
 }
@@ -390,9 +390,9 @@ impl PipeTaps {
 	pub fn scan(&self) -> Vec<PipeStreamInfo> {
 		let files = self.inner.lock().files.clone();
 		let mut budget = SCAN_BUDGET;
-		for (i, file) in files.iter().enumerate() {
+		files.iter().enumerate().for_each(|(i, file)| {
 			budget -= self.index_file(file, budget / (files.len() - i) as u64);
-		}
+		});
 		self.list()
 	}
 
@@ -464,24 +464,27 @@ impl PipeTaps {
 			reason = "one 32 KiB read buffer per call; no heap allocation per tail read"
 		)]
 		let mut buf = [0; IO_CHUNK];
-		while index.indexed < end {
+		omp_continuum::unfold(|| {
+			if index.indexed >= end {
+				return Some(());
+			}
 			let want = (end - index.indexed).min(IO_CHUNK as u64) as usize;
 			let Ok(n) = read_at(&file.handle, &mut buf[..want], file.base + index.indexed) else {
-				break;
+				return Some(());
 			};
 			if n == 0 {
-				break;
+				return Some(());
 			}
 			index.extend(&buf[..n]);
 			bytes += n as u64;
 			// A synchronous listing or another incremental scan need not wait for
 			// the entire budget, even in a dense multi-megabyte log.
-			drop(index);
-			index = file.index.lock();
+			parking_lot::MutexGuard::unlocked(&mut index, || {});
 			if index.closed.as_ref().is_some_and(|old| !old.readable) {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		bytes
 	}
 
@@ -508,12 +511,12 @@ impl PipeTaps {
 			inner.ended = true;
 			inner.files.clone()
 		};
-		for file in files {
+		IntoIterator::into_iter(files).for_each(|file| {
 			let mut index = file.index.lock();
 			if index.closed.is_none() {
 				index.sealed = Some(file.metadata(&index));
 			}
-		}
+		});
 	}
 
 	/// Retained bytes of stream `id` from stream offset `from` on (clamped to
@@ -569,15 +572,20 @@ impl PipeTaps {
 		// Make room by dropping the oldest finished streams: a slot for the new
 		// stream, and room for it to finish without exceeding
 		// MAX_FINISHED_STREAMS.
-		while finished > 0 && (inner.streams.len() >= MAX_STREAMS || finished >= MAX_FINISHED_STREAMS)
-		{
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+			if !(finished > 0
+				&& (inner.streams.len() >= MAX_STREAMS || finished >= MAX_FINISHED_STREAMS))
+			{
+				return Some(std::ops::ControlFlow::Break(()));
+			}
 			let oldest = inner
 				.streams
 				.iter()
 				.position(|stream| stream.id != 0 && !stream.state.lock().open)?;
 			inner.streams.remove(oldest);
 			finished -= 1;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 		if inner.streams.len() >= MAX_STREAMS {
 			return None;
 		}
@@ -606,28 +614,37 @@ impl PipeTaps {
 		}
 		let base = if append { meta.len() } else { 0 };
 		let handle = Arc::new(handle);
-		loop {
+		// Every branch that hands `node` on also ends the walk.
+		let mut node = node;
+		omp_continuum::unfold(|| {
 			let mut inner = self.inner.lock();
 			let Some(previous) = inner.files.iter().rev().find(|f| f.path == *path).cloned() else {
-				inner.insert_file(command.to_string(), path.into_owned(), node, handle, base);
-				return;
+				let handle = Arc::clone(&handle);
+				inner.insert_file(
+					command.to_string(),
+					path.clone().into_owned(),
+					node.take(),
+					handle,
+					base,
+				);
+				return Some(());
 			};
 			drop(inner);
 			let mut index = previous.index.lock();
 			// A scan already rotated this generation; inspect its successor.
 			if index.closed.is_some() {
-				continue;
+				return None;
 			}
 			let same = same_file(&previous.handle, &handle);
 			let (old_size, modified) = previous.metadata(&index);
 			if same && append && old_size >= previous.base + index.indexed {
-				return;
+				return Some(());
 			}
 			let next = self.inner.lock().insert_file(
 				command.to_string(),
-				path.into_owned(),
-				node,
-				handle,
+				path.clone().into_owned(),
+				node.take(),
+				Arc::clone(&handle),
 				if same { 0 } else { base },
 			);
 			index.closed = Some(ClosedFile {
@@ -640,8 +657,8 @@ impl PipeTaps {
 				modified,
 				readable: !same,
 			});
-			return;
-		}
+			Some(())
+		});
 	}
 }
 
@@ -682,7 +699,7 @@ impl TapsInner {
 impl FileIndex {
 	fn extend(&mut self, bytes: &[u8]) {
 		self.binary = self.binary || bytes.contains(&0);
-		for pos in bytes.find_iter(b"\n") {
+		IntoIterator::into_iter(bytes.find_iter(b"\n")).for_each(|pos| {
 			self.lfs += 1;
 			self.last_start = self.indexed + pos as u64 + 1;
 			if self.lfs.is_multiple_of(INDEX_STRIDE) {
@@ -692,7 +709,7 @@ impl FileIndex {
 				self.recent.pop_front();
 			}
 			self.recent.push_back(self.last_start);
-		}
+		});
 		self.indexed += bytes.len() as u64;
 	}
 
@@ -781,16 +798,20 @@ impl FileStream {
 		let start = from.filter(|n| *n <= total).unwrap_or(oldest).max(oldest);
 		let mut data = vec![0; (total - start) as usize];
 		let mut read = 0;
-		while read < data.len() {
+		omp_continuum::unfold(|| {
+			if read >= data.len() {
+				return Some(());
+			}
 			let Ok(n) = read_at(&self.handle, &mut data[read..], self.base + start + read as u64)
 			else {
-				break;
+				return Some(());
 			};
 			if n == 0 {
-				break;
+				return Some(());
 			}
 			read += n;
-		}
+			None
+		});
 		data.truncate(read);
 		PipeStreamRead { start, end: start + read as u64, data, open }
 	}
@@ -829,53 +850,68 @@ impl FileStream {
 		let mut prefix = Vec::new();
 		let mut cut = false;
 		let last = out.total.min(out.from.saturating_add(u64::from(max) - 1));
-		while pos < end {
+		if omp_continuum::unfold(|| {
+			if pos >= end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let want = (end - pos).min(IO_CHUNK as u64) as usize;
 			let Ok(n) = read_at(&self.handle, &mut buf[..want], self.base + pos) else {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			if n == 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			pos += n as u64;
-			for part in buf[..n].split_inclusive(|&byte| byte == b'\n') {
-				let full = part.last() == Some(&b'\n');
-				let content = &part[..part.len() - usize::from(full)];
-				if line >= out.from {
-					let keep = content.len().min(limit - prefix.len());
-					prefix.extend_from_slice(&content[..keep]);
-					cut |= keep < content.len();
-					if cut && !full {
-						// No more of a clipped line will be returned. Recent starts
-						// (and sparse checkpoints) let us seek over a giant line
-						// rather than reread its discarded body on every tail poll.
-						if line == last {
-							out.push(&prefix, true, limit);
-							return out;
+			if buf[..n]
+				.split_inclusive(|&byte| byte == b'\n')
+				.try_for_each(|part| {
+					let full = part.last() == Some(&b'\n');
+					let content = &part[..part.len() - usize::from(full)];
+					if line >= out.from {
+						let keep = content.len().min(limit - prefix.len());
+						prefix.extend_from_slice(&content[..keep]);
+						cut |= keep < content.len();
+						if cut && !full {
+							// No more of a clipped line will be returned. Recent
+							// starts (and sparse checkpoints) let us seek over a giant
+							// line rather than reread its discarded body on every tail
+							// poll.
+							if line == last {
+								out.push(&prefix, true, limit);
+								return std::ops::ControlFlow::Break(Some(()));
+							}
+							let (next, offset) = self.index.lock().checkpoint(line + 1);
+							if next == line + 1 && offset >= pos {
+								out.push(&prefix, true, limit);
+								prefix.clear();
+								cut = false;
+								line = next;
+								pos = offset;
+								return std::ops::ControlFlow::Break(None);
+							}
 						}
-						let (next, offset) = self.index.lock().checkpoint(line + 1);
-						if next == line + 1 && offset >= pos {
-							out.push(&prefix, true, limit);
+					}
+					if full {
+						if line >= out.from {
+							out.push(&prefix, cut, limit);
+							if line == out.total || out.lines.len() >= max as usize {
+								return std::ops::ControlFlow::Break(Some(()));
+							}
 							prefix.clear();
 							cut = false;
-							line = next;
-							pos = offset;
-							break;
 						}
+						line += 1;
 					}
-				}
-				if full {
-					if line >= out.from {
-						out.push(&prefix, cut, limit);
-						if line == out.total || out.lines.len() >= max as usize {
-							return out;
-						}
-						prefix.clear();
-						cut = false;
-					}
-					line += 1;
-				}
+					std::ops::ControlFlow::Continue(())
+				})
+				== std::ops::ControlFlow::Break(Some(()))
+			{
+				return Some(std::ops::ControlFlow::Break(()));
 			}
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return out;
 		}
 		if pos == end && final_fragment && line == mark.total && line >= out.from {
 			out.push(&prefix, cut, limit);
@@ -928,16 +964,17 @@ fn same_file(a: &File, b: &File) -> bool {
 }
 
 fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-	loop {
+	omp_continuum::unfold(|| {
 		#[cfg(unix)]
 		let read = std::os::unix::fs::FileExt::read_at(file, buf, offset);
 		#[cfg(windows)]
 		let read = std::os::windows::fs::FileExt::seek_read(file, buf, offset);
 		match read {
 			Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-			result => return result,
+			result => return Some(result),
 		}
-	}
+		None
+	})
 }
 
 /// [`native_path`] on `windows`: the engine joins a relative target onto its
@@ -976,17 +1013,21 @@ impl PipeMirror for PipeStream {
 		state.modified = SystemTime::now();
 		state.binary = state.binary || bytes.contains(&0);
 		let oldest = state.total.saturating_sub(RETAINED_BYTES as u64);
-		while state.starts.front().is_some_and(|&offset| offset < oldest) {
+		omp_continuum::unfold(|| {
+			if state.starts.front().is_none_or(|&offset| offset >= oldest) {
+				return Some(());
+			}
 			state.starts.pop_front();
-		}
-		for pos in bytes.find_iter(b"\n") {
+			None
+		});
+		IntoIterator::into_iter(bytes.find_iter(b"\n")).for_each(|pos| {
 			state.lfs += 1;
 			let next = start + pos as u64 + 1;
 			state.last_start = next;
 			if next >= oldest {
 				state.starts.push_back(next);
 			}
-		}
+		});
 		let kept = &bytes[bytes.len().saturating_sub(RETAINED_BYTES)..];
 		let overflow = (state.tail.len() + kept.len()).saturating_sub(RETAINED_BYTES);
 		state.tail.drain(..overflow);

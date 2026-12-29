@@ -32,10 +32,14 @@ pub fn mb_count(s: &[u8], utf8: bool) -> i64 {
 	let n = if utf8 {
 		let mut n = 0usize;
 		let mut i = 0;
-		while i < s.len() {
+		omp_continuum::unfold(|| {
+			if i >= s.len() {
+				return Some(());
+			}
 			i += locale::char_len(Charset::Utf8, &s[i..], false).unwrap_or(1);
 			n += 1;
-		}
+			None
+		});
 		n
 	} else {
 		s.len()
@@ -106,7 +110,7 @@ pub fn cond_regex_match(
 			let arr = subs.iter().map(|g| group_text(l, g.as_ref())).collect();
 			let mut mbegin = Vec::with_capacity(subs.len());
 			let mut mend = Vec::with_capacity(subs.len());
-			for g in subs {
+			IntoIterator::into_iter(subs).for_each(|g| {
 				if let Some(g) = g {
 					let (before, inside) = char_span(l, g, utf8);
 					mbegin.push(BString::from((before + ksh).to_string()));
@@ -115,7 +119,7 @@ pub fn cond_regex_match(
 					mbegin.push(BString::from("-1"));
 					mend.push(BString::from("-1"));
 				}
-			}
+			});
 			params::assignaparam(ex, b"match", arr, 0)?;
 			params::assignaparam(ex, b"mbegin", mbegin, 0)?;
 			params::assignaparam(ex, b"mend", mend, 0)?;

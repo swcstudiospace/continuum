@@ -244,12 +244,16 @@ pub fn notice(k: &Kernel, vp: &mut Vproc, bytes: &[u8]) {
 /// refuse a notice's few dozen).
 fn write_all(fd: &FdRef, mut bytes: &[u8]) {
 	let mut cx = Context::from_waker(Waker::noop());
-	while !bytes.is_empty() {
+	let _ = omp_continuum::unfold(|| {
+		if bytes.is_empty() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match fd.poll_write(&mut cx, bytes) {
 			Poll::Ready(Ok(n)) if n > 0 => bytes = &bytes[n..],
-			_ => return,
+			_ => return Some(std::ops::ControlFlow::Break(())),
 		}
-	}
+		None
+	});
 }
 
 /// zsh `init_io` for an interactive shell, called once by
@@ -267,12 +271,12 @@ pub fn init_io(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 	// default, so what was ignored on entry is not passed on to its
 	// commands (except `QUIT`, which it records as ignored).
 	if vp.mode.dialect() == Dialect::Zsh {
-		for sig in cx.host.ignored_signals().iter() {
+		cx.host.ignored_signals().iter().for_each(|sig| {
 			if sig != Signal::Quit {
 				k.root
 					.set_record(cx.store, KeyBuf::Trap(TrapKey::Signal(sig)), None);
 			}
-		}
+		});
 	}
 	open_shtty(k, cx);
 	let monitor = state::option(&mut k.root, cx.store, vp, OptId::Monitor).unwrap_or(false);
@@ -282,12 +286,12 @@ pub fn init_io(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 	{
 		k.fail(err);
 	}
-	for sig in [Signal::Int, Signal::Winch, Signal::Alrm] {
+	IntoIterator::into_iter([Signal::Int, Signal::Winch, Signal::Alrm]).for_each(|sig| {
 		let _ = cx.host.set_signal_trap(sig, Some(BStr::new(CATCH)));
-	}
-	for sig in held_ignored(k).iter() {
+	});
+	held_ignored(k).iter().for_each(|sig| {
 		let _ = cx.host.set_signal_trap(sig, Some(BStr::new(b"")));
-	}
+	});
 }
 
 /// Open the shell's terminal (zsh `init_io`: `SHTTY`) and read its modes
@@ -334,35 +338,39 @@ fn acquire(k: &mut Kernel, cx: &mut Cx<'_>) -> bool {
 	let mut mine = orig;
 	let mut last = mine;
 	let mut tries = 0;
-	loop {
+	match omp_continuum::unfold(|| {
 		let Some(term) = cx.host.terminal() else {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		};
 		match term.foreground(h) {
 			Ok(fg) if fg != mine => {},
-			_ => break,
+			_ => return Some(std::ops::ControlFlow::Continue(())),
 		}
 		mine = term.process_group();
 		if mine == me {
 			let _ = term.set_foreground(h, mine);
 		}
 		if term.foreground(h).is_ok_and(|fg| fg == mine) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		// zsh's `read(0, NULL, 0)`: the kernel stops a background reader's
 		// group with `SIGTTIN`, which is what this does.
 		let _ = cx.host.signal_process(0, Some(Signal::Ttin));
 		let Some(term) = cx.host.terminal() else {
-			return false;
+			return Some(std::ops::ControlFlow::Break(false));
 		};
 		mine = term.process_group();
 		if mine == last {
 			tries += 1;
 			if tries == 100 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		last = mine;
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	if mine != me {
 		let Some(term) = cx.host.terminal() else {
@@ -395,9 +403,9 @@ pub fn enable_monitor(k: &mut Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> bool {
 		k.jobctl.fg = Some(vp.vpid);
 	}
 	if k.jobctl.pgrp.is_none() && acquire(k, cx) {
-		for sig in [Signal::Tstp, Signal::Ttin, Signal::Ttou] {
+		IntoIterator::into_iter([Signal::Tstp, Signal::Ttin, Signal::Ttou]).for_each(|sig| {
 			let _ = cx.host.set_signal_trap(sig, Some(BStr::new(b"")));
-		}
+		});
 	}
 	true
 }
@@ -454,9 +462,9 @@ fn interrupt(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 	if matches!(f.kind, FrameKind::Script { .. }) {
 		f.unit = None;
 	}
-	for s in saves.into_iter().rev() {
+	saves.into_iter().rev().for_each(|s| {
 		exec::restore(vp, s);
-	}
+	});
 	vp.status = 130;
 	vp.blocked = None;
 }
@@ -726,9 +734,9 @@ fn copy_saves(saves: &[Saved]) -> Vec<Saved> {
 /// moved to the suspended job.
 fn undo_scratch(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sc: &Scratch) {
 	if let Some(io) = sc.io.as_deref() {
-		for s in io.saved.iter().rev() {
+		io.saved.iter().rev().for_each(|s| {
 			vp.fds.set(s.fd, s.prev.clone());
-		}
+		});
 	}
 	if sc.exec.as_ref().is_some_and(|e| e.scoped) {
 		state::drop_scope(&mut k.root, cx.store, vp);
@@ -813,7 +821,10 @@ pub fn suspend(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sig: Signal) -> 
 	// Frames above the base move to the job; the shell pops stand-ins with
 	// the same kind and saved fds, so it returns from them as usual.
 	let mut moved: Vec<Frame> = Vec::new();
-	while vp.frames.len() > base + 1 {
+	omp_continuum::unfold(|| {
+		if vp.frames.len() <= base + 1 {
+			return Some(());
+		}
 		let top = vp.frames.len() - 1;
 		let f = &mut vp.frames[top];
 		let mut stand_in = Frame::new(f.unit.clone(), f.pc, f.kind.clone());
@@ -826,7 +837,8 @@ pub fn suspend(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sig: Signal) -> 
 		}
 		exec::pop_frame(&mut k.root, cx.store, vp);
 		moved.push(frame);
-	}
+		None
+	});
 	moved.reverse();
 	// The base frame's part: the op at the pc and the open compounds.
 	let f = &mut vp.frames[base];
@@ -837,14 +849,13 @@ pub fn suspend(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sig: Signal) -> 
 	let redirs = std::mem::take(&mut f.redirs);
 	f.pc = resume;
 	f.debug_pc = None;
-	let root_saves: Vec<Vec<Saved>> = redirs.iter().map(|s| copy_saves(s)).collect();
 	if let Some(sc) = scratch.as_deref() {
 		undo_scratch(k, cx, vp, sc);
 		live_children(sc, &mut children);
 	}
-	for saves in root_saves.into_iter().rev() {
-		exec::restore(vp, saves);
-	}
+	redirs.iter().rev().for_each(|saves| {
+		exec::restore(vp, copy_saves(saves));
+	});
 	let jf = &mut job.frames[0];
 	jf.scratch = scratch;
 	jf.enters = enters;
@@ -861,13 +872,13 @@ pub fn suspend(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sig: Signal) -> 
 	)
 	.unwrap_or(u32::MAX);
 	let jvpid = job.vpid;
-	for child in children {
+	IntoIterator::into_iter(children).for_each(|child| {
 		match k.spawned.iter_mut().find(|p| p.vpid == child) {
 			Some(p) => p.parent = Some(jvpid),
 			None => k.jobctl.reparent.push((child, jvpid)),
 		}
 		set_leader(k, child, Some(jvpid));
-	}
+	});
 	let pgid = take_group(k, vp.vpid);
 	if let Some(pgid) = pgid {
 		set_group(k, jvpid, pgid);
@@ -1125,14 +1136,17 @@ fn forget(vp: &mut Vproc, number: u32) {
 pub fn zsh_prevjob(vp: &Vproc) -> Option<u32> {
 	let current = vp.jobs.current;
 	let mut other = None;
-	for j in vp.jobs.list.iter().rev() {
+	if let std::ops::ControlFlow::Break(value) = vp.jobs.list.iter().rev().try_for_each(|j| {
 		if Some(j.number) == current || !j.own() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if matches!(j.state, JobState::Stopped(_)) {
-			return Some(j.number);
+			return std::ops::ControlFlow::Break(Some(j.number));
 		}
 		other = other.or(Some(j.number));
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	other
 }
@@ -1154,9 +1168,9 @@ pub fn notices_before_prompt(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 		.map(|j| j.number)
 		.collect();
 	let how = JobLine { pid: long_list(k, cx, vp), ..JobLine::default() };
-	for number in changed {
+	IntoIterator::into_iter(changed).for_each(|number| {
 		report(k, vp, number, platform, how);
-	}
+	});
 }
 
 /// A background job whose `[n] pid…` line waits for its pids to settle:
@@ -1201,9 +1215,9 @@ fn print_settled(k: &mut Kernel, i: usize) {
 	let number = k.jobctl.announce.swap_remove(i).number;
 	if let Some(tty) = &k.jobctl.shtty {
 		let mut line = format!("[{number}]");
-		for pid in pids {
+		IntoIterator::into_iter(pids).for_each(|pid| {
 			let _ = write!(line, " {pid}");
-		}
+		});
 		line.push('\n');
 		write_all(tty, line.as_bytes());
 	}
@@ -1282,9 +1296,9 @@ pub fn suspend_shell(k: &mut Kernel, cx: &mut Cx<'_>) -> bool {
 		return false;
 	};
 	let stops = [Signal::Ttin, Signal::Tstp, Signal::Ttou];
-	for sig in stops {
+	IntoIterator::into_iter(stops).for_each(|sig| {
 		let _ = cx.host.set_signal_trap(sig, None);
-	}
+	});
 	if pgrp.orig != pgrp.mine
 		&& pgrp.orig > 0
 		&& let Some(h) = k.jobctl.handle
@@ -1296,9 +1310,9 @@ pub fn suspend_shell(k: &mut Kernel, cx: &mut Cx<'_>) -> bool {
 	let _ = cx.host.signal_process(-pgrp.orig, Some(Signal::Tstp));
 	k.jobctl.pgrp = None;
 	if acquire(k, cx) {
-		for sig in stops {
+		IntoIterator::into_iter(stops).for_each(|sig| {
 			let _ = cx.host.set_signal_trap(sig, Some(BStr::new(b"")));
-		}
+		});
 	}
 	true
 }
@@ -1397,25 +1411,27 @@ impl Shell {
 		if jc.events.is_empty() && jc.reparent.is_empty() {
 			return;
 		}
-		for (child, job) in std::mem::take(&mut self.k.jobctl.reparent) {
-			for i in 0..self.procs.len() {
-				if self.procs[i].vpid == child {
-					self.procs[i].parent = Some(job);
-				}
-				if self.below(self.procs[i].vpid, child) {
-					set_leader(&mut self.k, self.procs[i].vpid, Some(job));
-				}
-			}
-		}
+		IntoIterator::into_iter(std::mem::take(&mut self.k.jobctl.reparent)).for_each(
+			|(child, job)| {
+				(0..self.procs.len()).for_each(|i| {
+					if self.procs[i].vpid == child {
+						self.procs[i].parent = Some(job);
+					}
+					if self.below(self.procs[i].vpid, child) {
+						set_leader(&mut self.k, self.procs[i].vpid, Some(job));
+					}
+				});
+			},
+		);
 		let platform = self.k.engine.config().platform;
-		for (vpid, ev) in std::mem::take(&mut self.k.jobctl.events) {
+		IntoIterator::into_iter(std::mem::take(&mut self.k.jobctl.events)).for_each(|(vpid, ev)| {
 			let Some(leader) = leader_of(&self.k, vpid) else {
-				continue;
+				return;
 			};
 			// A stop already undone (the job was continued before this turn
 			// saw it) is not reported.
 			if matches!(ev, ProcEvent::Stopped(_)) && !self.ext_stopped(vpid) {
-				continue;
+				return;
 			}
 			match ev {
 				ProcEvent::Stopped(sig) if Some(leader) == self.k.jobctl.root => {
@@ -1433,7 +1449,7 @@ impl Shell {
 							.is_some_and(|j| j.own() && matches!(j.state, JobState::Stopped(_)))
 					});
 					if already {
-						continue;
+						return;
 					}
 					let fg = self.k.jobctl.fg == Some(leader);
 					if let Some(p) = self.procs.iter_mut().find(|p| p.vpid == leader) {
@@ -1445,11 +1461,11 @@ impl Shell {
 						.iter()
 						.position(|p| p.jobs.by_vpid(leader).is_some_and(|j| j.own()))
 					else {
-						continue;
+						return;
 					};
 					let number = self.procs[owner].jobs.by_vpid(leader).map(|j| j.number);
 					let Some(number) = number else {
-						continue;
+						return;
 					};
 					if fg {
 						reclaim(&mut self.k, cx, Some(leader), false);
@@ -1484,7 +1500,7 @@ impl Shell {
 				ProcEvent::Continued => self.job_changed(cx, leader, None),
 				ProcEvent::Exited(_) => {},
 			}
-		}
+		});
 	}
 
 	/// Whether the program vproc `vpid` waits for is stopped now (`true`
@@ -1518,9 +1534,9 @@ impl Shell {
 
 	/// Whether vproc `v` is `ancestor` or below it.
 	fn below(&self, mut v: Vpid, ancestor: Vpid) -> bool {
-		loop {
+		omp_continuum::unfold(|| {
 			if v == ancestor {
-				return true;
+				return Some(true);
 			}
 			let Some(parent) = self
 				.procs
@@ -1528,10 +1544,11 @@ impl Shell {
 				.find(|p| p.vpid == v)
 				.and_then(|p| p.parent)
 			else {
-				return false;
+				return Some(false);
 			};
 			v = parent;
-		}
+			None
+		})
 	}
 
 	/// The interactive shell is leaving (zsh `zexit`): under `hup`, running
@@ -1559,14 +1576,14 @@ impl Shell {
 				.filter_map(|j| group(&self.k, j.vpid))
 				.collect();
 			let mut killed = 0;
-			for pgid in targets {
+			IntoIterator::into_iter(targets).for_each(|pgid| {
 				if let Ok(pgid) = i32::try_from(pgid)
 					&& pgid != pgrp.mine
 					&& cx.host.signal_process(-pgid, Some(Signal::Hup)).is_ok()
 				{
 					killed += 1;
 				}
-			}
+			});
 			if killed > 0 {
 				// The shell is leaving: written now, not queued.
 				let line = format!("zsh: warning: {killed} jobs SIGHUPed\n");

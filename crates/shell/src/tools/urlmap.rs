@@ -59,26 +59,41 @@ enum Parsed {
 fn parse(argv: &[BString]) -> Parsed {
 	let (mut read_only, mut exact, mut delete) = (false, false, false);
 	let mut operands = argv.get(1..).unwrap_or_default();
-	while let Some(arg) = operands.first() {
-		match arg.as_slice() {
-			b"--help" => return Parsed::Help,
-			b"--" => {
-				operands = &operands[1..];
-				break;
-			},
-			[b'-', flags @ ..] if !flags.is_empty() => {
-				for &flag in flags {
-					match flag {
-						b'r' => read_only = true,
-						b'e' => exact = true,
-						b'd' => delete = true,
-						_ => return Parsed::Usage(format!("-{}: invalid option", char::from(flag))),
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match operands.first() {
+		Some(arg) => {
+			match arg.as_slice() {
+				b"--help" => return Some(std::ops::ControlFlow::Break(Parsed::Help)),
+				b"--" => {
+					operands = &operands[1..];
+					return Some(std::ops::ControlFlow::Continue(()));
+				},
+				[b'-', flags @ ..] if !flags.is_empty() => {
+					if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(flags)
+						.try_for_each(|&flag| {
+							match flag {
+								b'r' => read_only = true,
+								b'e' => exact = true,
+								b'd' => delete = true,
+								_ => {
+									return std::ops::ControlFlow::Break(Parsed::Usage(format!(
+										"-{}: invalid option",
+										char::from(flag)
+									)));
+								},
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
 					}
-				}
-				operands = &operands[1..];
-			},
-			_ => break,
-		}
+					operands = &operands[1..];
+				},
+				_ => return Some(std::ops::ControlFlow::Continue(())),
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	match (delete, operands) {
 		(true, [url]) if !read_only && !exact => Parsed::Unmount(url.clone()),
@@ -101,13 +116,13 @@ fn quote(text: &[u8], out: &mut Vec<u8>) {
 		return;
 	}
 	out.push(b'\'');
-	for &byte in text {
+	IntoIterator::into_iter(text).for_each(|&byte| {
 		if byte == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(byte);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -190,7 +205,7 @@ impl Urlmap {
 			},
 			_ => {
 				let mut listing = Vec::new();
-				for mount in mounts.list() {
+				IntoIterator::into_iter(mounts.list()).for_each(|mount| {
 					listing.extend_from_slice(b"urlmap ");
 					if mount.read_only {
 						listing.extend_from_slice(b"-r ");
@@ -202,7 +217,7 @@ impl Urlmap {
 					listing.push(b' ');
 					quote(Path::as_os_str(&mount.host).as_encoded_bytes(), &mut listing);
 					listing.push(b'\n');
-				}
+				});
 				return Ok(listing);
 			},
 		}

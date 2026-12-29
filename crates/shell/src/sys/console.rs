@@ -139,21 +139,21 @@ impl Console {
 	/// block a read nor keep waking the waiter.
 	fn has_char(&self) -> io::Result<bool> {
 		let h = self.conin.get();
-		loop {
+		return omp_continuum::unfold(|| {
 			let mut n = 0u32;
 			// SAFETY: `h` is an open console input handle.
 			if unsafe { GetNumberOfConsoleInputEvents(h, &raw mut n) } == 0 {
-				return Err(io::Error::last_os_error());
+				return Some(Err(io::Error::last_os_error()));
 			}
 			if n == 0 {
-				return Ok(false);
+				return Some(Ok(false));
 			}
 			// SAFETY: an all-zero INPUT_RECORD is a valid value.
 			let mut records = vec![unsafe { std::mem::zeroed::<INPUT_RECORD>() }; n as usize];
 			let mut got = 0u32;
 			// SAFETY: `records` holds `n` records.
 			if unsafe { PeekConsoleInputW(h, records.as_mut_ptr(), n, &raw mut got) } == 0 {
-				return Err(io::Error::last_os_error());
+				return Some(Err(io::Error::last_os_error()));
 			}
 			let records = &records[..got as usize];
 			let chars = records.iter().position(|r| {
@@ -173,9 +173,10 @@ impl Console {
 				unsafe { ReadConsoleInputW(h, sink.as_mut_ptr(), skip as u32, &raw mut got) };
 			}
 			if chars.is_some() {
-				return Ok(true);
+				return Some(Ok(true));
 			}
-		}
+			None
+		});
 	}
 
 	/// Wake `waker` when the console has input: a thread waits on the
@@ -269,15 +270,16 @@ pub fn ctrl_c_count() -> u64 {
 /// console starts it while it ends the read).
 pub fn ctrl_c_since(before: u64, grace: std::time::Duration) -> bool {
 	let deadline = std::time::Instant::now() + grace;
-	loop {
+	return omp_continuum::unfold(|| {
 		if ctrl_c_count() != before {
-			return true;
+			return Some(true);
 		}
 		if !CLAIMS_CTRL_C.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
-			return false;
+			return Some(false);
 		}
 		std::thread::sleep(std::time::Duration::from_millis(2));
-	}
+		None
+	});
 }
 
 /// zsh's `SHTTY` on the Windows console: reads `CONIN$`, writes `CONOUT$`.
@@ -318,7 +320,10 @@ impl ConsoleFile {
 		let inlcr = self.console.inlcr.load(Ordering::Relaxed);
 		let isig = self.console.isig.load(Ordering::Relaxed);
 		let mut utf8 = [0u8; 4];
-		for c in char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
+		IntoIterator::into_iter(
+			char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+		)
+		.for_each(|c| {
 			let c = match c {
 				// `ISIG`: the interrupt character is a signal, not input. With
 				// virtual-terminal input the console delivers it as a key;
@@ -333,7 +338,7 @@ impl ConsoleFile {
 						FlushConsoleInputBuffer(self.console.conin.get());
 						GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
 					}
-					continue;
+					return;
 				},
 				'\r' if icrnl => '\n',
 				'\n' if inlcr => '\r',
@@ -342,32 +347,38 @@ impl ConsoleFile {
 			self
 				.pending
 				.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
-		}
+		});
 		Ok(())
 	}
 }
 
 impl File for ConsoleFile {
 	fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
-		while self.pending.is_empty() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(self.pending.is_empty()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match self.console.has_char() {
 				Ok(true) => {},
 				Ok(false) => {
 					self.console.watch(cx.waker());
 					// Input may have come before the watch started.
 					if !matches!(self.console.has_char(), Ok(true)) {
-						return Poll::Pending;
+						return Some(std::ops::ControlFlow::Break(Poll::Pending));
 					}
 				},
-				Err(e) => return Poll::Ready(Err(e)),
+				Err(e) => return Some(std::ops::ControlFlow::Break(Poll::Ready(Err(e)))),
 			}
 			if buf.is_empty() {
-				return Poll::Ready(Ok(0));
+				return Some(std::ops::ControlFlow::Break(Poll::Ready(Ok(0))));
 			}
 			// What was read may all have been signals: look again.
 			if let Err(e) = self.fill() {
-				return Poll::Ready(Err(e));
+				return Some(std::ops::ControlFlow::Break(Poll::Ready(Err(e))));
 			}
+			None
+		}) {
+			return value;
 		}
 		let n = buf.len().min(self.pending.len());
 		buf[..n].copy_from_slice(&self.pending[..n]);
@@ -521,7 +532,7 @@ pub(crate) fn termios_of(input: u32, icrnl: bool, inlcr: bool) -> Termios {
 	t.set(TermFlag::Opost, true);
 	t.set(TermFlag::Onlcr, true);
 	t.set(TermFlag::Cread, true);
-	for (c, v) in [
+	IntoIterator::into_iter([
 		(CtlChar::Intr, 0x03),
 		(CtlChar::Quit, 0x1c),
 		(CtlChar::Erase, 0x7f),
@@ -533,9 +544,10 @@ pub(crate) fn termios_of(input: u32, icrnl: bool, inlcr: bool) -> Termios {
 		(CtlChar::Lnext, 0x16),
 		(CtlChar::Werase, 0x17),
 		(CtlChar::Reprint, 0x12),
-	] {
+	])
+	.for_each(|(c, v)| {
 		t.set_char(c, Some(v));
-	}
+	});
 	t.ispeed = 38400;
 	t.ospeed = 38400;
 	t.os = input.to_le_bytes().to_vec();

@@ -79,39 +79,39 @@ fn filter_next(input: &str, exit_code: i32) -> String {
 	let mut in_route_table = false;
 	let mut kept_any = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
 			if in_route_table && kept_any && !out.ends_with("\n\n") {
 				out.push('\n');
 			}
-			continue;
+			return;
 		}
 
 		if is_error_or_warning(trimmed) || is_next_summary(trimmed) {
 			primitives::push_line(&mut out, trimmed.trim_end());
 			kept_any = true;
-			continue;
+			return;
 		}
 		if is_next_noise(trimmed) {
-			continue;
+			return;
 		}
 		if is_next_route_header(trimmed) {
 			in_route_table = true;
 			primitives::push_line(&mut out, trimmed.trim_end());
 			kept_any = true;
-			continue;
+			return;
 		}
 		if in_route_table && is_next_route_or_legend(trimmed) {
 			primitives::push_line(&mut out, trimmed.trim_end());
 			kept_any = true;
-			continue;
+			return;
 		}
 		if exit_code != 0 && !is_spinner_frame(trimmed) {
 			primitives::push_line(&mut out, trimmed.trim_end());
 			kept_any = true;
 		}
-	}
+	});
 
 	if kept_any {
 		out
@@ -181,52 +181,52 @@ fn filter_prettier(input: &str, exit_code: i32) -> String {
 	let mut all_matched = false;
 	let mut lower_buf = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		let lower = primitives::lower_into(&mut lower_buf, trimmed);
 		if lower.contains("checking formatting") {
 			saw_check = true;
-			continue;
+			return;
 		}
 		if lower.contains("all matched files use prettier") {
 			all_matched = true;
-			continue;
+			return;
 		}
 		if lower.contains("code style issues found") {
-			continue;
+			return;
 		}
 		if lower.contains("[error]") || lower.starts_with("error") {
 			errors.push(trimmed);
-			continue;
+			return;
 		}
 		if lower.contains("[warn]") {
 			let cleaned = trimmed.trim_start_matches("[warn]").trim();
 			if looks_like_file(cleaned) {
 				files.push(cleaned);
 			}
-			continue;
+			return;
 		}
 		if looks_like_prettier_write_line(trimmed) {
 			saw_write = true;
 			if let Some(file) = trimmed.split_whitespace().next() {
 				files.push(file);
 			}
-			continue;
+			return;
 		}
 		if looks_like_file(trimmed) {
 			files.push(trimmed);
 		}
-	}
+	});
 
 	let mut out = String::new();
 	if !errors.is_empty() {
 		out.push_str("Prettier errors\n");
-		for error in errors.iter().take(20) {
+		errors.iter().take(20).for_each(|error| {
 			primitives::push_line(&mut out, error.trim_end());
-		}
+		});
 		if errors.len() > 20 {
 			out.push_str("[…");
 			out.push_str((errors.len() - 20).format_into(&mut NumBuffer::new()));
@@ -301,28 +301,28 @@ fn filter_prisma(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
 	let mut in_schema_changes = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		if is_prisma_noise(trimmed) {
-			continue;
+			return;
 		}
 		if is_prisma_schema_change_header(trimmed) {
 			in_schema_changes = true;
 			primitives::push_line(&mut out, trimmed.trim_end());
-			continue;
+			return;
 		}
 		if in_schema_changes && is_prisma_change_line(trimmed) {
 			primitives::push_line(&mut out, trimmed.trim_end());
-			continue;
+			return;
 		}
 		if should_keep_prisma_line(trimmed, exit_code) {
 			in_schema_changes = false;
 			primitives::push_line(&mut out, trimmed.trim_end());
 		}
-	}
+	});
 
 	if out.is_empty() {
 		primitives::head_tail_lines(input, 80, 80)
@@ -408,9 +408,9 @@ fn is_spinner_frame(line: &str) -> bool {
 }
 
 fn push_file_list(out: &mut String, files: &[impl AsRef<str>], limit: usize) {
-	for file in files.iter().take(limit) {
+	files.iter().take(limit).for_each(|file| {
 		primitives::push_line(out, file.as_ref().trim_end());
-	}
+	});
 	if files.len() > limit {
 		out.push_str("[…");
 		out.push_str((files.len() - limit).format_into(&mut NumBuffer::new()));

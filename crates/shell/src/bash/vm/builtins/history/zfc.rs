@@ -213,28 +213,35 @@ pub fn save_and_pop(
 			pop_through = 1;
 		}
 	}
-	while pop_through > 1 && stack[(pop_through - 2) as usize].locallevel > locallevel {
+	omp_continuum::unfold(|| {
+		if !(pop_through > 1 && stack[(pop_through - 2) as usize].locallevel > locallevel) {
+			return Some(());
+		}
 		pop_through -= 1;
-	}
+		None
+	});
 	if (stack.len() as i64) < pop_through {
 		return Ok((false, HistfileRestore::Keep));
 	}
 	let mut fopts = o.clone();
 	let mut set = HistfileRestore::Keep;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		if !nohistsave {
 			let mut l = Locks::default();
 			file::savehistfile(h, steps, &fopts, &mut l, None, true, writeflags, r)?;
 		}
-		let Some(lv) = stack.pop() else { break };
+		let Some(lv) = stack.pop() else {
+			return Ok(std::ops::ControlFlow::Break(()));
+		};
 		if let HistfileRestore::Set(hf) = pop(h, lv) {
 			fopts.histfile = hf.clone().filter(|f| !f.is_empty());
 			set = HistfileRestore::Set(hf);
 		}
 		if (stack.len() as i64) < pop_through {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	Ok((true, set))
 }
 
@@ -294,9 +301,9 @@ fn warn(ctx: &mut Ctx<'_, '_>, msg: String) {
 /// zsh `zerr`: the message, and the rest of the command line abandoned.
 fn zerr_report(ctx: &mut Ctx<'_, '_>, r: Report, status: i32) -> R {
 	let error = r.error;
-	for m in r.msgs {
+	IntoIterator::into_iter(r.msgs).for_each(|m| {
 		ctx.diag(Diag::Usage { msg: m.to_str_lossy().into_owned().into() });
-	}
+	});
 	if error {
 		return Ok(Outcome { status, control: Control::DiscardAll });
 	}
@@ -306,21 +313,25 @@ fn zerr_report(ctx: &mut Ctx<'_, '_>, r: Report, status: i32) -> R {
 /// zsh `fcsubs`: every `old=new` applied in turn; whether one matched.
 fn fcsubs(s: &mut BString, subs: &[(BString, BString)]) -> bool {
 	let mut subbed = false;
-	for (old, new) in subs {
+	IntoIterator::into_iter(subs).for_each(|(old, new)| {
 		let mut from = 0;
-		while let Some(p) = s[from..].find(old.as_slice()) {
-			let at = from + p;
-			let mut n = BString::from(&s[..at]);
-			n.extend_from_slice(new);
-			from = n.len();
-			n.extend_from_slice(&s[at + old.len()..]);
-			*s = n;
-			subbed = true;
-			if old.is_empty() {
-				break;
-			}
-		}
-	}
+		omp_continuum::unfold(|| match s[from..].find(old.as_slice()) {
+			Some(p) => {
+				let at = from + p;
+				let mut n = BString::from(&s[..at]);
+				n.extend_from_slice(new);
+				from = n.len();
+				n.extend_from_slice(&s[at + old.len()..]);
+				*s = n;
+				subbed = true;
+				if old.is_empty() {
+					return Some(());
+				}
+				None
+			},
+			_ => Some(()),
+		});
+	});
 	subbed
 }
 
@@ -461,10 +472,10 @@ pub fn zsh_fc(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		}
 		args = rest;
 	}
-	for (c, flags) in [(b'R', 0u32), (b'W', 0), (b'A', HFILE_APPEND)] {
-		if !ops.isset(c) {
-			continue;
-		}
+	let file_op = [(b'R', 0u32), (b'W', 0), (b'A', HFILE_APPEND)]
+		.into_iter()
+		.find(|&(c, _)| ops.isset(c));
+	if let Some((c, flags)) = file_op {
 		let o = fc_opts(ctx)?;
 		let skip = if ops.isset(b'I') { HFILE_SKIPOLD } else { 0 };
 		let target = args.first().cloned();
@@ -489,15 +500,22 @@ pub fn zsh_fc(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	// `old=new` substitutions.
 	let mut subs: Vec<(BString, BString)> = Vec::new();
-	while let Some((arg, rest)) = args.split_first()
-		&& let Some(eq) = arg.find_byte(b'=')
-	{
-		if eq == 0 {
-			warn_name(ctx, format!("invalid replacement pattern: ={}", arg[1..].as_bstr()));
-			return done(1);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let Some((arg, rest)) = args.split_first()
+			&& let Some(eq) = arg.find_byte(b'=')
+		{
+			if eq == 0 {
+				warn_name(ctx, format!("invalid replacement pattern: ={}", arg[1..].as_bstr()));
+				return Some(std::ops::ControlFlow::Break(done(1)));
+			}
+			subs.push((BString::from(&arg[..eq]), BString::from(&arg[eq + 1..])));
+			args = rest;
+			None
+		} else {
+			Some(std::ops::ControlFlow::Continue(()))
 		}
-		subs.push((BString::from(&arg[..eq]), BString::from(&arg[eq + 1..])));
-		args = rest;
+	}) {
+		return value;
 	}
 	let mut first = -1;
 	let mut last = -1;
@@ -668,7 +686,7 @@ fn fclist(
 	let cs = super::super::zsh_print::charset(ctx)?;
 	let mut done_any = false;
 	let env = CharEnv::DEFAULT;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let flags = h.flags_at(i);
 		if flags & xflags == 0 {
 			let mut s = BString::from(h.text_at(i));
@@ -707,14 +725,15 @@ fn fclist(
 			i.wrapping_sub(1)
 		};
 		if next >= h.ring_len() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let n = h.num_at(next);
 		if (first < last && n > last) || (first >= last && n < last) {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		i = next;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if !done_any {
 		if !subs.is_empty() {
 			warn(ctx, "no substitutions performed".into());
@@ -771,7 +790,7 @@ fn rerun(ctx: &mut Ctx<'_, '_>, h: Hist, text: BString, editor: &[u8]) -> R {
 	let edit = editor != b"-";
 	// The file: created exclusively under the first free name.
 	let made = hz::in_builtin(ctx, |steps| {
-		for n in 0..100 {
+		let tried = omp_continuum::try_each(0..100, |n| -> Result<_, Pending> {
 			let path = temp_name(&prefix, pid, n);
 			let how = WriteHow::Excl;
 			match steps.ask(HistOp::Write {
@@ -780,12 +799,15 @@ fn rerun(ctx: &mut Ctx<'_, '_>, h: Hist, text: BString, editor: &[u8]) -> R {
 				how,
 				mode: 0o600,
 			})? {
-				Ok(_) => return Ok(Ok(path)),
+				Ok(_) => return Ok(std::ops::ControlFlow::Break(Ok(path))),
 				Err(e) if e.kind == ErrKind::Exists => {},
-				Err(e) => return Ok(Err(e.msg)),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(Err(e.msg))),
 			}
-		}
-		Ok(Err(BString::from("file exists")))
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(tried
+			.break_value()
+			.unwrap_or_else(|| Err(BString::from("file exists"))))
 	})?;
 	let path = match made {
 		Ok(p) => p,
@@ -863,12 +885,12 @@ pub fn print_s(ctx: &mut Ctx<'_, '_>, words: &[Vec<u8>], lex: bool) -> R {
 	} else {
 		let mut b = Vec::with_capacity(words.len() * 2);
 		let mut pos = 0u32;
-		for w in words {
+		IntoIterator::into_iter(words).for_each(|w| {
 			b.push(pos);
 			pos += w.len() as u32;
 			b.push(pos);
 			pos += 1;
-		}
+		});
 		b
 	};
 	add_print_event(ctx, text, bounds)

@@ -63,26 +63,32 @@ impl Shell {
 		// Children not adopted yet (a callout's subshell) are judged once
 		// they are.
 		let mut later = Vec::new();
-		while let Some(parent) = self.gone.pop() {
-			if self.k.spawned.iter().any(|p| p.parent == Some(parent)) {
-				later.push(parent);
-			}
-			let found: Vec<Vpid> = self
-				.procs
-				.iter()
-				.filter(|p| p.parent == Some(parent) && !p.lineage.detached && p.lineage.unit.is_none())
-				.map(|p| p.vpid)
-				.filter(|v| !self.orphans.contains(v))
-				.collect();
-			for job in found {
-				if self.tree_in_engine(job) {
-					// Ending it may orphan its nested jobs: `gone` again.
-					self.end_job(cx, job);
-				} else {
-					self.orphans.push(job);
+		omp_continuum::unfold(|| match self.gone.pop() {
+			Some(parent) => {
+				if self.k.spawned.iter().any(|p| p.parent == Some(parent)) {
+					later.push(parent);
 				}
-			}
-		}
+				let found: Vec<Vpid> = self
+					.procs
+					.iter()
+					.filter(|p| {
+						p.parent == Some(parent) && !p.lineage.detached && p.lineage.unit.is_none()
+					})
+					.map(|p| p.vpid)
+					.filter(|v| !self.orphans.contains(v))
+					.collect();
+				IntoIterator::into_iter(found).for_each(|job| {
+					if self.tree_in_engine(job) {
+						// Ending it may orphan its nested jobs: `gone` again.
+						self.end_job(cx, job);
+					} else {
+						self.orphans.push(job);
+					}
+				});
+				None
+			},
+			_ => Some(()),
+		});
 		self.gone = later;
 		let procs = &self.procs;
 		self
@@ -92,9 +98,9 @@ impl Shell {
 
 	/// The orphan whose job tree `vpid` belongs to, if any.
 	fn orphan_root(&self, mut vpid: Vpid) -> Option<Vpid> {
-		loop {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Vpid>> {
 			if self.orphans.contains(&vpid) {
-				return Some(vpid);
+				return Some(std::ops::ControlFlow::Break(vpid));
 			}
 			let parent = self.procs.iter().find(|p| p.vpid == vpid)?.parent?;
 			let process = self.procs.iter().find(|p| p.vpid == parent)?;
@@ -102,7 +108,8 @@ impl Shell {
 				return None;
 			}
 			vpid = parent;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// Whether a vproc of the job tree rooted at `job` runs in-engine work.
@@ -121,9 +128,9 @@ impl Shell {
 		let hits: Vec<usize> = (0..self.procs.len())
 			.filter(|&i| !self.procs[i].lineage.detached && self.in_job(self.procs[i].vpid, job))
 			.collect();
-		for &i in hits.iter().rev() {
+		hits.iter().rev().for_each(|&i| {
 			self.kill(cx, i, Signal::Term, status);
-		}
+		});
 		self.orphans.retain(|&v| v != job);
 	}
 
@@ -133,14 +140,14 @@ impl Shell {
 		if !self.k.engine.config().end_orphan_jobs {
 			return;
 		}
-		for p in &self.procs {
+		IntoIterator::into_iter(&self.procs).for_each(|p| {
 			if let Some(parent) = p.parent
 				&& !self.gone.contains(&parent)
 				&& !self.procs.iter().any(|q| q.vpid == parent)
 			{
 				self.gone.push(parent);
 			}
-		}
+		});
 	}
 }
 

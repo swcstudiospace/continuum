@@ -194,56 +194,61 @@ impl Extra {
 			self.running = Some(Running { done, cancel, requests: received, env_names });
 		}
 		// The externals of an ended command pass to the utility's tree.
-		for label in self.ended.drain(..) {
+		self.ended.drain(..).for_each(|label| {
 			turn.log.adopt(&[label], self.child.label);
 			self.spare.push(label);
-		}
+		});
 		let running = self.running.as_ref()?;
-		while let Ok(request) = running.requests.try_recv() {
-			match request {
-				Request::Run { command, program, reply, signalled } => {
-					let own = signalled.map(|id| {
-						let label = self
-							.spare
-							.pop()
-							.unwrap_or_else(|| turn.labels.fresh(self.child.label));
-						(id, label)
-					});
-					let label = own.map_or(self.child.label, |(_, label)| label);
-					let lineage = Lineage { label, detached: false, unit: None };
-					let builtin = matches!(program, Program::Builtin);
-					let (script, lone_program) = script(*command, &program, &running.env_names);
-					// A held job passes to the subshell of a command that is one
-					// external program, so `$!` is its OS pid (`env FOO=1 server
-					// &`); any other command settles the job on its virtual pid now.
-					let id = if std::mem::take(&mut self.holds) {
-						if lone_program {
-							api.exec_subshell_in(script, lineage)
+		omp_continuum::unfold(|| match running.requests.try_recv() {
+			Ok(request) => {
+				match request {
+					Request::Run { command, program, reply, signalled } => {
+						let own = signalled.map(|id| {
+							let label = self
+								.spare
+								.pop()
+								.unwrap_or_else(|| turn.labels.fresh(self.child.label));
+							(id, label)
+						});
+						let label = own.map_or(self.child.label, |(_, label)| label);
+						let lineage = Lineage { label, detached: false, unit: None };
+						let builtin = matches!(program, Program::Builtin);
+						let (script, lone_program) = script(*command, &program, &running.env_names);
+						// A held job passes to the subshell of a command that is one
+						// external program, so `$!` is its OS pid (`env FOO=1 server
+						// &`); any other command settles the job on its virtual pid
+						// now.
+						let id = if std::mem::take(&mut self.holds) {
+							if lone_program {
+								api.exec_subshell_in(script, lineage)
+							} else {
+								api.release_callout();
+								api.run_subshell_in(script, lineage)
+							}
 						} else {
-							api.release_callout();
 							api.run_subshell_in(script, lineage)
+						};
+						self.runs.push(Run { id, reply, own, builtin });
+					},
+					Request::Signal { id, signal } => {
+						// A command that ended already has no tree to signal.
+						let label = self
+							.runs
+							.iter()
+							.find_map(|run| run.own.filter(|&(own, _)| own == id))
+							.map(|(_, label)| label);
+						let signal = u8::try_from(signal)
+							.ok()
+							.and_then(|number| Signal::from_number(number, Platform::current()));
+						if let (Some(label), Some(signal)) = (label, signal) {
+							signal_tree(turn, label, signal);
 						}
-					} else {
-						api.run_subshell_in(script, lineage)
-					};
-					self.runs.push(Run { id, reply, own, builtin });
-				},
-				Request::Signal { id, signal } => {
-					// A command that ended already has no tree to signal.
-					let label = self
-						.runs
-						.iter()
-						.find_map(|run| run.own.filter(|&(own, _)| own == id))
-						.map(|(_, label)| label);
-					let signal = u8::try_from(signal)
-						.ok()
-						.and_then(|number| Signal::from_number(number, Platform::current()));
-					if let (Some(label), Some(signal)) = (label, signal) {
-						signal_tree(turn, label, signal);
-					}
-				},
-			}
-		}
+					},
+				}
+				None
+			},
+			_ => Some(()),
+		});
 		match running.done.poll(&Context::from_waker(turn.waker)) {
 			// The utility waits for every command it started; one whose
 			// reply nobody awaits any more still ends before the call does.
@@ -295,16 +300,16 @@ impl Drop for Extra {
 /// to the externals it started (each leads its own process group).
 fn signal_tree(turn: &Turn<'_>, label: u32, signal: Signal) {
 	let group = turn.labels.group(label);
-	for &label in &group {
+	IntoIterator::into_iter(&group).for_each(|&label| {
 		turn.ctl.signal(SigTarget::Label(label), signal);
-	}
+	});
 	// The tree's live externals get the signal from the engine; those it
 	// already abandoned are reached here, but only by the uncatchable `KILL`
 	// (a trapped signal must not run its handler twice).
 	if signal == Signal::Kill {
-		for pid in turn.log.live(&group) {
+		IntoIterator::into_iter(turn.log.live(&group)).for_each(|pid| {
 			signal_os(pid, signal, true);
-		}
+		});
 	}
 }
 
@@ -331,7 +336,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 	// into the subshell's forked state instead. `Clear` needs commands to
 	// mask every exported name, so it keeps the plain script out of reach.
 	let mut plain = matches!(program, Program::Path(_));
-	for change in command.env_changes() {
+	IntoIterator::into_iter(command.env_changes()).for_each(|change| {
 		match change {
 			// Every variable goes (a readonly one stops being exported), and
 			// every function, so no `BASH_FUNC_` export is left either.
@@ -341,7 +346,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 				// Unsetting a command-prefix or local binding would uncover
 				// an exported outer one, so every name in the call's
 				// environment is masked too ([`Script::unexport_env`]).
-				for name in env_names {
+				IntoIterator::into_iter(env_names).for_each(|name| {
 					if is_name(name) {
 						unexport_env.push(name.clone());
 						source.extend_from_slice(b"unset -v ");
@@ -350,16 +355,19 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 						source.extend_from_slice(name);
 						source.extend_from_slice(b" 2>/dev/null; ");
 					}
-				}
+				});
 				// The tool profile has no `compgen`: every variable name comes
 				// from `${!X@}` over each possible first character, and every
 				// function from `declare -F` (`declare -f[x…] name` lines).
 				source.extend_from_slice(b"for __pi_var in");
-				for first in (b'A'..=b'Z').chain(b'a'..=b'z').chain(*b"_") {
-					source.extend_from_slice(b" ${!");
-					source.push(first);
-					source.extend_from_slice(b"@}");
-				}
+				(b'A'..=b'Z')
+					.chain(b'a'..=b'z')
+					.chain(*b"_")
+					.for_each(|first| {
+						source.extend_from_slice(b" ${!");
+						source.push(first);
+						source.extend_from_slice(b"@}");
+					});
 				source.extend_from_slice(
 					b"; do unset -v \"$__pi_var\" 2>/dev/null \
 					  || export -n \"$__pi_var\" 2>/dev/null; done; unset -v __pi_var; \
@@ -391,7 +399,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 				foreign_env.push((Some(os_bytes(name)), Some(os_bytes(value))));
 			},
 		}
-	}
+	});
 	let mut args: Vec<BString> = command.args().iter().map(|arg| os_bytes(arg)).collect();
 	match program {
 		Program::Line => {
@@ -466,13 +474,13 @@ fn is_name(name: &[u8]) -> bool {
 /// Append `word` single-quoted.
 fn quote(out: &mut Vec<u8>, word: &[u8]) {
 	out.push(b'\'');
-	for &c in word {
+	IntoIterator::into_iter(word).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -512,8 +520,8 @@ impl CommandRunner for Runner {
 				return response.recv_async().await.map_err(|_| cancelled())?;
 			};
 			// Hand the driver each signal until the command ends.
-			let mut signals = Some(signals);
-			loop {
+			let state = (Some(signals), response, requests, waker);
+			omp_continuum::drive(state, |(mut signals, response, requests, waker)| async move {
 				let next = async {
 					match &signals {
 						Some(signals) => signals.recv_async().await.ok(),
@@ -522,7 +530,11 @@ impl CommandRunner for Runner {
 				};
 				tokio::select! {
 					biased;
-					outcome = response.recv_async() => return outcome.map_err(|_| cancelled())?,
+					outcome = response.recv_async() => {
+						return std::ops::ControlFlow::Break(
+							outcome.map_err(|_| cancelled()).and_then(|status| status),
+						);
+					},
 					signal = next => match signal {
 						Some(signal) => {
 							let _ = requests.send(Request::Signal { id, signal });
@@ -532,7 +544,9 @@ impl CommandRunner for Runner {
 						None => signals = None,
 					},
 				}
-			}
+				std::ops::ControlFlow::Continue((signals, response, requests, waker))
+			})
+			.await
 		})
 	}
 }
@@ -604,12 +618,18 @@ impl Lookup {
 			};
 		}
 		let mut denied = false;
-		for dir in std::env::split_paths(path) {
-			match executable(cwd.join(dir).join(name), cwd) {
-				Some(Candidate::Runs(file)) => return Ok(Program::Path(file)),
-				Some(Candidate::Denied) => denied = true,
-				None => {},
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(std::env::split_paths(path)).try_for_each(|dir| {
+				match executable(cwd.join(dir).join(name), cwd) {
+					Some(Candidate::Runs(file)) => {
+						return std::ops::ControlFlow::Break(Ok(Program::Path(file)));
+					},
+					Some(Candidate::Denied) => denied = true,
+					None => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let kind = if denied {
 			io::ErrorKind::PermissionDenied
@@ -704,13 +724,17 @@ fn runs(meta: &std::fs::Metadata) -> bool {
 #[cfg(unix)]
 fn only_unexecutable(path: &OsStr, cwd: &std::path::Path, name: &OsStr) -> bool {
 	let mut denied = false;
-	for dir in std::env::split_paths(path) {
-		match std::fs::metadata(cwd.join(dir).join(name)) {
-			Ok(meta) if runs(&meta) => return false,
-			Ok(_) => denied = true,
-			Err(error) if error.kind() == io::ErrorKind::PermissionDenied => denied = true,
-			Err(_) => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(std::env::split_paths(path))
+		.try_for_each(|dir| {
+			match std::fs::metadata(cwd.join(dir).join(name)) {
+				Ok(meta) if runs(&meta) => return std::ops::ControlFlow::Break(false),
+				Ok(_) => denied = true,
+				Err(error) if error.kind() == io::ErrorKind::PermissionDenied => denied = true,
+				Err(_) => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	denied
 }

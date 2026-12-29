@@ -167,7 +167,8 @@ const POPD_USAGE: &[u8] = b"popd: usage: popd [-n] [+N | -N]\n";
 pub fn dirs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut long, mut clear, mut vflag) = (false, false, 0u8);
 	let mut want: Option<(i64, bool, &[u8])> = None;
-	for word in args {
+	// `Break(None)` ends the options, `Break(Some(_))` fails the builtin.
+	let stopped = args.iter().try_for_each(|word| {
 		if is_option(word, b'l') {
 			long = true;
 		} else if is_option(word, b'c') {
@@ -177,16 +178,20 @@ pub fn dirs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		} else if is_option(word, b'p') {
 			vflag |= 1;
 		} else if is_option(word, b'-') {
-			break;
+			return std::ops::ControlFlow::Break(None);
 		} else if matches!(word.first(), Some(b'+' | b'-')) {
 			let n = match index_arg(ctx, word, DIRS_USAGE) {
 				Ok(n) => n,
-				Err(st) => return done(st),
+				Err(st) => return std::ops::ControlFlow::Break(Some(done(st))),
 			};
 			want = Some((n, word[0] == b'+', &word[1..]));
 		} else {
-			return bad_option(ctx, word, DIRS_USAGE);
+			return std::ops::ControlFlow::Break(Some(bad_option(ctx, word, DIRS_USAGE)));
 		}
+		std::ops::ControlFlow::Continue(())
+	});
+	if let std::ops::ControlFlow::Break(Some(failed)) = stopped {
+		return failed;
 	}
 	if clear {
 		store_entries(ctx.k, ctx.cx.store, ctx.vp, Vec::new());
@@ -218,14 +223,14 @@ pub fn dirs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		out.extend_from_slice(b" 0  ");
 	}
 	out.extend_from_slice(&show(&cwd));
-	for (i, dir) in list.iter().enumerate() {
+	list.iter().enumerate().for_each(|(i, dir)| {
 		if vflag >= 2 {
 			out.extend_from_slice(format!("\n{:2}  ", i + 1).as_bytes());
 		} else {
 			out.push(if vflag & 1 != 0 { b'\n' } else { b' ' });
 		}
 		out.extend_from_slice(&show(dir));
-	}
+	});
 	out.push(b'\n');
 	ctx.out(&out);
 	done(0)
@@ -259,32 +264,37 @@ pub fn pushd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	}
 	let mut nocd = false;
 	let mut rotate = None;
-	if !skipopt {
-		while let Some(word) = rest.first() {
-			if is_option(word, b'n') {
-				nocd = true;
-			} else if is_option(word, b'-') {
-				rest = &rest[1..];
-				break;
-			} else if word.as_slice() == b"-" {
-				break;
-			} else if matches!(word.first(), Some(b'+' | b'-')) {
-				let n = match index_arg(ctx, word, PUSHD_USAGE) {
-					Ok(n) => n,
-					Err(st) => return done(st),
-				};
-				let len = i64::try_from(list.len()).unwrap_or(i64::MAX);
-				let n = if word[0] == b'-' { len - n } else { n };
-				if n > len || n < 0 {
-					stack_error(ctx, list.len(), word);
-					return done(1);
+	if !skipopt
+		&& let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.first() {
+			Some(word) => {
+				if is_option(word, b'n') {
+					nocd = true;
+				} else if is_option(word, b'-') {
+					rest = &rest[1..];
+					return Some(std::ops::ControlFlow::Continue(()));
+				} else if word.as_slice() == b"-" {
+					return Some(std::ops::ControlFlow::Continue(()));
+				} else if matches!(word.first(), Some(b'+' | b'-')) {
+					let n = match index_arg(ctx, word, PUSHD_USAGE) {
+						Ok(n) => n,
+						Err(st) => return Some(std::ops::ControlFlow::Break(done(st))),
+					};
+					let len = i64::try_from(list.len()).unwrap_or(i64::MAX);
+					let n = if word[0] == b'-' { len - n } else { n };
+					if n > len || n < 0 {
+						stack_error(ctx, list.len(), word);
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					}
+					rotate = Some(n as usize);
+				} else {
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
-				rotate = Some(n as usize);
-			} else {
-				break;
-			}
-			rest = &rest[1..];
-		}
+				rest = &rest[1..];
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	if let Some(n) = rotate {
 		if n == 0 {
@@ -329,25 +339,29 @@ pub fn popd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut which: i64 = 0;
 	let mut plus = true;
 	let mut which_word: &[u8] = b"";
-	for word in args {
-		if is_option(word, b'n') {
-			nocd = true;
-		} else if is_option(word, b'-') {
-			break;
-		} else if matches!(word.first(), Some(b'+' | b'-')) {
-			which = match index_arg(ctx, word, POPD_USAGE) {
-				Ok(n) => n,
-				Err(st) => return done(st),
-			};
-			plus = word[0] == b'+';
-			which_word = word;
-		} else if !word.is_empty() {
-			ctx.usage(format!("{}: invalid argument", word.as_bstr()));
-			ctx.out_fd(2, POPD_USAGE);
-			return done(2);
-		} else {
-			break;
-		}
+	if let std::ops::ControlFlow::Break(Some(value)) =
+		IntoIterator::into_iter(args).try_for_each(|word| {
+			if is_option(word, b'n') {
+				nocd = true;
+			} else if is_option(word, b'-') {
+				return std::ops::ControlFlow::Break(None);
+			} else if matches!(word.first(), Some(b'+' | b'-')) {
+				which = match index_arg(ctx, word, POPD_USAGE) {
+					Ok(n) => n,
+					Err(st) => return std::ops::ControlFlow::Break(Some(done(st))),
+				};
+				plus = word[0] == b'+';
+				which_word = word;
+			} else if !word.is_empty() {
+				ctx.usage(format!("{}: invalid argument", word.as_bstr()));
+				ctx.out_fd(2, POPD_USAGE);
+				return std::ops::ControlFlow::Break(Some(done(2)));
+			} else {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let mut list = entries(ctx.cx.store, ctx.vp)?;
 	let len = i64::try_from(list.len()).unwrap_or(i64::MAX);

@@ -178,34 +178,34 @@ fn strip_package_noise(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> S
 	// summary.
 	let mut kept_install_summary = false;
 	let mut lower_buf = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
 			if !previous_blank {
 				out.push('\n');
 			}
 			previous_blank = true;
-			continue;
+			return;
 		}
 		previous_blank = false;
 		let lower = primitives::lower_into(&mut lower_buf, trimmed);
 
 		if is_js_program(ctx.program) && is_js_install_summary(lower) {
 			if kept_install_summary {
-				continue;
+				return;
 			}
 			kept_install_summary = true;
 			out.push_str(line.trim_end());
 			out.push('\n');
-			continue;
+			return;
 		}
 
 		if is_noise_line(ctx, trimmed, lower, exit_code) {
-			continue;
+			return;
 		}
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -270,10 +270,10 @@ fn compact_package_tree_output(input: &str) -> String {
 	}
 
 	let mut out = format!("package tree/list: {} entries\n", lines.len());
-	for line in lines.iter().take(PACKAGE_TREE_HEAD_LINES) {
+	lines.iter().take(PACKAGE_TREE_HEAD_LINES).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	let _ = writeln!(out, "[…{} package entries elided…]", lines.len() - PACKAGE_TREE_HEAD_LINES);
 	out
 }
@@ -289,19 +289,24 @@ fn compact_package_tree_json_output(input: &str) -> Option<String> {
 fn compact_package_tree_ndjson_output(input: &str) -> Option<String> {
 	let mut rows = Vec::new();
 	let mut seen = HashSet::new();
-	for line in input.lines().map(str::trim).filter(|line| !line.is_empty()) {
-		let value: serde_json::Value = serde_json::from_str(line).ok()?;
-		collect_package_tree_json_rows(&value, &mut rows, &mut seen);
-		if let Some(data) = value.get("data").and_then(serde_json::Value::as_str) {
-			for row in data
-				.lines()
-				.map(str::trim_end)
-				.filter(|row| !row.trim().is_empty())
-			{
-				push_unique_row(&mut rows, &mut seen, row.to_string());
+	input
+		.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty())
+		.try_for_each(|line| -> Option<()> {
+			let value: serde_json::Value = serde_json::from_str(line).ok()?;
+			collect_package_tree_json_rows(&value, &mut rows, &mut seen);
+			if let Some(data) = value.get("data").and_then(serde_json::Value::as_str) {
+				data
+					.lines()
+					.map(str::trim_end)
+					.filter(|row| !row.trim().is_empty())
+					.for_each(|row| {
+						push_unique_row(&mut rows, &mut seen, row.to_string());
+					});
 			}
-		}
-	}
+			Some(())
+		})?;
 	summarize_package_rows(rows)
 }
 
@@ -310,10 +315,10 @@ fn summarize_package_rows(rows: Vec<String>) -> Option<String> {
 		return None;
 	}
 	let mut out = format!("package tree/list: {} entries\n", rows.len());
-	for row in rows.iter().take(PACKAGE_TREE_HEAD_LINES) {
+	rows.iter().take(PACKAGE_TREE_HEAD_LINES).for_each(|row| {
 		out.push_str(row);
 		out.push('\n');
-	}
+	});
 	if rows.len() > PACKAGE_TREE_HEAD_LINES {
 		let _ = writeln!(out, "[…{} package entries elided…]", rows.len() - PACKAGE_TREE_HEAD_LINES);
 	}
@@ -346,20 +351,20 @@ fn collect_package_tree_json_rows(
 				.get("dependencies")
 				.and_then(serde_json::Value::as_object)
 			{
-				for (name, child) in dependencies {
+				IntoIterator::into_iter(dependencies).for_each(|(name, child)| {
 					push_json_dependency_row(rows, seen, name, child);
-				}
+				});
 			}
-			for value in map.values() {
+			map.values().for_each(|value| {
 				if value.is_array() || value.is_object() {
 					collect_package_tree_json_rows(value, rows, seen);
 				}
-			}
+			});
 		},
 		serde_json::Value::Array(items) => {
-			for item in items {
+			IntoIterator::into_iter(items).for_each(|item| {
 				collect_package_tree_json_rows(item, rows, seen);
-			}
+			});
 		},
 		_ => {},
 	}
@@ -431,26 +436,26 @@ fn is_noise_line(ctx: &MinimizerCtx<'_>, line: &str, lower: &str, exit_code: i32
 fn compact_package_lock_output(ctx: &MinimizerCtx<'_>, input: &str) -> String {
 	let mut out = String::new();
 	let mut lower_buf = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		let lower = primitives::lower_into(&mut lower_buf, trimmed);
 		if is_lock_summary_line(lower) {
 			out.push_str(trimmed);
 			out.push('\n');
-			continue;
+			return;
 		}
 		if is_generic_progress(trimmed, lower)
 			|| is_python_package_noise(ctx, trimmed, lower)
 			|| is_js_package_noise(ctx.program, trimmed, lower)
 		{
-			continue;
+			return;
 		}
 		out.push_str(trimmed);
 		out.push('\n');
-	}
+	});
 	if out.trim().is_empty() {
 		primitives::head_tail_cap(input, primitives::CapClass::Inventory)
 	} else {

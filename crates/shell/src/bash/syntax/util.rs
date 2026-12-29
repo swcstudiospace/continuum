@@ -54,13 +54,13 @@ pub fn sh_single_quote(out: &mut Vec<u8>, s: &[u8]) {
 		return;
 	}
 	out.push(b'\'');
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 }
 
@@ -82,9 +82,9 @@ fn push_code_point(out: &mut Vec<u8>, v: u32) {
 		out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
 	} else {
 		out.extend_from_slice(b"\\u");
-		for shift in [12u32, 8, 4, 0] {
+		IntoIterator::into_iter([12u32, 8, 4, 0]).for_each(|shift| {
 			out.push(b"0123456789ABCDEF"[((v >> shift) & 0xf) as usize]);
-		}
+		});
 	}
 }
 
@@ -102,12 +102,15 @@ pub fn ansi_decode(raw: &[u8]) -> Vec<u8> {
 pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(raw.len());
 	let mut pos = 0;
-	while pos < raw.len() {
+	omp_continuum::unfold(|| {
+		if pos >= raw.len() {
+			return Some(());
+		}
 		let byte = raw[pos];
 		pos += 1;
 		if byte != b'\\' || pos >= raw.len() {
 			out.push(byte);
-			continue;
+			return None;
 		}
 		let esc = raw[pos];
 		pos += 1;
@@ -123,24 +126,32 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 			b'0'..=b'7' => {
 				let mut val = u32::from(esc - b'0');
 				let mut count = 0;
-				while count < 2 && pos < raw.len() && matches!(raw[pos], b'0'..=b'7') {
+				omp_continuum::unfold(|| {
+					if !(count < 2 && pos < raw.len() && matches!(raw[pos], b'0'..=b'7')) {
+						return Some(());
+					}
 					val = val * 8 + u32::from(raw[pos] - b'0');
 					pos += 1;
 					count += 1;
-				}
+					None
+				});
 				out.push((val & 0xff) as u8);
 			},
 			b'x' => {
 				let mut val = 0u32;
 				let mut count = 0;
-				while count < 2 && pos < raw.len() {
+				omp_continuum::unfold(|| {
+					if !(count < 2 && pos < raw.len()) {
+						return Some(());
+					}
 					let Some(digit) = hex_value(raw[pos]) else {
-						break;
+						return Some(());
 					};
 					val = val * 16 + digit;
 					pos += 1;
 					count += 1;
-				}
+					None
+				});
 				if count == 0 {
 					out.extend_from_slice(b"\\x");
 				} else {
@@ -151,14 +162,18 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 				let max = if esc == b'u' { 4 } else { 8 };
 				let mut val = 0u32;
 				let mut count = 0;
-				while count < max && pos < raw.len() {
+				omp_continuum::unfold(|| {
+					if !(count < max && pos < raw.len()) {
+						return Some(());
+					}
 					let Some(digit) = hex_value(raw[pos]) else {
-						break;
+						return Some(());
 					};
 					val = val.wrapping_mul(16).wrapping_add(digit);
 					pos += 1;
 					count += 1;
-				}
+					None
+				});
 				if count == 0 {
 					out.push(b'\\');
 					out.push(esc);
@@ -191,7 +206,8 @@ pub fn ansi_decode_all(raw: &[u8]) -> Vec<u8> {
 				out.push(esc);
 			},
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -207,28 +223,26 @@ pub fn should_ansi_quote(s: &[u8]) -> bool {
 /// bash `ansic_quote`: `$'…'` form of `s`.
 pub fn ansi_quote(out: &mut Vec<u8>, s: &[u8]) {
 	out.extend_from_slice(b"$'");
-	for &c in s {
-		match c {
-			7 => out.extend_from_slice(b"\\a"),
-			8 => out.extend_from_slice(b"\\b"),
-			9 => out.extend_from_slice(b"\\t"),
-			10 => out.extend_from_slice(b"\\n"),
-			11 => out.extend_from_slice(b"\\v"),
-			12 => out.extend_from_slice(b"\\f"),
-			13 => out.extend_from_slice(b"\\r"),
-			27 => out.extend_from_slice(b"\\E"),
-			b'\\' | b'\'' => {
-				out.push(b'\\');
-				out.push(c);
-			},
-			0..=31 | 127 => {
-				out.push(b'\\');
-				out.push(b'0' + (c >> 6));
-				out.push(b'0' + ((c >> 3) & 7));
-				out.push(b'0' + (c & 7));
-			},
-			_ => out.push(c),
-		}
-	}
+	IntoIterator::into_iter(s).for_each(|&c| match c {
+		7 => out.extend_from_slice(b"\\a"),
+		8 => out.extend_from_slice(b"\\b"),
+		9 => out.extend_from_slice(b"\\t"),
+		10 => out.extend_from_slice(b"\\n"),
+		11 => out.extend_from_slice(b"\\v"),
+		12 => out.extend_from_slice(b"\\f"),
+		13 => out.extend_from_slice(b"\\r"),
+		27 => out.extend_from_slice(b"\\E"),
+		b'\\' | b'\'' => {
+			out.push(b'\\');
+			out.push(c);
+		},
+		0..=31 | 127 => {
+			out.push(b'\\');
+			out.push(b'0' + (c >> 6));
+			out.push(b'0' + ((c >> 3) & 7));
+			out.push(b'0' + (c & 7));
+		},
+		_ => out.push(c),
+	});
 	out.push(b'\'');
 }

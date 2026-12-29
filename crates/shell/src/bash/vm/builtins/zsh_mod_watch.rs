@@ -98,12 +98,12 @@ impl Watch {
 		w.push(BString::from(if self.wtab.is_some() { "1" } else { "0" }));
 		w.push(BString::from(self.lastutmpcheck.to_string()));
 		w.push(BString::from(self.lastwatch.to_string()));
-		for e in wtab {
+		IntoIterator::into_iter(wtab).for_each(|e| {
 			w.push(e.user.clone());
 			w.push(e.line.clone());
 			w.push(e.host.clone());
 			w.push(BString::from(e.time.to_string()));
-		}
+		});
 		Record::Words(w)
 	}
 }
@@ -165,7 +165,10 @@ pub fn dowatch(ex: &mut Expander<'_, '_>) -> X<Vec<u8>> {
 	let wtab = st.wtab.take().unwrap_or_default();
 	let mut out = Vec::new();
 	let (mut u, mut w) = (0, 0);
-	while u < utab.len() || w < wtab.len() {
+	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		if !(u < utab.len() || w < wtab.len()) {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
 		let ord = (u < utab.len() && w < wtab.len()).then(|| ucmp(&utab[u], &wtab[w]));
 		if u >= utab.len() || ord == Some(Ordering::Greater) {
 			watchlog(
@@ -191,7 +194,8 @@ pub fn dowatch(ex: &mut Expander<'_, '_>) -> X<Vec<u8>> {
 			u += 1;
 			w += 1;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	st.wtab = Some(utab);
 	st.lastwatch = now;
 	save(ex, &st);
@@ -323,53 +327,58 @@ fn watchlog(
 		watchlog2(ex, out, e, fmt, 0, true, None)?;
 		return Ok(());
 	}
-	for v in watch {
-		let v = v.as_slice();
-		let mut bad = false;
-		let mut i = if matches!(v.first(), Some(b'@' | b'%')) {
-			0
-		} else {
-			let end = v
-				.iter()
-				.position(|&c| c == b'@' || c == b'%')
-				.unwrap_or(v.len());
-			if !watch_match(ex, &v[..end], &u.user, false)? {
-				bad = true;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(IntoIterator::into_iter(watch), |v| -> X<std::ops::ControlFlow<_>> {
+			let v = v.as_slice();
+			let mut bad = false;
+			let mut i = if matches!(v.first(), Some(b'@' | b'%')) {
+				0
+			} else {
+				let end = v
+					.iter()
+					.position(|&c| c == b'@' || c == b'%')
+					.unwrap_or(v.len());
+				if !watch_match(ex, &v[..end], &u.user, false)? {
+					bad = true;
+				}
+				end
+			};
+			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+				match v.get(i) {
+					Some(b'%') => {
+						let start = i + 1;
+						let end = v[start..]
+							.iter()
+							.position(|&c| c == b'@')
+							.map_or(v.len(), |p| start + p);
+						if !watch_match(ex, &v[start..end], &u.line, false)? {
+							bad = true;
+						}
+						i = end;
+					},
+					Some(b'@') => {
+						let start = i + 1;
+						let end = v[start..]
+							.iter()
+							.position(|&c| c == b'%')
+							.map_or(v.len(), |p| start + p);
+						// zsh compares `strlen` of the rest of the entry.
+						if !watch_match(ex, &v[start..end], &u.host, true)? {
+							bad = true;
+						}
+						i = end;
+					},
+					_ => return Ok(std::ops::ControlFlow::Break(())),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			if !bad {
+				watchlog2(ex, out, e, fmt, 0, true, None)?;
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
-			end
-		};
-		loop {
-			match v.get(i) {
-				Some(b'%') => {
-					let start = i + 1;
-					let end = v[start..]
-						.iter()
-						.position(|&c| c == b'@')
-						.map_or(v.len(), |p| start + p);
-					if !watch_match(ex, &v[start..end], &u.line, false)? {
-						bad = true;
-					}
-					i = end;
-				},
-				Some(b'@') => {
-					let start = i + 1;
-					let end = v[start..]
-						.iter()
-						.position(|&c| c == b'%')
-						.map_or(v.len(), |p| start + p);
-					// zsh compares `strlen` of the rest of the entry.
-					if !watch_match(ex, &v[start..end], &u.host, true)? {
-						bad = true;
-					}
-					i = end;
-				},
-				_ => break,
-			}
-		}
-		if !bad {
-			watchlog2(ex, out, e, fmt, 0, true, None)?;
-			return Ok(());
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	Ok(())
 }
@@ -424,137 +433,150 @@ fn watchlog2(
 ) -> X<usize> {
 	let u = e.u;
 	let seqs = ColourSeqs::default();
-	while let Some(&c) = fmt.get(i) {
-		if c == b'\\' {
-			i += 1;
-			if let Some(&n) = fmt.get(i) {
-				if prnt {
-					out.push(n);
-				}
-				i += 1;
-			} else if fini.is_some() {
-				return Ok(i);
-			} else {
-				break;
-			}
-		} else if Some(c) == fini {
-			return Ok(i + 1);
-		} else if c != b'%' {
-			if prnt {
-				out.push(c);
-			}
-			i += 1;
-		} else {
-			i += 1;
-			if fmt.get(i) == Some(&b'(') {
-				i = watch3ary(ex, out, e, fmt, i + 1, prnt)?;
-				continue;
-			}
-			if !prnt {
-				i += 1;
-				continue;
-			}
-			let Some(&esc) = fmt.get(i) else {
-				out.push(b'%');
-				break;
-			};
-			i += 1;
-			match esc {
-				b'n' => out.extend_from_slice(&u.user),
-				b'a' => out.extend_from_slice(if e.on {
-					&b"logged on"[..]
-				} else {
-					b"logged off"
-				}),
-				b'l' => {
-					let line = u.line.as_slice();
-					out.extend_from_slice(line.strip_prefix(b"tty").unwrap_or(line));
-				},
-				b'm' => {
-					// Up to the first dot that does not start a number.
-					let h = u.host.as_slice();
-					let end = (0..h.len())
-						.find(|&k| h[k] == b'.' && !h.get(k + 1).is_some_and(u8::is_ascii_digit))
-						.unwrap_or(h.len());
-					out.extend_from_slice(&h[..end]);
-				},
-				b'M' => out.extend_from_slice(&u.host),
-				b'T' | b't' | b'@' | b'W' | b'w' | b'D' => {
-					let tf: Vec<u8> = match esc {
-						b'@' | b't' => b"%l:%M%p".to_vec(),
-						b'T' => b"%K:%M".to_vec(),
-						b'w' => b"%a %f".to_vec(),
-						b'W' => b"%m/%d/%y".to_vec(),
-						_ => {
-							if fmt.get(i) == Some(&b'{') {
-								// `%D{format}`, `\` quoting, at most 79 bytes.
-								let mut buf = Vec::new();
-								let mut k = i + 1;
-								let mut n = 79;
-								while n > 0 && fmt.get(k).is_some_and(|&c| c != b'}') {
-									n -= 1;
-									if fmt[k] == b'\\' && k + 1 < fmt.len() {
-										k += 1;
-									}
-									buf.push(fmt[k]);
-									k += 1;
-								}
-								if fmt.get(k) == Some(&b'}') {
-									i = k + 1;
-									buf
-								} else {
-									b"%y-%m-%d".to_vec()
-								}
-							} else {
-								b"%y-%m-%d".to_vec()
-							}
-						},
-					};
-					let when = if e.on { u.time } else { e.now };
-					let buf = ztrftime(ex, &tf, when)?;
-					out.extend_from_slice(buf.strip_prefix(b" ").unwrap_or(&buf[..]));
-				},
-				b'%' => out.push(b'%'),
-				b'F' | b'K' => {
-					let fg = esc == b'F';
-					if fmt.get(i) == Some(&b'{') {
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match fmt.get(i) {
+				Some(&c) => {
+					if c == b'\\' {
 						i += 1;
-						let mut s: &[u8] = &fmt[i..];
-						let atr = match_colour(Some(&mut s), fg, 0, e.term, None);
-						i = fmt.len() - s.len();
-						if fmt.get(i) == Some(&b'}') {
+						if let Some(&n) = fmt.get(i) {
+							if prnt {
+								out.push(n);
+							}
 							i += 1;
+						} else if fini.is_some() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(i))));
+						} else {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
-						let none = if fg { TXTNOFGCOLOUR } else { TXTNOBGCOLOUR };
-						if atr & (TXT_ERROR | none) == 0
-							&& let Some(seq) = colour_sequence(e.term, &seqs, atr, fg)
-						{
-							out.extend_from_slice(&seq);
+					} else if Some(c) == fini {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(i + 1))));
+					} else if c != b'%' {
+						if prnt {
+							out.push(c);
 						}
-					}
-				},
-				b'f' | b'k' => {
-					let (atr, fg) = if esc == b'f' {
-						(TXTNOFGCOLOUR, true)
+						i += 1;
 					} else {
-						(TXTNOBGCOLOUR, false)
-					};
-					if let Some(seq) = colour_sequence(e.term, &seqs, atr, fg) {
-						out.extend_from_slice(&seq);
+						i += 1;
+						if fmt.get(i) == Some(&b'(') {
+							i = watch3ary(ex, out, e, fmt, i + 1, prnt)?;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						if !prnt {
+							i += 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let Some(&esc) = fmt.get(i) else {
+							out.push(b'%');
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						};
+						i += 1;
+						match esc {
+							b'n' => out.extend_from_slice(&u.user),
+							b'a' => out.extend_from_slice(if e.on {
+								&b"logged on"[..]
+							} else {
+								b"logged off"
+							}),
+							b'l' => {
+								let line = u.line.as_slice();
+								out.extend_from_slice(line.strip_prefix(b"tty").unwrap_or(line));
+							},
+							b'm' => {
+								// Up to the first dot that does not start a number.
+								let h = u.host.as_slice();
+								let end = (0..h.len())
+									.find(|&k| h[k] == b'.' && !h.get(k + 1).is_some_and(u8::is_ascii_digit))
+									.unwrap_or(h.len());
+								out.extend_from_slice(&h[..end]);
+							},
+							b'M' => out.extend_from_slice(&u.host),
+							b'T' | b't' | b'@' | b'W' | b'w' | b'D' => {
+								let tf: Vec<u8> = match esc {
+									b'@' | b't' => b"%l:%M%p".to_vec(),
+									b'T' => b"%K:%M".to_vec(),
+									b'w' => b"%a %f".to_vec(),
+									b'W' => b"%m/%d/%y".to_vec(),
+									_ => {
+										if fmt.get(i) == Some(&b'{') {
+											// `%D{format}`, `\` quoting, at most 79 bytes.
+											let mut buf = Vec::new();
+											let mut k = i + 1;
+											let mut n = 79;
+											omp_continuum::unfold(|| {
+												if !(n > 0 && fmt.get(k).is_some_and(|&c| c != b'}')) {
+													return Some(());
+												}
+												n -= 1;
+												if fmt[k] == b'\\' && k + 1 < fmt.len() {
+													k += 1;
+												}
+												buf.push(fmt[k]);
+												k += 1;
+												None
+											});
+											if fmt.get(k) == Some(&b'}') {
+												i = k + 1;
+												buf
+											} else {
+												b"%y-%m-%d".to_vec()
+											}
+										} else {
+											b"%y-%m-%d".to_vec()
+										}
+									},
+								};
+								let when = if e.on { u.time } else { e.now };
+								let buf = ztrftime(ex, &tf, when)?;
+								out.extend_from_slice(buf.strip_prefix(b" ").unwrap_or(&buf[..]));
+							},
+							b'%' => out.push(b'%'),
+							b'F' | b'K' => {
+								let fg = esc == b'F';
+								if fmt.get(i) == Some(&b'{') {
+									i += 1;
+									let mut s: &[u8] = &fmt[i..];
+									let atr = match_colour(Some(&mut s), fg, 0, e.term, None);
+									i = fmt.len() - s.len();
+									if fmt.get(i) == Some(&b'}') {
+										i += 1;
+									}
+									let none = if fg { TXTNOFGCOLOUR } else { TXTNOBGCOLOUR };
+									if atr & (TXT_ERROR | none) == 0
+										&& let Some(seq) = colour_sequence(e.term, &seqs, atr, fg)
+									{
+										out.extend_from_slice(&seq);
+									}
+								}
+							},
+							b'f' | b'k' => {
+								let (atr, fg) = if esc == b'f' {
+									(TXTNOFGCOLOUR, true)
+								} else {
+									(TXTNOBGCOLOUR, false)
+								};
+								if let Some(seq) = colour_sequence(e.term, &seqs, atr, fg) {
+									out.extend_from_slice(&seq);
+								}
+							},
+							b'S' => out.extend_from_slice(&tsetcap(e.term, Cap::StandoutBeg, false)),
+							b's' => out.extend_from_slice(&tsetcap(e.term, Cap::StandoutEnd, false)),
+							b'B' => out.extend_from_slice(&tsetcap(e.term, Cap::BoldBeg, false)),
+							b'b' => out.extend_from_slice(&tsetcap(e.term, Cap::AllAttrsOff, false)),
+							b'U' => out.extend_from_slice(&tsetcap(e.term, Cap::UnderlineBeg, false)),
+							b'u' => out.extend_from_slice(&tsetcap(e.term, Cap::UnderlineEnd, false)),
+							other => {
+								out.push(b'%');
+								out.push(other);
+							},
+						}
 					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				b'S' => out.extend_from_slice(&tsetcap(e.term, Cap::StandoutBeg, false)),
-				b's' => out.extend_from_slice(&tsetcap(e.term, Cap::StandoutEnd, false)),
-				b'B' => out.extend_from_slice(&tsetcap(e.term, Cap::BoldBeg, false)),
-				b'b' => out.extend_from_slice(&tsetcap(e.term, Cap::AllAttrsOff, false)),
-				b'U' => out.extend_from_slice(&tsetcap(e.term, Cap::UnderlineBeg, false)),
-				b'u' => out.extend_from_slice(&tsetcap(e.term, Cap::UnderlineEnd, false)),
-				other => {
-					out.push(b'%');
-					out.push(other);
-				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			}
-		}
+		})? {
+		return value;
 	}
 	if prnt {
 		out.push(b'\n');

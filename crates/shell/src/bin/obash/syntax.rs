@@ -30,28 +30,35 @@ pub enum Dialect {
 pub fn print(src: &[u8], argv0: &[u8], origin_is_command: bool) -> u8 {
 	let mut out = io::stdout().lock();
 	let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
-	while let Some(res) = parser.next_command() {
-		match res {
-			Ok(cc) => {
-				if !cc.warnings.is_empty() {
-					let mut w = Vec::new();
-					warning_lines(&mut w, argv0, &cc.warnings);
-					let _ = out.flush();
-					let _ = io::stderr().write_all(&w);
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match parser.next_command() {
+			Some(res) => {
+				match res {
+					Ok(cc) => {
+						if !cc.warnings.is_empty() {
+							let mut w = Vec::new();
+							warning_lines(&mut w, argv0, &cc.warnings);
+							let _ = out.flush();
+							let _ = io::stderr().write_all(&w);
+						}
+						let mut text = print_list(cc.list(), PrintStyle::DeclareF);
+						text.push(b'\n');
+						if out.write_all(&text).is_err() {
+							return Some(std::ops::ControlFlow::Break(1));
+						}
+						parser.recycle(cc.tree);
+					},
+					Err(e) => {
+						let _ = out.flush();
+						let _ = io::stderr().write_all(&error_text(src, argv0, origin_is_command, &e));
+						return Some(std::ops::ControlFlow::Break(2));
+					},
 				}
-				let mut text = print_list(cc.list(), PrintStyle::DeclareF);
-				text.push(b'\n');
-				if out.write_all(&text).is_err() {
-					return 1;
-				}
-				parser.recycle(cc.tree);
+				None
 			},
-			Err(e) => {
-				let _ = out.flush();
-				let _ = io::stderr().write_all(&error_text(src, argv0, origin_is_command, &e));
-				return 2;
-			},
-		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	if out.flush().is_err() {
 		return 1;
@@ -63,17 +70,24 @@ pub fn print(src: &[u8], argv0: &[u8], origin_is_command: bool) -> u8 {
 pub fn json(src: &[u8], dialect: Dialect) -> u8 {
 	let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
 	let mut commands = Vec::new();
-	while let Some(res) = parser.next_command() {
-		match res {
-			Ok(mut cc) => {
-				cc.tree.shrink_to_fit();
-				commands.push(cc);
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match parser.next_command() {
+			Some(res) => {
+				match res {
+					Ok(mut cc) => {
+						cc.tree.shrink_to_fit();
+						commands.push(cc);
+					},
+					Err(e) => {
+						let _ = io::stderr().write_all(&error_text(src, b"obash", false, &e));
+						return Some(std::ops::ControlFlow::Break(2));
+					},
+				}
+				None
 			},
-			Err(e) => {
-				let _ = io::stderr().write_all(&error_text(src, b"obash", false, &e));
-				return 2;
-			},
-		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	// The parser's token buffers grew with the largest command; free them
 	// before the export builds its own.
@@ -110,40 +124,50 @@ pub fn parse_corpus(path: &Path) -> u8 {
 	let mut bytes: u64 = 0;
 	let mut rejected: u64 = 0;
 	let mut parse_ns: u128 = 0;
-	for (n, line) in io::BufReader::new(file).lines().enumerate() {
-		let line = match line {
-			Ok(l) => l,
-			Err(e) => {
-				eprintln!("obash: {}: {e}", path.display());
-				return 2;
-			},
-		};
-		if line.trim().is_empty() {
-			continue;
-		}
-		let unit: String = match serde_json::from_str(&line) {
-			Ok(s) => s,
-			Err(e) => {
-				eprintln!("obash: {}:{}: {e}", path.display(), n + 1);
-				return 2;
-			},
-		};
-		let src = unit.as_bytes();
-		let start = Instant::now();
-		let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
-		let mut ok = true;
-		while let Some(res) = parser.next_command() {
-			match res {
-				Ok(cc) => parser.recycle(cc.tree),
-				Err(_) => ok = false,
+	if let std::ops::ControlFlow::Break(value) = io::BufReader::new(file)
+		.lines()
+		.enumerate()
+		.try_for_each(|(n, line)| {
+			let line = match line {
+				Ok(l) => l,
+				Err(e) => {
+					eprintln!("obash: {}: {e}", path.display());
+					return std::ops::ControlFlow::Break(2);
+				},
+			};
+			if line.trim().is_empty() {
+				return std::ops::ControlFlow::Continue(());
 			}
-		}
-		parse_ns += start.elapsed().as_nanos();
-		units += 1;
-		bytes += src.len() as u64;
-		if !ok {
-			rejected += 1;
-		}
+			let unit: String = match serde_json::from_str(&line) {
+				Ok(s) => s,
+				Err(e) => {
+					eprintln!("obash: {}:{}: {e}", path.display(), n + 1);
+					return std::ops::ControlFlow::Break(2);
+				},
+			};
+			let src = unit.as_bytes();
+			let start = Instant::now();
+			let mut parser = Parser::new(src, Features::NONE, NO_ALIASES);
+			let mut ok = true;
+			omp_continuum::unfold(|| match parser.next_command() {
+				Some(res) => {
+					match res {
+						Ok(cc) => parser.recycle(cc.tree),
+						Err(_) => ok = false,
+					}
+					None
+				},
+				_ => Some(()),
+			});
+			parse_ns += start.elapsed().as_nanos();
+			units += 1;
+			bytes += src.len() as u64;
+			if !ok {
+				rejected += 1;
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	println!(
 		"{{\"units\":{units},\"bytes\":{bytes},\"rejected\":{rejected},\"parse_ns\":{parse_ns}}}"

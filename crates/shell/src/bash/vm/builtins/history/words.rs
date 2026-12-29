@@ -18,26 +18,32 @@ use super::model::inblank;
 pub fn blank_words(s: &[u8]) -> Vec<u32> {
 	let mut words = Vec::new();
 	let mut i = 0;
-	loop {
-		loop {
+	omp_continuum::unfold(|| {
+		omp_continuum::unfold(|| {
 			if i < s.len() && inblank(s[i]) {
 				i += 1;
 			} else if s.get(i) == Some(&b'\\') && s.get(i + 1) == Some(&b'\n') {
 				i += 2;
 			} else {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		if i >= s.len() {
-			break;
+			return Some(());
 		}
 		let start = i;
-		while i < s.len() && !inblank(s[i]) {
+		omp_continuum::unfold(|| {
+			if i >= s.len() || inblank(s[i]) {
+				return Some(());
+			}
 			i += 1;
-		}
+			None
+		});
 		words.push(start as u32);
 		words.push(i as u32);
-	}
+		None
+	});
 	words
 }
 
@@ -58,23 +64,30 @@ pub fn lex_words(s: &[u8], comments: bool) -> Vec<u32> {
 	let mut words = Vec::new();
 	let mut i = 0;
 	let n = s.len();
-	while i < n {
+	omp_continuum::unfold(|| {
+		if i >= n {
+			return Some(());
+		}
 		// Blanks, and backslash-newlines between tokens.
 		if iblank(s[i]) {
 			i += 1;
-			continue;
+			return None;
 		}
 		if s[i] == b'\\' && s.get(i + 1) == Some(&b'\n') {
 			i += 2;
-			continue;
+			return None;
 		}
 		let start = i;
 		let c = s[i];
 		if c == b'#' && comments {
-			while i < n && s[i] != b'\n' {
+			omp_continuum::unfold(|| {
+				if !(i < n && s[i] != b'\n') {
+					return Some(());
+				}
 				i += 1;
-			}
-			continue;
+				None
+			});
+			return None;
 		}
 		let end = match c {
 			b'\n' => i + 1,
@@ -103,7 +116,8 @@ pub fn lex_words(s: &[u8], comments: bool) -> Vec<u32> {
 			words.push(end as u32);
 		}
 		i = end;
-	}
+		None
+	});
 	words
 }
 
@@ -143,7 +157,10 @@ fn redir_tail(s: &[u8], j: usize) -> usize {
 /// `close`: past the matching close, quotes skipped.
 fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
 	let mut depth = 1;
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = s[i];
 		match c {
 			b'\\' => i += 1,
@@ -154,12 +171,15 @@ fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
 			_ if c == close => {
 				depth -= 1;
 				if depth == 0 {
-					return i + 1;
+					return Some(std::ops::ControlFlow::Break(i + 1));
 				}
 			},
 			_ => {},
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	s.len()
 }
@@ -167,18 +187,25 @@ fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
 /// The position of the closing `q` at or after `i` (the end of input when
 /// there is none); a backquoted string honours backslashes.
 fn quote_end(s: &[u8], mut i: usize, q: u8) -> usize {
-	while i < s.len() && s[i] != q {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && s[i] != q) {
+			return Some(());
+		}
 		if q == b'`' && s[i] == b'\\' {
 			i += 1;
 		}
 		i += 1;
-	}
+		None
+	});
 	i.min(s.len())
 }
 
 /// The position of the closing `"` at or after `i`.
 fn dquote_end(s: &[u8], mut i: usize) -> usize {
-	while i < s.len() && s[i] != b'"' {
+	omp_continuum::unfold(|| {
+		if !(i < s.len() && s[i] != b'"') {
+			return Some(());
+		}
 		match s[i] {
 			b'\\' => i += 1,
 			b'$' if s.get(i + 1) == Some(&b'(') => i = balanced(s, i + 2, b'(', b')') - 1,
@@ -187,7 +214,8 @@ fn dquote_end(s: &[u8], mut i: usize) -> usize {
 			_ => {},
 		}
 		i += 1;
-	}
+		None
+	});
 	i.min(s.len())
 }
 
@@ -195,22 +223,29 @@ fn dquote_end(s: &[u8], mut i: usize) -> usize {
 fn word_end(s: &[u8], mut i: usize) -> usize {
 	let n = s.len();
 	let start = i;
-	while i < n {
+	omp_continuum::unfold(|| {
+		if i >= n {
+			return Some(());
+		}
 		let c = s[i];
 		match c {
 			b'\\' => {
 				i += 2;
-				continue;
+				return None;
 			},
 			b'\'' => {
 				let dollar = i > 0 && s[i - 1] == b'$';
 				i += 1;
-				while i < n && s[i] != b'\'' {
+				omp_continuum::unfold(|| {
+					if !(i < n && s[i] != b'\'') {
+						return Some(());
+					}
 					if dollar && s[i] == b'\\' {
 						i += 1;
 					}
 					i += 1;
-				}
+					None
+				});
 			},
 			b'"' => i = dquote_end(s, i + 1),
 			b'`' => i = quote_end(s, i + 1, b'`'),
@@ -221,21 +256,22 @@ fn word_end(s: &[u8], mut i: usize) -> usize {
 					_ => (b'[', b']'),
 				};
 				i = balanced(s, i + 2, open, close);
-				continue;
+				return None;
 			},
 			b'<' | b'>' | b'=' if s.get(i + 1) == Some(&b'(') && (i == start || c == b'=') => {
 				i = balanced(s, i + 2, b'(', b')');
-				continue;
+				return None;
 			},
 			b'(' => {
 				i = balanced(s, i + 1, b'(', b')');
-				continue;
+				return None;
 			},
-			_ if ends_word(c) => break,
+			_ if ends_word(c) => return Some(()),
 			_ => {},
 		}
 		i += 1;
-	}
+		None
+	});
 	i.min(n)
 }
 

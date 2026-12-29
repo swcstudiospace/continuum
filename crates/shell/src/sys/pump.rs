@@ -200,13 +200,18 @@ impl Chunk {
 		dst: &mut impl PollIo,
 		mut writes: usize,
 	) -> Poll<()> {
-		for _ in 0..BURST {
+		let burst = (0..BURST).try_for_each(|_| -> std::ops::ControlFlow<Poll<()>> {
 			if self.start == self.end {
 				if self.eof {
-					let _ = std::task::ready!(dst.poll_flush(cx));
-					return Poll::Ready(());
+					if dst.poll_flush(cx).is_pending() {
+						return std::ops::ControlFlow::Break(Poll::Pending);
+					}
+					return std::ops::ControlFlow::Break(Poll::Ready(()));
 				}
-				match std::task::ready!(src.poll_read(cx, &mut self.buf)) {
+				let Poll::Ready(read) = src.poll_read(cx, &mut self.buf) else {
+					return std::ops::ControlFlow::Break(Poll::Pending);
+				};
+				match read {
 					Ok(0) => self.eof = true,
 					Ok(n) => {
 						self.start = 0;
@@ -215,20 +220,27 @@ impl Chunk {
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 					Err(_) => self.eof = true,
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
-			match std::task::ready!(dst.poll_write(cx, &self.buf[self.start..self.end])) {
+			let Poll::Ready(written) = dst.poll_write(cx, &self.buf[self.start..self.end]) else {
+				return std::ops::ControlFlow::Break(Poll::Pending);
+			};
+			match written {
 				Ok(n) if n > 0 => {
 					self.start += n;
 					writes -= 1;
 					if writes == 0 {
-						return Poll::Pending;
+						return std::ops::ControlFlow::Break(Poll::Pending);
 					}
 				},
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 				// The reader is gone (EPIPE) or the object failed.
-				_ => return Poll::Ready(()),
+				_ => return std::ops::ControlFlow::Break(Poll::Ready(())),
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break(poll) = burst {
+			return poll;
 		}
 		// A burst moved: let the engine run, then go on.
 		cx.waker().wake_by_ref();
@@ -435,9 +447,9 @@ impl Pumps {
 				.tasks
 				.retain_mut(|t| t.poll(cx, cancelled).is_pending());
 		}
-		for feed in &self.feeds {
+		IntoIterator::into_iter(&self.feeds).for_each(|feed| {
 			feed.poll(cx);
-		}
+		});
 		orphan::poll(cx);
 	}
 }
@@ -558,9 +570,9 @@ impl Wake for Wakers {
 	}
 
 	fn wake_by_ref(self: &Arc<Self>) {
-		for w in self.take() {
+		IntoIterator::into_iter(self.take()).for_each(|w| {
 			w.wake();
-		}
+		});
 	}
 }
 
@@ -621,12 +633,18 @@ impl FeedState {
 		if self.over {
 			return;
 		}
-		while self.channel.owes() && !self.channel.behind() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !self.channel.owes() || self.channel.behind() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.poll_recall(waker).is_ready() {
 				// The shell asked for it, so it goes first; this was woken to
 				// write what it leaves.
-				return;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
+			None
+		}) {
+			return value;
 		}
 		let Self { pipe, channel, chunk, filled, .. } = self;
 		if let Some(p) = pipe {
@@ -710,13 +728,19 @@ impl ReadAhead for Bridge {
 		// Behind a child, the shell's turn comes with more input or its end. An
 		// object that can seek has those at hand, unless its storage hangs.
 		let start = Instant::now();
-		while st.poll_recall(&self.waker).is_pending() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(st.poll_recall(&self.waker).is_pending()) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if start.elapsed() > SEEK_LIMIT {
-				return Err(io::ErrorKind::TimedOut.into());
+				return Some(std::ops::ControlFlow::Break(Err(io::ErrorKind::TimedOut.into())));
 			}
 			if st.channel.behind() {
 				st.pump(&self.fd, &self.waker);
 			}
+			None
+		}) {
+			return value;
 		}
 		// The offset the shell and the children share.
 		let at = held.saturating_sub(st.chunk.pending().len() as u64);

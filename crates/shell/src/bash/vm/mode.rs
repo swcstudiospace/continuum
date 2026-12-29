@@ -42,18 +42,21 @@ pub fn report_lossy(
 	let bit = kind.bit();
 	let count = state::scope_count(&k.root, vp);
 	let mut crossing = None;
-	for i in (0..count).rev() {
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..count).rev().try_for_each(|i| {
 		match state::scope_zsh(cx.store, vp, i) {
 			Ok(Some(z)) => {
 				crossing = Some((i, z));
-				break;
+				return std::ops::ControlFlow::Break(None);
 			},
 			Ok(None) => {},
 			Err(err) => {
 				k.fail(err);
-				return;
+				return std::ops::ControlFlow::Break(Some(()));
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	match crossing {
 		Some((i, mut z)) => {
@@ -97,11 +100,12 @@ pub fn install_zsh_emulation(
 	mode: ModeId,
 	full: bool,
 ) -> Result<(), StoreError> {
-	for opt in ZshOpt::iter() {
+	IntoIterator::into_iter(ZshOpt::iter()).try_for_each(|opt| -> Result<(), StoreError> {
 		if (full && !opt.special()) || opt.emulation_relevant() {
 			state::set_zsh_option(root, store, vp, opt, opt.default_in(mode))?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -109,11 +113,11 @@ pub fn install_zsh_emulation(
 /// of `cur`): for `emulate -l` and `emulate … -c`.
 pub fn emulated_options(cur: &ZshOpts, mode: ModeId, full: bool) -> ZshOpts {
 	let mut new = *cur;
-	for opt in ZshOpt::iter() {
+	IntoIterator::into_iter(ZshOpt::iter()).for_each(|opt| {
 		if (full && !opt.special()) || opt.emulation_relevant() {
 			new.set(opt, opt.default_in(mode));
 		}
-	}
+	});
 	new
 }
 
@@ -179,11 +183,14 @@ fn zsh_features(
 			& (Features::DOUBLE_BYTE.bits() | Features::GB18030.bits() | Features::SHIFT_JIS.bits()),
 	);
 	let mut f = charset | Features::ZSH;
-	for (opt, on, bit) in FEATURE_OPTS {
-		if state::zsh_option(root, store, vp, opt)? == on {
-			f = f | bit;
-		}
-	}
+	IntoIterator::into_iter(FEATURE_OPTS).try_for_each(
+		|(opt, on, bit)| -> Result<(), StoreError> {
+			if state::zsh_option(root, store, vp, opt)? == on {
+				f = f | bit;
+			}
+			Ok(())
+		},
+	)?;
 	// zsh `itype_end(…, IIDENT, …)`: `MULTIBYTE` in a UTF-8 locale without
 	// `POSIX_IDENTIFIERS` lets identifiers hold non-ASCII alphanumerics.
 	if state::zsh_option(root, store, vp, ZshOpt::Multibyte)?
@@ -235,20 +242,20 @@ pub fn sticky_features(
 	sticky: &Sticky,
 ) -> Result<Features, StoreError> {
 	let mut opts = emulated_options(&state::zsh_options(root, store, vp)?, sticky.mode, sticky.full);
-	for &opt in &sticky.on {
+	IntoIterator::into_iter(&sticky.on).for_each(|&opt| {
 		opts.set(opt, true);
-	}
-	for &opt in &sticky.off {
+	});
+	IntoIterator::into_iter(&sticky.off).for_each(|&opt| {
 		opts.set(opt, false);
-	}
+	});
 	let mut f = zsh_features(root, store, vp, Features::NONE)?;
-	for (opt, on, bit) in FEATURE_OPTS {
+	IntoIterator::into_iter(FEATURE_OPTS).for_each(|(opt, on, bit)| {
 		f = if opts.get(opt) == on {
 			f | bit
 		} else {
 			Features::from_bits(f.bits() & !bit.bits())
 		};
-	}
+	});
 	Ok(f)
 }
 
@@ -271,12 +278,14 @@ pub fn apply_sticky(
 	sticky: &Sticky,
 ) -> Result<(), StoreError> {
 	emulate(root, store, vp, sticky.mode, sticky.full)?;
-	for &opt in &sticky.on {
+	IntoIterator::into_iter(&sticky.on).try_for_each(|&opt| -> Result<(), StoreError> {
 		state::set_zsh_option(root, store, vp, opt, true)?;
-	}
-	for &opt in &sticky.off {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(&sticky.off).try_for_each(|&opt| -> Result<(), StoreError> {
 		state::set_zsh_option(root, store, vp, opt, false)?;
-	}
+		Ok(())
+	})?;
 	vp.set_sticky(Some(sticky.clone()));
 	Ok(())
 }
@@ -387,23 +396,28 @@ pub fn leave_call(
 		// zsh `doshfunc`: the caller's `xtrace` (`functions -t`/`-T`),
 		// `printexitvalue`, `localoptions`, `localloops` and
 		// `warnnestedvar` (`functions -W`) always come back.
-		for opt in [
+		IntoIterator::into_iter([
 			ZshOpt::Xtrace,
 			ZshOpt::Printexitvalue,
 			ZshOpt::Localoptions,
 			ZshOpt::Localloops,
 			ZshOpt::Warnnestedvar,
-		] {
+		])
+		.try_for_each(|opt| -> Result<(), StoreError> {
 			if state::zsh_option(root, store, vp, opt)? != saved.opts.get(opt) {
 				state::set_zsh_option(root, store, vp, opt, saved.opts.get(opt))?;
 			}
-		}
+			Ok(())
+		})?;
 	}
 	if local_options {
 		let mut want = saved.opts;
-		for opt in [ZshOpt::Privileged, ZshOpt::Restricted] {
-			want.set(opt, state::zsh_option(root, store, vp, opt)?);
-		}
+		IntoIterator::into_iter([ZshOpt::Privileged, ZshOpt::Restricted]).try_for_each(
+			|opt| -> Result<(), StoreError> {
+				want.set(opt, state::zsh_option(root, store, vp, opt)?);
+				Ok(())
+			},
+		)?;
 		state::set_zsh_options(root, store, vp, &want)?;
 		set_mode(root, store, vp, saved.mode);
 		return Ok(());
@@ -475,24 +489,30 @@ pub fn init_zsh_options(
 	start: &ZshStart<'_>,
 ) -> Result<(), StoreError> {
 	install_zsh_emulation(root, store, vp, start.mode, true)?;
-	for (opt, on) in [
+	IntoIterator::into_iter([
 		(ZshOpt::Login, start.login),
 		(ZshOpt::Interactive, start.interactive),
 		(ZshOpt::Shinstdin, start.stdin),
 		(ZshOpt::Singlecommand, false),
 		(ZshOpt::Zle, false),
-	] {
+	])
+	.try_for_each(|(opt, on)| -> Result<(), StoreError> {
 		state::set_zsh_option(root, store, vp, opt, on)?;
-	}
-	for &(opt, on) in start.options {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(start.options).try_for_each(|&(opt, on)| -> Result<(), StoreError> {
 		state::set_zsh_option(root, store, vp, opt, on)?;
-	}
-	for opt in [ZshOpt::Monitor, ZshOpt::Hashdirs] {
-		if !start.options.iter().any(|(o, _)| *o == opt) {
-			let on = state::zsh_option(root, store, vp, ZshOpt::Interactive)?;
-			state::set_zsh_option(root, store, vp, opt, on)?;
-		}
-	}
+		Ok(())
+	})?;
+	IntoIterator::into_iter([ZshOpt::Monitor, ZshOpt::Hashdirs]).try_for_each(
+		|opt| -> Result<(), StoreError> {
+			if !start.options.iter().any(|(o, _)| *o == opt) {
+				let on = state::zsh_option(root, store, vp, ZshOpt::Interactive)?;
+				state::set_zsh_option(root, store, vp, opt, on)?;
+			}
+			Ok(())
+		},
+	)?;
 	set_mode(root, store, vp, start.mode);
 	Ok(())
 }

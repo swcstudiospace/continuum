@@ -62,15 +62,13 @@ pub fn logical(cwd: &[u8], dir: &[u8]) -> BString {
 		Some(len) => path.split_at(len),
 		None => (&b"/"[..], path),
 	};
-	for part in path.split(|&c| c == b'/') {
-		match part {
-			b"" | b"." => {},
-			b".." => {
-				parts.pop();
-			},
-			p => parts.push(p),
-		}
-	}
+	path.split(|&c| c == b'/').for_each(|part| match part {
+		b"" | b"." => {},
+		b".." => {
+			parts.pop();
+		},
+		p => parts.push(p),
+	});
 	let mut out = BString::from(root);
 	out.extend_from_slice(&bstr::join(b"/", parts));
 	out
@@ -123,19 +121,19 @@ pub fn cd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		!target.starts_with(b"/") && !target.starts_with(b".") && url_root_len(&target).is_none();
 	if relative && let Some(cdpath) = ctx.scalar(b"CDPATH")? {
 		let sep = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-		for dir in cdpath.split(|&c| c == sep) {
+		cdpath.split(|&c| c == sep).for_each(|dir| {
 			if dir.is_empty() {
-				continue;
+				return;
 			}
 			let mut p = BString::from(dir);
 			p.push(b'/');
 			p.extend_from_slice(&target);
 			candidates.push((resolve(&p), true));
-		}
+		});
 	}
 	candidates.push((resolve(&target), print));
 	let mut last_err = None;
-	for (dir, show) in candidates {
+	let changed = omp_continuum::try_each(candidates, |(dir, show)| -> Result<_, Need> {
 		match ctx.probe(Probe::Chdir { path: dir.clone() })? {
 			ProbeResult::Bytes(Ok(_)) => {
 				// `cd -P` takes the directory's real name; `-e` fails when
@@ -156,19 +154,22 @@ pub fn cd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				// bash's `bindpwd`: OLDPWD, then PWD; a readonly one is
 				// reported and fails the command, the directory changes.
 				let old = ctx.scalar(b"PWD")?.unwrap_or_else(|| cwd.clone());
-				for (name, value, default) in
-					[(&b"OLDPWD"[..], old, Attrs::NONE), (&b"PWD"[..], dir.clone(), Attrs::EXPORT)]
-				{
-					// A declared-but-unset `readonly OLDPWD` counts too.
-					let attrs = state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
-						.map_or(default, |v| v.attrs.without(Attrs::INVISIBLE));
-					if attrs.contains(Attrs::READONLY) {
-						ctx.diag(Diag::Readonly { name: name.into() });
-						status = 1;
-					} else {
-						ctx.set_var(name, Some(Var::scalar(value, attrs)), Level::Dynamic);
-					}
-				}
+				let binds =
+					[(&b"OLDPWD"[..], old, Attrs::NONE), (&b"PWD"[..], dir.clone(), Attrs::EXPORT)];
+				binds
+					.into_iter()
+					.try_for_each(|(name, value, default)| -> Result<(), Need> {
+						// A declared-but-unset `readonly OLDPWD` counts too.
+						let attrs = state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
+							.map_or(default, |v| v.attrs.without(Attrs::INVISIBLE));
+						if attrs.contains(Attrs::READONLY) {
+							ctx.diag(Diag::Readonly { name: name.into() });
+							status = 1;
+						} else {
+							ctx.set_var(name, Some(Var::scalar(value, attrs)), Level::Dynamic);
+						}
+						Ok(())
+					})?;
 				if ctx.vp.image.is_none() {
 					ctx.k.root.set_misc(ctx.cx.store, MiscKey::Cwd, dir.clone());
 				}
@@ -178,11 +179,15 @@ pub fn cd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					line.push(b'\n');
 					ctx.out(&line);
 				}
-				return done(status);
+				return done(status).map(std::ops::ControlFlow::Break);
 			},
 			ProbeResult::Bytes(Err(msg)) => last_err = Some(msg),
 			_ => {},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let std::ops::ControlFlow::Break(outcome) = changed {
+		return Ok(outcome);
 	}
 	let msg = last_err.unwrap_or_default();
 	// bash prints the directory through `printable_filename`.
@@ -233,11 +238,11 @@ pub fn umask(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		let perm = |shift: u32| {
 			let bits = ((!mask) >> shift) & 7;
 			let mut s = String::new();
-			for (b, c) in [(4, 'r'), (2, 'w'), (1, 'x')] {
+			IntoIterator::into_iter([(4, 'r'), (2, 'w'), (1, 'x')]).for_each(|(b, c)| {
 				if bits & b != 0 {
 					s.push(c);
 				}
-			}
+			});
 			s
 		};
 		format!("u={},g={},o={}\n", perm(6), perm(3), perm(0))
@@ -294,43 +299,55 @@ fn symbolic_mode(mode: &[u8], initial: u32) -> Result<u32, String> {
 	};
 	let mut bits = initial;
 	let mut at = 0;
-	loop {
+	omp_continuum::unfold(|| {
 		let mut who = 0;
-		while let Some(&c) = mode.get(at) {
-			who |= match c {
-				b'u' => 0o700,
-				b'g' => 0o070,
-				b'o' => 0o007,
-				b'a' => ALL,
-				_ => break,
-			};
-			at += 1;
-		}
+		omp_continuum::unfold(|| match mode.get(at) {
+			Some(&c) => {
+				who |= match c {
+					b'u' => 0o700,
+					b'g' => 0o070,
+					b'o' => 0o007,
+					b'a' => ALL,
+					_ => return Some(()),
+				};
+				at += 1;
+				None
+			},
+			_ => Some(()),
+		});
 		if who == 0 {
 			who = ALL;
 		}
-		loop {
+		// `Some(None)` ends the clause at its `,`.
+		omp_continuum::unfold(|| {
 			let op = mode.get(at).copied().unwrap_or(0);
 			at += 1;
 			if !matches!(op, b'+' | b'-' | b'=') {
-				return Err(format!("`{}': invalid symbolic mode operator", char::from(op)));
+				return Some(Some(Err(format!(
+					"`{}': invalid symbolic mode operator",
+					char::from(op)
+				))));
 			}
 			let mut perm = 0;
-			while let Some(&c) = mode.get(at) {
-				match c {
-					b'u' => perm = copy(6),
-					b'g' => perm = copy(3),
-					b'o' => perm = copy(0),
-					b'r' => perm |= 0o444,
-					b'w' => perm |= 0o222,
-					b'X' if initial & 0o111 == 0 => {},
-					b'x' | b'X' => perm |= 0o111,
-					// Set-id and sticky bits have no place in a umask.
-					b's' | b't' => {},
-					_ => break,
-				}
-				at += 1;
-			}
+			omp_continuum::unfold(|| match mode.get(at) {
+				Some(&c) => {
+					match c {
+						b'u' => perm = copy(6),
+						b'g' => perm = copy(3),
+						b'o' => perm = copy(0),
+						b'r' => perm |= 0o444,
+						b'w' => perm |= 0o222,
+						b'X' if initial & 0o111 == 0 => {},
+						b'x' | b'X' => perm |= 0o111,
+						// Set-id and sticky bits have no place in a umask.
+						b's' | b't' => {},
+						_ => return Some(()),
+					}
+					at += 1;
+					None
+				},
+				_ => Some(()),
+			});
 			perm &= who;
 			match op {
 				b'+' => bits |= perm,
@@ -338,18 +355,22 @@ fn symbolic_mode(mode: &[u8], initial: u32) -> Result<u32, String> {
 				_ => bits = (bits & !who) | perm,
 			}
 			match mode.get(at) {
-				None => return Ok(bits),
+				None => return Some(Some(Ok(bits))),
 				Some(b',') => {
 					at += 1;
-					break;
+					return Some(None);
 				},
 				Some(b'+' | b'-' | b'=') => {},
 				Some(&c) => {
-					return Err(format!("`{}': invalid symbolic mode character", char::from(c)));
+					return Some(Some(Err(format!(
+						"`{}': invalid symbolic mode character",
+						char::from(c)
+					))));
 				},
 			}
-		}
-	}
+			None
+		})
+	})
 }
 
 #[cfg(test)]

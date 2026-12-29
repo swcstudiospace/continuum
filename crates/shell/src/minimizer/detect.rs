@@ -64,14 +64,18 @@ pub fn detect_tokens(tokens: &[String]) -> Option<CommandIdentity> {
 fn strip_launch_prefix(tokens: &[String]) -> Option<&[String]> {
 	let mut index = 0;
 
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let before = index;
-		while tokens
-			.get(index)
-			.is_some_and(|token| is_env_assignment(token))
-		{
+		omp_continuum::unfold(|| {
+			if !(tokens
+				.get(index)
+				.is_some_and(|token| is_env_assignment(token)))
+			{
+				return Some(());
+			}
 			index += 1;
-		}
+			None
+		});
 
 		let token = tokens.get(index)?;
 
@@ -98,9 +102,10 @@ fn strip_launch_prefix(tokens: &[String]) -> Option<&[String]> {
 		}
 
 		if index == before {
-			break;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 
 	Some(&tokens[index..])
 }
@@ -146,79 +151,171 @@ fn normalize_program(name: &str) -> Option<String> {
 }
 
 fn skip_env_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	while let Some(token) = tokens.get(index) {
-		match token.as_str() {
-			"--" => return Some(index + 1),
-			"-S" | "--split-string" => return None,
-			"-i" | "-" | "--ignore-environment" => index += 1,
-			"-u" | "--unset" | "-C" | "--chdir" => index = skip_option_value(tokens, index)?,
-			_ if token.starts_with("--unset=") || token.starts_with("--chdir=") => index += 1,
-			_ if is_env_assignment(token) => index += 1,
-			_ => break,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match tokens.get(index) {
+				Some(token) => {
+					match token.as_str() {
+						"--" => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								Some(index + 1),
+							)));
+						},
+						"-S" | "--split-string" => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+						"-i" | "-" | "--ignore-environment" => index += 1,
+						"-u" | "--unset" | "-C" | "--chdir" => index = skip_option_value(tokens, index)?,
+						_ if token.starts_with("--unset=") || token.starts_with("--chdir=") => index += 1,
+						_ if is_env_assignment(token) => index += 1,
+						_ => {
+							return Some(std::ops::ControlFlow::Break(
+								std::ops::ControlFlow::Continue(()),
+							));
+						},
+					}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Some(index)
 }
 
 fn skip_sudo_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	while let Some(token) = tokens.get(index) {
-		match token.as_str() {
-			"--" => return Some(index + 1),
-			"-E" | "-H" | "-n" | "-S" | "-k" | "-K" | "-b" => index += 1,
-			"-u" | "--user" | "-g" | "--group" | "-h" | "--host" | "-p" | "--prompt" | "-C"
-			| "--close-from" | "-T" | "--command-timeout" => index = skip_option_value(tokens, index)?,
-			_ if token.starts_with("--user=")
-				|| token.starts_with("--group=")
-				|| token.starts_with("--host=")
-				|| token.starts_with("--prompt=")
-				|| token.starts_with("--close-from=")
-				|| token.starts_with("--command-timeout=") =>
-			{
-				index += 1;
-			},
-			_ if token.starts_with('-') => return None,
-			_ => break,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match tokens.get(index) {
+				Some(token) => {
+					match token.as_str() {
+						"--" => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								Some(index + 1),
+							)));
+						},
+						"-E" | "-H" | "-n" | "-S" | "-k" | "-K" | "-b" => index += 1,
+						"-u" | "--user" | "-g" | "--group" | "-h" | "--host" | "-p" | "--prompt"
+						| "-C" | "--close-from" | "-T" | "--command-timeout" => {
+							index = skip_option_value(tokens, index)?;
+						},
+						_ if token.starts_with("--user=")
+							|| token.starts_with("--group=")
+							|| token.starts_with("--host=")
+							|| token.starts_with("--prompt=")
+							|| token.starts_with("--close-from=")
+							|| token.starts_with("--command-timeout=") =>
+						{
+							index += 1;
+						},
+						_ if token.starts_with('-') => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+						_ => {
+							return Some(std::ops::ControlFlow::Break(
+								std::ops::ControlFlow::Continue(()),
+							));
+						},
+					}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Some(index)
 }
 
 fn skip_command_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	while let Some(token) = tokens.get(index) {
-		match token.as_str() {
-			"--" => return Some(index + 1),
-			"-p" => index += 1,
-			"-v" | "-V" => return None,
-			_ if token.starts_with('-') => return None,
-			_ => break,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.get(index) {
+		Some(token) => {
+			match token.as_str() {
+				"--" => return Some(std::ops::ControlFlow::Break(Some(index + 1))),
+				"-p" => index += 1,
+				"-v" | "-V" => return Some(std::ops::ControlFlow::Break(None)),
+				_ if token.starts_with('-') => return Some(std::ops::ControlFlow::Break(None)),
+				_ => return Some(std::ops::ControlFlow::Continue(())),
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Some(index)
 }
 
 fn skip_exec_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	while let Some(token) = tokens.get(index) {
-		match token.as_str() {
-			"--" => return Some(index + 1),
-			"-c" | "-l" => index += 1,
-			"-a" => index = skip_option_value(tokens, index)?,
-			_ if token.starts_with('-') => return None,
-			_ => break,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match tokens.get(index) {
+				Some(token) => {
+					match token.as_str() {
+						"--" => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								Some(index + 1),
+							)));
+						},
+						"-c" | "-l" => index += 1,
+						"-a" => index = skip_option_value(tokens, index)?,
+						_ if token.starts_with('-') => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+						_ => {
+							return Some(std::ops::ControlFlow::Break(
+								std::ops::ControlFlow::Continue(()),
+							));
+						},
+					}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Some(index)
 }
 
 fn skip_time_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	while let Some(token) = tokens.get(index) {
-		match token.as_str() {
-			"--" => return Some(index + 1),
-			"-p" | "--portability" | "-v" | "--verbose" => index += 1,
-			"-f" | "--format" | "-o" | "--output" => index = skip_option_value(tokens, index)?,
-			_ if token.starts_with("--format=") || token.starts_with("--output=") => index += 1,
-			_ if token.starts_with('-') => return None,
-			_ => break,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match tokens.get(index) {
+				Some(token) => {
+					match token.as_str() {
+						"--" => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								Some(index + 1),
+							)));
+						},
+						"-p" | "--portability" | "-v" | "--verbose" => index += 1,
+						"-f" | "--format" | "-o" | "--output" => {
+							index = skip_option_value(tokens, index)?;
+						},
+						_ if token.starts_with("--format=") || token.starts_with("--output=") => {
+							index += 1;
+						},
+						_ if token.starts_with('-') => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+						_ => {
+							return Some(std::ops::ControlFlow::Break(
+								std::ops::ControlFlow::Continue(()),
+							));
+						},
+					}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Some(index)
 }
@@ -249,37 +346,42 @@ fn skip_aws_global_options(args: &[String]) -> Option<usize> {
 	];
 
 	let mut index = 0;
-	while let Some(arg) = args.get(index) {
-		if arg == "--" {
-			return args.get(index + 1).map(|_| index + 1);
-		}
-		if BOOL_FLAGS.contains(&arg.as_str()) {
-			index += 1;
-			continue;
-		}
-		if arg == "--generate-cli-skeleton" {
-			index += 1;
-			if args
-				.get(index)
-				.is_some_and(|value| matches!(value.as_str(), "input" | "output" | "yaml-input"))
-			{
-				index += 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(index) {
+		Some(arg) => {
+			if arg == "--" {
+				return Some(std::ops::ControlFlow::Break(args.get(index + 1).map(|_| index + 1)));
 			}
-			continue;
-		}
-		if arg.starts_with("--generate-cli-skeleton=") {
-			index += 1;
-			continue;
-		}
-		if option_consumes_value(arg, VALUE_FLAGS) {
-			index = if option_has_inline_value(arg, VALUE_FLAGS) {
-				index + 1
-			} else {
-				index + 2
-			};
-			continue;
-		}
-		break;
+			if BOOL_FLAGS.contains(&arg.as_str()) {
+				index += 1;
+				return None;
+			}
+			if arg == "--generate-cli-skeleton" {
+				index += 1;
+				if args
+					.get(index)
+					.is_some_and(|value| matches!(value.as_str(), "input" | "output" | "yaml-input"))
+				{
+					index += 1;
+				}
+				return None;
+			}
+			if arg.starts_with("--generate-cli-skeleton=") {
+				index += 1;
+				return None;
+			}
+			if option_consumes_value(arg, VALUE_FLAGS) {
+				index = if option_has_inline_value(arg, VALUE_FLAGS) {
+					index + 1
+				} else {
+					index + 2
+				};
+				return None;
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if index > args.len() {
 		None
@@ -499,31 +601,38 @@ fn first_non_global_arg(
 	bare_prefixes: &[&str],
 ) -> Option<String> {
 	let mut index = 0;
-	while let Some(arg) = args.get(index) {
-		if arg == "--" {
-			return args.get(index + 1).map(|value| value.to_lowercase());
-		}
-		if bare_prefixes.iter().any(|prefix| arg.starts_with(prefix)) {
-			index += 1;
-			continue;
-		}
-		if flag_only.contains(&arg.as_str()) {
-			index += 1;
-			continue;
-		}
-		if option_consumes_value(arg, flags_with_values) {
-			index += if option_has_inline_value(arg, flags_with_values) {
-				1
-			} else {
-				2
-			};
-			continue;
-		}
-		if arg.starts_with('-') {
-			index += 1;
-			continue;
-		}
-		return Some(arg.to_lowercase());
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(index) {
+		Some(arg) => {
+			if arg == "--" {
+				return Some(std::ops::ControlFlow::Break(
+					args.get(index + 1).map(|value| value.to_lowercase()),
+				));
+			}
+			if bare_prefixes.iter().any(|prefix| arg.starts_with(prefix)) {
+				index += 1;
+				return None;
+			}
+			if flag_only.contains(&arg.as_str()) {
+				index += 1;
+				return None;
+			}
+			if option_consumes_value(arg, flags_with_values) {
+				index += if option_has_inline_value(arg, flags_with_values) {
+					1
+				} else {
+					2
+				};
+				return None;
+			}
+			if arg.starts_with('-') {
+				index += 1;
+				return None;
+			}
+			Some(std::ops::ControlFlow::Break(Some(arg.to_lowercase())))
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -548,24 +657,28 @@ fn tokenize(command: &str) -> Vec<String> {
 	let mut current = String::new();
 	let mut chars = command.chars();
 	let mut quote: Option<char> = None;
-	while let Some(ch) = chars.next() {
-		match (quote, ch) {
-			(None, '\'' | '"') => quote = Some(ch),
-			(Some(q), c) if c == q => quote = None,
-			(None, '\\') => {
-				if let Some(next) = chars.next() {
-					current.push(next);
-				}
-			},
-			(None, c) if c.is_whitespace() => {
-				if !current.is_empty() {
-					tokens.push(std::mem::take(&mut current));
-				}
-			},
-			(None, ';' | '|' | '&') => break,
-			(_, c) => current.push(c),
-		}
-	}
+	omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
+			match (quote, ch) {
+				(None, '\'' | '"') => quote = Some(ch),
+				(Some(q), c) if c == q => quote = None,
+				(None, '\\') => {
+					if let Some(next) = chars.next() {
+						current.push(next);
+					}
+				},
+				(None, c) if c.is_whitespace() => {
+					if !current.is_empty() {
+						tokens.push(std::mem::take(&mut current));
+					}
+				},
+				(None, ';' | '|' | '&') => return Some(()),
+				(_, c) => current.push(c),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	if !current.is_empty() {
 		tokens.push(current);
 	}

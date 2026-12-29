@@ -184,22 +184,26 @@ pub fn jobs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut execute = false;
 	// `Some(true)`: stopped jobs only (`-s`); `Some(false)`: running (`-r`).
 	let mut state = None;
-	for &(c, ..) in &o.flags {
-		match c {
-			b'l' => form = Form::Long,
-			b'p' => form = Form::Pids,
-			b'n' => form = Form::Changed,
-			b'x' => {
-				if form != Form::Standard {
-					ctx.usage("no other options allowed with `-x'");
-					return done(1);
-				}
-				execute = true;
-			},
-			b'r' => state = Some(false),
-			b's' => state = Some(true),
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&o.flags).try_for_each(|&(c, ..)| {
+			match c {
+				b'l' => form = Form::Long,
+				b'p' => form = Form::Pids,
+				b'n' => form = Form::Changed,
+				b'x' => {
+					if form != Form::Standard {
+						ctx.usage("no other options allowed with `-x'");
+						return std::ops::ControlFlow::Break(done(1));
+					}
+					execute = true;
+				},
+				b'r' => state = Some(false),
+				b's' => state = Some(true),
+				_ => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if execute {
 		return execute_with_pids(ctx, o.rest);
@@ -227,9 +231,9 @@ pub fn jobs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		if matches!(form, Form::Long | Form::Pids) {
 			settled(ctx, &picked)?;
 		}
-		for number in picked {
+		IntoIterator::into_iter(picked).for_each(|number| {
 			print_job(ctx, number, form, &show);
-		}
+		});
 		if state.is_none() {
 			cleanup(ctx);
 		}
@@ -253,7 +257,7 @@ pub fn jobs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		settled(ctx, &named)?;
 	}
 	let mut status = 0;
-	for word in o.rest {
+	IntoIterator::into_iter(o.rest).for_each(|word| {
 		if let Ok(number) = spec(ctx, word) {
 			print_job(ctx, number, form, &show);
 			cleanup(ctx);
@@ -261,7 +265,7 @@ pub fn jobs(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			no_such_job(ctx, word);
 			status = 1;
 		}
-	}
+	});
 	cleanup(ctx);
 	done(status)
 }
@@ -296,7 +300,7 @@ fn execute_with_pids(ctx: &mut Ctx<'_, '_>, words: &[BString]) -> R {
 		.collect();
 	settled(ctx, &named)?;
 	let mut src = Vec::new();
-	for word in words {
+	IntoIterator::into_iter(words).for_each(|word| {
 		if !src.is_empty() {
 			src.push(b' ');
 		}
@@ -312,7 +316,7 @@ fn execute_with_pids(ctx: &mut Ctx<'_, '_>, words: &[BString]) -> R {
 			Some(pid) => src.extend_from_slice(pid.as_bytes()),
 			None => src.extend_from_slice(&quote::sh_single_quote(word)),
 		}
-	}
+	});
 	ctx.vp.status = 0;
 	push_script(ctx.vp, &src, ctx.line, ScriptKind::Eval);
 	ctx.k.emit_op(ctx.cx, ctx.vp, 0, EventData::EvalEnter);
@@ -351,9 +355,9 @@ pub fn fg_bg(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	} else {
 		0
 	};
-	for word in args {
+	IntoIterator::into_iter(args).for_each(|word| {
 		status |= background(ctx, Some(word));
-	}
+	});
 	done(status)
 }
 
@@ -509,9 +513,9 @@ pub fn disown(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			.filter(|j| !running_only || j.state == JobState::Running)
 			.map(|j| j.number)
 			.collect();
-		for number in picked {
+		IntoIterator::into_iter(picked).for_each(|number| {
 			drop_job(ctx, number, nohup);
-		}
+		});
 		return done(0);
 	}
 	let mut status = 0;
@@ -520,7 +524,7 @@ pub fn disown(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	} else {
 		o.rest.iter().map(Some).collect()
 	};
-	for word in words {
+	IntoIterator::into_iter(words).for_each(|word| {
 		let found = match word {
 			Some(w) if number(w).is_some_and(|n| i32::try_from(n).is_ok()) => {
 				let pid = number(w).and_then(|n| u32::try_from(n).ok());
@@ -542,7 +546,7 @@ pub fn disown(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			no_such_job(ctx, word.map_or(&b"current"[..], |w| w.as_slice()));
 			status = 1;
 		}
-	}
+	});
 	done(status)
 }
 

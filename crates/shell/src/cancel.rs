@@ -147,7 +147,7 @@ impl Deadline {
 	}
 
 	async fn wait(&self) {
-		loop {
+		omp_continuum::drive((), move |()| async move {
 			// Registered before reading the state, so a pause or resume between
 			// the read and the wait still wakes it.
 			let changed = self.changed.notified();
@@ -156,12 +156,14 @@ impl Deadline {
 			let expires = self.state().expires;
 			match expires {
 				Some(expires) => tokio::select! {
-					() = tokio::time::sleep_until(expires.into()) => if self.elapsed() { return },
+					() = tokio::time::sleep_until(expires.into()) => if self.elapsed() { return std::ops::ControlFlow::Break(()) },
 					() = &mut changed => {},
 				},
 				None => changed.await,
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		})
+		.await;
 	}
 }
 

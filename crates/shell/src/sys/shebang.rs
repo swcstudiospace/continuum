@@ -110,9 +110,13 @@ pub fn exec_interpreter(head: &[u8]) -> Option<&BStr> {
 		next_terminator(&buf, word, last)?;
 		last
 	};
-	while is_blank(buf[end - 1]) {
+	omp_continuum::unfold(|| {
+		if !(is_blank(buf[end - 1])) {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	let word = next_non_blank(&buf, 2, end).filter(|&word| word != end)?;
 	let stop = next_terminator(&buf, word, end).unwrap_or(end);
 	// The word holds no NUL, so it lies in `head`, not in the padding.
@@ -242,13 +246,19 @@ pub fn has_shebang(path: &Path) -> bool {
 pub fn read_head(path: &Path, buf: &mut [u8]) -> io::Result<usize> {
 	let mut f = fs::File::open(path)?;
 	let mut n = 0;
-	while n < buf.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if n >= buf.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match f.read(&mut buf[n..]) {
-			Ok(0) => break,
+			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(m) => n += m,
 			Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-			Err(e) => return Err(e),
+			Err(e) => return Some(std::ops::ControlFlow::Break(Err(e))),
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(n)
 }

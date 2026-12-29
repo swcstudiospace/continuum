@@ -127,22 +127,30 @@ pub struct GlobOpts {
 pub fn has_meta(word: &[u8], extglob: bool) -> bool {
 	let mut open = false;
 	let mut i = 0;
-	while let Some(&c) = word.get(i) {
-		i += 1;
-		match c {
-			b'?' | b'*' => return true,
-			b'[' => open = true,
-			b']' if open => return true,
-			b'/' => open = false,
-			b'+' | b'@' | b'!' if extglob && word.get(i) == Some(&b'(') => return true,
-			b'\\' => {
-				if i == word.len() {
-					return false;
-				}
-				i += 1;
-			},
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match word.get(i) {
+		Some(&c) => {
+			i += 1;
+			match c {
+				b'?' | b'*' => return Some(std::ops::ControlFlow::Break(true)),
+				b'[' => open = true,
+				b']' if open => return Some(std::ops::ControlFlow::Break(true)),
+				b'/' => open = false,
+				b'+' | b'@' | b'!' if extglob && word.get(i) == Some(&b'(') => {
+					return Some(std::ops::ControlFlow::Break(true));
+				},
+				b'\\' => {
+					if i == word.len() {
+						return Some(std::ops::ControlFlow::Break(false));
+					}
+					i += 1;
+				},
+				_ => {},
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -151,7 +159,10 @@ pub fn has_meta(word: &[u8], extglob: bool) -> bool {
 fn dequote(pat: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(pat.len());
 	let mut i = 0;
-	while i < pat.len() {
+	omp_continuum::unfold(|| {
+		if i >= pat.len() {
+			return Some(());
+		}
 		if pat[i] == b'\\' {
 			i += 1;
 		}
@@ -159,7 +170,8 @@ fn dequote(pat: &[u8]) -> BString {
 			out.push(c);
 		}
 		i += 1;
-	}
+		None
+	});
 	BString::from(out)
 }
 
@@ -211,20 +223,27 @@ impl Walk {
 		cwd: &[u8],
 		opts: GlobOpts,
 	) -> Result<Vec<BString>, WaitKey> {
-		loop {
-			while let Some(ask) = self.asking.front() {
-				let fact = answer(ask, &mut self.names, tcx, cx, sc, cwd)?;
-				let ask = self.asking.pop_front().expect("asked");
-				self.facts.insert(ask, fact);
-			}
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+				match self.asking.front() {
+					Some(ask) => {
+						let fact = answer(ask, &mut self.names, tcx, cx, sc, cwd)?;
+						let ask = self.asking.pop_front().expect("asked");
+						self.facts.insert(ask, fact);
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(())),
+				}
+			})?;
 			let mut run = Run { facts: &self.facts, missing: Vec::new(), opts };
 			let found = run.filename(&self.pattern, if opts.globstar { GLOBSTAR } else { 0 });
 			let paths = found.map(|paths| run.sort(paths));
 			if run.missing.is_empty() {
-				return Ok(paths.unwrap_or_default());
+				return Ok(std::ops::ControlFlow::Break(Ok(paths.unwrap_or_default())));
 			}
 			self.asking.extend(run.missing);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 }
 
@@ -263,34 +282,42 @@ pub(super) fn answer(
 		Ask::List(dir) => {
 			let abs = absolute(cwd, dir);
 			let pending = || WaitKey::Fs { op: FsOp::ReadDir, path: abs.clone() };
-			loop {
+			match omp_continuum::unfold(|| {
 				match &mut sc.live {
 					Live::Dir(it) => match it.poll_next(tcx) {
 						Poll::Ready(Some(Ok(e))) => names.push(e.name),
 						// A failed entry ends the listing, as `readdir` does.
-						Poll::Ready(Some(Err(_)) | None) => break,
-						Poll::Pending => return Err(pending()),
+						Poll::Ready(Some(Err(_)) | None) => {
+							return Some(std::ops::ControlFlow::Continue(()));
+						},
+						Poll::Pending => return Some(std::ops::ControlFlow::Break(Err(pending()))),
 					},
 					Live::OpenDir(f) => match f.poll(tcx) {
 						Poll::Ready(Ok(it)) => sc.live = Live::Dir(it),
 						Poll::Ready(Err(_)) => {
 							sc.live = Live::None;
-							return Ok(Fact::List(None));
+							return Some(std::ops::ControlFlow::Break(Ok(Fact::List(None))));
 						},
-						Poll::Pending => return Err(pending()),
+						Poll::Pending => return Some(std::ops::ControlFlow::Break(Err(pending()))),
 					},
 					_ => match cx.host.fs().read_dir(BStr::new(&abs)) {
 						FsPoll::Ready(Ok(it)) => {
 							names.clear();
 							sc.live = Live::Dir(it);
 						},
-						FsPoll::Ready(Err(_)) => return Ok(Fact::List(None)),
+						FsPoll::Ready(Err(_)) => {
+							return Some(std::ops::ControlFlow::Break(Ok(Fact::List(None))));
+						},
 						FsPoll::Pending(f) => {
 							names.clear();
 							sc.live = Live::OpenDir(f);
 						},
 					},
 				}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			}
 			sc.live = Live::None;
 			// `readdir` lists `.` and `..`; the `Fs` listing does not.
@@ -440,24 +467,24 @@ impl<'a> Run<'a> {
 		let skip = SkipOpts { dotglob: o.dotglob, skipdots: o.skipdots };
 		// bash prepends every match to its list.
 		let mut out = VecDeque::new();
-		for name in names {
+		IntoIterator::into_iter(names).for_each(|name| {
 			if skipname(pat, name, skip) {
-				continue;
+				return;
 			}
 			if flags & ALLDIRS != 0 {
 				let sub = makepath(dir, name, flags & NULLDIR != 0);
 				if self.testdir(&sub, true) == DirTest::Dir
 					&& let Some(below) = self.vector(pat, &sub, flags & !ADDCURDIR)
 				{
-					for path in below {
+					IntoIterator::into_iter(below).for_each(|path| {
 						out.push_front(path);
-					}
+					});
 				}
 				out.push_front(sub);
 			} else if pattern.matches(name) {
 				out.push_front(name.clone());
 			}
-		}
+		});
 		if flags & (ALLDIRS | ADDCURDIR) == ALLDIRS | ADDCURDIR {
 			out.push_front(if flags & NULLDIR != 0 {
 				BString::default()
@@ -490,19 +517,27 @@ impl<'a> Run<'a> {
 		if flags & GLOBSTAR != 0 && starstar_at(d) {
 			// Collapse leading `**/**/…` to the last `**/`.
 			let (mut last, mut at) = (0, 0);
-			while starstar_at(&d[at..]) {
+			omp_continuum::unfold(|| {
+				if !(starstar_at(&d[at..])) {
+					return Some(());
+				}
 				last = at;
 				if d.len() <= at + 2 {
-					break;
+					return Some(());
 				}
 				at += 3;
-				while d.get(at) == Some(&b'/') {
+				omp_continuum::unfold(|| {
+					if d.get(at) != Some(&b'/') {
+						return Some(());
+					}
 					at += 1;
-				}
+					None
+				});
 				if at >= d.len() {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 			all_starstar = at >= d.len();
 			d = &d[last..];
 			dflags |= ALLDIRS | ADDCURDIR;
@@ -512,10 +547,14 @@ impl<'a> Run<'a> {
 		if flags & GLOBSTAR != 0 && !all_starstar {
 			// Collapse a trailing `/**/**/` to one `/**/`.
 			let (mut dl, mut prev) = (dlen, dlen);
-			while dl >= 4 && &d[dl - 4..dl] == b"/**/" {
+			omp_continuum::unfold(|| {
+				if !(dl >= 4 && &d[dl - 4..dl] == b"/**/") {
+					return Some(());
+				}
 				prev = dl;
 				dl -= 3;
-			}
+				None
+			});
 			last_starstar = dl != dlen;
 			dlen = prev;
 		}
@@ -536,7 +575,7 @@ impl<'a> Run<'a> {
 		}
 		let starstar = flags & GLOBSTAR != 0 && filename == b"**";
 		let mut result = Vec::new();
-		for dname in &directories {
+		let _ = IntoIterator::into_iter(&directories).try_for_each(|dname| {
 			let mut dflags = flags & !(ALLDIRS | ADDCURDIR);
 			if starstar {
 				dflags |= ALLDIRS | ADDCURDIR;
@@ -560,7 +599,7 @@ impl<'a> Run<'a> {
 				self.vector(filename, dn, dflags)
 			};
 			let Some(mut found) = found else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			let mut done = false;
 			let paths = if dflags & ALLDIRS != 0
@@ -584,9 +623,10 @@ impl<'a> Run<'a> {
 			};
 			result.extend(paths);
 			if done {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		Some(result)
 	}
 
@@ -735,7 +775,10 @@ pub fn shell_opts(
 fn ignore_patterns(value: &[u8]) -> Vec<&[u8]> {
 	let mut out = Vec::new();
 	let (mut start, mut i, mut depth) = (0, 0, 0usize);
-	while i < value.len() {
+	omp_continuum::unfold(|| {
+		if i >= value.len() {
+			return Some(());
+		}
 		match value[i] {
 			b'\\' => i += 1,
 			b'[' => {
@@ -760,7 +803,8 @@ fn ignore_patterns(value: &[u8]) -> Vec<&[u8]> {
 			_ => {},
 		}
 		i += 1;
-	}
+		None
+	});
 	if start < value.len() {
 		out.push(&value[start..]);
 	}
@@ -852,52 +896,61 @@ fn expand_globs_with<T>(
 		.and_then(|f| f.scratch.take())
 		.unwrap_or_default();
 	let mut results = Vec::with_capacity(globs.len());
-	for (_, pattern) in globs {
-		let probe = Probe::Glob { pattern: pattern.clone(), opts };
-		let answer = match super::probe::cached(&sc, &probe) {
-			Some(r) => r.clone(),
-			None => match super::probe::perform(k, cx, vp, &mut sc, &probe) {
-				Ok(r) => r,
-				Err(key) => {
-					vp.frames.last_mut().expect("frame").scratch = Some(sc);
-					return Err(Flow::Block(key));
+	let parked = globs
+		.iter()
+		.try_for_each(|(_, pattern)| -> std::ops::ControlFlow<_> {
+			let probe = Probe::Glob { pattern: pattern.clone(), opts };
+			let answer = match super::probe::cached(&sc, &probe) {
+				Some(r) => r.clone(),
+				None => match super::probe::perform(k, cx, vp, &mut sc, &probe) {
+					Ok(r) => r,
+					Err(key) => {
+						return std::ops::ControlFlow::Break(key);
+					},
 				},
-			},
-		};
-		results.push(answer);
-	}
+			};
+			results.push(answer);
+			std::ops::ControlFlow::Continue(())
+		});
 	vp.frames.last_mut().expect("frame").scratch = Some(sc);
-	let mut found = Vec::with_capacity(results.len());
-	for ((i, _), answer) in globs.iter().zip(results) {
-		let ProbeResult::Paths(mut paths) = answer else {
-			continue;
-		};
-		if !ignore.is_empty() {
-			paths.retain(|p| acceptable(p, &ignore));
-		}
-		let i = *i as usize;
-		if paths.is_empty()
-			&& failglob
-			&& let Some(item) = items.get(i)
-		{
-			k.diag(cx, vp, line, Diag::NoMatch { pattern: BString::from(word(item)) });
-			return Err(Flow::Discard(1));
-		}
-		found.push((i, paths));
+	if let std::ops::ControlFlow::Break(key) = parked {
+		return Err(Flow::Block(key));
 	}
-	for (i, paths) in found.into_iter().rev() {
+	let mut found = Vec::with_capacity(results.len());
+	globs
+		.iter()
+		.zip(results)
+		.try_for_each(|((i, _), answer)| -> Result<(), Flow> {
+			let ProbeResult::Paths(mut paths) = answer else {
+				return Ok(());
+			};
+			if !ignore.is_empty() {
+				paths.retain(|p| acceptable(p, &ignore));
+			}
+			let i = *i as usize;
+			if paths.is_empty()
+				&& failglob
+				&& let Some(item) = items.get(i)
+			{
+				k.diag(cx, vp, line, Diag::NoMatch { pattern: BString::from(word(item)) });
+				return Err(Flow::Discard(1));
+			}
+			found.push((i, paths));
+			Ok(())
+		})?;
+	found.into_iter().rev().for_each(|(i, paths)| {
 		if i >= items.len() {
-			continue;
+			return;
 		}
 		if paths.is_empty() {
 			if nullglob {
 				items.remove(i);
 			}
-			continue;
+			return;
 		}
 		let matched: Vec<T> = paths.into_iter().map(|p| from_path(&items[i], p)).collect();
 		items.splice(i..=i, matched);
-	}
+	});
 	Ok(())
 }
 

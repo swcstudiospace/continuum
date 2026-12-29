@@ -105,7 +105,7 @@ fn filter_pr_checks(input: &str) -> Option<String> {
 	let mut failed_rows = Vec::new();
 	let mut saw_row = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		// A real check row is `<symbol>\t<name>\t<duration>\t<url>`: a status
 		// glyph followed by at least one TAB-delimited field. Requiring the tab
@@ -115,10 +115,10 @@ fn filter_pr_checks(input: &str) -> Option<String> {
 		// which would otherwise be miscounted as a phantom skipping/pending
 		// check and inflate the summary.
 		if !trimmed.contains('\t') {
-			continue;
+			return;
 		}
 		let Some(symbol) = trimmed.chars().next() else {
-			continue;
+			return;
 		};
 		match symbol {
 			'✓' => {
@@ -139,7 +139,7 @@ fn filter_pr_checks(input: &str) -> Option<String> {
 			},
 			_ => {},
 		}
-	}
+	});
 
 	if !saw_row {
 		return None;
@@ -202,7 +202,7 @@ fn strip_markdown_noise(input: &str) -> String {
 	let mut previous_blank = false;
 	let mut comment_lines = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if in_html_comment {
 			if trimmed.contains("-->") {
@@ -217,30 +217,30 @@ fn strip_markdown_noise(input: &str) -> String {
 					comment_lines = 0;
 				}
 			}
-			continue;
+			return;
 		}
 		if trimmed.starts_with("<!--") {
 			if !trimmed.contains("-->") {
 				in_html_comment = true;
 				comment_lines = 0;
 			}
-			continue;
+			return;
 		}
 		if primitives::is_markdown_badge_or_image(trimmed) || primitives::is_horizontal_rule(trimmed)
 		{
-			continue;
+			return;
 		}
 		if trimmed.is_empty() {
 			if !previous_blank {
 				out.push('\n');
 			}
 			previous_blank = true;
-			continue;
+			return;
 		}
 		previous_blank = false;
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	out
 }
 

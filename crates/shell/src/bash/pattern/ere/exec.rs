@@ -70,23 +70,30 @@ pub fn captures(prog: &Prog, mode: Mode, text: &[u8]) -> Option<Vec<Option<Range
 	}
 	let mut budget = BUDGET;
 	let (mut start, _) = pike.run(0, true, &mut budget)?.best?;
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let hits = pike.run(start, false, &mut budget)?;
-		for &end in hits.ends.iter().rev() {
-			budget = budget.checked_sub((end - start + 1).saturating_mul(prog.nodes.len()))?;
-			let viable = Viable::new(prog, mode, text, start, end);
-			if let Some(regs) = Walk::new(prog, mode, text, &viable, true).run(&mut budget) {
-				return Some(output(&regs));
-			}
-			if budget == 0 {
-				return None;
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			hits.ends.iter().rev(),
+			|&end| -> Option<std::ops::ControlFlow<_>> {
+				budget = budget.checked_sub((end - start + 1).saturating_mul(prog.nodes.len()))?;
+				let viable = Viable::new(prog, mode, text, start, end);
+				if let Some(regs) = Walk::new(prog, mode, text, &viable, true).run(&mut budget) {
+					return Some(std::ops::ControlFlow::Break(Some(output(&regs))));
+				}
+				if budget == 0 {
+					return Some(std::ops::ControlFlow::Break(None));
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
 		if start >= text.len() {
-			return None;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		start += mode.decode(text, start).1;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn output(regs: &[Reg]) -> Vec<Option<Range<usize>>> {
@@ -143,7 +150,7 @@ impl<'a> Pike<'a> {
 		let mut list = Vec::new();
 		let mut prev = mode.decode_before(text, from);
 		let mut pos = from;
-		loop {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let cur = (pos < text.len()).then(|| mode.decode(text, pos));
 			let ctx = Ctx::new(mode, pos == 0, prev, cur.map(|(u, _)| u));
 			if pos == from || (all_starts && hits.best.is_none()) {
@@ -153,10 +160,10 @@ impl<'a> Pike<'a> {
 			*budget = budget.checked_sub(list.len() + 1)?;
 			seeds.clear();
 			let folded = cur.map(|(u, _)| mode.fold(u));
-			for &n in &list {
+			IntoIterator::into_iter(&list).for_each(|&n| {
 				let start = self.start[n];
 				if hits.best.is_some_and(|(best, _)| start > best) {
-					continue;
+					return;
 				}
 				let node = prog.nodes[n];
 				match node.op {
@@ -182,14 +189,17 @@ impl<'a> Pike<'a> {
 						}
 					},
 				}
-			}
-			let Some((unit, len)) = cur else { break };
+			});
+			let Some((unit, len)) = cur else {
+				return Some(std::ops::ControlFlow::Break(()));
+			};
 			if seeds.is_empty() && !(all_starts && hits.best.is_none()) {
-				break;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			prev = Some(unit);
 			pos += len;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 		Some(hits)
 	}
 
@@ -203,34 +213,38 @@ impl<'a> Pike<'a> {
 			self.generation = 1;
 		}
 		out.clear();
-		for &(seed, start) in seeds {
+		IntoIterator::into_iter(seeds).for_each(|&(seed, start)| {
 			self.stack.push(seed);
-			while let Some(n) = self.stack.pop() {
-				if self.mark[n] == self.generation {
-					continue;
-				}
-				self.mark[n] = self.generation;
-				self.start[n] = start;
-				let node = prog.nodes[n];
-				match node.op {
-					Op::Split => {
-						self.stack.extend(node.alt);
-						self.stack.push(node.next);
-					},
-					Op::Open { .. } | Op::Close { .. } => self.stack.push(node.next),
-					Op::Anchor(anchor) => {
-						if ctx.holds(anchor) {
+			omp_continuum::unfold(|| match self.stack.pop() {
+				Some(n) => {
+					if self.mark[n] == self.generation {
+						return None;
+					}
+					self.mark[n] = self.generation;
+					self.start[n] = start;
+					let node = prog.nodes[n];
+					match node.op {
+						Op::Split => {
+							self.stack.extend(node.alt);
 							self.stack.push(node.next);
-						}
-					},
-					Op::BackRef(_) => {
-						out.push(n);
-						self.stack.push(node.next);
-					},
-					_ => out.push(n),
-				}
-			}
-		}
+						},
+						Op::Open { .. } | Op::Close { .. } => self.stack.push(node.next),
+						Op::Anchor(anchor) => {
+							if ctx.holds(anchor) {
+								self.stack.push(node.next);
+							}
+						},
+						Op::BackRef(_) => {
+							out.push(n);
+							self.stack.push(node.next);
+						},
+						_ => out.push(n),
+					}
+					None
+				},
+				_ => Some(()),
+			});
+		});
 	}
 }
 
@@ -249,12 +263,16 @@ impl Viable {
 		let mut pos = vec![start];
 		let mut raw = Vec::new();
 		let mut at = start;
-		while at < end {
+		omp_continuum::unfold(|| {
+			if at >= end {
+				return Some(());
+			}
 			let (u, len) = mode.decode(text, at);
 			raw.push(u);
 			at += len;
 			pos.push(at);
-		}
+			None
+		});
 		let units: Vec<u32> = raw.iter().map(|&u| mode.fold(u)).collect();
 		let count = prog.nodes.len();
 		let words = count.div_ceil(64);
@@ -263,12 +281,12 @@ impl Viable {
 		let before = mode.decode_before(text, start);
 		let after = (end < text.len()).then(|| mode.decode(text, end).0);
 		let mut stack = Vec::new();
-		for k in (0..=last).rev() {
+		(0..=last).rev().for_each(|k| {
 			if k == last {
 				this.set(k, prog.end);
 				stack.push(prog.end);
 			} else {
-				for (n, node) in prog.nodes.iter().enumerate() {
+				prog.nodes.iter().enumerate().for_each(|(n, node)| {
 					let ok = match node.op {
 						Op::BackRef(_) => this.has(k + 1, n),
 						op => prog.accepts(mode, op, this.units[k]) && this.has(k + 1, node.next),
@@ -277,26 +295,30 @@ impl Viable {
 						this.set(k, n);
 						stack.push(n);
 					}
-				}
+				});
 			}
 			let prev = if k == 0 { before } else { Some(raw[k - 1]) };
 			let next = if k == last { after } else { Some(raw[k]) };
 			let ctx = Ctx::new(mode, this.pos[k] == 0, prev, next);
-			while let Some(n) = stack.pop() {
-				for &p in prog.preds(n) {
-					if this.has(k, p) {
-						continue;
-					}
-					if let Op::Anchor(anchor) = prog.nodes[p].op
-						&& !ctx.holds(anchor)
-					{
-						continue;
-					}
-					this.set(k, p);
-					stack.push(p);
-				}
-			}
-		}
+			omp_continuum::unfold(|| match stack.pop() {
+				Some(n) => {
+					IntoIterator::into_iter(prog.preds(n)).for_each(|&p| {
+						if this.has(k, p) {
+							return;
+						}
+						if let Op::Anchor(anchor) = prog.nodes[p].op
+							&& !ctx.holds(anchor)
+						{
+							return;
+						}
+						this.set(k, p);
+						stack.push(p);
+					});
+					None
+				},
+				_ => Some(()),
+			});
+		});
 		this
 	}
 
@@ -395,25 +417,30 @@ impl<'a> Walk<'a> {
 
 	fn run(mut self, budget: &mut usize) -> Option<Vec<Reg>> {
 		let mut cur = self.prog.init;
-		loop {
-			*budget = budget.checked_sub(1)?;
-			self.update_regs(cur);
-			if (self.k == self.viable.len() && cur == self.prog.end) || (self.fs && self.eps_has(cur))
-			{
-				let open = self.regs.iter().any(|r| r.so.is_some() && r.eo.is_none());
-				if !(self.fs && open) {
-					return Some(self.regs);
+		{
+			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+				*budget = budget.checked_sub(1)?;
+				self.update_regs(cur);
+				if (self.k == self.viable.len() && cur == self.prog.end)
+					|| (self.fs && self.eps_has(cur))
+				{
+					let open = self.regs.iter().any(|r| r.so.is_some() && r.eo.is_none());
+					if !(self.fs && open) {
+						return Some(std::ops::ControlFlow::Break(()));
+					}
+					match self.pop() {
+						Some(node) => cur = node,
+						None => return Some(std::ops::ControlFlow::Break(())),
+					}
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
-				match self.pop() {
+				match self.proceed(cur) {
 					Some(node) => cur = node,
-					None => return Some(self.regs),
+					None => cur = self.pop()?,
 				}
-				continue;
-			}
-			match self.proceed(cur) {
-				Some(node) => cur = node,
-				None => cur = self.pop()?,
-			}
+				Some(std::ops::ControlFlow::Continue(()))
+			})?;
+			Some(self.regs)
 		}
 	}
 
@@ -444,17 +471,20 @@ impl<'a> Walk<'a> {
 		if node.op.is_epsilon() {
 			self.eps_add(cur);
 			let mut chosen = None;
-			for dest in core::iter::once(node.next).chain(node.alt) {
+			if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter(
+				core::iter::once(node.next).chain(node.alt),
+			)
+			.try_for_each(|dest| {
 				if !viable.has(self.k, dest) {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				let Some(first) = chosen else {
 					chosen = Some(dest);
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				};
 				// Already tried at this position: avoid looping (`(a*)*`).
 				if self.eps_has(first) {
-					return Some(dest);
+					return std::ops::ControlFlow::Break(Some(Some(dest)));
 				}
 				if self.fs {
 					self.stack.push(Fail {
@@ -465,7 +495,9 @@ impl<'a> Walk<'a> {
 						eps:  self.eps.clone(),
 					});
 				}
-				break;
+				std::ops::ControlFlow::Break(None)
+			}) {
+				return value;
 			}
 			return chosen;
 		}
@@ -503,13 +535,21 @@ impl<'a> Walk<'a> {
 		let (mode, units) = (self.mode, &self.viable.units);
 		let mut at = so;
 		let mut k = self.k;
-		while at < eo {
-			let (u, len) = mode.decode(self.text, at);
-			if *units.get(k)? != mode.fold(u) {
-				return None;
-			}
-			at += len;
-			k += 1;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if at >= eo {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let (u, len) = mode.decode(self.text, at);
+				if *units.get(k)? != mode.fold(u) {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+				}
+				at += len;
+				k += 1;
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		(at == eo).then_some(k)
 	}
@@ -520,9 +560,9 @@ impl<'a> Walk<'a> {
 		self.regs = fail.regs;
 		self.prev = fail.prev;
 		self.eps_clear();
-		for n in fail.eps {
+		IntoIterator::into_iter(fail.eps).for_each(|n| {
 			self.eps_add(n);
-		}
+		});
 		Some(fail.node)
 	}
 }

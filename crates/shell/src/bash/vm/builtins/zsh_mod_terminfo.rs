@@ -57,9 +57,13 @@ fn scalar(
 /// (decimal, `0` octal, `0x` hex), -1 when it is not one.
 fn env_num(s: &[u8]) -> i32 {
 	let mut i = 0;
-	while matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')) {
+	omp_continuum::unfold(|| {
+		if !(matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = s.get(i) == Some(&b'-');
 	if matches!(s.get(i), Some(b'-' | b'+')) {
 		i += 1;
@@ -224,34 +228,46 @@ fn setup(
 	// interactive shell; the exported values override it.
 	let interactive = state::zsh_option(root, store, vp, ZshOpt::Interactive)?;
 	let mut size = [0i32; 2];
-	for (slot, name) in size.iter_mut().zip([&b"LINES"[..], b"COLUMNS"]) {
-		let env = exported(root, store, vp, name)?.map_or(-1, |v| env_num(&v));
-		*slot = if env > 0 {
-			env
-		} else if interactive {
-			scalar(root, store, vp, name)?.map_or(-1, |v| env_num(&v))
-		} else {
-			-1
-		};
-	}
+	size
+		.iter_mut()
+		.zip([&b"LINES"[..], b"COLUMNS"])
+		.try_for_each(|(slot, name)| -> Result<(), StoreError> {
+			let env = exported(root, store, vp, name)?.map_or(-1, |v| env_num(&v));
+			*slot = if env > 0 {
+				env
+			} else if interactive {
+				scalar(root, store, vp, name)?.map_or(-1, |v| env_num(&v))
+			} else {
+				-1
+			};
+			Ok(())
+		})?;
 	Ok(Some(ti.with_size(size[0], size[1])))
 }
 
 /// C `atoi` of a builtin argument.
 pub(super) fn atoi(s: &[u8]) -> i32 {
 	let mut i = 0;
-	while matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')) {
+	omp_continuum::unfold(|| {
+		if !(matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = s.get(i) == Some(&b'-');
 	if matches!(s.get(i), Some(b'-' | b'+')) {
 		i += 1;
 	}
 	let mut n: i32 = 0;
-	while let Some(&c) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		n = n.wrapping_mul(10).wrapping_add(i32::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			n = n.wrapping_mul(10).wrapping_add(i32::from(c - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	if neg { n.wrapping_neg() } else { n }
 }
 
@@ -345,20 +361,20 @@ pub fn scan(ex: &mut Expander<'_, '_>) -> X<Option<PValue>> {
 		return Ok(Some(PValue::Hash(Vec::new())));
 	};
 	let mut out: Vec<(BString, BString)> = Vec::new();
-	for n in terminfo_db::bool_names() {
+	IntoIterator::into_iter(terminfo_db::bool_names()).for_each(|n| {
 		if let Some(on) = ti.flag_known(n) {
 			out.push((BString::from(n), BString::from(if on { "yes" } else { "no" })));
 		}
-	}
-	for n in terminfo_db::num_names() {
+	});
+	IntoIterator::into_iter(terminfo_db::num_names()).for_each(|n| {
 		if let Some(v) = ti.num(n) {
 			out.push((BString::from(n), BString::from(v.to_string())));
 		}
-	}
-	for n in terminfo_db::str_names() {
+	});
+	IntoIterator::into_iter(terminfo_db::str_names()).for_each(|n| {
 		if let Some(v) = ti.str(n) {
 			out.push((BString::from(n), BString::from(v)));
 		}
-	}
+	});
 	Ok(Some(PValue::Hash(out)))
 }

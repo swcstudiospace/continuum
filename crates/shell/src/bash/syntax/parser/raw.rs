@@ -95,7 +95,7 @@ impl Parser<'_> {
 		// `${…}` operator state: whether single quotes quote (`#`, `%`, `/`…).
 		let mut dolbrace_quote = false;
 		let mut dolbrace_op = false;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let Some(ch) = self.peek() else {
 				let close_str: &'static str = match close {
 					b')' => ")",
@@ -105,31 +105,38 @@ impl Parser<'_> {
 					b'"' => "\"",
 					_ => "`",
 				};
-				return Err(unmatched_error(self.eof_span(), line, close_str));
+				return Ok(std::ops::ControlFlow::Break(Err(unmatched_error(
+					self.eof_span(),
+					line,
+					close_str,
+				))));
 			};
 			if ch == b'\\' && !passnext && qc != b'\'' && self.peek_at(1) == Some(b'\n') {
 				self.bump();
 				self.bump();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			self.bump();
 			if ch >= 0x80 && self.feat.multibyte() {
 				// A whole character: its later bytes are never special.
 				out.push(ch);
 				let n = self.feat.char_len(ch, self.peek().unwrap_or(0));
-				for _ in 1..n {
-					let Some(d) = self.peek() else { break };
+				let _ = (1..n).try_for_each(|_| {
+					let Some(d) = self.peek() else {
+						return std::ops::ControlFlow::Break(());
+					};
 					out.push(d);
 					self.bump();
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				passnext = false;
 				wasdol = false;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if passnext {
 				passnext = false;
 				out.push(ch);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if ch == close {
 				count -= 1;
@@ -141,7 +148,7 @@ impl Parser<'_> {
 			out.push(ch);
 			if count == 0 {
 				out.pop();
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			// `for ((…))` splits at the `;`s of its own text (bash
 			// `skip_to_delim`), not those of nested quotes or substitutions.
@@ -155,7 +162,7 @@ impl Parser<'_> {
 				if flags.has(Flags::ALLOWESC) && ch == b'\\' {
 					passnext = true;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if ch == b'\\' {
 				passnext = true;
@@ -221,7 +228,8 @@ impl Parser<'_> {
 			}
 			gtlt = matches!(ch, b'<' | b'>') && !gtlt;
 			wasdol = ch == b'$' && !wasdol;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Whether the next byte starts a nofork command substitution body.
@@ -277,7 +285,7 @@ impl Parser<'_> {
 		// bash `skiparith`: a `:` after a top-level `?` belongs to the
 		// conditional operator (`${s:j?1:0:j}`).
 		let mut skipcol = 0u32;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let Some(c) = self.peek() else {
 				return Err(unmatched_error(self.eof_span(), line, "}"));
 			};
@@ -292,7 +300,9 @@ impl Parser<'_> {
 					self.bump();
 					out.push(c);
 				},
-				b':' | b'}' if depth == 0 => return Ok((out, c == b':')),
+				b':' | b'}' if depth == 0 => {
+					return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut out), c == b':')));
+				},
 				b'\\' => {
 					self.bump();
 					match self.peek() {
@@ -336,7 +346,8 @@ impl Parser<'_> {
 					out.push(c);
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// A command substitution body after `$(`, `${ `, `${|`, `<(` or `>(`
@@ -432,11 +443,11 @@ impl Parser<'_> {
 		let saved = core::mem::replace(&mut self.lx, lx);
 		let saved_la = self.la.take();
 		let mark = self.t.open();
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			let t = self.read_token()?;
 			match t.kind {
 				T::Newline => {},
-				T::RParen => break,
+				T::RParen => return Ok(std::ops::ControlFlow::Break(())),
 				T::Word | T::Assign => {
 					let w = self.take_word(t);
 					let e = self.elem_node(w);
@@ -451,7 +462,8 @@ impl Parser<'_> {
 					return Err(self.token_error(&t));
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let elems = self.t.close_run(mark);
 		let assignok = saved.assignok;
 		self.lx = saved;

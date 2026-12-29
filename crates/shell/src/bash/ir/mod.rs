@@ -349,9 +349,9 @@ impl Unit {
 	/// Seal a source-replayable command from lowering without serializing its
 	/// deterministic tables.
 	pub(crate) fn seal_source_from(&mut self, mut h: blake3::Hasher) {
-		for word in &mut self.words {
+		IntoIterator::into_iter(&mut self.words).for_each(|word| {
 			word.classify();
-		}
+		});
 		h.update(b"syntax");
 		if let Some(root) = self.root {
 			h.update(&root.to_le_bytes());
@@ -363,18 +363,18 @@ impl Unit {
 	/// caller already derived from its source context
 	/// ([`lower::replay_id`]): the digest is not computed twice.
 	pub(crate) fn seal_source_as(&mut self, id: UnitId) {
-		for word in &mut self.words {
+		IntoIterator::into_iter(&mut self.words).for_each(|word| {
 			word.classify();
-		}
+		});
 		debug_assert!(self.root.is_none(), "a top-level command has no root");
 		self.id = id;
 	}
 
 	/// Seal using the hash of this unit's source context.
 	pub(crate) fn seal_from(&mut self, mut h: blake3::Hasher) {
-		for word in &mut self.words {
+		IntoIterator::into_iter(&mut self.words).for_each(|word| {
 			word.classify();
-		}
+		});
 		match self.root {
 			Some(root) => {
 				h.update(b"fn");
@@ -412,11 +412,11 @@ impl Unit {
 		// A body is already content-addressed. Hash its identity rather than
 		// serializing all of its tables again in every enclosing definition.
 		h.update(&(self.funcs.len() as u64).to_le_bytes());
-		for function in &self.funcs {
+		IntoIterator::into_iter(&self.funcs).for_each(|function| {
 			h.update(&(function.name.len() as u64).to_le_bytes());
 			h.update(&function.name);
 			h.update(&function.body.id.0);
-		}
+		});
 		self.id = UnitId(*h.finalize().as_bytes());
 	}
 
@@ -455,12 +455,12 @@ pub(crate) fn source_hasher(
 	h.update(&features.to_le_bytes());
 	h.update(&(source.len() as u64).to_le_bytes());
 	h.update(source);
-	for (name, value) in aliases {
+	IntoIterator::into_iter(aliases).for_each(|(name, value)| {
 		h.update(&(name.len() as u64).to_le_bytes());
 		h.update(name);
 		h.update(&(value.len() as u64).to_le_bytes());
 		h.update(value);
-	}
+	});
 	h.update(&line.to_le_bytes());
 	h
 }
@@ -532,18 +532,22 @@ impl Word {
 /// backslash in unquoted text and compound values are not decided here.
 fn glob_free(parts: &[Part]) -> bool {
 	let mut text = Vec::new();
-	for part in parts {
-		match part {
-			Part::Lit(b) if b.contains(&b'\\') => return false,
-			Part::Lit(b) => text.extend_from_slice(b),
-			Part::Quoted(_)
-			| Part::AnsiC(_)
-			| Part::ProcSub { .. }
-			| Part::Comsub { quoted: true, .. }
-			| Part::Arith { quoted: true, .. } => {},
-			Part::Param(p) if p.quoted => {},
-			_ => return false,
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(parts).try_for_each(|part| {
+			match part {
+				Part::Lit(b) if b.contains(&b'\\') => return std::ops::ControlFlow::Break(false),
+				Part::Lit(b) => text.extend_from_slice(b),
+				Part::Quoted(_)
+				| Part::AnsiC(_)
+				| Part::ProcSub { .. }
+				| Part::Comsub { quoted: true, .. }
+				| Part::Arith { quoted: true, .. } => {},
+				Part::Param(p) if p.quoted => {},
+				_ => return std::ops::ControlFlow::Break(false),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	// `glob_pattern_p` never resets a `[` at a `/`: it says "glob" at least
 	// as often as the pathname-expansion check does.
@@ -1050,16 +1054,20 @@ pub fn compile_all(src: &[u8], mode: ModeId, features: crate::bash::syntax::Feat
 	let mut parser =
 		crate::bash::syntax::Parser::new(src, features, crate::bash::syntax::NO_ALIASES);
 	let mut units = Vec::new();
-	while let Some(res) = parser.next_command() {
-		units.push(match res {
-			Ok(cc) => {
-				let unit = compile(&cc, src, mode, features);
-				parser.recycle(cc.tree);
-				unit
-			},
-			Err(e) => syntax_unit(&e, src, mode, features),
-		});
-	}
+	omp_continuum::unfold(|| match parser.next_command() {
+		Some(res) => {
+			units.push(match res {
+				Ok(cc) => {
+					let unit = compile(&cc, src, mode, features);
+					parser.recycle(cc.tree);
+					unit
+				},
+				Err(e) => syntax_unit(&e, src, mode, features),
+			});
+			None
+		},
+		_ => Some(()),
+	});
 	units
 }
 

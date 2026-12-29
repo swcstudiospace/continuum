@@ -544,9 +544,9 @@ fn image(code: &[u8], machine: u16) -> Vec<u8> {
 		&0u64.to_le_bytes(),
 		&16u64.to_le_bytes(),
 	];
-	for field in header.iter().chain(&load).chain(&stack) {
+	header.iter().chain(&load).chain(&stack).for_each(|field| {
 		elf.extend_from_slice(field);
-	}
+	});
 	debug_assert_eq!(elf.len(), CODE_AT);
 	elf.extend_from_slice(code);
 	elf

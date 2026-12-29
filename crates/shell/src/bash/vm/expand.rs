@@ -369,12 +369,12 @@ impl<'e, 'c> Expander<'e, 'c> {
 			// (or no pathname expansion) the field is the text itself.
 			let mut field = spare(&mut self.pool);
 			let mut quoted = false;
-			for p in &w.parts {
+			IntoIterator::into_iter(&w.parts).for_each(|p| {
 				if let Part::Lit(b) | Part::Quoted(b) = p {
 					quoted |= matches!(p, Part::Quoted(_));
 					field.extend_from_slice(b);
 				}
-			}
+			});
 			if quoted || !field.is_empty() || w.kind == WordKind::DeclArg {
 				out.push(BString::from(field));
 			} else if field.capacity() > 0 {
@@ -404,9 +404,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 		if let Some(alts) = &w.braces
 			&& state::option(&mut self.k.root, self.cx.store, self.vp, OptId::Braceexpand)?
 		{
-			for &alt in &**alts {
+			IntoIterator::into_iter(&**alts).try_for_each(|&alt| -> X<()> {
 				self.fields_into(unit, &unit.words[alt as usize], out, globs.as_deref_mut())?;
-			}
+				Ok(())
+			})?;
 			return Ok(());
 		}
 		if w.kind == WordKind::DeclArg {
@@ -626,7 +627,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut out = Vec::with_capacity(src.len() + 8);
 		let mut last = 0;
 		let mut i = 0;
-		while i < src.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if i >= src.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match src[i] {
 				b'\\' => i += 2,
 				b'\'' => {
@@ -657,13 +661,13 @@ impl<'e, 'c> Expander<'e, 'c> {
 							if quote {
 								push_quoted_subscript(&mut out, &value);
 							} else {
-								for &c in value.iter() {
+								value.iter().for_each(|&c| {
 									// Escaped only for the arithmetic-text parse.
 									if matches!(c, b'$' | b'`' | b'"' | b'\\') {
 										out.push(b'\\');
 									}
 									out.push(c);
-								}
+								});
 							}
 							last = end;
 							i = end + 1;
@@ -673,7 +677,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				},
 				_ => i += 1,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		out.extend_from_slice(&subscript_as_arith_text(&src[last.min(src.len())..]));
 		self.expand_arith_text(&out)
 	}
@@ -712,7 +717,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut out = Vec::new();
 		let mut last = 0;
 		let mut i = 0;
-		while i < text.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if i >= text.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match text[i] {
 				b'\\' => i += 2,
 				b'`' => i = skip_backquote(text, i + 1).map_or(text.len(), |e| e + 1),
@@ -740,7 +748,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				},
 				_ => i += 1,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if last == 0 {
 			return Ok(None);
 		}
@@ -798,34 +807,39 @@ impl<'e, 'c> Expander<'e, 'c> {
 		mode: Tilde,
 	) -> X<()> {
 		let mut eq_seen = false;
-		for (i, part) in w.parts.iter().enumerate() {
-			match part {
-				Part::Lit(b) if mode != Tilde::Off => {
-					let at = TildeAt { first: i == 0, last: i + 1 == w.parts.len(), mode };
-					self.lit_tilde(b, at, &mut eq_seen, sink, rhs)?;
-				},
-				// `name=(…)` as an argument of an ordinary command (`eval`):
-				// bash expands it as plain text, `(`, the elements' words with
-				// their `[key]=`, spaces between, `)`.
-				Part::Compound(elems) if w.kind != WordKind::DeclArg => {
-					sink.lit(b"(", false);
-					for (j, e) in elems.iter().enumerate() {
-						if j > 0 {
-							sink.lit(b" ", false);
-						}
-						if let Some(key) = e.key {
-							sink.lit(b"[", false);
-							self.word(unit, &unit.words[key as usize], sink, quoted, rhs)?;
-							sink.lit(if e.append { b"]+=" } else { b"]=" }, false);
-						}
-						self.word(unit, &unit.words[e.value as usize], sink, quoted, rhs)?;
-					}
-					sink.lit(b")", false);
-				},
-				Part::Zsh(t) => self.zsh_word(t, w.kind, sink)?,
-				_ => self.part(unit, part, sink, quoted, rhs)?,
-			}
-		}
+		w.parts
+			.iter()
+			.enumerate()
+			.try_for_each(|(i, part)| -> X<()> {
+				match part {
+					Part::Lit(b) if mode != Tilde::Off => {
+						let at = TildeAt { first: i == 0, last: i + 1 == w.parts.len(), mode };
+						self.lit_tilde(b, at, &mut eq_seen, sink, rhs)?;
+					},
+					// `name=(…)` as an argument of an ordinary command (`eval`):
+					// bash expands it as plain text, `(`, the elements' words with
+					// their `[key]=`, spaces between, `)`.
+					Part::Compound(elems) if w.kind != WordKind::DeclArg => {
+						sink.lit(b"(", false);
+						elems.iter().enumerate().try_for_each(|(j, e)| -> X<()> {
+							if j > 0 {
+								sink.lit(b" ", false);
+							}
+							if let Some(key) = e.key {
+								sink.lit(b"[", false);
+								self.word(unit, &unit.words[key as usize], sink, quoted, rhs)?;
+								sink.lit(if e.append { b"]+=" } else { b"]=" }, false);
+							}
+							self.word(unit, &unit.words[e.value as usize], sink, quoted, rhs)?;
+							Ok(())
+						})?;
+						sink.lit(b")", false);
+					},
+					Part::Zsh(t) => self.zsh_word(t, w.kind, sink)?,
+					_ => self.part(unit, part, sink, quoted, rhs)?,
+				}
+				Ok(())
+			})?;
 		Ok(())
 	}
 
@@ -869,7 +883,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut done = 0;
 		let mut cand = at.first;
 		let mut j = 0;
-		while j < b.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if j >= b.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let c = b[j];
 			if cand && c == b'~' {
 				let end = b[j + 1..]
@@ -885,7 +902,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 					done = end;
 					j = end;
 					cand = false;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			cand = match c {
@@ -897,7 +914,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				_ => false,
 			};
 			j += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Self::lit_text(sink, &b[done..], rhs);
 		Ok(())
 	}
@@ -1477,13 +1495,13 @@ impl<'e, 'c> Expander<'e, 'c> {
 		{
 			f.end();
 		}
-		for (i, field) in fields.iter().enumerate() {
+		fields.iter().enumerate().for_each(|(i, field)| {
 			if i > 0 {
 				outer.split(b" ");
 			}
 			outer.push_quoted(field);
 			outer.have = true;
-		}
+		});
 		Ok(())
 	}
 
@@ -1831,12 +1849,15 @@ impl<'e, 'c> Expander<'e, 'c> {
 		out: &mut Vec<CompoundElem>,
 	) -> X<()> {
 		let mut i = 0;
-		while i < elems.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if i >= elems.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let key = self.kv_word(unit, &elems[i], Tilde::Start)?;
 			if decl {
 				out.push(CompoundElem { key: None, append: false, value: key });
 				i += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let value_elem = elems.get(i + 1);
 			i += 2;
@@ -1847,14 +1868,15 @@ impl<'e, 'c> Expander<'e, 'c> {
 					ex.k.diag(ex.cx, ex.vp, ex.line, Diag::Usage { msg });
 					Ok(Val::Unset)
 				})?;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let value = match value_elem {
 				Some(e) => self.kv_word(unit, e, Tilde::Colon)?,
 				None => BString::default(),
 			};
 			out.push(CompoundElem { key: Some(key), append: false, value });
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 
@@ -1904,12 +1926,12 @@ impl<'e, 'c> Expander<'e, 'c> {
 		// One word's fields and glob entries, reused across elements.
 		let mut words = Vec::new();
 		let mut word_globs = Vec::new();
-		for e in elems {
+		IntoIterator::into_iter(elems).try_for_each(|e| -> X<()> {
 			if let Some(key) = e.key {
 				let key = self.scalar(unit, &unit.words[key as usize])?;
 				let value = self.scalar(unit, &unit.words[e.value as usize])?;
 				out.push(CompoundElem { key: Some(key), append: e.append, value });
-				continue;
+				return Ok(());
 			}
 			let w = &unit.words[e.value as usize];
 			match globs.as_deref_mut() {
@@ -1925,7 +1947,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				append: e.append,
 				value,
 			}));
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1951,9 +1974,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 			return Ok(false);
 		};
 		let mut sink = Sink::Scalar(Vec::new());
-		for part in &w.parts[..w.parts.len() - 1] {
+		IntoIterator::into_iter(&w.parts[..w.parts.len() - 1]).try_for_each(|part| -> X<()> {
 			self.part(unit, part, &mut sink, false, false)?;
-		}
+			Ok(())
+		})?;
 		if let Sink::Scalar(text) = sink {
 			prefix.extend_from_slice(&text);
 		}
@@ -1988,7 +2012,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let amp = state::option(&mut self.k.root, self.cx.store, self.vp, OptId::PatsubReplacement)?;
 		let mut out = Vec::with_capacity(marked.len());
 		let mut i = 0;
-		while i < marked.len() {
+		omp_continuum::unfold(|| {
+			if i >= marked.len() {
+				return Some(());
+			}
 			let (byte, quoted) = if marked[i] == CTLESC && i + 1 < marked.len() {
 				i += 2;
 				(marked[i - 1], true)
@@ -2000,7 +2027,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 				out.push(b'\\');
 			}
 			out.push(byte);
-		}
+			None
+		});
 		Ok(BString::from(out))
 	}
 
@@ -2015,15 +2043,18 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let promptvars = opt(self, OptId::Promptvars)?;
 		let mut out = Vec::with_capacity(text.len());
 		let lit = |out: &mut Vec<u8>, bytes: &[u8]| {
-			for &byte in bytes {
+			IntoIterator::into_iter(bytes).for_each(|&byte| {
 				if promptvars && matches!(byte, b'\\' | b'$' | b'`') {
 					out.push(b'\\');
 				}
 				out.push(byte);
-			}
+			});
 		};
 		let mut i = 0;
-		while i < text.len() {
+		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			if i >= text.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let ch = text[i];
 			if posix && ch == b'!' {
 				// posix mode: `!` is the history number, `!!` a `!`.
@@ -2034,12 +2065,12 @@ impl<'e, 'c> Expander<'e, 'c> {
 					lit(&mut out, b"1");
 					i += 1;
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if ch != b'\\' || i + 1 == text.len() {
 				out.push(ch);
 				i += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let esc = text[i + 1];
 			i += 2;
@@ -2170,7 +2201,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 					out.push(esc);
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if !promptvars {
 			return Ok(BString::from(out));
 		}
@@ -2395,7 +2427,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 					Some(crate::bash::store::Record::Misc(v)) if v.as_slice() == b"1"
 				);
 				let mut s = BString::default();
-				for opt in FLAG_OPTS {
+				IntoIterator::into_iter(FLAG_OPTS).try_for_each(|opt| -> X<()> {
 					if state::option(&mut self.k.root, self.cx.store, self.vp, opt)?
 						&& let Some(c) = opt.flag()
 					{
@@ -2405,7 +2437,8 @@ impl<'e, 'c> Expander<'e, 'c> {
 					if opt == OptId::Hashall && interactive {
 						s.push(b'i');
 					}
-				}
+					Ok(())
+				})?;
 				// `s`: the script is read from standard input; `c`: a `-c`
 				// string (bash appends it last). Recorded when the top-level
 				// run starts, so subshells inherit it.
@@ -2693,10 +2726,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 						return Ok(Val::Unset);
 					};
 					let mut out = BString::from("set --");
-					for it in &items {
+					IntoIterator::into_iter(&items).for_each(|it| {
 						out.push(b' ');
 						out.extend_from_slice(&quote::single(it));
-					}
+					});
 					Val::Str(out)
 				},
 				(ParamRef::Var(name), Some(SubIr::At | SubIr::Star)) => {
@@ -2740,9 +2773,10 @@ impl<'e, 'c> Expander<'e, 'c> {
 				Val::Str(s) => Val::Str(self.prompt(&s)?),
 				Val::List { items, star } => {
 					let mut out = Vec::with_capacity(items.len());
-					for it in &items {
+					IntoIterator::into_iter(&items).try_for_each(|it| -> X<()> {
 						out.push(self.prompt(it)?);
-					}
+						Ok(())
+					})?;
 					Val::List { items: out, star }
 				},
 			},
@@ -2762,7 +2796,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 					// shows them (bare when plain), values double-quoted; an
 					// associative array ends with a space.
 					let mut s = BString::default();
-					for (i, (k, val)) in pairs.iter().enumerate() {
+					pairs.iter().enumerate().for_each(|(i, (k, val))| {
 						if i > 0 {
 							s.push(b' ');
 						}
@@ -2773,7 +2807,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 						}
 						s.push(b' ');
 						s.extend_from_slice(&quote::declare(val));
-					}
+					});
 					if assoc && !pairs.is_empty() {
 						s.push(b' ');
 					}
@@ -2959,7 +2993,7 @@ const fn dynamic_table(name: &[u8]) -> Option<crate::bash::store::Table> {
 pub fn attr_letters(v: &Var) -> BString {
 	let mut s = BString::default();
 	// bash `var_attribute_string`: a A i n r t x c l u.
-	for (a, c) in [
+	IntoIterator::into_iter([
 		(Attrs::INDEXED, b'a'),
 		(Attrs::ASSOC, b'A'),
 		(Attrs::INTEGER, b'i'),
@@ -2970,14 +3004,15 @@ pub fn attr_letters(v: &Var) -> BString {
 		(Attrs::CAPITALIZE, b'c'),
 		(Attrs::LOWER, b'l'),
 		(Attrs::UPPER, b'u'),
-	] {
+	])
+	.for_each(|(a, c)| {
 		let present = v.attrs.contains(a)
 			|| (a == Attrs::INDEXED && matches!(v.value, VarValue::Indexed(_)))
 			|| (a == Attrs::ASSOC && matches!(v.value, VarValue::Assoc(_)));
 		if present {
 			s.push(c);
 		}
-	}
+	});
 	s
 }
 
@@ -2995,43 +3030,54 @@ const fn pair_of(open: u8) -> (u8, u8) {
 /// `]`, `$`, `` ` ``, `~`, `\`, `'`, `"`), escaped once more for the
 /// arithmetic-text parse that reads `out`.
 fn push_quoted_subscript(out: &mut Vec<u8>, value: &[u8]) {
-	for &c in value {
+	IntoIterator::into_iter(value).for_each(|&c| {
 		match c {
 			// `\c` that the arithmetic-text parse keeps as is.
 			b'$' | b'`' | b'"' | b'\\' => out.extend_from_slice(&[b'\\', b'\\', b'\\', c]),
 			b'[' | b']' | b'~' | b'\'' => out.extend_from_slice(&[b'\\', c]),
 			_ => out.push(c),
 		}
-	}
+	});
 }
 
 /// The index of the `` ` `` closing a command substitution whose text
 /// starts at `i`.
-const fn skip_backquote(s: &[u8], mut i: usize) -> Option<usize> {
-	while i < s.len() {
-		match s[i] {
-			b'\\' => i += 2,
-			b'`' => return Some(i),
-			_ => i += 1,
+fn skip_backquote(s: &[u8], mut i: usize) -> Option<usize> {
+	omp_continuum::unfold(|| {
+		match s.get(i) {
+			None => return Some(None),
+			Some(b'\\') => i += 2,
+			Some(b'`') => return Some(Some(i)),
+			Some(_) => i += 1,
 		}
-	}
-	None
+		None
+	})
 }
 
 /// The index of the `"` closing a double-quoted string whose text starts
 /// at `i` (bash `skip_double_quoted`).
 fn skip_dquoted(s: &[u8], mut i: usize) -> Option<usize> {
-	while i < s.len() {
-		match s[i] {
-			b'\\' => i += 2,
-			b'"' => return Some(i),
-			b'`' => i = skip_backquote(s, i + 1)? + 1,
-			b'$' if matches!(s.get(i + 1), Some(b'(' | b'{' | b'[')) => {
-				let (open, close) = pair_of(s[i + 1]);
-				i = skip_pair(s, i + 2, open, close)? + 1;
-			},
-			_ => i += 1,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= s.len() {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
+			match s[i] {
+				b'\\' => i += 2,
+				b'"' => {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(i))));
+				},
+				b'`' => i = skip_backquote(s, i + 1)? + 1,
+				b'$' if matches!(s.get(i + 1), Some(b'(' | b'{' | b'[')) => {
+					let (open, close) = pair_of(s[i + 1]);
+					i = skip_pair(s, i + 2, open, close)? + 1;
+				},
+				_ => i += 1,
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -3041,31 +3087,39 @@ fn skip_dquoted(s: &[u8], mut i: usize) -> Option<usize> {
 /// substitutions skipped); `None` when unterminated.
 fn skip_pair(s: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
 	let mut depth = 1usize;
-	while i < s.len() {
-		let c = s[i];
-		if c == b'\\' {
-			i += 2;
-		} else if c == b'`' {
-			i = skip_backquote(s, i + 1)? + 1;
-		} else if c == open {
-			depth += 1;
-			i += 1;
-		} else if c == close {
-			depth -= 1;
-			if depth == 0 {
-				return Some(i);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			if i >= s.len() {
+				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-			i += 1;
-		} else if c == b'\'' {
-			i += s[i + 1..].iter().position(|&q| q == b'\'')? + 2;
-		} else if c == b'"' {
-			i = skip_dquoted(s, i + 1)? + 1;
-		} else if c == b'$' && matches!(s.get(i + 1), Some(b'(' | b'{')) {
-			let (o, cl) = pair_of(s[i + 1]);
-			i = skip_pair(s, i + 2, o, cl)? + 1;
-		} else {
-			i += 1;
-		}
+			let c = s[i];
+			if c == b'\\' {
+				i += 2;
+			} else if c == b'`' {
+				i = skip_backquote(s, i + 1)? + 1;
+			} else if c == open {
+				depth += 1;
+				i += 1;
+			} else if c == close {
+				depth -= 1;
+				if depth == 0 {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(i))));
+				}
+				i += 1;
+			} else if c == b'\'' {
+				i += s[i + 1..].iter().position(|&q| q == b'\'')? + 2;
+			} else if c == b'"' {
+				i = skip_dquoted(s, i + 1)? + 1;
+			} else if c == b'$' && matches!(s.get(i + 1), Some(b'(' | b'{')) {
+				let (o, cl) = pair_of(s[i + 1]);
+				i = skip_pair(s, i + 2, o, cl)? + 1;
+			} else {
+				i += 1;
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -3078,7 +3132,10 @@ fn subscript_as_arith_text(sub: &[u8]) -> Vec<u8> {
 	let special = |c: u8| matches!(c, b'$' | b'`' | b'"' | b'\\');
 	let mut out = Vec::with_capacity(sub.len() + 8);
 	let mut i = 0;
-	while i < sub.len() {
+	omp_continuum::unfold(|| {
+		if i >= sub.len() {
+			return Some(());
+		}
 		let c = sub[i];
 		let end = match c {
 			b'\\' => {
@@ -3089,21 +3146,21 @@ fn subscript_as_arith_text(sub: &[u8]) -> Vec<u8> {
 					None => out.push(b'\\'),
 				}
 				i += 2;
-				continue;
+				return None;
 			},
 			b'\'' => {
 				let Some(n) = sub[i + 1..].iter().position(|&q| q == b'\'') else {
 					out.extend_from_slice(&sub[i..]);
-					break;
+					return Some(());
 				};
-				for &d in &sub[i + 1..i + 1 + n] {
+				IntoIterator::into_iter(&sub[i + 1..i + 1 + n]).for_each(|&d| {
 					if special(d) {
 						out.push(b'\\');
 					}
 					out.push(d);
-				}
+				});
 				i += n + 2;
-				continue;
+				return None;
 			},
 			b'"' => skip_dquoted(sub, i + 1),
 			b'`' => skip_backquote(sub, i + 1),
@@ -3114,13 +3171,14 @@ fn subscript_as_arith_text(sub: &[u8]) -> Vec<u8> {
 			_ => {
 				out.push(c);
 				i += 1;
-				continue;
+				return None;
 			},
 		};
 		let end = end.map_or(sub.len(), |e| e + 1);
 		out.extend_from_slice(&sub[i..end]);
 		i = end;
-	}
+		None
+	});
 	out
 }
 
@@ -3174,7 +3232,10 @@ fn trim(text: &[u8], pat: &Pattern, suffix: bool, longest: bool) -> BString {
 /// a literal `&`, `\\` a backslash, any other `\x` stays `\x`.
 fn replacement(rep: &[u8], matched: &[u8], out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < rep.len() {
+	omp_continuum::unfold(|| {
+		if i >= rep.len() {
+			return Some(());
+		}
 		match rep[i] {
 			b'\\' if matches!(rep.get(i + 1), Some(b'&' | b'\\')) => {
 				out.push(rep[i + 1]);
@@ -3189,7 +3250,8 @@ fn replacement(rep: &[u8], matched: &[u8], out: &mut Vec<u8>) {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 }
 
 fn replace(
@@ -3236,27 +3298,31 @@ fn replace(
 	// bash `match_pattern` with `MATCH_ANY`: leftmost-longest matches; an
 	// empty one is skipped by one character.
 	let mut i = 0;
-	while i < len {
+	omp_continuum::unfold(|| {
+		if i >= len {
+			return Some(());
+		}
 		let Some(m) = pat.find(text, i) else {
-			break;
+			return Some(());
 		};
 		out.extend_from_slice(&text[i..m.start]);
 		if m.end > m.start {
 			replacement(rep, &text[m.clone()], &mut out);
 			i = m.end;
 			if mode == ReplaceIr::First {
-				break;
+				return Some(());
 			}
 		} else {
 			if m.start >= len {
 				i = len;
-				break;
+				return Some(());
 			}
 			let step = bstr::decode_utf8(&text[m.start..]).1.max(1);
 			out.extend_from_slice(&text[m.start..m.start + step]);
 			i = m.start + step;
 		}
-	}
+		None
+	});
 	out.extend_from_slice(&text[i..]);
 	BString::from(out)
 }
@@ -3264,7 +3330,7 @@ fn replace(
 fn case_convert(s: &[u8], mode: CaseIr, all: bool, pat: Option<&Pattern>) -> BString {
 	let text = s.to_str_lossy();
 	let mut out = String::with_capacity(text.len());
-	for (i, c) in text.chars().enumerate() {
+	text.chars().enumerate().for_each(|(i, c)| {
 		let mut tmp = [0; char::MAX_LEN_UTF8];
 		let hit =
 			(all || i == 0) && pat.is_none_or(|p| p.matches(c.encode_utf8(&mut tmp).as_bytes()));
@@ -3283,7 +3349,7 @@ fn case_convert(s: &[u8], mode: CaseIr, all: bool, pat: Option<&Pattern>) -> BSt
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	BString::from(out)
 }
 
@@ -3308,12 +3374,12 @@ impl Sink<'_> {
 				}
 			},
 			Self::Regex(s) => {
-				for &c in b {
+				IntoIterator::into_iter(b).for_each(|&c| {
 					if quoted || matches!(c, CTLESC | CTLNUL) {
 						s.push(CTLESC);
 					}
 					s.push(c);
-				}
+				});
 			},
 		}
 	}
@@ -3353,7 +3419,7 @@ pub struct CompoundElem {
 /// single-quoted, `[k]=v` / `[k]+=v` for keyed elements.
 pub fn compound_text(elems: &[CompoundElem]) -> BString {
 	let mut text = BString::from("(");
-	for (i, e) in elems.iter().enumerate() {
+	elems.iter().enumerate().for_each(|(i, e)| {
 		if i > 0 {
 			text.push(b' ');
 		}
@@ -3363,7 +3429,7 @@ pub fn compound_text(elems: &[CompoundElem]) -> BString {
 			text.extend_from_slice(if e.append { b"]+=" } else { b"]=" });
 		}
 		text.extend_from_slice(&compound_quote(&e.value));
-	}
+	});
 	text.push(b')');
 	text
 }
@@ -3377,13 +3443,13 @@ fn compound_quote(word: &[u8]) -> BString {
 	}
 	let mut out = Vec::with_capacity(word.len() + 2);
 	out.push(b'\'');
-	for &c in word {
+	IntoIterator::into_iter(word).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	BString::from(out)
 }
@@ -3395,12 +3461,18 @@ fn ifs_has(ifs: &[u8], c: &[u8], wide: bool) -> bool {
 		return ifs.contains(&c[0]);
 	}
 	let mut j = 0;
-	while j < ifs.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if j >= ifs.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let m = bstr::decode_utf8(&ifs[j..]).1.max(1);
 		if &ifs[j..j + m] == c {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		j += m;
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -3432,11 +3504,11 @@ fn fixed_text(w: &Word) -> Cow<'_, [u8]> {
 		[Part::Lit(b) | Part::Quoted(b)] => Cow::Borrowed(b.as_slice()),
 		parts => {
 			let mut out = Vec::with_capacity(lit_len(w));
-			for p in parts {
+			IntoIterator::into_iter(parts).for_each(|p| {
 				if let Part::Lit(b) | Part::Quoted(b) = p {
 					out.extend_from_slice(b);
 				}
-			}
+			});
 			Cow::Owned(out)
 		},
 	}
@@ -3450,13 +3522,11 @@ fn fixed_pattern(w: &Word) -> Cow<'_, [u8]> {
 		[Part::Lit(b)] => Cow::Borrowed(b.as_slice()),
 		parts => {
 			let mut out = Vec::with_capacity(lit_len(w));
-			for p in parts {
-				match p {
-					Part::Lit(b) => out.extend_from_slice(b),
-					Part::Quoted(b) => quote::glob_escape(b, &mut out),
-					_ => {},
-				}
-			}
+			IntoIterator::into_iter(parts).for_each(|p| match p {
+				Part::Lit(b) => out.extend_from_slice(b),
+				Part::Quoted(b) => quote::glob_escape(b, &mut out),
+				_ => {},
+			});
 			Cow::Owned(out)
 		},
 	}
@@ -3501,24 +3571,27 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(marked.len() * 2);
 	let (mut cclass, mut equiv, mut collsym) = (false, false, false);
 	let mut i = 0;
-	while i < marked.len() {
+	if omp_continuum::unfold(|| {
+		if i >= marked.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = marked[i];
 		if c == CTLESC {
 			let Some(next) = at(i + 1) else {
 				out.push(c);
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			if is_ere_char(next) {
 				out.push(b'\\');
 			}
 			out.push(next);
 			i += 2;
-			continue;
+			return None;
 		}
 		if c != b'[' || (i > 0 && marked[i - 1] == CTLESC) {
 			out.push(c);
 			i += 1;
-			continue;
+			return None;
 		}
 		// A bracket expression: copied with its markers dropped, or, when
 		// it does not close, the `[` is literal text and scanning resumes
@@ -3538,15 +3611,15 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 			ch = at(j);
 			j += 1;
 		}
-		let closed = loop {
+		let closed = match omp_continuum::unfold(|| {
 			let Some(c) = ch else {
-				return out;
+				return Some(std::ops::ControlFlow::Break(()));
 			};
 			let next = at(j);
 			match c {
 				CTLESC => {
 					let Some(byte) = next else {
-						return out;
+						return Some(std::ops::ControlFlow::Break(()));
 					};
 					out.push(byte);
 					j += 1;
@@ -3590,10 +3663,14 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 			ch = at(j);
 			j += 1;
 			match ch {
-				Some(b']') => break true,
-				None => break false,
+				Some(b']') => return Some(std::ops::ControlFlow::Continue(true)),
+				None => return Some(std::ops::ControlFlow::Continue(false)),
 				Some(_) => {},
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(()) => return Some(std::ops::ControlFlow::Break(())),
 		};
 		if closed {
 			out.push(b']');
@@ -3602,18 +3679,22 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 			out.truncate(saved);
 			i += 1;
 		}
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return out;
 	}
 	out
 }
 
 fn join(items: &[BString], sep: &[u8]) -> Vec<u8> {
 	let mut out = Vec::new();
-	for (i, it) in items.iter().enumerate() {
+	items.iter().enumerate().for_each(|(i, it)| {
 		if i > 0 {
 			out.extend_from_slice(sep);
 		}
 		out.extend_from_slice(it);
-	}
+	});
 	out
 }
 
@@ -3688,15 +3769,15 @@ impl Fields<'_> {
 			self.push_quoted(&joined);
 			self.have = true;
 		} else if quoted || (self.whole_at && !star) {
-			for (i, it) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(i, it)| {
 				if i > 0 {
 					self.end();
 				}
 				self.push_quoted(it);
 				self.have = true;
-			}
+			});
 		} else if self.ifs.as_ref().is_some_and(|s| s.is_empty()) {
-			for (i, it) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(i, it)| {
 				if i > 0 && self.have {
 					self.end();
 				}
@@ -3704,7 +3785,7 @@ impl Fields<'_> {
 					self.push_raw(it);
 					self.have = true;
 				}
-			}
+			});
 		} else {
 			let joined = join(items, ifs_sep(self.ifs.as_deref()));
 			self.split(&joined);
@@ -3731,7 +3812,10 @@ impl Fields<'_> {
 		// Whitespace ended the current field; the next text starts a new one.
 		let mut pending = false;
 		let mut i = 0;
-		while i < value.len() {
+		omp_continuum::unfold(|| {
+			if i >= value.len() {
+				return Some(());
+			}
 			let n = if wide {
 				bstr::decode_utf8(&value[i..]).1.max(1)
 			} else {
@@ -3754,7 +3838,8 @@ impl Fields<'_> {
 				self.push_raw(c);
 				self.have = true;
 			}
-		}
+			None
+		});
 		if pending {
 			self.end();
 		}
@@ -4131,10 +4216,16 @@ fn func_binds(
 	vp: &Vproc,
 	name: &[u8],
 ) -> Result<bool, StoreError> {
-	for i in 0..state::scope_count(root, vp) {
-		if state::scope_func(store, vp, i)?.is_some() && state::scope_binds(store, vp, i, name)? {
-			return Ok(true);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		0..state::scope_count(root, vp),
+		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			if state::scope_func(store, vp, i)?.is_some() && state::scope_binds(store, vp, i, name)? {
+				return Ok(std::ops::ControlFlow::Break(Ok(true)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }

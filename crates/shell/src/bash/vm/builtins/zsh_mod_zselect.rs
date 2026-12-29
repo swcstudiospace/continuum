@@ -59,70 +59,83 @@ pub fn zselect(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut outarray = BString::from("reply");
 	let mut outhash: Option<BString> = None;
 	let mut i = 0;
-	while let Some(word) = args.get(i) {
-		let arg = word.clone();
-		if arg.first() == Some(&b'-') {
-			let mut p = 1;
-			while let Some(&c) = arg.get(p) {
-				match c {
-					b'a' | b'A' => {
-						let Some(name) = opt_arg(args, &mut i, &arg, p) else {
-							ctx.usage(format!("argument expected after -{}", char::from(c)));
-							return done(1);
-						};
-						if name.first().is_some_and(u8::is_ascii_digit)
-							|| !params::isident(&name, params::wide_idents_ctx(ctx))
-						{
-							ctx.usage(format!("invalid array name: {}", BStr::new(&name)));
-							return done(1);
-						}
-						if c == b'a' {
-							outarray = name;
-						} else {
-							outhash = Some(name);
-						}
-						break;
-					},
-					b'r' => which = 0,
-					b'w' => which = 1,
-					b'e' => which = 2,
-					b't' => {
-						let Some(t) = opt_arg(args, &mut i, &arg, p) else {
-							ctx.usage(format!("argument expected after -{}", char::from(c)));
-							return done(1);
-						};
-						if !t.first().is_some_and(u8::is_ascii_digit) {
-							ctx.usage("number expected after -t");
-							return done(1);
-						}
-						let (n, rest) = zstrtol(&t);
-						if !rest.is_empty() {
-							ctx.usage(format!("garbage after -t argument: {}", BStr::new(rest)));
-							return done(1);
-						}
-						// Hundredths of a second.
-						let n = u64::try_from(n).unwrap_or(0);
-						timeout_ns = Some(n / 100 * 1_000_000_000 + n % 100 * 10_000_000);
-						break;
-					},
-					// zsh goes on with the next character after the digits
-					// it took, so `-r12` names fds 12 and 2.
-					_ => {
-						if !handle_digits(ctx, &arg[p..], &mut sets[which]) {
-							return done(1);
-						}
-					},
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(word) => {
+			let arg = word.clone();
+			if arg.first() == Some(&b'-') {
+				let mut p = 1;
+				if let std::ops::ControlFlow::Break(value) =
+					omp_continuum::unfold(|| match arg.get(p) {
+						Some(&c) => {
+							match c {
+								b'a' | b'A' => {
+									let Some(name) = opt_arg(args, &mut i, &arg, p) else {
+										ctx.usage(format!("argument expected after -{}", char::from(c)));
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									};
+									if name.first().is_some_and(u8::is_ascii_digit)
+										|| !params::isident(&name, params::wide_idents_ctx(ctx))
+									{
+										ctx.usage(format!("invalid array name: {}", BStr::new(&name)));
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									}
+									if c == b'a' {
+										outarray = name;
+									} else {
+										outhash = Some(name);
+									}
+									return Some(std::ops::ControlFlow::Continue(()));
+								},
+								b'r' => which = 0,
+								b'w' => which = 1,
+								b'e' => which = 2,
+								b't' => {
+									let Some(t) = opt_arg(args, &mut i, &arg, p) else {
+										ctx.usage(format!("argument expected after -{}", char::from(c)));
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									};
+									if !t.first().is_some_and(u8::is_ascii_digit) {
+										ctx.usage("number expected after -t");
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									}
+									let (n, rest) = zstrtol(&t);
+									if !rest.is_empty() {
+										ctx.usage(format!("garbage after -t argument: {}", BStr::new(rest)));
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									}
+									// Hundredths of a second.
+									let n = u64::try_from(n).unwrap_or(0);
+									timeout_ns = Some(n / 100 * 1_000_000_000 + n % 100 * 10_000_000);
+									return Some(std::ops::ControlFlow::Continue(()));
+								},
+								// zsh goes on with the next character after the digits
+								// it took, so `-r12` names fds 12 and 2.
+								_ => {
+									if !handle_digits(ctx, &arg[p..], &mut sets[which]) {
+										return Some(std::ops::ControlFlow::Break(done(1)));
+									}
+								},
+							}
+							p += 1;
+							None
+						},
+						_ => Some(std::ops::ControlFlow::Continue(())),
+					}) {
+					return Some(std::ops::ControlFlow::Break(value));
 				}
-				p += 1;
+			} else if !handle_digits(ctx, &arg, &mut sets[which]) {
+				return Some(std::ops::ControlFlow::Break(done(1)));
 			}
-		} else if !handle_digits(ctx, &arg, &mut sets[which]) {
-			return done(1);
-		}
-		i += 1;
+			i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
-	for s in &mut sets {
+	IntoIterator::into_iter(&mut sets).for_each(|s| {
 		s.sort_unstable();
-	}
+	});
 	let ready = match fd_probe(ctx, FdProbe::Select { sets, timeout_ns })? {
 		FdAnswer::Ready(ready) => ready,
 		FdAnswer::Err(e) => {
@@ -140,8 +153,8 @@ pub fn zselect(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	match &outhash {
 		// fd → the subset of `rwe` it is ready for, in first-seen order.
 		Some(_) => {
-			for (set, &ch) in ready.iter().zip(&FDCHAR) {
-				for fd in set {
+			ready.iter().zip(&FDCHAR).for_each(|(set, &ch)| {
+				IntoIterator::into_iter(set).for_each(|fd| {
 					let key = BString::from(fd.to_string());
 					match out.iter().position(|k| *k == key) {
 						Some(at) if at % 2 == 0 => {
@@ -154,17 +167,17 @@ pub fn zselect(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 							out.push(BString::from(vec![ch]));
 						},
 					}
-				}
-			}
+				});
+			});
 		},
 		// `-r fd… -w fd… -e fd…`.
 		None => {
-			for (set, &ch) in ready.iter().zip(&FDCHAR) {
+			ready.iter().zip(&FDCHAR).for_each(|(set, &ch)| {
 				if !set.is_empty() {
 					out.push(BString::from(vec![b'-', ch]));
 					out.extend(set.iter().map(|fd| BString::from(fd.to_string())));
 				}
-			}
+			});
 		},
 	}
 	let r = match outhash {

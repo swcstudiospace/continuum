@@ -160,27 +160,29 @@ fn scalar(
 /// `erasedups` removes earlier copies from the list.
 fn keep_line(control: &[u8], line: &[u8], list: &mut List) -> bool {
 	let mut keep = true;
-	for word in control.split(|&c| c == b':') {
-		match word {
-			b"ignorespace" => keep &= !line.starts_with(b" "),
-			b"ignoredups" => keep &= list.entries.last().is_none_or(|last| last != line),
-			b"ignoreboth" => {
-				keep &= !line.starts_with(b" ") && list.entries.last().is_none_or(|last| last != line);
-			},
-			b"erasedups" => {
-				let mut i = 0;
-				while i < list.entries.len() {
-					if list.entries[i] == line {
-						list.entries.remove(i);
-						list.times.remove(i);
-					} else {
-						i += 1;
-					}
+	control.split(|&c| c == b':').for_each(|word| match word {
+		b"ignorespace" => keep &= !line.starts_with(b" "),
+		b"ignoredups" => keep &= list.entries.last().is_none_or(|last| last != line),
+		b"ignoreboth" => {
+			keep &= !line.starts_with(b" ") && list.entries.last().is_none_or(|last| last != line);
+		},
+		b"erasedups" => {
+			let mut i = 0;
+			omp_continuum::unfold(|| {
+				if i >= list.entries.len() {
+					return Some(());
 				}
-			},
-			_ => {},
-		}
-	}
+				if list.entries[i] == line {
+					list.entries.remove(i);
+					list.times.remove(i);
+				} else {
+					i += 1;
+				}
+				None
+			});
+		},
+		_ => {},
+	});
 	keep
 }
 
@@ -379,12 +381,16 @@ fn write_now<'b>(ctx: &Ctx<'_, '_>, fd: i32, mut bytes: &'b [u8]) -> &'b [u8] {
 	let waker = ctx.k.waker.clone();
 	let mut tcx = std::task::Context::from_waker(&waker);
 	let handle = ctx.vp.fds.handle(fd);
-	while !bytes.is_empty() {
+	omp_continuum::unfold(|| {
+		if bytes.is_empty() {
+			return Some(());
+		}
 		match handle.poll_write(&mut tcx, bytes) {
 			std::task::Poll::Ready(Ok(n)) if n > 0 => bytes = &bytes[n..],
-			_ => break,
+			_ => return Some(()),
 		}
-	}
+		None
+	});
 	bytes
 }
 
@@ -401,44 +407,54 @@ pub fn fc(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut listing, mut numbered, mut reverse, mut execute) = (false, true, false, false);
 	let mut editor: Option<BString> = None;
 	let mut i = 0;
-	while let Some(arg) = args.get(i) {
-		if arg.as_slice() == b"--" {
-			i += 1;
-			break;
-		}
-		if arg.len() < 2 || arg[0] != b'-' || fc_number(arg) {
-			break;
-		}
-		for (j, &c) in arg.iter().enumerate().skip(1) {
-			match c {
-				b'l' => listing = true,
-				b'n' => numbered = false,
-				b'r' => reverse = true,
-				b's' => execute = true,
-				b'e' => {
-					let attached = &arg[j + 1..];
-					editor = Some(if attached.is_empty() {
-						i += 1;
-						if let Some(name) = args.get(i) {
-							name.clone()
-						} else {
-							ctx.usage("-e: option requires an argument");
-							ctx.builtin_usage();
-							return done(2);
-						}
-					} else {
-						attached.into()
-					});
-					break;
-				},
-				c => {
-					ctx.usage(format!("-{}: invalid option", char::from(c)));
-					ctx.builtin_usage();
-					return done(2);
-				},
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(arg) => {
+			if arg.as_slice() == b"--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		i += 1;
+			if arg.len() < 2 || arg[0] != b'-' || fc_number(arg) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			if let std::ops::ControlFlow::Break(Some(value)) =
+				arg.iter().enumerate().skip(1).try_for_each(|(j, &c)| {
+					match c {
+						b'l' => listing = true,
+						b'n' => numbered = false,
+						b'r' => reverse = true,
+						b's' => execute = true,
+						b'e' => {
+							let attached = &arg[j + 1..];
+							editor = Some(if attached.is_empty() {
+								i += 1;
+								if let Some(name) = args.get(i) {
+									name.clone()
+								} else {
+									ctx.usage("-e: option requires an argument");
+									ctx.builtin_usage();
+									return std::ops::ControlFlow::Break(Some(done(2)));
+								}
+							} else {
+								attached.into()
+							});
+							return std::ops::ControlFlow::Break(None);
+						},
+						c => {
+							ctx.usage(format!("-{}: invalid option", char::from(c)));
+							ctx.builtin_usage();
+							return std::ops::ControlFlow::Break(Some(done(2)));
+						},
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
+			i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let rest = &args[i..];
 	execute |= editor.as_ref().is_some_and(|e| e == "-");
@@ -462,12 +478,12 @@ pub fn fc(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			return done(1);
 		};
 		let mut command = list.entries[found].clone();
-		for sub in subs {
+		IntoIterator::into_iter(subs).for_each(|sub| {
 			let (pat, rep) = sub.split_once_str(b"=").unwrap_or((sub.as_slice(), b""));
 			if !pat.is_empty() {
 				command = command.replace(pat, rep).into();
 			}
-		}
+		});
 		// bash echoes the command before running it.
 		let mut echoed = command.clone();
 		echoed.push(b'\n');
@@ -599,20 +615,25 @@ fn display(ctx: &mut Ctx<'_, '_>, list: &List, rest: &[BString]) -> R {
 	let len = list.entries.len();
 	let first = limit.map_or(0, |n| len.saturating_sub(usize::try_from(n).unwrap_or(usize::MAX)));
 	let mut out = Vec::new();
-	for (i, line) in list.entries.iter().enumerate().skip(first) {
-		out.extend_from_slice(format!("{:5}  ", list.base + i as i64).as_bytes());
-		if let Some(fmt) = &timefmt {
-			let t = list.times.get(i).copied().unwrap_or(0);
-			if t == 0 {
-				out.extend_from_slice(b"??");
-			} else {
-				let (off, abbr) = ctx.cx.host.tz_offset(tz.as_ref().map(|t| t.as_bstr()), t);
-				out.extend_from_slice(&super::strftime::format(fmt, t, off, &abbr));
+	list
+		.entries
+		.iter()
+		.enumerate()
+		.skip(first)
+		.for_each(|(i, line)| {
+			out.extend_from_slice(format!("{:5}  ", list.base + i as i64).as_bytes());
+			if let Some(fmt) = &timefmt {
+				let t = list.times.get(i).copied().unwrap_or(0);
+				if t == 0 {
+					out.extend_from_slice(b"??");
+				} else {
+					let (off, abbr) = ctx.cx.host.tz_offset(tz.as_ref().map(|t| t.as_bstr()), t);
+					out.extend_from_slice(&super::strftime::format(fmt, t, off, &abbr));
+				}
 			}
-		}
-		out.extend_from_slice(line);
-		out.push(b'\n');
-	}
+			out.extend_from_slice(line);
+			out.push(b'\n');
+		});
 	ctx.out(&out);
 	done(0)
 }

@@ -155,15 +155,16 @@ const WORD_POOL_BYTES: usize = 256;
 /// fields into them instead of allocating (xeon profile: `mi_free` +
 /// `mi_malloc` ~5 % on loop/func).
 fn pool_words(pool: &mut Vec<BString>, words: &mut Vec<BString>) {
-	for mut w in words.drain(..) {
+	let _ = words.drain(..).try_for_each(|mut w| {
 		if pool.len() >= WORD_POOL {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if w.capacity() <= WORD_POOL_BYTES {
 			w.clear();
 			pool.push(w);
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 /// A command name the engine runs as a path rather than looking up: it has
@@ -259,12 +260,12 @@ pub fn exec(
 		vp.fds.set_command_tag(Some(tag));
 	}
 	let cmd = &unit.cmds[op.a as usize];
-	loop {
+	omp_continuum::unfold(|| -> Option<Flow> {
 		let stage = st(vp).stage;
 		match stage {
 			Stage::Expand => {
 				if let Some(flow) = expand(k, vp, cx, unit, op, line) {
-					return flow;
+					return Some(flow);
 				}
 			},
 			Stage::Redirect
@@ -297,7 +298,7 @@ pub fn exec(
 					}
 					match res {
 						Ok(()) => {},
-						Err(super::redir::Halt::Flow(f)) => return f,
+						Err(super::redir::Halt::Flow(f)) => return Some(f),
 						Err(super::redir::Halt::Failed) => {
 							// A special builtin's redirection error ends a posix
 							// shell (`exec 9<missing`).
@@ -328,9 +329,9 @@ pub fn exec(
 							// The message goes to stderr as the redirections so far
 							// left it (`2>&1 >&bad`), before they are undone.
 							if let Some(fd) = exec::flush_out(k, vp) {
-								return Flow::Block(WaitKey::Write { fd });
+								return Some(Flow::Block(WaitKey::Write { fd }));
 							}
-							continue;
+							return None;
 						},
 					}
 				}
@@ -344,9 +345,9 @@ pub fn exec(
 				{
 					// `$(< file)`: the file is the substitution's output.
 					if let Some(flow) = cat_stdin(k, vp, cx, line) {
-						return flow;
+						return Some(flow);
 					}
-					continue;
+					return None;
 				}
 				if st(vp).argv.is_empty()
 					&& cmd.assigns.is_empty()
@@ -354,7 +355,7 @@ pub fn exec(
 					&& let Some(list) = cmd.redirs
 					&& let Some(flow) = null_command(k, vp, cx, unit, list, line)
 				{
-					return flow;
+					return Some(flow);
 				}
 				// The rest of a deferred list ran (or was collected) after the
 				// name resolved: the command dispatches.
@@ -373,7 +374,7 @@ pub fn exec(
 			},
 			Stage::Lookup => {
 				if let Some(flow) = lookup(k, vp, cx, op, cmd.typeset) {
-					return flow;
+					return Some(flow);
 				}
 			},
 			Stage::Dispatch
@@ -391,29 +392,30 @@ pub fn exec(
 					k.clock_stale();
 				}
 				if let Some(flow) = dispatch(k, vp, cx, op, line) {
-					return flow;
+					return Some(flow);
 				}
 			},
 			Stage::Await => {
 				if let Some(flow) = await_(k, vp, cx, op, line) {
-					return flow;
+					return Some(flow);
 				}
 			},
 			Stage::Output => {
 				if let Some(fd) = exec::flush_out(k, vp) {
-					return Flow::Block(WaitKey::Write { fd });
+					return Some(Flow::Block(WaitKey::Write { fd }));
 				}
 				if let Some(flow) = output(k, vp, cx, line) {
-					return flow;
+					return Some(flow);
 				}
 				st(vp).stage = Stage::Finish;
 			},
 			Stage::Finish => {
 				k.forget_deferral(vp.vpid);
-				return finish(k, vp, cx, op);
+				return Some(finish(k, vp, cx, op));
 			},
 		}
-	}
+		None
+	})
 }
 
 /// An assignment statement of plain scalar values (`i=$((i+1))`,
@@ -445,48 +447,62 @@ fn assignment_statement(
 	{
 		return None;
 	}
-	for a in &cmd.assigns {
-		let AssignVal::Scalar(w) = a.value else {
-			return None;
-		};
-		let word = &unit.words[w as usize];
-		if a.index.is_some()
-			|| word.parks
-			|| word.parts.iter().any(|p| match p {
-				Part::Lit(b) => b.contains(&b'~'),
-				Part::Zsh(_) => true,
-				_ => false,
-			}) {
-			return None;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&cmd.assigns).try_for_each(|a| {
+			let AssignVal::Scalar(w) = a.value else {
+				return std::ops::ControlFlow::Break(None);
+			};
+			let word = &unit.words[w as usize];
+			if a.index.is_some()
+				|| word.parks
+				|| word.parts.iter().any(|p| match p {
+					Part::Lit(b) => b.contains(&b'~'),
+					Part::Zsh(_) => true,
+					_ => false,
+				}) {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if xtrace::on(k, cx, vp) {
 		return None;
 	}
 	k.next_cmd += 1;
-	for a in &cmd.assigns {
-		let AssignVal::Scalar(w) = a.value else {
-			unreachable!("checked above");
-		};
-		// Nothing in the value can park, so it needs no replay log.
-		let mut log = Vec::new();
-		let value =
-			Expander::new(k, cx, vp, &mut log, false, line).scalar(unit, &unit.words[w as usize]);
-		let value = match value {
-			Ok(v) => v,
-			Err(stop) => return Some(exec::stop_flow(k, vp, cx, line, stop)),
-		};
-		if let Err(d) = assign_now(k, vp, cx, &a.name, None, a.append, AssignValue::Scalar(value)) {
-			k.diag(cx, vp, line, d);
-			// bash abandons the rest of the command line after a failed
-			// assignment statement; a posix shell exits.
-			if state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Posix)
-				.unwrap_or(false)
-			{
-				return Some(Flow::Exit(1));
-			}
-			return Some(Flow::Discard(1));
-		}
+	if let std::ops::ControlFlow::Break(flow) =
+		cmd.assigns
+			.iter()
+			.try_for_each(|a| -> std::ops::ControlFlow<Flow> {
+				let AssignVal::Scalar(w) = a.value else {
+					unreachable!("checked above");
+				};
+				// Nothing in the value can park, so it needs no replay log.
+				let mut log = Vec::new();
+				let value = Expander::new(k, cx, vp, &mut log, false, line)
+					.scalar(unit, &unit.words[w as usize]);
+				let value = match value {
+					Ok(v) => v,
+					Err(stop) => {
+						return std::ops::ControlFlow::Break(exec::stop_flow(k, vp, cx, line, stop));
+					},
+				};
+				if let Err(d) =
+					assign_now(k, vp, cx, &a.name, None, a.append, AssignValue::Scalar(value))
+				{
+					k.diag(cx, vp, line, d);
+					// bash abandons the rest of the command line after a failed
+					// assignment statement; a posix shell exits.
+					if state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Posix)
+						.unwrap_or(false)
+					{
+						return std::ops::ControlFlow::Break(Flow::Exit(1));
+					}
+					return std::ops::ControlFlow::Break(Flow::Discard(1));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return Some(flow);
 	}
 	vp.status = 0;
 	vp.pipestatus.clear();
@@ -525,7 +541,7 @@ fn plain_statement(
 	{
 		return None;
 	}
-	for &w in words {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(words).try_for_each(|&w| {
 		let word = &unit.words[w as usize];
 		if word.parks
 			|| word.parts.iter().any(|p| match p {
@@ -533,15 +549,22 @@ fn plain_statement(
 				Part::Zsh(_) | Part::Compound(_) => true,
 				_ => false,
 			}) {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let mut name = BString::default();
-	for p in &first.parts {
-		match p {
-			Part::Lit(b) | Part::Quoted(b) => name.extend_from_slice(b),
-			_ => return None,
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&first.parts).try_for_each(|p| {
+			match p {
+				Part::Lit(b) | Part::Quoted(b) => name.extend_from_slice(b),
+				_ => return std::ops::ControlFlow::Break(None),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if names_path(k, &name)
 		|| xtrace::on(k, cx, vp)
@@ -692,20 +715,30 @@ fn write_now(k: &Kernel, vp: &Vproc, chunks: &[Chunk]) -> Result<(), (usize, usi
 		return Err((0, 0));
 	}
 	let mut tcx = Context::from_waker(&k.waker);
-	for (i, c) in chunks.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = chunks.iter().enumerate().try_for_each(|(i, c)| {
 		let Chunk::Out(fd, bytes) = c else {
 			unreachable!("checked above");
 		};
 		let handle = vp.fds.handle(*fd);
 		let mut off = 0;
-		while off < bytes.len() {
+		if omp_continuum::unfold(|| {
+			if off >= bytes.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match handle.poll_write(&mut tcx, &bytes[off..]) {
 				Poll::Ready(Ok(n)) if n > 0 => off += n,
 				// Blocked, failed or refused: the staged output waits or
 				// reports it.
-				_ => return Err((i, off)),
+				_ => return Some(std::ops::ControlFlow::Break(())),
 			}
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return std::ops::ControlFlow::Break(Err((i, off)));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -780,14 +813,14 @@ fn expand(
 			ex.pool = std::mem::take(&mut pool);
 			// zsh `KSH_TYPESET`, read at the first argument that needs it.
 			let mut ksh_typeset = None;
-			for &w in words {
+			words.iter().try_for_each(|&w| -> Result<(), Stop> {
 				let word = &unit.words[w as usize];
 				if zsh && zsh_magic_word(ex, unit, word, &mut argv, &mut globs, &mut ksh_typeset)? {
-					continue;
+					return Ok(());
 				}
 				if keyword && word.kind == ir::WordKind::AssignArg {
 					keywords.push(w);
-					continue;
+					return Ok(());
 				}
 				let mut prefix = Vec::new();
 				let mut elems = Vec::new();
@@ -797,7 +830,7 @@ fn expand(
 					argv.push(BString::default());
 					compound.push(at);
 					decls.push(DeclArg { at, prefix, elems, globs: elem_globs });
-					continue;
+					return Ok(());
 				}
 				let before = argv.len();
 				ex.fields_glob(unit, word, &mut argv, &mut globs)?;
@@ -807,7 +840,8 @@ fn expand(
 				if !argv.is_empty() && word.parts.iter().any(|p| matches!(p, Part::Compound(_))) {
 					compound.push(argv.len() as u32 - 1);
 				}
-			}
+				Ok(())
+			})?;
 			pool = std::mem::take(&mut ex.pool);
 			Ok(())
 		});
@@ -815,24 +849,29 @@ fn expand(
 			// A `${ ;}` may have pushed its frame: the state is not on top.
 			return Some(flow);
 		}
-		for DeclArg { at, prefix, mut elems, globs: elem_globs } in decls {
-			if !elem_globs.is_empty() {
-				// Directory walks: `CmdExpanded` reads the clock after them.
-				k.clock_stale();
-			}
-			// A park re-runs the expansion (replayed) and the walks (their
-			// answers are cached in the scratch).
-			if !elem_globs.is_empty()
-				&& let Err(flow) = if unit.mode.dialect() == crate::bash::ids::Dialect::Zsh {
-					super::zsh::zglob::expand_compound_globs(k, vp, cx, &mut elems, &elem_globs, line)
-				} else {
-					super::glob::expand_compound_globs(k, vp, cx, &mut elems, &elem_globs, line)
-				} {
-				return Some(flow);
-			}
-			let mut text = BString::from(prefix);
-			text.extend_from_slice(&compound_text(&elems));
-			argv[at as usize] = text;
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(decls).try_for_each(
+			|DeclArg { at, prefix, mut elems, globs: elem_globs }| {
+				if !elem_globs.is_empty() {
+					// Directory walks: `CmdExpanded` reads the clock after them.
+					k.clock_stale();
+				}
+				// A park re-runs the expansion (replayed) and the walks (their
+				// answers are cached in the scratch).
+				if !elem_globs.is_empty()
+					&& let Err(flow) = if unit.mode.dialect() == crate::bash::ids::Dialect::Zsh {
+						super::zsh::zglob::expand_compound_globs(k, vp, cx, &mut elems, &elem_globs, line)
+					} else {
+						super::glob::expand_compound_globs(k, vp, cx, &mut elems, &elem_globs, line)
+					} {
+					return std::ops::ControlFlow::Break(Some(flow));
+				}
+				let mut text = BString::from(prefix);
+				text.extend_from_slice(&compound_text(&elems));
+				argv[at as usize] = text;
+				std::ops::ControlFlow::Continue(())
+			},
+		) {
+			return value;
 		}
 		scratch(vp).spare_words = pool;
 		let s = st(vp);
@@ -887,16 +926,19 @@ fn expand(
 		};
 		state::push_scope(&mut k.root, cx.store, vp, scope);
 	}
-	while st(vp).values.len() < cmd.assigns.len() + st(vp).keywords.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if st(vp).values.len() >= cmd.assigns.len() + st(vp).keywords.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let i = st(vp).values.len();
 		if assign_only
 			&& unit.mode.dialect() == crate::bash::ids::Dialect::Zsh
 			&& let Some(a) = cmd.assigns.get(i)
 		{
 			if let Some(flow) = zsh_assign(k, vp, cx, unit, a, line) {
-				return Some(flow);
+				return Some(std::ops::ControlFlow::Break(Some(flow)));
 			}
-			continue;
+			return None;
 		}
 		let (name, append, node, index, value) = if let Some(a) = cmd.assigns.get(i) {
 			if !assign_only && a.index.is_some() {
@@ -916,7 +958,7 @@ fn expand(
 				s.assigns.push((a.name.clone(), BString::default()));
 				s.values
 					.push((Some(BString::default()), AssignValue::Scalar(BString::default())));
-				continue;
+				return None;
 			}
 			// `b[]=x`: a subscript written empty is a bad one (an expanded
 			// empty one, `b[$e]`, is element 0); bash reports the element
@@ -930,9 +972,9 @@ fn expand(
 				if state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Posix)
 					.unwrap_or(false)
 				{
-					return Some(Flow::Exit(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Exit(1))));
 				}
-				return Some(Flow::Discard(1));
+				return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 			}
 			let record = assign_parks(unit, a);
 			let res = expanding(k, vp, cx, Slot::Assigns, record, line, |ex| {
@@ -953,7 +995,7 @@ fn expand(
 			});
 			let (index, value) = match res {
 				Ok(v) => v,
-				Err(flow) => return Some(flow),
+				Err(flow) => return Some(std::ops::ControlFlow::Break(Some(flow))),
 			};
 			let value = match value {
 				Ok(scalar) => AssignValue::Scalar(scalar),
@@ -964,7 +1006,7 @@ fn expand(
 						&& let Err(flow) =
 							super::glob::expand_compound_globs(k, vp, cx, &mut elems, &globs, line)
 					{
-						return Some(flow);
+						return Some(std::ops::ControlFlow::Break(Some(flow)));
 					}
 					AssignValue::Array(
 						elems
@@ -983,7 +1025,7 @@ fn expand(
 				expanding(k, vp, cx, Slot::Assigns, word.parks, line, |ex| ex.scalar(unit, word));
 			let text = match res {
 				Ok(v) => v,
-				Err(flow) => return Some(flow),
+				Err(flow) => return Some(std::ops::ControlFlow::Break(Some(flow))),
 			};
 			let eq = text.iter().position(|&c| c == b'=').unwrap_or(text.len());
 			let (name, append) = match text[..eq].strip_suffix(b"+") {
@@ -1003,7 +1045,7 @@ fn expand(
 				Ok(_) => name,
 				Err(err) => {
 					k.fail(err);
-					return Some(Flow::Discard(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 				},
 			}
 		} else {
@@ -1014,7 +1056,7 @@ fn expand(
 				Ok(v) => v.is_some_and(|v| v.attrs.contains(Attrs::READONLY)),
 				Err(err) => {
 					k.fail(err);
-					return Some(Flow::Discard(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 				},
 			};
 			if readonly {
@@ -1024,26 +1066,26 @@ fn expand(
 				k.diag(cx, vp, line, Diag::Readonly { name: name.clone() });
 				// zsh: an error (`errflag`); the command does not run.
 				if unit.mode.dialect() == crate::bash::ids::Dialect::Zsh {
-					return Some(Flow::Discard(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 				}
 				if state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Posix)
 					.unwrap_or(false)
 				{
 					if IntrinsicId::from_name(&st(vp).argv[0]).is_some_and(is_special) {
-						return Some(Flow::Exit(1));
+						return Some(std::ops::ControlFlow::Break(Some(Flow::Exit(1))));
 					}
 					let s = st(vp);
 					s.status = 1;
 					s.stage = Stage::Finish;
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 				// A skipped slot: an indexed entry, which neither the
 				// environment nor a function scope takes.
 				let s = st(vp);
-				s.assigns.push((name.clone(), BString::default()));
+				s.assigns.push((name, BString::default()));
 				s.values
 					.push((Some(BString::default()), AssignValue::Scalar(BString::default())));
-				continue;
+				return None;
 			}
 		}
 		// A prefix assignment's value takes the visible variable's attributes
@@ -1058,7 +1100,7 @@ fn expand(
 						let state = st(vp);
 						state.status = 1;
 						state.stage = Stage::Finish;
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					},
 				}
 			},
@@ -1096,9 +1138,9 @@ fn expand(
 				if state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Posix)
 					.unwrap_or(false)
 				{
-					return Some(Flow::Exit(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Exit(1))));
 				}
-				return Some(Flow::Discard(1));
+				return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 			}
 			if k.mask.contains(crate::bash::event::EventKind::Assign)
 				&& matches!(name.as_slice(), b"BASH_ALIASES" | b"BASH_CMDS" | b"DIRSTACK" | b"RANDOM")
@@ -1120,9 +1162,13 @@ fn expand(
 			&& let Some(top) = state::scope_count(&k.root, vp).checked_sub(1)
 		{
 			let var = prefix_var(&value);
-			for &other in prompt_siblings(vp.mode.dialect() == crate::bash::ids::Dialect::Zsh, &name) {
+			IntoIterator::into_iter(prompt_siblings(
+				vp.mode.dialect() == crate::bash::ids::Dialect::Zsh,
+				&name,
+			))
+			.for_each(|&other| {
 				state::scope_set(&mut k.root, cx.store, vp, top, other, Some(var.clone()));
-			}
+			});
 			state::scope_set(&mut k.root, cx.store, vp, top, &name, Some(var));
 			builtins::emit_assignment_at(k, cx, vp, &name, Level::Dynamic, node);
 		}
@@ -1132,11 +1178,14 @@ fn expand(
 			&& let Err(err) = builtins::flush_hash(&mut k.root, cx.store, vp)
 		{
 			k.fail(err);
-			return Some(Flow::Discard(1));
+			return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 		}
 		let s = st(vp);
 		s.assigns.push((name, shown));
 		s.values.push((index, value));
+		None
+	}) {
+		return value;
 	}
 	let s = st(vp);
 	if assign_only {
@@ -1408,12 +1457,15 @@ fn zsh_last_arg(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>) {
 /// zsh's `noglob` precommand modifier among the leading precommand words
 /// (`BINF_NOGLOB`): the command's words skip filename generation.
 fn zsh_noglob(argv: &[BString]) -> bool {
-	for w in argv {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(argv).try_for_each(|w| {
 		match w.as_slice() {
-			b"noglob" => return true,
+			b"noglob" => return std::ops::ControlFlow::Break(true),
 			b"-" | b"nocorrect" | b"builtin" | b"command" | b"exec" => {},
-			_ => return false,
+			_ => return std::ops::ControlFlow::Break(false),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -1431,20 +1483,27 @@ fn zsh_exec_words(argv: &[BString]) -> usize {
 		return 0;
 	};
 	i += 1;
-	while let Some(w) = argv.get(i) {
-		if w.as_slice() == b"--" {
-			return i + 1;
-		}
-		if w.len() < 2 || w[0] != b'-' {
-			break;
-		}
-		// `-a NAME` or `-aNAME`: the name ends the cluster.
-		if let Some(p) = w.iter().skip(1).position(|&c| c == b'a')
-			&& p + 2 == w.len()
-		{
+	if omp_continuum::unfold(|| match argv.get(i) {
+		Some(w) => {
+			if w.as_slice() == b"--" {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
+			if w.len() < 2 || w[0] != b'-' {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			// `-a NAME` or `-aNAME`: the name ends the cluster.
+			if let Some(p) = w.iter().skip(1).position(|&c| c == b'a')
+				&& p + 2 == w.len()
+			{
+				i += 1;
+			}
 			i += 1;
-		}
-		i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return i + 1;
 	}
 	i
 }
@@ -1467,15 +1526,19 @@ fn zsh_path_dirs(k: &mut Kernel, cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> bo
 #[inline(never)]
 fn zsh_precommands(vp: &mut Vproc) {
 	let s = st(vp);
-	while s.argv.len() > 1 {
+	omp_continuum::unfold(|| {
+		if s.argv.len() <= 1 {
+			return Some(());
+		}
 		match s.argv[0].as_slice() {
 			b"-" => s.exec_as.get_or_insert_with(Box::default).login = true,
 			b"noglob" | b"nocorrect" => {},
-			_ => break,
+			_ => return Some(()),
 		}
 		s.argv.remove(0);
 		shift_arrayref(&mut s.arrayref);
-	}
+		None
+	});
 }
 
 /// zsh `execcmd`'s `AUTO_RESUME`: a command of one word that starts the
@@ -1489,9 +1552,9 @@ fn zsh_autoresume(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
 	}
 	let s = st(vp);
 	s.argv.insert(0, BString::from("fg"));
-	for i in &mut s.arrayref {
+	IntoIterator::into_iter(&mut s.arrayref).for_each(|i| {
 		*i += 1;
-	}
+	});
 }
 
 /// Whether zsh's `disable -f` turned function `name` off.
@@ -1541,46 +1604,50 @@ fn trace(
 	let mut lines = Vec::new();
 	let s = st(vp);
 	// The prefix assignments, then the `set -k` words.
-	for (i, ((name, _), (index, value))) in s.assigns.iter().zip(&s.values).enumerate() {
-		// A skipped (readonly) prefix assignment.
-		if index.as_ref().is_some_and(|i| i.is_empty()) {
-			continue;
-		}
-		let mut body = Vec::new();
-		let append = assigns.get(i).is_some_and(|a| a.append);
-		// bash traces a compound value as the parser kept it: the
-		// elements as written, `$'…'` already single-quoted
-		// (`metas=(\| ' ' '<TAB>')`, `n=($@)`).
-		if let Some(AssignVal::Array(elems)) = assigns.get(i).map(|a| &a.value) {
-			body.extend_from_slice(name);
-			body.extend_from_slice(if append { b"+=(" } else { b"=(" });
-			for (j, e) in elems.iter().enumerate() {
-				if j > 0 {
-					body.push(b' ');
-				}
-				if let Some(key) = e.key {
-					body.push(b'[');
-					body.extend_from_slice(&parsed_source(exec::word_source(unit, key)));
-					body.extend_from_slice(if e.append { b"]+=" } else { b"]=" });
-				}
-				body.extend_from_slice(&parsed_source(exec::word_source(unit, e.value)));
+	s.assigns
+		.iter()
+		.zip(&s.values)
+		.enumerate()
+		.for_each(|(i, ((name, _), (index, value)))| {
+			// A skipped (readonly) prefix assignment.
+			if index.as_ref().is_some_and(|i| i.is_empty()) {
+				return;
 			}
-			body.push(b')');
+			let mut body = Vec::new();
+			let append = assigns.get(i).is_some_and(|a| a.append);
+			// bash traces a compound value as the parser kept it: the
+			// elements as written, `$'…'` already single-quoted
+			// (`metas=(\| ' ' '<TAB>')`, `n=($@)`).
+			if let Some(AssignVal::Array(elems)) = assigns.get(i).map(|a| &a.value) {
+				body.extend_from_slice(name);
+				body.extend_from_slice(if append { b"+=(" } else { b"=(" });
+				elems.iter().enumerate().for_each(|(j, e)| {
+					if j > 0 {
+						body.push(b' ');
+					}
+					if let Some(key) = e.key {
+						body.push(b'[');
+						body.extend_from_slice(&parsed_source(exec::word_source(unit, key)));
+						body.extend_from_slice(if e.append { b"]+=" } else { b"]=" });
+					}
+					body.extend_from_slice(&parsed_source(exec::word_source(unit, e.value)));
+				});
+				body.push(b')');
+				lines.push(body);
+				return;
+			}
+			let index = index.as_ref().map(|i| i.as_slice());
+			xtrace::push_assign(&mut body, name, index, append, value, utf8);
 			lines.push(body);
-			continue;
-		}
-		let index = index.as_ref().map(|i| i.as_slice());
-		xtrace::push_assign(&mut body, name, index, append, value, utf8);
-		lines.push(body);
-	}
+		});
 	if !s.argv.is_empty() {
 		let mut body = Vec::new();
 		xtrace::push_words(&mut body, &s.argv, utf8);
 		lines.push(body);
 	}
-	for body in lines {
+	IntoIterator::into_iter(lines).for_each(|body| {
 		xtrace::emit(k, cx, vp, line, &body);
-	}
+	});
 }
 
 /// zsh's `set -x` of a simple command (`addvars`, then `execbuiltin`,
@@ -1601,34 +1668,39 @@ fn trace_zsh(
 	let q = xtrace::ZshQuote::of(k, cx, vp);
 	let mut out = xtrace::ps4(k, cx, vp, line);
 	let s = st(vp);
-	for (i, (index, value)) in s.values.iter().enumerate() {
-		// A skipped (readonly) prefix assignment, `set -k` words.
-		let Some(a) = assigns.get(i) else {
-			break;
-		};
-		if index.as_ref().is_some_and(|i| i.is_empty()) {
-			continue;
-		}
-		out.extend_from_slice(&a.name);
-		if let Some(w) = a.index {
-			out.push(b'[');
-			out.extend_from_slice(exec::word_source(unit, w));
-			out.push(b']');
-		}
-		out.extend_from_slice(if a.append { b"+=" } else { b"=" });
-		match value {
-			AssignValue::Scalar(v) => q.push(&mut out, v),
-			AssignValue::Array(items) => {
-				out.extend_from_slice(b"( ");
-				for (_, _, v) in items {
-					q.push(&mut out, v);
-					out.push(b' ');
-				}
-				out.push(b')');
-			},
-		}
-		out.push(b' ');
-	}
+	let _ = s
+		.values
+		.iter()
+		.enumerate()
+		.try_for_each(|(i, (index, value))| {
+			// A skipped (readonly) prefix assignment, `set -k` words.
+			let Some(a) = assigns.get(i) else {
+				return std::ops::ControlFlow::Break(());
+			};
+			if index.as_ref().is_some_and(|i| i.is_empty()) {
+				return std::ops::ControlFlow::Continue(());
+			}
+			out.extend_from_slice(&a.name);
+			if let Some(w) = a.index {
+				out.push(b'[');
+				out.extend_from_slice(exec::word_source(unit, w));
+				out.push(b']');
+			}
+			out.extend_from_slice(if a.append { b"+=" } else { b"=" });
+			match value {
+				AssignValue::Scalar(v) => q.push(&mut out, v),
+				AssignValue::Array(items) => {
+					out.extend_from_slice(b"( ");
+					IntoIterator::into_iter(items).for_each(|(_, _, v)| {
+						q.push(&mut out, v);
+						out.push(b' ');
+					});
+					out.push(b')');
+				},
+			}
+			out.push(b' ');
+			std::ops::ControlFlow::Continue(())
+		});
 	let argv = s.argv.clone();
 	let compound = s.compound.clone();
 	let prefixed = !s.values.is_empty();
@@ -1639,14 +1711,18 @@ fn trace_zsh(
 	}
 	// zsh `execcmd`'s precommand modifiers are not shown.
 	let mut first = 0;
-	while let Some(w) = argv.get(first) {
-		let next_is_option = argv.get(first + 1).is_some_and(|n| n.starts_with(b"-"));
-		match w.as_slice() {
-			b"-" | b"noglob" | b"nocorrect" | b"builtin" => first += 1,
-			b"command" | b"exec" if !next_is_option => first += 1,
-			_ => break,
-		}
-	}
+	omp_continuum::unfold(|| match argv.get(first) {
+		Some(w) => {
+			let next_is_option = argv.get(first + 1).is_some_and(|n| n.starts_with(b"-"));
+			match w.as_slice() {
+				b"-" | b"noglob" | b"nocorrect" | b"builtin" => first += 1,
+				b"command" | b"exec" if !next_is_option => first += 1,
+				_ => return Some(()),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	let words = &argv[first..];
 	let Some(name) = words.first() else {
 		out.push(b'\n');
@@ -1674,7 +1750,7 @@ fn trace_zsh(
 	if callable {
 		out.extend_from_slice(&xtrace::ps4(k, cx, vp, line));
 	}
-	for (i, w) in words.iter().enumerate() {
+	words.iter().enumerate().for_each(|(i, w)| {
 		if i > 0 {
 			out.push(b' ');
 		}
@@ -1687,7 +1763,7 @@ fn trace_zsh(
 					out.push(b'(');
 					let elems = builtins::parse_compound(&v[1..v.len() - 1]);
 					let kv = elems.iter().any(|(k, ..)| k.is_some());
-					for (key, _, v) in elems {
+					IntoIterator::into_iter(elems).for_each(|(key, _, v)| {
 						if let Some(key) = key.filter(|_| kv) {
 							out.push(b'[');
 							q.push(&mut out, &key);
@@ -1696,7 +1772,7 @@ fn trace_zsh(
 							out.push(b' ');
 						}
 						q.push(&mut out, &v);
-					}
+					});
 					out.extend_from_slice(b" )");
 				} else {
 					q.push(&mut out, v);
@@ -1704,7 +1780,7 @@ fn trace_zsh(
 			},
 			_ => q.push(&mut out, w),
 		}
-	}
+	});
 	out.push(b'\n');
 	xtrace::write(k, cx, vp, out);
 }
@@ -1725,7 +1801,10 @@ fn decl_name(name: &[u8]) -> bool {
 fn parsed_source(src: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(src.len());
 	let mut i = 0;
-	while i < src.len() {
+	omp_continuum::unfold(|| {
+		if i >= src.len() {
+			return Some(());
+		}
 		match src[i] {
 			b'\\' => {
 				let end = (i + 2).min(src.len());
@@ -1742,18 +1821,26 @@ fn parsed_source(src: &[u8]) -> Vec<u8> {
 			},
 			b'"' => {
 				let mut j = i + 1;
-				while j < src.len() && src[j] != b'"' {
+				omp_continuum::unfold(|| {
+					if !(j < src.len() && src[j] != b'"') {
+						return Some(());
+					}
 					j += if src[j] == b'\\' { 2 } else { 1 };
-				}
+					None
+				});
 				let end = (j + 1).min(src.len());
 				out.extend_from_slice(&src[i..end]);
 				i = end;
 			},
 			b'$' if src.get(i + 1) == Some(&b'\'') => {
 				let mut j = i + 2;
-				while j < src.len() && src[j] != b'\'' {
+				omp_continuum::unfold(|| {
+					if !(j < src.len() && src[j] != b'\'') {
+						return Some(());
+					}
 					j += if src[j] == b'\\' { 2 } else { 1 };
-				}
+					None
+				});
 				let body = &src[i + 2..j.min(src.len())];
 				out.extend_from_slice(&super::quote::sh_single_quote(&ir::ansi_c(body)));
 				i = (j + 1).min(src.len());
@@ -1763,7 +1850,8 @@ fn parsed_source(src: &[u8]) -> Vec<u8> {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -1864,7 +1952,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 			.bangs
 			.iter()
 			.any(|bang| bang.vproc == vp.vpid && bang.stage == BangStage::SimpleJob);
-		let target = loop {
+		let target = match omp_continuum::unfold(|| {
 			// Borrowed (the resolution only reads `vp`): no copy of the
 			// name per command.
 			let name = &current_argv(vp)[0];
@@ -1875,15 +1963,15 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 			if zsh && typeset && via == Via::Plain {
 				let rctx = ResolveCtx { has_slash, via };
 				if let Resolved::Intrinsic(id) = cx.host.resolve(BStr::new(name), mode, rctx) {
-					break Resolved::Intrinsic(id).into();
+					return Some(std::ops::ControlFlow::Continue(Resolved::Intrinsic(id).into()));
 				}
 			}
 			if external_only {
-				break if has_slash {
+				return Some(std::ops::ControlFlow::Continue(if has_slash {
 					Target::External(absolute(&vp.cwd, name))
 				} else {
 					Target::Search
-				};
+				}));
 			}
 			// POSIX: special builtins are found before functions.
 			let special = if posix && !has_slash {
@@ -1892,7 +1980,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 					Ok(resolved) => matches!(resolved, Resolved::Intrinsic(id) if is_special(id)),
 					Err(err) => {
 						k.fail(err);
-						return Some(Flow::Discard(1));
+						return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 					},
 				}
 			} else {
@@ -1911,11 +1999,11 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 					Ok(_) => false,
 					Err(err) => {
 						k.fail(err);
-						return Some(Flow::Discard(1));
+						return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 					},
 				};
 				if found && (!zsh || !zsh_disabled(cx.store, vp, name)) {
-					break Target::Function(name.clone());
+					return Some(std::ops::ControlFlow::Continue(Target::Function(name.clone())));
 				}
 			}
 			let rctx = ResolveCtx { has_slash, via };
@@ -1923,7 +2011,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 				Ok(resolved) => resolved,
 				Err(err) => {
 					k.fail(err);
-					return Some(Flow::Discard(1));
+					return Some(std::ops::ControlFlow::Break(Some(Flow::Discard(1))));
 				},
 			};
 			let detached = vp.lineage.detached;
@@ -1938,11 +2026,15 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 				{
 					argv.remove(0);
 					shift_arrayref(arrayref);
-					while argv.len() > 1 && matches!(argv[0].as_slice(), b"-p" | b"--") {
+					omp_continuum::unfold(|| {
+						if !(argv.len() > 1 && matches!(argv[0].as_slice(), b"-p" | b"--")) {
+							return Some(());
+						}
 						std_path |= argv[0].as_slice() == b"-p";
 						argv.remove(0);
 						shift_arrayref(arrayref);
-					}
+						None
+					});
 					external_only = zsh
 						&& !state::zsh_option(&mut k.root, cx.store, vp, ZshOpt::Posixbuiltins)
 							.unwrap_or(false);
@@ -1971,7 +2063,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 						let s = st(vp);
 						s.status = 2;
 						s.stage = Stage::Finish;
-						return None;
+						return Some(std::ops::ControlFlow::Break(None));
 					}
 					via = Via::Builtin;
 				},
@@ -1982,20 +2074,24 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 					let s = st(vp);
 					s.status = 1;
 					s.stage = Stage::Finish;
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				},
 				Resolved::NotFound if has_slash => {
 					let name = argv[0].clone();
 					if zsh && zsh_path_dirs(k, cx, vp, &name) {
-						break Target::Search;
+						return Some(std::ops::ControlFlow::Continue(Target::Search));
 					}
-					break Target::External(absolute(&vp.cwd, &name));
+					return Some(std::ops::ControlFlow::Continue(Target::External(absolute(
+						&vp.cwd, &name,
+					))));
 				},
-				Resolved::NotFound => break Target::Search,
+				Resolved::NotFound => return Some(std::ops::ControlFlow::Continue(Target::Search)),
 				// A shell that replaces this one (zsh's `exec` precommand) or
 				// has to outlive it (a detached tree, `nohup`) is the program
 				// on `PATH`: a nested shell ends with the shell it runs in.
-				Resolved::SelfShell if exec_as.is_some() || detached => break Target::Search,
+				Resolved::SelfShell if exec_as.is_some() || detached => {
+					return Some(std::ops::ControlFlow::Continue(Target::Search));
+				},
 				Resolved::Tool(_) | Resolved::Native(_)
 					if simple_job
 						&& exec_as.is_none()
@@ -2004,21 +2100,25 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 							.host
 							.prefers_background_program(BStr::new(&argv[0]), &resolved) =>
 				{
-					break match resolved {
+					return Some(std::ops::ControlFlow::Continue(match resolved {
 						Resolved::Native(native) => Target::SearchNative(native),
 						Resolved::Tool(tool) => Target::SearchTool(tool),
 						_ => unreachable!("only native commands and tools prefer PATH in a job"),
-					};
+					}));
 				},
 				// Written for the program the host's command shadows: `PATH`
 				// first ([`Host::defers_to_path`](crate::bash::Host::defers_to_path)).
 				Resolved::Tool(_) | Resolved::Native(_) | Resolved::SelfShell
 					if via != Via::Builtin && cx.host.defers_to_path(BStr::new(&argv[0]), argv) =>
 				{
-					break Target::Search;
+					return Some(std::ops::ControlFlow::Continue(Target::Search));
 				},
-				other => break other.into(),
+				other => return Some(std::ops::ControlFlow::Continue(other.into())),
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		};
 		let s = st(vp);
 		s.target = Some(target);
@@ -2198,21 +2298,24 @@ fn scope_vars(
 	names: &[(BString, BString)],
 ) -> VarMap {
 	let mut vars = VarMap::default();
-	for ((index, value), (name, _)) in values.iter().zip(names) {
-		if index.is_some() {
-			continue;
-		}
-		// A call's prefix assignment, not a local (posix special builtins
-		// in the function assign through it).
-		let mut var = prefix_var(value);
-		var.attrs = var.attrs.with(Attrs::TEMP);
-		for &other in prompt_siblings(zsh, name) {
-			if !names.iter().any(|(n, _)| n.as_slice() == other) {
-				vars.insert(BString::from(other), Some(var.clone()));
+	values
+		.iter()
+		.zip(names)
+		.for_each(|((index, value), (name, _))| {
+			if index.is_some() {
+				return;
 			}
-		}
-		vars.insert(name.clone(), Some(var));
-	}
+			// A call's prefix assignment, not a local (posix special builtins
+			// in the function assign through it).
+			let mut var = prefix_var(value);
+			var.attrs = var.attrs.with(Attrs::TEMP);
+			IntoIterator::into_iter(prompt_siblings(zsh, name)).for_each(|&other| {
+				if !names.iter().any(|(n, _)| n.as_slice() == other) {
+					vars.insert(BString::from(other), Some(var.clone()));
+				}
+			});
+			vars.insert(name.clone(), Some(var));
+		});
 	vars
 }
 
@@ -2469,7 +2572,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 				},
 			};
 			let mut sigmask_ign = SigSet::EMPTY;
-			for (key, record) in traps {
+			IntoIterator::into_iter(traps).for_each(|(key, record)| {
 				if let (
 					crate::bash::store::KeyBuf::Trap(crate::bash::store::TrapKey::Signal(sig)),
 					Record::Trap { action, .. },
@@ -2478,7 +2581,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 				{
 					sigmask_ign = sigmask_ign.with(sig);
 				}
-			}
+			});
 			let job = k.job_id(cx.store);
 			let pgroup = super::jobctl::pgroup(k, cx, vp, job);
 			let argv = spawn_argv(&st(vp).argv, exec_as.as_deref());
@@ -2726,12 +2829,16 @@ fn zsh_prefix_ids(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) ->
 	}
 	let mut log = Vec::new();
 	let ex = super::expand::Expander::new(k, cx, vp, &mut log, false, line);
-	for (name, value) in ids {
-		if let Err(super::expand::Stop::Fail(d) | super::expand::Stop::Fatal(d)) =
-			super::zsh::specials::check_id_prefix(&ex, &name, &value)
-		{
-			return Some(d);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(ids).try_for_each(|(name, value)| {
+			if let Err(super::expand::Stop::Fail(d) | super::expand::Stop::Fatal(d)) =
+				super::zsh::specials::check_id_prefix(&ex, &name, &value)
+			{
+				return std::ops::ControlFlow::Break(Some(d));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -3092,29 +3199,35 @@ fn parse_autoload(
 	let mut parser = crate::bash::syntax::Parser::new(text, feat, crate::bash::syntax::NO_ALIASES);
 	let mut first = None;
 	let mut count = 0;
-	while let Some(cmd) = parser.next_command() {
-		match cmd {
-			Ok(cc) => {
-				count += 1;
-				first = (count == 1).then_some(cc);
-			},
-			Err(e) => {
-				let mut bytes = Vec::new();
-				for (line, msg) in e
-					.detail()
-					.into_iter()
-					.map(|w| (w.line, w.bash_msg))
-					.chain([(e.line, e.bash_msg())])
-				{
-					let diag = Diag::Syntax { msg: msg.into() };
-					let site = crate::bash::diag::ZshSite { prefix: name, line, utf8: false };
-					bytes.extend_from_slice(&crate::bash::diag::render_zsh(&diag, site));
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match parser.next_command() {
+			Some(cmd) => {
+				match cmd {
+					Ok(cc) => {
+						count += 1;
+						first = (count == 1).then_some(cc);
+					},
+					Err(e) => {
+						let mut bytes = Vec::new();
+						e.detail()
+							.into_iter()
+							.map(|w| (w.line, w.bash_msg))
+							.chain([(e.line, e.bash_msg())])
+							.for_each(|(line, msg)| {
+								let diag = Diag::Syntax { msg: msg.into() };
+								let site = crate::bash::diag::ZshSite { prefix: name, line, utf8: false };
+								bytes.extend_from_slice(&crate::bash::diag::render_zsh(&diag, site));
+							});
+						vp.out
+							.push_back(PendingWrite { fd: 2, bytes: bytes.into(), off: 0 });
+						return Some(std::ops::ControlFlow::Break(Err(())));
+					},
 				}
-				vp.out
-					.push_back(PendingWrite { fd: 2, bytes: bytes.into(), off: 0 });
-				return Err(());
+				None
 			},
-		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	Ok(first)
 }
@@ -3166,11 +3279,11 @@ pub fn getfpfunc<E>(
 	// Each directory's paths: `dir/name`, then the word code files.
 	let mut paths: Vec<BString> = Vec::with_capacity(dirs.len() * 3);
 	let mut spans = Vec::with_capacity(dirs.len());
-	for d in dirs {
+	IntoIterator::into_iter(dirs).for_each(|d| {
 		let start = paths.len();
 		paths.extend(fpath_stat_paths(cwd, d, name));
 		spans.push(start..paths.len());
-	}
+	});
 	// A definition file ends the search; a word code file it passes does
 	// not (its directory may hold the function after all).
 	let ends: Vec<u32> = spans
@@ -3179,34 +3292,43 @@ pub fn getfpfunc<E>(
 		.collect();
 	let mut search =
 		StatSearch { paths: &paths, ends: &ends, known: hashbrown::HashMap::new(), asked: 0 };
-	for (dir, span) in dirs.iter().zip(spans) {
-		let path = &paths[span.start];
-		let regular = matches!(
-			search.stat(ask, Probe::Stat { path: path.clone(), follow: true })?,
-			ProbeResult::Stat(Some(st)) if st.kind != StatKind::Dir
-		);
-		if !regular {
-			// zsh loads a definition from word code alone (`DIR.zwc`,
-			// `DIR/NAME.zwc`, a digest in `$fpath`): none when the search
-			// found no such file here.
-			if paths[span.start + 1..span.end]
-				.iter()
-				.all(|p| matches!(search.known.get(p), Some(None)))
-			{
-				continue;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		dirs.iter().zip(spans),
+		|(dir, span)| -> Result<std::ops::ControlFlow<_>, E> {
+			let path = &paths[span.start];
+			let regular = matches!(
+				search.stat(ask, Probe::Stat { path: path.clone(), follow: true })?,
+				ProbeResult::Stat(Some(st)) if st.kind != StatKind::Dir
+			);
+			if !regular {
+				// zsh loads a definition from word code alone (`DIR.zwc`,
+				// `DIR/NAME.zwc`, a digest in `$fpath`): none when the search
+				// found no such file here.
+				if paths[span.start + 1..span.end]
+					.iter()
+					.all(|p| matches!(search.known.get(p), Some(None)))
+				{
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut ask = |p: Probe| search.stat(ask, p);
+				if let Some(dump) = fpath_dump::<E>(&mut ask, cwd, dir, name)? {
+					return Ok(std::ops::ControlFlow::Break(Ok(FpFound::Dump(dump))));
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			let mut ask = |p: Probe| search.stat(ask, p);
-			if let Some(dump) = fpath_dump::<E>(&mut ask, cwd, dir, name)? {
-				return Ok(FpFound::Dump(dump));
+			if !read {
+				return Ok(std::ops::ControlFlow::Break(Ok(FpFound::File {
+					dir:  dir.clone(),
+					text: BString::default(),
+				})));
 			}
-			continue;
-		}
-		if !read {
-			return Ok(FpFound::File { dir: dir.clone(), text: BString::default() });
-		}
-		if let ProbeResult::Bytes(Ok(text)) = ask(Probe::Read { path: path.clone() })? {
-			return Ok(FpFound::File { dir: dir.clone(), text });
-		}
+			if let ProbeResult::Bytes(Ok(text)) = ask(Probe::Read { path: path.clone() })? {
+				return Ok(std::ops::ControlFlow::Break(Ok(FpFound::File { dir: dir.clone(), text })));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(FpFound::None)
 }
@@ -3242,9 +3364,12 @@ impl StatSearch<'_> {
 					.filter_map(|&e| e.checked_sub(u32::try_from(self.asked).unwrap_or(u32::MAX)))
 					.collect(),
 			})? {
-			for (q, st) in self.paths[self.asked..].iter().zip(&stats) {
-				self.known.insert(q.clone(), *st);
-			}
+			self.paths[self.asked..]
+				.iter()
+				.zip(&stats)
+				.for_each(|(q, st)| {
+					self.known.insert(q.clone(), *st);
+				});
 			self.asked += stats.len().max(1);
 		}
 		match self.known.get(path) {
@@ -3300,19 +3425,20 @@ pub fn load_dir<E>(
 	}
 	path.extend_from_slice(dir);
 	let mut cut = path.len();
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<BString>, E> {
 		if cut > 0
 			&& let ProbeResult::Path(Some(mut real)) =
 				ask(Probe::RealPath { path: BString::from(&path[..cut]) })?
 		{
 			real.extend_from_slice(&path[cut..]);
-			return Ok(real);
+			return Ok(std::ops::ControlFlow::Break(real));
 		}
 		if cut == 0 {
-			return Ok(path);
+			return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut path)));
 		}
 		cut = path[..cut].iter().rposition(|&c| c == b'/').unwrap_or(0);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// An autoloaded definition to install ([`define_autoloaded`]).
@@ -3660,17 +3786,22 @@ fn caller_warns_nested(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<bool, 
 	let Some(top) = state::func_scope(&k.root, cx.store, vp)? else {
 		return Ok(false);
 	};
-	for i in (0..=top).rev() {
-		let Some(f) = state::scope_func(cx.store, vp, i)? else {
-			continue;
-		};
-		if f.is_empty() || f.as_slice() == b"(anon)" {
-			continue;
-		}
-		return Ok(matches!(
-			state::record(cx.store, vp, Key::Func(BStr::new(&f)))?,
-			Some(Record::Func { attrs, .. }) if attrs.contains(Attrs::ZSH_WARN_NESTED)
-		));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		(0..=top).rev(),
+		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			let Some(f) = state::scope_func(cx.store, vp, i)? else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			if f.is_empty() || f.as_slice() == b"(anon)" {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			return Ok(std::ops::ControlFlow::Break(Ok(matches!(
+				state::record(cx.store, vp, Key::Func(BStr::new(&f)))?,
+				Some(Record::Func { attrs, .. }) if attrs.contains(Attrs::ZSH_WARN_NESTED)
+			))));
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }
@@ -3717,9 +3848,9 @@ pub fn call_anon(
 	let res = expanding(k, vp, cx, Slot::Words, record, line, |ex| {
 		let mut out = Vec::new();
 		let mut globs = Vec::new();
-		for &w in words {
-			ex.fields_glob(unit, &unit.words[w as usize], &mut out, &mut globs)?;
-		}
+		words
+			.iter()
+			.try_for_each(|&w| ex.fields_glob(unit, &unit.words[w as usize], &mut out, &mut globs))?;
 		Ok((out, globs))
 	});
 	let (mut args, globs) = match res {
@@ -3749,10 +3880,10 @@ pub fn call_anon(
 		let q = xtrace::ZshQuote::of(k, cx, vp);
 		let mut out = xtrace::ps4(k, cx, vp, line);
 		q.push(&mut out, ir::ANON.as_bytes());
-		for a in &args {
+		IntoIterator::into_iter(&args).for_each(|a| {
 			out.push(b' ');
 			q.push(&mut out, a);
-		}
+		});
 		out.push(b'\n');
 		xtrace::write(k, cx, vp, out);
 	}
@@ -3963,25 +4094,28 @@ fn run_builtin(
 		let s = st(vp);
 		let values = std::mem::take(&mut s.values);
 		let names: Vec<BString> = s.assigns.iter().map(|(n, _)| n.clone()).collect();
-		for ((index, value), name) in values.into_iter().zip(&names) {
-			let lhs = Lhs { name, index: index.as_ref().map(|i| i.as_slice()), append: false };
-			if let Err(d) = builtins::assign_special_prefix(k, cx, vp, lhs, value) {
-				k.diag(cx, vp, line, d);
-			}
-		}
+		values
+			.into_iter()
+			.zip(&names)
+			.for_each(|((index, value), name)| {
+				let lhs = Lhs { name, index: index.as_ref().map(|i| i.as_slice()), append: false };
+				if let Err(d) = builtins::assign_special_prefix(k, cx, vp, lhs, value) {
+					k.diag(cx, vp, line, d);
+				}
+			});
 	}
 	let name: &'static str = id.into();
 	if id == IntrinsicId::Exec {
 		return exec_builtin(k, vp, cx, line);
 	}
 	let mut parts = 0;
-	loop {
+	omp_continuum::unfold(|| -> Option<Option<Flow>> {
 		let mut sc = exec::take_scratch(vp);
 		// A substitution the builtin started is done: its output joins the
 		// builtin's replay log.
 		if let Some(flow) = exec::settle_sub(k, vp, cx, &mut sc, Slot::Builtin) {
 			vp.frames.last_mut().expect("frame").scratch = Some(sc);
-			return Some(flow);
+			return Some(Some(flow));
 		}
 		let log = std::mem::take(&mut sc.logs[Slot::Builtin as usize]);
 		let (res, log) = {
@@ -4005,34 +4139,34 @@ fn run_builtin(
 		match res {
 			Ok((outcome, chunks, fatal)) => {
 				sc.logs[Slot::Builtin as usize].clear();
-				return settle_builtin(k, vp, cx, line, id, sc, outcome, chunks, fatal);
+				return Some(settle_builtin(k, vp, cx, line, id, sc, outcome, chunks, fatal));
 			},
 			Err(Need::Probe(p)) => {
 				let r = probe::perform_mut(k, cx, vp, &mut sc, &p);
 				vp.frames.last_mut().expect("frame").scratch = Some(sc);
 				if let Err(key) = r {
-					return Some(Flow::Block(key));
+					return Some(Some(Flow::Block(key)));
 				}
 				if let Probe::Input { fd, .. } = p {
 					parts += 1;
 					if parts == INPUT_PARTS_PER_STEP {
 						k.waker.wake_by_ref();
-						return Some(Flow::Block(WaitKey::Read { fd }));
+						return Some(Some(Flow::Block(WaitKey::Read { fd })));
 					}
 				}
 			},
 			Err(Need::Store(err)) => {
 				vp.frames.last_mut().expect("frame").scratch = Some(sc);
 				k.fail(err);
-				return Some(Flow::Discard(1));
+				return Some(Some(Flow::Discard(1)));
 			},
 			Err(Need::Park(key)) => {
 				vp.frames.last_mut().expect("frame").scratch = Some(sc);
-				return Some(Flow::Block(key));
+				return Some(Some(Flow::Block(key)));
 			},
 			Err(Need::Sub(stop @ (Stop::ZshSub { .. } | Stop::MathCall(_) | Stop::Probe(_)))) => {
 				if let Some(flow) = builtin_zsh_stop(k, vp, cx, sc, line, stop) {
-					return Some(flow);
+					return Some(Some(flow));
 				}
 			},
 			Err(Need::Sub(Stop::Sub { unit, entry, form, text })) => {
@@ -4041,14 +4175,15 @@ fn run_builtin(
 				let sub = exec::Sub { unit, entry, form, text, line };
 				let flow = exec::start_sub(k, vp, cx, &mut sc, sub);
 				vp.frames[fi].scratch = Some(sc);
-				return Some(flow);
+				return Some(Some(flow));
 			},
 			Err(Need::Sub(stop)) => {
 				vp.frames.last_mut().expect("frame").scratch = Some(sc);
-				return Some(exec::stop_flow(k, vp, cx, line, stop));
+				return Some(Some(exec::stop_flow(k, vp, cx, line, stop)));
 			},
 		}
-	}
+		None
+	})
 }
 
 /// The state a builtin that ran to its end leaves: its output queued, its
@@ -4093,7 +4228,7 @@ fn settle_builtin(
 			outcome.control = Control::Exit;
 		}
 	}
-	for c in chunks {
+	IntoIterator::into_iter(chunks).for_each(|c| {
 		let (fd, bytes) = match c {
 			Chunk::Out(fd, b) => (fd, b),
 			Chunk::Diag(d) => {
@@ -4106,7 +4241,7 @@ fn settle_builtin(
 			.expect("exec")
 			.writes
 			.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
-	}
+	});
 	let e = sc.exec.as_mut().expect("exec");
 	e.status = outcome.status;
 	let flow = match outcome.control {
@@ -4217,41 +4352,50 @@ fn exec_builtin(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> O
 	let mut how = ExecAs::default();
 	let mut i = 1;
 	let mut bad = None;
-	'words: while let Some(a) = argv.get(i) {
+	omp_continuum::unfold(|| {
+		let Some(a) = argv.get(i) else {
+			return Some(());
+		};
 		if a.as_slice() == b"--" {
 			i += 1;
-			break;
+			return Some(());
 		}
 		if a.len() < 2 || a[0] != b'-' {
-			break;
+			return Some(());
 		}
 		i += 1;
-		for (j, &c) in a.iter().enumerate().skip(1) {
-			match c {
-				b'c' => how.clear_env = true,
-				b'l' => how.login = true,
-				b'a' => {
-					let name = if j + 1 < a.len() {
-						Some(BString::from(&a[j + 1..]))
-					} else {
-						let next = argv.get(i).cloned();
-						i += 1;
-						next
-					};
-					if name.is_none() {
-						bad = Some("-a: option requires an argument".to_owned());
-						break 'words;
-					}
-					how.argv0 = name;
-					continue 'words;
-				},
-				_ => {
-					bad = Some(format!("-{}: invalid option", char::from(c)));
-					break 'words;
-				},
-			}
-		}
-	}
+		a.iter()
+			.enumerate()
+			.skip(1)
+			.try_for_each(|(j, &c)| -> std::ops::ControlFlow<Option<()>> {
+				match c {
+					b'c' => how.clear_env = true,
+					b'l' => how.login = true,
+					b'a' => {
+						let name = if j + 1 < a.len() {
+							Some(BString::from(&a[j + 1..]))
+						} else {
+							let next = argv.get(i).cloned();
+							i += 1;
+							next
+						};
+						if name.is_none() {
+							bad = Some("-a: option requires an argument".to_owned());
+							return std::ops::ControlFlow::Break(Some(()));
+						}
+						how.argv0 = name;
+						return std::ops::ControlFlow::Break(None);
+					},
+					_ => {
+						bad = Some(format!("-{}: invalid option", char::from(c)));
+						return std::ops::ControlFlow::Break(Some(()));
+					},
+				}
+				std::ops::ControlFlow::Continue(())
+			})
+			.break_value()
+			.flatten()
+	});
 	if let Some(msg) = bad {
 		let text = k.render_diag(cx, vp, line, &Diag::Usage { msg: msg.into() }.by("exec"));
 		let s = st(vp);
@@ -4478,24 +4622,34 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 		Some(Awaited::Jobs { force }) => {
 			let mut last = st(vp).status;
 			let mut waited = None;
-			while let Some(&v) = st(vp).wait_for.first() {
-				// `wait -p` names the child by the pid the user knows (its
-				// program's OS pid), read before the job is forgotten.
-				let shown = vp.shown_pid(v);
-				if let Some(s) = k.proc_collect(cx.store, v) {
-					last = s;
-					forget_job(vp, v);
-					exec::reap_coproc(k, vp, cx, v);
-				} else if let (false, Some(JobState::Stopped(sig))) =
-					(force, vp.jobs.by_vpid(v).map(|j| j.state))
-				{
-					// bash with job control: a stop ends the wait for that job.
-					last = sig.exit_status(platform);
-				} else {
-					return Some(Flow::Block(WaitKey::Proc(v)));
-				}
-				waited = Some(shown);
-				st(vp).wait_for.remove(0);
+			if let std::ops::ControlFlow::Break(value) =
+				omp_continuum::unfold(|| match st(vp).wait_for.first() {
+					Some(&v) => {
+						// `wait -p` names the child by the pid the user knows (its
+						// program's OS pid), read before the job is forgotten.
+						let shown = vp.shown_pid(v);
+						if let Some(s) = k.proc_collect(cx.store, v) {
+							last = s;
+							forget_job(vp, v);
+							exec::reap_coproc(k, vp, cx, v);
+						} else if let (false, Some(JobState::Stopped(sig))) =
+							(force, vp.jobs.by_vpid(v).map(|j| j.state))
+						{
+							// bash with job control: a stop ends the wait for that
+							// job.
+							last = sig.exit_status(platform);
+						} else {
+							return Some(std::ops::ControlFlow::Break(Some(Flow::Block(WaitKey::Proc(
+								v,
+							)))));
+						}
+						waited = Some(shown);
+						st(vp).wait_for.remove(0);
+						None
+					},
+					_ => Some(std::ops::ControlFlow::Continue(())),
+				}) {
+				return value;
 			}
 			if let Some(pid) = waited {
 				waited_into(k, vp, cx, line, pid);
@@ -4503,14 +4657,26 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			last
 		},
 		Some(Awaited::AllJobs) => {
-			while let Some(&v) = st(vp).wait_for.first() {
-				if k.proc_collect(cx.store, v).is_some() {
-					exec::reap_coproc(k, vp, cx, v);
-				} else if !matches!(vp.jobs.by_vpid(v).map(|j| j.state), Some(JobState::Stopped(_))) {
-					// A job stopped meanwhile is skipped (job control).
-					return Some(Flow::Block(WaitKey::Proc(v)));
-				}
-				st(vp).wait_for.remove(0);
+			if let std::ops::ControlFlow::Break(value) =
+				omp_continuum::unfold(|| match st(vp).wait_for.first() {
+					Some(&v) => {
+						if k.proc_collect(cx.store, v).is_some() {
+							exec::reap_coproc(k, vp, cx, v);
+						} else if !matches!(
+							vp.jobs.by_vpid(v).map(|j| j.state),
+							Some(JobState::Stopped(_))
+						) {
+							// A job stopped meanwhile is skipped (job control).
+							return Some(std::ops::ControlFlow::Break(Some(Flow::Block(WaitKey::Proc(
+								v,
+							)))));
+						}
+						st(vp).wait_for.remove(0);
+						None
+					},
+					_ => Some(std::ops::ControlFlow::Continue(())),
+				}) {
+				return value;
 			}
 			// bash: `wait` forgets every finished job, except the one `$!`
 			// names when it finished before the wait (POSIX keeps the last
@@ -4531,10 +4697,10 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 				})
 				.map(|j| j.vpid)
 				.collect();
-			for v in done {
+			IntoIterator::into_iter(done).for_each(|v| {
 				k.proc_collect(cx.store, v);
 				forget_job(vp, v);
-			}
+			});
 			st(vp).status
 		},
 		Some(Awaited::AnyJob) => {
@@ -4590,20 +4756,19 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			// Stops and continues come first (job control, zsh's
 			// `WUNTRACED`): the shell's own foreground job stopping is
 			// suspended; anything else waits on.
-			let exit = loop {
+			let exit = match omp_continuum::unfold(|| {
 				let event = match &mut scratch(vp).live {
 					Live::Ext(child) => child.poll_event(&mut tcx),
-					_ => break None,
+					_ => return Some(Ok(None)),
 				};
 				match event {
-					Poll::Ready(ProcEvent::Exited(status)) => break Some(status),
-					Poll::Ready(change) => {
-						if let Some(flow) = super::jobctl::ext_event(k, cx, vp, change) {
-							return Some(flow);
-						}
-					},
-					Poll::Pending => return Some(Flow::Block(WaitKey::Ext { pid })),
+					Poll::Ready(ProcEvent::Exited(status)) => Some(Ok(Some(status))),
+					Poll::Ready(change) => super::jobctl::ext_event(k, cx, vp, change).map(Err),
+					Poll::Pending => Some(Err(Flow::Block(WaitKey::Ext { pid }))),
 				}
+			}) {
+				Ok(exit) => exit,
+				Err(flow) => return Some(flow),
 			};
 			// Reaped now, before the drop below: what `time` reports.
 			let usage = match &mut scratch(vp).live {
@@ -4699,12 +4864,12 @@ fn output(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> Option<
 	st(vp).writes.front()?;
 	let waker = k.waker.clone();
 	let mut tcx = Context::from_waker(&waker);
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let state = st(vp);
 		let pending = state.writes.front()?;
 		if pending.off >= pending.bytes.len() {
 			state.writes.pop_front();
-			continue;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let fd = pending.fd;
 		let handle = vp.fds.handle(fd);
@@ -4727,16 +4892,18 @@ fn output(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> Option<
 						// The virtual SIGPIPE ends this shell silently, as it ends
 						// a bash pipeline child.
 						let platform = k.engine.config().platform;
-						return Some(Flow::Exit(crate::bash::signal::Signal::Pipe.exit_status(platform)));
+						return Some(std::ops::ControlFlow::Break(Some(Flow::Exit(
+							crate::bash::signal::Signal::Pipe.exit_status(platform),
+						))));
 					}
 					if vp.mode.dialect() == crate::bash::ids::Dialect::Zsh {
 						zsh_write_error(k, vp, cx, line, fd, &err);
-						continue;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					let state = st(vp);
 					// bash's `help` does not check its writes.
 					if state.target == Some(Target::Intrinsic(IntrinsicId::Help)) {
-						continue;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					let cmd = Cow::Owned(String::from_utf8_lossy(&state.argv[0]).into_owned());
 					state.status = 1;
@@ -4748,9 +4915,12 @@ fn output(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> Option<
 						.push_back(PendingWrite { fd: 2, bytes: bytes.into(), off: 0 });
 				}
 			},
-			Poll::Pending => return Some(Flow::Block(WaitKey::Write { fd })),
+			Poll::Pending => {
+				return Some(std::ops::ControlFlow::Break(Some(Flow::Block(WaitKey::Write { fd }))));
+			},
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// A failed write of a zsh builtin's output to `fd`: `bin_print`'s
@@ -4790,12 +4960,12 @@ fn zsh_write_error(
 	if fd == 1 && !redirected {
 		diags.push(Diag::Usage { msg: msg.into() });
 	}
-	for d in diags {
+	IntoIterator::into_iter(diags).for_each(|d| {
 		let bytes = k.render_diag(cx, vp, line, &d);
 		st(vp)
 			.writes
 			.push_back(PendingWrite { fd: 2, bytes: bytes.into(), off: 0 });
-	}
+	});
 }
 
 /// Whether `SIGPIPE` is ignored (`trap '' PIPE`), so a write to a pipe
@@ -5087,17 +5257,17 @@ fn not_found_hook(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) ->
 		},
 	}
 	let mut text = BString::from(hook);
-	for word in &st(vp).argv {
+	IntoIterator::into_iter(&st(vp).argv).for_each(|word| {
 		text.extend_from_slice(b" '");
-		for &c in word.iter() {
+		word.iter().for_each(|&c| {
 			if c == b'\'' {
 				text.extend_from_slice(b"'\\''");
 			} else {
 				text.push(c);
 			}
-		}
+		});
 		text.push(b'\'');
-	}
+	});
 	text.push(b'\n');
 	let child = vp.child_text(k, cx.store, &text, line, vp.fds.clone());
 	let vpid = child.vpid;
@@ -5350,18 +5520,18 @@ fn build_env(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<EnvView, StoreEr
 	if let Some(Record::Words(foreign)) =
 		state::record(cx.store, vp, Key::Misc(MiscKey::ForeignEnv))?
 	{
-		for entry in foreign {
+		IntoIterator::into_iter(foreign).for_each(|entry| {
 			let eq = entry.iter().position(|&c| c == b'=').unwrap_or(entry.len());
 			pairs.push((
 				BString::from(&entry[..eq]),
 				BString::from(entry.get(eq + 1..).unwrap_or_default()),
 			));
-		}
+		});
 	}
 	let vars = pairs.len();
 	state::exported_funcs(cx.store, vp, &mut pairs)?;
 	let funcs = pairs.split_off(vars);
-	for (name, source) in funcs {
+	IntoIterator::into_iter(funcs).for_each(|(name, source)| {
 		let body = source
 			.strip_prefix(name.as_slice())
 			.and_then(|s| s.strip_prefix(b" () \n"))
@@ -5371,12 +5541,12 @@ fn build_env(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<EnvView, StoreEr
 		let mut prefix = BString::from("BASH_FUNC_");
 		prefix.extend_from_slice(name.as_slice());
 		// Readers differ in which spelling they import, so emit both.
-		for suffix in [b"%%".as_slice(), b"()".as_slice()] {
+		IntoIterator::into_iter([b"%%".as_slice(), b"()".as_slice()]).for_each(|suffix| {
 			let mut key = prefix.clone();
 			key.extend_from_slice(suffix);
 			pairs.push((key, value.clone()));
-		}
-	}
+		});
+	});
 	// Prefix assignments of the current command shadow everything else.
 	if let Some(e) = vp
 		.frames
@@ -5384,12 +5554,15 @@ fn build_env(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<EnvView, StoreEr
 		.and_then(|f| f.scratch.as_ref())
 		.and_then(|s| s.exec.as_ref())
 	{
-		for ((index, value), (name, _)) in e.values.iter().zip(&e.assigns) {
-			if let (None, AssignValue::Scalar(v)) = (index, value) {
-				pairs.retain(|(n, _)| n != name);
-				pairs.push((name.clone(), v.clone()));
-			}
-		}
+		e.values
+			.iter()
+			.zip(&e.assigns)
+			.for_each(|((index, value), (name, _))| {
+				if let (None, AssignValue::Scalar(v)) = (index, value) {
+					pairs.retain(|(n, _)| n != name);
+					pairs.push((name.clone(), v.clone()));
+				}
+			});
 	}
 	Ok(EnvView::new(pairs))
 }

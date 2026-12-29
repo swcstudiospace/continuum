@@ -345,11 +345,11 @@ impl SpawnLog {
 	/// `parent`, the tool it ran in: a process stays in its group when the
 	/// program that started it exits.
 	fn adopt(&self, labels: &[u32], parent: u32) {
-		for spawn in &mut self.0.lock().spawns {
+		IntoIterator::into_iter(&mut self.0.lock().spawns).for_each(|spawn| {
 			if labels.contains(&spawn.label) {
 				spawn.label = parent;
 			}
-		}
+		});
 	}
 
 	/// `KILL` what the externals of `labels` left running: each one the
@@ -390,7 +390,7 @@ impl SpawnLog {
 				.filter(move |p| p.pid != me && (p.sid == id || p.pgid == id))
 		};
 		let mut doomed: Vec<&proc::ProcInfo> = Vec::new();
-		for (pid, leads, released) in spawns {
+		IntoIterator::into_iter(spawns).for_each(|(pid, leads, released)| {
 			if leads {
 				if released.is_none_or(|at| scope(pid).any(|p| p.start <= at)) {
 					doomed.extend(scope(pid));
@@ -400,7 +400,7 @@ impl SpawnLog {
 				// is another external's.
 				doomed.extend(table.iter().filter(|p| p.pid == pid));
 			}
-		}
+		});
 		doomed.sort_unstable_by_key(|p| p.pid);
 		doomed.dedup_by_key(|p| p.pid);
 		proc::signal_each(doomed, libc::SIGKILL);
@@ -564,16 +564,20 @@ impl Labels {
 	fn group(&self, label: u32) -> Vec<u32> {
 		let mut group = vec![label];
 		let mut at = 0;
-		while let Some(&parent) = group.get(at) {
-			group.extend(
-				self
-					.parents
-					.iter()
-					.filter(|&&(_, p)| p == parent)
-					.map(|&(child, _)| child),
-			);
-			at += 1;
-		}
+		omp_continuum::unfold(|| match group.get(at) {
+			Some(&parent) => {
+				group.extend(
+					self
+						.parents
+						.iter()
+						.filter(|&&(_, p)| p == parent)
+						.map(|&(child, _)| child),
+				);
+				at += 1;
+				None
+			},
+			_ => Some(()),
+		});
 		group
 	}
 
@@ -778,16 +782,23 @@ impl Out {
 	/// Write what fits; `true` once everything is written (or failed: a
 	/// closed stderr loses the message, as it would for any command).
 	fn flush(&mut self, api: &mut ShellApi<'_, '_>) -> bool {
-		while let Some((fd, bytes)) = self.0.front_mut() {
-			match api.write(*fd, bytes) {
-				IoPoll::Ready(Ok(n)) if n > 0 && n < bytes.len() => {
-					bytes.drain(..n);
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::unfold(|| match self.0.front_mut() {
+				Some((fd, bytes)) => {
+					match api.write(*fd, bytes) {
+						IoPoll::Ready(Ok(n)) if n > 0 && n < bytes.len() => {
+							bytes.drain(..n);
+						},
+						IoPoll::Ready(_) => {
+							self.0.pop_front();
+						},
+						IoPoll::WouldBlock(_) => return Some(std::ops::ControlFlow::Break(false)),
+					}
+					None
 				},
-				IoPoll::Ready(_) => {
-					self.0.pop_front();
-				},
-				IoPoll::WouldBlock(_) => return false,
-			}
+				_ => Some(std::ops::ControlFlow::Continue(())),
+			}) {
+			return value;
 		}
 		true
 	}
@@ -868,7 +879,10 @@ impl ToolCalls {
 		let now = cx.host.now_ns();
 		let ctl = shell.control();
 		let mut at = 0;
-		while at < self.active.len() {
+		omp_continuum::unfold(|| {
+			if at >= self.active.len() {
+				return Some(());
+			}
 			let (id, tool) = &mut self.active[at];
 			let id = *id;
 			let group = self.labels.group(tool.child().label);
@@ -892,7 +906,7 @@ impl ToolCalls {
 			};
 			let Some(answer) = outcome else {
 				at += 1;
-				continue;
+				return None;
 			};
 			let (_, tool) = self.active.swap_remove(at);
 			self.orphans.extend(tool.pending());
@@ -904,7 +918,8 @@ impl ToolCalls {
 			if let Some(outcome) = answer {
 				shell.complete(id, outcome);
 			}
-		}
+			None
+		});
 	}
 
 	/// The earliest host time ([`crate::bash::Host::now_ns`]) a tool must be

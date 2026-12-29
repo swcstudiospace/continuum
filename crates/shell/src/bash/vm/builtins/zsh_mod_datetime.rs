@@ -116,9 +116,9 @@ fn push_num(out: &mut Vec<u8>, v: i64, width: usize, pad: u8) {
 	if pad == b'0' && v < 0 {
 		out.push(b'-');
 	}
-	for _ in len..width {
+	(len..width).for_each(|_| {
 		out.push(pad);
-	}
+	});
 	if pad != b'0' && v < 0 {
 		out.push(b'-');
 	}
@@ -173,10 +173,8 @@ fn yconv(out: &mut Vec<u8>, year: i64, top: bool, yy: bool, pad: Pad) {
 
 /// BSD `iso8601wknum`: the ISO 8601 week-based year and week.
 const fn iso_week(tm: &Tm) -> (i64, i64) {
-	let mut year = tm.year + 1900;
-	let mut yday = tm.yday;
-	let wday = tm.wday;
-	loop {
+	const fn step(tm_year: i64, tm_yday: i64, wday: i64) -> (i64, i64) {
+		let (year, yday) = (tm_year, tm_yday);
 		let len = if isleap(year) { 366 } else { 365 };
 		let bot = ((yday + 11 - wday) % 7) - 3;
 		let mut top = bot - (len % 7);
@@ -190,29 +188,33 @@ const fn iso_week(tm: &Tm) -> (i64, i64) {
 		if yday >= bot {
 			return (year, 1 + (yday - bot) / 7);
 		}
-		year -= 1;
-		yday += if isleap(year) { 366 } else { 365 };
+		// At most a couple of years back: `yday` starts within one.
+		step(year - 1, yday + if isleap(year - 1) { 366 } else { 365 }, wday)
 	}
+	step(tm.year + 1900, tm.yday, tm.wday)
 }
 
 /// The BSD libc `strftime` (C locale) of `fmt`: what zsh's `ztrftime`
 /// hands it (one conversion with its flags).
 fn bsd_strftime(fmt: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < fmt.len() {
+	omp_continuum::unfold(|| {
+		if i >= fmt.len() {
+			return Some(());
+		}
 		if fmt[i] != b'%' {
 			out.push(fmt[i]);
 			i += 1;
-			continue;
+			return None;
 		}
 		let mut pad = Pad::Default;
-		loop {
+		omp_continuum::unfold(|| {
 			i += 1;
 			let Some(&c) = fmt.get(i) else {
 				// `case '\0': --format; break;`: the character before.
 				i -= 1;
 				out.push(fmt[i]);
-				break;
+				return Some(());
 			};
 			match c {
 				b'A' => out.extend_from_slice(DAYS[tm.wday as usize].as_bytes()),
@@ -223,7 +225,7 @@ fn bsd_strftime(fmt: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 				b'd' => conv(out, tm.mday, 2, b'0', pad),
 				b'c' => bsd_strftime(b"%a %b %e %H:%M:%S %Y", tm, out),
 				b'D' => bsd_strftime(b"%m/%d/%y", tm, out),
-				b'E' | b'O' => continue,
+				b'E' | b'O' => return None,
 				b'e' => conv(out, tm.mday, 2, b' ', pad),
 				b'F' => bsd_strftime(b"%Y-%m-%d", tm, out),
 				b'H' => conv(out, tm.hour, 2, b'0', pad),
@@ -276,15 +278,16 @@ fn bsd_strftime(fmt: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 						b'_' => Pad::Space,
 						_ => Pad::Zero,
 					};
-					continue;
+					return None;
 				},
 				// Undefined: the character itself.
 				_ => out.push(c),
 			}
-			break;
-		}
+			Some(())
+		});
 		i += 1;
-	}
+		None
+	});
 }
 
 /// The C library's `strftime` of `spec` in `LC_TIME` locale `locale`: the
@@ -321,11 +324,14 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(fmt.len() * 2);
 	let mut i = 0;
 	let at = |j: usize| fmt.get(j).copied().unwrap_or(0);
-	'outer: while i < fmt.len() {
+	omp_continuum::unfold(|| {
+		if i >= fmt.len() {
+			return Some(());
+		}
 		if fmt[i] != b'%' {
 			out.push(fmt[i]);
 			i += 1;
-			continue;
+			return None;
 		}
 		let start = i;
 		i += 1;
@@ -337,9 +343,13 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 		let mut digs: u64 = 3;
 		if at(i).is_ascii_digit() {
 			let mut end = i + 1;
-			while at(end).is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(at(end).is_ascii_digit()) {
+					return Some(());
+				}
 				end += 1;
-			}
+				None
+			});
 			if at(end) == b'.' {
 				digs = fmt[i..end]
 					.iter()
@@ -347,15 +357,19 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 				i = end;
 			}
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			if !(i - start == 1 || (i - start == 2 && strip) || at(i) == b'.') {
-				while i < fmt.len() && b"OE^#_-0123456789".contains(&fmt[i]) {
+				omp_continuum::unfold(|| {
+					if !(i < fmt.len() && b"OE^#_-0123456789".contains(&fmt[i])) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				if i < fmt.len() {
 					i += 1;
 					libc_strftime(locale, &fmt[start..i], tm, &mut out);
-					continue 'outer;
+					return Some(());
 				}
 			}
 			let c = at(i);
@@ -367,10 +381,10 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 					let mut fnsec = nsec;
 					if digs < 9 {
 						let mut max: i64 = 100_000_000;
-						for _ in 0..(8 - digs) {
+						(0..(8 - digs)).for_each(|_| {
 							max /= 10;
 							fnsec /= 10;
-						}
+						});
 						max -= 1;
 						fnsec = ((fnsec + 5) / 10).min(max);
 					}
@@ -438,12 +452,13 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 					}
 					hi(&mut out, tm.year % 10);
 				},
-				b'E' | b'O' | b'^' | b'#' | b'_' | b'-' | b'0'..=b'9' => continue,
+				b'E' | b'O' | b'^' | b'#' | b'_' | b'-' | b'0'..=b'9' => return None,
 				_ => libc_strftime(locale, &fmt[start..i], tm, &mut out),
 			}
-			break;
-		}
-	}
+			Some(())
+		});
+		None
+	});
 	out
 }
 
@@ -470,14 +485,18 @@ fn strtoul(s: &[u8]) -> Strtoul {
 		return Strtoul::Invalid;
 	}
 	let mut v: u64 = 0;
-	for &c in &s[..n] {
-		match v
-			.checked_mul(10)
-			.and_then(|v| v.checked_add(u64::from(c - b'0')))
-		{
-			Some(x) => v = x,
-			None => return Strtoul::Range,
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&s[..n]).try_for_each(|&c| {
+			match v
+				.checked_mul(10)
+				.and_then(|v| v.checked_add(u64::from(c - b'0')))
+			{
+				Some(x) => v = x,
+				None => return std::ops::ControlFlow::Break(Strtoul::Range),
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Strtoul::Ok(if neg { v.wrapping_neg() } else { v }, n < s.len())
 }
@@ -494,17 +513,17 @@ fn zstrtol(s: &[u8]) -> (i64, bool, Option<usize>) {
 	let n = s.iter().take_while(|c| c.is_ascii_digit()).count();
 	let mut calc: u64 = 0;
 	let mut trunc = None;
-	for (i, &c) in s[..n].iter().enumerate() {
+	s[..n].iter().enumerate().for_each(|(i, &c)| {
 		if trunc.is_some() {
-			continue;
+			return;
 		}
 		let new = calc.wrapping_mul(10).wrapping_add(u64::from(c - b'0'));
 		if new < calc {
 			trunc = Some(i);
-			continue;
+			return;
 		}
 		calc = new;
-	}
+	});
 	if trunc.is_none() && (calc as i64) < 0 && (!neg || calc & !(1u64 << 63) != 0) {
 		trunc = Some(n - 1);
 		calc /= 10;
@@ -750,9 +769,13 @@ impl Fields {
 		{
 			if !self.has_mon {
 				let mut m = 0;
-				while m < 11 && yday >= start(self.year, m + 1) {
+				omp_continuum::unfold(|| {
+					if !(m < 11 && yday >= start(self.year, m + 1)) {
+						return Some(());
+					}
 					m += 1;
-				}
+					None
+				});
 				self.mon = m;
 				self.has_mon = true;
 			}
@@ -791,11 +814,15 @@ fn digits(b: &[u8], i: &mut usize, len: usize) -> Option<i64> {
 	}
 	let mut v = 0i64;
 	let mut n = 0;
-	while n < len && b.get(*i).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(n < len && b.get(*i).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		v = v * 10 + i64::from(b[*i] - b'0');
 		*i += 1;
 		n += 1;
-	}
+		None
+	});
 	Some(v)
 }
 
@@ -812,246 +839,283 @@ impl Strptime<'_> {
 		let mut yy: Option<i64> = None;
 		let mut f = 0;
 		let space = |c: u8| c.is_ascii_whitespace() || c == b'\x0b';
-		while f < fmt.len() {
-			let c = fmt[f];
-			f += 1;
-			if c != b'%' {
-				if space(c) {
-					while b.get(i).is_some_and(|&x| space(x)) {
-						i += 1;
-					}
-				} else if b.get(i) == Some(&c) {
-					i += 1;
-				} else {
-					return None;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if f >= fmt.len() {
+					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-				continue;
-			}
-			let mut c = *fmt.get(f)?;
-			f += 1;
-			while c == b'E' || c == b'O' {
-				c = *fmt.get(f)?;
+				let c = fmt[f];
 				f += 1;
-			}
-			match c {
-				b'%' => {
-					if b.get(i) != Some(&b'%') {
-						return None;
-					}
-					i += 1;
-				},
-				b'c' => {
-					i = self.parse(b, b"%a %b %e %H:%M:%S %Y", i)?;
-				},
-				b'D' => i = self.parse(b, b"%m/%d/%y", i)?,
-				b'F' => i = self.parse(b, b"%Y-%m-%d", i)?,
-				b'R' => i = self.parse(b, b"%H:%M", i)?,
-				b'r' => i = self.parse(b, b"%I:%M:%S %p", i)?,
-				b'T' | b'X' => i = self.parse(b, b"%H:%M:%S", i)?,
-				b'x' => i = self.parse(b, b"%m/%d/%y", i)?,
-				b'C' => {
-					century = Some(digits(b, &mut i, 2)?);
-					self.tm.has_year = true;
-				},
-				b'j' => {
-					let v = digits(b, &mut i, 3)?;
-					if !(1..=366).contains(&v) {
-						return None;
-					}
-					self.tm.yday = Some(v - 1);
-				},
-				b'M' | b'S' => {
-					if b.get(i).is_none_or(|&x| space(x)) {
-						continue;
-					}
-					let v = digits(b, &mut i, 2)?;
-					if c == b'M' {
-						if v > 59 {
-							return None;
-						}
-						self.tm.min = v;
-					} else {
-						if v > 60 {
-							return None;
-						}
-						self.tm.sec = v;
-					}
-				},
-				b'H' | b'I' | b'k' | b'l' => {
-					let v = digits(b, &mut i, 2)?;
-					if c == b'H' || c == b'k' {
-						if v > 23 {
-							return None;
-						}
-					} else if v == 0 || v > 12 {
-						return None;
-					}
-					self.tm.hour = v;
-				},
-				b'p' => {
-					if self.tm.hour > 12 {
-						return None;
-					}
-					if has_name(b, i, b"AM") {
-						if self.tm.hour == 12 {
-							self.tm.hour = 0;
-						}
-					} else if has_name(b, i, b"PM") {
-						if self.tm.hour != 12 {
-							self.tm.hour += 12;
-						}
-					} else {
-						return None;
-					}
-					i += 2;
-				},
-				b'A' | b'a' => {
-					let (d, len) = DAYS.iter().enumerate().find_map(|(d, n)| {
-						let n = n.as_bytes();
-						if has_name(b, i, n) {
-							Some((d, n.len()))
-						} else if has_name(b, i, &n[..3]) {
-							Some((d, 3))
-						} else {
+				if c != b'%' {
+					if space(c) {
+						omp_continuum::unfold(|| {
+							if !(b.get(i).is_some_and(|&x| space(x))) {
+								return Some(());
+							}
+							i += 1;
 							None
-						}
-					})?;
-					i += len;
-					self.tm.wday = Some(d as i64);
-				},
-				b'U' | b'W' => {
-					let v = digits(b, &mut i, 2)?;
-					if v > 53 {
-						return None;
-					}
-					self.tm.week = Some((i64::from(c == b'W'), v));
-				},
-				b'u' | b'w' => {
-					let v = digits(b, &mut i, 1)?;
-					if (c == b'u' && !(1..=7).contains(&v)) || (c == b'w' && v > 6) {
-						return None;
-					}
-					self.tm.wday = Some(v % 7);
-				},
-				b'e' | b'd' => {
-					if c == b'e' && b.get(i).is_some_and(|&x| space(x)) {
+						});
+					} else if b.get(i) == Some(&c) {
 						i += 1;
-					}
-					let v = digits(b, &mut i, 2)?;
-					if v > 31 {
-						return None;
-					}
-					self.tm.mday = Some(v);
-				},
-				b'B' | b'b' | b'h' => {
-					let full = MONTHS.iter().position(|n| has_name(b, i, n.as_bytes()));
-					let (m, len) = match full {
-						Some(m) => (m, MONTHS[m].len()),
-						None => (
-							MONTHS
-								.iter()
-								.position(|n| has_name(b, i, &n.as_bytes()[..3]))?,
-							3,
-						),
-					};
-					i += len;
-					self.tm.mon = m as i64;
-					self.tm.has_mon = true;
-				},
-				b'm' => {
-					let v = digits(b, &mut i, 2)?;
-					if !(1..=12).contains(&v) {
-						return None;
-					}
-					self.tm.mon = v - 1;
-					self.tm.has_mon = true;
-				},
-				b's' => {
-					let rest = &b[i..];
-					let lead = rest.iter().take_while(|&&x| space(x)).count();
-					let body = &rest[lead..];
-					let sign = usize::from(matches!(body.first(), Some(b'-' | b'+')));
-					let n = body[sign..]
-						.iter()
-						.take_while(|x| x.is_ascii_digit())
-						.count();
-					let t: i64 = if n == 0 {
-						0
 					} else {
-						i += lead + sign + n;
-						body[..sign + n].to_str().ok()?.parse().ok()?
-					};
-					let tm = Tm::new(t, 0, BString::default())?;
-					self.tm = Fields {
-						year:     tm.year,
-						mon:      tm.mon,
-						mday:     Some(tm.mday),
-						hour:     tm.hour,
-						min:      tm.min,
-						sec:      tm.sec,
-						wday:     Some(tm.wday),
-						yday:     Some(tm.yday),
-						has_year: true,
-						has_mon:  true,
-						week:     None,
-					};
-					self.gmt = true;
-				},
-				b'Y' | b'y' => {
-					if b.get(i).is_none_or(|&x| space(x)) {
-						continue;
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 					}
-					let v = digits(b, &mut i, if c == b'Y' { 4 } else { 2 })?;
-					if c == b'Y' {
-						self.tm.year = v - 1900;
-						century = None;
-						yy = None;
-					} else {
-						yy = Some(v);
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				let mut c = *fmt.get(f)?;
+				f += 1;
+				omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+					if !(c == b'E' || c == b'O') {
+						return Some(std::ops::ControlFlow::Break(()));
 					}
-					self.tm.has_year = true;
-				},
-				b'Z' => {
-					let n = b[i..].iter().take_while(|x| x.is_ascii_uppercase()).count();
-					if n == 0 {
-						return None;
-					}
-					{
-						let z = &b[i..i + n];
-						if z == b"GMT" || z == b"UTC" {
-							self.gmt = true;
-						} else if !self.names.iter().any(|t| t.as_slice() == z) {
-							return None;
+					c = *fmt.get(f)?;
+					f += 1;
+					Some(std::ops::ControlFlow::Continue(()))
+				})?;
+				match c {
+					b'%' => {
+						if b.get(i) != Some(&b'%') {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 						}
-						i += n;
-					}
-				},
-				b'z' => {
-					let sign = match b.get(i) {
-						Some(b'+') => 1,
-						Some(b'-') => -1,
-						_ => return None,
-					};
-					i += 1;
-					let mut v = 0i64;
-					for _ in 0..4 {
-						if !b.get(i).is_some_and(u8::is_ascii_digit) {
-							return None;
+						i += 1;
+					},
+					b'c' => {
+						i = self.parse(b, b"%a %b %e %H:%M:%S %Y", i)?;
+					},
+					b'D' => i = self.parse(b, b"%m/%d/%y", i)?,
+					b'F' => i = self.parse(b, b"%Y-%m-%d", i)?,
+					b'R' => i = self.parse(b, b"%H:%M", i)?,
+					b'r' => i = self.parse(b, b"%I:%M:%S %p", i)?,
+					b'T' | b'X' => i = self.parse(b, b"%H:%M:%S", i)?,
+					b'x' => i = self.parse(b, b"%m/%d/%y", i)?,
+					b'C' => {
+						century = Some(digits(b, &mut i, 2)?);
+						self.tm.has_year = true;
+					},
+					b'j' => {
+						let v = digits(b, &mut i, 3)?;
+						if !(1..=366).contains(&v) {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 						}
-						v = v * 10 + i64::from(b[i] - b'0');
+						self.tm.yday = Some(v - 1);
+					},
+					b'M' | b'S' => {
+						if b.get(i).is_none_or(|&x| space(x)) {
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
+						let v = digits(b, &mut i, 2)?;
+						if c == b'M' {
+							if v > 59 {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							}
+							self.tm.min = v;
+						} else {
+							if v > 60 {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							}
+							self.tm.sec = v;
+						}
+					},
+					b'H' | b'I' | b'k' | b'l' => {
+						let v = digits(b, &mut i, 2)?;
+						if c == b'H' || c == b'k' {
+							if v > 23 {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							}
+						} else if v == 0 || v > 12 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						self.tm.hour = v;
+					},
+					b'p' => {
+						if self.tm.hour > 12 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						if has_name(b, i, b"AM") {
+							if self.tm.hour == 12 {
+								self.tm.hour = 0;
+							}
+						} else if has_name(b, i, b"PM") {
+							if self.tm.hour != 12 {
+								self.tm.hour += 12;
+							}
+						} else {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						i += 2;
+					},
+					b'A' | b'a' => {
+						let (d, len) = DAYS.iter().enumerate().find_map(|(d, n)| {
+							let n = n.as_bytes();
+							if has_name(b, i, n) {
+								Some((d, n.len()))
+							} else if has_name(b, i, &n[..3]) {
+								Some((d, 3))
+							} else {
+								None
+							}
+						})?;
+						i += len;
+						self.tm.wday = Some(d as i64);
+					},
+					b'U' | b'W' => {
+						let v = digits(b, &mut i, 2)?;
+						if v > 53 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						self.tm.week = Some((i64::from(c == b'W'), v));
+					},
+					b'u' | b'w' => {
+						let v = digits(b, &mut i, 1)?;
+						if (c == b'u' && !(1..=7).contains(&v)) || (c == b'w' && v > 6) {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						self.tm.wday = Some(v % 7);
+					},
+					b'e' | b'd' => {
+						if c == b'e' && b.get(i).is_some_and(|&x| space(x)) {
+							i += 1;
+						}
+						let v = digits(b, &mut i, 2)?;
+						if v > 31 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						self.tm.mday = Some(v);
+					},
+					b'B' | b'b' | b'h' => {
+						let full = MONTHS.iter().position(|n| has_name(b, i, n.as_bytes()));
+						let (m, len) = match full {
+							Some(m) => (m, MONTHS[m].len()),
+							None => (
+								MONTHS
+									.iter()
+									.position(|n| has_name(b, i, &n.as_bytes()[..3]))?,
+								3,
+							),
+						};
+						i += len;
+						self.tm.mon = m as i64;
+						self.tm.has_mon = true;
+					},
+					b'm' => {
+						let v = digits(b, &mut i, 2)?;
+						if !(1..=12).contains(&v) {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						self.tm.mon = v - 1;
+						self.tm.has_mon = true;
+					},
+					b's' => {
+						let rest = &b[i..];
+						let lead = rest.iter().take_while(|&&x| space(x)).count();
+						let body = &rest[lead..];
+						let sign = usize::from(matches!(body.first(), Some(b'-' | b'+')));
+						let n = body[sign..]
+							.iter()
+							.take_while(|x| x.is_ascii_digit())
+							.count();
+						let t: i64 = if n == 0 {
+							0
+						} else {
+							i += lead + sign + n;
+							body[..sign + n].to_str().ok()?.parse().ok()?
+						};
+						let tm = Tm::new(t, 0, BString::default())?;
+						self.tm = Fields {
+							year:     tm.year,
+							mon:      tm.mon,
+							mday:     Some(tm.mday),
+							hour:     tm.hour,
+							min:      tm.min,
+							sec:      tm.sec,
+							wday:     Some(tm.wday),
+							yday:     Some(tm.yday),
+							has_year: true,
+							has_mon:  true,
+							week:     None,
+						};
+						self.gmt = true;
+					},
+					b'Y' | b'y' => {
+						if b.get(i).is_none_or(|&x| space(x)) {
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
+						let v = digits(b, &mut i, if c == b'Y' { 4 } else { 2 })?;
+						if c == b'Y' {
+							self.tm.year = v - 1900;
+							century = None;
+							yy = None;
+						} else {
+							yy = Some(v);
+						}
+						self.tm.has_year = true;
+					},
+					b'Z' => {
+						let n = b[i..].iter().take_while(|x| x.is_ascii_uppercase()).count();
+						if n == 0 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						}
+						{
+							let z = &b[i..i + n];
+							if z == b"GMT" || z == b"UTC" {
+								self.gmt = true;
+							} else if !self.names.iter().any(|t| t.as_slice() == z) {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							}
+							i += n;
+						}
+					},
+					b'z' => {
+						let sign = match b.get(i) {
+							Some(b'+') => 1,
+							Some(b'-') => -1,
+							_ => {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							},
+						};
 						i += 1;
-					}
-					self.tm.hour -= sign * (v / 100);
-					self.tm.min -= sign * (v % 100);
-					self.gmt = true;
-				},
-				b'n' | b't' => {
-					while b.get(i).is_some_and(|&x| space(x)) {
-						i += 1;
-					}
-				},
-				_ => return None,
-			}
+						let mut v = 0i64;
+						if let std::ops::ControlFlow::Break(value) = (0..4).try_for_each(|_| {
+							if !b.get(i).is_some_and(u8::is_ascii_digit) {
+								return std::ops::ControlFlow::Break(None);
+							}
+							v = v * 10 + i64::from(b[i] - b'0');
+							i += 1;
+							std::ops::ControlFlow::Continue(())
+						}) {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								value,
+							)));
+						}
+						self.tm.hour -= sign * (v / 100);
+						self.tm.min -= sign * (v % 100);
+						self.gmt = true;
+					},
+					b'n' | b't' => {
+						omp_continuum::unfold(|| {
+							if !(b.get(i).is_some_and(|&x| space(x))) {
+								return Some(());
+							}
+							i += 1;
+							None
+						});
+					},
+					_ => return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None))),
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		match (century, yy) {
 			(Some(c), Some(y)) => self.tm.year = c * 100 + y - 1900,

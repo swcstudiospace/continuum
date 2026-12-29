@@ -40,13 +40,15 @@ impl Mode {
 		if end == 0 {
 			return None;
 		}
-		if self.utf8 {
-			for len in 2..=end.min(4) {
+		if self.utf8
+			&& let std::ops::ControlFlow::Break(value) = (2..=end.min(4)).try_for_each(|len| {
 				let (u, l) = self.decode(bytes, end - len);
 				if l == len && u < INVALID {
-					return Some(u);
+					return std::ops::ControlFlow::Break(Some(u));
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Some(self.decode(bytes, end - 1).0)
 	}

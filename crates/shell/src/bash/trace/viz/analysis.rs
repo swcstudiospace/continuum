@@ -88,17 +88,23 @@ pub fn literal(word: Word<'_>) -> Option<String> {
 }
 
 fn append_literal(parts: Seq<'_, WordPart<'_>>, quoted: bool, out: &mut Vec<u8>) -> Option<()> {
-	for part in parts {
-		match part.get() {
-			Part::Lit(bytes) if quoted || !bytes.contains(&b'~') => out.extend_from_slice(bytes),
-			Part::Escaped(bytes) | Part::SQuote(bytes) => out.extend_from_slice(bytes),
-			Part::DQuote(parts) => append_literal(parts, true, out)?,
-			Part::AnsiC(bytes) if !quoted => {
-				let decoded = crate::bash::syntax::ansi_decode_all(bytes);
-				out.extend_from_slice(decoded.split(|b| *b == 0).next().unwrap_or_default());
-			},
-			_ => return None,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(parts),
+		|part| -> Option<std::ops::ControlFlow<_>> {
+			match part.get() {
+				Part::Lit(bytes) if quoted || !bytes.contains(&b'~') => out.extend_from_slice(bytes),
+				Part::Escaped(bytes) | Part::SQuote(bytes) => out.extend_from_slice(bytes),
+				Part::DQuote(parts) => append_literal(parts, true, out)?,
+				Part::AnsiC(bytes) if !quoted => {
+					let decoded = crate::bash::syntax::ansi_decode_all(bytes);
+					out.extend_from_slice(decoded.split(|b| *b == 0).next().unwrap_or_default());
+				},
+				_ => return Some(std::ops::ControlFlow::Break(None)),
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(())
 }
@@ -112,15 +118,13 @@ pub fn literal_tail(word: Word<'_>) -> String {
 }
 
 fn append_tail(parts: Seq<'_, WordPart<'_>>, out: &mut Vec<u8>) {
-	for part in parts {
-		match part.get() {
-			Part::Lit(bytes) | Part::Escaped(bytes) | Part::SQuote(bytes) => {
-				out.extend_from_slice(bytes);
-			},
-			Part::DQuote(parts) => append_tail(parts, out),
-			_ => out.clear(),
-		}
-	}
+	IntoIterator::into_iter(parts).for_each(|part| match part.get() {
+		Part::Lit(bytes) | Part::Escaped(bytes) | Part::SQuote(bytes) => {
+			out.extend_from_slice(bytes);
+		},
+		Part::DQuote(parts) => append_tail(parts, out),
+		_ => out.clear(),
+	});
 }
 
 /// The color class of `word`, whose quote-removed text is `value` when it
@@ -217,11 +221,11 @@ struct Walker<'a> {
 
 pub fn analyze(source: &impl VizSource) -> Analysis {
 	let mut walker = Walker::default();
-	for index in 0..source.unit_count() {
+	(0..source.unit_count()).for_each(|index| {
 		let Some(unit) = source.unit(index) else {
-			continue;
+			return;
 		};
-		let Some(syntax) = unit.syntax else { continue };
+		let Some(syntax) = unit.syntax else { return };
 		if syntax.parent.is_none() && unit.at.is_some() {
 			walker.result.roots.push(unit.index);
 		}
@@ -246,7 +250,7 @@ pub fn analyze(source: &impl VizSource) -> Analysis {
 		walker.unit = unit.index;
 		walker.located = Some((source::unit_bytes(&unit), unit.source.as_ref()));
 		walker.root(syntax);
-	}
+	});
 	walker
 		.result
 		.roots
@@ -260,14 +264,17 @@ pub fn analyze(source: &impl VizSource) -> Analysis {
 pub fn program(commands: &[(Tree, u32)], unit: u32, sources: &[u32]) -> Analysis {
 	assert_eq!(commands.len(), sources.len(), "one source identity per complete command");
 	let mut walker = Walker { unit, ..Walker::default() };
-	for ((tree, root), &source) in commands.iter().zip(sources) {
-		walker.source = source;
-		walker.list(List::at(tree, *root), Context {
-			restricted: false,
-			background: false,
-			order:      0,
+	commands
+		.iter()
+		.zip(sources)
+		.for_each(|((tree, root), &source)| {
+			walker.source = source;
+			walker.list(List::at(tree, *root), Context {
+				restricted: false,
+				background: false,
+				order:      0,
+			});
 		});
-	}
 	walker.finish()
 }
 
@@ -301,7 +308,7 @@ impl<'a> Walker<'a> {
 	}
 
 	fn list(&mut self, list: List<'a>, context: Context) {
-		for item in list.items() {
+		IntoIterator::into_iter(list.items()).for_each(|item| {
 			let background = context.background || matches!(item.sep(), Sep::Amp | Sep::Disown);
 			let and_or = item.and_or();
 			let context = Context {
@@ -310,7 +317,7 @@ impl<'a> Walker<'a> {
 				..context
 			};
 			self.and_or(and_or, context);
-		}
+		});
 	}
 
 	fn and_or(&mut self, and_or: crate::bash::syntax::tree::AndOr<'a>, context: Context) {
@@ -319,9 +326,9 @@ impl<'a> Walker<'a> {
 			.spans
 			.insert(self.key(and_or.id()), and_or.span());
 		self.pipeline(and_or.first(), context);
-		for (_, pipeline) in and_or.rest() {
+		IntoIterator::into_iter(and_or.rest()).for_each(|(_, pipeline)| {
 			self.pipeline(pipeline, context);
-		}
+		});
 	}
 
 	fn pipeline(&mut self, pipeline: Pipeline<'a>, context: Context) {
@@ -334,9 +341,9 @@ impl<'a> Walker<'a> {
 			restricted: context.restricted || stages.len() != 1 || pipeline.bang(),
 			..context
 		};
-		for stage in stages {
+		IntoIterator::into_iter(stages).for_each(|stage| {
 			self.command(stage, context);
-		}
+		});
 	}
 
 	/// Only direct single-stage predicates in the final condition `AndOr` are
@@ -349,20 +356,21 @@ impl<'a> Walker<'a> {
 			return;
 		}
 		let and_or = item.and_or();
-		for pipeline in std::iter::once(and_or.first()).chain(and_or.rest().map(|(_, p)| p)) {
-			let Some(command) = pipeline.stages().one() else {
-				continue;
-			};
-			let predicate = match command.kind() {
-				CommandKind::Cond(_) | CommandKind::Arith(_) => true,
-				CommandKind::Simple(simple) => command_name(simple)
-					.is_some_and(|name| matches!(name.as_str(), "test" | "[" | "false" | "true")),
-				_ => false,
-			};
-			if predicate {
-				self.result.guards.insert(self.key(command.id()));
-			}
-		}
+		IntoIterator::into_iter(std::iter::once(and_or.first()).chain(and_or.rest().map(|(_, p)| p)))
+			.for_each(|pipeline| {
+				let Some(command) = pipeline.stages().one() else {
+					return;
+				};
+				let predicate = match command.kind() {
+					CommandKind::Cond(_) | CommandKind::Arith(_) => true,
+					CommandKind::Simple(simple) => command_name(simple)
+						.is_some_and(|name| matches!(name.as_str(), "test" | "[" | "false" | "true")),
+					_ => false,
+				};
+				if predicate {
+					self.result.guards.insert(self.key(command.id()));
+				}
+			});
 	}
 
 	fn command(&mut self, command: Command<'a>, context: Context) {
@@ -399,10 +407,12 @@ impl<'a> Walker<'a> {
 				.iter()
 				.any(|redir| matches!(redir.target(), RedirTarget::HereDoc(_)))
 		{
-			for body in source::heredoc_spans(map, bytes, redirs)
-				.into_iter()
-				.flatten()
-			{
+			IntoIterator::into_iter(
+				source::heredoc_spans(map, bytes, redirs)
+					.into_iter()
+					.flatten(),
+			)
+			.for_each(|body| {
 				let delimiter = map.bytes(body).map_or(0, |[_, end]| {
 					bytes[end..]
 						.iter()
@@ -413,7 +423,7 @@ impl<'a> Walker<'a> {
 					.result
 					.heredocs
 					.push((owner, Span::new(body.lo, body.hi + delimiter as u32)));
-			}
+			});
 		}
 		match kind {
 			CommandKind::Simple(simple) => {
@@ -428,11 +438,11 @@ impl<'a> Walker<'a> {
 					.map(|item| self.key(item.and_or().id()))
 					.collect();
 				self.result.branch_conditions.insert(owner, conditions);
-				for arm in branch.arms() {
+				IntoIterator::into_iter(branch.arms()).for_each(|arm| {
 					self.guard(arm.cond);
 					self.list(arm.cond, scoped);
 					self.list(arm.body, scoped);
-				}
+				});
 				if let Some(body) = branch.else_body() {
 					self.list(body, scoped);
 				}
@@ -452,13 +462,13 @@ impl<'a> Walker<'a> {
 			},
 			CommandKind::For(loop_) | CommandKind::Select(loop_) => {
 				self.writes.insert(text(loop_.var()));
-				for name in loop_.extra_vars() {
+				IntoIterator::into_iter(loop_.extra_vars()).for_each(|name| {
 					self.writes.insert(text(name));
-				}
+				});
 				if let Some(words) = loop_.words() {
-					for word in words {
+					IntoIterator::into_iter(words).for_each(|word| {
 						self.word(word, owner, scoped, "arg");
-					}
+					});
 				}
 				self.list(loop_.body(), scoped);
 			},
@@ -470,12 +480,12 @@ impl<'a> Walker<'a> {
 			},
 			CommandKind::Case(case) => {
 				self.word(case.word(), owner, scoped, "arg");
-				for arm in case.arms() {
-					for word in arm.patterns() {
+				IntoIterator::into_iter(case.arms()).for_each(|arm| {
+					IntoIterator::into_iter(arm.patterns()).for_each(|word| {
 						self.word(word, owner, scoped, "arg");
-					}
+					});
 					self.list(arm.body(), scoped);
-				}
+				});
 			},
 			CommandKind::Arith(expr) => self.arithmetic(expr, context),
 			CommandKind::Cond(expr) => self.condition(expr, owner, context),
@@ -484,9 +494,9 @@ impl<'a> Walker<'a> {
 				self.command(function.body(), scoped);
 				let arity = self.function_arity.pop().unwrap_or(0);
 				self.result.functions.insert(text(function.name()), arity);
-				for name in function.extra_names() {
+				IntoIterator::into_iter(function.extra_names()).for_each(|name| {
 					self.result.functions.insert(text(name), arity);
-				}
+				});
 			},
 			CommandKind::Coproc(coproc) => {
 				self.command(coproc.body(), Context { background: true, ..scoped });
@@ -500,13 +510,13 @@ impl<'a> Walker<'a> {
 				self.list(try_.always(), scoped);
 			},
 			CommandKind::AnonFunc(function) => {
-				for word in function.args() {
+				IntoIterator::into_iter(function.args()).for_each(|word| {
 					self.word(word, owner, context, "arg");
-				}
+				});
 				self.command(function.body(), scoped);
 			},
 		}
-		for redir in redirs {
+		IntoIterator::into_iter(redirs).for_each(|redir| {
 			if let Some(RedirFd::Var(name)) = redir.fd() {
 				self.writes.insert(text(name));
 			}
@@ -515,7 +525,7 @@ impl<'a> Walker<'a> {
 				RedirTarget::HereDoc(doc) if !doc.quoted() => self.deferred_text(doc.text(), context),
 				RedirTarget::HereDoc(_) => {},
 			}
-		}
+		});
 		self.calls.push(Call {
 			command,
 			key: owner,
@@ -566,7 +576,7 @@ impl<'a> Walker<'a> {
 		if secret_command {
 			self.secret_reads += 1;
 		}
-		for assignment in simple.assigns() {
+		IntoIterator::into_iter(simple.assigns()).for_each(|assignment| {
 			let (id, span, aname) = (assignment.id(), assignment.span(), assignment.name());
 			self.register(id, span, owner);
 			self.color(owner, Span::new(span.lo, span.lo + aname.len() as u32), "var def");
@@ -604,8 +614,8 @@ impl<'a> Walker<'a> {
 				.entry(text(aname))
 				.or_default()
 				.push(definition);
-		}
-		for (index, word) in words.iter().enumerate() {
+		});
+		words.iter().enumerate().for_each(|(index, word)| {
 			let start = self.references.len();
 			let secret_before = self.secret_reads;
 			let calls_before = self.calls.len();
@@ -632,16 +642,16 @@ impl<'a> Walker<'a> {
 							|| (secret_name(&variable) && self.calls.len() != calls_before),
 					});
 			}
-		}
+		});
 	}
 
 	fn elements(&mut self, elements: Seq<'a, ArrayElem<'a>>, owner: NodeKey, context: Context) {
-		for element in elements {
+		IntoIterator::into_iter(elements).for_each(|element| {
 			if let Some(key) = element.key() {
 				self.word(key, owner, Context { restricted: true, ..context }, "arg");
 			}
 			self.word(element.value(), owner, context, "arg");
-		}
+		});
 	}
 
 	fn word(&mut self, word: Word<'a>, owner: NodeKey, context: Context, fallback: &str) {
@@ -665,7 +675,7 @@ impl<'a> Walker<'a> {
 	}
 
 	fn parts(&mut self, parts: Seq<'a, WordPart<'a>>, owner: NodeKey, context: Context) {
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			match part.get() {
 				Part::DQuote(parts) | Part::Locale(parts) => self.parts(parts, owner, context),
 				Part::Param(param) => {
@@ -735,7 +745,7 @@ impl<'a> Walker<'a> {
 				},
 				_ => {},
 			}
-		}
+		});
 	}
 
 	fn condition(&mut self, expr: CondExpr<'a>, owner: NodeKey, context: Context) {
@@ -761,13 +771,13 @@ impl<'a> Walker<'a> {
 		// subscripts. Any identifier here is not a direct immutable
 		// parameter reference.
 		let src = expr.src();
-		for name in identifiers(src) {
+		IntoIterator::into_iter(identifiers(src)).for_each(|name| {
 			self.references.push(Reference {
 				name:   text(name),
 				order:  context.order,
 				simple: false,
 			});
-		}
+		});
 		if src.windows(2).any(|pair| pair == b"++" || pair == b"--")
 			|| src.iter().enumerate().any(|(i, byte)| {
 				*byte == b'='
@@ -782,13 +792,13 @@ impl<'a> Walker<'a> {
 		// Deferred heredocs have no canonical child node ids. Never invent an
 		// AST; conservatively retain possible references and mutations
 		// until expansion.
-		for name in identifiers(bytes) {
+		IntoIterator::into_iter(identifiers(bytes)).for_each(|name| {
 			self.references.push(Reference {
 				name:   text(name),
 				order:  context.order,
 				simple: false,
 			});
-		}
+		});
 		if bytes.contains(&b'$') || bytes.contains(&b'`') {
 			self.opaque_mutation = true;
 		}
@@ -796,20 +806,26 @@ impl<'a> Walker<'a> {
 
 	fn finish(mut self) -> Analysis {
 		if self.env_file {
-			for reference in &self.references {
-				if secret_name(&reference.name) && !self.definitions.contains_key(&reference.name) {
-					self.result.tainted.insert(reference.name.clone());
-				}
-			}
+			self.result.tainted.extend(
+				self
+					.references
+					.iter()
+					.filter(|reference| {
+						secret_name(&reference.name) && !self.definitions.contains_key(&reference.name)
+					})
+					.map(|reference| reference.name.clone()),
+			);
 		}
-		for (name, definitions) in &self.definitions {
-			if definitions.iter().any(|definition| definition.secret) {
-				self.result.tainted.insert(name.clone());
-			}
-		}
-		loop {
+		self.result.tainted.extend(
+			self
+				.definitions
+				.iter()
+				.filter(|(_, definitions)| definitions.iter().any(|definition| definition.secret))
+				.map(|(name, _)| name.clone()),
+		);
+		omp_continuum::unfold(|| {
 			let mut changed = false;
-			for (name, definitions) in &self.definitions {
+			self.definitions.iter().for_each(|(name, definitions)| {
 				if !self.result.tainted.contains(name)
 					&& definitions.iter().any(|definition| {
 						definition
@@ -820,14 +836,14 @@ impl<'a> Walker<'a> {
 					self.result.tainted.insert(name.clone());
 					changed = true;
 				}
-			}
-			if !changed {
-				break;
-			}
-		}
-		for (name, definitions) in &self.definitions {
+			});
+			(!changed).then_some(())
+		});
+		// Held apart while `constant_definition` borrows the rest of `self`.
+		let mut variables = std::mem::take(&mut self.result.variables);
+		self.definitions.iter().for_each(|(name, definitions)| {
 			let Some(first) = definitions.first() else {
-				continue;
+				return;
 			};
 			let (refs, simple_uses) = self
 				.references
@@ -844,18 +860,15 @@ impl<'a> Walker<'a> {
 				&& !self.opaque_mutation
 				&& refs != 0
 				&& simple_uses;
-			self.result.variables.insert(name.clone(), Variable {
-				value,
-				inline,
-				setter: Some(first.owner),
-			});
-		}
-		for call in &self.calls {
+			variables.insert(name.clone(), Variable { value, inline, setter: Some(first.owner) });
+		});
+		self.result.variables = variables;
+		self.result.effects.extend(
 			self
-				.result
-				.effects
-				.insert(call.key, effects(call, &self.references, &self.result.tainted));
-		}
+				.calls
+				.iter()
+				.map(|call| (call.key, effects(call, &self.references, &self.result.tainted))),
+		);
 		self.result
 	}
 
@@ -904,38 +917,44 @@ impl<'a> Walker<'a> {
 		quoted: bool,
 		out: &mut String,
 	) -> Option<()> {
-		for part in parts {
-			match part.get() {
-				Part::Param(param)
-					if param.index().is_none()
-						&& !param.indirect()
-						&& matches!(param.op(), ParamOp::None) =>
-				{
-					let ParamName::Var(name) = param.name() else {
-						return None;
-					};
-					out.push_str(&self.constant_definition(
-						std::str::from_utf8(name).ok()?,
-						before,
-						seen,
-					)?);
-				},
-				Part::DQuote(parts) => {
-					self.append_constant_parts(parts, before, seen, true, out)?;
-				},
-				Part::Lit(bytes) if quoted || !bytes.contains(&b'~') => {
-					out.push_str(std::str::from_utf8(bytes).ok()?);
-				},
-				Part::Escaped(bytes) | Part::SQuote(bytes) => {
-					out.push_str(std::str::from_utf8(bytes).ok()?);
-				},
-				Part::AnsiC(bytes) if !quoted => {
-					let bytes = crate::bash::syntax::ansi_decode_all(bytes);
-					let bytes = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
-					out.push_str(std::str::from_utf8(bytes).ok()?);
-				},
-				_ => return None,
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(parts),
+			|part| -> Option<std::ops::ControlFlow<_>> {
+				match part.get() {
+					Part::Param(param)
+						if param.index().is_none()
+							&& !param.indirect()
+							&& matches!(param.op(), ParamOp::None) =>
+					{
+						let ParamName::Var(name) = param.name() else {
+							return Some(std::ops::ControlFlow::Break(None));
+						};
+						out.push_str(&self.constant_definition(
+							std::str::from_utf8(name).ok()?,
+							before,
+							seen,
+						)?);
+					},
+					Part::DQuote(parts) => {
+						self.append_constant_parts(parts, before, seen, true, out)?;
+					},
+					Part::Lit(bytes) if quoted || !bytes.contains(&b'~') => {
+						out.push_str(std::str::from_utf8(bytes).ok()?);
+					},
+					Part::Escaped(bytes) | Part::SQuote(bytes) => {
+						out.push_str(std::str::from_utf8(bytes).ok()?);
+					},
+					Part::AnsiC(bytes) if !quoted => {
+						let bytes = crate::bash::syntax::ansi_decode_all(bytes);
+						let bytes = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
+						out.push_str(std::str::from_utf8(bytes).ok()?);
+					},
+					_ => return Some(std::ops::ControlFlow::Break(None)),
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Some(())
 	}
@@ -996,40 +1015,52 @@ fn sd_edits_files(words: impl IntoIterator<Item = Option<String>>) -> bool {
 	let mut words = words.into_iter();
 	let mut operands = 0;
 	let mut options = true;
-	while let Some(word) = words.next() {
-		let Some(word) = word.filter(|word| options && word.len() > 1 && word.starts_with('-'))
-		else {
-			operands += 1;
-			continue;
-		};
-		if word == "--" {
-			options = false;
-		} else if let Some(long) = word.strip_prefix("--") {
-			match long {
-				"preview" => return false,
-				// `--flags=i` carries its value; the bare form takes the next word.
-				"max-replacements" | "flags" => {
-					words.next();
-				},
-				_ => {},
-			}
-		} else {
-			// A short cluster (`-pF`, `-n1`, `-fi`): `-n`/`-f` take the rest of
-			// the cluster as their value, or the next word when nothing is left.
-			let cluster = &word[1..];
-			for (at, flag) in cluster.char_indices() {
-				match flag {
-					'p' => return false,
-					'n' | 'f' => {
-						if at + 1 == cluster.len() {
-							words.next();
-						}
-						break;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match words.next() {
+		Some(word) => {
+			let Some(word) = word.filter(|word| options && word.len() > 1 && word.starts_with('-'))
+			else {
+				operands += 1;
+				return None;
+			};
+			if word == "--" {
+				options = false;
+			} else if let Some(long) = word.strip_prefix("--") {
+				match long {
+					"preview" => return Some(std::ops::ControlFlow::Break(false)),
+					// `--flags=i` carries its value; the bare form takes the next
+					// word.
+					"max-replacements" | "flags" => {
+						words.next();
 					},
 					_ => {},
 				}
+			} else {
+				// A short cluster (`-pF`, `-n1`, `-fi`): `-n`/`-f` take the rest of
+				// the cluster as their value, or the next word when nothing is
+				// left.
+				let cluster = &word[1..];
+				if let std::ops::ControlFlow::Break(Some(value)) =
+					cluster.char_indices().try_for_each(|(at, flag)| {
+						match flag {
+							'p' => return std::ops::ControlFlow::Break(Some(false)),
+							'n' | 'f' => {
+								if at + 1 == cluster.len() {
+									words.next();
+								}
+								return std::ops::ControlFlow::Break(None);
+							},
+							_ => {},
+						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return Some(std::ops::ControlFlow::Break(value));
+				}
 			}
-		}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	operands > 2
 }
@@ -1131,41 +1162,39 @@ fn effects(call: &Call<'_>, references: &[Reference], tainted: &HashSet<String>)
 	if matches!(name.as_str(), "source" | ".") && args.iter().any(|arg| arg.contains(".env")) {
 		add(EffectKind::Secret, "◆", "secret", "loads environment file".to_owned());
 	}
-	for redir in call.command.redirs() {
-		match redir.target() {
-			RedirTarget::Word(word)
-				if matches!(
-					redir.op(),
-					RedirOp::Out
-						| RedirOp::Append
-						| RedirOp::Clobber
-						| RedirOp::ReadWrite
-						| RedirOp::OutErr
-						| RedirOp::AppendErr
-						| RedirOp::AppendClobber
-						| RedirOp::OutErrClobber
-						| RedirOp::AppendErrClobber
-				) =>
-			{
-				let target = literal(word).unwrap_or_else(|| "dynamic target".to_owned());
-				if !target.starts_with("/dev/") {
-					add(EffectKind::Write, "✎", "write", format!("writes {target}"));
-				}
-			},
-			RedirTarget::HereDoc(doc)
-				if doc.text().windows(4).any(|bytes| bytes == b".env")
-					|| doc.text().windows(7).any(|bytes| bytes == b"API_KEY") =>
-			{
-				add(
-					EffectKind::Secret,
-					"◆",
-					"secret",
-					"embedded program reads an environment secret".to_owned(),
-				);
-			},
-			_ => {},
-		}
-	}
+	IntoIterator::into_iter(call.command.redirs()).for_each(|redir| match redir.target() {
+		RedirTarget::Word(word)
+			if matches!(
+				redir.op(),
+				RedirOp::Out
+					| RedirOp::Append
+					| RedirOp::Clobber
+					| RedirOp::ReadWrite
+					| RedirOp::OutErr
+					| RedirOp::AppendErr
+					| RedirOp::AppendClobber
+					| RedirOp::OutErrClobber
+					| RedirOp::AppendErrClobber
+			) =>
+		{
+			let target = literal(word).unwrap_or_else(|| "dynamic target".to_owned());
+			if !target.starts_with("/dev/") {
+				add(EffectKind::Write, "✎", "write", format!("writes {target}"));
+			}
+		},
+		RedirTarget::HereDoc(doc)
+			if doc.text().windows(4).any(|bytes| bytes == b".env")
+				|| doc.text().windows(7).any(|bytes| bytes == b"API_KEY") =>
+		{
+			add(
+				EffectKind::Secret,
+				"◆",
+				"secret",
+				"embedded program reads an environment secret".to_owned(),
+			);
+		},
+		_ => {},
+	});
 	let mut names: Vec<_> = references[call.refs.clone()]
 		.iter()
 		.filter(|reference| tainted.contains(&reference.name))

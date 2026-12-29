@@ -72,18 +72,23 @@ pub fn lower_into<'a>(buf: &'a mut String, text: &str) -> &'a str {
 pub fn strip_ansi(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut chars = input.chars().peekable();
-	while let Some(ch) = chars.next() {
-		if ch == '\x1b' && chars.peek().is_some_and(|next| *next == '[') {
-			let _ = chars.next();
-			for c in chars.by_ref() {
-				if ('@'..='~').contains(&c) {
-					break;
-				}
+	omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
+			if ch == '\x1b' && chars.peek().is_some_and(|next| *next == '[') {
+				let _ = chars.next();
+				let _ = IntoIterator::into_iter(chars.by_ref()).try_for_each(|c| {
+					if ('@'..='~').contains(&c) {
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				});
+				return None;
 			}
-			continue;
-		}
-		out.push(ch);
-	}
+			out.push(ch);
+			None
+		},
+		_ => Some(()),
+	});
 	out
 }
 
@@ -93,15 +98,15 @@ pub fn dedup_consecutive_lines(input: &str) -> String {
 	let mut out = String::new();
 	let mut previous: Option<&str> = None;
 	let mut count = 0usize;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if previous == Some(line) {
 			count += 1;
-			continue;
+			return;
 		}
 		flush_repeated(&mut out, previous, count);
 		previous = Some(line);
 		count = 1;
-	}
+	});
 	flush_repeated(&mut out, previous, count);
 	out
 }
@@ -148,17 +153,17 @@ pub fn head_tail_of_lines(lines: &[&str], head: usize, tail: usize) -> String {
 	}
 	let omitted = lines.len() - head - tail;
 	let mut out = String::new();
-	for line in lines.iter().take(head) {
+	lines.iter().take(head).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out.push_str("[…");
 	out.push_str(omitted.format_into(&mut NumBuffer::new()));
 	out.push_str("ln elided…]\n");
-	for line in lines.iter().skip(lines.len() - tail) {
+	lines.iter().skip(lines.len() - tail).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -174,13 +179,13 @@ pub fn head_tail_cap(input: &str, class: CapClass) -> String {
 /// Drop lines matching any of the supplied predicates.
 pub fn strip_lines(input: &str, predicates: &[fn(&str) -> bool]) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if predicates.iter().any(|predicate| predicate(line)) {
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -189,7 +194,7 @@ pub fn strip_lines(input: &str, predicates: &[fn(&str) -> bool]) -> String {
 pub fn group_by_file(input: &str, max_per_file: usize) -> String {
 	let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
 	let mut ungrouped = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some((file, rest)) = split_file_line(line) {
 			grouped
 				.entry(file.to_string())
@@ -198,29 +203,29 @@ pub fn group_by_file(input: &str, max_per_file: usize) -> String {
 		} else {
 			ungrouped.push(line.to_string());
 		}
-	}
+	});
 	if grouped.is_empty() {
 		return input.to_string();
 	}
 	let mut out = String::new();
-	for (file, entries) in grouped {
+	IntoIterator::into_iter(grouped).for_each(|(file, entries)| {
 		out.push_str(&file);
 		out.push_str(":\n");
-		for entry in entries.iter().take(max_per_file) {
+		entries.iter().take(max_per_file).for_each(|entry| {
 			out.push_str("  ");
 			out.push_str(entry);
 			out.push('\n');
-		}
+		});
 		if entries.len() > max_per_file {
 			out.push_str("  … ");
 			out.push_str((entries.len() - max_per_file).format_into(&mut NumBuffer::new()));
 			out.push_str(" more\n");
 		}
-	}
-	for line in ungrouped {
+	});
+	IntoIterator::into_iter(ungrouped).for_each(|line| {
 		out.push_str(&line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -238,13 +243,16 @@ fn split_file_line(line: &str) -> Option<(&str, &str)> {
 #[must_use]
 pub fn command_has_ordered_tokens(command: &str, first: &str, second: &str) -> bool {
 	let mut saw_first = false;
-	for part in command.split_whitespace() {
+	if let std::ops::ControlFlow::Break(value) = command.split_whitespace().try_for_each(|part| {
 		if saw_first && part == second {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
 		if part == first {
 			saw_first = true;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -317,15 +325,18 @@ pub fn compact_listing(input: &str, max_lines: usize) -> String {
 	let mut out = String::new();
 	out.push_str(lines.len().format_into(&mut NumBuffer::new()));
 	out.push_str(" entries\n");
-	for line in lines.iter().take(max_lines / 2) {
+	lines.iter().take(max_lines / 2).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out.push_str("…\n");
-	for line in lines.iter().skip(lines.len() - max_lines / 2) {
-		out.push_str(line);
-		out.push('\n');
-	}
+	lines
+		.iter()
+		.skip(lines.len() - max_lines / 2)
+		.for_each(|line| {
+			out.push_str(line);
+			out.push('\n');
+		});
 	out
 }
 
@@ -381,10 +392,10 @@ pub fn head_lines_only(input: &str, head: usize) -> String {
 	}
 	let omitted = lines.len() - head;
 	let mut out = String::new();
-	for line in lines.iter().take(head) {
+	lines.iter().take(head).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out.push_str("[…");
 	out.push_str(omitted.format_into(&mut NumBuffer::new()));
 	out.push_str("ln elided…]\n");
@@ -403,10 +414,10 @@ pub fn tail_lines_only(input: &str, tail: usize) -> String {
 	out.push_str("[…");
 	out.push_str(omitted.format_into(&mut NumBuffer::new()));
 	out.push_str("ln elided…]\n");
-	for line in lines.iter().skip(omitted) {
+	lines.iter().skip(omitted).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -419,10 +430,10 @@ pub fn max_lines(input: &str, max: usize) -> String {
 	}
 	let dropped = lines.len() - max;
 	let mut out = String::new();
-	for line in lines.iter().take(max) {
+	lines.iter().take(max).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out.push_str("[…");
 	out.push_str(dropped.format_into(&mut NumBuffer::new()));
 	out.push_str("ln elided…]\n");
@@ -442,12 +453,12 @@ pub fn filter_lines_regex(
 	keep: Option<&regex::RegexSet>,
 ) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if keep.is_none_or(|set| set.is_match(line)) && !strip.is_some_and(|set| set.is_match(line)) {
 			out.push_str(line);
 			out.push('\n');
 		}
-	}
+	});
 	out
 }
 

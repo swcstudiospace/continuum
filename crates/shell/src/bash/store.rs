@@ -137,14 +137,17 @@ pub trait StateStore {
 				image.put_var(name, rec.clone());
 			}
 		})?;
-		for table in Table::iter().filter(|t| !matches!(t, Table::Var | Table::Scope | Table::Local))
-		{
+		IntoIterator::into_iter(
+			Table::iter().filter(|t| !matches!(t, Table::Var | Table::Scope | Table::Local)),
+		)
+		.try_for_each(|table| -> Result<(), StoreError> {
 			self.scan(table, &mut |key, rec| {
 				if key.forked() {
 					image.put(key, rec.clone());
 				}
 			})?;
-		}
+			Ok(())
+		})?;
 		Ok(image)
 	}
 }
@@ -832,11 +835,11 @@ impl AssocArray {
 	fn regroup(&mut self, buckets: usize) {
 		let listing = self.listing();
 		let d = &mut *self.0;
-		for (pos, &i) in listing.iter().enumerate() {
+		listing.iter().enumerate().for_each(|(pos, &i)| {
 			let bucket = u64::try_from(zsh_bucket(&d.slots[i].0, buckets)).unwrap_or(u64::MAX >> 32);
 			let pos = u64::try_from(pos).unwrap_or(RANK_BASE - 1);
 			d.order[i] = (bucket << 32) | (RANK_BASE + pos);
-		}
+		});
 		d.buckets = buckets;
 		d.front = RANK_BASE - 1;
 		d.tail = d.order.iter().max().map_or(0, |&m| m + 1);
@@ -851,14 +854,14 @@ impl AssocArray {
 		d.index.clear();
 		d.index
 			.reserve(d.slots.len(), |&i| d.hasher.hash_one(d.slots[i].0.as_slice()));
-		for i in listing {
+		IntoIterator::into_iter(listing).for_each(|i| {
 			let key = &d.slots[i].0;
 			let hash = d.hasher.hash_one(key.as_slice());
 			if d.index.find(hash, |&j| d.slots[j].0 == *key).is_none() {
 				d.index
 					.insert_unique(hash, i, |&j| d.hasher.hash_one(d.slots[j].0.as_slice()));
 			}
-		}
+		});
 	}
 }
 

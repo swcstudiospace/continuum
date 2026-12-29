@@ -133,23 +133,27 @@ fn zsh_alias_table(
 	if state::zsh_option(&mut k.root, cx.store, vp, crate::bash::zshopt::ZshOpt::Aliases)? {
 		let off = words(cx, vp, MiscKey::ZshDisabledAliases)?;
 		let off_suffix = words(cx, vp, MiscKey::ZshDisabledSuffixAliases)?;
-		for (key, rec) in state::scan(&k.root, cx.store, vp, Table::Alias)? {
-			if let (KeyBuf::Alias(n), Record::Alias(v)) = (key, rec)
-				&& !off.contains(&n)
-				&& !cx.host.preempts_functions(BStr::new(n.as_slice()))
-			{
-				table.regular.insert(n, v);
-			}
-		}
-		for (key, rec) in state::scan(&k.root, cx.store, vp, Table::ZshAlias)? {
-			if let (KeyBuf::ZshAlias { suffix, name }, Record::Alias(v)) = (key, rec) {
-				if suffix && !off_suffix.contains(&name) {
-					table.suffix.insert(name, v);
-				} else if !suffix && !off.contains(&name) {
-					table.global.insert(name, v);
+		IntoIterator::into_iter(state::scan(&k.root, cx.store, vp, Table::Alias)?).for_each(
+			|(key, rec)| {
+				if let (KeyBuf::Alias(n), Record::Alias(v)) = (key, rec)
+					&& !off.contains(&n)
+					&& !cx.host.preempts_functions(BStr::new(n.as_slice()))
+				{
+					table.regular.insert(n, v);
 				}
-			}
-		}
+			},
+		);
+		IntoIterator::into_iter(state::scan(&k.root, cx.store, vp, Table::ZshAlias)?).for_each(
+			|(key, rec)| {
+				if let (KeyBuf::ZshAlias { suffix, name }, Record::Alias(v)) = (key, rec) {
+					if suffix && !off_suffix.contains(&name) {
+						table.suffix.insert(name, v);
+					} else if !suffix && !off.contains(&name) {
+						table.global.insert(name, v);
+					}
+				}
+			},
+		);
 	}
 	Ok((!table.is_empty()).then_some(table))
 }
@@ -194,16 +198,16 @@ pub fn alias(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	};
 	let mut out = Vec::new();
 	if o.rest.is_empty() || o.has(b'p') {
-		for (name, value) in all_aliases(ctx)? {
+		IntoIterator::into_iter(all_aliases(ctx)?).for_each(|(name, value)| {
 			alias_line(&name, &value, &mut out);
-		}
+		});
 		if o.rest.is_empty() {
 			ctx.out(&out);
 			return done(0);
 		}
 	}
 	let mut status = 0;
-	for arg in o.rest {
+	o.rest.iter().try_for_each(|arg| -> Result<(), Need> {
 		match arg.find_byte(b'=') {
 			Some(eq) => {
 				let (name, value) = (&arg[..eq], &arg[eq + 1..]);
@@ -211,7 +215,7 @@ pub fn alias(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					ctx.out(&std::mem::take(&mut out));
 					ctx.err(Diag::InvalidAlias { name: name.into() });
 					status = 1;
-					continue;
+					return Ok(());
 				}
 				ctx.store_record(KeyBuf::Alias(name.into()), Some(Record::Alias(value.into())));
 			},
@@ -225,7 +229,8 @@ pub fn alias(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				}
 			},
 		}
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(status)
 }
@@ -237,9 +242,9 @@ pub fn unalias(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		Err(st) => return done(st),
 	};
 	if o.has(b'a') {
-		for (name, _) in all_aliases(ctx)? {
+		IntoIterator::into_iter(all_aliases(ctx)?).for_each(|(name, _)| {
 			ctx.store_record(KeyBuf::Alias(name), None);
-		}
+		});
 		return done(0);
 	}
 	if o.rest.is_empty() {
@@ -247,14 +252,15 @@ pub fn unalias(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		return done(2);
 	}
 	let mut status = 0;
-	for name in o.rest {
+	o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 		if alias_of(ctx, name)?.is_some() {
 			ctx.store_record(KeyBuf::Alias(name.clone()), None);
 		} else {
 			ctx.err(Diag::NotFound { name: name.clone() });
 			status = 1;
 		}
-	}
+		Ok(())
+	})?;
 	done(status)
 }
 
@@ -322,9 +328,9 @@ pub fn flush_hash(
 	store: &mut dyn crate::bash::store::StateStore,
 	vp: &mut Vproc,
 ) -> Result<(), StoreError> {
-	for (key, _) in state::scan(root, store, vp, Table::CmdHash)? {
+	IntoIterator::into_iter(state::scan(root, store, vp, Table::CmdHash)?).for_each(|(key, _)| {
 		state::store_record(root, store, vp, key, None);
-	}
+	});
 	// zsh: the emptied table is filled again from the start of `$path`.
 	if state::record(
 		store,
@@ -473,7 +479,7 @@ pub fn type_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (all, terse, path) = (o.has(b'a'), o.has(b't'), o.has(b'p') || o.has(b'P'));
 	let mut out = Vec::new();
 	let mut status = 0;
-	for name in o.rest {
+	o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 		let mut found = kinds(ctx, name, all, o.has(b'P'), false)?;
 		if o.has(b'f') {
 			found.retain(|k| !matches!(k, Kind::Function(_)));
@@ -484,15 +490,15 @@ pub fn type_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				ctx.err(Diag::NotFound { name: name.clone() });
 			}
 			status = 1;
-			continue;
+			return Ok(());
 		}
-		for k in &found {
+		IntoIterator::into_iter(&found).for_each(|k| {
 			if path {
 				if let Kind::File(p) | Kind::Hashed(p) = k {
 					out.extend_from_slice(p);
 					out.push(b'\n');
 				}
-				continue;
+				return;
 			}
 			if terse {
 				let word: &[u8] = match k {
@@ -503,7 +509,7 @@ pub fn type_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					Kind::File(_) | Kind::Hashed(_) => b"file\n",
 				};
 				out.extend_from_slice(word);
-				continue;
+				return;
 			}
 			out.extend_from_slice(name);
 			match k {
@@ -531,8 +537,9 @@ pub fn type_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					out.extend_from_slice(b")\n");
 				},
 			}
-		}
-	}
+		});
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(status)
 }
@@ -550,16 +557,17 @@ pub fn command_v(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	}
 	if o.has(b'V') {
 		let mut status = i32::from(!o.rest.is_empty());
-		for name in o.rest {
+		o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 			if type_(ctx, &[BString::from("--"), name.clone()])?.status == 0 {
 				status = 0;
 			}
-		}
+			Ok(())
+		})?;
 		return done(status);
 	}
 	let mut out = Vec::new();
 	let mut status = i32::from(!o.rest.is_empty());
-	for name in o.rest {
+	o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 		match kinds(ctx, name, false, false, o.has(b'p'))?
 			.into_iter()
 			.next()
@@ -573,10 +581,11 @@ pub fn command_v(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				out.extend_from_slice(name);
 				out.push(b'\n');
 			},
-			None => continue,
+			None => return Ok(()),
 		}
 		status = 0;
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(status)
 }
@@ -609,7 +618,7 @@ pub fn compgen(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		.filter(|&&(c, ..)| c == b'A')
 		.filter_map(|(_, _, a)| a.clone())
 		.collect();
-	for (c, name) in [
+	IntoIterator::into_iter([
 		(b'a', "alias"),
 		(b'b', "builtin"),
 		(b'c', "command"),
@@ -622,33 +631,34 @@ pub fn compgen(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		(b's', "service"),
 		(b'u', "user"),
 		(b'v', "variable"),
-	] {
+	])
+	.for_each(|(c, name)| {
 		if o.has(c) {
 			actions.push(name.into());
 		}
-	}
+	});
 	// bash keeps the actions as flags: each generates once, the ones answered
 	// from shell state first, then files, then directories.
 	let mut unique: Vec<BString> = Vec::with_capacity(actions.len());
-	for action in actions {
+	IntoIterator::into_iter(actions).for_each(|action| {
 		if !unique.contains(&action) {
 			unique.push(action);
 		}
-	}
+	});
 	unique.sort_by_key(|action| match action.as_slice() {
 		b"file" => 1,
 		b"directory" => 2,
 		_ => 0,
 	});
 	let actions = unique;
-	for c in *b"FC" {
+	IntoIterator::into_iter(*b"FC").for_each(|c| {
 		if o.has(c) {
 			let msg = format!("warning: -{} option may not work as you expect", char::from(c));
 			ctx.err(Diag::Warning { msg: msg.into() });
 		}
-	}
+	});
 	let dialect = ctx.vp.mode.dialect();
-	for action in &actions {
+	actions.iter().try_for_each(|action| -> Result<(), Need> {
 		match action.as_slice() {
 			b"function" => words.extend(all_functions(ctx)?.into_iter().map(|(n, ..)| n)),
 			b"variable" => words.extend(
@@ -677,21 +687,25 @@ pub fn compgen(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			b"keyword" => words.extend(KEYWORDS.iter().map(|k| BString::from(*k))),
 			b"builtin" => {
 				use strum::IntoEnumIterator;
-				for id in crate::bash::ids::IntrinsicId::iter().filter(|id| id.available_in(dialect)) {
-					let name: &'static str = id.into();
-					if super::misc::usable(ctx.k, ctx.cx.store, ctx.vp, name.as_bytes(), Some(id))?
-						.is_some()
-					{
-						words.push(BString::from(name));
-					}
-				}
+				crate::bash::ids::IntrinsicId::iter()
+					.filter(|id| id.available_in(dialect))
+					.try_for_each(|id| -> Result<(), Need> {
+						let name: &'static str = id.into();
+						if super::misc::usable(ctx.k, ctx.cx.store, ctx.vp, name.as_bytes(), Some(id))?
+							.is_some()
+						{
+							words.push(BString::from(name));
+						}
+						Ok(())
+					})?;
 			},
 			b"file" => words.extend(file_completions(ctx, &prefix, false)?),
 			b"directory" => words.extend(file_completions(ctx, &prefix, true)?),
 			// Read from the system: nothing here.
 			_ => {},
 		}
-	}
+		Ok(())
+	})?;
 	words.retain(|w| w.starts_with(&prefix));
 	if let Some(pattern) = o.arg(b'G') {
 		// As in bash, `GLOBIGNORE` turns on `dotglob` here but does not
@@ -754,10 +768,10 @@ pub fn compgen(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		});
 	}
 	let mut out = Vec::new();
-	for w in &words {
+	IntoIterator::into_iter(&words).for_each(|w| {
 		out.extend_from_slice(w);
 		out.push(b'\n');
-	}
+	});
 	ctx.out(&out);
 	done(status)
 }
@@ -768,12 +782,15 @@ pub fn compgen(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 /// included, and `.` and `..` only when that component is not empty.
 fn file_completions(ctx: &mut Ctx<'_, '_>, word: &[u8], dirs: bool) -> Result<Vec<BString>, Need> {
 	let mut pattern = Vec::with_capacity(word.len() + 2);
-	for (i, part) in word.split(|&c| c == b'/').enumerate() {
-		if i > 0 {
-			pattern.push(b'/');
-		}
-		quote::glob_escape(part, &mut pattern);
-	}
+	word
+		.split(|&c| c == b'/')
+		.enumerate()
+		.for_each(|(i, part)| {
+			if i > 0 {
+				pattern.push(b'/');
+			}
+			quote::glob_escape(part, &mut pattern);
+		});
 	pattern.push(b'*');
 	if dirs {
 		pattern.push(b'/');
@@ -789,9 +806,9 @@ fn file_completions(ctx: &mut Ctx<'_, '_>, word: &[u8], dirs: bool) -> Result<Ve
 		return Ok(Vec::new());
 	};
 	if dirs {
-		for path in &mut paths {
+		IntoIterator::into_iter(&mut paths).for_each(|path| {
 			path.pop();
-		}
+		});
 	}
 	Ok(paths)
 }
@@ -859,9 +876,9 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	}
 	let reusable = o.has(b'l');
 	if o.has(b'r') {
-		for (name, _) in hashed_commands(ctx)? {
+		IntoIterator::into_iter(hashed_commands(ctx)?).for_each(|(name, _)| {
 			ctx.store_record(KeyBuf::CmdHash(name), None);
-		}
+		});
 	}
 	let mut out = Vec::new();
 	if o.rest.is_empty() {
@@ -876,24 +893,27 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		if !reusable {
 			out.extend_from_slice(b"hits\tcommand\n");
 		}
-		for (name, path) in entries {
-			let hits = match ctx.record(Key::CmdHash(BStr::new(&name)))? {
-				Some(Record::CmdHash { hits, .. }) => hits,
-				_ => 0,
-			};
-			let line = if reusable {
-				// bash's `print_portable_hash_info` quotes both names.
-				let utf8 = locale::is_utf8(ctx.k, ctx.cx.store, ctx.vp);
-				let (p, n) = (
-					quote::printable_filename(&path, utf8, true),
-					quote::printable_filename(&name, utf8, true),
-				);
-				writeln!(out, "builtin hash -p {} {}", p.as_bstr(), n.as_bstr())
-			} else {
-				writeln!(out, "{hits:4}\t{}", path.as_bstr())
-			};
-			line.expect("writing to a Vec cannot fail");
-		}
+		entries
+			.into_iter()
+			.try_for_each(|(name, path)| -> Result<(), Need> {
+				let hits = match ctx.record(Key::CmdHash(BStr::new(&name)))? {
+					Some(Record::CmdHash { hits, .. }) => hits,
+					_ => 0,
+				};
+				let line = if reusable {
+					// bash's `print_portable_hash_info` quotes both names.
+					let utf8 = locale::is_utf8(ctx.k, ctx.cx.store, ctx.vp);
+					let (p, n) = (
+						quote::printable_filename(&path, utf8, true),
+						quote::printable_filename(&name, utf8, true),
+					);
+					writeln!(out, "builtin hash -p {} {}", p.as_bstr(), n.as_bstr())
+				} else {
+					writeln!(out, "{hits:4}\t{}", path.as_bstr())
+				};
+				line.expect("writing to a Vec cannot fail");
+				Ok(())
+			})?;
 		ctx.out(&out);
 		return done(0);
 	}
@@ -910,16 +930,16 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.err(Diag::IsADirectory { name: path });
 			return done(1);
 		}
-		for name in o.rest {
+		IntoIterator::into_iter(o.rest).for_each(|name| {
 			ctx.store_record(
 				KeyBuf::CmdHash(name.clone()),
 				Some(Record::CmdHash { path: path.clone(), hits: 0 }),
 			);
-		}
+		});
 		return done(0);
 	}
 	let single = o.rest.len() == 1;
-	for name in o.rest {
+	o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 		let found = ctx.record(Key::CmdHash(BStr::new(name)))?;
 		let found = match found {
 			Some(Record::CmdHash { path, .. }) => Some(path),
@@ -933,7 +953,7 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				ctx.err(Diag::NotFound { name: name.clone() });
 				status = 1;
 			}
-			continue;
+			return Ok(());
 		}
 		if o.has(b't') {
 			match found {
@@ -955,10 +975,10 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					status = 1;
 				},
 			}
-			continue;
+			return Ok(());
 		}
 		if name.contains(&b'/') {
-			continue;
+			return Ok(());
 		}
 		let path = ctx.scalar(b"PATH")?.unwrap_or_default();
 		if let ProbeResult::Path(Some(p)) = ctx.probe(Probe::Path { name: name.clone(), path })? {
@@ -971,7 +991,8 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.err(Diag::NotFound { name: name.clone() });
 			status = 1;
 		}
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(status)
 }

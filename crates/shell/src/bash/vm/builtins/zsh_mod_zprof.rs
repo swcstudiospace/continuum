@@ -87,19 +87,22 @@ impl Prof {
 		};
 		let (nf, na, ns): (usize, usize, usize) = (num(nf), num(na), num(ns));
 		let mut it = w.get(3..).unwrap_or_default().iter();
-		for _ in 0..nf {
+		if let std::ops::ControlFlow::Break(value) = (0..nf).try_for_each(|_| {
 			let (Some(name), Some(c), Some(t), Some(s)) = (it.next(), it.next(), it.next(), it.next())
 			else {
-				return Self::default();
+				return std::ops::ControlFlow::Break(Self::default());
 			};
 			p.funcs
 				.push(Pfunc { name: name.clone(), calls: num(c), time: num(t), self_: num(s) });
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
-		for _ in 0..na {
+		if let std::ops::ControlFlow::Break(value) = (0..na).try_for_each(|_| {
 			let (Some(f), Some(t), Some(c), Some(tm), Some(s)) =
 				(it.next(), it.next(), it.next(), it.next(), it.next())
 			else {
-				return Self::default();
+				return std::ops::ControlFlow::Break(Self::default());
 			};
 			p.arcs.push(Parc {
 				from:  num(f),
@@ -108,16 +111,22 @@ impl Prof {
 				time:  num(tm),
 				self_: num(s),
 			});
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
-		for _ in 0..ns {
+		if let std::ops::ControlFlow::Break(value) = (0..ns).try_for_each(|_| {
 			let (Some(f), Some(b), Some(pv), Some(a), Some(d)) =
 				(it.next(), it.next(), it.next(), it.next(), it.next())
 			else {
-				return Self::default();
+				return std::ops::ControlFlow::Break(Self::default());
 			};
 			let arc = (a.as_slice() != b"-").then(|| num(a));
 			p.stack
 				.push(Sfunc { f: num(f), beg: num(b), prev: num(pv), arc, depth: num(d) });
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		p
 	}
@@ -127,24 +136,28 @@ impl Prof {
 			BString::from(v.to_string())
 		}
 		let mut w = vec![s(self.funcs.len()), s(self.arcs.len()), s(self.stack.len())];
-		for f in &self.funcs {
+		IntoIterator::into_iter(&self.funcs).for_each(|f| {
 			w.extend([f.name.clone(), s(f.calls), s(f.time), s(f.self_)]);
-		}
-		for a in &self.arcs {
+		});
+		IntoIterator::into_iter(&self.arcs).for_each(|a| {
 			w.extend([s(a.from), s(a.to), s(a.calls), s(a.time), s(a.self_)]);
-		}
-		for e in &self.stack {
+		});
+		IntoIterator::into_iter(&self.stack).for_each(|e| {
 			let arc = e.arc.map_or_else(|| BString::from("-"), s);
 			w.extend([s(e.f), s(e.beg), s(e.prev), arc, s(e.depth)]);
-		}
+		});
 		Record::Words(w)
 	}
 
 	/// Forget the calls whose frames are gone (`depth` frames remain).
 	fn drop_stale(&mut self, depth: usize) {
-		while self.stack.last().is_some_and(|e| e.depth > depth) {
+		omp_continuum::unfold(|| {
+			if self.stack.last().is_none_or(|e| e.depth <= depth) {
+				return Some(());
+			}
 			self.stack.pop();
-		}
+			None
+		});
 	}
 }
 
@@ -320,9 +333,9 @@ fn report(p: &Prof) -> String {
 	let total: f64 = fs.iter().map(|&i| p.funcs[i].self_).sum();
 	fs.sort_by(|&a, &b| desc(p.funcs[a].self_, p.funcs[b].self_));
 	let mut nums = vec![0usize; p.funcs.len()];
-	for (n, &i) in fs.iter().enumerate() {
+	fs.iter().enumerate().for_each(|(n, &i)| {
 		nums[i] = n + 1;
-	}
+	});
 	let mut arcs: Vec<usize> = (0..p.arcs.len()).rev().collect();
 	arcs.sort_by(|&a, &b| desc(p.arcs[a].time, p.arcs[b].time));
 	let mut out = String::from(
@@ -360,29 +373,29 @@ fn report(p: &Prof) -> String {
 			nums[other]
 		);
 	};
-	for &i in &fs {
+	IntoIterator::into_iter(&fs).for_each(|&i| {
 		fline(&mut out, i);
-	}
+	});
 	fs.sort_by(|&a, &b| desc(p.funcs[a].time, p.funcs[b].time));
-	for &i in &fs {
+	IntoIterator::into_iter(&fs).for_each(|&i| {
 		out.push_str(concat!(
 			"\n-------------------------------------------",
 			"----------------------------------------\n\n",
 		));
-		for &ai in &arcs {
+		IntoIterator::into_iter(&arcs).for_each(|&ai| {
 			let a = &p.arcs[ai];
 			if a.to == i {
 				aline(&mut out, a, a.from, p.funcs[i].calls);
 			}
-		}
+		});
 		fline(&mut out, i);
-		for &ai in arcs.iter().rev() {
+		arcs.iter().rev().for_each(|&ai| {
 			let a = &p.arcs[ai];
 			if a.from == i {
 				aline(&mut out, a, a.to, p.funcs[a.to].calls);
 			}
-		}
-	}
+		});
+	});
 	out
 }
 

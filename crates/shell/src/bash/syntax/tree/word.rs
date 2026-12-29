@@ -246,17 +246,17 @@ impl Tree {
 		// Joined literal bytes are appended to the text; `lit` is where the
 		// pending ones start.
 		let mut lit = None;
-		for i in 0..run.1 {
+		(0..run.1).for_each(|i| {
 			let p = self.kids[(run.0 + i) as usize];
 			if is_lit(self, p) {
 				lit.get_or_insert(self.text.len());
 				let n = self.nodes[p as usize];
 				self.text.extend_from_within(n.lo as usize..n.hi as usize);
-				continue;
+				return;
 			}
 			self.flush_lit(&mut lit);
 			self.scratch.push(p);
-		}
+		});
 		self.flush_lit(&mut lit);
 		self.close_run(mark)
 	}

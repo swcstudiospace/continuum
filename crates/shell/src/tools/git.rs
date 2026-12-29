@@ -63,7 +63,7 @@ impl Git {
 		api: &mut ShellApi<'_, '_>,
 		turn: &mut Turn<'_>,
 	) -> Option<CallOutcome> {
-		loop {
+		omp_continuum::unfold(|| {
 			match self.stage.take() {
 				None => {
 					let rx = prepare(&self.call, turn.config, turn.waker.clone());
@@ -71,9 +71,9 @@ impl Git {
 				},
 				Some(Stage::Preparing(rx)) => match rx.try_recv() {
 					Ok(Prepared { out, next }) => {
-						for (fd, bytes) in out {
+						IntoIterator::into_iter(out).for_each(|(fd, bytes)| {
 							self.out.push(fd, bytes);
-						}
+						});
 						self.stage = Some(match next {
 							Next::Exit(code) => Stage::Exit(code),
 							Next::Git { args, to_stderr } => {
@@ -98,7 +98,7 @@ impl Git {
 					},
 					Err(flume::TryRecvError::Empty) => {
 						self.stage = Some(Stage::Preparing(rx));
-						return None;
+						return Some(None);
 					},
 					// The worker died (a panic in a layer): run plain git.
 					Err(flume::TryRecvError::Disconnected) => {
@@ -113,16 +113,17 @@ impl Git {
 					// git's output goes straight to the fds; what the layers
 					// printed before it is written first.
 					if !self.out.flush(api) {
-						return None;
+						return Some(None);
 					}
-					return self.child.status.map(CallOutcome::Exit);
+					return Some(self.child.status.map(CallOutcome::Exit));
 				},
 				Some(Stage::Exit(code)) => {
 					self.stage = Some(Stage::Exit(code));
-					return self.out.flush(api).then_some(CallOutcome::Exit(code));
+					return Some(self.out.flush(api).then_some(CallOutcome::Exit(code)));
 				},
 			}
-		}
+			None
+		})
 	}
 }
 

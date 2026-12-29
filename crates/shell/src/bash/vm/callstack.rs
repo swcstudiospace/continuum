@@ -232,13 +232,16 @@ pub fn listed(
 	let mut vars = Vec::with_capacity(6);
 	// bash lists `BASH_ARGC`/`BASH_ARGV` as stored: the top-level base
 	// `get_bashargcv` adds only on a read (`declare -a BASH_ARGC=()`).
-	for name in [&b"BASH_ARGC"[..], b"BASH_ARGV"] {
+	IntoIterator::into_iter([&b"BASH_ARGC"[..], b"BASH_ARGV"]).for_each(|name| {
 		vars.push((BString::from(name), indexed(argcv(vp, name, None))));
-	}
-	for name in [&b"BASH_LINENO"[..], b"BASH_SOURCE"] {
-		let items = array(k, store, vp, name)?.unwrap_or_default();
-		vars.push((BString::from(name), indexed(items)));
-	}
+	});
+	IntoIterator::into_iter([&b"BASH_LINENO"[..], b"BASH_SOURCE"]).try_for_each(
+		|name| -> Result<(), StoreError> {
+			let items = array(k, store, vp, name)?.unwrap_or_default();
+			vars.push((BString::from(name), indexed(items)));
+			Ok(())
+		},
+	)?;
 	vars.push((BString::from("DIRSTACK"), indexed(Vec::new())));
 	let funcname = array(k, store, vp, b"FUNCNAME")?.map_or_else(
 		|| Var {
@@ -368,24 +371,28 @@ pub fn push_source(
 /// positional parameters a `.` file with arguments replaced. Called by
 /// `pop_frame`.
 pub fn truncate(root: &mut state::Root, store: &mut dyn StateStore, vp: &mut Vproc, frames: usize) {
-	while vp.calls.last().is_some_and(|c| c.depth as usize > frames) {
+	omp_continuum::unfold(|| {
+		if vp.calls.last().is_none_or(|c| c.depth as usize <= frames) {
+			return Some(());
+		}
 		let Some(Call { kind: CallKind::Source { restore: Some(save), .. }, .. }) = vp.calls.pop()
 		else {
-			continue;
+			return None;
 		};
 		let SourceSave { args, installed } = *save;
 		if let Some(installed) = installed {
 			match state::positional_ref(root, store, vp) {
-				Ok(now) if now != installed.as_slice() => continue,
+				Ok(now) if now != installed.as_slice() => return None,
 				Ok(_) => {},
 				Err(err) => {
 					root.fail(err);
-					continue;
+					return None;
 				},
 			}
 		}
 		state::set_positional(root, store, vp, args);
-	}
+		None
+	});
 	vp.calls.retain(|c| c.depth as usize <= frames);
 }
 

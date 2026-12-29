@@ -410,9 +410,9 @@ impl Input {
 
 	/// `inpush(…, INP_HIST)`.
 	fn push_hist(&mut self, s: &[u8]) {
-		for &c in s.iter().rev() {
+		s.iter().rev().for_each(|&c| {
 			self.q.push_front((c, true));
-		}
+		});
 	}
 }
 
@@ -559,21 +559,21 @@ impl Run<'_, '_> {
 	}
 
 	fn line(&mut self) -> Result<(), Stop> {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
 			// A comment is read with `ingetc`: no expansion.
 			let comment_next = self.ls.lex.comment_next(self.ls.comments) && self.peek() == Some(b'#');
 			if self.ls.lex.comment || comment_next {
 				let Some(c) = self.inp.get() else {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				};
 				self.addtoline(c);
 				self.ls.chline.push(c);
 				self.out.push(c);
 				self.ls.lex.feed(c, self.ls.comments);
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some(c) = self.ihgetc()? else {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			};
 			// `ihwaddc`.
 			if c == self.bangchar() && self.stophist() < 2 && self.qbang {
@@ -591,7 +591,8 @@ impl Run<'_, '_> {
 			self.ls.chline.push(c);
 			self.out.push(c);
 			self.ls.lex.feed(c, self.ls.comments);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// zsh `iaddtoline` (`expanding`): move the ZLE cursor as the line
@@ -653,12 +654,20 @@ impl Run<'_, '_> {
 		if self.err_pos.is_none() {
 			self.err_pos = Some(self.inp.raw_pos());
 		}
-		while self.inp.q.front().is_some_and(|&(_, h)| h) {
+		omp_continuum::unfold(|| {
+			if !(self.inp.q.front().is_some_and(|&(_, h)| h)) {
+				return Some(());
+			}
 			self.inp.q.pop_front();
-		}
-		while let Some((c, _)) = self.inp.q.pop_front() {
-			self.ls.chline.push(c);
-		}
+			None
+		});
+		omp_continuum::unfold(|| match self.inp.q.pop_front() {
+			Some((c, _)) => {
+				self.ls.chline.push(c);
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// The event at `ev` (zsh `gethist`), else `no such event`.
@@ -720,14 +729,14 @@ impl Run<'_, '_> {
 	/// the next character.
 	fn hdynread2(&mut self, stop: Option<u8>) -> BString {
 		let mut buf = BString::default();
-		loop {
+		omp_continuum::unfold(|| {
 			let c = self.inp.get();
 			match c {
-				None => break,
-				Some(c) if Some(c) == stop => break,
+				None => return Some(()),
+				Some(c) if Some(c) == stop => return Some(()),
 				Some(b'\n') => {
 					self.inp.unget(Some(b'\n'));
-					break;
+					return Some(());
 				},
 				Some(b'\\') => {
 					if let Some(n) = self.inp.get() {
@@ -736,7 +745,8 @@ impl Run<'_, '_> {
 				},
 				Some(c) => buf.push(c),
 			}
-		}
+			None
+		});
 		buf
 	}
 
@@ -790,11 +800,15 @@ impl Run<'_, '_> {
 		out.extend_from_slice(&rep);
 		let mut i = first + inp.len();
 		if gbal && !inp.is_empty() {
-			while let Some(p) = s[i..].find(&inp) {
-				out.extend_from_slice(&s[i..i + p]);
-				out.extend_from_slice(&rep);
-				i += p + inp.len();
-			}
+			omp_continuum::unfold(|| match s[i..].find(&inp) {
+				Some(p) => {
+					out.extend_from_slice(&s[i..i + p]);
+					out.extend_from_slice(&rep);
+					i += p + inp.len();
+					None
+				},
+				_ => Some(()),
+			});
 		}
 		out.extend_from_slice(&s[i..]);
 		*s = out;
@@ -815,10 +829,14 @@ impl Run<'_, '_> {
 			Some(d) if d.is_ascii_digit() => {
 				let mut ret: i64 = 0;
 				let mut c = Some(d);
-				while let Some(d) = c.filter(u8::is_ascii_digit) {
-					ret = ret.saturating_mul(10).saturating_add(i64::from(d - b'0'));
-					c = self.inp.get();
-				}
+				omp_continuum::unfold(|| match c.filter(u8::is_ascii_digit) {
+					Some(d) => {
+						ret = ret.saturating_mul(10).saturating_add(i64::from(d - b'0'));
+						c = self.inp.get();
+						None
+					},
+					_ => Some(()),
+				});
 				self.inp.unget(c);
 				ret
 			},
@@ -846,12 +864,16 @@ impl Run<'_, '_> {
 	fn digitcount(&mut self) -> usize {
 		let mut c = self.inp.get();
 		let mut count = 0usize;
-		while let Some(d) = c.filter(u8::is_ascii_digit) {
-			count = count
-				.saturating_mul(10)
-				.saturating_add(usize::from(d - b'0'));
-			c = self.inp.get();
-		}
+		omp_continuum::unfold(|| match c.filter(u8::is_ascii_digit) {
+			Some(d) => {
+				count = count
+					.saturating_mul(10)
+					.saturating_add(usize::from(d - b'0'));
+				c = self.inp.get();
+				None
+			},
+			_ => Some(()),
+		});
 		self.inp.unget(c);
 		count
 	}
@@ -860,20 +882,28 @@ impl Run<'_, '_> {
 	/// word it starts in.
 	fn hconsearch(&self, s: &[u8]) -> Option<(i64, i64)> {
 		let n = self.h.ring_len();
-		for i in (0..n.saturating_sub(1)).rev() {
-			if self.h.flags_at(i) & HIST_FOREIGN != 0 {
-				continue;
-			}
-			let text = self.h.text_at(i);
-			if let Some(pos) = text.find(s) {
-				let words = self.h.words_at(i);
-				let nw = words.len() / 2;
-				let mut t1 = 0;
-				while t1 < nw && (words[2 * t1] as usize) <= pos {
-					t1 += 1;
+		if let std::ops::ControlFlow::Break(value) =
+			(0..n.saturating_sub(1)).rev().try_for_each(|i| {
+				if self.h.flags_at(i) & HIST_FOREIGN != 0 {
+					return std::ops::ControlFlow::Continue(());
 				}
-				return Some((self.h.num_at(i), t1 as i64 - 1));
-			}
+				let text = self.h.text_at(i);
+				if let Some(pos) = text.find(s) {
+					let words = self.h.words_at(i);
+					let nw = words.len() / 2;
+					let mut t1 = 0;
+					omp_continuum::unfold(|| {
+						if !(t1 < nw && (words[2 * t1] as usize) <= pos) {
+							return Some(());
+						}
+						t1 += 1;
+						None
+					});
+					return std::ops::ControlFlow::Break(Some((self.h.num_at(i), t1 as i64 - 1)));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		None
 	}
@@ -941,13 +971,14 @@ impl Run<'_, '_> {
 			let ev: i64;
 			let (mut marg, mut mev) = (self.h.st.marg, self.h.st.mev);
 			if c == Some(b'?') {
-				loop {
+				omp_continuum::unfold(|| {
 					c = self.inp.get();
 					match c {
-						Some(b'?' | b'\n') | None => break,
+						Some(b'?' | b'\n') | None => return Some(()),
 						Some(ch) => buf.push(ch),
 					}
-				}
+					None
+				});
 				self.marks.e = self.inp.raw_pos();
 				if c != Some(b'\n') && c.is_some() {
 					c = self.inp.get();
@@ -967,29 +998,33 @@ impl Run<'_, '_> {
 				self.h.st.marg = marg;
 				self.h.st.mev = mev;
 			} else {
-				while let Some(ch) = c {
-					let stops = matches!(
-						ch,
-						b';' | b':' | b'^' | b'$' | b'*' | b'%' | b'}' | b'\'' | b'"' | b'`'
-					);
-					if inblank(ch) || stops {
-						break;
-					}
-					if !buf.is_empty() {
-						if ch == b'-' {
-							break;
+				omp_continuum::unfold(|| match c {
+					Some(ch) => {
+						let stops = matches!(
+							ch,
+							b';' | b':' | b'^' | b'$' | b'*' | b'%' | b'}' | b'\'' | b'"' | b'`'
+						);
+						if inblank(ch) || stops {
+							return Some(());
 						}
-						if (buf[0].is_ascii_digit() || buf[0] == b'-') && !ch.is_ascii_digit() {
-							break;
+						if !buf.is_empty() {
+							if ch == b'-' {
+								return Some(());
+							}
+							if (buf[0].is_ascii_digit() || buf[0] == b'-') && !ch.is_ascii_digit() {
+								return Some(());
+							}
 						}
-					}
-					buf.push(ch);
-					if ch == b'#' || ch == bang {
+						buf.push(ch);
+						if ch == b'#' || ch == bang {
+							c = self.inp.get();
+							return Some(());
+						}
 						c = self.inp.get();
-						break;
-					}
-					c = self.inp.get();
-				}
+						None
+					},
+					_ => Some(()),
+				});
 				self.marks.e = self.inp.raw_pos() - usize::from(c.is_some());
 				if buf.is_empty() && matches!(c, Some(b'}' | b';' | b'\'' | b'"' | b'`')) {
 					// Neither event nor word designator: no expansion.
@@ -1095,7 +1130,7 @@ impl Run<'_, '_> {
 
 	/// The `:` modifiers of `histsubchar` (and the `}` of `!{…}`).
 	fn modifiers(&mut self, sline: &mut BString, mut cflag: bool, bflag: bool) -> Result<(), Stop> {
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
 			let c = if cflag { Some(b':') } else { self.inp.get() };
 			if c == Some(b':') {
 				self.marks.m = self.inp.raw_pos().saturating_sub(usize::from(!cflag));
@@ -1106,9 +1141,9 @@ impl Run<'_, '_> {
 					self.inp.unget(c);
 				}
 				if c != Some(b'}') && bflag {
-					return fail("'}' expected");
+					return Ok(std::ops::ControlFlow::Break(fail("'}' expected")));
 				}
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let mut gbal = false;
 			let mut c = self.inp.get();
@@ -1116,13 +1151,15 @@ impl Run<'_, '_> {
 				gbal = true;
 				c = self.inp.get();
 				if !matches!(c, Some(b's' | b'&')) {
-					return fail("'s' or '&' modifier expected after 'g'");
+					return Ok(std::ops::ControlFlow::Break(fail(
+						"'s' or '&' modifier expected after 'g'",
+					)));
 				}
 			}
 			if self.o.bash && matches!(c, Some(b'a' | b'A' | b'c' | b'P' | b'l' | b'u' | b'Q')) {
 				self.herrflush();
 				let shown = c.map_or_else(String::new, |c| char::from(c).to_string());
-				return fail(format!("illegal modifier: {shown}"));
+				return Ok(std::ops::ControlFlow::Break(fail(format!("illegal modifier: {shown}"))));
 			}
 			match c {
 				Some(b'p') => self.ls.done = HISTFLAG_DONE | HISTFLAG_NOEXEC,
@@ -1136,33 +1173,33 @@ impl Run<'_, '_> {
 						*sline = p;
 					} else {
 						self.herrflush();
-						return fail("modifier failed: c");
+						return Ok(std::ops::ControlFlow::Break(fail("modifier failed: c")));
 					}
 				},
 				Some(b'h') => {
 					let n = self.digitcount();
 					if !remtpath(sline, n) {
 						self.herrflush();
-						return fail("modifier failed: h");
+						return Ok(std::ops::ControlFlow::Break(fail("modifier failed: h")));
 					}
 				},
 				Some(b'e') => {
 					if !rembutext(sline) {
 						self.herrflush();
-						return fail("modifier failed: e");
+						return Ok(std::ops::ControlFlow::Break(fail("modifier failed: e")));
 					}
 				},
 				Some(b'r') => {
 					if !remtext(sline) {
 						self.herrflush();
-						return fail("modifier failed: r");
+						return Ok(std::ops::ControlFlow::Break(fail("modifier failed: r")));
 					}
 				},
 				Some(b't') => {
 					let n = self.digitcount();
 					if !remlpaths(sline, n) {
 						self.herrflush();
-						return fail("modifier failed: t");
+						return Ok(std::ops::ControlFlow::Break(fail("modifier failed: t")));
 					}
 				},
 				Some(b's' | b'&') => {
@@ -1171,11 +1208,11 @@ impl Run<'_, '_> {
 					}
 					if self.h.st.hsubl.is_some() && self.h.st.hsubr.is_some() {
 						if !self.subst(sline, gbal)? {
-							return self.substfailed();
+							return Ok(std::ops::ControlFlow::Break(self.substfailed()));
 						}
 					} else {
 						self.herrflush();
-						return fail("no previous substitution");
+						return Ok(std::ops::ControlFlow::Break(fail("no previous substitution")));
 					}
 				},
 				Some(b'q') => *sline = quote(sline),
@@ -1203,33 +1240,35 @@ impl Run<'_, '_> {
 				other => {
 					self.herrflush();
 					let shown = other.map_or_else(String::new, |c| char::from(c).to_string());
-					return fail(format!("illegal modifier: {shown}"));
+					return Ok(std::ops::ControlFlow::Break(fail(format!("illegal modifier: {shown}"))));
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// zsh `chrealpath`: the longest prefix of the absolute `s` ending at a
 	/// `/` that resolves, resolved, with the rest appended.
-	fn realpath_prefix(&mut self, s: Vec<u8>) -> Result<Vec<u8>, Stop> {
+	fn realpath_prefix(&mut self, mut s: Vec<u8>) -> Result<Vec<u8>, Stop> {
 		if s.first() != Some(&b'/') {
 			return Ok(s);
 		}
 		let mut cut = s.len();
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Stop> {
 			if cut > 0 {
 				let head = BString::from(&s[..cut]);
 				if let Ok(HistOut::Bytes(real)) = self.steps.ask(HistOp::RealPath { path: head })? {
 					let mut out = real.to_vec();
 					out.extend_from_slice(&s[cut..]);
-					return Ok(out);
+					return Ok(std::ops::ControlFlow::Break(out));
 				}
 			}
 			if cut == 0 {
-				return Ok(s);
+				return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut s)));
 			}
 			cut = s[..cut].iter().rposition(|&c| c == b'/').unwrap_or(0);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// zsh `equalsubstr` for `:c`: the path of command `name` on `$PATH`.
@@ -1237,24 +1276,30 @@ impl Run<'_, '_> {
 		if name.contains(&b'/') {
 			return Ok(None);
 		}
-		for dir in self.o.path.clone() {
-			let mut p = if dir.is_empty() {
-				self.o.cwd.clone()
-			} else {
-				dir
-			};
-			if !p.ends_with(b"/") {
-				p.push(b'/');
-			}
-			p.extend_from_slice(name);
-			if let Ok(HistOut::Stat(st)) = self
-				.steps
-				.ask(HistOp::Stat { path: p.clone(), follow: true })?
-				&& st.kind == crate::bash::fs::StatKind::File
-				&& st.mode & 0o111 != 0
-			{
-				return Ok(Some(p));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.o.path.clone()),
+			|dir| -> Result<std::ops::ControlFlow<_>, Stop> {
+				let mut p = if dir.is_empty() {
+					self.o.cwd.clone()
+				} else {
+					dir
+				};
+				if !p.ends_with(b"/") {
+					p.push(b'/');
+				}
+				p.extend_from_slice(name);
+				if let Ok(HistOut::Stat(st)) = self
+					.steps
+					.ask(HistOp::Stat { path: p.clone(), follow: true })?
+					&& st.kind == crate::bash::fs::StatKind::File
+					&& st.mode & 0o111 != 0
+				{
+					return Ok(std::ops::ControlFlow::Break(Ok(Some(p))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -1280,13 +1325,21 @@ pub fn remtpath(s: &mut BString, count: usize) -> bool {
 	let n = s.len();
 	// `str`: index of the last character examined, `None` before the start.
 	let mut end = n;
-	while end > 0 && s[end - 1] == b'/' {
-		end -= 1;
-	}
-	if count == 0 {
-		while end > 0 && s[end - 1] != b'/' {
-			end -= 1;
+	omp_continuum::unfold(|| {
+		if !(end > 0 && s[end - 1] == b'/') {
+			return Some(());
 		}
+		end -= 1;
+		None
+	});
+	if count == 0 {
+		omp_continuum::unfold(|| {
+			if !(end > 0 && s[end - 1] != b'/') {
+				return Some(());
+			}
+			end -= 1;
+			None
+		});
 	}
 	if end == 0 {
 		*s = BString::from(if s.first() == Some(&b'/') { "/" } else { "." });
@@ -1296,27 +1349,41 @@ pub fn remtpath(s: &mut BString, count: usize) -> bool {
 		let mut left = count;
 		let mut p = 0;
 		// zsh: `while (strp < str)`, `str` the last character kept.
-		while p < end - 1 {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if p >= end - 1 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if s[p] == b'/' {
 				left -= 1;
 				if left == 0 {
 					let cut = if p == 0 { 1 } else { p };
 					s.truncate(cut);
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				}
-				while s.get(p + 1) == Some(&b'/') {
+				omp_continuum::unfold(|| {
+					if s.get(p + 1) != Some(&b'/') {
+						return Some(());
+					}
 					p += 1;
-				}
+					None
+				});
 			}
 			p += 1;
+			None
+		}) {
+			return value;
 		}
 		return true;
 	}
 	// `end` is just past the separator before the last component.
 	let mut cut = end - 1;
-	while cut > 0 && s[cut - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(cut > 0 && s[cut - 1] == b'/') {
+			return Some(());
+		}
 		cut -= 1;
-	}
+		None
+	});
 	if cut == 0 {
 		cut = 1;
 		if s.get(1) == Some(&b'/') && s.get(2) != Some(&b'/') {
@@ -1329,30 +1396,36 @@ pub fn remtpath(s: &mut BString, count: usize) -> bool {
 
 /// zsh `remtext` (`:r`).
 pub fn remtext(s: &mut BString) -> bool {
-	for i in (0..s.len()).rev() {
+	if let std::ops::ControlFlow::Break(value) = (0..s.len()).rev().try_for_each(|i| {
 		match s[i] {
-			b'/' => return false,
+			b'/' => return std::ops::ControlFlow::Break(false),
 			b'.' => {
 				s.truncate(i);
-				return true;
+				return std::ops::ControlFlow::Break(true);
 			},
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
 
 /// zsh `rembutext` (`:e`).
 pub fn rembutext(s: &mut BString) -> bool {
-	for i in (0..s.len()).rev() {
+	if let std::ops::ControlFlow::Break(Some(value)) = (0..s.len()).rev().try_for_each(|i| {
 		match s[i] {
-			b'/' => break,
+			b'/' => return std::ops::ControlFlow::Break(None),
 			b'.' => {
 				*s = BString::from(&s[i + 1..]);
-				return true;
+				return std::ops::ControlFlow::Break(Some(true));
 			},
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	s.clear();
 	false
@@ -1367,33 +1440,51 @@ pub fn remlpaths(s: &mut BString, count: usize) -> bool {
 	// `str`: index of the character examined (may go to -1).
 	let mut i = s.len() as i64 - 1;
 	if s[i as usize] == b'/' {
-		while i >= 0 && s[i as usize] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(i >= 0 && s[i as usize] == b'/') {
+				return Some(());
+			}
 			i -= 1;
-		}
+			None
+		});
 		s.truncate((i + 1) as usize);
 	}
-	loop {
-		while i >= 0 {
+	match omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i < 0 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if s[i as usize] == b'/' {
 				count -= 1;
 				if count > 0 {
 					if i > 0 {
 						i -= 1;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				}
 				*s = BString::from(&s[i as usize + 1..]);
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			i -= 1;
+			None
+		}) {
+			return Some(std::ops::ControlFlow::Break(value));
 		}
-		while i >= 0 && s[i as usize] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(i >= 0 && s[i as usize] == b'/') {
+				return Some(());
+			}
 			i -= 1;
-		}
+			None
+		});
 		if i <= 0 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	false
 }
@@ -1450,7 +1541,7 @@ pub fn expand_for_zle(
 pub fn quote(s: &[u8]) -> BString {
 	let mut out = BString::from("'");
 	let mut inquotes = false;
-	for (i, &c) in s.iter().enumerate() {
+	s.iter().enumerate().for_each(|(i, &c)| {
 		if c == b'\'' {
 			inquotes = !inquotes;
 			out.extend_from_slice(b"'\\''");
@@ -1461,7 +1552,7 @@ pub fn quote(s: &[u8]) -> BString {
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	out
 }
@@ -1469,7 +1560,7 @@ pub fn quote(s: &[u8]) -> BString {
 /// zsh `quotebreak` (`:x`): single-quote each blank-separated word.
 pub fn quotebreak(s: &[u8]) -> BString {
 	let mut out = BString::from("'");
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b'\'' {
 			out.extend_from_slice(b"'\\''");
 		} else if inblank(c) {
@@ -1479,7 +1570,7 @@ pub fn quotebreak(s: &[u8]) -> BString {
 		} else {
 			out.push(c);
 		}
-	}
+	});
 	out.push(b'\'');
 	out
 }
@@ -1488,7 +1579,10 @@ pub fn quotebreak(s: &[u8]) -> BString {
 pub fn unquote(s: &[u8]) -> BString {
 	let mut out = BString::default();
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		match s[i] {
 			b'\\' => {
 				if let Some(&c) = s.get(i + 1) {
@@ -1498,15 +1592,22 @@ pub fn unquote(s: &[u8]) -> BString {
 			},
 			b'\'' => {
 				i += 1;
-				while i < s.len() && s[i] != b'\'' {
+				omp_continuum::unfold(|| {
+					if !(i < s.len() && s[i] != b'\'') {
+						return Some(());
+					}
 					out.push(s[i]);
 					i += 1;
-				}
+					None
+				});
 				i += 1;
 			},
 			b'"' => {
 				i += 1;
-				while i < s.len() && s[i] != b'"' {
+				omp_continuum::unfold(|| {
+					if !(i < s.len() && s[i] != b'"') {
+						return Some(());
+					}
 					if s[i] == b'\\' && matches!(s.get(i + 1), Some(b'$' | b'`' | b'"' | b'\\' | b'\n'))
 					{
 						i += 1;
@@ -1515,7 +1616,8 @@ pub fn unquote(s: &[u8]) -> BString {
 						out.push(c);
 					}
 					i += 1;
-				}
+					None
+				});
 				i += 1;
 			},
 			c => {
@@ -1523,7 +1625,8 @@ pub fn unquote(s: &[u8]) -> BString {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 	out
 }
 

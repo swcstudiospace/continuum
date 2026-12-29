@@ -69,7 +69,10 @@ pub(super) fn ignored(
 	let opts = PatOpts::shell(extglob, false, utf8);
 	let mut pats: Vec<Vec<u8>> = vec![Vec::new()];
 	let mut i = 0;
-	while i < spec.len() {
+	omp_continuum::unfold(|| {
+		if i >= spec.len() {
+			return Some(());
+		}
 		match spec[i] {
 			b'\\' if spec.get(i + 1) == Some(&b':') => {
 				if let Some(p) = pats.last_mut() {
@@ -85,17 +88,22 @@ pub(super) fn ignored(
 			},
 		}
 		i += 1;
-	}
-	for pat in pats.iter().filter(|p| !p.is_empty()) {
-		if pat.as_slice() == b"&" {
-			if list.entries.last().is_some_and(|l| l.as_slice() == line) {
-				return Ok(true);
+		None
+	});
+	if let std::ops::ControlFlow::Break(value) =
+		pats.iter().filter(|p| !p.is_empty()).try_for_each(|pat| {
+			if pat.as_slice() == b"&" {
+				if list.entries.last().is_some_and(|l| l.as_slice() == line) {
+					return std::ops::ControlFlow::Break(Ok(true));
+				}
+				return std::ops::ControlFlow::Continue(());
 			}
-			continue;
-		}
-		if k.engine.patterns().get(pat, opts).matches(line) {
-			return Ok(true);
-		}
+			if k.engine.patterns().get(pat, opts).matches(line) {
+				return std::ops::ControlFlow::Break(Ok(true));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(false)
 }
@@ -105,14 +113,14 @@ pub(super) fn ignored(
 /// an event begun for the text being expanded.
 fn as_hist(list: &List) -> Hist {
 	let mut h = Hist::default();
-	for (i, text) in list.entries.iter().enumerate() {
+	list.entries.iter().enumerate().for_each(|(i, text)| {
 		h.events_mut().push(Entry {
 			text: text.clone(),
 			num: list.base + i as i64,
 			words: lex_words(text, false),
 			..Entry::default()
 		});
-	}
+	});
 	h.st.curhist = list.base + list.entries.len() as i64;
 	h.st.histactive = HA_ACTIVE;
 	h.st.linked = true;
@@ -126,7 +134,7 @@ pub(super) fn expand_args(ctx: &mut Ctx<'_, '_>, list: &List, args: &[BString]) 
 	let mut out = Vec::new();
 	let o = BangOpts { cwd: ctx.vp.cwd.clone(), bash: true, ..BangOpts::default() };
 	let none = |_: &crate::bash::vm::proc::Probe| None;
-	for arg in args {
+	IntoIterator::into_iter(args).for_each(|arg| {
 		let mut h = as_hist(list);
 		let defev = h.addhistnum(h.st.curhist, -1, 0);
 		h.curline = Some(LineState { defev, lex: Lex::new(), ..LineState::default() });
@@ -139,7 +147,7 @@ pub(super) fn expand_args(ctx: &mut Ctx<'_, '_>, list: &List, args: &[BString]) 
 			ctx.usage(format!("{}: history expansion failed", arg.as_bstr()));
 			status = 1;
 		}
-	}
+	});
 	ctx.out(&out);
 	status
 }
@@ -295,17 +303,17 @@ fn read_entries(data: &[u8], stamps: bool) -> Vec<(BString, i64)> {
 	if body.is_empty() && data.is_empty() {
 		return out;
 	}
-	for line in body.split(|&c| c == b'\n') {
+	body.split(|&c| c == b'\n').for_each(|line| {
 		if stamps && line.len() > 1 && line[0] == b'#' && line[1].is_ascii_digit() {
 			time = line[1..]
 				.iter()
 				.take_while(|c| c.is_ascii_digit())
 				.fold(0_i64, |n, &c| n.wrapping_mul(10).wrapping_add(i64::from(c - b'0')));
-			continue;
+			return;
 		}
 		out.push((BString::from(line), time));
 		time = 0;
-	}
+	});
 	out
 }
 
@@ -341,9 +349,9 @@ pub(super) fn file_op(
 					.saturating_sub(usize::try_from(list.session).unwrap_or(0))
 			};
 			let mut data = Vec::new();
-			for i in from..list.entries.len() {
+			(from..list.entries.len()).for_each(|i| {
 				write_entry(&mut data, &list.entries[i], list.times[i], stamps);
-			}
+			});
 			let how = if flag == b'w' {
 				WriteHow::Trunc
 			} else {
@@ -393,7 +401,7 @@ pub(super) fn file_op(
 						0
 					};
 					let mut added = 0;
-					for (text, time) in entries.into_iter().skip(skip) {
+					entries.into_iter().skip(skip).for_each(|(text, time)| {
 						let session = list.session;
 						list.add(text, size, time);
 						// Only `-n` reads count as this session's.
@@ -401,7 +409,7 @@ pub(super) fn file_op(
 							list.session = session;
 						}
 						added += 1;
-					}
+					});
 					if flag == b'n' {
 						list.in_file += added;
 					} else {
@@ -463,7 +471,7 @@ pub(super) fn edit(
 		.filter(|t| !t.is_empty())
 		.unwrap_or_else(|| BString::from("/tmp"));
 	let made = in_builtin(ctx, |steps| {
-		for n in 0..100u32 {
+		let tried = omp_continuum::try_each(0..100u32, |n| -> Result<_, super::io::Pending> {
 			let mut path = tmpdir.clone();
 			if !path.ends_with(b"/") {
 				path.push(b'/');
@@ -476,12 +484,13 @@ pub(super) fn edit(
 				mode: 0o600,
 			};
 			match steps.ask(op)? {
-				Ok(_) => return Ok(Some(path)),
+				Ok(_) => return Ok(std::ops::ControlFlow::Break(Some(path))),
 				Err(e) if e.kind == super::io::ErrKind::Exists => {},
-				Err(_) => return Ok(None),
+				Err(_) => return Ok(std::ops::ControlFlow::Break(None)),
 			}
-		}
-		Ok(None)
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		Ok(tried.break_value().flatten())
 	})?;
 	let Some(path) = made else {
 		ctx.usage("cannot open temp file");
@@ -523,9 +532,9 @@ pub(super) fn edit(
 	let size = hist_size(ctx.scalar(b"HISTSIZE")?.as_ref().map(|v| v.as_slice()));
 	let now = ctx.cx.host.wall().secs;
 	let time = stamp(&ctx.k.root, ctx.cx.store, ctx.vp, now)?;
-	for line in contents.lines().filter(|l| !l.is_empty()) {
+	contents.lines().filter(|l| !l.is_empty()).for_each(|line| {
 		list.add(BString::from(line), size, time);
-	}
+	});
 	list.save(&mut ctx.k.root, ctx.cx.store, ctx.vp);
 	push_script(ctx.vp, &contents, ctx.line, ScriptKind::Eval);
 	Ok(Outcome { status: 0, control: Control::Frame })

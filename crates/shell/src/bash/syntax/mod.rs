@@ -81,11 +81,17 @@ pub(crate) use crate::bash::syntax::{
 pub fn parse_all(src: &[u8], feat: Features) -> Result<Program, ParseError> {
 	let mut parser = Parser::new(src, feat, NO_ALIASES);
 	let mut commands = Vec::new();
-	while let Some(cmd) = parser.next_command() {
-		let mut cmd = cmd?;
-		cmd.tree.shrink_to_fit();
-		commands.push(cmd);
-	}
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ParseError> {
+		match parser.next_command() {
+			Some(cmd) => {
+				let mut cmd = cmd?;
+				cmd.tree.shrink_to_fit();
+				commands.push(cmd);
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+			_ => Ok(std::ops::ControlFlow::Break(())),
+		}
+	})?;
 	Ok(Program { commands })
 }
 
@@ -114,20 +120,19 @@ pub fn repair_heredoc_continuations(src: &[u8]) -> Option<Vec<u8>> {
 	}
 	// One repair per parse: a misread body desynchronizes the rest.
 	let mut fixed: Option<Vec<u8>> = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let cur = fixed.as_deref().unwrap_or(src);
 		let mut parser = Parser::new(cur, Features::NONE, NO_ALIASES);
 		let mut valid = true;
-		while let Some(cmd) = parser.next_command() {
-			valid &= cmd.is_ok();
-		}
+		std::iter::from_fn(|| parser.next_command()).for_each(|cmd| valid &= cmd.is_ok());
 		let Some(at) = parser.doc_line_cont() else {
-			return fixed.filter(|_| valid);
+			return Some(fixed.take().filter(|_| valid));
 		};
 		let mut next = cur.to_vec();
 		next.remove(at as usize);
 		fixed = Some(next);
-	}
+		None
+	})
 }
 
 /// JSON schema of [`to_json`].

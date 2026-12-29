@@ -147,17 +147,25 @@ pub fn magic_assign_arg(name: &[u8], kshtypeset: bool, word: &[u8]) -> bool {
 /// of `command`'s options: a `-v` or `-V`, no letter but `pvV`).
 fn command_whence(args: &[BString]) -> bool {
 	let mut has_vv = false;
-	for a in args {
-		if a.first() != Some(&b'-') || a.len() == 1 || a.as_slice() == b"--" {
-			break;
-		}
-		for &c in tail(a, 1) {
-			match c {
-				b'p' => {},
-				b'v' | b'V' => has_vv = true,
-				_ => return false,
+	if let std::ops::ControlFlow::Break(Some(value)) =
+		IntoIterator::into_iter(args).try_for_each(|a| {
+			if a.first() != Some(&b'-') || a.len() == 1 || a.as_slice() == b"--" {
+				return std::ops::ControlFlow::Break(None);
 			}
-		}
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(tail(a, 1))
+				.try_for_each(|&c| {
+					match c {
+						b'p' => {},
+						b'v' | b'V' => has_vv = true,
+						_ => return std::ops::ControlFlow::Break(false),
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(Some(value));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	has_vv
 }
@@ -636,111 +644,124 @@ pub fn execbuiltin<'a>(
 	let mut flags = bn.flags;
 	let mut i = 0;
 	if let Some(mut optstr) = bn.optstr {
-		while let Some(word) = args.get(i) {
-			let arg = word.as_slice();
-			let sense = match arg.first() {
-				Some(b'-') => true,
-				Some(b'+') if flags & PLUSOPTS != 0 => false,
-				_ => break,
-			};
-			let second = arg.get(1).copied();
-			// Digits are not options unless the command says they are.
-			if flags & KEEPNUM == 0 && second.is_some_and(|c| c.is_ascii_digit()) {
-				break;
-			}
-			if flags & SKIPDASH != 0 && second.is_none() {
-				break;
-			}
-			if flags & DASHDASHVALID != 0 && arg == b"--" {
-				i += 1;
-				break;
-			}
-			// Unrecognised options to `echo` etc. are not options.
-			if flags & SKIPINVALID != 0 && tail(arg, 1).iter().any(|c| !optstr.contains(c)) {
-				break;
-			}
-			// `--` or `-` (`ind['-']`), and `+` (`ind['-']` and `ind['+']`).
-			let start = usize::from(second == Some(b'-'));
-			if arg.get(start + 1).is_none() {
-				ops.ind[usize::from(b'-')] = 1;
-				if !sense {
-					ops.ind[usize::from(b'+')] = 1;
-				}
-			}
-			let mut q = start + 1;
-			while let Some(&c) = arg.get(q) {
-				let Some(pos) = optstr.iter().position(|&o| o == c) else {
-					let sign = if sense { '-' } else { '+' };
-					ctx.usage(format!("bad option: {sign}{}", char::from(c)));
-					return None;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+			Some(word) => {
+				let arg = word.as_slice();
+				let sense = match arg.first() {
+					Some(b'-') => true,
+					Some(b'+') if flags & PLUSOPTS != 0 => false,
+					_ => return Some(std::ops::ControlFlow::Continue(())),
 				};
-				ops.ind[usize::from(c & 0x7f)] = if sense { 1 } else { 2 };
-				if optstr.get(pos + 1) == Some(&b':') {
-					let rest = tail(arg, q + 1);
-					let argptr: Option<BString> = match optstr.get(pos + 2) {
-						// Optional argument in the same word.
-						Some(b':') => (!rest.is_empty()).then(|| rest.into()),
-						// Optional numeric argument in the same or the next
-						// word.
-						Some(b'%') => {
-							if rest.first().is_some_and(u8::is_ascii_digit) {
-								Some(rest.into())
-							} else if let Some(next) = args.get(i + 1)
-								&& next.first().is_some_and(u8::is_ascii_digit)
-							{
-								i += 1;
-								Some(next.clone())
-							} else {
-								None
-							}
-						},
-						// Mandatory argument.
-						_ => {
-							if !rest.is_empty() {
-								Some(rest.into())
-							} else if let Some(next) = args.get(i + 1) {
-								i += 1;
-								Some(next.clone())
-							} else {
-								ctx.usage(format!("argument expected: -{}", char::from(c)));
-								return None;
-							}
-						},
-					};
-					if let Some(a) = argptr {
-						if ops.args.len() >= MAX_OPTARGS {
-							ctx.usage("too many option arguments");
-							return None;
-						}
-						ops.args.push(a);
-						let n = u8::try_from(ops.args.len()).unwrap_or(u8::MAX >> 2);
-						ops.ind[usize::from(c & 0x7f)] |= n << 2;
-						// The rest of the word was the argument.
-						break;
+				let second = arg.get(1).copied();
+				// Digits are not options unless the command says they are.
+				if flags & KEEPNUM == 0 && second.is_some_and(|c| c.is_ascii_digit()) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				if flags & SKIPDASH != 0 && second.is_none() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				if flags & DASHDASHVALID != 0 && arg == b"--" {
+					i += 1;
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				// Unrecognised options to `echo` etc. are not options.
+				if flags & SKIPINVALID != 0 && tail(arg, 1).iter().any(|c| !optstr.contains(c)) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				// `--` or `-` (`ind['-']`), and `+` (`ind['-']` and `ind['+']`).
+				let start = usize::from(second == Some(b'-'));
+				if arg.get(start + 1).is_none() {
+					ops.ind[usize::from(b'-')] = 1;
+					if !sense {
+						ops.ind[usize::from(b'+')] = 1;
 					}
 				}
-				q += 1;
-			}
-			i += 1;
-			// For `print`, the options after `-R` are `echo`'s.
-			if flags & PRINTOPTS != 0 && ops.isset(b'R') && !ops.isset(b'f') {
-				optstr = b"ne";
-				flags |= SKIPINVALID;
-			}
-			// `--` ends the options.
-			if ops.isset(b'-') {
-				break;
-			}
+				let mut q = start + 1;
+				if let std::ops::ControlFlow::Break(value) =
+					omp_continuum::unfold(|| match arg.get(q) {
+						Some(&c) => {
+							let Some(pos) = optstr.iter().position(|&o| o == c) else {
+								let sign = if sense { '-' } else { '+' };
+								ctx.usage(format!("bad option: {sign}{}", char::from(c)));
+								return Some(std::ops::ControlFlow::Break(None));
+							};
+							ops.ind[usize::from(c & 0x7f)] = if sense { 1 } else { 2 };
+							if optstr.get(pos + 1) == Some(&b':') {
+								let rest = tail(arg, q + 1);
+								let argptr: Option<BString> = match optstr.get(pos + 2) {
+									// Optional argument in the same word.
+									Some(b':') => (!rest.is_empty()).then(|| rest.into()),
+									// Optional numeric argument in the same or the next
+									// word.
+									Some(b'%') => {
+										if rest.first().is_some_and(u8::is_ascii_digit) {
+											Some(rest.into())
+										} else if let Some(next) = args.get(i + 1)
+											&& next.first().is_some_and(u8::is_ascii_digit)
+										{
+											i += 1;
+											Some(next.clone())
+										} else {
+											None
+										}
+									},
+									// Mandatory argument.
+									_ => {
+										if !rest.is_empty() {
+											Some(rest.into())
+										} else if let Some(next) = args.get(i + 1) {
+											i += 1;
+											Some(next.clone())
+										} else {
+											ctx.usage(format!("argument expected: -{}", char::from(c)));
+											return Some(std::ops::ControlFlow::Break(None));
+										}
+									},
+								};
+								if let Some(a) = argptr {
+									if ops.args.len() >= MAX_OPTARGS {
+										ctx.usage("too many option arguments");
+										return Some(std::ops::ControlFlow::Break(None));
+									}
+									ops.args.push(a);
+									let n = u8::try_from(ops.args.len()).unwrap_or(u8::MAX >> 2);
+									ops.ind[usize::from(c & 0x7f)] |= n << 2;
+									// The rest of the word was the argument.
+									return Some(std::ops::ControlFlow::Continue(()));
+								}
+							}
+							q += 1;
+							None
+						},
+						_ => Some(std::ops::ControlFlow::Continue(())),
+					}) {
+					return Some(std::ops::ControlFlow::Break(value));
+				}
+				i += 1;
+				// For `print`, the options after `-R` are `echo`'s.
+				if flags & PRINTOPTS != 0 && ops.isset(b'R') && !ops.isset(b'f') {
+					optstr = b"ne";
+					flags |= SKIPINVALID;
+				}
+				// `--` ends the options.
+				if ops.isset(b'-') {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 	} else if flags & HANDLES_OPTS == 0 && args.first().is_some_and(|a| a.as_slice() == b"--") {
 		ops.ind[usize::from(b'-')] = 1;
 		i += 1;
 	}
-	for &c in bn.defopts {
+	IntoIterator::into_iter(bn.defopts).for_each(|&c| {
 		if !ops.isset(c) {
 			ops.set(c);
 		}
-	}
+	});
 	let rest = tail(args, i);
 	if rest.len() < bn.min {
 		ctx.usage("not enough arguments");

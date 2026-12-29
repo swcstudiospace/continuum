@@ -216,20 +216,27 @@ fn is_shell_state_mutating_program(program: &str) -> bool {
 }
 
 fn command_wrapper_invokes_mutator(segment: &plan::ChainSegment) -> bool {
-	for word in segment.command.split_whitespace() {
-		if is_shell_state_mutating_program(word) {
-			return true;
-		}
-		// A split quoted assignment means we are no longer looking at real shell
-		// words. Stay opaque rather than proving safety from corrupted tokens.
-		if is_ambiguous_assignment_fragment(word) {
-			return true;
-		}
-		if word == "command" || word == "builtin" || word.starts_with('-') || is_env_assignment(word)
-		{
-			continue;
-		}
-		return false;
+	if let std::ops::ControlFlow::Break(value) =
+		segment.command.split_whitespace().try_for_each(|word| {
+			if is_shell_state_mutating_program(word) {
+				return std::ops::ControlFlow::Break(true);
+			}
+			// A split quoted assignment means we are no longer looking at real
+			// shell words. Stay opaque rather than proving safety from corrupted
+			// tokens.
+			if is_ambiguous_assignment_fragment(word) {
+				return std::ops::ControlFlow::Break(true);
+			}
+			if word == "command"
+				|| word == "builtin"
+				|| word.starts_with('-')
+				|| is_env_assignment(word)
+			{
+				return std::ops::ControlFlow::Continue(());
+			}
+			std::ops::ControlFlow::Break(false)
+		}) {
+		return value;
 	}
 	false
 }

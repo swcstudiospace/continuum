@@ -44,13 +44,17 @@ fn is_go_tool_golangci_lint(ctx: &MinimizerCtx<'_>) -> bool {
 	}
 
 	let mut saw_tool = false;
-	for token in ctx.command.split_whitespace() {
-		if saw_tool {
-			return token == "golangci-lint";
-		}
-		if token == "tool" {
-			saw_tool = true;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		ctx.command.split_whitespace().try_for_each(|token| {
+			if saw_tool {
+				return std::ops::ControlFlow::Break(token == "golangci-lint");
+			}
+			if token == "tool" {
+				saw_tool = true;
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }
@@ -68,10 +72,10 @@ fn filter_go_test(input: &str, exit_code: i32) -> String {
 	let mut kept = 0usize;
 	let mut keep_next_after_location = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 
 		if let Some(rendered) = render_go_test_json_line(trimmed) {
@@ -83,7 +87,7 @@ fn filter_go_test(input: &str, exit_code: i32) -> String {
 				out.push('\n');
 				kept += 1;
 			}
-			continue;
+			return;
 		}
 
 		let keep_line = keep_next_after_location || should_keep_go_test_line(trimmed, exit_code);
@@ -93,7 +97,7 @@ fn filter_go_test(input: &str, exit_code: i32) -> String {
 			out.push('\n');
 			kept += 1;
 		}
-	}
+	});
 
 	if kept == 0 {
 		return compact_general(input);
@@ -117,10 +121,10 @@ fn aggregate_go_test_success(input: &str) -> String {
 	let mut no_tests = 0usize;
 	let mut tests_skipped = 0usize;
 
-	for line in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		// Opportunistic JSON: render to the same text shape, then count.
@@ -132,7 +136,7 @@ fn aggregate_go_test_success(input: &str) -> String {
 			&& let Some(output) = value.get("Output").and_then(|v| v.as_str())
 			&& output.trim_start().starts_with("Benchmark")
 		{
-			return primitives::head_tail_lines(input, 140, 80);
+			return std::ops::ControlFlow::Break(primitives::head_tail_lines(input, 140, 80));
 		}
 
 		let candidate = render_go_test_json_line(trimmed);
@@ -146,6 +150,9 @@ fn aggregate_go_test_success(input: &str) -> String {
 		} else if starts_with("--- skip") {
 			tests_skipped += 1;
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if packages_ok == 0 && no_tests == 0 && tests_skipped == 0 {
@@ -231,10 +238,10 @@ fn filter_go_build(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
 	let mut saw_diagnostic = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_go_noise(trimmed) {
-			continue;
+			return;
 		}
 		if trimmed.starts_with("# ")
 			|| is_go_build_diagnostic(trimmed)
@@ -244,7 +251,7 @@ fn filter_go_build(input: &str, exit_code: i32) -> String {
 			out.push_str(trimmed);
 			out.push('\n');
 		}
-	}
+	});
 
 	if !saw_diagnostic {
 		return compact_general(input);
@@ -256,16 +263,16 @@ fn filter_go_build(input: &str, exit_code: i32) -> String {
 
 fn filter_go_vet(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || trimmed.starts_with("# ") {
-			continue;
+			return;
 		}
 		if is_go_location_line(trimmed) || looks_like_go_error(trimmed) {
 			out.push_str(trimmed);
 			out.push('\n');
 		}
-	}
+	});
 
 	if out.is_empty() {
 		return compact_general(input);
@@ -285,14 +292,14 @@ fn filter_golangci_lint(input: &str) -> String {
 	}
 
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_golangci_noise(trimmed) {
-			continue;
+			return;
 		}
 		out.push_str(trimmed);
 		out.push('\n');
-	}
+	});
 
 	if out.is_empty() {
 		compact_general(input)
@@ -310,7 +317,7 @@ fn summarize_golangci_json(line: &str) -> Option<String> {
 	}
 
 	let mut out = format!("golangci-lint: {} issues\n", issues.len());
-	for issue in issues.iter().take(40) {
+	issues.iter().take(40).for_each(|issue| {
 		let file = issue
 			.get("Pos")
 			.and_then(|pos| pos.get("Filename"))
@@ -344,7 +351,7 @@ fn summarize_golangci_json(line: &str) -> Option<String> {
 		out.push_str(" (");
 		out.push_str(linter);
 		out.push_str(")\n");
-	}
+	});
 	if issues.len() > 40 {
 		out.push_str("[…");
 		out.push_str((issues.len() - 40).format_into(&mut NumBuffer::new()));

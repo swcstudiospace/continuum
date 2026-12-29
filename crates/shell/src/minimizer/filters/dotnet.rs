@@ -72,10 +72,10 @@ fn filter_build_like(label: &str, input: &str, exit_code: i32) -> String {
 		}
 	}
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_dotnet_boilerplate(trimmed) {
-			continue;
+			return;
 		}
 		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
 		if is_dotnet_summary(trimmed) {
@@ -85,7 +85,7 @@ fn filter_build_like(label: &str, input: &str, exit_code: i32) -> String {
 			diagnostics.push_str(&truncated);
 			diagnostics.push('\n');
 		}
-	}
+	});
 
 	let mut out = String::new();
 	if exit_code != 0 {
@@ -106,10 +106,10 @@ fn filter_test(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
 	let mut in_failed_test = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_dotnet_boilerplate(trimmed) {
-			continue;
+			return;
 		}
 		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
 
@@ -117,7 +117,7 @@ fn filter_test(input: &str, exit_code: i32) -> String {
 			in_failed_test = true;
 			out.push_str(&truncated);
 			out.push('\n');
-			continue;
+			return;
 		}
 
 		if in_failed_test {
@@ -126,7 +126,7 @@ fn filter_test(input: &str, exit_code: i32) -> String {
 			} else {
 				out.push_str(&truncated);
 				out.push('\n');
-				continue;
+				return;
 			}
 		}
 
@@ -134,7 +134,7 @@ fn filter_test(input: &str, exit_code: i32) -> String {
 			out.push_str(&truncated);
 			out.push('\n');
 		}
-	}
+	});
 
 	if out.trim().is_empty() {
 		return filter_build_like("dotnet test", input, exit_code);
@@ -152,10 +152,10 @@ fn filter_format(input: &str) -> String {
 	}
 
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_dotnet_format_noise(trimmed) {
-			continue;
+			return;
 		}
 		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
 		if is_msbuild_diagnostic(trimmed)
@@ -165,7 +165,7 @@ fn filter_format(input: &str) -> String {
 			out.push_str(&truncated);
 			out.push('\n');
 		}
-	}
+	});
 
 	if out.is_empty() {
 		compact_general(input)
@@ -183,10 +183,10 @@ fn compact_format_json(input: &str) -> Option<String> {
 	}
 
 	let mut out = format!("dotnet format: {} diagnostics\n", rows.len());
-	for row in rows.iter().take(40) {
+	rows.iter().take(40).for_each(|row| {
 		out.push_str(&primitives::truncate_line(row, primitives::CapClass::Errors.lines()));
 		out.push('\n');
-	}
+	});
 	if rows.len() > 40 {
 		out.push_str("[…");
 		out.push_str((rows.len() - 40).format_into(&mut NumBuffer::new()));
@@ -238,14 +238,14 @@ fn collect_format_json_rows(
 				rows.push(row);
 			}
 
-			for child in map.values() {
+			map.values().for_each(|child| {
 				collect_format_json_rows(child, path, rows);
-			}
+			});
 		},
 		serde_json::Value::Array(items) => {
-			for item in items {
+			IntoIterator::into_iter(items).for_each(|item| {
 				collect_format_json_rows(item, inherited_path, rows);
-			}
+			});
 		},
 		_ => {},
 	}

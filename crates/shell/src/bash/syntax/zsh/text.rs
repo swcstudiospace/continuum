@@ -205,24 +205,22 @@ pub fn quoted_name(s: &[u8], out: &mut Vec<u8>) {
 	}
 	if s.iter().any(|&c| c < 0x20 || c == 0x7f) {
 		out.extend_from_slice(b"$'");
-		for &c in s {
-			match c {
-				b'\n' => out.extend_from_slice(b"\\n"),
-				b'\t' => out.extend_from_slice(b"\\t"),
-				0x1b => out.extend_from_slice(b"\\e"),
-				b'\\' | b'\'' => {
-					out.push(b'\\');
-					out.push(c);
-				},
-				c if c < 0x20 || c == 0x7f => {
-					out.push(b'\\');
-					out.push(b'0' + (c >> 6));
-					out.push(b'0' + ((c >> 3) & 7));
-					out.push(b'0' + (c & 7));
-				},
-				c => out.push(c),
-			}
-		}
+		IntoIterator::into_iter(s).for_each(|&c| match c {
+			b'\n' => out.extend_from_slice(b"\\n"),
+			b'\t' => out.extend_from_slice(b"\\t"),
+			0x1b => out.extend_from_slice(b"\\e"),
+			b'\\' | b'\'' => {
+				out.push(b'\\');
+				out.push(c);
+			},
+			c if c < 0x20 || c == 0x7f => {
+				out.push(b'\\');
+				out.push(b'0' + (c >> 6));
+				out.push(b'0' + ((c >> 3) & 7));
+				out.push(b'0' + (c & 7));
+			},
+			c => out.push(c),
+		});
 		out.push(b'\'');
 		return;
 	}
@@ -234,7 +232,7 @@ pub fn quoted_name(s: &[u8], out: &mut Vec<u8>) {
 		return;
 	}
 	let mut inquote = false;
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b'\'' {
 			if inquote {
 				out.push(b'\'');
@@ -248,7 +246,7 @@ pub fn quoted_name(s: &[u8], out: &mut Vec<u8>) {
 			}
 			out.push(c);
 		}
-	}
+	});
 	if inquote {
 		out.push(b'\'');
 	}
@@ -346,9 +344,9 @@ impl Text {
 		}
 		self.dopending();
 		self.out.push(b'\n');
-		for _ in 0..self.indent {
+		(0..self.indent).for_each(|_| {
 			self.tab();
-		}
+		});
 	}
 
 	/// zsh `dec_tindent`.
@@ -376,7 +374,7 @@ impl Text {
 
 	/// A word (zsh: its token string, untokenized when the text is done).
 	fn word(&mut self, w: Word<'_>) {
-		for p in w.parts() {
+		IntoIterator::into_iter(w.parts()).for_each(|p| {
 			let mut text = Vec::new();
 			match p.get() {
 				Part::Zsh(s) => zsh_text(s, &mut text),
@@ -384,7 +382,7 @@ impl Text {
 					self.c(b'(');
 					self.elems(elems);
 					self.c(b')');
-					continue;
+					return;
 				},
 				_ => one_part_text(p, &mut text),
 			}
@@ -393,22 +391,22 @@ impl Text {
 			} else {
 				self.out.extend_from_slice(&text);
 			}
-		}
+		});
 	}
 
 	/// zsh `taddlist`: words separated by spaces.
 	fn words(&mut self, ws: Seq<'_, Word<'_>>) {
-		for (i, w) in ws.iter().enumerate() {
+		ws.iter().enumerate().for_each(|(i, w)| {
 			if i > 0 {
 				self.c(b' ');
 			}
 			self.word(w);
-		}
+		});
 	}
 
 	/// Array elements separated by spaces (`[k]=v` as zsh's word holds it).
 	fn elems(&mut self, elems: Seq<'_, ArrayElem<'_>>) {
-		for (i, e) in elems.iter().enumerate() {
+		elems.iter().enumerate().for_each(|(i, e)| {
 			if i > 0 {
 				self.c(b' ');
 			}
@@ -418,13 +416,13 @@ impl Text {
 				self.s(if e.append() { b"]+=" } else { b"]=" });
 			}
 			self.word(e.value());
-		}
+		});
 	}
 
 	/// The `WC_LIST` case of `gettext2`: items on their own lines.
 	fn list(&mut self, l: List<'_>) {
 		let n = l.items().len();
-		for (i, item) in l.items().iter().enumerate() {
+		l.items().iter().enumerate().for_each(|(i, item)| {
 			self.sublist(item.and_or());
 			let mut async_ = true;
 			match item.sep() {
@@ -439,16 +437,16 @@ impl Text {
 					self.nl();
 				}
 			}
-		}
+		});
 	}
 
 	/// The `WC_SUBLIST` case: `a && b || c`.
 	fn sublist(&mut self, ao: AndOr<'_>) {
 		self.pipeline(ao.first());
-		for (op, p) in ao.rest() {
+		IntoIterator::into_iter(ao.rest()).for_each(|(op, p)| {
 			self.s(if op == AndOrOp::And { b" && " } else { b" || " });
 			self.pipeline(p);
-		}
+		});
 	}
 
 	/// The `WC_SUBLIST` flags, `WC_TIMED` and `WC_PIPE` cases.
@@ -471,12 +469,12 @@ impl Text {
 			self.indent += 1;
 		}
 		if !empty {
-			for (i, st) in stages.iter().enumerate() {
+			stages.iter().enumerate().for_each(|(i, st)| {
 				if i > 0 {
 					self.s(b" | ");
 				}
 				self.command(st, st.pipe_stderr());
-			}
+			});
 		}
 		if p.time().is_some() {
 			self.dec();
@@ -520,19 +518,19 @@ impl Text {
 			},
 			CommandKind::FuncDef(f) if self.job => {
 				self.s(f.name());
-				for n in f.extra_names() {
+				IntoIterator::into_iter(f.extra_names()).for_each(|n| {
 					self.c(b' ');
 					self.s(n);
-				}
+				});
 				self.s(b" () { ... }");
 			},
 			CommandKind::AnonFunc(_) if self.job => self.s(b"() { ... }"),
 			CommandKind::FuncDef(f) => {
 				self.s(f.name());
-				for n in f.extra_names() {
+				IntoIterator::into_iter(f.extra_names()).for_each(|n| {
 					self.c(b' ');
 					self.s(n);
-				}
+				});
 				self.s(b" () {");
 				self.indent += 1;
 				self.nl();
@@ -563,10 +561,10 @@ impl Text {
 			CommandKind::For(f) => {
 				self.s(b"for ");
 				self.s(f.var());
-				for v in f.extra_vars() {
+				IntoIterator::into_iter(f.extra_vars()).for_each(|v| {
 					self.c(b' ');
 					self.s(v);
-				}
+				});
 				if let Some(ws) = f.words() {
 					self.s(b" in ");
 					self.words(ws);
@@ -675,7 +673,7 @@ impl Text {
 
 	/// The `WC_ASSIGN`/`WC_SIMPLE`/`WC_TYPESET` cases.
 	fn simple(&mut self, s: Simple<'_>) {
-		for a in s.assigns() {
+		IntoIterator::into_iter(s.assigns()).for_each(|a| {
 			self.s(a.name());
 			if let Some(i) = a.index() {
 				self.c(b'[');
@@ -695,7 +693,7 @@ impl Text {
 				},
 			}
 			self.c(b' ');
-		}
+		});
 		let words = s.words();
 		let split = words
 			.iter()
@@ -708,10 +706,10 @@ impl Text {
 		};
 		self.words(words.take(k));
 		self.c(b' ');
-		for w in words.skip(k) {
+		IntoIterator::into_iter(words.skip(k)).for_each(|w| {
 			self.word(w);
 			self.c(b' ');
-		}
+		});
 	}
 
 	/// The `WC_CASE` case.
@@ -727,7 +725,7 @@ impl Text {
 		};
 		self.indent += 1;
 		let mut prev = None;
-		for arm in arms {
+		IntoIterator::into_iter(arms).for_each(|arm| {
 			if let Some(term) = prev {
 				self.dec();
 				self.case_term(term);
@@ -735,16 +733,16 @@ impl Text {
 			prev = Some(arm.term());
 			self.nl();
 			self.c(b'(');
-			for (j, p) in arm.patterns().iter().enumerate() {
+			arm.patterns().iter().enumerate().for_each(|(j, p)| {
 				if j > 0 {
 					self.s(b" | ");
 				}
 				self.word(p);
-			}
+			});
 			self.s(b") ");
 			self.indent += 1;
 			self.list(arm.body());
-		}
+		});
 		self.dec();
 		self.case_term(last.term());
 		self.dec();
@@ -763,7 +761,7 @@ impl Text {
 
 	/// The `WC_IF` case.
 	fn if_cmd(&mut self, i: If<'_>) {
-		for (n, arm) in i.arms().enumerate() {
+		IntoIterator::into_iter(i.arms().enumerate()).for_each(|(n, arm)| {
 			if n > 0 {
 				self.dec();
 				self.nl();
@@ -779,7 +777,7 @@ impl Text {
 			self.indent += 1;
 			self.nl();
 			self.list(arm.body);
-		}
+		});
 		if let Some(e) = i.else_body() {
 			self.dec();
 			self.nl();
@@ -821,14 +819,14 @@ impl Text {
 				{
 					self.word(arg);
 				} else {
-					for (i, p) in arg.parts().iter().enumerate() {
+					arg.parts().iter().enumerate().for_each(|(i, p)| {
 						if i > 0 {
 							self.c(b' ');
 						}
 						if let Part::Zsh(s) = p.get() {
 							zsh_text(s, &mut self.out);
 						}
-					}
+					});
 				}
 			},
 			Cond::Binary { op, lhs, rhs } => {
@@ -861,10 +859,10 @@ impl Text {
 	/// zsh `getredirs`: ` r1 r2 …`.
 	fn redirs(&mut self, rs: Seq<'_, Redir<'_>>, stderr: bool) {
 		self.c(b' ');
-		for r in rs {
+		IntoIterator::into_iter(rs).for_each(|r| {
 			self.redir(r);
 			self.c(b' ');
-		}
+		});
 		if stderr {
 			self.s(b"2>&1 ");
 		}
@@ -914,13 +912,13 @@ impl Text {
 			let body = d.text();
 			let body = body.strip_suffix(b"\n").unwrap_or(body);
 			let mut q = alloc::vec![b'\''];
-			for &c in body {
+			IntoIterator::into_iter(body).for_each(|&c| {
 				if c == b'\'' {
 					q.extend_from_slice(b"'\\''");
 				} else {
 					q.push(c);
 				}
-			}
+			});
 			q.push(b'\'');
 			self.s(&q);
 			return;
@@ -943,9 +941,13 @@ impl Text {
 
 /// The expression inside any `( … )` groups.
 fn ungroup(mut e: Cond<'_>) -> Cond<'_> {
-	while let Cond::Group(x) = e {
-		e = x.get();
-	}
+	omp_continuum::unfold(|| match e {
+		Cond::Group(x) => {
+			e = x.get();
+			None
+		},
+		_ => Some(()),
+	});
 	e
 }
 

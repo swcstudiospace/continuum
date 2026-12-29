@@ -374,13 +374,13 @@ impl<'a> Bp<'a> {
 
 	fn heredoc_bodies(&mut self, docs: &[Redir<'_>]) {
 		self.put(b"\n");
-		for r in docs {
+		IntoIterator::into_iter(docs).for_each(|r| {
 			if let RedirTarget::HereDoc(d) = r.target() {
 				self.put(d.text());
 				self.put(d.delim());
 			}
 			self.put(b"\n");
-		}
+		});
 		self.was_heredoc = true;
 	}
 
@@ -596,10 +596,10 @@ impl<'a> Bp<'a> {
 				self.skip_this_indent += 1;
 				let node = Node::Cmd { cmd: a.body(), fl: Fl::default() };
 				self.mcsi(Some(&node));
-				for w in a.args() {
+				IntoIterator::into_iter(a.args()).for_each(|w| {
 					self.put(b" ");
 					word_text(w, &mut self.out);
-				}
+				});
 			},
 		}
 		if !cmd.redirs().is_empty() || fl.stderr {
@@ -615,19 +615,19 @@ impl<'a> Bp<'a> {
 	fn for_like(&mut self, kw: &[u8], f: For<'a>) {
 		self.put(kw);
 		self.put(f.var());
-		for v in f.extra_vars() {
+		IntoIterator::into_iter(f.extra_vars()).for_each(|v| {
 			self.put(b" ");
 			self.put(v);
-		}
+		});
 		self.put(b" in ");
 		match f.words() {
 			Some(words) => {
-				for (i, w) in words.iter().enumerate() {
+				words.iter().enumerate().for_each(|(i, w)| {
 					if i > 0 {
 						self.put(b" ");
 					}
 					word_text(w, &mut self.out);
-				}
+				});
 			},
 			None => self.put(b"\"$@\""),
 		}
@@ -676,19 +676,19 @@ impl<'a> Bp<'a> {
 		self.put(b" in ");
 		if !c.arms().is_empty() {
 			self.indentation += INDENT_AMOUNT;
-			for (i, arm) in c.arms().iter().enumerate() {
+			c.arms().iter().enumerate().for_each(|(i, arm)| {
 				if !self.printing_comsub || i > 0 {
 					self.newline(b"");
 				}
 				if arm.patterns().first().is_some_and(|p| is_lit(p, b"esac")) {
 					self.put(b"(");
 				}
-				for (j, p) in arm.patterns().iter().enumerate() {
+				arm.patterns().iter().enumerate().for_each(|(j, p)| {
 					if j > 0 {
 						self.put(b" | ");
 					}
 					word_text(p, &mut self.out);
-				}
+				});
 				self.put(b")\n");
 				self.indentation += INDENT_AMOUNT;
 				let node = list_node(arm.body(), self.printing_comsub);
@@ -700,7 +700,7 @@ impl<'a> Bp<'a> {
 					CaseTerm::FallThrough => b";&",
 					CaseTerm::Continue => b";;&",
 				});
-			}
+			});
 			self.indentation -= INDENT_AMOUNT;
 		}
 		self.newline(b"esac");
@@ -774,10 +774,14 @@ impl<'a> Bp<'a> {
 	fn cond(&mut self, e: CondExpr<'_>) {
 		let mut e = e.get();
 		let mut invert = false;
-		while let Cond::Not(inner) = e {
-			invert = !invert;
-			e = inner.get();
-		}
+		omp_continuum::unfold(|| match e {
+			Cond::Not(inner) => {
+				invert = !invert;
+				e = inner.get();
+				None
+			},
+			_ => Some(()),
+		});
 		if invert {
 			self.put(b"! ");
 		}
@@ -819,20 +823,20 @@ impl<'a> Bp<'a> {
 
 	fn simple(&mut self, s: Simple<'a>, redirs: Seq<'a, Redir<'a>>, stderr: bool) {
 		let mut any = false;
-		for a in s.assigns() {
+		IntoIterator::into_iter(s.assigns()).for_each(|a| {
 			if any {
 				self.put(b" ");
 			}
 			any = true;
 			assign_text(a, &mut self.out);
-		}
-		for w in s.words() {
+		});
+		IntoIterator::into_iter(s.words()).for_each(|w| {
 			if any {
 				self.put(b" ");
 			}
 			any = true;
 			word_text(w, &mut self.out);
-		}
+		});
 		if !redirs.is_empty() || stderr {
 			if any {
 				self.put(b" ");
@@ -849,7 +853,7 @@ impl<'a> Bp<'a> {
 			all.push(R::StderrDup);
 		}
 		let n = all.len();
-		for (i, r) in all.into_iter().enumerate() {
+		all.into_iter().enumerate().for_each(|(i, r)| {
 			match r {
 				R::Real(r) if matches!(r.op(), RedirOp::HereDoc { .. }) => {
 					self.heredoc_header(r);
@@ -861,7 +865,7 @@ impl<'a> Bp<'a> {
 			if i + 1 < n {
 				self.put(b" ");
 			}
-		}
+		});
 		if !heredocs.is_empty() && self.printing_connection > 0 {
 			self.deferred = heredocs;
 		} else if !heredocs.is_empty() {
@@ -926,10 +930,10 @@ impl<'a> Bp<'a> {
 
 	/// zsh `f g h () …`: the names after the first.
 	fn extra_names(&mut self, f: FuncDef<'_>) {
-		for n in f.extra_names() {
+		IntoIterator::into_iter(f.extra_names()).for_each(|n| {
 			self.put(b" ");
 			self.put(n);
-		}
+		});
 	}
 
 	fn function_close(&mut self, redirs: Option<Seq<'a, Redir<'a>>>) {
@@ -1118,7 +1122,7 @@ pub fn assign_text(a: Assign<'_>, out: &mut Vec<u8>) {
 /// The text bash stores for `(…)` array elements.
 pub fn elems_text(elems: Seq<'_, ArrayElem<'_>>, out: &mut Vec<u8>) {
 	out.push(b'(');
-	for (i, e) in elems.iter().enumerate() {
+	elems.iter().enumerate().for_each(|(i, e)| {
 		if i > 0 {
 			out.push(b' ');
 		}
@@ -1128,14 +1132,14 @@ pub fn elems_text(elems: Seq<'_, ArrayElem<'_>>, out: &mut Vec<u8>) {
 			out.extend_from_slice(if e.append() { b"]+=" } else { b"]=" });
 		}
 		word_text(e.value(), out);
-	}
+	});
 	out.push(b')');
 }
 
 fn parts_ctx(parts: Seq<'_, WordPart<'_>>, out: &mut Vec<u8>, ctx: Ctx) {
-	for p in parts {
+	IntoIterator::into_iter(parts).for_each(|p| {
 		part_text(p, out, ctx);
-	}
+	});
 }
 
 fn part_text(p: WordPart<'_>, out: &mut Vec<u8>, ctx: Ctx) {
@@ -1219,7 +1223,10 @@ fn part_text(p: WordPart<'_>, out: &mut Vec<u8>, ctx: Ctx) {
 /// `Nularg` is dropped. Used by both printers and the JSON export.
 pub fn zsh_text(raw: &[u8], out: &mut Vec<u8>) {
 	let mut i = 0;
-	while i < raw.len() {
+	omp_continuum::unfold(|| {
+		if i >= raw.len() {
+			return Some(());
+		}
 		let c = raw[i];
 		i += 1;
 		if c == tok::META && i < raw.len() {
@@ -1232,7 +1239,8 @@ pub fn zsh_text(raw: &[u8], out: &mut Vec<u8>) {
 		} else {
 			out.push(c);
 		}
-	}
+		None
+	});
 }
 
 fn param_name_text(name: ParamName<'_>, out: &mut Vec<u8>) {
@@ -1366,16 +1374,16 @@ impl<'a> Compact<'a> {
 
 	/// Here-document bodies after the line.
 	fn flush_docs(&mut self) {
-		for d in core::mem::take(&mut self.docs) {
+		IntoIterator::into_iter(core::mem::take(&mut self.docs)).for_each(|d| {
 			self.put(b"\n");
 			self.put(d.text());
 			self.put(d.delim());
-		}
+		});
 	}
 
 	fn list(&mut self, list: List<'a>) {
 		let n = list.items().len();
-		for (i, item) in list.items().iter().enumerate() {
+		list.items().iter().enumerate().for_each(|(i, item)| {
 			self.and_or(item.and_or());
 			let last = i + 1 == n;
 			match item.sep() {
@@ -1386,7 +1394,7 @@ impl<'a> Compact<'a> {
 				_ if last => {},
 				_ => self.put(b"; "),
 			}
-		}
+		});
 	}
 
 	/// A body inside a one-line compound: `a; b; ` (a trailing `&` needs no
@@ -1406,10 +1414,10 @@ impl<'a> Compact<'a> {
 
 	fn and_or(&mut self, ao: AndOr<'a>) {
 		self.pipeline(ao.first());
-		for (op, p) in ao.rest() {
+		IntoIterator::into_iter(ao.rest()).for_each(|(op, p)| {
 			self.put(if op == AndOrOp::And { b" && " } else { b" || " });
 			self.pipeline(p);
-		}
+		});
 	}
 
 	fn pipeline(&mut self, p: Pipeline<'a>) {
@@ -1419,7 +1427,7 @@ impl<'a> Compact<'a> {
 		if p.bang() {
 			self.put(b"! ");
 		}
-		for (i, st) in p.stages().iter().enumerate() {
+		p.stages().iter().enumerate().for_each(|(i, st)| {
 			if i > 0 {
 				self.put(b" | ");
 			}
@@ -1427,34 +1435,34 @@ impl<'a> Compact<'a> {
 			if st.pipe_stderr() {
 				self.put(b" 2>&1");
 			}
-		}
+		});
 	}
 
 	fn command(&mut self, cmd: Command<'a>) {
 		match cmd.kind() {
 			CommandKind::Simple(s) => {
 				let mut any = false;
-				for a in s.assigns() {
+				IntoIterator::into_iter(s.assigns()).for_each(|a| {
 					if any {
 						self.put(b" ");
 					}
 					any = true;
 					assign_text(a, &mut self.out);
-				}
-				for w in s.words() {
+				});
+				IntoIterator::into_iter(s.words()).for_each(|w| {
 					if any {
 						self.put(b" ");
 					}
 					any = true;
 					word_text(w, &mut self.out);
-				}
-				for r in cmd.redirs() {
+				});
+				IntoIterator::into_iter(cmd.redirs()).for_each(|r| {
 					if any {
 						self.put(b" ");
 					}
 					any = true;
 					self.redir(r);
-				}
+				});
 				return;
 			},
 			CommandKind::Brace(body) => {
@@ -1468,12 +1476,12 @@ impl<'a> Compact<'a> {
 				self.put(b" )");
 			},
 			CommandKind::If(i) => {
-				for (n, arm) in i.arms().enumerate() {
+				IntoIterator::into_iter(i.arms().enumerate()).for_each(|(n, arm)| {
 					self.put(if n == 0 { b"if " } else { b"elif " });
 					self.list(arm.cond);
 					self.put(b"; then ");
 					self.body(arm.body);
-				}
+				});
 				if let Some(e) = i.else_body() {
 					self.put(b"else ");
 					self.body(e);
@@ -1495,16 +1503,16 @@ impl<'a> Compact<'a> {
 				};
 				self.put(kw);
 				self.put(f.var());
-				for v in f.extra_vars() {
+				IntoIterator::into_iter(f.extra_vars()).for_each(|v| {
 					self.put(b" ");
 					self.put(v);
-				}
+				});
 				if let Some(words) = f.words() {
 					self.put(b" in");
-					for w in words {
+					IntoIterator::into_iter(words).for_each(|w| {
 						self.put(b" ");
 						word_text(w, &mut self.out);
-					}
+					});
 				}
 				self.put(b"; do ");
 				self.body(f.body());
@@ -1525,14 +1533,14 @@ impl<'a> Compact<'a> {
 				self.put(b"case ");
 				word_text(c.word(), &mut self.out);
 				self.put(b" in ");
-				for arm in c.arms() {
+				IntoIterator::into_iter(c.arms()).for_each(|arm| {
 					self.put(b"(");
-					for (j, p) in arm.patterns().iter().enumerate() {
+					arm.patterns().iter().enumerate().for_each(|(j, p)| {
 						if j > 0 {
 							self.put(b" | ");
 						}
 						word_text(p, &mut self.out);
-					}
+					});
 					self.put(b") ");
 					if !arm.body().items().is_empty() {
 						self.list(arm.body());
@@ -1543,7 +1551,7 @@ impl<'a> Compact<'a> {
 						CaseTerm::FallThrough => b";& ",
 						CaseTerm::Continue => b";;& ",
 					});
-				}
+				});
 				self.put(b"esac");
 			},
 			CommandKind::Arith(a) => {
@@ -1563,10 +1571,10 @@ impl<'a> Compact<'a> {
 					self.put(b"function ");
 				}
 				self.put(f.name());
-				for n in f.extra_names() {
+				IntoIterator::into_iter(f.extra_names()).for_each(|n| {
 					self.put(b" ");
 					self.put(n);
-				}
+				});
 				self.put(b" () ");
 				self.command(f.body());
 			},
@@ -1595,16 +1603,16 @@ impl<'a> Compact<'a> {
 			CommandKind::AnonFunc(a) => {
 				self.put(b"() ");
 				self.command(a.body());
-				for w in a.args() {
+				IntoIterator::into_iter(a.args()).for_each(|w| {
 					self.put(b" ");
 					word_text(w, &mut self.out);
-				}
+				});
 			},
 		}
-		for r in cmd.redirs() {
+		IntoIterator::into_iter(cmd.redirs()).for_each(|r| {
 			self.put(b" ");
 			self.redir(r);
-		}
+		});
 	}
 
 	fn redir(&mut self, r: Redir<'a>) {

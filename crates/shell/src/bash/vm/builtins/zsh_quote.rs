@@ -109,7 +109,10 @@ fn wcs_nicechar(c: u32, src: &[u8], quotable: bool, print_eight: bool, out: &mut
 pub fn niceformat(s: &[u8], quote: bool, cs: Charset) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let (n, c) = next_char(s, i, cs);
 		match c {
 			None => nicechar_sel(s[i], quote, cs.print_eight, &mut out),
@@ -118,23 +121,30 @@ pub fn niceformat(s: &[u8], quote: bool, cs: Charset) -> Vec<u8> {
 			Some(c) => wcs_nicechar(c, span(s, i, i + n), quote, cs.print_eight, &mut out),
 		}
 		i += if c.is_none() { 1 } else { n };
-	}
+		None
+	});
 	out
 }
 
 /// zsh `is_mb_niceformat`: whether [`niceformat`] changes `s`.
 pub fn needs_niceformat(s: &[u8], cs: Charset) -> bool {
 	let mut i = 0;
-	while i < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let (n, c) = next_char(s, i, cs);
 		let nice = match c {
 			None => !zisprint(s[i]) && (s[i] & 0x80 == 0 || !cs.print_eight),
 			Some(c) => !wc_isprint(c) && (c < 0x80 || !cs.print_eight),
 		};
 		if nice {
-			return true;
+			return Some(std::ops::ControlFlow::Break(true));
 		}
 		i += if c.is_none() { 1 } else { n };
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -163,17 +173,17 @@ pub fn quotedzputs(s: &[u8], rcquotes: bool, cs: Charset) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len() + 4);
 	if rcquotes {
 		out.push(b'\'');
-		for &c in s {
+		IntoIterator::into_iter(s).for_each(|&c| {
 			if c == b'\'' {
 				out.push(b'\'');
 			}
 			out.push(c);
-		}
+		});
 		out.push(b'\'');
 		return out;
 	}
 	let mut inquote = false;
-	for &c in s {
+	IntoIterator::into_iter(s).for_each(|&c| {
 		if c == b'\'' {
 			if inquote {
 				out.push(b'\'');
@@ -187,7 +197,7 @@ pub fn quotedzputs(s: &[u8], rcquotes: bool, cs: Charset) -> Vec<u8> {
 			}
 			out.push(c);
 		}
-	}
+	});
 	if inquote {
 		out.push(b'\'');
 	}
@@ -196,30 +206,28 @@ pub fn quotedzputs(s: &[u8], rcquotes: bool, cs: Charset) -> Vec<u8> {
 
 /// zsh `addunprintable`: bytes `u` as `$'…'` escapes.
 fn addunprintable(u: &[u8], next: Option<u8>, out: &mut Vec<u8>) {
-	for (k, &c) in u.iter().enumerate() {
-		match c {
-			0 => {
-				out.extend_from_slice(b"\\0");
-				let after = u.get(k + 1).copied().or(next);
-				if after.is_some_and(|a| (b'0'..=b'7').contains(&a)) {
-					out.extend_from_slice(b"00");
-				}
-			},
-			0x07 => out.extend_from_slice(b"\\a"),
-			0x08 => out.extend_from_slice(b"\\b"),
-			0x0c => out.extend_from_slice(b"\\f"),
-			b'\n' => out.extend_from_slice(b"\\n"),
-			b'\r' => out.extend_from_slice(b"\\r"),
-			b'\t' => out.extend_from_slice(b"\\t"),
-			0x0b => out.extend_from_slice(b"\\v"),
-			_ => {
-				out.push(b'\\');
-				out.push(b'0' + ((c >> 6) & 7));
-				out.push(b'0' + ((c >> 3) & 7));
-				out.push(b'0' + (c & 7));
-			},
-		}
-	}
+	u.iter().enumerate().for_each(|(k, &c)| match c {
+		0 => {
+			out.extend_from_slice(b"\\0");
+			let after = u.get(k + 1).copied().or(next);
+			if after.is_some_and(|a| (b'0'..=b'7').contains(&a)) {
+				out.extend_from_slice(b"00");
+			}
+		},
+		0x07 => out.extend_from_slice(b"\\a"),
+		0x08 => out.extend_from_slice(b"\\b"),
+		0x0c => out.extend_from_slice(b"\\f"),
+		b'\n' => out.extend_from_slice(b"\\n"),
+		b'\r' => out.extend_from_slice(b"\\r"),
+		b'\t' => out.extend_from_slice(b"\\t"),
+		0x0b => out.extend_from_slice(b"\\v"),
+		_ => {
+			out.push(b'\\');
+			out.push(b'0' + ((c >> 6) & 7));
+			out.push(b'0' + ((c >> 3) & 7));
+			out.push(b'0' + (c & 7));
+		},
+	});
 }
 
 /// Options [`quotestring_backslash`] reads.
@@ -243,7 +251,10 @@ pub fn quotestring_backslash(s: &[u8], shownull: bool, o: QuoteOpts) -> Vec<u8> 
 		out.extend_from_slice(b"''");
 	}
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		let dobackslash = ispecial(c)
 			&& ((c != b'=' && c != b'~')
@@ -253,7 +264,7 @@ pub fn quotestring_backslash(s: &[u8], shownull: bool, o: QuoteOpts) -> Vec<u8> 
 		if dobackslash && c == b'\n' {
 			out.extend_from_slice(b"$'\\n'");
 			i += 1;
-			continue;
+			return None;
 		}
 		let (n, wc) = next_char(s, i, o.cs);
 		let n = if wc.is_none() { 1 } else { n };
@@ -272,7 +283,8 @@ pub fn quotestring_backslash(s: &[u8], shownull: bool, o: QuoteOpts) -> Vec<u8> 
 			out.push(b'\'');
 		}
 		i += n;
-	}
+		None
+	});
 	out
 }
 

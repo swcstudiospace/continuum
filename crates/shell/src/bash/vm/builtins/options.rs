@@ -79,7 +79,7 @@ fn list_options(ctx: &mut Ctx<'_, '_>, set: bool) -> R {
 	let mode = ctx.vp.mode;
 	let ksh = ctx.zsh_option(ZshOpt::Kshoptionprint)?;
 	let mut out = Vec::new();
-	for opt in ZshOpt::iter() {
+	ZshOpt::iter().try_for_each(|opt| -> Result<(), Need> {
 		let on = ctx.zsh_option(opt)?;
 		let def = opt.default_in(mode);
 		let name: &'static str = opt.into();
@@ -97,7 +97,8 @@ fn list_options(ctx: &mut Ctx<'_, '_>, set: bool) -> R {
 			out.extend_from_slice(name.as_bytes());
 			out.push(b'\n');
 		}
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(0)
 }
@@ -111,19 +112,27 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 	let mut status = 0;
 	let mut i = 0;
 	let mut matching = false;
-	'opts: while let Some(arg) = args.get(i) {
+	// `Break(None)` ends the option words, `Break(Some(_))` fails the builtin.
+	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		let Some(arg) = args.get(i) else {
+			return Ok(std::ops::ControlFlow::Break(None));
+		};
 		let Some(&sign @ (b'-' | b'+')) = arg.first() else {
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		};
 		let action = (sign == b'-') != unset;
 		let arg: &[u8] = if arg.len() == 1 { b"--" } else { arg };
 		let mut k = 1;
-		while k < arg.len() {
+		// `Continue` moves to the next word, `Break` ends the option words.
+		let word = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+			if k >= arg.len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+			}
 			let c = arg[k];
 			match c {
 				b'-' => {
 					i += 1;
-					break 'opts;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
 				},
 				b'o' => {
 					let name = if k + 1 < arg.len() {
@@ -132,7 +141,9 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 						i += 1;
 						let Some(next) = args.get(i) else {
 							ctx.err(Diag::Usage { msg: "string expected after -o".into() });
-							return done(1);
+							return done(1).map(|outcome| {
+								std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(outcome)))
+							});
 						};
 						next.clone()
 					};
@@ -148,7 +159,7 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 							}
 						},
 					}
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				},
 				b'm' => matching = true,
 				_ => match ZshOpt::letter(c, mode) {
@@ -165,27 +176,38 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 				},
 			}
 			k += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(done) = word {
+			return Ok(std::ops::ControlFlow::Break(done));
 		}
 		i += 1;
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let Some(outcome) = stopped {
+		return Ok(outcome);
 	}
 	if matching {
 		ctx.diag(Diag::Unsupported { what: "setopt -m before zsh patterns are wired".into() });
 		return done(1);
 	}
-	for name in tail(args, i.min(args.len())) {
-		match ZshOpt::lookup(name) {
-			None => {
-				ctx.err(Diag::NoSuchOption { name: name.clone() });
-				status = 1;
-			},
-			Some((opt, inv)) => {
-				if !dosetopt(ctx, opt, unset == inv)? {
-					ctx.usage(format!("can't change option: {name}"));
+	tail(args, i.min(args.len()))
+		.iter()
+		.try_for_each(|name| -> Result<(), Need> {
+			match ZshOpt::lookup(name) {
+				None => {
+					ctx.err(Diag::NoSuchOption { name: name.clone() });
 					status = 1;
-				}
-			},
-		}
-	}
+				},
+				Some((opt, inv)) => {
+					if !dosetopt(ctx, opt, unset == inv)? {
+						ctx.usage(format!("can't change option: {name}"));
+						status = 1;
+					}
+				},
+			}
+			Ok(())
+		})?;
 	done(status)
 }
 
@@ -198,25 +220,35 @@ pub fn setopt(ctx: &mut Ctx<'_, '_>, args: &[BString], unset: bool) -> R {
 pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut local, mut reset, mut list) = (false, false, false);
 	let mut i = 0;
-	while let Some(arg) = args.get(i) {
-		if arg.first() != Some(&b'-') || arg.len() == 1 {
-			break;
-		}
-		i += 1;
-		if arg.as_slice() == b"--" {
-			break;
-		}
-		for &ch in tail(arg, 1) {
-			match ch {
-				b'L' => local = true,
-				b'R' => reset = true,
-				b'l' => list = true,
-				_ => {
-					ctx.usage(format!("bad option: -{}", char::from(ch)));
-					return done(1);
-				},
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(arg) => {
+			if arg.first() != Some(&b'-') || arg.len() == 1 {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
+			i += 1;
+			if arg.as_slice() == b"--" {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(tail(arg, 1))
+				.try_for_each(|&ch| {
+					match ch {
+						b'L' => local = true,
+						b'R' => reset = true,
+						b'l' => list = true,
+						_ => {
+							ctx.usage(format!("bad option: -{}", char::from(ch)));
+							return std::ops::ControlFlow::Break(done(1));
+						},
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let cur = ctx.vp.mode;
 	let Some(name) = args.get(i) else {
@@ -236,9 +268,14 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				let now = ctx.zsh_options()?;
 				let mut new = mode::emulated_options(&now, target, reset);
 				if local {
-					for opt in [ZshOpt::Localoptions, ZshOpt::Localtraps, ZshOpt::Localpatterns] {
+					IntoIterator::into_iter([
+						ZshOpt::Localoptions,
+						ZshOpt::Localtraps,
+						ZshOpt::Localpatterns,
+					])
+					.for_each(|opt| {
 						new.set(opt, true);
-					}
+					});
 				}
 				list_emulation(ctx, &new, reset);
 			}
@@ -246,9 +283,9 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		}
 		ctx.emulate(target, reset)?;
 		if local && target.dialect() == Dialect::Zsh {
-			for opt in [ZshOpt::Localoptions, ZshOpt::Localtraps, ZshOpt::Localpatterns] {
-				ctx.set_zsh_option(opt, true)?;
-			}
+			[ZshOpt::Localoptions, ZshOpt::Localtraps, ZshOpt::Localpatterns]
+				.into_iter()
+				.try_for_each(|opt| ctx.set_zsh_option(opt, true))?;
 		}
 		return done(0);
 	}
@@ -264,65 +301,77 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut cmd: Option<BString> = None;
 	let mut pos = 0;
 	let mut command = false;
-	'opts: while let Some(arg) = rest.get(pos) {
-		let Some(&sign @ (b'-' | b'+')) = arg.first() else {
-			break;
-		};
-		let value = sign == b'-';
-		if arg.len() == 1 || arg.as_slice() == b"--" {
-			pos += 1;
-			break;
-		}
-		let mut at = 1;
-		while at < arg.len() {
-			let ch = arg[at];
-			match ch {
-				b'c' => command = true,
-				b'o' => {
-					let name = if at + 1 < arg.len() {
-						BString::from(tail(arg, at + 1))
-					} else {
-						pos += 1;
-						let Some(next_arg) = rest.get(pos) else {
-							ctx.usage("string expected after -o");
-							return done(1);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(pos) {
+		Some(arg) => {
+			let Some(&sign @ (b'-' | b'+')) = arg.first() else {
+				return Some(std::ops::ControlFlow::Continue(()));
+			};
+			let value = sign == b'-';
+			if arg.len() == 1 || arg.as_slice() == b"--" {
+				pos += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let mut at = 1;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if at >= arg.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				let ch = arg[at];
+				match ch {
+					b'c' => command = true,
+					b'o' => {
+						let name = if at + 1 < arg.len() {
+							BString::from(tail(arg, at + 1))
+						} else {
+							pos += 1;
+							let Some(next_arg) = rest.get(pos) else {
+								ctx.usage("string expected after -o");
+								return Some(std::ops::ControlFlow::Break(done(1)));
+							};
+							next_arg.clone()
 						};
-						next_arg.clone()
-					};
-					if target.dialect() == Dialect::Bash {
-						let Some(opt) = OptId::from_name(&name).filter(|o| o.kind() == OptKind::Set)
-						else {
-							ctx.err(Diag::NoSuchOption { name });
-							return done(1);
-						};
-						bash_opts.push((opt, value));
-					} else {
-						let Some((opt, inv)) = ZshOpt::lookup(&name) else {
-							ctx.err(Diag::NoSuchOption { name });
-							return done(1);
+						if target.dialect() == Dialect::Bash {
+							let Some(opt) = OptId::from_name(&name).filter(|o| o.kind() == OptKind::Set)
+							else {
+								ctx.err(Diag::NoSuchOption { name });
+								return Some(std::ops::ControlFlow::Break(done(1)));
+							};
+							bash_opts.push((opt, value));
+						} else {
+							let Some((opt, inv)) = ZshOpt::lookup(&name) else {
+								ctx.err(Diag::NoSuchOption { name });
+								return Some(std::ops::ControlFlow::Break(done(1)));
+							};
+							note(&mut on, &mut off, opt, value != inv);
+						}
+						return Some(std::ops::ControlFlow::Continue(()));
+					},
+					_ if target.dialect() == Dialect::Zsh => {
+						let Some((opt, inv)) = ZshOpt::letter(ch, target) else {
+							ctx.usage(format!("bad option: -{}", char::from(ch)));
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						};
 						note(&mut on, &mut off, opt, value != inv);
-					}
-					break;
-				},
-				_ if target.dialect() == Dialect::Zsh => {
-					let Some((opt, inv)) = ZshOpt::letter(ch, target) else {
+					},
+					_ => {
 						ctx.usage(format!("bad option: -{}", char::from(ch)));
-						return done(1);
-					};
-					note(&mut on, &mut off, opt, value != inv);
-				},
-				_ => {
-					ctx.usage(format!("bad option: -{}", char::from(ch)));
-					return done(1);
-				},
+						return Some(std::ops::ControlFlow::Break(done(1)));
+					},
+				}
+				at += 1;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
-			at += 1;
-		}
-		pos += 1;
-		if command {
-			break 'opts;
-		}
+			pos += 1;
+			if command {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	if command {
 		let Some(text) = rest.get(pos) else {
@@ -340,9 +389,9 @@ pub fn emulate(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		ctx.emulate(target, reset)?;
 		apply_listed(ctx, &on, &off, &bash_opts)?;
 		if local && target.dialect() == Dialect::Zsh {
-			for opt in [ZshOpt::Localoptions, ZshOpt::Localtraps, ZshOpt::Localpatterns] {
-				ctx.set_zsh_option(opt, true)?;
-			}
+			[ZshOpt::Localoptions, ZshOpt::Localtraps, ZshOpt::Localpatterns]
+				.into_iter()
+				.try_for_each(|opt| ctx.set_zsh_option(opt, true))?;
 		}
 		return done(0);
 	};
@@ -381,15 +430,17 @@ fn apply_listed(
 	off: &[ZshOpt],
 	bash: &[(OptId, bool)],
 ) -> Result<(), Need> {
-	for &opt in on {
+	IntoIterator::into_iter(on).try_for_each(|&opt| -> Result<(), Need> {
 		ctx.set_zsh_option(opt, true)?;
-	}
-	for &opt in off {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(off).try_for_each(|&opt| -> Result<(), Need> {
 		ctx.set_zsh_option(opt, false)?;
-	}
-	for &(opt, value) in bash {
+		Ok(())
+	})?;
+	IntoIterator::into_iter(bash).for_each(|&(opt, value)| {
 		ctx.set_option(opt, value);
-	}
+	});
 	Ok(())
 }
 
@@ -398,7 +449,7 @@ fn apply_listed(
 /// `list_emulate_options`).
 fn list_emulation(ctx: &mut Ctx<'_, '_>, opts: &ZshOpts, full: bool) {
 	let mut out = Vec::new();
-	for opt in ZshOpt::iter() {
+	IntoIterator::into_iter(ZshOpt::iter()).for_each(|opt| {
 		if (full && !opt.special()) || opt.emulation_relevant() {
 			if !opts.get(opt) {
 				out.extend_from_slice(b"no");
@@ -406,7 +457,7 @@ fn list_emulation(ctx: &mut Ctx<'_, '_>, opts: &ZshOpts, full: bool) {
 			out.extend_from_slice(<&'static str>::from(opt).as_bytes());
 			out.push(b'\n');
 		}
-	}
+	});
 	ctx.out(&out);
 }
 

@@ -452,9 +452,9 @@ impl LatestImage {
 
 impl Latest {
 	fn publish(&mut self, store: &mut MemStore) {
-		for merge in self.merges.drain(..) {
+		self.merges.drain(..).for_each(|merge| {
 			merge.apply(store);
-		}
+		});
 		self.image.store = Arc::new(store.clone());
 	}
 }
@@ -476,9 +476,9 @@ impl Merge {
 	/// ended after the fork, and keeps that command's value.
 	fn apply(&self, store: &mut MemStore) {
 		let mut path_set = false;
-		for (key, record) in self.changes.changes() {
+		IntoIterator::into_iter(self.changes.changes()).for_each(|(key, record)| {
 			if store.record(key) != self.reference.record(key) {
-				continue;
+				return;
 			}
 			match record {
 				// The record came from a store under this key, so it fits.
@@ -486,11 +486,11 @@ impl Merge {
 				None => store.del_out_of_band(key),
 			}
 			path_set |= matches!(key, Key::Var(name) if resets_hash(name));
-		}
-		for (unit, blob) in &self.units {
+		});
+		IntoIterator::into_iter(&self.units).for_each(|(unit, blob)| {
 			// A memory store's blob writes cannot fail.
 			drop(store.put_blob(BlobSlot::Unit(*unit), blob));
-		}
+		});
 		if path_set {
 			flush_hash(store);
 		}
@@ -552,9 +552,9 @@ fn flush_hash(store: &mut MemStore) {
 	let mut hashed = Vec::new();
 	// A memory store's scans cannot fail.
 	drop(store.scan(Table::CmdHash, &mut |key, _| hashed.push(key.to_buf())));
-	for key in hashed {
+	IntoIterator::into_iter(hashed).for_each(|key| {
 		store.del_out_of_band(key.as_key());
-	}
+	});
 	store.del_out_of_band(Key::Misc(MiscKey::ZshPathChecked));
 }
 
@@ -937,9 +937,9 @@ impl UnitControl {
 
 	pub fn cancel(&self, token: JobToken) -> bool {
 		let mut sent = false;
-		for target in self.units.cancel(token) {
+		IntoIterator::into_iter(self.units.cancel(token)).for_each(|target| {
 			sent |= self.send(UnitRequest::Cancel(target));
-		}
+		});
 		sent
 	}
 
@@ -975,9 +975,9 @@ impl UnitControl {
 	}
 
 	pub(crate) fn discard_group(&self, run: RunId) {
-		for token in self.units.discard(run) {
+		IntoIterator::into_iter(self.units.discard(run)).for_each(|token| {
 			self.send(UnitRequest::Cancel(token));
-		}
+		});
 	}
 }
 
@@ -1032,24 +1032,26 @@ impl Driver {
 	/// Run jobs until the session is closed; step background work between
 	/// them.
 	async fn serve(mut self) {
-		loop {
+		omp_continuum::drive(&mut self, |this| async move {
 			// Adopted fork changes land before any request that follows them.
-			self.image.publish_adopted(&mut self.store);
-			self.service_units();
-			match self
+			this.image.publish_adopted(&mut this.store);
+			this.service_units();
+			match this
 				.pending
 				.pop_front()
-				.map_or_else(|| self.jobs.try_recv(), Ok)
+				.map_or_else(|| this.jobs.try_recv(), Ok)
 			{
-				Ok(Request::Unit(unit)) => self.unit_request(unit),
-				Ok(Request::Run(job)) => self.run(*job).await,
+				Ok(Request::Unit(unit)) => this.unit_request(unit),
+				Ok(Request::Run(job)) => this.run(*job).await,
 				Ok(Request::LiveJobs(reply)) => {
-					let _ = reply.send(self.shell.live_external_jobs(&mut self.store));
+					let _ = reply.send(this.shell.live_external_jobs(&mut this.store));
 				},
-				Err(flume::TryRecvError::Disconnected) => break,
-				Err(flume::TryRecvError::Empty) => self.idle_turn().await,
+				Err(flume::TryRecvError::Disconnected) => return std::ops::ControlFlow::Break(()),
+				Err(flume::TryRecvError::Empty) => this.idle_turn().await,
 			}
-		}
+			std::ops::ControlFlow::Continue(this)
+		})
+		.await;
 	}
 
 	fn unit_request(&mut self, request: UnitRequest) {
@@ -1085,9 +1087,9 @@ impl Driver {
 	}
 
 	fn discard_units(&mut self, run: RunId) {
-		for token in self.host.units.discard(run) {
+		IntoIterator::into_iter(self.host.units.discard(run)).for_each(|token| {
 			self.unit_request(UnitRequest::Cancel(token));
-		}
+		});
 	}
 
 	/// One step of background work while no command runs, or a suspension
@@ -1166,45 +1168,54 @@ impl Driver {
 			.install([stdio.stdin, stdio.stdout, stdio.stderr], text_capture);
 		self.shell.reset_root_stdio(&mut self.host);
 		self.children.set_active(true);
-		let mut applied = 0;
-		let status = loop {
-			while let Ok(request) = self.jobs.try_recv() {
-				match request {
-					Request::Unit(unit) => self.unit_request(unit),
-					other => self.pending.push_back(other),
-				}
-			}
-			self.service_units();
-			let wanted = cancel.get();
-			if wanted > applied {
-				applied = wanted;
-				let sig = if wanted >= CancelLevel::KILL {
-					Signal::Kill
-				} else {
-					Signal::Term
-				};
-				for token in self.host.units.live_in(origin) {
-					if sig == Signal::Kill {
-						self.shell.signal_unit(token, sig);
+		let level = &cancel;
+		let (status, applied) =
+			omp_continuum::drive((&mut *self, 0), |(this, mut applied)| async move {
+				omp_continuum::unfold(|| match this.jobs.try_recv() {
+					Ok(request) => {
+						match request {
+							Request::Unit(unit) => this.unit_request(unit),
+							other => this.pending.push_back(other),
+						}
+						None
+					},
+					_ => Some(()),
+				});
+				this.service_units();
+				let wanted = level.get();
+				if wanted > applied {
+					applied = wanted;
+					let sig = if wanted >= CancelLevel::KILL {
+						Signal::Kill
 					} else {
-						self.unit_request(UnitRequest::Cancel(token));
-					}
+						Signal::Term
+					};
+					IntoIterator::into_iter(this.host.units.live_in(origin)).for_each(|token| {
+						if sig == Signal::Kill {
+							this.shell.signal_unit(token, sig);
+						} else {
+							this.unit_request(UnitRequest::Cancel(token));
+						}
+					});
+					this.shell.control().cancel(sig);
 				}
-				self.shell.control().cancel(sig);
-			}
-			self.poll_tools();
-			match self.step(Budget::default()) {
-				Step::Done { run: done, status } if done == run => break status,
-				Step::Done { run, status } => self.on_done(run, status),
-				Step::Call { id, call } => self.on_call(id, call),
-				Step::Yield => tokio::task::yield_now().await,
-				Step::Blocked | Step::Paused => self.wait().await,
-				Step::SuspendReady => {},
-				// Unreachable while the run is queued (its `Done` is reported
-				// before `Idle`); end the run rather than spin.
-				Step::Idle => break 1,
-			}
-		};
+				this.poll_tools();
+				match this.step(Budget::default()) {
+					Step::Done { run: done, status } if done == run => {
+						return std::ops::ControlFlow::Break((status, applied));
+					},
+					Step::Done { run, status } => this.on_done(run, status),
+					Step::Call { id, call } => this.on_call(id, call),
+					Step::Yield => tokio::task::yield_now().await,
+					Step::Blocked | Step::Paused => this.wait().await,
+					Step::SuspendReady => {},
+					// Unreachable while the run is queued (its `Done` is reported
+					// before `Idle`); end the run rather than spin.
+					Step::Idle => return std::ops::ControlFlow::Break((1, applied)),
+				}
+				std::ops::ControlFlow::Continue((this, applied))
+			})
+			.await;
 		if applied > 0 {
 			// A cancel that raced the run's natural end is still pending:
 			// apply it now (it ends the background jobs this run started
@@ -1221,16 +1232,21 @@ impl Driver {
 		// A job that ended awaiting its output's flush to the run is reaped
 		// now, not published as a job this run left running: a step without
 		// budget runs nothing, but reaps. The first may only ask for the flush.
-		for _ in 0..2 {
-			match self.step(Budget { max_ops: 0, max_ns: u64::MAX }) {
-				Step::Done { run, status } => self.on_done(run, status),
-				Step::Call { id, call } => self.on_call(id, call),
+		omp_continuum::drive((&mut *self, 0), |(this, asked)| async move {
+			if asked == 2 {
+				return std::ops::ControlFlow::Break(());
+			}
+			match this.step(Budget { max_ops: 0, max_ns: u64::MAX }) {
+				Step::Done { run, status } => this.on_done(run, status),
+				Step::Call { id, call } => this.on_call(id, call),
 				_ => {},
 			}
-			if !self.host.flush_ended_units().await {
-				break;
+			if !this.host.flush_ended_units().await {
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue((this, asked + 1))
+		})
+		.await;
 		let cancelled = applied > 0 || cancel.get() > 0;
 		let units = if cancelled {
 			self.discard_units(origin);
@@ -1268,29 +1284,34 @@ impl Driver {
 	/// caller's next look at the session (`live_external_jobs`) sees what the
 	/// command left running. Bounded: a busy background loop never waits.
 	async fn settle(&mut self) {
-		for _ in 0..SETTLE_STEPS {
-			self.poll_tools();
-			match self.step(Budget::default()) {
-				Step::Done { run, status } => self.on_done(run, status),
-				Step::Call { id, call } => self.on_call(id, call),
+		omp_continuum::drive((self, 0..SETTLE_STEPS), |(this, mut steps)| async move {
+			if steps.next().is_none() {
+				return std::ops::ControlFlow::Break(());
+			}
+			this.poll_tools();
+			match this.step(Budget::default()) {
+				Step::Done { run, status } => this.on_done(run, status),
+				Step::Call { id, call } => this.on_call(id, call),
 				Step::Yield => tokio::task::yield_now().await,
 				Step::SuspendReady => {},
-				Step::Blocked | Step::Paused | Step::Idle => break,
+				Step::Blocked | Step::Paused | Step::Idle => return std::ops::ControlFlow::Break(()),
 			}
-		}
+			std::ops::ControlFlow::Continue((this, steps))
+		})
+		.await;
 	}
 
 	/// Put back the variables a run's env overlay replaced, newest first so
 	/// a name given twice ends at its original value.
 	fn restore_overlay(&mut self, saved: Vec<(BString, Option<Record>)>) {
-		for (name, record) in saved.into_iter().rev() {
+		saved.into_iter().rev().for_each(|(name, record)| {
 			let key = Key::Var(name.as_bstr());
 			match record {
 				// A variable record always fits a variable key.
 				Some(record) => drop(self.store.put_out_of_band(key, record)),
 				None => self.store.del_out_of_band(key),
 			}
-		}
+		});
 	}
 
 	/// A script other than the current command finished: a subshell of a

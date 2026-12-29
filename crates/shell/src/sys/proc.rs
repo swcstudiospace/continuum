@@ -106,11 +106,12 @@ pub fn kill_group(pgid: i32, sig: Signal) -> io::Result<Vec<ProcInfo>> {
 fn signal_all(mut procs: Vec<ProcInfo>, sig: Signal) -> io::Result<Vec<ProcInfo>> {
 	procs.retain(|p| p.state != ProcState::Zombie);
 	let mut sent = Vec::with_capacity(procs.len());
-	for p in procs {
+	IntoIterator::into_iter(procs).try_for_each(|p| -> io::Result<()> {
 		if signal_pinned(&p, sig)? {
 			sent.push(p);
 		}
-	}
+		Ok(())
+	})?;
 	Ok(sent)
 }
 
@@ -142,7 +143,7 @@ pub fn family(table: &[ProcInfo], roots: &[ProcInfo]) -> Vec<ProcInfo> {
 	let mut by_parent: HashMap<i32, Vec<usize>> = HashMap::new();
 	let mut by_group: HashMap<i32, Vec<usize>> = HashMap::new();
 	let mut by_session: HashMap<i32, Vec<usize>> = HashMap::new();
-	for (i, p) in table.iter().enumerate() {
+	table.iter().enumerate().for_each(|(i, p)| {
 		by_parent.entry(p.ppid).or_default().push(i);
 		if p.pgid != my_pgid {
 			by_group.entry(p.pgid).or_default().push(i);
@@ -150,28 +151,32 @@ pub fn family(table: &[ProcInfo], roots: &[ProcInfo]) -> Vec<ProcInfo> {
 		if p.sid != my_sid {
 			by_session.entry(p.sid).or_default().push(i);
 		}
-	}
+	});
 	let mut taken = vec![false; table.len()];
 	let mut queue = Vec::new();
-	for (i, p) in table.iter().enumerate() {
+	table.iter().enumerate().for_each(|(i, p)| {
 		if p.pid != me && roots.iter().any(|r| r.pid == p.pid && r.start == p.start) {
 			taken[i] = true;
 			queue.push(i);
 		}
-	}
-	while let Some(i) = queue.pop() {
-		let leader = &table[i];
-		let linked = [&by_parent, &by_group, &by_session]
-			.into_iter()
-			.filter_map(|index| index.get(&leader.pid))
-			.flatten();
-		for &j in linked {
-			if !taken[j] && table[j].pid != me && table[j].start >= leader.start {
-				taken[j] = true;
-				queue.push(j);
-			}
-		}
-	}
+	});
+	omp_continuum::unfold(|| match queue.pop() {
+		Some(i) => {
+			let leader = &table[i];
+			let linked = [&by_parent, &by_group, &by_session]
+				.into_iter()
+				.filter_map(|index| index.get(&leader.pid))
+				.flatten();
+			IntoIterator::into_iter(linked).for_each(|&j| {
+				if !taken[j] && table[j].pid != me && table[j].start >= leader.start {
+					taken[j] = true;
+					queue.push(j);
+				}
+			});
+			None
+		},
+		_ => Some(()),
+	});
 	table
 		.iter()
 		.zip(taken)
@@ -189,14 +194,17 @@ pub fn family(table: &[ProcInfo], roots: &[ProcInfo]) -> Vec<ProcInfo> {
 /// does not spare the rest.
 pub fn signal_each<'a>(procs: impl IntoIterator<Item = &'a ProcInfo>, sig: i32) -> usize {
 	let mut sent = 0;
-	for p in procs.into_iter().filter(|p| p.state != ProcState::Zombie) {
-		if matches!(sys::signal_pinned(p, sig), Ok(true)) {
-			sent += 1;
-			if p.state == ProcState::Stopped {
-				let _ = sys::signal_pinned(p, libc::SIGCONT);
+	procs
+		.into_iter()
+		.filter(|p| p.state != ProcState::Zombie)
+		.for_each(|p| {
+			if matches!(sys::signal_pinned(p, sig), Ok(true)) {
+				sent += 1;
+				if p.state == ProcState::Stopped {
+					let _ = sys::signal_pinned(p, libc::SIGCONT);
+				}
 			}
-		}
-	}
+		});
 	sent
 }
 
@@ -261,20 +269,20 @@ mod sys {
 
 	pub fn list() -> io::Result<Vec<ProcInfo>> {
 		let mut out = Vec::new();
-		for entry in fs::read_dir("/proc")? {
-			let Ok(entry) = entry else { continue };
+		IntoIterator::into_iter(fs::read_dir("/proc")?).for_each(|entry| {
+			let Ok(entry) = entry else { return };
 			let Some(pid) = entry
 				.file_name()
 				.to_str()
 				.and_then(|n| n.parse::<i32>().ok())
 			else {
-				continue;
+				return;
 			};
 			// The process may exit between readdir and the read.
 			if let Some(p) = info(pid) {
 				out.push(p);
 			}
-		}
+		});
 		Ok(out)
 	}
 

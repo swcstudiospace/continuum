@@ -173,7 +173,7 @@ fn compact_grep_output_legacy(program: &str, input: &str) -> String {
 	let mut grouped: BTreeMap<String, Vec<GrepMatch>> = BTreeMap::new();
 	let mut ungrouped = Vec::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some((file, line_no, text)) = split_grep_line(line) {
 			grouped
 				.entry(file.to_string())
@@ -182,7 +182,7 @@ fn compact_grep_output_legacy(program: &str, input: &str) -> String {
 		} else if !line.trim().is_empty() {
 			ungrouped.push(line.to_string());
 		}
-	}
+	});
 
 	let match_count: usize = grouped.values().map(Vec::len).sum();
 	if grouped.is_empty() || match_count <= 12 && grouped.len() <= 3 {
@@ -208,7 +208,7 @@ fn compact_grep_output(program: &str, input: &str) -> String {
 	let mut grouped: BTreeMap<String, Vec<GrepMatch>> = BTreeMap::new();
 	let mut ungrouped = Vec::new();
 
-	for line in input.lines() {
+	if let std::ops::ControlFlow::Break(value) = input.lines().try_for_each(|line| {
 		if let Some((file, line_no, text)) = split_grep_line(line) {
 			grouped
 				.entry(file.to_string())
@@ -217,8 +217,11 @@ fn compact_grep_output(program: &str, input: &str) -> String {
 		} else if is_grep_diagnostic(program, line) {
 			ungrouped.push(line.to_string());
 		} else if !line.trim().is_empty() {
-			return input.to_string();
+			return std::ops::ControlFlow::Break(input.to_string());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 
 	if grouped.len() <= 1 {
@@ -246,28 +249,29 @@ fn compact_grep_grouped(
 	let mut out = format!("{program}: {match_count} matches in {} files\n", grouped.len());
 	let mut shown_matches = 0usize;
 	let mut shown_files = 0usize;
-	for (file, matches) in grouped {
+	let _ = IntoIterator::into_iter(grouped).try_for_each(|(file, matches)| {
 		if shown_files >= 12 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		shown_files += 1;
 		out.push('\n');
 		out.push_str(file);
 		out.push_str(":\n");
-		for entry in matches.iter().take(4) {
+		matches.iter().take(4).for_each(|entry| {
 			shown_matches += 1;
 			out.push_str("  ");
 			out.push_str(&entry.line_no);
 			out.push_str(": ");
 			out.push_str(&entry.text);
 			out.push('\n');
-		}
+		});
 		if matches.len() > 4 {
 			out.push_str("  […");
 			out.push_str((matches.len() - 4).format_into(&mut NumBuffer::new()));
 			out.push_str(" matches in file elided…]\n");
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	let omitted_files = grouped.len().saturating_sub(shown_files);
 	let omitted_matches = match_count.saturating_sub(shown_matches);
@@ -282,10 +286,10 @@ fn compact_grep_grouped(
 		}
 		out.push_str(" elided…]\n");
 	}
-	for line in ungrouped {
+	IntoIterator::into_iter(ungrouped).for_each(|line| {
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -355,23 +359,24 @@ fn center_truncate_match(text: &str, max_chars: usize) -> String {
 
 	let mut out = String::with_capacity(max_chars + 12);
 	let mut chars = text.chars();
-	for _ in 0..window_start {
+	(0..window_start).for_each(|_| {
 		chars.next();
-	}
+	});
 	let dropped_before = window_start;
 	if dropped_before > 0 {
 		out.push('\u{2026}');
 	}
 	let mut shown = 0usize;
-	for _ in 0..window_size {
+	let _ = (0..window_size).try_for_each(|_| {
 		match chars.next() {
 			Some(ch) => {
 				out.push(ch);
 				shown += 1;
 			},
-			None => break,
+			None => return std::ops::ControlFlow::Break(()),
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let total_dropped = char_count.saturating_sub(shown);
 	if total_dropped > 0 {
 		use std::fmt::Write as _;
@@ -425,14 +430,14 @@ fn compact_find_output(input: &str) -> String {
 fn compact_find_output_inner(input: &str, paths: &[&str]) -> String {
 	let mut grouped: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
 	let mut skipped_noise = 0usize;
-	for raw in paths {
+	IntoIterator::into_iter(paths).for_each(|raw| {
 		let normalized = normalize_listing_path(raw);
 		if normalized.is_empty() {
-			continue;
+			return;
 		}
 		if path_has_noise_dir(normalized) {
 			skipped_noise += 1;
-			continue;
+			return;
 		}
 		let path = Path::new(normalized);
 		let name = path
@@ -445,19 +450,19 @@ fn compact_find_output_inner(input: &str, paths: &[&str]) -> String {
 			.filter(|value| !value.is_empty())
 			.map_or(".", |value| value);
 		grouped.entry(dir).or_default().push(name);
-	}
+	});
 
 	if grouped.is_empty() {
 		return primitives::compact_listing(input, 80);
 	}
 
 	let mut out = format!("find: {} paths in {} dirs\n", paths.len(), grouped.len());
-	for (dir, names) in grouped.iter().take(16) {
+	grouped.iter().take(16).for_each(|(dir, names)| {
 		out.push('\n');
 		out.push_str(dir);
 		out.push_str("/ ");
 		push_wrapped_names(&mut out, names, 4, 24);
-	}
+	});
 	if grouped.len() > 16 {
 		out.push_str("\n[…");
 		out.push_str((grouped.len() - 16).format_into(&mut NumBuffer::new()));
@@ -486,16 +491,20 @@ fn path_has_noise_dir(path: &str) -> bool {
 
 fn push_wrapped_names(out: &mut String, names: &[&str], per_line: usize, max_names: usize) {
 	let shown = names.len().min(max_names);
-	for (idx, name) in names.iter().take(shown).enumerate() {
-		if idx > 0 {
-			if idx.is_multiple_of(per_line) {
-				out.push_str("\n  ");
-			} else {
-				out.push(' ');
+	names
+		.iter()
+		.take(shown)
+		.enumerate()
+		.for_each(|(idx, name)| {
+			if idx > 0 {
+				if idx.is_multiple_of(per_line) {
+					out.push_str("\n  ");
+				} else {
+					out.push(' ');
+				}
 			}
-		}
-		out.push_str(name);
-	}
+			out.push_str(name);
+		});
 	out.push('\n');
 	if names.len() > max_names {
 		out.push_str("  […");
@@ -520,28 +529,39 @@ fn compact_ls_output(input: &str) -> Option<String> {
 	let dir_count = entries.iter().filter(|entry| entry.is_dir).count();
 	let file_count = entries.iter().filter(|entry| entry.is_file).count();
 	let mut ext_counts: BTreeMap<String, usize> = BTreeMap::new();
-	for entry in entries.iter().filter(|entry| entry.is_file) {
-		if let Some(ext) = Path::new(&entry.name)
-			.extension()
-			.and_then(|value| value.to_str())
-		{
-			*ext_counts.entry(ext.to_string()).or_default() += 1;
-		}
-	}
+	entries
+		.iter()
+		.filter(|entry| entry.is_file)
+		.for_each(|entry| {
+			if let Some(ext) = Path::new(&entry.name)
+				.extension()
+				.and_then(|value| value.to_str())
+			{
+				*ext_counts.entry(ext.to_string()).or_default() += 1;
+			}
+		});
 
 	let mut out = String::new();
-	for entry in entries.iter().filter(|entry| entry.is_dir).take(12) {
-		out.push_str(&entry.name);
-		out.push_str("/\n");
-	}
-	for entry in entries.iter().filter(|entry| entry.is_file).take(36) {
-		out.push_str(&entry.name);
-		if let Some(size) = entry.size {
-			out.push_str("  ");
-			out.push_str(&format_human_size(size));
-		}
-		out.push('\n');
-	}
+	entries
+		.iter()
+		.filter(|entry| entry.is_dir)
+		.take(12)
+		.for_each(|entry| {
+			out.push_str(&entry.name);
+			out.push_str("/\n");
+		});
+	entries
+		.iter()
+		.filter(|entry| entry.is_file)
+		.take(36)
+		.for_each(|entry| {
+			out.push_str(&entry.name);
+			if let Some(size) = entry.size {
+				out.push_str("  ");
+				out.push_str(&format_human_size(size));
+			}
+			out.push('\n');
+		});
 	let shown = dir_count.min(12) + file_count.min(36);
 	if entries.len() > shown {
 		out.push_str("[…");
@@ -657,29 +677,33 @@ fn parse<'a>(line: &'a str, fields: impl Iterator<Item = (usize, &'a str)>) -> O
 	let mut indented = false;
 	let mut before = None;
 	let mut end = 0;
-	for (index, (at, field)) in fields.enumerate() {
-		// The name starts at the first field after the date.
-		if let Some(before) = before {
-			return entry(kind, before, &line[at..]);
-		}
-		if index == 0 {
-			kind = field.as_bytes()[0];
-			if !matches!(kind, b'-' | b'd' | b'l' | b'c' | b'b' | b's' | b'p' | b'D') {
-				return None;
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(fields.enumerate())
+		.try_for_each(|(index, (at, field))| {
+			// The name starts at the first field after the date.
+			if let Some(before) = before {
+				return std::ops::ControlFlow::Break(entry(kind, before, &line[at..]));
 			}
-			indented = at > 0;
-		} else if let Some(span) = date_span((index >= 2).then_some(recent[2]), recent[3], field)
-			&& let fields_before = index + 1 - span
-			&& (fields_before > 0 || indented)
-		{
-			// Mode, links, owner and group at least.
-			if fields_before < 4 {
-				return None;
+			if index == 0 {
+				kind = field.as_bytes()[0];
+				if !matches!(kind, b'-' | b'd' | b'l' | b'c' | b'b' | b's' | b'p' | b'D') {
+					return std::ops::ControlFlow::Break(None);
+				}
+				indented = at > 0;
+			} else if let Some(span) = date_span((index >= 2).then_some(recent[2]), recent[3], field)
+				&& let fields_before = index + 1 - span
+				&& (fields_before > 0 || indented)
+			{
+				// Mode, links, owner and group at least.
+				if fields_before < 4 {
+					return std::ops::ControlFlow::Break(None);
+				}
+				before = Some([recent[3 - span], recent[4 - span]]);
 			}
-			before = Some([recent[3 - span], recent[4 - span]]);
-		}
-		recent = [recent[1], recent[2], recent[3], field];
-		end = at + field.len();
+			recent = [recent[1], recent[2], recent[3], field];
+			end = at + field.len();
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	// A date in the last field still needs whitespace after it.
 	entry(kind, before.filter(|_| end < line.len())?, "")
@@ -731,25 +755,28 @@ fn compact_cat_output(ctx: &MinimizerCtx<'_>, input: &str) -> String {
 fn extract_single_path_arg(command: &str, program: &str) -> Option<String> {
 	let mut saw_program = false;
 	let mut path: Option<String> = None;
-	for raw in command.split_whitespace() {
+	if let std::ops::ControlFlow::Break(value) = command.split_whitespace().try_for_each(|raw| {
 		let token = raw.trim_matches(|ch| ch == '\'' || ch == '"');
 		let normalized = crate::minimizer::detect::program_name(token);
 		if !saw_program {
 			if normalized == program {
 				saw_program = true;
 			}
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if token == "--" {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if token.starts_with('-') {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		if path.is_some() {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		path = Some(token.to_string());
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	path
 }
@@ -768,22 +795,22 @@ fn summarize_cargo_toml(input: &str) -> Option<String> {
 	let mut package_name = None;
 	let mut dependencies = Vec::new();
 	let mut section = "";
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.starts_with('[') && trimmed.ends_with(']') {
 			section = trimmed.trim_matches(&['[', ']'][..]);
-			continue;
+			return;
 		}
 		if section == "package" && trimmed.starts_with("name") && package_name.is_none() {
 			package_name = parse_toml_string_value(trimmed);
-			continue;
+			return;
 		}
 		if matches!(section, "dependencies" | "dev-dependencies" | "build-dependencies")
 			&& let Some(dep) = parse_toml_dependency_line(trimmed)
 		{
 			dependencies.push(dep);
 		}
-	}
+	});
 	if dependencies.is_empty() {
 		return None;
 	}
@@ -796,11 +823,11 @@ fn summarize_cargo_toml(input: &str) -> Option<String> {
 	out.push_str("dependencies: ");
 	out.push_str(dependencies.len().format_into(&mut NumBuffer::new()));
 	out.push('\n');
-	for dep in dependencies.iter().take(15) {
+	dependencies.iter().take(15).for_each(|dep| {
 		out.push_str("  ");
 		out.push_str(dep);
 		out.push('\n');
-	}
+	});
 	if dependencies.len() > 15 {
 		out.push_str("  […");
 		out.push_str((dependencies.len() - 15).format_into(&mut NumBuffer::new()));
@@ -854,19 +881,25 @@ fn summarize_package_json(input: &str) -> Option<String> {
 	let value: serde_json::Value = serde_json::from_str(input).ok()?;
 	let name = value.get("name").and_then(|value| value.as_str());
 	let mut deps = Vec::new();
-	for section in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+	IntoIterator::into_iter([
+		"dependencies",
+		"devDependencies",
+		"peerDependencies",
+		"optionalDependencies",
+	])
+	.for_each(|section| {
 		let Some(object) = value.get(section).and_then(|value| value.as_object()) else {
-			continue;
+			return;
 		};
-		for (dep, version) in object {
+		IntoIterator::into_iter(object).for_each(|(dep, version)| {
 			let version = version.as_str().unwrap_or("");
 			deps.push(if version.is_empty() {
 				dep.clone()
 			} else {
 				format!("{dep} {version}")
 			});
-		}
-	}
+		});
+	});
 	if deps.is_empty() {
 		return None;
 	}
@@ -879,11 +912,11 @@ fn summarize_package_json(input: &str) -> Option<String> {
 	out.push_str("dependencies: ");
 	out.push_str(deps.len().format_into(&mut NumBuffer::new()));
 	out.push('\n');
-	for dep in deps.iter().take(15) {
+	deps.iter().take(15).for_each(|dep| {
 		out.push_str("  ");
 		out.push_str(dep);
 		out.push('\n');
-	}
+	});
 	if deps.len() > 15 {
 		out.push_str("  […");
 		out.push_str((deps.len() - 15).format_into(&mut NumBuffer::new()));
@@ -896,24 +929,24 @@ fn summarize_go_mod(input: &str) -> Option<String> {
 	let mut module = None;
 	let mut deps = Vec::new();
 	let mut in_require_block = false;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if let Some(value) = trimmed.strip_prefix("module ") {
 			module = Some(value.trim().to_string());
-			continue;
+			return;
 		}
 		if trimmed == "require (" {
 			in_require_block = true;
-			continue;
+			return;
 		}
 		if in_require_block && trimmed == ")" {
 			in_require_block = false;
-			continue;
+			return;
 		}
 		if let Some(dep) = parse_go_require_line(trimmed, in_require_block) {
 			deps.push(dep);
 		}
-	}
+	});
 	if deps.is_empty() {
 		return None;
 	}
@@ -926,11 +959,11 @@ fn summarize_go_mod(input: &str) -> Option<String> {
 	out.push_str("dependencies: ");
 	out.push_str(deps.len().format_into(&mut NumBuffer::new()));
 	out.push('\n');
-	for dep in deps.iter().take(15) {
+	deps.iter().take(15).for_each(|dep| {
 		out.push_str("  ");
 		out.push_str(dep);
 		out.push('\n');
-	}
+	});
 	if deps.len() > 15 {
 		out.push_str("  […");
 		out.push_str((deps.len() - 15).format_into(&mut NumBuffer::new()));
@@ -996,41 +1029,43 @@ fn compact_source_outline(input: &str, path: &str, level: OutlineLevel) -> Strin
 
 	let mut out = String::new();
 	let mut emitted = 0usize;
-	for line in &lines {
+	let _ = IntoIterator::into_iter(&lines).try_for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || trimmed.starts_with("//") {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if is_source_import_or_module(trimmed) {
 			out.push_str(&primitives::truncate_line(trimmed, 140));
 			out.push('\n');
 			emitted += 1;
 			if emitted >= 40 {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if primitives::has_content(&out) {
 		out.push('\n');
 	}
 
 	let mut declarations = 0usize;
-	for line in &lines {
+	let _ = IntoIterator::into_iter(&lines).try_for_each(|line| {
 		if declarations >= 80 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if line.chars().next().is_some_and(char::is_whitespace) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let trimmed = line.trim();
 		if !is_source_declaration(trimmed) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		out.push_str(&render_source_declaration(trimmed));
 		out.push('\n');
 		declarations += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if declarations == 0 {
 		return primitives::head_tail_lines(input, 60, 30);
@@ -1112,13 +1147,13 @@ fn aggressive_strip_bodies(input: &str, path: &str) -> Option<String> {
 fn strip_brace_bodies(input: &str) -> String {
 	let mut out = String::with_capacity(input.len() / 2);
 	let mut skip_depth: i32 = 0;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if skip_depth > 0 {
 			skip_depth += brace_delta(line);
 			if skip_depth <= 0 {
 				skip_depth = 0;
 			}
-			continue;
+			return;
 		}
 		let trimmed = line.trim_start();
 		let delta = brace_delta(line);
@@ -1126,18 +1161,18 @@ fn strip_brace_bodies(input: &str) -> String {
 			let Some(cut) = line.find('{') else {
 				out.push_str(line);
 				out.push('\n');
-				continue;
+				return;
 			};
 			out.push_str(line[..cut].trim_end());
 			out.push_str(" { ... }\n");
 			if delta > 0 {
 				skip_depth = delta;
 			}
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -1150,23 +1185,27 @@ fn brace_delta(line: &str) -> i32 {
 	let mut in_str: Option<char> = None;
 	let mut chars = line.chars().peekable();
 	let mut prev = '\0';
-	while let Some(ch) = chars.next() {
-		match in_str {
-			Some(q) => {
-				if ch == q && prev != '\\' {
-					in_str = None;
-				}
-			},
-			None => match ch {
-				'/' if chars.peek() == Some(&'/') => break,
-				'"' | '\'' | '`' => in_str = Some(ch),
-				'{' => delta += 1,
-				'}' => delta -= 1,
-				_ => {},
-			},
-		}
-		prev = ch;
-	}
+	omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
+			match in_str {
+				Some(q) => {
+					if ch == q && prev != '\\' {
+						in_str = None;
+					}
+				},
+				None => match ch {
+					'/' if chars.peek() == Some(&'/') => return Some(()),
+					'"' | '\'' | '`' => in_str = Some(ch),
+					'{' => delta += 1,
+					'}' => delta -= 1,
+					_ => {},
+				},
+			}
+			prev = ch;
+			None
+		},
+		_ => Some(()),
+	});
 	delta
 }
 
@@ -1190,7 +1229,7 @@ fn is_function_body_starter(trimmed: &str) -> bool {
 	}
 	// Reject container keywords explicitly so the TS-method fallback below
 	// can't mistakenly latch onto `class Foo(...)`/`type Foo = (...) => …`.
-	for kw in [
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
 		"class ",
 		"struct ",
 		"enum ",
@@ -1201,17 +1240,21 @@ fn is_function_body_starter(trimmed: &str) -> bool {
 		"type ",
 		"namespace ",
 		"module ",
-	] {
+	])
+	.try_for_each(|kw| {
 		if without_vis.starts_with(kw) {
-			return false;
+			return std::ops::ControlFlow::Break(false);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	starts_with_ts_method(without_vis)
 }
 
 fn strip_leading_keywords(s: &str) -> &str {
 	let mut current = s;
-	loop {
+	omp_continuum::unfold(|| {
 		let next = current
 			.strip_prefix("pub ")
 			.or_else(|| current.strip_prefix("pub(crate) "))
@@ -1229,9 +1272,10 @@ fn strip_leading_keywords(s: &str) -> &str {
 			.or_else(|| current.strip_prefix("const "));
 		match next {
 			Some(rest) => current = rest,
-			None => break,
+			None => return Some(()),
 		}
-	}
+		None
+	});
 	current
 }
 
@@ -1246,15 +1290,15 @@ fn starts_with_ts_method(s: &str) -> bool {
 		return false;
 	}
 	let mut paren_idx = None;
-	for (idx, ch) in chars {
+	let _ = IntoIterator::into_iter(chars).try_for_each(|(idx, ch)| {
 		if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if ch == '(' {
 			paren_idx = Some(idx);
 		}
-		break;
-	}
+		std::ops::ControlFlow::Break(())
+	});
 	paren_idx.is_some()
 }
 
@@ -1266,7 +1310,10 @@ fn strip_python_bodies(input: &str) -> String {
 	let lines: Vec<&str> = input.lines().collect();
 	let mut out = String::with_capacity(input.len() / 2);
 	let mut i = 0;
-	while i < lines.len() {
+	omp_continuum::unfold(|| {
+		if i >= lines.len() {
+			return Some(());
+		}
 		let line = lines[i];
 		let indent = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
 		let trimmed = line.trim_start();
@@ -1278,32 +1325,39 @@ fn strip_python_bodies(input: &str) -> String {
 			out.push('\n');
 			i += 1;
 			let body_start = i;
-			while i < lines.len() {
+			omp_continuum::unfold(|| {
+				if i >= lines.len() {
+					return Some(());
+				}
 				let body_line = lines[i];
 				if body_line.trim().is_empty() {
 					i += 1;
-					continue;
+					return None;
 				}
 				let body_indent = body_line
 					.chars()
 					.take_while(|c| *c == ' ' || *c == '\t')
 					.count();
 				if body_indent <= indent {
-					break;
+					return Some(());
 				}
 				i += 1;
-			}
+				None
+			});
 			if body_start < i {
 				out.push_str(&strip_python_bodies(&lines[body_start..i].join("\n")));
 			}
-			continue;
+			return None;
 		}
 		if is_def && ends_with_colon {
 			out.push_str(line);
 			out.push('\n');
 			i += 1;
 			let mut stripped_any = false;
-			while i < lines.len() {
+			omp_continuum::unfold(|| {
+				if i >= lines.len() {
+					return Some(());
+				}
 				let body_line = lines[i];
 				let body_indent = body_line
 					.chars()
@@ -1315,25 +1369,27 @@ fn strip_python_bodies(input: &str) -> String {
 						out.push('\n');
 					}
 					i += 1;
-					continue;
+					return None;
 				}
 				if body_indent <= indent {
-					break;
+					return Some(());
 				}
 				stripped_any = true;
 				i += 1;
-			}
+				None
+			});
 			if stripped_any {
 				let pad: String = " ".repeat(indent + 4);
 				out.push_str(&pad);
 				out.push_str("...\n");
 			}
-			continue;
+			return None;
 		}
 		out.push_str(line);
 		out.push('\n');
 		i += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -1361,12 +1417,12 @@ fn compact_summary_output(input: &str, program: &str) -> String {
 	let shown: HashSet<&str> = windowed.lines().collect();
 	let mut emitted = HashSet::new();
 	let mut out = String::new();
-	for &line in &lines {
+	IntoIterator::into_iter(&lines).for_each(|&line| {
 		if is_summary_line(line) && !shown.contains(line) && emitted.insert(line) {
 			out.push_str(line);
 			out.push('\n');
 		}
-	}
+	});
 	out.push_str(&windowed);
 	out
 }

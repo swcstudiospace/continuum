@@ -76,7 +76,10 @@ pub fn ztrftime(ex: &mut Expander<'_, '_>, fmt: &[u8], secs: i64) -> X<Vec<u8>> 
 	let (offset, abbr) = local_zone(ex, secs)?;
 	let mut f = Vec::with_capacity(fmt.len());
 	let mut i = 0;
-	while i < fmt.len() {
+	omp_continuum::unfold(|| {
+		if i >= fmt.len() {
+			return Some(());
+		}
 		if fmt[i] == b'%' && i + 1 < fmt.len() {
 			match fmt[i + 1] {
 				b'K' => f.extend_from_slice(b"%k"),
@@ -85,11 +88,12 @@ pub fn ztrftime(ex: &mut Expander<'_, '_>, fmt: &[u8], secs: i64) -> X<Vec<u8>> 
 				c => f.extend_from_slice(&[b'%', c]),
 			}
 			i += 2;
-			continue;
+			return None;
 		}
 		f.push(fmt[i]);
 		i += 1;
-	}
+		None
+	});
 	Ok(super::strftime::format(&f, secs, offset, &abbr))
 }
 

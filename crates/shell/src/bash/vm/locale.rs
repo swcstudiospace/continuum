@@ -34,14 +34,20 @@ fn first_set<R>(
 	names: [&[u8]; 3],
 	f: impl Fn(&[u8]) -> R,
 ) -> Result<Option<R>, StoreError> {
-	for name in names {
-		let found = state::lookup(root, store, vp, name)?
-			.and_then(|v| v.as_scalar())
-			.filter(|value| !value.is_empty())
-			.map(&f);
-		if found.is_some() {
-			return Ok(found);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(names),
+		|name| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			let found = state::lookup(root, store, vp, name)?
+				.and_then(|v| v.as_scalar())
+				.filter(|value| !value.is_empty())
+				.map(&f);
+			if found.is_some() {
+				return Ok(std::ops::ControlFlow::Break(Ok(found)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(None)
 }
@@ -157,12 +163,16 @@ pub fn char_len(cs: Charset, bytes: &[u8], more: bool) -> Option<usize> {
 				return Some(1);
 			}
 			let mut decoder = Utf8Decoder::new();
-			for &byte in bytes.iter().take(char::MAX_LEN_UTF8) {
-				match decoder.push(byte) {
-					Utf8Step::Pending => {},
-					Utf8Step::Char(ch) => return Some(ch.len_utf8()),
-					Utf8Step::Reject => return Some(1),
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				bytes.iter().take(char::MAX_LEN_UTF8).try_for_each(|&byte| {
+					match decoder.push(byte) {
+						Utf8Step::Pending => {},
+						Utf8Step::Char(ch) => return std::ops::ControlFlow::Break(Some(ch.len_utf8())),
+						Utf8Step::Reject => return std::ops::ControlFlow::Break(Some(1)),
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			incomplete()
 		},
@@ -171,15 +181,18 @@ pub fn char_len(cs: Charset, bytes: &[u8], more: bool) -> Option<usize> {
 				return Some(1);
 			}
 			let mut out = [0u8; 16];
-			for n in 1..=bytes.len().min(4) {
+			if let std::ops::ControlFlow::Break(value) = (1..=bytes.len().min(4)).try_for_each(|n| {
 				let mut decoder = enc.new_decoder_without_bom_handling();
 				let (res, _, written) =
 					decoder.decode_to_utf8_without_replacement(&bytes[..n], &mut out, false);
 				match res {
-					DecoderResult::Malformed(..) => return Some(1),
+					DecoderResult::Malformed(..) => return std::ops::ControlFlow::Break(Some(1)),
 					DecoderResult::InputEmpty if written == 0 => {},
-					_ => return Some(n),
+					_ => return std::ops::ControlFlow::Break(Some(n)),
 				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+				return value;
 			}
 			if bytes.len() < 4 {
 				incomplete()
