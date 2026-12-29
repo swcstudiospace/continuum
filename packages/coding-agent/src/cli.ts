@@ -675,8 +675,10 @@ export async function runCli(argv: string[]): Promise<void> {
 	// resolution on the legacy root, because no marker was written.
 	if (isProcessEntry) {
 		const { refreshDirsFromEnv, runLayoutMigrationOnce } = await import("@swcstudio/continuum-utils/dirs");
-		const layoutMigration = runLayoutMigrationOnce();
-		if (layoutMigration?.status === "migrated" || layoutMigration?.status === "fresh") refreshDirsFromEnv();
+		// Rebuild the resolver after any migration outcome, not just a fresh copy: the
+		// module-load resolver predates the attempt, and the rebuild is what guarantees
+		// this process resolves exactly the root the marker state implies.
+		if (runLayoutMigrationOnce() !== undefined) refreshDirsFromEnv();
 	}
 	// Before anything is spawned: worker subprocesses, shells and tools
 	// inherit the policy, so reads of cloud-only files download everywhere.
@@ -733,7 +735,13 @@ export async function runCli(argv: string[]): Promise<void> {
 			return;
 		}
 		runningCommand = resolved.argv[0];
-		await run({ bin: CLI_NAME, version: VERSION, argv: resolved.argv, commands, metadataHelp: showHelp });
+		await run({
+			bin: CLI_NAME,
+			version: VERSION,
+			argv: resolved.argv,
+			commands,
+			metadataHelp: showHelp,
+		});
 	} finally {
 		stopStartupComposer?.();
 	}

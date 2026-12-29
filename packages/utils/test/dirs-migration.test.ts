@@ -250,6 +250,17 @@ describe("layout migration", () => {
 		expect(readLog()).toContain("aborted during promotion");
 	});
 
+	it("aborts without a marker when a legacy file meets a directory in the new root", () => {
+		seedLegacyFile(path.join("agent", "config.yml"), "legacy\n");
+		fs.mkdirSync(path.join(configRoot, "agent", "config.yml"), { recursive: true });
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("aborted");
+		expect(result.error).toContain("type clash");
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+		expect(readLog()).toContain("aborted during promotion");
+	});
+
 	it("does not run automatically under the test runtime; suites opt in explicitly", () => {
 		seedLegacyFile("config.yml", "legacy config\n");
 		__resetLayoutMigrationForTests();

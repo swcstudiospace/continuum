@@ -478,7 +478,7 @@ export const LAYOUT_VERSION = 1;
 export const LAYOUT_FILE_NAME = "layout.json";
 /** Append-only migration log kept inside the new root. */
 export const MIGRATION_LOG_FILE_NAME = "migration.log";
-/** Staging directory inside the new root; a copy lands here first and is never read as live state. */
+/** Staging directory prefix inside the new root (suffixed with the migrating process id); a copy lands here first and is never read as live state. */
 export const MIGRATION_STAGING_DIR_NAME = ".staging";
 
 /** The completion marker written at the config root when a layout is in place. */
@@ -623,10 +623,6 @@ function treeEntries(root: string): LayoutTreeEntry[] {
 	return out;
 }
 
-function pathExists(target: string): boolean {
-	return fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
-}
-
 /**
  * The first component of `relative` under `root` that is itself a symlink, if any. Promotion
  * never writes through one: a symlinked directory planted in a pre-created new root must not
@@ -650,6 +646,31 @@ function clearStaging(staging: string): void {
 		return;
 	}
 	fs.rmSync(staging, { recursive: true, force: true });
+}
+
+/**
+ * Remove staging areas left by finished attempts (an unsuffixed one, or a per-process one
+ * whose process is gone). A live process's staging is left alone: concurrent first launches
+ * stage independently and reconcile at promotion, where identical verified contents make a
+ * lost race a duplicate write of the same bytes, never a corruption.
+ */
+function sweepStaleStaging(configRoot: string, log: (message: string) => void): void {
+	each(fs.readdirSync(configRoot), name => {
+		if (name !== MIGRATION_STAGING_DIR_NAME && !name.startsWith(`${MIGRATION_STAGING_DIR_NAME}-`)) return;
+		if (name !== MIGRATION_STAGING_DIR_NAME) {
+			const pid = Number(name.slice(MIGRATION_STAGING_DIR_NAME.length + 1));
+			if (Number.isInteger(pid) && pid > 0) {
+				let alive = false;
+				try {
+					process.kill(pid, 0);
+					alive = true;
+				} catch {}
+				if (alive) return;
+			}
+		}
+		clearStaging(path.join(configRoot, name));
+		log(`cleared stale staging area: ${name}`);
+	});
 }
 
 function isDirectory(target: string): boolean {
@@ -808,7 +829,7 @@ export function ensureContinuumLayoutMigration(
 						entry.kind === "file" &&
 						entry.relativePath !== MIGRATION_LOG_FILE_NAME &&
 						!entry.relativePath.startsWith(`${LAYOUT_FILE_NAME}.tmp-`) &&
-						!entry.relativePath.startsWith(`${MIGRATION_STAGING_DIR_NAME}${path.sep}`),
+						!entry.relativePath.split(path.sep)[0]?.startsWith(MIGRATION_STAGING_DIR_NAME),
 				).length;
 			} catch {
 				// A pre-created root whose scan fails still gets its fresh layout; the
@@ -906,12 +927,13 @@ export function ensureContinuumLayoutMigration(
 		}
 	}
 
-	const staging = path.join(configRoot, MIGRATION_STAGING_DIR_NAME);
+	// Staging is per-process, so two first launches in parallel never share a copy area;
+	// areas left by interrupted attempts are swept and the copy restarts cleanly. Staging
+	// is never read as live state.
+	const staging = path.join(configRoot, `${MIGRATION_STAGING_DIR_NAME}-${process.pid}`);
 	try {
 		fs.mkdirSync(configRoot, { recursive: true });
-		// An interrupted earlier attempt leaves staging behind; it restarts cleanly and is
-		// never read as live state.
-		clearStaging(staging);
+		sweepStaleStaging(configRoot, log);
 		fs.mkdirSync(staging, { recursive: true });
 		each(classified, entry => {
 			const staged = path.join(staging, entry.relativePath);
@@ -973,7 +995,13 @@ export function ensureContinuumLayoutMigration(
 				);
 				return;
 			}
+			const existing = fs.lstatSync(target, { throwIfNoEntry: false });
 			if (entry.kind === "directory") {
+				if (existing && !existing.isDirectory()) {
+					throw new Error(
+						`type clash at ${entry.relativePath}: the legacy tree has a directory but the new root has a non-directory`,
+					);
+				}
 				fs.mkdirSync(target, { recursive: true });
 				return;
 			}
@@ -981,7 +1009,16 @@ export function ensureContinuumLayoutMigration(
 				log(`skipped legacy ${entry.relativePath}: superseded by the migration's own record`);
 				return;
 			}
-			if (pathExists(target)) {
+			if (existing) {
+				// A same-kind collision is a merge conflict (the new root's copy wins). A
+				// kind clash is not: keeping a directory where the legacy tree has a file
+				// would let the marker certify a tree that silently lost that file, so
+				// the migration aborts instead and legacy stays live.
+				if (existing.isDirectory()) {
+					throw new Error(
+						`type clash at ${entry.relativePath}: the legacy tree has a file but the new root has a directory`,
+					);
+				}
 				conflicts.push(entry.relativePath);
 				log(`conflict: ${entry.relativePath} already exists in the new root; kept the new root's copy`);
 				return;
@@ -1044,8 +1081,12 @@ export function runLayoutMigrationOnce(
 	if (layoutMigrationAttempted) return undefined;
 	layoutMigrationAttempted = true;
 	if (!isMainThread || isBunTestRuntime()) return undefined;
+	// An override that resolves to the default root (the bare name, or an absolute path
+	// naming it) still migrates; only a root genuinely relocated elsewhere is skipped.
 	const override = process.env.CONTINUUM_CONFIG_DIR;
-	if (override && override !== CONFIG_DIR_NAME) return undefined;
+	if (override && resolveConfigRootPath(os.homedir(), override) !== path.join(os.homedir(), CONFIG_DIR_NAME)) {
+		return undefined;
+	}
 	return ensureContinuumLayoutMigration(options);
 }
 
